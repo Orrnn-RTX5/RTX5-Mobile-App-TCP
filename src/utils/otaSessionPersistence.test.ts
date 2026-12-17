@@ -9,6 +9,15 @@ import {
   type SecureCredentialStorage,
 } from '../state/secureCredentialBundle';
 import { resolveRefreshIdentityMismatch } from '../api/brokerApi';
+import {
+  flushPendingPostAuthCredentialWork,
+  registerPendingPostAuthCredentialWork,
+} from '../state/postAuthCredentialFlush';
+import {
+  removeSavedLoginCredentialsIfMatching,
+  saveSavedLoginCredentials,
+  waitForSavedLoginCredentialWrites,
+} from '../state/savedLoginCredentials';
 
 const readSource = (relativePath: string) =>
   readFileSync(resolve(process.cwd(), relativePath), 'utf8');
@@ -189,4 +198,151 @@ test('iOS post-OTA crash guards protect startupDiagnostics Date formatting, opti
   // RequotePromptModal follows the hardened iOS Fabric Modal policy (no fade teardown race).
   assert.match(requoteModalSource, /animationType=\{Platform\.OS === 'ios' \? 'none' : 'fade'\}/);
   assert.match(requoteModalSource, /presentationStyle="overFullScreen"/);
+});
+
+test('postAuthCredentialFlush runs deferred post-login/switch credential work exactly once on early OTA reload', () => {
+  let runs = 0;
+  const runDeferred = registerPendingPostAuthCredentialWork(() => {
+    runs += 1;
+  });
+
+  // Simulate an OTA reload firing BEFORE the deferred visual frame executes `runDeferred`.
+  flushPendingPostAuthCredentialWork();
+  assert.equal(runs, 1);
+
+  // Subsequent frame callback or repeated OTA flush must be a no-op (never double-writes).
+  runDeferred();
+  flushPendingPostAuthCredentialWork();
+  assert.equal(runs, 1);
+
+  // Normal non-OTA path: deferred frame callback runs once and unregisters itself cleanly.
+  let normalRuns = 0;
+  const runNormal = registerPendingPostAuthCredentialWork(() => {
+    normalRuns += 1;
+  });
+  runNormal();
+  assert.equal(normalRuns, 1);
+  flushPendingPostAuthCredentialWork();
+  assert.equal(normalRuns, 1);
+});
+
+test('waitForSavedLoginCredentialWrites awaits in-flight rtx5_saved_login commits before OTA reload', async () => {
+  let releaseWrite!: () => void;
+  let committedValue = '';
+  const writePromise = saveSavedLoginCredentials(
+    {
+      broker: 'yoforex',
+      server_url: 'https://broker.example.com',
+      login: '200074',
+      pass: 'secret-pass',
+    },
+    {
+      getItem: async () => null,
+      setItem: async (_key, value) => {
+        await new Promise<void>((resolve) => {
+          releaseWrite = resolve;
+        });
+        committedValue = value;
+      },
+    },
+  );
+
+  let waitFinished = false;
+  const otaWait = waitForSavedLoginCredentialWrites().then(() => {
+    waitFinished = true;
+  });
+
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(waitFinished, false, 'OTA quiesce must wait while rtx5_saved_login write is still in flight');
+
+  releaseWrite();
+  await Promise.all([writePromise, otaWait]);
+  assert.equal(waitFinished, true);
+  assert.ok(committedValue.includes('secret-pass'));
+});
+
+test('saved passwords survive OTA updates across quiesce, AsyncStorage hydration, SecureStore cache, and AccountsScreen', () => {
+  const quiesceSource = readSource('src/utils/otaSessionQuiesce.ts');
+  const savedAccountsSource = readSource('src/state/savedAccounts.ts');
+  const secureStorageSource = readSource('src/utils/secureStorage.ts');
+  const accountsScreenSource = readSource('src/features/settings/AccountsScreen.tsx');
+  const loginSource = readSource('app/login.tsx');
+  const brokerDetailSource = readSource('src/features/settings/BrokerDetailScreen.tsx');
+
+  // 1) OTA quiesce flushes deferred post-auth credential callbacks, awaits both SecureStore
+  //    credential queues (`savedAccounts` & `rtx5_saved_login`), and flushes `savedAccounts` AsyncStorage.
+  assert.match(quiesceSource, /flushPendingPostAuthCredentialWork\(\)/);
+  assert.match(quiesceSource, /waitForSavedAccountCredentialWrites\(\)/);
+  assert.match(quiesceSource, /waitForSavedLoginCredentialWrites\(\)/);
+  assert.match(quiesceSource, /flushSavedAccountsPersistence\(\)/);
+  assert.ok(
+    quiesceSource.indexOf('flushPendingPostAuthCredentialWork()') <
+      quiesceSource.indexOf('waitForSavedAccountCredentialWrites()'),
+    'deferred post-auth credential work must flush before awaiting SecureStore write queues',
+  );
+
+  // 2) `savedAccounts` never deletes AsyncStorage on transient SQLite lock errors (only on JSON SyntaxError),
+  //    guards pre-hydration & transient-read writes against clobbering disk, merges hydrated accounts
+  //    without regressing `hasCredentials`, awaits hydration in `resolveSavedCredentialsForBroker`,
+  //    and rethrows native SecureStore errors in `getSavedAccountPassword`.
+  assert.match(savedAccountsSource, /SAVED_ACCOUNTS_READ_RETRY_DELAYS_MS = \[60, 150, 320\]/);
+  assert.match(savedAccountsSource, /if \(error instanceof SyntaxError\) \{\s*void AsyncStorage\.removeItem\(name\)/);
+  assert.match(savedAccountsSource, /hasTransientHydrationReadFailure/);
+  assert.match(savedAccountsSource, /export const mergeHydratedSavedAccounts\s*=/);
+  assert.match(savedAccountsSource, /export const awaitSavedAccountsHydrated\s*=/);
+  assert.match(savedAccountsSource, /await awaitSavedAccountsHydrated\(\);/);
+  assert.match(savedAccountsSource, /if \(nativeReadError !== null\) \{\s*throw nativeReadError;\s*\}/);
+
+  // 3) `secureStorage` uses per-key monotonic write epochs so a stale in-flight native read can never
+  //    poison `cachedSecureValues` or `knownAbsentSecureKeys` after a concurrent password write.
+  assert.match(secureStorageSource, /const keyWriteEpoch = new Map<string, number>\(\);/);
+  assert.match(secureStorageSource, /const readEpoch = keyWriteEpoch\.get\(key\) \?\? 0;/);
+  assert.match(secureStorageSource, /if \(\(keyWriteEpoch\.get\(key\) \?\? 0\) === readEpoch\)/);
+
+  // 4) `AccountsScreen` gates backfill & credential self-heal on `savedAccountsHydrated`, does not
+  //    permanently mark failed SecureStore reads as checked, does not swallow transient Keychain/Keystore
+  //    errors as missing passwords, and registers post-switch credential persistence for OTA flush.
+  assert.match(accountsScreenSource, /const savedAccountsHydrated = useSavedAccounts\(\(s\) => s\.hasHydrated\);/);
+  assert.match(accountsScreenSource, /if \(!isScreenFocused \|\| !isLoggedIn \|\| !activeAccount \|\| !savedAccountsHydrated\) return;/);
+  assert.match(accountsScreenSource, /if \(!isScreenFocused \|\| !savedAccountsHydrated\) return;/);
+  assert.match(
+    accountsScreenSource,
+    /existingPassword = await getSavedAccountPassword\(candidate\.brokerId, candidate\.login\);[\s\S]*?catch \{[\s\S]*?continue;[\s\S]*?checkedCredentialHealKeysRef\.current\.add\(accountKey\);/,
+  );
+  assert.match(accountsScreenSource, /const recoveredPassword = await getSavedAccountPassword\(row\.brokerId, row\.login\);/);
+  assert.match(accountsScreenSource, /registerPendingPostAuthCredentialWork\(\s*persistSwitchedAccountCredentials/);
+
+  // 5) Login & BrokerDetail screens register their deferred post-login credential persistence for OTA flush.
+  assert.match(loginSource, /registerPendingPostAuthCredentialWork\(\(\) => \{/);
+  assert.match(brokerDetailSource, /registerPendingPostAuthCredentialWork\(\(\) => \{/);
+
+  // 6) Deleting the current account only removes `rtx5_saved_login` when it matches the deleted account,
+  //    never blindly wiping another saved account's credentials.
+  assert.match(accountsScreenSource, /removeSavedLoginCredentialsIfMatching\(brokerId, displayLogin/);
+  assert.doesNotMatch(accountsScreenSource, /removeSecureItemAsync\('rtx5_saved_login'\)/);
+});
+
+test('removeSavedLoginCredentialsIfMatching only deletes rtx5_saved_login for the deleted account', async () => {
+  const store = new Map<string, string>();
+  store.set(
+    'rtx5_saved_login',
+    JSON.stringify({ broker: 'BrokerA', login: '1001', pass: 'keep-me' }),
+  );
+
+  // Deleting a DIFFERENT account must leave `rtx5_saved_login` untouched.
+  const removedOther = await removeSavedLoginCredentialsIfMatching('BrokerB', '2002', {
+    getItem: async (k) => store.get(k) ?? null,
+    removeItem: async (k) => { store.delete(k); },
+  });
+  assert.equal(removedOther, false);
+  assert.ok(store.has('rtx5_saved_login'));
+
+  // Deleting the MATCHING account (case-insensitive broker) removes `rtx5_saved_login`.
+  const removedSame = await removeSavedLoginCredentialsIfMatching('brokera', '1001', {
+    getItem: async (k) => store.get(k) ?? null,
+    removeItem: async (k) => { store.delete(k); },
+  });
+  assert.equal(removedSame, true);
+  assert.equal(store.has('rtx5_saved_login'), false);
 });

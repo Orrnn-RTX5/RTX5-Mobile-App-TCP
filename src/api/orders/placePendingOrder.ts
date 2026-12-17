@@ -37,6 +37,10 @@ import {
   // Binary TCP action code for placing a pending order.
   BIN_ACTION_PLACE_PENDING,
 
+  // Validates whether optional comment / trailing extras fit in Binary TCP `0x38` TLV tags.
+  canEncodeBinaryOrderComment,
+  canEncodeBinaryOrderTrailing,
+
   // Encodes a pending order type string into binary `side` and `subType` numbers.
   encodePendingOrderSubType,
 
@@ -364,11 +368,31 @@ export const placePendingOrder = async (
           String(fieldsRecord.type ?? ''),
         );
 
-        // Bypass compact 128B binary fast-lane when REST-only extras (`comment`, `trailing_stop`) are present.
-        const hasBinaryUnsupportedExtras = Boolean(
-          (typeof fieldsRecord.comment === 'string' && fieldsRecord.comment.trim().length > 0) ||
-          (fieldsRecord.trailing_stop !== undefined && fieldsRecord.trailing_stop !== null && Number(fieldsRecord.trailing_stop) > 0),
-        );
+        // Fall back to REST only when `comment` (>64 UTF-8 bytes or NUL) or `trailing_stop`/`trailing_step`
+        // cannot be represented losslessly via Binary TCP `0x38` TLV extras (`0x01`/`0x03`/`0x04`).
+        const hasBinaryUnsupportedExtras =
+          !canEncodeBinaryOrderComment(fieldsRecord.comment) ||
+          !canEncodeBinaryOrderTrailing(fieldsRecord.trailing_stop, fieldsRecord.trailing_step);
+        const binaryComment =
+          typeof fieldsRecord.comment === 'string' && fieldsRecord.comment.trim().length > 0
+            ? fieldsRecord.comment.trim()
+            : undefined;
+        const parsedBinaryTrailingStop =
+          fieldsRecord.trailing_stop !== undefined && fieldsRecord.trailing_stop !== null
+            ? Number(fieldsRecord.trailing_stop)
+            : undefined;
+        const binaryTrailingStop =
+          parsedBinaryTrailingStop !== undefined && Number.isInteger(parsedBinaryTrailingStop) && parsedBinaryTrailingStop > 0
+            ? parsedBinaryTrailingStop
+            : undefined;
+        const parsedBinaryTrailingStep =
+          fieldsRecord.trailing_step !== undefined && fieldsRecord.trailing_step !== null
+            ? Number(fieldsRecord.trailing_step)
+            : undefined;
+        const binaryTrailingStep =
+          binaryTrailingStop !== undefined && parsedBinaryTrailingStep !== undefined && Number.isInteger(parsedBinaryTrailingStep) && parsedBinaryTrailingStep >= 0
+            ? parsedBinaryTrailingStep
+            : undefined;
 
         // STEP 3: try the fast binary TCP connection first...
         response =
@@ -387,6 +411,9 @@ export const placePendingOrder = async (
                   expiration: (fieldsRecord.expiry as number | null | undefined) ?? 0,
                   symbol: canonicalSymbol,
                   clientOrderId,
+                  ...(binaryComment !== undefined ? { comment: binaryComment } : {}),
+                  ...(binaryTrailingStop !== undefined ? { trailingStop: binaryTrailingStop } : {}),
+                  ...(binaryTrailingStep !== undefined ? { trailingStep: binaryTrailingStep } : {}),
                   timeType: pendingTimeTypeCode(fieldsRecord.time_in_force as PendingTimeInForce | undefined),
                   ...(typeof fieldsRecord.execution_policy === 'string' && fieldsRecord.execution_policy in ORDER_FILL_POLICY_CODES
                     ? { fillPolicyCode: ORDER_FILL_POLICY_CODES[fieldsRecord.execution_policy as OrderFillPolicy] }

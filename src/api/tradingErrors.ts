@@ -136,6 +136,7 @@ const BROKER_ERROR_MESSAGES: Record<string, string> = {
   BROKER_NOT_FOUND: 'The selected broker is unavailable. Please contact your broker.',
   BROKER_INACTIVE: 'The selected broker server is offline. Please try again later.',
   BROKER_MISMATCH: 'This account belongs to a different broker. Please log in again with the correct broker.',
+  CATALOGUE_SCOPE_UNAVAILABLE: 'Your symbol catalogue scope is unavailable for this account. Please contact your broker.',
   LICENSE_EXPIRED: 'License expired. Please renew your trading license to proceed.',
   SYMBOL_NOT_ALLOWED: 'This symbol is not available for trading on your account.',
   TRADE_DISABLED: 'Trading is disabled for this account group. Please contact your broker.',
@@ -182,6 +183,9 @@ const BROKER_ERROR_MESSAGES: Record<string, string> = {
   CLOSE_BY_UNSUPPORTED_FOR_ACCOUNT: 'Close By is not supported on this account type or venue. Close each position individually.',
   CLOSE_BY_MULTIPLE_UNAVAILABLE: 'Multiple Close By is unavailable on this venue. Use paired Close By or close positions individually.',
 
+  // 422
+  FX_RATE_UNAVAILABLE: 'A required currency conversion rate is unavailable. Please try again shortly.',
+
   // 429 (no Retry-After header; the client waits 2 seconds)
   ORDER_RATE_LIMITED: 'Too many orders were sent. Wait 2 seconds and try again.',
   TOO_MANY_ORDERS: 'Too many orders were sent. Wait 2 seconds and try again.',
@@ -189,6 +193,7 @@ const BROKER_ERROR_MESSAGES: Record<string, string> = {
   // 500
   INTERNAL_ERROR: 'The trading server hit an internal error. Check your positions before trying again.',
   DATABASE_ERROR: 'The trading server could not save the request. Check your positions before trying again.',
+  ENCODING_ERROR: 'The trading server failed to encode the response. Check your positions before trying again.',
 
   // 503
   NO_FRESH_QUOTE: 'No fresh market price is available yet. Wait for the next quote and try again.',
@@ -204,6 +209,8 @@ const BROKER_ERROR_MESSAGES: Record<string, string> = {
   EXACT_CALCULATION_UNAVAILABLE: 'Trading calculations are temporarily unavailable. Please try again shortly.',
   MARKET_SCHEDULE_UNAVAILABLE: 'The market schedule is unavailable, so trading is paused for this symbol.',
   MISSING_FX_RATE: 'A required conversion rate is unavailable. Please try again shortly.',
+  RISK_DATA_UNAVAILABLE: 'Live risk and margin data is temporarily unavailable. Please try again shortly.',
+  CATALOGUE_UNAVAILABLE: 'The broker symbol catalogue is temporarily unavailable. Please try again shortly.',
   CALCULATION_SCHEMA_NOT_READY: 'Trading calculations are temporarily unavailable. Please try again shortly.',
 
   // App-local: a 202 order/close did not reach a final state within 30 s.
@@ -237,6 +244,11 @@ const CODE_TITLES: Record<string, string> = {
   LP_ACTION_UNSUPPORTED: 'Action Unsupported',
   EXECUTION_ROUTE_FENCED: 'Route Restricted',
   QUOTE_EXPIRED: 'Quote Expired',
+  FX_RATE_UNAVAILABLE: 'Conversion Rate Unavailable',
+  RISK_DATA_UNAVAILABLE: 'Risk Data Unavailable',
+  CATALOGUE_SCOPE_UNAVAILABLE: 'Catalogue Access Restricted',
+  CATALOGUE_UNAVAILABLE: 'Catalogue Unavailable',
+  ENCODING_ERROR: 'Trading Server Error',
 };
 
 // Numeric protocol retcodes (10004..10046) mapped to canonical error keys.
@@ -744,6 +756,18 @@ export const classifyTradingError = (
         : 'Too many requests were sent to the trading backend. Wait a moment and try again.',
       status,
       retryAfterSeconds,
+      detail,
+    };
+  }
+
+  // Classify HTTP 499 (`statusClientClosedRequest` — client closed/aborted before response).
+  if (status === 499) {
+    return {
+      origin: 'api',
+      kind: 'backend-unavailable',
+      title: 'Request Cancelled',
+      message: `The request was cancelled before completion while trying to ${ACTION_LABELS[options.action]}. Check your positions before trying again.`,
+      status,
       detail,
     };
   }

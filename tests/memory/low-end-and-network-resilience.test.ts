@@ -101,7 +101,6 @@ test('2 GB-RAM conservation tier latches on memoryWarning and guards heavy prewa
   }
 
   const actionSheet = readSource('src/features/quotes/QuotesSymbolActionSheet.tsx');
-  const symbolDetails = readSource('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx');
   const startupBoot = readSource('src/features/chart/useChartSurfaceStartupBoot.ts');
   const sidebarHost = readSource('src/ui/components/SidebarDestinationHost.tsx');
   const slideLayer = readSource('src/ui/components/IosRetainedSlideLayer.tsx');
@@ -112,7 +111,6 @@ test('2 GB-RAM conservation tier latches on memoryWarning and guards heavy prewa
 
   assert.match(actionSheet, /quotes-symbol-action-sheet-android-frosted-surface/);
   assert.doesNotMatch(actionSheet, /blurMethod=[\s\S]{0,160}['"]dimezisBlurView/);
-  assert.doesNotMatch(symbolDetails, /<BlurView\b/);
   assert.match(startupBoot, /if \(shouldConserveDeviceMemory\(\)\) \{\s*return undefined;\s*\}/);
   assert.match(sidebarHost, /shouldConserveDeviceMemory\(\)/);
   assert.match(slideLayer, /React\.Children\.toArray\(props\.children\)\.length === 0/);

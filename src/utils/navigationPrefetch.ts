@@ -99,6 +99,7 @@ import { getMarginCalculationQueryKey } from '../query/calculators';
 // Import volume normalization helper so prefetched margin uses the same clamped lot size as Order Ticket.
 import { normalizeTradeVolume } from './tradeVolume';
 import { isLowBandwidthNetwork, isOfflineNetwork } from './networkQuality';
+import { notifyChartSurfacePrefetchReady } from '../features/chart/chartSurfacePrewarmController';
 
 // Prefetches the account summary for `login` into the active broker session's React Query cache.
 export function prefetchAccountSummary(login?: string) {
@@ -241,6 +242,15 @@ export function prefetchChartSelectionHistory(symbol: string, timeframe: string)
     normalizedTimeframe,
     initialLimit,
   );
+
+  // Notify a mounted hidden Chart surface as soon as the initial 120-bar
+  // real backend history lands in `candleMemoryCache`, without waiting for
+  // the parallel `/market-status` probe to finish.
+  void initialHistoryPromise.then((count) => {
+    if (count > 0 && isSessionQueryCacheNamespaceCurrent(cacheNamespace)) {
+      notifyChartSurfacePrefetchReady(normalizedSymbol, normalizedTimeframe);
+    }
+  });
 
   // On slow 2G/3G or high-RTT networks, avoid launching a concurrent market-status
   // probe + duplicate 500-bar upgrade alongside the initial 120-bar download.

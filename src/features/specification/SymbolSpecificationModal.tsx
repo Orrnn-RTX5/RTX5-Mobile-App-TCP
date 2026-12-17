@@ -62,6 +62,7 @@ import {
   type SpecificationSectionId,
   type SwapDayCell,
 } from './symbolSpecificationPresentation';
+import { Mt5PropertiesSurface } from './Mt5PropertiesSurface';
 
 // Props for the embeddable specification surface (used inside SymbolPropertiesScreen,
 // ChartSpecificationScreen, and SymbolSpecificationModal).
@@ -71,6 +72,8 @@ export interface SymbolSpecificationSurfaceProps {
   fallbackInstrument?: unknown;
   requestStatus?: 'idle' | 'loading' | 'ready' | 'unavailable' | 'error';
   scrollable?: boolean;
+  /** Visual presentation style: 'mt5' renders the flat MT5 Properties layout; 'institutional' renders grouped cards. */
+  variant?: 'institutional' | 'mt5';
   /** Hide the top identity card when the host screen already renders an editorial masthead. */
   showIdentityBanner?: boolean;
   /** Show horizontal section quick-jump pills below the KPI grid. */
@@ -609,8 +612,8 @@ const SessionsCard = React.memo(({
   </View>
 ));
 
-// Main embeddable institutional specification surface.
-export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProps> = React.memo(({
+// Main embeddable specification surface (supports both flat MT5 Properties and institutional cards).
+const InstitutionalSpecificationSurface: React.FC<SymbolSpecificationSurfaceProps> = React.memo(({
   symbol,
   instrument,
   fallbackInstrument,
@@ -1162,6 +1165,36 @@ export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProp
       {body}
     </ScrollView>
   );
+});
+
+export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProps> = React.memo((props) => {
+  if (props.variant === 'mt5') {
+    const mt5Body = (
+      <Mt5PropertiesSurface
+        symbol={props.symbol}
+        instrument={props.instrument}
+        fallbackInstrument={props.fallbackInstrument}
+        requestStatus={props.requestStatus}
+        onRetry={props.onRetry}
+      />
+    );
+    if (props.scrollable === false) {
+      return mt5Body;
+    }
+    return (
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: 24 }}
+        keyboardShouldPersistTaps="always"
+        canCancelContentTouches={Platform.OS === 'ios'}
+        showsVerticalScrollIndicator={false}
+      >
+        {mt5Body}
+      </ScrollView>
+    );
+  }
+
+  return <InstitutionalSpecificationSurface {...props} />;
 });
 
 // Full-screen slide-up dialog wrapper around SymbolSpecificationSurface.

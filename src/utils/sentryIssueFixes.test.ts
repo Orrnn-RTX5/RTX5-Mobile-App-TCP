@@ -34,17 +34,19 @@
 // =============================================================================
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
 import {
   abortAllInFlightTimedFetches,
+  abortInFlightSuspendableTimedFetches,
   applyIosLoopbackConnectionCloseHeader,
   clearApiLatencySamples,
   isAbortOrLifecycleSuspensionError,
+  isBackgroundSuspendableRequest,
   isLoopbackBridgeHttpUrl,
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
@@ -52,13 +54,18 @@ import {
   setTimedFetchOtaReloadQuiesced,
   timedFetch,
 } from './apiLatency';
-import { waitForLoopbackBridgeReady } from './loopbackBridgeReady';
+import {
+  abortInFlightLoopbackBridgeReadyProbe,
+  waitForLoopbackBridgeReady,
+} from './loopbackBridgeReady';
 import { fetchAllAccountOrders } from '../api/orders/orderHistory';
 import { fetchAccountDealHistory } from '../api/deals';
 import {
   __resetConnectionLatencyForTests,
   abortInFlightGatewayLatencyProbe,
+  GATEWAY_RESUME_PROBE_STAGGER_MS,
   probeGatewayLatencyOnce,
+  subscribeConnectionLatency,
 } from '../state/connectionLatency';
 import {
   __clearSuperAdminBrokerLogoCacheForTests,
@@ -645,17 +652,417 @@ test('RTX5-MOBILE-7 & RTX5-MOBILE-3: iOS loopback fetches send Connection: close
   assert.equal(dealPagesRequested, 1, 'fetchAccountDealHistory must halt before page 2 when suspended');
   setTimedFetchBackgroundSuspended(false);
 
-  // 5. Source contract: iOS `inactive` gates timedFetch in both root layout and AppProviders,
-  //    and loopback raw callers wire `applyIosLoopbackConnectionCloseHeader`.
+  // 5. Source contract: iOS `inactive` gates timedFetch and aborts in-flight non-mutating reads
+  //    in both root layout and AppProviders, and all loopback raw callers wire
+  //    `applyIosLoopbackConnectionCloseHeader`.
   const rootLayout = readSource('app/_layout.tsx');
   const appProviders = readSource('src/state/providers/AppProviders.tsx');
   const readySource = readSource('src/utils/loopbackBridgeReady.ts');
   const latencySource = readSource('src/state/connectionLatency.ts');
   const binaryTradeSource = readSource('src/api/ws/binaryTradeEvents.ts');
+  const startupPrewarmSource = readSource('src/utils/startupIoPrewarm.ts');
 
-  assert.match(rootLayout, /if \(Platform\.OS === 'ios' && nextState === 'inactive'\) \{\s*setTimedFetchBackgroundSuspended\(true\);\s*return;\s*\}/);
-  assert.match(appProviders, /if \(Platform\.OS === 'ios' && state === 'inactive'\) \{[\s\S]*?setTimedFetchBackgroundSuspended\(true\);\s*return;\s*\}/);
+  assert.match(
+    rootLayout,
+    /if \(Platform\.OS === 'ios' && nextState === 'inactive'\) \{\s*setTimedFetchBackgroundSuspended\(true\);\s*abortInFlightGatewayLatencyProbe\(\);\s*abortStartupIoPrewarmFetch\(\);\s*abortInFlightSuspendableTimedFetches\(\);\s*abortInFlightLoopbackBridgeReadyProbe\(\);\s*return;\s*\}/,
+  );
+  assert.match(
+    appProviders,
+    /if \(Platform\.OS === 'ios' && state === 'inactive'\) \{[\s\S]*?setTimedFetchBackgroundSuspended\(true\);\s*abortInFlightGatewayLatencyProbe\(\);\s*abortStartupIoPrewarmFetch\(\);\s*abortInFlightSuspendableTimedFetches\(\);\s*abortInFlightLoopbackBridgeReadyProbe\(\);\s*return;\s*\}/,
+  );
   assert.match(readySource, /applyIosLoopbackConnectionCloseHeader/);
   assert.match(latencySource, /applyIosLoopbackConnectionCloseHeader/);
-  assert.match(binaryTradeSource, /applyIosLoopbackConnectionCloseHeader/);
+  assert.match(binaryTradeSource, /applyIosLoopbackConnectionCloseHeader\(streamUrl,/);
+  assert.match(startupPrewarmSource, /applyIosLoopbackConnectionCloseHeader\(LOCAL_TCP_BRIDGE_STATUS_URL,/);
+});
+
+test('RTX5-MOBILE-3 & RTX5-MOBILE-C: read-only calculator POSTs are gated during background/inactive and abortInFlightSuspendableTimedFetches spares active trade mutations', async (t) => {
+  // 1. Pure classifier covers GET, HEAD, and calculator POSTs while excluding real mutations.
+  assert.equal(isBackgroundSuspendableRequest('GET', '/quotes'), true);
+  assert.equal(isBackgroundSuspendableRequest('HEAD', '/health'), true);
+  assert.equal(isBackgroundSuspendableRequest('POST', '/calculate/margin'), true);
+  assert.equal(isBackgroundSuspendableRequest('POST', 'http://127.0.0.1:18404/api/v2/calculate/margin'), true);
+  assert.equal(isBackgroundSuspendableRequest('POST', '/api/v2/calculate/profit?debug=1'), true);
+  assert.equal(isBackgroundSuspendableRequest('POST', '/orders'), false);
+  assert.equal(isBackgroundSuspendableRequest('POST', '/positions/41225178/close'), false);
+  assert.equal(isBackgroundSuspendableRequest('PUT', '/positions/41225178'), false);
+  assert.equal(isBackgroundSuspendableRequest('POST', '/auth/login'), false);
+
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  const abortedUrls: string[] = [];
+  let resolveTradeOrder!: (resp: Response) => void;
+
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    fetchCalls += 1;
+    const url = String(input);
+    if (url.includes('/orders')) {
+      return new Promise<Response>((resolveResp, reject) => {
+        resolveTradeOrder = resolveResp;
+        init?.signal?.addEventListener('abort', () => {
+          abortedUrls.push(url);
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+    }
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        abortedUrls.push(url);
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  }) as typeof fetch;
+
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    setTimedFetchBackgroundSuspended(false);
+    setTimedFetchOtaReloadQuiesced(false);
+    clearApiLatencySamples();
+  });
+
+  // 2. Start an in-flight quote GET, a margin calculator POST, and an active trade POST.
+  const quoteReq = timedFetch(
+    'http://127.0.0.1:18404/api/v2/quotes?symbols=XAUUSD',
+    { method: 'GET' },
+    { label: 'quotes.GET', method: 'GET', endpoint: '/quotes', source: 'apiClient', timeoutMs: 15_000 },
+  );
+  const calcReq = timedFetch(
+    'http://127.0.0.1:18404/api/v2/calculate/margin',
+    { method: 'POST' },
+    { label: 'calc.margin', method: 'POST', endpoint: '/calculate/margin', source: 'apiClient', timeoutMs: 15_000 },
+  );
+  const orderReq = timedFetch(
+    'http://127.0.0.1:18404/api/v2/orders',
+    { method: 'POST' },
+    { label: 'trade.POST', method: 'POST', endpoint: '/orders', source: 'trade', timeoutMs: 15_000 },
+  );
+
+  // 3. iOS enters `inactive`: suspend reads and abort ONLY suspendable requests.
+  setTimedFetchBackgroundSuspended(true);
+  const aborted = abortInFlightSuspendableTimedFetches();
+  assert.equal(aborted, 2, 'Only GET /quotes and POST /calculate/margin should abort on iOS inactive');
+
+  await assert.rejects(() => quoteReq, (err: unknown) => isAbortOrLifecycleSuspensionError(err));
+  await assert.rejects(() => calcReq, (err: unknown) => isAbortOrLifecycleSuspensionError(err));
+  assert.equal(abortedUrls.length, 2);
+
+  // 4. Brand-new POST /calculate/margin while suspended fails synchronously without native fetch.
+  const callsBeforeCalc = fetchCalls;
+  await assert.rejects(
+    () =>
+      timedFetch(
+        'http://127.0.0.1:18404/api/v2/calculate/margin',
+        { method: 'POST' },
+        { label: 'calc.margin', method: 'POST', endpoint: '/calculate/margin', source: 'apiClient' },
+      ),
+    (err: unknown) => isAbortOrLifecycleSuspensionError(err),
+  );
+  assert.equal(fetchCalls, callsBeforeCalc, 'Background-suspended calculator POST must never invoke native fetch');
+
+  // 5. The in-flight trade order mutation completes cleanly without being aborted on inactive.
+  resolveTradeOrder(new Response('{}', { status: 200 }));
+  const orderResp = await orderReq;
+  assert.equal(orderResp.status, 200);
+});
+
+test('RTX5-MOBILE-D: connectionLatency staggers post-suspend /api/tcp-client/status resume probe and iOS loader re-asserts SIGPIPE on activation + post-Frame-0', async (t) => {
+  const originalFetch = globalThis.fetch;
+  let fetchCount = 0;
+
+  globalThis.fetch = (async () => {
+    fetchCount += 1;
+    return new Response(JSON.stringify({ connected: true, avg_rtt_ms: 8.5 }), { status: 200 });
+  }) as typeof fetch;
+
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    setTimedFetchBackgroundSuspended(false);
+    setTimedFetchOtaReloadQuiesced(false);
+    __resetConnectionLatencyForTests();
+  });
+
+  // 1. Cold foreground subscribe probes immediately (zero launch delay).
+  const unsubscribe = subscribeConnectionLatency(() => undefined);
+  t.after(() => unsubscribe());
+  assert.equal(fetchCount, 1, 'Initial foreground subscribe should probe immediately');
+
+  // 2. Suspend via background/inactive gate, then resume: post-resume probe MUST stagger
+  //    rather than firing at 0ms while iOS NSURLSession/Go bridge are still waking up.
+  setTimedFetchBackgroundSuspended(true);
+  setTimedFetchBackgroundSuspended(false);
+  assert.equal(
+    fetchCount,
+    1,
+    'Resuming from background/inactive must stagger the first /api/tcp-client/status probe instead of firing at 0ms',
+  );
+
+  // 3. After `GATEWAY_RESUME_PROBE_STAGGER_MS`, the staggered probe executes cleanly.
+  await new Promise((resolveWait) => setTimeout(resolveWait, GATEWAY_RESUME_PROBE_STAGGER_MS + 80));
+  assert.equal(fetchCount, 2, 'Staggered post-resume probe should run after the resume settle window');
+
+  // 4. Native iOS bridge plugin re-asserts SIG_IGN after deferred Frame-0 Sentry init
+  //    (without re-introducing UIApplicationDidBecomeActiveNotification churn).
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  assert.match(bridgePlugin, /dispatch_after\(dispatch_time\(DISPATCH_TIME_NOW, \(int64_t\)\(1\.5 \* NSEC_PER_SEC\)\)[\s\S]*?signal\(SIGPIPE, SIG_IGN\);/);
+  assert.match(bridgePlugin, /dispatch_after\(dispatch_time\(DISPATCH_TIME_NOW, \(int64_t\)\(4\.0 \* NSEC_PER_SEC\)\)[\s\S]*?signal\(SIGPIPE, SIG_IGN\);/);
+});
+
+test('RTX5-MOBILE-B & RTX5-MOBILE-4: production sources ban ephemeral executeOnUIRuntimeSync closures, skip idle background sheet worklets, and keep ShakeToReport off Reanimated when expo-sensors reports unavailable', () => {
+  const walkProdFiles = (dir: string, acc: string[] = []): string[] => {
+    for (const entry of readdirSync(dir)) {
+      const fullPath = join(dir, entry);
+      const stat = statSync(fullPath);
+      if (stat.isDirectory()) {
+        walkProdFiles(fullPath, acc);
+      } else if (/\.(?:ts|tsx|js|jsx)$/.test(entry) && !entry.includes('.test.')) {
+        acc.push(fullPath);
+      }
+    }
+    return acc;
+  };
+
+  const prodFiles = [
+    ...walkProdFiles(resolve(process.cwd(), 'app')),
+    ...walkProdFiles(resolve(process.cwd(), 'src')),
+  ];
+  const syncWorkletViolations: string[] = [];
+  for (const filePath of prodFiles) {
+    const content = readFileSync(filePath, 'utf8');
+    if (/\bexecuteOnUIRuntimeSync\b|\brunOnUISync\b/.test(content)) {
+      syncWorkletViolations.push(filePath);
+    }
+  }
+  assert.deepEqual(
+    syncWorkletViolations,
+    [],
+    'Production sources must use hoisted module-level worklets with runOnUI instead of executeOnUIRuntimeSync/runOnUISync (`RTX5-MOBILE-B`)',
+  );
+
+  const quotesSheet = readSource('src/features/quotes/QuotesSymbolActionSheet.tsx');
+  assert.match(quotesSheet, /const writeHiddenValuesWorklet = \(/);
+  assert.match(quotesSheet, /const startOpenAnimationWorklet = \(/);
+  assert.match(quotesSheet, /const startCloseAnimationWorklet = \(/);
+  assert.match(quotesSheet, /const hasWrittenHiddenRef = useRef\(true\);/);
+  assert.match(quotesSheet, /if \(!isVisibleNow && !isClosingRef\.current && hasWrittenHiddenRef\.current\) \{\s*return;\s*\}/);
+
+  const actionSheet = readSource('src/ui/components/ActionSheet/ActionSheet.tsx');
+  assert.match(actionSheet, /const writeMt5ActionSheetValuesWorklet = \(/);
+  assert.match(actionSheet, /const startMt5ActionSheetEntryWorklet = \(/);
+  assert.match(actionSheet, /if \(shouldResetMt5OnUI\) \{\s*writeMt5ActionSheetValuesOnUI\(/);
+  assert.match(
+    actionSheet,
+    /if \(cachedConfigRef\.current\.actions\.length > 0\) \{\s*cachedConfigRef\.current = \{ \.\.\.cachedConfigRef\.current, actions: \[\] \};\s*refreshHiddenConfig\(\(revision\) => revision \+ 1\);\s*\}/,
+  );
+
+  const loginScreen = readSource('src/features/auth/LoginAccountScreen.tsx');
+  assert.match(loginScreen, /const runChoiceSheetOpenWorklet = \(/);
+  assert.match(loginScreen, /const runChoiceSheetCloseWorklet = \(/);
+  assert.match(loginScreen, /runOnUI\(runChoiceSheetOpenWorklet\)/);
+  assert.match(loginScreen, /runOnUI\(runChoiceSheetCloseWorklet\)/);
+
+  const shakeHost = readSource('src/features/settings/shakeToReport/ShakeToReportBugHost.tsx');
+  assert.match(shakeHost, /const UNAVAILABLE_SHAKE_SENSOR: ShakeSensor/);
+  assert.match(shakeHost, /return available \? accel : UNAVAILABLE_SHAKE_SENSOR;/);
+
+  // QuotesHeaderSearch keeps `collapsedLeft` inside a SharedValue so the first `onLayout`
+  // pass never stops/recreates `barAnimatedStyle` and drops RetainingSerializable + SerializableArray
+  // onto Hermes GC right before background `onTrimMemory` (`RTX5-MOBILE-B`).
+  const quotesSearch = readSource('src/features/quotes/QuotesHeaderSearch.tsx');
+  assert.match(quotesSearch, /const collapsedLeftShared = useSharedValue\(collapsedLeft\);/);
+  assert.match(quotesSearch, /left: collapsedLeftShared\.value \* \(1 - progress\.value\)/);
+  assert.match(quotesSearch, /if \(!hasOpenedOnceRef\.current\) \{\s*return undefined;\s*\}/);
+
+  // AppProviders also resets binary order fast-lane sockets on `background` for logged-out/guest
+  // users (`RTX5-MOBILE-3` Event 2), and `otaSessionQuiesce` aborts suspendable reads in Step 1 (`RTX5-MOBILE-4`).
+  const appProviders = readSource('src/state/providers/AppProviders.tsx');
+  assert.match(appProviders, /abortAllInFlightTimedFetches\(\);\s*resetBinaryOrderFastLaneSocket\(\);/);
+  const otaQuiesce = readSource('src/utils/otaSessionQuiesce.ts');
+  assert.match(otaQuiesce, /abortInFlightSuspendableTimedFetches\(\);/);
+});
+
+test('RTX5-MOBILE-P/N/H/C: loopback readiness probe coalesces concurrent callers, aborts in-flight fetch and sleep on lifecycle, backs off when tunnel redials, and Go/ObjC layers enforce zero-gap SIGPIPE guards', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    abortInFlightLoopbackBridgeReadyProbe();
+    setTimedFetchBackgroundSuspended(false);
+    setTimedFetchOtaReloadQuiesced(false);
+  });
+
+  // 1. Single-flight coalescing: two concurrent default callers share ONE probe
+  //    loop (3 probes total until `{ connected: true }`, not 6).
+  let coalescedProbes = 0;
+  globalThis.fetch = (async () => {
+    coalescedProbes += 1;
+    return new Response(
+      JSON.stringify({ connected: coalescedProbes >= 3 }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+  await Promise.all([
+    waitForLoopbackBridgeReady('ws://127.0.0.1:18404/ws/feed'),
+    waitForLoopbackBridgeReady('http://127.0.0.1:18404/api/v2'),
+  ]);
+  assert.equal(
+    coalescedProbes,
+    3,
+    'Concurrent default waitForLoopbackBridgeReady callers must coalesce onto a single probe loop',
+  );
+
+  // 2. Progressive backoff while listener answers `{ connected: false }`: the
+  //    default 500ms budget must produce only a handful of probes (120ms then
+  //    200ms sleeps), never a 30 Hz / 25ms storm.
+  let backoffProbes = 0;
+  globalThis.fetch = (async () => {
+    backoffProbes += 1;
+    return new Response(JSON.stringify({ connected: false }), { status: 200 });
+  }) as typeof fetch;
+  await waitForLoopbackBridgeReady('ws://127.0.0.1:18404/ws/feed');
+  assert.ok(
+    backoffProbes >= 1 && backoffProbes <= 5,
+    `Default disconnected polling must back off progressively (got ${backoffProbes} probes in 500ms)`,
+  );
+
+  // 3. Lifecycle abort of an in-flight probe fetch: `setTimedFetchBackgroundSuspended(true)`
+  //    (which notifies `subscribeTimedFetchLifecycle` listeners) aborts the fetch instantly.
+  let hangingFetchAborted = false;
+  globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        hangingFetchAborted = true;
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    })) as typeof fetch;
+  const hangingWait = waitForLoopbackBridgeReady('ws://127.0.0.1:18404/ws/feed', {
+    maxWaitMs: 5000,
+    pollIntervalMs: 25,
+    probeTimeoutMs: 4000,
+  });
+  await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+  setTimedFetchBackgroundSuspended(true);
+  const hangingStartedAt = Date.now();
+  await hangingWait;
+  assert.equal(hangingFetchAborted, true, 'Lifecycle suspension must abort the in-flight status probe fetch');
+  assert.ok(Date.now() - hangingStartedAt < 1000, 'Lifecycle-aborted probe wait must resolve promptly, not at maxWaitMs');
+  setTimedFetchBackgroundSuspended(false);
+
+  // 4. `abortInFlightLoopbackBridgeReadyProbe()` wakes a pending retry sleep
+  //    immediately instead of waiting out the poll interval.
+  let sleepProbes = 0;
+  globalThis.fetch = (async () => {
+    sleepProbes += 1;
+    return new Response(JSON.stringify({ connected: false }), { status: 200 });
+  }) as typeof fetch;
+  const sleepingWait = waitForLoopbackBridgeReady('ws://127.0.0.1:18404/ws/feed', {
+    maxWaitMs: 5000,
+    pollIntervalMs: 400,
+    probeTimeoutMs: 50,
+  });
+  await new Promise((resolveWait) => setTimeout(resolveWait, 30));
+  const abortedProbeCount = abortInFlightLoopbackBridgeReadyProbe();
+  assert.ok(abortedProbeCount >= 1, 'abortInFlightLoopbackBridgeReadyProbe must report the aborted probe loop');
+  const sleepAbortStartedAt = Date.now();
+  await sleepingWait;
+  assert.ok(Date.now() - sleepAbortStartedAt < 200, 'Aborted retry sleep must wake immediately, not after pollIntervalMs');
+  assert.ok(sleepProbes <= 2, 'Aborted probe loop must not fire further probes');
+
+  // 5. Source contracts: Go kernel-level SO_NOSIGPIPE on listener, accepted
+  //    conns, and every outbound dialer (clientcore + rtx5-tcp-protocol +
+  //    vendored copy used by `-mod=vendor` builds).
+  const clientCoreDarwin = readSource('native/rtx5-mobile-bridge/desktop-clients/clientcore/nosigpipe_darwin.go');
+  assert.match(clientCoreDarwin, /\/\/go:build darwin \|\| ios/);
+  assert.match(clientCoreDarwin, /syscall\.SetsockoptInt\(int\(fd\), syscall\.SOL_SOCKET, syscall\.SO_NOSIGPIPE, 1\)/);
+  assert.match(clientCoreDarwin, /func setConnNoSigPipe\(conn net\.Conn\)/);
+  const clientCoreOther = readSource('native/rtx5-mobile-bridge/desktop-clients/clientcore/nosigpipe_other.go');
+  assert.match(clientCoreOther, /\/\/go:build !darwin && !ios/);
+
+  const clientGo = readSource('native/rtx5-mobile-bridge/desktop-clients/clientcore/client.go');
+  assert.match(clientGo, /net\.ListenConfig\{Control: setSocketNoSigPipeControl\}/);
+  assert.match(clientGo, /setConnNoSigPipe\(conn\)/);
+  assert.match(clientGo, /listenLoopbackNoSigPipe\(/);
+
+  const protocolDarwin = readSource('native/rtx5-mobile-bridge/pkg/rtx5-tcp-protocol/nosigpipe_darwin.go');
+  assert.match(protocolDarwin, /syscall\.SO_NOSIGPIPE/);
+  const vendorDarwin = readSource('native/rtx5-mobile-bridge/desktop-clients/vendor/rtx5-tcp-protocol/nosigpipe_darwin.go');
+  assert.match(vendorDarwin, /syscall\.SO_NOSIGPIPE/);
+  const dialDefault = readSource('native/rtx5-mobile-bridge/pkg/rtx5-tcp-protocol/dial_default.go');
+  assert.match(dialDefault, /Control: setSocketNoSigPipeControl/);
+  const dialIos = readSource('native/rtx5-mobile-bridge/pkg/rtx5-tcp-protocol/dial_ios.go');
+  assert.match(dialIos, /func dialTCPNoSigPipe\(/);
+  assert.match(dialIos, /net\.Dialer\{Control: setSocketNoSigPipeControl\}/);
+  assert.doesNotMatch(dialIos, /net\.DialTimeout\(/);
+  const muxSession = readSource('native/rtx5-mobile-bridge/pkg/rtx5-tcp-protocol/mux_session.go');
+  assert.match(muxSession, /Control:\s+setSocketNoSigPipeControl/);
+  assert.match(muxSession, /NetDialContext:/);
+  const binaryOrderMux = readSource('native/rtx5-mobile-bridge/pkg/rtx5-tcp-protocol/binary_order_mux.go');
+  assert.ok(
+    (binaryOrderMux.match(/Control:\s+setSocketNoSigPipeControl/g) ?? []).length >= 2,
+    'Both raw binary gateway dialers must set SO_NOSIGPIPE control',
+  );
+
+  const iosBridgeGo = readSource('native/rtx5-mobile-bridge/desktop-clients/cmd/rtx5-mobile-bridge/ios_bridge.go');
+  assert.match(iosBridgeGo, /func Rtx5TrimMobileBridgeMemory\(\)\s*\{\s*signal\.Ignore\(syscall\.SIGPIPE\)/);
+
+  // 6. Source contracts: Obj-C loader wraps Sentry start + RNSentry init with a
+  //    synchronous next-line SIG_IGN restore, observes scene foreground, and
+  //    re-asserts SIG_IGN in handleMemoryWarning.
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  assert.match(bridgePlugin, /\+ \(void\)installSentrySigpipeGuard;/);
+  assert.match(bridgePlugin, /SEL startWithOptionsSel = @selector\(startWithOptions:\);/);
+  assert.match(bridgePlugin, /class_getClassMethod\(sentryCls, startWithOptionsSel\)/);
+  assert.match(bridgePlugin, /SEL startWithConfigureSel = @selector\(startWithConfigureOptions:\);/);
+  assert.match(bridgePlugin, /class_getClassMethod\(sentryCls, startWithConfigureSel\)/);
+  assert.match(bridgePlugin, /SEL initNativeSdkSel = NSSelectorFromString\(@"initNativeSdk:resolve:reject:"\);/);
+  assert.match(bridgePlugin, /class_getInstanceMethod\(rnSentryCls, initNativeSdkSel\)/);
+  assert.match(bridgePlugin, /imp_implementationWithBlock\(/);
+  // Regression guard: imp_implementationWithBlock never passes _cmd to the
+  // block, so a SEL block parameter shifts every argument by one register
+  // and crashes on launch. Blocks must take only (id selfObj, ...args) and
+  // forward the captured SEL variable to the original IMP instead.
+  const guardStartIdx = bridgePlugin.indexOf('+ (void)installSentrySigpipeGuard {');
+  assert.ok(guardStartIdx >= 0, 'installSentrySigpipeGuard definition must exist');
+  const nextMethodIdx = bridgePlugin.indexOf('+ (dispatch_queue_t)lifecycleQueue', guardStartIdx);
+  assert.ok(nextMethodIdx > guardStartIdx, 'installSentrySigpipeGuard section must be bounded');
+  const guardSection = bridgePlugin.slice(guardStartIdx, nextMethodIdx);
+  const guardBlockParams = [...guardSection.matchAll(/imp_implementationWithBlock\(\^([^)]*)\)/g)].map((m) => m[1]);
+  assert.equal(
+    guardBlockParams.length,
+    3,
+    'installSentrySigpipeGuard must wrap exactly three methods via imp_implementationWithBlock',
+  );
+  for (const params of guardBlockParams) {
+    assert.doesNotMatch(
+      params,
+      /\bSEL\b/,
+      `imp_implementationWithBlock block must not declare a SEL parameter (got: ^(${params}))`,
+    );
+  }
+  assert.doesNotMatch(guardSection, /imp_implementationWithBlock\(\^\(id selfObj, SEL /);
+  assert.match(guardSection, /gOrigSentryStartWithOptionsIMP\(selfObj, startWithOptionsSel, arg\);/);
+  assert.match(guardSection, /gOrigSentryStartWithConfigureIMP\(selfObj, startWithConfigureSel, arg\);/);
+  assert.match(guardSection, /gOrigRNSentryInitNativeSdkIMP\(selfObj, initNativeSdkSel, arg1, arg2, arg3\);/);
+  assert.match(bridgePlugin, /\[self installSentrySigpipeGuard\];/);
+  assert.match(bridgePlugin, /UISceneWillEnterForegroundNotification/);
+  assert.match(bridgePlugin, /handleMemoryWarning \{',\s*'  signal\(SIGPIPE, SIG_IGN\);/);
+  const origStartIdx = bridgePlugin.indexOf('gOrigSentryStartWithOptionsIMP(selfObj, startWithOptionsSel, arg);');
+  assert.ok(origStartIdx >= 0, 'Sentry startWithOptions wrapper must invoke the original IMP');
+  const restoredIdx = bridgePlugin.indexOf('signal(SIGPIPE, SIG_IGN);', origStartIdx);
+  assert.ok(
+    restoredIdx > origStartIdx && restoredIdx - origStartIdx < 200,
+    'SIG_IGN must be restored synchronously on the next line after the original Sentry start IMP returns (zero-ms race window)',
+  );
+
+  // 7. Source contracts: lifecycle callers abort in-flight loopback probes.
+  const quiesceSource = readSource('src/utils/otaSessionQuiesce.ts');
+  assert.match(quiesceSource, /abortInFlightLoopbackBridgeReadyProbe\(\)/);
+  const readySource = readSource('src/utils/loopbackBridgeReady.ts');
+  assert.match(readySource, /export function abortInFlightLoopbackBridgeReadyProbe\(\)/);
+  assert.match(readySource, /subscribeTimedFetchLifecycle\(/);
+  assert.match(readySource, /DEFAULT_POLL_INTERVAL_MS = 80/);
 });

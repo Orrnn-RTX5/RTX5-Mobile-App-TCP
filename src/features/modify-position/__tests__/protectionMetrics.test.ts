@@ -1276,17 +1276,53 @@ test('dark and light palettes differ on surface and text tokens', () => {
   }
 });
 
-test('palette spot values match the institutional design tokens', () => {
+test('palette spot values match the app GDark and GLight design tokens', () => {
   const dark = getModifyPositionPalette(true);
   const light = getModifyPositionPalette(false);
-  assert.equal(dark.dockBg, '#161618');
-  assert.equal(light.dockBg, '#FFFFFF');
+  assert.equal(dark.dockBg, '#121212');
+  assert.equal(light.dockBg, '#F2F4F8');
   assert.equal(dark.statusLiveDot, '#22C55E');
   assert.equal(light.statusLiveDot, '#16A34A');
   assert.equal(dark.inlineErrorText, '#FCA5A5');
   assert.equal(light.inlineErrorText, '#DC2626');
-  assert.equal(dark.primaryCtaGradientStart, '#4B8DFF');
-  assert.equal(light.primaryCtaGradientStart, '#3B82F6');
+  assert.equal(dark.primaryCtaGradientStart, '#5B95FF');
+  assert.equal(light.primaryCtaGradientStart, '#2563EB');
+});
+
+test('plane Modify Position layout omits PositionContextStrip, symbol dot, card boxes, and drop shadows', () => {
+  const modalSource = readFileSync(path.join(featureDir, 'ModifyPositionModal.tsx'), 'utf8');
+  const formSource = readFileSync(path.join(featureDir, 'ModifyPositionForm.tsx'), 'utf8');
+  const quoteStripSource = readFileSync(path.join(featureDir, 'LiveQuoteStrip.tsx'), 'utf8');
+  const chartSource = readFileSync(path.join(featureDir, 'MiniTickChart.tsx'), 'utf8');
+
+  assert.doesNotMatch(modalSource, /PositionContextStrip/);
+  assert.doesNotMatch(modalSource, /liveDot/);
+  for (const [name, src] of [
+    ['ModifyPositionModal.tsx', modalSource],
+    ['ModifyPositionForm.tsx', formSource],
+    ['LiveQuoteStrip.tsx', quoteStripSource],
+    ['MiniTickChart.tsx', chartSource],
+  ] as const) {
+    assert.doesNotMatch(src, /shadowColor|shadowOpacity|shadowRadius|shadowOffset/, `${name} must not render drop shadows`);
+    assert.doesNotMatch(src, /elevation:\s*[1-9]/, `${name} must not render Android card elevation`);
+  }
+});
+
+test('SL/TP section renders bidirectional Price + Points inputs without preset chips or live badges', () => {
+  const formSource = readFileSync(path.join(featureDir, 'ModifyPositionForm.tsx'), 'utf8');
+
+  // Bidirectional Points inputs + unit labels are actively wired (never voided).
+  assert.doesNotMatch(formSource, /void\s+(slPointsDisplay|tpPointsDisplay|pointsDisabled|onSlPointsChange|onTpPointsChange)/);
+  assert.ok(formSource.includes('accessibilityLabel="Stop Loss points"'), 'SL points input must be rendered');
+  assert.ok(formSource.includes('accessibilityLabel="Take Profit points"'), 'TP points input must be rendered');
+  assert.equal(formSource.split('keyboardType="number-pad"').length - 1, 2, 'both SL and TP points inputs use number-pad');
+  assert.ok(formSource.includes('onSlPointsChange('), 'SL points input must invoke onSlPointsChange');
+  assert.ok(formSource.includes('onTpPointsChange('), 'TP points input must invoke onTpPointsChange');
+  assert.ok(formSource.includes('editable={pointsEditable}'), 'points inputs respect pointsDisabled and isSubmitting');
+  assert.equal(formSource.split('\n                  points\n').length - 1, 2, 'both SL and TP columns show the points unit label');
+
+  // Preset pip chips, LIVE badges, semantic dots, and telemetry rows are omitted.
+  assert.doesNotMatch(formSource, /PROTECTION_PRESET_PIPS|presetRow|telemetryRow|LIVE PREVIEW|livePillText|semanticDot/);
 });
 
 test('buy and sell surfaces differ inside each palette mode', () => {

@@ -79,6 +79,22 @@ type Props = Readonly<{ active?: boolean; insetsTop: number; insetsBottom: numbe
 
 const subscribeSession = (notify: () => void) => subscribeActiveBrokerSession(() => notify());
 
+// Short-lived per-session cache for broker bug-report options so reopening
+// Report a Bug renders ready immediately with zero vertical layout shift.
+const BUG_REPORT_OPTIONS_CACHE_TTL_MS = 5 * 60 * 1000;
+const bugReportOptionsCache = new Map<string, { options: BugReportOptions; cachedAt: number }>();
+
+const readCachedBugReportOptions = (scope: string): BugReportOptions | undefined => {
+  if (!scope || scope === 'signed-out') return undefined;
+  const entry = bugReportOptionsCache.get(scope);
+  if (!entry) return undefined;
+  if (Date.now() - entry.cachedAt > BUG_REPORT_OPTIONS_CACHE_TTL_MS) {
+    bugReportOptionsCache.delete(scope);
+    return undefined;
+  }
+  return entry.options;
+};
+
 const emptyDraft = (): BugReportDraft => ({ title: '', description: '', category: '', severity: '', attachments: [] });
 
 // Picks the backend-required default category (Category is hidden from the UI).
@@ -125,11 +141,18 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
   const sessionScope = useSyncExternalStore(subscribeSession, bugReportDraftScope, bugReportDraftScope);
   const scopeRef = useRef(sessionScope);
 
-  const [draft, setDraft] = useState<BugReportDraft>(() =>
-    visibleDraft(readBugReportDraft(sessionScope) ?? { ...emptyDraft(), context: takeBugReportContext(pathname) }),
-  );
-  const [options, setOptions] = useState<BugReportOptions>();
-  const [optionsLoading, setOptionsLoading] = useState(true);
+  const initialCachedOptions = readCachedBugReportOptions(sessionScope);
+  const [draft, setDraft] = useState<BugReportDraft>(() => {
+    const base = visibleDraft(readBugReportDraft(sessionScope) ?? { ...emptyDraft(), context: takeBugReportContext(pathname) });
+    if (!initialCachedOptions) return base;
+    return {
+      ...base,
+      category: base.category || defaultCategory(initialCachedOptions.categories),
+      severity: base.severity || defaultSeverity(initialCachedOptions.severities),
+    };
+  });
+  const [options, setOptions] = useState<BugReportOptions | undefined>(() => initialCachedOptions);
+  const [optionsLoading, setOptionsLoading] = useState(() => !initialCachedOptions);
   const [optionsFailure, setOptionsFailure] = useState<BugReportError>();
   const [optionsAttempt, setOptionsAttempt] = useState(0);
   const [errors, setErrors] = useState<BugReportValidationErrors>({});
@@ -205,20 +228,31 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     if (!active) return;
     const controller = new AbortController();
     const requestScope = sessionScope;
-    setOptions(undefined);
-    setOptionsLoading(true);
-    setOptionsFailure(undefined);
+    const cached = optionsAttempt === 0 ? readCachedBugReportOptions(requestScope) : undefined;
+    if (cached) {
+      setOptions(cached);
+      setOptionsLoading(false);
+      setOptionsFailure(undefined);
+    } else {
+      setOptions(undefined);
+      setOptionsLoading(true);
+      setOptionsFailure(undefined);
+    }
     void loadBugReportOptions(undefined, { signal: controller.signal })
       .then((loaded) => {
         if (controller.signal.aborted || requestScope !== bugReportDraftScope()) return;
+        if (requestScope && requestScope !== 'signed-out') {
+          bugReportOptionsCache.set(requestScope, { options: loaded, cachedAt: Date.now() });
+        }
         setOptions(loaded);
+        setOptionsFailure(undefined);
         updateDraft({
           category: defaultCategory(loaded.categories),
           severity: defaultSeverity(loaded.severities),
         });
       })
       .catch((error) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !cached) {
           setOptionsFailure(
             error instanceof BugReportError
               ? error
@@ -668,7 +702,11 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
           </View>
         </ScrollView>
       ) : (
-        <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          enabled={Platform.OS === 'ios'}
+        >
           <ScrollView
             ref={scrollRef}
             contentContainerStyle={[styles.content, { paddingBottom: Math.max(insetsBottom, 24) + 12 }]}
@@ -692,14 +730,9 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
               </View>
             </View>
 
-            {/* Status banners: loading, options error, broker disabled, or investor read-only */}
-            {optionsLoading ? (
-              <View style={styles.loading} accessibilityLiveRegion="polite">
-                <ActivityIndicator size="small" color={styles.accent.color} />
-                <Text style={[styles.help, styles.flex]}>{t('Loading report options...')}</Text>
-              </View>
-            ) : null}
-
+            {/* Status banners: options error, broker disabled, or investor read-only.
+                Avoid inserting a transient loading banner above Card 1 so opening
+                Report a Bug never vertically shifts/shrinks once options resolve. */}
             {optionsFailure ? (
               <View style={styles.errorPanel} accessibilityLiveRegion="polite">
                 <View style={styles.errorHeaderRow}>

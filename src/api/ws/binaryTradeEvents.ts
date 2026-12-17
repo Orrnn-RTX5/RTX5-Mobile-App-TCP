@@ -572,14 +572,18 @@ export class BinaryTradeEventSubscriber {
 
     let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     try {
-      const resp = await fetch(`${origin}/__rtx5_binary_stream?only=trade`, {
-        method: 'GET',
-        signal: controller.signal,
-        headers: {
-          Accept: 'application/octet-stream',
-        },
-        cache: 'no-store',
-      });
+      const streamUrl = `${origin}/__rtx5_binary_stream?only=trade`;
+      const resp = await fetch(
+        streamUrl,
+        applyIosLoopbackConnectionCloseHeader(streamUrl, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: {
+            Accept: 'application/octet-stream',
+          },
+          cache: 'no-store',
+        }),
+      );
 
       if (!resp.ok || !resp.body || typeof resp.body.getReader !== 'function') {
         if (resp.ok) {

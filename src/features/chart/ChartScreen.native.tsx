@@ -35,7 +35,7 @@
 //    h. Switching symbol / timeframe / data source ("context"): a cache of recently painted charts
 //       lets the WebView show cached candles at once instead of rebuilding.
 //    i. Menus and launchers: chart type, drawing tools sheet, settings, Objects, Calculator,
-//       Analytics and Specification screens.
+//       and Analytics screens.
 //    j. Chart options pushed to the WebView: separators, theme, crosshair, scrolling.
 //    k. Loading / error / "No market data" states, then the bridge itself: building the chart, the
 //       live price painter (batched once per frame), full data sync with paint tokens the WebView
@@ -205,6 +205,7 @@ import {
   type ChartTradeVolumeDisplayMode,
   type ChartVisualType,
   type ThemeMode,
+  flushUserPreferencesPersistence,
   resolveChartColorsForTheme,
   useUserPreferences,
 } from '../../state/userPreferences';
@@ -354,6 +355,13 @@ import { appQueryClient } from '../../state/providers/AppProviders';
 import { getOrrnnDemoPublicCandleQueryKey } from '../../domain/candles/query/orrnnDemoPublicCandles';
 import { createChartTimeframeTransition } from './chartTimeframeTransition';
 import { shouldRetainNativeChartSurface, type PaintedChartSurfaceScope } from './nativeChartSurfaceRetention';
+import {
+  getChartSurfacePrefetchReadyEvent,
+  getChartSurfacePrewarmRequest,
+  subscribeChartSurfacePrefetchReady,
+  subscribeChartSurfacePrewarm,
+  subscribeChartSurfacePreviewCancel,
+} from './chartSurfacePrewarmController';
 
 // Candle cleaning before drawing, Renko bricks (a chart type made of equal-size boxes), and
 // helpers that find gaps between candles.
@@ -672,12 +680,23 @@ const getSentimentForSymbol = (symbol: string) => {
 // Lazy-loaded chart WebView payload: avoids assembling and hashing the 1.5 MB
 // inline HTML/JS chart bundle until `chartSurfaceReady` actually activates.
 const EMPTY_CHART_SOURCE = { html: '', baseUrl: 'about:blank' } as const;
+const IS_DEV_CHART_WEBVIEW = typeof __DEV__ !== 'undefined' && __DEV__;
 let cachedChartWebViewPayload: {
   source: { html: string; baseUrl: string };
   devSourceKey: string;
+  rawHtml?: string;
 } | null = null;
 
 function getChartWebViewPayload() {
+  if (
+    IS_DEV_CHART_WEBVIEW &&
+    cachedChartWebViewPayload &&
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    (require('./rendering/ChartWebViewHtml') as typeof import('./rendering/ChartWebViewHtml')).CH_HTML !==
+      cachedChartWebViewPayload.rawHtml
+  ) {
+    cachedChartWebViewPayload = null;
+  }
   if (!cachedChartWebViewPayload) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { CH_HTML } = require('./rendering/ChartWebViewHtml') as typeof import('./rendering/ChartWebViewHtml');
@@ -690,6 +709,7 @@ function getChartWebViewPayload() {
         'chart-native-webview',
         typeof __DEV__ !== 'undefined' && __DEV__ ? hashDevRefreshSource(html) : '',
       ),
+      ...(IS_DEV_CHART_WEBVIEW ? { rawHtml: CH_HTML } : {}),
     };
   }
   return cachedChartWebViewPayload;
@@ -1362,10 +1382,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartTradeVolumeDisplayMode,
     chartLockAll,
     chartHideAll,
+    tradeSoundsEnabled,
     isLoggedIn,
     selectedBrokerId,
     setChartLockAll,
     setChartHideAll,
+    setTradeSoundsEnabled,
     setChartDrawingRecordsForSymbol,
     removeQuoteSymbol,
   } = useUserPreferences(
@@ -1398,10 +1420,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       setChartTradeVolumeDisplayMode: state.setChartTradeVolumeDisplayMode,
       chartLockAll: state.chartLockAll,
       chartHideAll: state.chartHideAll,
+      tradeSoundsEnabled: state.tradeSoundsEnabled,
       isLoggedIn: state.isLoggedIn,
       selectedBrokerId: state.brokerId,
       setChartLockAll: state.setChartLockAll,
       setChartHideAll: state.setChartHideAll,
+      setTradeSoundsEnabled: state.setTradeSoundsEnabled,
       setChartDrawingRecordsForSymbol: state.setChartDrawingRecordsForSymbol,
       removeQuoteSymbol: state.removeQuoteSymbol,
     })),
@@ -4351,6 +4375,49 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     shouldApplyClosedCandlePolicy,
   ]);
 
+  // Reads real, session-scoped backend history already warmed in RAM (for example
+  // by Quotes ActionSheet prefetch or idle watchlist warm-up before Chart gains
+  // React focus). Strictly requires committed backend history via
+  // `candleMemoryCache.getCommittedHistory()` (which rejects live-tick-only
+  // bootstrap entries even after provenance fields are stripped into public
+  // candle objects) and never fabricates candles or bypasses missing/stale data.
+  const readPrefetchedMemoryChartCandles = useCallback(() => {
+    if (!chartMarketDataCacheNamespace) {
+      return EMPTY_DISPLAY_CANDLES;
+    }
+
+    const rawCached = isPublicDemoMarket
+      ? appQueryClient.getQueryData<ReturnType<typeof sanitizeCandlesForChart>>(
+        getOrrnnDemoPublicCandleQueryKey(chartSymbol, chartTimeframe),
+      ) ?? EMPTY_DISPLAY_CANDLES
+      : isLoggedIn && Boolean(activeChartSessionCacheNamespace)
+        ? candleMemoryCache.getCommittedHistory(chartSymbol, chartTimeframe)
+        : EMPTY_DISPLAY_CANDLES;
+
+    if (rawCached.length === 0) {
+      return EMPTY_DISPLAY_CANDLES;
+    }
+
+    const sanitized = sanitizeCandlesForChart(rawCached, {
+      timeframe: chartTimeframe,
+      pruneSyntheticFlatLiveTail: shouldApplyClosedCandlePolicy,
+      closedMarketSessionClose: shouldApplyClosedCandlePolicy
+        ? closedCandlePolicySessionClose
+        : undefined,
+    });
+
+    return sanitized.length > 0 ? sanitized : EMPTY_DISPLAY_CANDLES;
+  }, [
+    activeChartSessionCacheNamespace,
+    chartMarketDataCacheNamespace,
+    chartSymbol,
+    chartTimeframe,
+    closedCandlePolicySessionClose,
+    isLoggedIn,
+    isPublicDemoMarket,
+    shouldApplyClosedCandlePolicy,
+  ]);
+
   // The drawings to show on this chart, also checked against the current price range. The
   // signature below is a text copy used to see when the drawings changed.
   const chartDrawingRecords = useMemo(
@@ -4788,11 +4855,39 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   );
 
   // The last good bid/ask remembered for this account and symbol (null if it is for another one).
-  const retainedChartTradeDisplayQuote =
-    readExactChartQuoteForScope(
+  // When switching symbols from Quotes while Chart is still hidden, reuse the
+  // current symbol's fresh, non-stale live backend quote snapshot so the footer
+  // never flashes "---" on Frame 0 while keeping "---" whenever backend quotes
+  // are absent or stale.
+  const readFreshScopedChartQuote = useCallback(() => {
+    const retained = readExactChartQuoteForScope(
       chartTradeDisplayQuoteScopeKey,
       retainedChartTradeDisplayQuoteRef.current,
     );
+    if (retained) {
+      return retained;
+    }
+
+    if (!chartMarketDataCacheNamespace) {
+      return null;
+    }
+
+    const liveSnapshot = getCurrentLiveQuoteSnapshot(chartSymbol);
+    if (
+      !liveSnapshot ||
+      liveSnapshot.stale === true ||
+      !hasLiveQuoteFeedData(liveSnapshot)
+    ) {
+      return null;
+    }
+
+    return captureExactChartQuote(
+      chartTradeDisplayQuoteScopeKey,
+      liveSnapshot as ExactChartQuoteInput,
+    );
+  }, [chartMarketDataCacheNamespace, chartSymbol, chartTradeDisplayQuoteScopeKey]);
+
+  const retainedChartTradeDisplayQuote = readFreshScopedChartQuote();
 
   // Display-only fallback: the inactive footer keeps its last exact Bid/Ask
   // instead of painting "---". Order execution still uses the live quote and
@@ -9988,6 +10083,29 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     commit: (activated: boolean) => void;
   } | null>(null);
 
+  // Speculative hidden WebView pre-paint triggered while a Quotes symbol
+  // ActionSheet is open (before the user taps "Chart"). Uses negative requestIds
+  // so replies can never collide with foreground picker warm switches.
+  const hiddenQuotesPreviewSeqRef = useRef(1);
+  const hiddenQuotesPreviewRef = useRef<{
+    requestId: number;
+    symbol: string;
+    timeframe: string;
+    sourceDataContextSig: string;
+    dataContextSig: string;
+    paintToken: string;
+    generation: number;
+    visualShellSig: string;
+    cacheNamespace: string;
+    displayDecimals: number;
+    candles: ReturnType<typeof sanitizeCandlesForChart>;
+    seriesSnapshot: ReturnType<typeof buildChartSeriesSnapshot>;
+    settled: boolean;
+    timeout: ReturnType<typeof setTimeout> | null;
+  } | null>(null);
+  const tryPrepaintHiddenQuotesPreviewRef = useRef<() => void>(() => { });
+  const restoreHiddenQuotesPreviewRef = useRef<() => void>(() => { });
+
   // Context whose normal full candle replacement was put on hold while a warm switch runs.
   const deferredChartContextFullReplacementRef = useRef('');
 
@@ -10066,6 +10184,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const shouldDeferOutgoingChartContextFullReplacement = useCallback((
     dataContextSig: string,
   ) => {
+    const hiddenPreview = hiddenQuotesPreviewRef.current;
+    if (
+      hiddenPreview
+      && !isScreenFocusedRef.current
+      && hiddenPreview.sourceDataContextSig === dataContextSig
+    ) {
+      return true;
+    }
+
     const pending = pendingChartContextActivationRef.current;
 
     // No switch is waiting, or it starts from another context: redraw normally.
@@ -10227,9 +10354,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       ? readRenderableCanonicalCandles()
       : EMPTY_DISPLAY_CANDLES;
 
+  const chartMetaPrefetchedCandles =
+    !chartMetaLiveLastCandle && chartMetaCanonicalCandles.length === 0 && chartMarketDataCacheNamespace
+      ? readPrefetchedMemoryChartCandles()
+      : EMPTY_DISPLAY_CANDLES;
+
+  const chartMetaFallbackCandles = chartMetaCanonicalCandles.length > 0
+    ? chartMetaCanonicalCandles
+    : chartMetaPrefetchedCandles;
+
   // Pick the newest candle from the store, and use the live one when we have it.
-  const chartMetaCanonicalLastCandle = chartMetaCanonicalCandles.length > 0
-    ? chartMetaCanonicalCandles[chartMetaCanonicalCandles.length - 1]
+  const chartMetaCanonicalLastCandle = chartMetaFallbackCandles.length > 0
+    ? chartMetaFallbackCandles[chartMetaFallbackCandles.length - 1]
     : null;
 
   const chartMetaLastCandle = chartMetaLiveLastCandle ?? chartMetaCanonicalLastCandle;
@@ -11843,26 +11979,6 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   }, [chartSymbol]);
 
   /**
-   * Action handler for opening the Contract Specification screen for the current symbol.
-   */
-  const handleOpenChartSpecification = useCallback(() => {
-    // Same quick-launch pattern for the Contract Specification page.
-    runImmediateAction('chart.specification.open', () => {
-      const launchRevision = showChartActionLaunch('specification', chartSymbol);
-      scheduleChartActionLaunchNavigation(launchRevision, () => {
-        try {
-          router.push({
-            pathname: '/chart/specification',
-            params: { launchRevision: String(launchRevision), symbol: chartSymbol },
-          });
-        } catch {
-          hideChartActionLaunch(launchRevision);
-        }
-      });
-    });
-  }, [chartSymbol]);
-
-  /**
    * Action handler for opening the Level 2 Depth of Market (DOM) screen for the current symbol.
    */
   const handleOpenChartDom = useCallback(() => {
@@ -11890,7 +12006,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   /**
    * Defines the list of actions available in the Chart's More (3-dot) menu.
    * This includes options to toggle UI elements like the Volume Bar, change Chart Type,
-   * and navigate to related screens (Analytics, Specification, etc.).
+   * and navigate to related screens (Analytics, etc.).
    */
   const chartMoreActions = useMemo(
     () => [
@@ -11940,6 +12056,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         icon: <Ionicons name="move-outline" size={20} color={TEXT_MUTED} />,
         muted: chartDisplay.movableSymbolHeader === true,
         onPress: () => handleToggleChartDisplayAction('movableSymbolHeader'),
+      },
+
+      // Trade execution sound toggle: mutes or restores Buy, Sell, and Close trade confirmation sounds.
+      {
+        label: t(tradeSoundsEnabled ? 'Mute Trade Sound' : 'Enable Trade Sound'),
+        icon: (
+          <Ionicons
+            name={tradeSoundsEnabled ? 'volume-mute-outline' : 'volume-high-outline'}
+            size={20}
+            color={TEXT_MUTED}
+          />
+        ),
+        onPress: () => setTradeSoundsEnabled(!tradeSoundsEnabled),
       },
 
       // Conditional action: Toggles the drawing tools sidebar when the chart is in fullscreen mode
@@ -11994,6 +12123,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       isChartExpanded,
       setChartViewportShowDrawingToolbar,
       setChartViewportShowVolumePane,
+      setTradeSoundsEnabled,
+      tradeSoundsEnabled,
       hasChartVolumeEnabled,
       isBarReplayAllowed,
       replayBridge.isReplayActive,
@@ -12190,15 +12321,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         runImmediateAction('chart.oneClick.toggle', () => {
           const currentState = useUserPreferences.getState();
 
-          // Turning on One-Click or first time before disclaimer acceptance: show the risk notice.
-          if (!currentState.oneClickAccepted || !currentState.oneClickDisclaimerAccepted) {
+          // Show the One-Click risk disclaimer only once per account (until accepted).
+          if (!currentState.oneClickDisclaimerAccepted) {
             requestOneClickRiskDisclaimer();
             setShowOneClickDisclaimer(true);
             return;
           }
 
-          // Later taps switch One Click trading off.
-          setOneClickAccepted(false);
+          // Once accepted for this account, toggle One-Click directly without re-showing the popup.
+          setOneClickAccepted(!currentState.oneClickAccepted);
         });
       },
       drawings: handleOpenDrawingTools,
@@ -12861,12 +12992,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       aggressive = false,
       options?: { skipWebViewInject?: boolean },
     ) => {
-      const keepSig = chartDataContextSigRef.current;
-      const lru = paintedChartContextLruRef.current;
-      const kept = keepSig ? lru.get(keepSig) : undefined;
-      lru.clear();
-      if (keepSig && kept) {
-        lru.set(keepSig, kept);
+      if (aggressive) {
+        const keepSig = chartDataContextSigRef.current;
+        const lru = paintedChartContextLruRef.current;
+        const kept = keepSig ? lru.get(keepSig) : undefined;
+        lru.clear();
+        if (keepSig && kept) {
+          lru.set(keepSig, kept);
+        }
       }
       pruneChartWindowDrawingHistories(true);
       if (options?.skipWebViewInject) {
@@ -12901,7 +13034,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           true;
         `);
       } catch (_trimError) { }
-      if (Platform.OS === 'android') {
+      if (aggressive && Platform.OS === 'android') {
         try {
           (webViewRef.current as { clearCache?: (includeDiskFiles: boolean) => void } | null)?.clearCache?.(true);
         } catch (_clearCacheError) { }
@@ -12909,6 +13042,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     };
     const trimIosWebViewMemory = () => trimWebViewMemoryInternal(true);
     trimChartWebViewMemoryRef.current = (aggressive = false) => trimWebViewMemoryInternal(aggressive);
+
+    let cancelIdleAndroidCanvasRestore: (() => void) | null = null;
+    const clearIdleAndroidCanvasRestore = () => {
+      if (cancelIdleAndroidCanvasRestore) {
+        cancelIdleAndroidCanvasRestore();
+        cancelIdleAndroidCanvasRestore = null;
+      }
+    };
 
     let wasBackgrounded = AppState.currentState === 'background';
     const subscription = AppState.addEventListener('change', (state) => {
@@ -12918,6 +13059,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       if (state !== 'active') {
         wasBackgrounded = true;
         clearDeferredForegroundOverlayRefresh();
+        clearIdleAndroidCanvasRestore();
         if (state === 'background') {
           // On true iOS background, skip waking WKWebView XPC: the in-document
           // visibilitychange/pagehide listener trims natively with zero IPC.
@@ -12946,6 +13088,28 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         }
         requestChartViewportRecovery(Platform.OS === 'ios' ? 1 : 3);
         paintCanonicalLiveTickRef.current?.(true);
+      } else if (Platform.OS === 'android' && !shouldConserveDeviceMemory()) {
+        // After backgrounding collapsed the hidden Android chart canvases to save RAM,
+        // quietly restore them once the resumed foreground tab finishes painting so the
+        // next Chart tab tap reveals full candles on Frame 0 with zero blank delay.
+        clearIdleAndroidCanvasRestore();
+        cancelIdleAndroidCanvasRestore = scheduleIdleWork(
+          () => {
+            cancelIdleAndroidCanvasRestore = null;
+            if (!isAppForegroundRef.current || !webViewReadyRef.current || shouldConserveDeviceMemory()) {
+              return;
+            }
+            try {
+              webViewRef.current?.injectJavaScript(`
+                if (typeof window.restoreHiddenAndroidChartCanvases === 'function') {
+                  window.restoreHiddenAndroidChartCanvases();
+                }
+                true;
+              `);
+            } catch (_restoreErr) { }
+          },
+          { delayMs: 400, timeoutMs: 1200 },
+        );
       }
     });
 
@@ -12970,7 +13134,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           };
         }
         trimWebViewMemoryInternal(
-          reason !== 'background' && (reason as string) !== 'tradeClose' ? true : !isScreenFocusedRef.current,
+          (reason as string) === 'tradeClose'
+            ? false
+            : reason !== 'background'
+              ? true
+              : !isScreenFocusedRef.current,
           { skipWebViewInject: reason === 'background' && Platform.OS === 'ios' },
         );
       }
@@ -12978,6 +13146,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     return () => {
       clearDeferredForegroundOverlayRefresh();
+      clearIdleAndroidCanvasRestore();
       subscription.remove();
       memoryWarningSub?.remove();
       unsubscribeMemoryPressure();
@@ -12994,7 +13163,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         clearTimeout(deferredForegroundOverlayRefreshTimerRef.current);
         deferredForegroundOverlayRefreshTimerRef.current = null;
       }
-      trimChartWebViewMemoryRef.current(Platform.OS === 'android');
+      trimChartWebViewMemoryRef.current(false);
     }
     wasChartFocusedForTrimRef.current = isScreenFocused;
   }, [isScreenFocused]);
@@ -13649,13 +13818,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       },
     );
 
-    const hasCanonicalHistoryCandles = resolveHasCanonicalHistoryCandles();
+    const prefetchedMemoryCandles = baseCandles.length === 0
+      ? readPrefetchedMemoryChartCandles()
+      : EMPTY_DISPLAY_CANDLES;
+    const effectiveBaseCandles = baseCandles.length > 0
+      ? baseCandles
+      : prefetchedMemoryCandles;
+
+    const hasCanonicalHistoryCandles =
+      resolveHasCanonicalHistoryCandles() || prefetchedMemoryCandles.length > 0;
 
     // The latest live price for exactly this symbol and data source.
-    const exactQuote = readExactChartQuoteForScope(
-      chartTradeDisplayQuoteScopeKey,
-      retainedChartTradeDisplayQuoteRef.current,
-    );
+    const exactQuote = readFreshScopedChartQuote();
 
     // Market closed: no forming live candle.
     if (isChartMarketClosed) {
@@ -13664,12 +13838,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
       // Market open: add the live Bid to the forming candle.
     } else if (exactQuote) {
-      accumulateCurrentChartBid(exactQuote, baseCandles);
+      accumulateCurrentChartBid(exactQuote, effectiveBaseCandles);
     }
 
     // Merge the forming candle into the list (replace the last one or add a new one).
     const projection = projectChartLiveTickCandles(
-      baseCandles,
+      effectiveBaseCandles,
       chartLiveTickAccumulatorRef.current,
       chartDataContextSig,
     );
@@ -13678,9 +13852,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   }, [
     accumulateCurrentChartBid,
     chartDataContextSig,
-    chartTradeDisplayQuoteScopeKey,
     isChartMarketClosed,
     publishChartLiveOhlc,
+    readFreshScopedChartQuote,
+    readPrefetchedMemoryChartCandles,
     readRenderableCanonicalCandles,
     resolveHasCanonicalHistoryCandles,
   ]);
@@ -13850,6 +14025,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const resetChartBridgeState = useCallback(() => {
     // No confirmed painted chart and no finished start any more.
     lastConfirmedChartSurfaceRef.current = null;
+    if (hiddenQuotesPreviewRef.current?.timeout) {
+      clearTimeout(hiddenQuotesPreviewRef.current.timeout);
+    }
+    hiddenQuotesPreviewRef.current = null;
     chartInitializedRef.current = false;
     lastInitSigRef.current = '';
     lastInitAttemptSigRef.current = '';
@@ -14009,6 +14188,129 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     pendingChartWebViewRecoveryRef.current = false;
     setChartWebViewGeneration((generation) => generation + 1);
   }, [isAppForeground, isScreenFocused]);
+
+  // Immediately restore any collapsed 1x1 hidden Android chart canvas as soon as Chart
+  // gains focus (without waiting for deferred runtime activation).
+  useEffect(() => {
+    if (
+      Platform.OS !== 'android'
+      || !isScreenFocused
+      || !isAppForeground
+      || !webViewReady
+    ) {
+      return;
+    }
+
+    try {
+      webViewRef.current?.injectJavaScript(`
+        if (typeof window.restoreHiddenAndroidChartCanvases === 'function') {
+          window.restoreHiddenAndroidChartCanvases();
+        }
+        true;
+      `);
+    } catch (_restoreFocusErr) { }
+  }, [isAppForeground, isScreenFocused, webViewReady]);
+
+  // Bumped when a Quotes ActionSheet prefetch finishes writing real backend candles
+  // for this exact (symbol, timeframe) while the hidden Chart still has no painted
+  // surface, letting Effect 1/2 paint those real bars before the Chart tab reveals.
+  const [chartPrefetchPaintRevision, setChartPrefetchPaintRevision] = useState(0);
+  const chartSymbolRef = useRef(chartSymbol);
+  chartSymbolRef.current = chartSymbol;
+  const chartTimeframeRef = useRef(chartTimeframe);
+  chartTimeframeRef.current = chartTimeframe;
+  const chartCanvasReadyRef = useRef(chartCanvasReady);
+  chartCanvasReadyRef.current = chartCanvasReady;
+  const chartTypeRef = useRef(chartType);
+  chartTypeRef.current = chartType;
+  const isLoggedInRef = useRef(isLoggedIn);
+  isLoggedInRef.current = isLoggedIn;
+  const isPublicDemoMarketRef = useRef(isPublicDemoMarket);
+  isPublicDemoMarketRef.current = isPublicDemoMarket;
+  const activeChartSessionCacheNamespaceRef = useRef(activeChartSessionCacheNamespace);
+  activeChartSessionCacheNamespaceRef.current = activeChartSessionCacheNamespace;
+  const showLivePriceLineRef = useRef(chartDisplay.showLivePriceLine);
+  showLivePriceLineRef.current = chartDisplay.showLivePriceLine;
+  const hasUsableRetainedChartRef = useRef(hasUsableRetainedChart);
+  hasUsableRetainedChartRef.current = hasUsableRetainedChart;
+
+  // Respond to explicit Quotes ActionSheet settle / "Chart" tap prewarm signals:
+  //   1. If the OS killed the hidden WebView process while the user stayed on Quotes
+  //      for minutes, start rebuilding it behind the ActionSheet before Chart opens.
+  //   2. If memory pressure or backgrounding collapsed the hidden Android canvas to
+  //      1x1, expand it back to viewport size before the Chart tab reveals.
+  //   3. If the hidden WebView is already initialized and committed real backend
+  //      candles are ready in RAM for the ActionSheet symbol, pre-paint them in the
+  //      hidden WebView before the user taps "Chart" so the transition has 0ms blank.
+  useEffect(() => {
+    const handlePrewarmSignal = () => {
+      if (!isAppForegroundRef.current) {
+        return;
+      }
+
+      if (pendingChartWebViewRecoveryRef.current) {
+        pendingChartWebViewRecoveryRef.current = false;
+        setChartWebViewGeneration((generation) => generation + 1);
+        return;
+      }
+
+      if (Platform.OS === 'android' && webViewReadyRef.current && webViewRef.current) {
+        try {
+          webViewRef.current.injectJavaScript(`
+            if (typeof window.restoreHiddenAndroidChartCanvases === 'function') {
+              window.restoreHiddenAndroidChartCanvases();
+            }
+            true;
+          `);
+        } catch (_restorePrewarmErr) { }
+      }
+
+      tryPrepaintHiddenQuotesPreviewRef.current();
+    };
+
+    const handlePrefetchReadySignal = () => {
+      if (!isAppForegroundRef.current || !webViewReadyRef.current) {
+        return;
+      }
+
+      const event = getChartSurfacePrefetchReadyEvent();
+      if (!event) {
+        return;
+      }
+
+      const matchesCurrent =
+        normalizeSymbol(chartSymbolRef.current) === event.symbol
+        && normalizeTimeframe(chartTimeframeRef.current) === event.timeframe;
+
+      if (matchesCurrent) {
+        if (
+          hasUsableRetainedChartRef.current
+          && renderedDataContextSigRef.current === chartDataContextSigRef.current
+        ) {
+          return;
+        }
+
+        setChartPrefetchPaintRevision((revision) => revision + 1);
+        return;
+      }
+
+      tryPrepaintHiddenQuotesPreviewRef.current();
+    };
+
+    const handlePreviewCancelSignal = () => {
+      restoreHiddenQuotesPreviewRef.current();
+    };
+
+    const unsubPrewarm = subscribeChartSurfacePrewarm(handlePrewarmSignal);
+    const unsubPrefetchReady = subscribeChartSurfacePrefetchReady(handlePrefetchReadySignal);
+    const unsubPreviewCancel = subscribeChartSurfacePreviewCancel(handlePreviewCancelSignal);
+
+    return () => {
+      unsubPrewarm();
+      unsubPrefetchReady();
+      unsubPreviewCancel();
+    };
+  }, []);
 
   // Each time new candles arrive, remember them (with the live candle) for this context. In debug
   // builds the counts are also logged.
@@ -14432,7 +14734,7 @@ const readChartTimeframeSwitchHistory = (nextSymbol: string, nextTimeframe: stri
     ? appQueryClient.getQueryData<ReturnType<typeof sanitizeCandlesForChart>>(
       getOrrnnDemoPublicCandleQueryKey(nextSymbol, nextTimeframe),
     ) ?? []
-    : engineHasHistory ? engineCandles : candleMemoryCache.get(nextSymbol, nextTimeframe);
+    : engineHasHistory ? engineCandles : candleMemoryCache.getCommittedHistory(nextSymbol, nextTimeframe);
 
   return sanitizeCandlesForChart(source, {
     timeframe: nextTimeframe,
@@ -14772,11 +15074,358 @@ const settleChartContextActivation = useCallback((message: Record<string, unknow
   paintCanonicalLiveTickRef.current(true);
 }, [flushDeferredChartTapMenuClose, isChartContextActivationScopeCurrent]);
 
+// Speculatively pre-paints the Quotes ActionSheet target symbol inside the hidden
+// Chart WebView as soon as committed real backend history is in RAM and the canvas
+// is initialized. Never fabricates candles, never uses stale quotes, and restores
+// the active chart context cleanly if the ActionSheet is dismissed without opening Chart.
+const tryPrepaintHiddenQuotesPreview = useCallback(() => {
+  if (
+    isScreenFocusedRef.current
+    || !isAppForegroundRef.current
+    || !webViewReadyRef.current
+    || !chartInitializedRef.current
+    || !chartCanvasReadyRef.current
+    || !webViewRef.current
+    || chartTypeRef.current === 'renko'
+    || pendingChartContextActivationRef.current
+  ) {
+    return;
+  }
+
+  const cacheNamespace = chartMarketDataCacheNamespaceRef.current;
+  if (!cacheNamespace) {
+    return;
+  }
+
+  const req = getChartSurfacePrewarmRequest();
+  if (!req || !req.symbol || !req.timeframe) {
+    return;
+  }
+
+  const targetSymbol = req.rawSymbol || req.symbol;
+  const targetTimeframe = normalizeTimeframe(req.timeframe);
+  const targetDataContextSig = `${cacheNamespace}:${targetSymbol}:${targetTimeframe}`;
+
+  if (targetDataContextSig === chartDataContextSigRef.current) {
+    if (
+      !hasUsableRetainedChartRef.current
+      || renderedDataContextSigRef.current !== chartDataContextSigRef.current
+    ) {
+      const sameCtxRaw = isPublicDemoMarketRef.current
+        ? appQueryClient.getQueryData<ReturnType<typeof sanitizeCandlesForChart>>(
+          getOrrnnDemoPublicCandleQueryKey(targetSymbol, targetTimeframe),
+        ) ?? EMPTY_DISPLAY_CANDLES
+        : isLoggedInRef.current && Boolean(activeChartSessionCacheNamespaceRef.current)
+          ? candleMemoryCache.getCommittedHistory(targetSymbol, targetTimeframe)
+          : EMPTY_DISPLAY_CANDLES;
+      if (sameCtxRaw.length > 0) {
+        setChartPrefetchPaintRevision((revision) => revision + 1);
+      }
+    }
+    return;
+  }
+
+  const generation = chartWebViewGenerationRef.current;
+  const visualShellSig = chartVisualShellSigRef.current;
+  const existing = hiddenQuotesPreviewRef.current;
+  if (
+    existing
+    && existing.dataContextSig === targetDataContextSig
+    && existing.generation === generation
+    && existing.visualShellSig === visualShellSig
+    && existing.cacheNamespace === cacheNamespace
+  ) {
+    return;
+  }
+
+  const rawCached = isPublicDemoMarketRef.current
+    ? appQueryClient.getQueryData<ReturnType<typeof sanitizeCandlesForChart>>(
+      getOrrnnDemoPublicCandleQueryKey(targetSymbol, targetTimeframe),
+    ) ?? EMPTY_DISPLAY_CANDLES
+    : isLoggedInRef.current && Boolean(activeChartSessionCacheNamespaceRef.current)
+      ? candleMemoryCache.getCommittedHistory(targetSymbol, targetTimeframe)
+      : EMPTY_DISPLAY_CANDLES;
+
+  if (rawCached.length === 0) {
+    return;
+  }
+
+  const targetCandles = sanitizeCandlesForChart(rawCached, {
+    timeframe: targetTimeframe,
+  }).slice(-INITIAL_HISTORY_LIMIT);
+
+  if (targetCandles.length === 0) {
+    return;
+  }
+
+  const mapped = buildMappedDataRef.current(targetCandles);
+  if (mapped.length === 0) {
+    return;
+  }
+
+  const lastCandle = targetCandles[targetCandles.length - 1] ?? null;
+  const liveSnapshot = getCurrentLiveQuoteSnapshot(targetSymbol);
+  const hasFreshLiveSnapshot =
+    Boolean(liveSnapshot)
+    && liveSnapshot?.stale !== true
+    && hasLiveQuoteFeedData(liveSnapshot);
+
+  const targetDisplayDecimals = resolveChartDisplayDecimals({
+    liveQuoteDigits: liveSnapshot?.digits,
+    liveQuoteDigitsFromBackend:
+      hasFreshLiveSnapshot
+      && liveSnapshot?.digitsSource === 'backend'
+      && lastCandle !== null
+      && typeof liveSnapshot?.bid === 'number'
+      && isPriceCoherentWithCandle(lastCandle, liveSnapshot.bid),
+    liveQuotePoint: liveSnapshot?.point,
+    liveQuoteTickSize: liveSnapshot?.tickSize,
+    liveQuoteBid: hasFreshLiveSnapshot ? liveSnapshot?.bid : undefined,
+    liveQuoteAsk: hasFreshLiveSnapshot ? liveSnapshot?.ask : undefined,
+    liveQuoteLast: hasFreshLiveSnapshot ? liveSnapshot?.close : undefined,
+    candlePrices: lastCandle
+      ? [lastCandle.open, lastCandle.high, lastCandle.low, lastCandle.close]
+      : [],
+  });
+
+  const previewLivePrice = showLivePriceLineRef.current && lastCandle
+    ? (hasFreshLiveSnapshot
+        && typeof liveSnapshot?.bid === 'number'
+        && Number.isFinite(liveSnapshot.bid)
+        && liveSnapshot.bid > 0
+        && isPriceCoherentWithCandle(lastCandle, liveSnapshot.bid)
+      ? liveSnapshot.bid
+      : Number.isFinite(lastCandle.close)
+        ? lastCandle.close
+        : null)
+    : null;
+
+  if (existing?.timeout) {
+    clearTimeout(existing.timeout);
+  }
+
+  const requestId = -(hiddenQuotesPreviewSeqRef.current++);
+  const paintToken = `quotes-preview:${requestId}:${targetDataContextSig}`;
+  const previewLiveRevision = livePaintRevisionRef.current + 1;
+
+  const timeout = setTimeout(() => {
+    if (hiddenQuotesPreviewRef.current?.requestId === requestId && !hiddenQuotesPreviewRef.current.settled) {
+      hiddenQuotesPreviewRef.current = null;
+    }
+  }, 2500);
+
+  hiddenQuotesPreviewRef.current = {
+    requestId,
+    symbol: targetSymbol,
+    timeframe: targetTimeframe,
+    sourceDataContextSig: chartDataContextSigRef.current,
+    dataContextSig: targetDataContextSig,
+    paintToken,
+    generation,
+    visualShellSig,
+    cacheNamespace,
+    displayDecimals: targetDisplayDecimals,
+    candles: targetCandles,
+    seriesSnapshot: buildChartSeriesSnapshot(targetCandles),
+    settled: false,
+    timeout,
+  };
+
+  try {
+    webViewRef.current.injectJavaScript(`
+      if (typeof window.restoreHiddenAndroidChartCanvases === 'function') {
+        window.restoreHiddenAndroidChartCanvases();
+      }
+      if (typeof window.activateCachedChartContext === 'function') {
+        window.activateCachedChartContext(
+          ${JSON.stringify(targetDataContextSig)},
+          ${JSON.stringify(paintToken)},
+          ${targetDisplayDecimals},
+          ${requestId},
+          ${JSON.stringify(mapped)}
+        );
+        if (typeof setLivePriceLineForContext === 'function') {
+          setLivePriceLineForContext(
+            ${previewLivePrice ?? 'null'},
+            ${JSON.stringify(targetDataContextSig)},
+            ${previewLiveRevision}
+          );
+        }
+      }
+      true;
+    `);
+    livePaintRevisionRef.current = previewLiveRevision;
+  } catch (_hiddenPreviewInjectErr) {
+    clearTimeout(timeout);
+    if (hiddenQuotesPreviewRef.current?.requestId === requestId) {
+      hiddenQuotesPreviewRef.current = null;
+    }
+  }
+}, []);
+
+const restoreHiddenQuotesPreview = useCallback(() => {
+  const preview = hiddenQuotesPreviewRef.current;
+  if (!preview) {
+    return;
+  }
+  if (preview.timeout) {
+    clearTimeout(preview.timeout);
+  }
+  hiddenQuotesPreviewRef.current = null;
+
+  if (preactivatedChartContextRef.current.dataContextSig === preview.dataContextSig) {
+    preactivatedChartContextRef.current = {
+      dataContextSig: '',
+      paintToken: '',
+      generation: -1,
+      visualShellSig: '',
+    };
+  }
+
+  // If Chart already switched to the previewed symbol, nothing to roll back.
+  if (chartDataContextSigRef.current === preview.dataContextSig) {
+    return;
+  }
+
+  const webViewHadPreview =
+    renderedDataContextSigRef.current === preview.dataContextSig
+    || preview.settled;
+
+  if (webViewHadPreview) {
+    renderedDataContextSigRef.current = '';
+    renderedSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
+    setLastPaintedChartDataContextSig((prev) => (prev === preview.dataContextSig ? '' : prev));
+    if (webViewReadyRef.current && chartInitializedRef.current && chartCanvasReadyRef.current) {
+      setChartContextReplacementReplayRevision((revision) => revision + 1);
+    }
+  }
+}, []);
+
+tryPrepaintHiddenQuotesPreviewRef.current = tryPrepaintHiddenQuotesPreview;
+restoreHiddenQuotesPreviewRef.current = restoreHiddenQuotesPreview;
+
+const settleHiddenQuotesPreviewActivation = useCallback((message: Record<string, unknown>): boolean => {
+  const requestId = typeof message.requestId === 'number' ? message.requestId : 0;
+  if (requestId >= 0) {
+    return false;
+  }
+
+  const pending = hiddenQuotesPreviewRef.current;
+  const dataContextSig = typeof message.dataContextSig === 'string' ? message.dataContextSig : '';
+  const paintToken = typeof message.paintToken === 'string' ? message.paintToken : '';
+
+  if (
+    !pending
+    || requestId !== pending.requestId
+    || dataContextSig !== pending.dataContextSig
+    || paintToken !== pending.paintToken
+  ) {
+    return true;
+  }
+
+  if (pending.timeout) {
+    clearTimeout(pending.timeout);
+    pending.timeout = null;
+  }
+
+  const scopeMatches =
+    pending.generation === chartWebViewGenerationRef.current
+    && pending.visualShellSig === chartVisualShellSigRef.current
+    && pending.cacheNamespace === chartMarketDataCacheNamespaceRef.current;
+
+  if (!scopeMatches || message.hit !== true) {
+    hiddenQuotesPreviewRef.current = null;
+    return true;
+  }
+
+  const lru = paintedChartContextLruRef.current;
+  lru.delete(pending.dataContextSig);
+  lru.set(pending.dataContextSig, {
+    generation: pending.generation,
+    visualShellSig: pending.visualShellSig,
+    displayDecimals: pending.displayDecimals,
+  });
+  while (lru.size > CHART_PAINTED_CONTEXT_LRU_MAX) {
+    const oldestKey = lru.keys().next().value as string | undefined;
+    if (!oldestKey) break;
+    lru.delete(oldestKey);
+  }
+
+  preactivatedChartContextRef.current = {
+    dataContextSig: pending.dataContextSig,
+    paintToken: pending.paintToken,
+    generation: pending.generation,
+    visualShellSig: pending.visualShellSig,
+  };
+  renderedDataContextSigRef.current = pending.dataContextSig;
+  renderedSeriesSnapshotRef.current = pending.seriesSnapshot;
+  candlesRefContextSigRef.current = pending.dataContextSig;
+  candlesRef.current = pending.candles;
+  pending.settled = true;
+
+  // Fast-tap handoff: if the user already tapped "Chart" while the hidden
+  // WebView activation was in flight, promote it to confirmed painted right away.
+  if (chartDataContextSigRef.current === pending.dataContextSig) {
+    hiddenQuotesPreviewRef.current = null;
+    lastConfirmedChartSurfaceRef.current = {
+      symbol: pending.symbol,
+      timeframe: pending.timeframe,
+      cacheNamespace: pending.cacheNamespace,
+      generation: pending.generation,
+      visualShellSig: pending.visualShellSig,
+    };
+    setHasPaintedChartOnce(true);
+    setLastPaintedChartDataContextSig(pending.dataContextSig);
+    setLastPaintedChartDataContextEpoch(chartDataContextEpochRef.current.epoch);
+    paintCanonicalLiveTickRef.current(true);
+  }
+
+  return true;
+}, []);
+
+// Adopt a pre-painted Quotes ActionSheet preview when Chart commits that symbol,
+// or roll it back immediately if Chart gains focus for a different symbol.
+useEffect(() => {
+  const preview = hiddenQuotesPreviewRef.current;
+  if (!preview) {
+    return;
+  }
+
+  if (preview.dataContextSig === chartDataContextSig) {
+    if (preview.settled) {
+      if (preview.timeout) {
+        clearTimeout(preview.timeout);
+      }
+      hiddenQuotesPreviewRef.current = null;
+      lastConfirmedChartSurfaceRef.current = {
+        symbol: preview.symbol,
+        timeframe: preview.timeframe,
+        cacheNamespace: preview.cacheNamespace,
+        generation: preview.generation,
+        visualShellSig: preview.visualShellSig,
+      };
+      setHasPaintedChartOnce(true);
+      setLastPaintedChartDataContextSig(chartDataContextSig);
+      setLastPaintedChartDataContextEpoch(chartDataContextEpochRef.current.epoch);
+      paintCanonicalLiveTickRef.current(true);
+    }
+    return;
+  }
+
+  if (isScreenFocused) {
+    restoreHiddenQuotesPreview();
+  }
+}, [chartDataContextSig, isScreenFocused, restoreHiddenQuotesPreview]);
+
 // A new WebView instance or a new chart type/colors makes every cached chart useless: clear the
 // list and cancel any waiting switch.
 useEffect(() => {
   paintedChartContextLruRef.current.clear();
   cancelPendingChartContextActivation();
+  if (hiddenQuotesPreviewRef.current?.timeout) {
+    clearTimeout(hiddenQuotesPreviewRef.current.timeout);
+  }
+  hiddenQuotesPreviewRef.current = null;
 }, [
   cancelPendingChartContextActivation,
   chartWebViewGeneration,
@@ -15102,6 +15751,13 @@ useEffect(() => {
   if (!isAppForegroundRef.current) return;
   sendInit();
 }, [readRenderableCanonicalCandles, sanitizedCandles, sendInit]);
+
+// Re-attempt initChart when a Quotes ActionSheet prefetch finishes landing real backend
+// candles while the hidden WebView is still empty.
+useEffect(() => {
+  if (chartPrefetchPaintRevision === 0 || !isAppForegroundRef.current) return;
+  sendInit();
+}, [chartPrefetchPaintRevision, sendInit]);
 
 // Send the number of price decimals (for example 5 for EURUSD, 2 for XAUUSD) when it changes or
 // when the chart was rebuilt.
@@ -15746,13 +16402,19 @@ useEffect(() => {
 // or a new symbol/timeframe, by sending the whole candle list. Small live changes are left to
 // the live price painter above.
 useEffect(() => {
-  // Chart not built yet, app is backgrounded, or frozen in Bar Replay: skip live full data sync.
+  // Chart not built yet, app is backgrounded, frozen in Bar Replay, or holding an
+  // active hidden Quotes ActionSheet preview for another symbol: skip full data sync.
   if (
     !webViewRef.current
     || !chartInitializedRef.current
     || !chartCanvasReady
     || !isAppForegroundRef.current
     || replayBridge.isReplayDataFrozen
+    || (
+      !isScreenFocusedRef.current
+      && hiddenQuotesPreviewRef.current !== null
+      && hiddenQuotesPreviewRef.current.sourceDataContextSig === chartDataContextSig
+    )
   ) {
     return;
   }
@@ -15763,7 +16425,7 @@ useEffect(() => {
   // This prevents history/pagination paint from overwriting a newer live tick
   // with the older React snapshot that merely triggered this effect.
   const canonicalCandles = readRenderableCanonicalCandles();
-  const baseRenderableCandles = resolveContextScopedChartCandles(
+  const scopedCanonicalCandles = resolveContextScopedChartCandles(
     chartDataContextSig,
     canonicalCandles,
     {
@@ -15771,14 +16433,22 @@ useEffect(() => {
       candles: candlesRef.current,
     },
   );
+  const prefetchedMemoryCandles = scopedCanonicalCandles.length === 0
+    ? readPrefetchedMemoryChartCandles()
+    : EMPTY_DISPLAY_CANDLES;
+  const baseRenderableCandles = scopedCanonicalCandles.length > 0
+    ? scopedCanonicalCandles
+    : prefetchedMemoryCandles;
 
   // Apply the newest live Bid to the forming candle, as the live painter does (none while the
   // market is closed).
-  const hasCanonicalHistoryCandles = resolveHasCanonicalHistoryCandles();
-  const replacementExactQuote = readExactChartQuoteForScope(
-    chartTradeDisplayQuoteScopeKey,
-    retainedChartTradeDisplayQuoteRef.current,
-  );
+  const hasCanonicalHistoryCandles =
+    resolveHasCanonicalHistoryCandles() || prefetchedMemoryCandles.length > 0;
+  const replacementExactQuote =
+    readExactChartQuoteForScope(
+      chartTradeDisplayQuoteScopeKey,
+      retainedChartTradeDisplayQuoteRef.current,
+    ) ?? readFreshScopedChartQuote();
 
   if (isChartMarketClosed) {
     chartLiveTickAccumulatorRef.current = null;
@@ -16055,6 +16725,7 @@ useEffect(() => {
   accumulateCurrentChartBid,
   chartCanvasReady,
   chartContextReplacementReplayRevision,
+  chartPrefetchPaintRevision,
   chartReadyEpoch,
   chartType,
   buildMappedData,
@@ -16069,6 +16740,8 @@ useEffect(() => {
   isChartMarketClosed,
   issueChartDataPaintToken,
   publishChartLiveOhlc,
+  readFreshScopedChartQuote,
+  readPrefetchedMemoryChartCandles,
   readRenderableCanonicalCandles,
   resolveHasCanonicalHistoryCandles,
   retainChartDataPaintRetryScript, retainCurrentChartCandles,
@@ -18025,7 +18698,14 @@ canUseAndroidFooterLotTranslateRef.current =
 // memoryWarning never re-runs `compactWebViewHtml(CH_HTML)` synchronously on an already-mounted
 // WebView and never swaps the `WebView` `source` object identity.
 const mountedChartWebViewPayloadRef = useRef<ReturnType<typeof getChartWebViewPayload> | null>(null);
-if (chartSurfaceReady && !mountedChartWebViewPayloadRef.current) {
+const devChartWebViewPayloadChanged =
+  IS_DEV_CHART_WEBVIEW &&
+  chartSurfaceReady &&
+  mountedChartWebViewPayloadRef.current !== null &&
+  mountedChartWebViewPayloadRef.current.rawHtml !==
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    (require('./rendering/ChartWebViewHtml') as typeof import('./rendering/ChartWebViewHtml')).CH_HTML;
+if (chartSurfaceReady && (!mountedChartWebViewPayloadRef.current || devChartWebViewPayloadChanged)) {
   const chartWebViewPayload = chartSurfaceReady ? getChartWebViewPayload() : null;
   if (chartWebViewPayload) {
     mountedChartWebViewPayloadRef.current = chartWebViewPayload;
@@ -18576,9 +19256,10 @@ return (
                     // take touches.
                     pointerEvents={retainPreviousChartSurface ? 'none' : 'auto'}
 
-                    // Draw with the graphics chip on Android while visible/foregrounded, and release
-                    // the 8-15 MB offscreen GPU FBO texture when Chart is hidden or backgrounded.
-                    androidLayerType={chartRuntimeActive && isAppForeground ? 'hardware' : 'none'}
+                    // Draw with the graphics chip on Android while foregrounded so switching tabs
+                    // reveals the cached GPU layer on Frame 0 without re-allocating or re-rasterizing,
+                    // and release the offscreen GPU FBO texture when the app is backgrounded.
+                    androidLayerType={isAppForeground ? 'hardware' : 'none'}
 
                     // The page itself must not scroll; the chart handles its own gestures.
                     scrollEnabled={false}
@@ -18661,9 +19342,11 @@ return (
                           return;
                         }
 
-                        // Answer to a warm symbol/timeframe switch.
+                        // Answer to a warm symbol/timeframe switch (or hidden Quotes ActionSheet preview).
                         if (msg.type === 'CHART_CONTEXT_ACTIVATED') {
-                          settleChartContextActivation(msg);
+                          if (!settleHiddenQuotesPreviewActivation(msg)) {
+                            settleChartContextActivation(msg);
+                          }
 
                           // The chart page finished loading.
                         } else if (msg.type === 'READY') {
@@ -19030,6 +19713,12 @@ return (
                               lastInjectedLiveQuoteSignatureRef.current = nextMarketLineSignature;
                             }
                           } catch (_) { }
+
+                          // Cold-start ActionSheet prewarm: as soon as the hidden WebView finishes
+                          // initChart, pre-paint any active Quotes ActionSheet symbol whose real
+                          // committed history is already in RAM.
+                          chartCanvasReadyRef.current = true;
+                          tryPrepaintHiddenQuotesPreviewRef.current();
 
                           // The chart page confirms it drew a batch of candles (it returns the
                           // paint token it got).
@@ -21120,6 +21809,7 @@ return (
         const pendingConfirm = consumeOneClickRiskDisclaimerConfirm();
         setOneClickDisclaimerAccepted(true);
         setOneClickAccepted(true);
+        void flushUserPreferencesPersistence();
         setShowOneClickDisclaimer(false);
         pendingConfirm?.();
       }}

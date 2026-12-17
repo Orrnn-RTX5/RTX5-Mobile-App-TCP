@@ -271,3 +271,51 @@ test('v1.5.23 direct-to-Quotes native intent, prewarmed startup I/O, deferred Se
   const pendingBanner = readSource('src/ui/components/PendingOrderEventBanner.tsx');
   assert.match(pendingBanner, /if \(notifications\.length === 0\) \{\s*return null;\s*\}/);
 });
+
+test('Android cold-start eliminates sans-serif-medium IOExceptions, dark-to-light splash flash, serial I/O prewarm, eager TradeSoundHost WebView, and bridge poll/churn', () => {
+  const root = readSource('app/_layout.tsx');
+  const patchScript = readSource('scripts/patch-react-native-dev-middleware.js');
+  const tradeSoundHost = readSource('src/ui/components/TradeSoundHost.tsx');
+  const plugin = readSource('withRtx5BinaryTcpBridge.js');
+  const mainAppKt = readSource('android/app/src/main/java/com/rtx5/app/MainApplication.kt');
+
+  // 1. Android navigation themes omit fontFamily so ReactFontManager never throws fonts/sans-serif-medium.ttf/.otf IOExceptions.
+  assert.match(root, /const ANDROID_SYSTEM_NAVIGATION_FONTS =[\s\S]*Platform\.OS === 'android'/);
+  assert.match(root, /const DARK_NAVIGATION_THEME = \{[\s\S]*ANDROID_SYSTEM_NAVIGATION_FONTS/);
+  assert.match(root, /const LIGHT_NAVIGATION_THEME = \{[\s\S]*ANDROID_SYSTEM_NAVIGATION_FONTS/);
+  assert.doesNotMatch(root.replace(/\/\/[^\n]*/g, ''), /sans-serif-medium/);
+
+  // 2. entry-classic.js passes theme:'dark' to X5StartupSplash and overlaps prewarmStartupIo() with beginOtaBootWatch().
+  const entryStart = patchScript.indexOf('const entryClassicSrc = `');
+  const entryEnd = patchScript.indexOf('const currentEntryClassic', entryStart);
+  assert.ok(entryStart > 0 && entryEnd > entryStart);
+  const entryTemplate = patchScript.slice(entryStart, entryEnd);
+
+  assert.match(entryTemplate, /React\.createElement\(X5StartupSplash, \{[\s\S]*?singleSplash: true,\s*theme: 'dark',/);
+  const bootWatchPos = entryTemplate.indexOf('void beginOtaBootWatch();');
+  const prewarmTopPos = entryTemplate.indexOf("require('../../src/utils/startupIoPrewarm').prewarmStartupIo()");
+  const deferredHostPos = entryTemplate.indexOf('const DeferredAppHost = memo(');
+  assert.ok(bootWatchPos > 0 && prewarmTopPos > bootWatchPos && prewarmTopPos < deferredHostPos,
+    'prewarmStartupIo() must start alongside beginOtaBootWatch() before DeferredAppHost');
+
+  // 3. TradeSoundHost skips Android cold-start idle Chromium WebView prewarm and avoids about:blank CookieManager URISyntaxException.
+  assert.match(tradeSoundHost, /baseUrl:\s*Platform\.OS === 'android' \? 'https:\/\/localhost\/' : 'about:blank'/);
+  assert.match(tradeSoundHost, /url === 'https:\/\/localhost\/'/);
+  assert.match(tradeSoundHost, /if \(Platform\.OS === 'android' \|\| !isLoggedIn \|\| !tradeSoundsEnabled \|\| mounted\) return undefined;/);
+
+  // 4. Both Android MainApplication.kt and withRtx5BinaryTcpBridge.js use v4 non-polling bridge start and background-only resume recovery.
+  for (const [label, src] of [['withRtx5BinaryTcpBridge.js', plugin], ['MainApplication.kt', mainAppKt]] as const) {
+    const startIdx = src.indexOf('private fun startRtx5BinaryTcpBridge()');
+    const lifecycleIdx = src.indexOf('private fun registerRtx5BridgeLifecycleCallbacks()', startIdx);
+    const networkIdx = src.indexOf('private fun registerRtx5NetworkCallback()', lifecycleIdx);
+    assert.ok(startIdx > 0 && lifecycleIdx > startIdx && networkIdx > lifecycleIdx, `${label} must define bridge start + lifecycle`);
+
+    const startBody = src.slice(startIdx, lifecycleIdx);
+    const lifecycleBody = src.slice(lifecycleIdx, networkIdx);
+
+    assert.doesNotMatch(startBody, /1200L|java\.net\.Socket\(\)/, `${label} must not run a 1200ms socket poll loop on rtx5LifecycleExecutor`);
+    assert.match(src, /@Volatile private var rtx5WasBackgrounded = false/);
+    assert.match(lifecycleBody, /val resumedFromBackground = rtx5StartedActivities == 0 && rtx5WasBackgrounded/);
+    assert.match(lifecycleBody, /rtx5WasBackgrounded = true/);
+  }
+});

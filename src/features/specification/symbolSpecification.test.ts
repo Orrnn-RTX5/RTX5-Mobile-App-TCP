@@ -32,10 +32,19 @@ import {
   formatSpecificationShareText,
   resolveTradeAccessBadge,
 } from './symbolSpecificationPresentation';
+import { buildMt5PropertiesModel } from './mt5PropertiesModel';
 import {
+  __resetSpecificationFetchCacheForTests,
+  getInstrumentSpecification,
   unwrapInstrumentSpecification,
   withSpecificationSymbol,
 } from '../../api/specification';
+import {
+  __resetActiveBrokerSessionForTests,
+  activateBrokerSession,
+  beginActiveBrokerSessionTransition,
+  clearActiveBrokerSession,
+} from '../../state/activeBrokerSession';
 
 // Check that ticker-only labels are replaced with readable asset descriptions (like "Gold vs US Dollar")
 test('symbolDescription resolves fallback names and strips ticker-only descriptions', () => {
@@ -374,4 +383,262 @@ test('7. Presentation Model: trade-disabled symbols mask volume/execution KPIs a
   assert.match(shareText, /Contract size: 100/);
   assert.match(shareText, /Trade: Disabled/);
   assert.doesNotMatch(shareText, /undefined|null/);
+});
+
+test('8. MT5 Properties Model: renders exact 24 MT5 PROPERTIES rows and keeps every absent backend field strictly blank', () => {
+  const emptySnapshot = buildSymbolSpecificationSnapshot({ symbol: 'EURUSD' });
+  const emptyModel = buildMt5PropertiesModel(emptySnapshot);
+
+  assert.deepEqual(
+    emptyModel.propertyRows.map(row => row.label),
+    [
+      'Exchange',
+      'Sector',
+      'Industry',
+      'Digits',
+      'Contract size',
+      'Spread',
+      'Stop levels',
+      'Margin currency',
+      'Profit currency',
+      'Calculation',
+      'Trade',
+      'Chart mode',
+      'Execution',
+      'GTC mode',
+      'Fill policy',
+      'Expiration',
+      'Orders',
+      'Minimal volume',
+      'Maximal volume',
+      'Volume step',
+      'Volume limit',
+      'Swap type',
+      'Swap long',
+      'Swap short',
+    ],
+  );
+
+  // Every field omitted by the backend must be strictly '' (never '—', 'N/A', or hardcoded guesses).
+  for (const row of emptyModel.propertyRows) {
+    assert.equal(row.value, '', `Expected blank value for missing property "${row.label}"`);
+  }
+  assert.deepEqual(
+    emptyModel.swapRateRows.map(r => [r.label, r.value]),
+    [
+      ['Monday', ''],
+      ['Tuesday', ''],
+      ['Wednesday', ''],
+      ['Thursday', ''],
+      ['Friday', ''],
+    ],
+  );
+  assert.equal(emptyModel.commissionGroups.length, 1);
+  assert.equal(emptyModel.commissionGroups[0].rows[0].right, '');
+  assert.equal(emptyModel.marginRates.perLotCurrency, null);
+  assert.equal(emptyModel.marginRates.defaultShowPerLot, false);
+  assert.equal(emptyModel.marginRates.typeValue, '');
+  assert.deepEqual(
+    emptyModel.marginRates.rows.map(r => [r.label, r.rawDisplay, r.perLotDisplay]),
+    [
+      ['Market buy', '', ''],
+      ['Market sell', '', ''],
+    ],
+  );
+  assert.equal(emptyModel.quotesSessionRows.length, 7);
+  assert.equal(emptyModel.tradesSessionRows.length, 7);
+  for (const row of [...emptyModel.quotesSessionRows, ...emptyModel.tradesSessionRows]) {
+    assert.equal(row.value, '', `Expected blank session row for ${row.label}`);
+  }
+});
+
+test('9. MT5 Properties Model & Backend v2 Specification Payload: maps live broker-backend-v2-tcp-new response accurately', () => {
+  // Exact shape produced by GET /api/v2/instruments/{symbol}/specification (`instruments.go` + `mt5_consymbol_parity.go`).
+  const snapshot = buildSymbolSpecificationSnapshot({
+    symbol: 'EURUSD',
+    description: 'Euro vs US Dollar',
+    digits: 5,
+    contract_size: 100000,
+    spread: 10,
+    fixed_spread_points: 0,
+    stops_level: 0,
+    stops_level_points: 0,
+    margin_currency: 'EUR',
+    profit_currency: 'USD',
+    deposit_currency: 'USD',
+    calc_mode: 'forex',
+    trade_mode: 'full',
+    chart_mode: 0,
+    execution_mode: 'market',
+    trade_exemode: 2,
+    gtc_mode: 0,
+    expiration_flags: 15,
+    order_flags: 127,
+    min_volume: 0.01,
+    max_volume: 100,
+    volume_step: 0.01,
+    swap_mode: 1,
+    swap_long: 0.2,
+    swap_short: -0.1,
+    swap_rollover_3days: 3,
+    // Go zero values in IMTConSymbolMeta when unset must stay blank (null -> '').
+    exchange: '',
+    sector: 0,
+    industry: 0,
+    margin_rates: [
+      { order_type: 'Buy', initial: 1, maintenance: 0 },
+      { order_type: 'Sell', initial: 1, maintenance: 0 },
+      { order_type: 'Buy Limit', initial: 0, maintenance: 0 },
+      { order_type: 'Sell Limit', initial: 0, maintenance: 0 },
+      { order_type: 'Buy Stop', initial: 0, maintenance: 0 },
+      { order_type: 'Sell Stop', initial: 0, maintenance: 0 },
+      { order_type: 'Buy Stop Limit', initial: 0, maintenance: 0 },
+      { order_type: 'Sell Stop Limit', initial: 0, maintenance: 0 },
+    ],
+    sessions: [
+      { day_of_week: 0, quote_from: '23:00', quote_to: '00:00', trade_from: '23:00', trade_to: '00:00' },
+      { day_of_week: 1, quote_from: '00:00', quote_to: '00:00', trade_from: '00:00', trade_to: '00:00' },
+      { day_of_week: 2, quote_from: '00:00', quote_to: '00:00', trade_from: '00:00', trade_to: '00:00' },
+      { day_of_week: 3, quote_from: '00:00', quote_to: '00:00', trade_from: '00:00', trade_to: '00:00' },
+      { day_of_week: 4, quote_from: '00:00', quote_to: '00:00', trade_from: '00:00', trade_to: '00:00' },
+      { day_of_week: 5, quote_from: '00:00', quote_to: '00:00', trade_from: '00:00', trade_to: '00:00' },
+    ],
+  });
+
+  const model = buildMt5PropertiesModel(snapshot);
+  const byLabel = Object.fromEntries(model.propertyRows.map(r => [r.label, r.value]));
+
+  assert.equal(byLabel['Exchange'], '');
+  assert.equal(byLabel['Sector'], '');
+  assert.equal(byLabel['Industry'], '');
+  assert.equal(byLabel['Digits'], '5');
+  assert.equal(byLabel['Contract size'], '100000');
+  assert.equal(byLabel['Spread'], 'Floating');
+  assert.equal(byLabel['Stop levels'], '0');
+  assert.equal(byLabel['Margin currency'], 'EUR');
+  assert.equal(byLabel['Profit currency'], 'USD');
+  assert.equal(byLabel['Calculation'], 'Forex');
+  assert.equal(byLabel['Trade'], 'Full access');
+  assert.equal(byLabel['Chart mode'], 'By bid price');
+  assert.equal(byLabel['Execution'], 'Market Execution');
+  assert.equal(byLabel['GTC mode'], 'Good till cancelled');
+  assert.equal(byLabel['Fill policy'], '');
+  assert.equal(byLabel['Expiration'], 'All');
+  assert.equal(byLabel['Orders'], 'All');
+  assert.equal(byLabel['Minimal volume'], '0.01');
+  assert.equal(byLabel['Maximal volume'], '100');
+  assert.equal(byLabel['Volume step'], '0.01');
+  assert.equal(byLabel['Volume limit'], '');
+  assert.equal(byLabel['Swap type'], 'In points');
+  assert.equal(byLabel['Swap long'], '0.2');
+  assert.equal(byLabel['Swap short'], '-0.1');
+
+  assert.deepEqual(
+    model.swapRateRows.map(r => [r.label, r.value]),
+    [
+      ['Monday', '1'],
+      ['Tuesday', '1'],
+      ['Wednesday', '3'],
+      ['Thursday', '1'],
+      ['Friday', '1'],
+    ],
+  );
+
+  // Only Market buy & Market sell render when pending margin rates are 0; defaults to raw rates since per-lot is absent.
+  assert.equal(model.marginRates.perLotCurrency, 'USD');
+  assert.equal(model.marginRates.defaultShowPerLot, false);
+  assert.equal(model.marginRates.typeValue, '');
+  assert.deepEqual(
+    model.marginRates.rows.map(r => [r.label, r.rawDisplay, r.perLotDisplay]),
+    [
+      ['Market buy', '1.0000000 / 0.0000000', ''],
+      ['Market sell', '1.0000000 / 0.0000000', ''],
+    ],
+  );
+
+  // Sessions convert PostgreSQL TIME midnight end "00:00" to "24:00" and keep Saturday strictly blank.
+  assert.deepEqual(
+    model.quotesSessionRows.map(r => [r.label, r.value]),
+    [
+      ['Sunday', '23:00-24:00'],
+      ['Monday', '00:00-24:00'],
+      ['Tuesday', '00:00-24:00'],
+      ['Wednesday', '00:00-24:00'],
+      ['Thursday', '00:00-24:00'],
+      ['Friday', '00:00-24:00'],
+      ['Saturday', ''],
+    ],
+  );
+  assert.deepEqual(model.tradesSessionRows.map(r => r.value), model.quotesSessionRows.map(r => r.value));
+
+  // Fixed spread > 0 displays numeric points (like MT5 XAUUSD Spread = 25).
+  const fixedSpreadSnap = buildSymbolSpecificationSnapshot({
+    symbol: 'XAUUSD',
+    spread: 10,
+    fixed_spread_points: 25,
+    exchange: 'XCCY',
+    sector_name: 'Commodities',
+    industry_name: 'Precious Metals',
+  });
+  const fixedModel = buildMt5PropertiesModel(fixedSpreadSnap);
+  const fixedByLabel = Object.fromEntries(fixedModel.propertyRows.map(r => [r.label, r.value]));
+  assert.equal(fixedByLabel['Exchange'], 'XCCY');
+  assert.equal(fixedByLabel['Sector'], 'Commodities');
+  assert.equal(fixedByLabel['Industry'], 'Precious Metals');
+  assert.equal(fixedByLabel['Spread'], '25');
+});
+
+test('10. getInstrumentSpecification prioritizes /api/v2/instruments/{symbol}/specification over stripped catalog list', async () => {
+  const originalFetch = globalThis.fetch;
+  __resetSpecificationFetchCacheForTests();
+  __resetActiveBrokerSessionForTests();
+
+  activateBrokerSession(
+    beginActiveBrokerSessionTransition(),
+    {
+      brokerId: 'broker-spec-test',
+      accountLogin: '200019',
+      apiBase: 'https://services.broker-spec.test/api/v2',
+      feedWsBase: 'wss://services.broker-spec.test/ws/feed',
+      tradeWsBase: 'wss://services.broker-spec.test/ws/v2',
+      feedStatusUrl: 'https://services.broker-spec.test/ws/feed/status',
+      servicesDomain: 'services.broker-spec.test',
+      configVersion: '1',
+    },
+    {
+      accessToken: 'jwt-spec-test-token',
+      refreshToken: 'refresh-spec-test',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+    },
+  );
+
+  const requestedUrls: string[] = [];
+  globalThis.fetch = (async (url) => {
+    const target = String(url);
+    requestedUrls.push(target);
+    if (target.includes('/instruments/EURUSD/specification')) {
+      return Response.json({
+        symbol: 'EURUSD',
+        digits: 5,
+        stops_level: 0,
+        trade_mode: 'full',
+        sessions: [{ day_of_week: 1, quote_from: '00:00', quote_to: '00:00', trade_from: '00:00', trade_to: '00:00' }],
+      });
+    }
+    return new Response('Not Found', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const spec = await getInstrumentSpecification('EURUSD', '200019');
+    assert.ok(spec);
+    assert.equal(spec.trade_mode, 'full');
+    assert.equal(Array.isArray(spec.sessions), true);
+    assert.equal(requestedUrls.length, 1);
+    assert.ok(requestedUrls[0].includes('/api/v2/instruments/EURUSD/specification?account_login=200019'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    __resetSpecificationFetchCacheForTests();
+    clearActiveBrokerSession();
+    __resetActiveBrokerSessionForTests();
+  }
 });

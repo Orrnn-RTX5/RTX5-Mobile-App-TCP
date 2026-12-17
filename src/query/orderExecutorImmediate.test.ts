@@ -91,9 +91,9 @@ test('backend rejection releases loading and an account switch suppresses stale 
   assert.equal(stale.feedback.length, 0);
 });
 
-// Verify that `ChartScreen.web.tsx` and `SymbolDetailsScreen.tsx` use `usePlaceOrderExecutor()` directly.
-test('chart web and quote-details buttons use the direct executor instead of a query mutation queue', () => {
-  for (const path of ['src/features/chart/ChartScreen.web.tsx', 'src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx']) {
+// Verify that `ChartScreen.web.tsx` uses `usePlaceOrderExecutor()` directly.
+test('chart web buttons use the direct executor instead of a query mutation queue', () => {
+  for (const path of ['src/features/chart/ChartScreen.web.tsx']) {
     const source = readFileSync(path, 'utf8');
     assert.match(source, /const placeOrder = usePlaceOrderExecutor\(\)/);
     assert.match(source, /frontendIntentId: createMarketOrderIntentId\(\)/);

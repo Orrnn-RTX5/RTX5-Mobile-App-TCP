@@ -118,6 +118,7 @@ import {
 
 // Writes a line into the app's Journal (the log page).
 import { recordAccountJournalEvent } from '../../state/terminalJournalState';
+import { registerPendingPostAuthCredentialWork } from '../../state/postAuthCredentialFlush';
 
 // Logs in with a login id and a password.
 import { signInWithCredentials } from '../../api/authSession';
@@ -138,7 +139,11 @@ import { redactAuthPayload, redactSensitiveString } from '../../api/authRedactio
 import { getSecureItemAsync, removeSecureItemAsync, setSecureItemAsync } from '../../utils/secureStorage';
 
 // Updates or removes the remembered password in the Login screen's auto-fill.
-import { clearSavedLoginPassword, saveSavedLoginCredentials } from '../../state/savedLoginCredentials';
+import {
+  clearSavedLoginPassword,
+  removeSavedLoginCredentialsIfMatching,
+  saveSavedLoginCredentials,
+} from '../../state/savedLoginCredentials';
 
 // fmt = number formatting helpers (for example a price with 2 decimals).
 import { fmt } from '../../utils/format';
@@ -334,6 +339,7 @@ import {
   SETTINGS_ACCOUNT_ENVIRONMENT_BADGES,
 } from './SettingsScreen/accountEnvironmentBadge';
 import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
+import { scheduleAfterVisualFrame } from '../../utils/afterVisualFrame';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // ---- B. CONSTANTS AND SMALL HELPERS -------------------------------------------
@@ -367,6 +373,28 @@ const AccountsActionSheetHost = React.memo(function AccountsActionSheetHost() {
 
   // The function that closes the menu.
   const hideAccountsActionSheet = useUIState((state) => state.hideAccountsActionSheet);
+
+  // Defer mounting the heavy hidden <ActionSheet /> tree until after Accounts paints its
+  // opening frame so pushing /settings/accounts never blocks on ActionSheet setup, while
+  // still mounting synchronously on the exact tap frame if the user opens ⋮ immediately.
+  const [hostReady, setHostReady] = React.useState(() => actionSheet !== null);
+
+  React.useEffect(() => {
+    if (actionSheet !== null) {
+      setHostReady(true);
+      return;
+    }
+    if (hostReady) {
+      return;
+    }
+    return scheduleAfterVisualFrame(() => {
+      setHostReady(true);
+    });
+  }, [actionSheet, hostReady]);
+
+  if (!hostReady && actionSheet === null) {
+    return null;
+  }
 
   // Draw the menu. Every setting is passed on from the store.
   return (
@@ -572,9 +600,38 @@ const findBrokerLogoLookup = (
   return '';
 };
 
+// Shared empty index and WeakMap cache so reopening Accounts reuses the parsed
+// broker logo tables in O(1) instead of re-parsing URLs on every screen push.
+const EMPTY_BROKER_LOGO_INDEX: BrokerLogoIndex = {
+  byBrokerId: new Map(),
+  byServerUrl: new Map(),
+  byBrokerName: new Map(),
+  byServerName: new Map(),
+};
+const brokerLogoIndexCache = new WeakMap<readonly BrokerServer[], BrokerLogoIndex>();
+
+// Skip shared loopback bridge URLs (`127.0.0.1` / `localhost`) so multiple brokers
+// routed through the local Binary TCP bridge never collide onto the first broker's logo.
+const isLoopbackLogoUrl = (url: string): boolean => {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  } catch {
+    return /(^|\/\/)(127\.0\.0\.1|localhost)(:|\/|$)/i.test(url);
+  }
+};
+
 // ---- buildBrokerLogoIndex -----------------------------------------------------
 // Builds the four logo lookup tables from the broker list.
 const buildBrokerLogoIndex = (brokerServers?: readonly BrokerServer[]): BrokerLogoIndex => {
+  if (!brokerServers || brokerServers.length === 0) {
+    return EMPTY_BROKER_LOGO_INDEX;
+  }
+  const cached = brokerLogoIndexCache.get(brokerServers);
+  if (cached) {
+    return cached;
+  }
+
   // Create the four empty tables.
   const byBrokerId = new Map<string, string>();
   const byServerUrl = new Map<string, string>();
@@ -582,7 +639,7 @@ const buildBrokerLogoIndex = (brokerServers?: readonly BrokerServer[]): BrokerLo
   const byServerName = new Map<string, string>();
 
   // Go through every broker server row.
-  for (const broker of brokerServers ?? []) {
+  for (const broker of brokerServers) {
     // Skip servers that are switched off.
     if (broker.enabled === false) continue;
 
@@ -632,33 +689,24 @@ const buildBrokerLogoIndex = (brokerServers?: readonly BrokerServer[]): BrokerLo
       // clean it,
       const normalizedServerUrl = normalizeBrokerServerUrl(candidate);
 
-      // Skip shared loopback bridge URLs (`127.0.0.1` / `localhost`) so multiple brokers
-      // routed through the local Binary TCP bridge never collide onto the first broker's logo.
-      const isLoopbackUrl = (url: string): boolean => {
-        try {
-          const host = new URL(url).hostname.toLowerCase();
-          return host === '127.0.0.1' || host === 'localhost' || host === '::1';
-        } catch {
-          return /(^|\/\/)(127\.0\.0\.1|localhost)(:|\/|$)/i.test(url);
-        }
-      };
-
       // and store the logo under the cleaned address (the first one wins).
-      if (normalizedServerUrl && !isLoopbackUrl(normalizedServerUrl) && !byServerUrl.has(normalizedServerUrl)) {
+      if (normalizedServerUrl && !isLoopbackLogoUrl(normalizedServerUrl) && !byServerUrl.has(normalizedServerUrl)) {
         byServerUrl.set(normalizedServerUrl, logoUrl);
       }
 
       // Also store it under the server's main (root) address.
       // Index both service root and REST base so saved accounts match either form.
       const serviceRoot = toBrokerServiceRoot(normalizedServerUrl || candidate);
-      if (serviceRoot && !isLoopbackUrl(serviceRoot) && !byServerUrl.has(serviceRoot)) {
+      if (serviceRoot && !isLoopbackLogoUrl(serviceRoot) && !byServerUrl.has(serviceRoot)) {
         byServerUrl.set(serviceRoot, logoUrl);
       }
     }
   }
 
-  // Return the four tables.
-  return { byBrokerId, byServerUrl, byBrokerName, byServerName };
+  // Return and cache the four tables.
+  const built: BrokerLogoIndex = { byBrokerId, byServerUrl, byBrokerName, byServerName };
+  brokerLogoIndexCache.set(brokerServers, built);
+  return built;
 };
 
 // ---- resolveAccountBrokerLogoUrl ----------------------------------------------
@@ -896,6 +944,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
 
   // The list of saved accounts.
   const savedAccounts = useSavedAccounts((s) => s.accounts);
+  const savedAccountsHydrated = useSavedAccounts((s) => s.hasHydrated);
 
   // The function that adds or updates a saved account.
   const upsertSavedAccount = useSavedAccounts((s) => s.upsertAccount);
@@ -1196,8 +1245,8 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // open) show up once the user signs into another account. The entry has
   // hasCredentials=false until the user signs in via the form again.
   React.useEffect(() => {
-    // Only while visible, logged in, and when the account details are loaded.
-    if (!isScreenFocused || !isLoggedIn || !activeAccount) return;
+    // Only while visible, logged in, hydrated from storage, and when the account details are loaded.
+    if (!isScreenFocused || !isLoggedIn || !activeAccount || !savedAccountsHydrated) return;
 
     // Only when the broker id and the login id are known.
     if (!activeBrokerId || !activeLoginStr) return;
@@ -1305,6 +1354,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     isScreenFocused,
     isLoggedIn,
     savedAccounts,
+    savedAccountsHydrated,
     upsertSavedAccount,
   ]);
 
@@ -1661,7 +1711,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // so one-tap switching continues working even after logging into other accounts.
   const checkedCredentialHealKeysRef = React.useRef<Set<string>>(new Set());
   React.useEffect(() => {
-    if (!isScreenFocused) return;
+    if (!isScreenFocused || !savedAccountsHydrated) return;
     let cancelled = false;
     const candidates = savedAccounts.filter((sa) => {
       if (sa.hasCredentials) return false;
@@ -1670,21 +1720,32 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     });
     if (!candidates.length) return;
 
-    void (async () => {
-      for (const candidate of candidates) {
-        if (cancelled) return;
-        const accountKey = buildAccountEnvironmentKey(candidate.brokerId, candidate.login);
-        checkedCredentialHealKeysRef.current.add(accountKey);
-        const existingPassword = await getSavedAccountPassword(candidate.brokerId, candidate.login).catch(() => null);
-        if (cancelled || !existingPassword) continue;
-        await setSavedAccountPassword(candidate.brokerId, candidate.login, existingPassword).catch(() => undefined);
-      }
-    })();
+    const cancelHeal = scheduleAfterVisualFrame(() => {
+      if (cancelled) return;
+      void (async () => {
+        for (const candidate of candidates) {
+          if (cancelled) return;
+          const accountKey = buildAccountEnvironmentKey(candidate.brokerId, candidate.login);
+          let existingPassword: string | null = null;
+          try {
+            existingPassword = await getSavedAccountPassword(candidate.brokerId, candidate.login);
+          } catch {
+            // Transient Keychain/Keystore error (e.g. right after OTA reload): do NOT mark this key
+            // as checked so self-healing retries cleanly on the next focus.
+            continue;
+          }
+          checkedCredentialHealKeysRef.current.add(accountKey);
+          if (cancelled || !existingPassword) continue;
+          await setSavedAccountPassword(candidate.brokerId, candidate.login, existingPassword).catch(() => undefined);
+        }
+      })();
+    });
 
     return () => {
       cancelled = true;
+      cancelHeal();
     };
-  }, [isScreenFocused, savedAccounts]);
+  }, [isScreenFocused, savedAccounts, savedAccountsHydrated]);
 
   // ensureSavedAccountBrokerHealth: asks the health-check memory to check one server.
   const ensureSavedAccountBrokerHealth = React.useCallback((serverUrl: string) => (
@@ -1784,8 +1845,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     try {
       // STEP 2: when metadata says no password is saved, verify SecureStore once before
       // blocking (self-heals accounts saved via guest login, normalized key, or rtx5_saved_login).
+      // Let transient native Keychain/Keystore read errors bubble to `catch` rather than
+      // falsely claiming the password is not saved.
       if (!row.hasSavedCredentials) {
-        const recoveredPassword = await getSavedAccountPassword(row.brokerId, row.login).catch(() => null);
+        const recoveredPassword = await getSavedAccountPassword(row.brokerId, row.login);
         if (!recoveredPassword) {
           // write the reason into the Journal,
           recordAccountJournalEvent('account switch blocked: password not saved', {
@@ -1810,16 +1873,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         }
       }
 
-      // handleMissingSavedPassword: used when the saved password cannot be found any more.
+      // handleMissingSavedPassword: used when the saved password is not available for one-tap switch.
+      // Saved accounts and saved passwords are NEVER deleted here — only explicit user account
+      // deletion removes them. Simply prompt the user to sign in again.
       const handleMissingSavedPassword = () => {
-        // Remove the saved account from the list,
-        // Saved entry exists but secure-store lost the credential — clear the
-        // stale flag so the directory matches reality and prompt re-login.
-        removeSavedAccount(row.login, row.brokerId);
-
-        // remove its password (errors are ignored),
-        removeSavedAccountPassword(row.brokerId, row.login).catch(() => undefined);
-
         // write it into the Journal,
         recordAccountJournalEvent('account switch failed: saved password missing', {
           level: 'error',
@@ -2034,48 +2091,17 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         accountLogin: result.accountLogin,
       });
 
+      // Register post-switch credential persistence so a rapid OTA reload flushes it
+      // before `Updates.reloadAsync()` even if the deferred visual frame has not fired yet.
+      const runPostSwitchCredentialPersistence = registerPendingPostAuthCredentialWork(
+        persistSwitchedAccountCredentials,
+      );
+
       // STEP 8: after the next frame (so the success shows first), do the slower work:
       // Let the new active-account state and success feedback paint before
       // persistence and dashboard hydration fan out in the background.
       schedulePostAccountSwitchWork(() => {
-        // update the saved account with the new data and mark "password saved",
-        upsertSavedAccount({
-          login: result.accountLogin,
-          name: result.accountName || row.name,
-          brokerId: result.brokerId,
-          server: result.serverName || row.server,
-          serverUrl: exactServerUrl,
-          logoUrl: approvedLogoUrl,
-          accountType: switchedAccountEnvironment.accountType,
-          accountEnvironmentSource: switchedAccountEnvironment.accountEnvironmentSource,
-
-          // add the group name only when the server sent one,
-          ...(result.accountGroup ? { rawGroup: result.accountGroup } : {}),
-
-          // "last used" = now.
-          lastUsedAt: Date.now(),
-          hasCredentials: true,
-        });
-
-        // Keep canonical per-account SecureStore key and Login screen's remembered
-        // credentials (`rtx5_saved_login`) synchronized with the switched account.
-        if (
-          !row.hasSavedCredentials
-          || result.brokerId !== row.brokerId
-          || result.accountLogin !== row.login
-        ) {
-          void setSavedAccountPassword(result.brokerId, result.accountLogin, password).catch(() => undefined);
-        }
-        void saveSavedLoginCredentials({
-          broker: result.brokerId,
-          server_url: exactServerUrl,
-          logo_url: approvedLogoUrl,
-          login: result.accountLogin,
-          pass: password,
-        }, {
-          getItem: getSecureItemAsync,
-          setItem: setSecureItemAsync,
-        }).catch(() => undefined);
+        runPostSwitchCredentialPersistence();
 
         // Load all data of the new account (positions, history and so on),
         const bootstrapPromise = bootstrapApp({
@@ -2098,6 +2124,42 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           accountDetail: bootstrapPromise.then((bootstrap) => bootstrap?.accounts ?? undefined),
         }).catch(() => undefined);
       });
+
+      function persistSwitchedAccountCredentials() {
+        if (!password) return;
+        // update the saved account with the new data and mark "password saved",
+        upsertSavedAccount({
+          login: result.accountLogin,
+          name: result.accountName || row.name,
+          brokerId: result.brokerId,
+          server: result.serverName || row.server,
+          serverUrl: exactServerUrl,
+          logoUrl: approvedLogoUrl,
+          accountType: switchedAccountEnvironment.accountType,
+          accountEnvironmentSource: switchedAccountEnvironment.accountEnvironmentSource,
+
+          // add the group name only when the server sent one,
+          ...(result.accountGroup ? { rawGroup: result.accountGroup } : {}),
+
+          // "last used" = now.
+          lastUsedAt: Date.now(),
+          hasCredentials: true,
+        });
+
+        // Keep canonical per-account SecureStore keys (exact + normalized) and Login screen's
+        // remembered credentials (`rtx5_saved_login`) synchronized with the switched account.
+        void setSavedAccountPassword(result.brokerId, result.accountLogin, password).catch(() => undefined);
+        void saveSavedLoginCredentials({
+          broker: result.brokerId,
+          server_url: exactServerUrl,
+          logo_url: approvedLogoUrl,
+          login: result.accountLogin,
+          pass: password,
+        }, {
+          getItem: getSecureItemAsync,
+          setItem: setSecureItemAsync,
+        }).catch(() => undefined);
+      }
     } catch (error: any) {
       // CATCH: a failure in any step above comes here.
       // Do nothing when the screen is gone, the login was cancelled, or a newer login started.
@@ -2262,12 +2324,14 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
 
       // and remove its saved password.
       removeSavedAccountPassword(brokerId, displayLogin).catch(() => undefined);
-    }
 
-    // Remove the Login screen's remembered login.
-    // Wipe the login screen's auto-fill credentials so the deleted account's
-    // broker id / login id / password do NOT pre-populate on next visit.
-    removeSecureItemAsync('rtx5_saved_login').catch(() => undefined);
+      // Remove the Login screen's remembered login ONLY if it belongs to this deleted account
+      // so deleting one account never deletes another saved account's password.
+      removeSavedLoginCredentialsIfMatching(brokerId, displayLogin, {
+        getItem: (key) => getSecureItemAsync(key),
+        removeItem: removeSecureItemAsync,
+      }).catch(() => undefined);
+    }
 
     // Write it into the Journal.
     recordAccountJournalEvent('current account deleted and local session logged out', {
@@ -2363,13 +2427,16 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // A function that prepares a menu in the background.
   const preloadAccountsActionSheet = useUIState((s) => s.preloadScopedActionSheet);
 
-  // While visible, prepare the three-dot menu so it opens instantly.
+  // While visible, prepare the three-dot menu right after first visual paint so
+  // opening Accounts never triggers synchronous global UI-store churn mid-transition.
   React.useEffect(() => {
     if (!isScreenFocused) {
       return;
     }
 
-    preloadAccountsActionSheet('settingsAccounts', accountsOptionsSheetConfig);
+    return scheduleAfterVisualFrame(() => {
+      preloadAccountsActionSheet('settingsAccounts', accountsOptionsSheetConfig);
+    });
   }, [accountsOptionsSheetConfig, isScreenFocused, preloadAccountsActionSheet]);
 
   // openOptions: opens the three-dot menu at once.
@@ -3091,12 +3158,16 @@ const ActiveAccountLiveMetrics = React.memo(function ActiveAccountLiveMetrics({
 
   React.useEffect(() => {
     if (resolvedAccountLogin == null) return;
-    void usePositionsState.getState().hydrateCachedPositions(String(resolvedAccountLogin));
+    return scheduleAfterVisualFrame(() => {
+      void usePositionsState.getState().hydrateCachedPositions(String(resolvedAccountLogin));
+    });
   }, [resolvedAccountLogin]);
 
   React.useEffect(() => {
     if (!screenDataActive || resolvedAccountLogin == null) return;
-    void usePositionsState.getState().refreshPositions(String(resolvedAccountLogin));
+    return scheduleAfterVisualFrame(() => {
+      void usePositionsState.getState().refreshPositions(String(resolvedAccountLogin));
+    });
   }, [screenDataActive, resolvedAccountLogin]);
 
   return (

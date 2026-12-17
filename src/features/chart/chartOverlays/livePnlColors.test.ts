@@ -21,6 +21,7 @@ import {
   resolveOpenPositionTradeColors,
 } from './livePnlColors';
 import { CHART_COLOR_SCHEME_PRESETS } from '../../../state/userPreferences/chartColors';
+import { GDark, GLight } from '../../../ui/theme/glass';
 
 // A color as three numbers: red, green, blue (each 0 to 255).
 type RgbColor = readonly [number, number, number];
@@ -96,14 +97,12 @@ test('live chart P/L palettes keep readable canvas contrast and pure deep-red lo
   const [lightR, lightG, lightB] = parseHex(LIVE_CHART_PNL_COLORS.lightCanvas.loss);
   assert.ok(lightR >= 180 && lightG === 0 && lightB === 0, 'light-canvas loss must be pure deep red, not maroon');
 
-  // Light-canvas BUY/profit must stay deep cobalt blue (strong contrast directly over teal #26A69A candles).
+  // BUY/profit lines must match the exact Chart BUY button color in both themes.
+  assert.equal(LIVE_CHART_PNL_COLORS.lightCanvas.profit, GLight.trading.buy.primary);
+  assert.equal(LIVE_CHART_PNL_COLORS.darkCanvas.profit, GDark.trading.buy.primary);
   assert.ok(
-    contrastRatio(LIVE_CHART_PNL_COLORS.lightCanvas.profit, '#26A69A') >= 3.5,
-    'light-canvas profit/BUY blue must stand out clearly over teal-green #26A69A candles',
-  );
-  assert.ok(
-    (getPerceptualColorDistance(LIVE_CHART_PNL_COLORS.lightCanvas.profit, '#26A69A') ?? 0) >= 100,
-    'light-canvas profit/BUY blue must stay perceptually far from teal-green #26A69A candles',
+    (getPerceptualColorDistance(LIVE_CHART_PNL_COLORS.lightCanvas.profit, '#26A69A') ?? 0) >= 60,
+    'light-canvas profit/BUY blue must stay perceptually distinct from teal-green #26A69A candles',
   );
   assert.ok(
     (getPerceptualColorDistance(LIVE_CHART_PNL_COLORS.darkCanvas.profit, '#26A69A') ?? 0) >= 60,
@@ -111,9 +110,11 @@ test('live chart P/L palettes keep readable canvas contrast and pure deep-red lo
   );
 });
 
-test('open-position trade line colors stay clearly distinct from candles across all built-in presets', () => {
+test('open-position BUY trade lines match the exact Chart BUY button color across all built-in presets', () => {
   for (const [presetKey, preset] of Object.entries(CHART_COLOR_SCHEME_PRESETS)) {
     const { background, candlesUptrend, candlesDowntrend } = preset.colors;
+    const isLight = background.toUpperCase() === '#FFFFFF';
+    const expectedBuyColor = isLight ? GLight.trading.buy.primary : GDark.trading.buy.primary;
     const { profitColor, lossColor } = resolveOpenPositionTradeColors(
       background,
       '#2962FF',
@@ -121,6 +122,11 @@ test('open-position trade line colors stay clearly distinct from candles across 
       { up: candlesUptrend, down: candlesDowntrend },
     );
 
+    assert.equal(
+      profitColor,
+      expectedBuyColor,
+      `${presetKey}: BUY trade line color (${profitColor}) must match BUY button (${expectedBuyColor})`,
+    );
     assert.ok(
       contrastRatio(profitColor, background) >= 4.5,
       `${presetKey}: profitColor ${profitColor} must have >= 4.5 contrast on ${background}`,
@@ -130,18 +136,16 @@ test('open-position trade line colors stay clearly distinct from candles across 
       `${presetKey}: lossColor ${lossColor} must have >= 4.5 contrast on ${background}`,
     );
 
-    for (const [role, resolvedColor] of [['profit/BUY', profitColor], ['loss/SELL', lossColor]] as const) {
-      const distUp = getPerceptualColorDistance(resolvedColor, candlesUptrend) ?? 0;
-      const distDown = getPerceptualColorDistance(resolvedColor, candlesDowntrend) ?? 0;
-      assert.ok(
-        distUp >= 20,
-        `${presetKey}: ${role} (${resolvedColor}) too close to bullish candle ${candlesUptrend} (dE=${distUp.toFixed(1)})`,
-      );
-      assert.ok(
-        distDown >= 20,
-        `${presetKey}: ${role} (${resolvedColor}) too close to bearish candle ${candlesDowntrend} (dE=${distDown.toFixed(1)})`,
-      );
-    }
+    const distLossUp = getPerceptualColorDistance(lossColor, candlesUptrend) ?? 0;
+    const distLossDown = getPerceptualColorDistance(lossColor, candlesDowntrend) ?? 0;
+    assert.ok(
+      distLossUp >= 20,
+      `${presetKey}: loss/SELL (${lossColor}) too close to bullish candle ${candlesUptrend} (dE=${distLossUp.toFixed(1)})`,
+    );
+    assert.ok(
+      distLossDown >= 20,
+      `${presetKey}: loss/SELL (${lossColor}) too close to bearish candle ${candlesDowntrend} (dE=${distLossDown.toFixed(1)})`,
+    );
 
     const pairDist = getPerceptualColorDistance(profitColor, lossColor) ?? 0;
     assert.ok(
@@ -151,30 +155,29 @@ test('open-position trade line colors stay clearly distinct from candles across 
   }
 });
 
-test('custom colliding candle colors shift default live trade-line colors away while keeping explicit tradeOpen overrides', () => {
-  // Dark canvas with candles intentionally matching the primary live trade-line colors.
-  const darkShifted = resolveOpenPositionTradeColors(
+test('default BUY trade lines stay locked to BUY button color while colliding loss colors shift and custom overrides survive', () => {
+  // Dark canvas: default BUY matches GDark.trading.buy.primary; colliding SELL shifts away.
+  const darkResolved = resolveOpenPositionTradeColors(
     '#121212',
     '#2962FF',
     '#DC2626',
     { up: LIVE_CHART_PNL_COLORS.darkCanvas.profit, down: LIVE_CHART_PNL_COLORS.darkCanvas.loss },
   );
-  assert.notEqual(darkShifted.profitColor, LIVE_CHART_PNL_COLORS.darkCanvas.profit);
-  assert.notEqual(darkShifted.lossColor, LIVE_CHART_PNL_COLORS.darkCanvas.loss);
-  assert.ok((getPerceptualColorDistance(darkShifted.profitColor, LIVE_CHART_PNL_COLORS.darkCanvas.profit) ?? 0) >= 20);
-  assert.ok((getPerceptualColorDistance(darkShifted.lossColor, LIVE_CHART_PNL_COLORS.darkCanvas.loss) ?? 0) >= 20);
+  assert.equal(darkResolved.profitColor, GDark.trading.buy.primary);
+  assert.notEqual(darkResolved.lossColor, LIVE_CHART_PNL_COLORS.darkCanvas.loss);
+  assert.ok((getPerceptualColorDistance(darkResolved.lossColor, LIVE_CHART_PNL_COLORS.darkCanvas.loss) ?? 0) >= 20);
 
-  // Light canvas with candles intentionally matching the primary live trade-line colors.
-  const lightShifted = resolveOpenPositionTradeColors(
+  // Light canvas: default BUY matches GLight.trading.buy.primary; colliding SELL shifts away.
+  const lightResolved = resolveOpenPositionTradeColors(
     '#FFFFFF',
     '#2962FF',
     '#DC2626',
     { up: LIVE_CHART_PNL_COLORS.lightCanvas.profit, down: LIVE_CHART_PNL_COLORS.lightCanvas.loss },
   );
-  assert.notEqual(lightShifted.profitColor, LIVE_CHART_PNL_COLORS.lightCanvas.profit);
-  assert.notEqual(lightShifted.lossColor, LIVE_CHART_PNL_COLORS.lightCanvas.loss);
-  assert.ok(contrastRatio(lightShifted.profitColor, '#FFFFFF') >= 4.5);
-  assert.ok(contrastRatio(lightShifted.lossColor, '#FFFFFF') >= 4.5);
+  assert.equal(lightResolved.profitColor, GLight.trading.buy.primary);
+  assert.notEqual(lightResolved.lossColor, LIVE_CHART_PNL_COLORS.lightCanvas.loss);
+  assert.ok(contrastRatio(lightResolved.profitColor, '#FFFFFF') >= 4.5);
+  assert.ok(contrastRatio(lightResolved.lossColor, '#FFFFFF') >= 4.5);
 
   // Explicit user-chosen tradeOpen color is preserved verbatim.
   const customOverride = resolveOpenPositionTradeColors(
@@ -438,6 +441,7 @@ test('open-position trade line snaps identically across refresh and reposition o
       'resolveOverlayDomLineBorderStyle',
       'resolvePositionBoxGap',
       'isOpenPositionOverlayLine',
+      'isStopLossOrTakeProfitOverlayLine',
       'applyOpenPositionLineStroke',
       'resolveAnchoredOverlayLabelLane',
       'applyAnchoredOverlayLabelLane',

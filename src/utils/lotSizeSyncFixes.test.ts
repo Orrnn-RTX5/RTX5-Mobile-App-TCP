@@ -245,13 +245,11 @@ test('useTradeHandler: non-one-click Buy/Sell opens Order Ticket with no one-cli
   assert.equal(orders.length, 2);
   assert.equal(orders[1].volume, 0.01, 'subsequent trade without override must clear pendingVolumeOverrideRef');
 
-  // Contract check: neither chart Buy/Sell nor SymbolDetails Buy/Sell imports or opens the One-Click popup,
+  // Contract check: chart Buy/Sell does not import or open the One-Click popup,
   // while ChartScreen's explicit One-Click toolbar icon still opens the disclaimer when enabling One-Click.
   const tradeHandlerSrc = readSource(path);
-  const symbolDetailsSrc = readSource('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx');
   const chartScreenSrc = readSource('src/features/chart/ChartScreen.native.tsx');
   assert.doesNotMatch(tradeHandlerSrc, /requestOneClickRiskDisclaimer/);
-  assert.doesNotMatch(symbolDetailsSrc, /OneClickRiskDisclaimerOverlay/);
   assert.match(chartScreenSrc, /oneClick:\s*\(\)\s*=>\s*\{[\s\S]*?requestOneClickRiskDisclaimer\(\);/);
 });
 

@@ -16,27 +16,28 @@
 // 4. resolveLiveChartPnlColor: the function the overlay builders call.
 // =============================================================================
 
-// App theme colours (the light theme profit colour is reused here).
+// App theme colours (BUY trade lines & profit accents match the exact Chart BUY button color).
+import { GDark, GLight } from '../../../ui/theme/glass';
+
 /**
- * High-contrast, candle-distinct semantic colors reserved for live open-position
- * trade lines, BUY/SELL + lot + currency labels, right-axis tags, and live P/L.
+ * High-contrast semantic colors reserved for live open-position trade lines,
+ * BUY/SELL + lot + currency labels, right-axis tags, and live P/L.
  *
- * Keeps existing chart/candle colors untouched while ensuring open trade overlays
- * never visually merge into green (#26A69A), red (#EF5350 / #EF4444), royal-blue
- * (#2563EB / #2962FF), or yellow/amber (#FACC15 / #F59E0B) candles.
+ * BUY / profit trade lines match the exact Chart BUY button color in each theme
+ * (`GDark.trading.buy.primary` = `#347DFF` on dark, `GLight.trading.buy.primary`
+ * = `#2563EB` on light), while SELL / loss stays pure deep red.
  */
 
-// Profit / BUY and loss / SELL colours: one high-contrast pair for dark canvases,
-// one high-contrast pair for light canvases (each WCAG >= 4.5:1 vs canvas, deep
-// royal cobalt blue for BUY/profit with strong contrast over teal #26A69A candles,
-// and pure deep red for loss/SELL with zero maroon/magenta tint).
+// Profit / BUY and loss / SELL colours: BUY matches the Chart BUY button exactly
+// (`#347DFF` dark / `#2563EB` light, both WCAG >= 4.5:1 vs canvas) and SELL/loss
+// uses pure deep red with zero maroon/magenta tint.
 export const LIVE_CHART_PNL_COLORS = {
   darkCanvas: {
-    profit: '#5CA8FF',
+    profit: GDark.trading.buy.primary,
     loss: '#FF0000',
   },
   lightCanvas: {
-    profit: '#0026A3',
+    profit: GLight.trading.buy.primary,
     loss: '#C00000',
   },
 } as const;
@@ -46,15 +47,14 @@ export const LIVE_CHART_PNL_COLORS = {
 const MIN_CANDLE_DELTA_E = 20;
 const MIN_CANVAS_CONTRAST_RATIO = 4.5;
 
-const DARK_PROFIT_CANDIDATES = ['#5CA8FF', '#38BDF8', '#A78BFA', '#4ADE80', '#F8FAFC'] as const;
 const DARK_LOSS_CANDIDATES = ['#FF0000', '#FF1A1A', '#FB923C', '#FF5A5F', '#FBBF24', '#F8FAFC'] as const;
-const LIGHT_PROFIT_CANDIDATES = ['#0026A3', '#1D4ED8', '#6D28D9', '#047857', '#0F172A'] as const;
 const LIGHT_LOSS_CANDIDATES = ['#C00000', '#B45309', '#6D28D9', '#0F172A'] as const;
 
-// Default palette hexes that should automatically upgrade to the canvas-tuned,
-// candle-distinct chart trade-line colors, while preserving explicit user overrides.
+// Default palette hexes that should automatically resolve to the active canvas
+// Chart BUY button color, while preserving explicit custom user overrides.
 const DEFAULT_CHART_PROFIT_BLUE_COLORS = new Set([
   '#2962FF',
+  '#347DFF',
   '#4597FF',
   '#3B82F6',
   '#2563EB',
@@ -290,14 +290,14 @@ export type ChartCandleColorPair = Readonly<{
 }>;
 
 /**
- * Resolves canvas-contrast-aware, candle-distinct profit (BUY) and loss (SELL)
- * colors for open-position chart trade lines, labels, and price-axis tags.
+ * Resolves profit (BUY) and loss (SELL) colors for open-position chart trade
+ * lines, labels, and price-axis tags.
  *
- * Built-in defaults (#2962FF / #DC2626 / #EF4444 / etc.) upgrade to shades
- * tuned to the active chart canvas (#5CA8FF / #FF0000 on dark, #0026A3 / #C00000
- * on light) and automatically step away when a preset or custom bullish/bearish
- * candle hue would visually blend into the trade line.
- * Explicit custom user-selected trade line colors are preserved verbatim.
+ * Built-in BUY/profit defaults always resolve to the exact Chart BUY button
+ * color for the active canvas (`#347DFF` on dark, `#2563EB` on light). Built-in
+ * SELL/loss defaults resolve to pure deep red (`#FF0000` dark / `#C00000` light)
+ * and step away if a custom candle hue collides. Explicit custom user-selected
+ * trade line colors are preserved verbatim.
  */
 export const resolveOpenPositionTradeColors = (
   chartBackground: string,
@@ -316,12 +316,10 @@ export const resolveOpenPositionTradeColors = (
     candleAvoid.push(candleColors.down.trim());
   }
 
+  // Default BUY trade lines always match the exact Chart BUY button color
+  // (`#347DFF` on dark canvas, `#2563EB` on light canvas).
   const profitColor = !normalizedProfit || DEFAULT_CHART_PROFIT_BLUE_COLORS.has(normalizedProfit)
-    ? pickCandleDistinctCandidate(
-        chartBackground,
-        darkCanvas ? DARK_PROFIT_CANDIDATES : LIGHT_PROFIT_CANDIDATES,
-        candleAvoid,
-      )
+    ? (darkCanvas ? LIVE_CHART_PNL_COLORS.darkCanvas.profit : LIVE_CHART_PNL_COLORS.lightCanvas.profit)
     : preferredProfitColor!.trim();
 
   const lossColor = !normalizedLoss || DEFAULT_CHART_LOSS_RED_COLORS.has(normalizedLoss)

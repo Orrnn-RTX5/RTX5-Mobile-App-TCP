@@ -30,10 +30,8 @@ import {
 } from '../features/settings/brokerDetailScreenPreload';
 import {
   MARKET_STATISTICS_ROUTE_MODULE_CACHE_KEY,
-  SYMBOL_DETAILS_ROUTE_MODULE_CACHE_KEY,
   SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY,
   loadMarketStatisticsScreenRoute,
-  loadSymbolDetailsScreenRoute,
   loadSymbolPropertiesScreenRoute,
 } from '../features/quotes/quotesRoutePreloads';
 import {
@@ -59,7 +57,6 @@ const ACTION_DEFERRED_MODULE_WARMUPS = [
   // DeferredRouteModule so the sheet tap commits only a light launch preview;
   // warm their modules early so the preview hands off in a single frame.
   { cacheKey: SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY, load: loadSymbolPropertiesScreenRoute },
-  { cacheKey: SYMBOL_DETAILS_ROUTE_MODULE_CACHE_KEY, load: loadSymbolDetailsScreenRoute },
   { cacheKey: MARKET_STATISTICS_ROUTE_MODULE_CACHE_KEY, load: loadMarketStatisticsScreenRoute },
 
   { cacheKey: JOURNAL_ROUTE_CACHE_KEY, load: loadJournalScreenRoute },

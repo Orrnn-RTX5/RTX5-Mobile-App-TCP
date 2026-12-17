@@ -132,6 +132,7 @@ func NewMuxSession(tunnel *TunnelConn, isServer bool, resolver TargetResolver, o
 		dialer := &net.Dialer{
 			Timeout:   5 * time.Second,
 			KeepAlive: 60 * time.Second,
+			Control:   setSocketNoSigPipeControl,
 		}
 		transport := &http.Transport{
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -139,6 +140,7 @@ func NewMuxSession(tunnel *TunnelConn, isServer bool, resolver TargetResolver, o
 				if err != nil {
 					return nil, err
 				}
+				setConnNoSigPipe(conn)
 				if tc, ok := conn.(*net.TCPConn); ok {
 					_ = tc.SetNoDelay(true)
 					_ = tc.SetReadBuffer(256 * 1024)
@@ -1011,6 +1013,10 @@ func (s *MuxSession) handleInboundWSOpen(sid uint32, payload []byte) {
 		ReadBufferSize:   64 * 1024,
 		WriteBufferSize:  64 * 1024,
 		Subprotocols:     meta.Subprotocols,
+		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			d := net.Dialer{Control: setSocketNoSigPipeControl}
+			return d.DialContext(ctx, network, addr)
+		},
 	}
 	backendConn, resp, err := dialer.Dial(u.String(), dialHdr)
 	if err != nil {
@@ -1025,6 +1031,7 @@ func (s *MuxSession) handleInboundWSOpen(sid uint32, payload []byte) {
 		sendReject(status, err.Error())
 		return
 	}
+	setConnNoSigPipe(backendConn.UnderlyingConn())
 	defer func() {
 		backendConn.Close()
 		s.wsMu.Lock()

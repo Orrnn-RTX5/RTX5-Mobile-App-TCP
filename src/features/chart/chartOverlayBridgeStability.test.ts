@@ -1133,18 +1133,25 @@ test('overlay bridge: trade labels follow their price coordinate off screen', ()
     'open-position text must use an adaptive, bounded left lane while other anchored labels retain the centered pane lane',
   );
 
-  // Moving the lane keeps the Buy/Sell, lot and P/L text (profit/loss) centred inside it.
+  // Moving the lane keeps the Buy/Sell, lot and P/L text (profit/loss) centred inside it,
+  // while left-anchored trade labels (open positions and SL/TP) opt into left alignment.
   assertSourceContains(
     applyAnchoredLaneBody,
-    /label\.style\.left = Math\.round\(lane\.left\) \+ 'px'[\s\S]*label\.style\.width =[\s\S]*label\.style\.textAlign = 'center'/,
-    'moving the fixed-width lane must preserve the centered Buy/Sell, lot, and P/L group layout',
+    /var nextTextAlign = textAlign === 'left' \? 'left' : 'center'[\s\S]*var laneKey = nextLeft \+ ':' \+ nextWidth \+ ':' \+ nextTextAlign[\s\S]*label\.style\.left = Math\.round\(lane\.left\) \+ 'px'[\s\S]*label\.style\.width =[\s\S]*label\.style\.textAlign = nextTextAlign/,
+    'moving the fixed-width lane must preserve the centered Buy/Sell, lot, and P/L group layout by default and left-align only when explicitly requested',
   );
 
-  // Only open position rows move to the left lane.
+  // Only open position and SL/TP rows move to the left lane during a full refresh.
   assertSourceContains(
     refreshBody,
-    /var openPositionLabelLane = resolveAnchoredOverlayLabelLane\(layer, true\)[\s\S]*isOpenPositionTradeLabel = isOpenPositionOverlayLine\(item\)[\s\S]*activeAnchoredLabelLane = isOpenPositionTradeLabel[\s\S]*applyAnchoredOverlayLabelLane\([\s\S]*activeAnchoredLabelLane/,
-    'only open-position Buy/Sell, lot, and P/L rows must move into the left lane during full overlay rendering',
+    /var openPositionLabelLane = resolveAnchoredOverlayLabelLane\(layer, true\)[\s\S]*isOpenPositionTradeLabel = isOpenPositionOverlayLine\(item\)[\s\S]*isStopLossOrTakeProfitTradeLabel = typeof isStopLossOrTakeProfitOverlayLine === 'function'[\s\S]*isLeftAnchoredTradeLabel = isOpenPositionTradeLabel \|\| isStopLossOrTakeProfitTradeLabel[\s\S]*activeAnchoredLabelLane = isLeftAnchoredTradeLabel[\s\S]*applyAnchoredOverlayLabelLane\([\s\S]*activeAnchoredLabelLane,[\s\S]*isLeftAnchoredTradeLabel \? 'left' : 'center'/,
+    'only open-position Buy/Sell, lot, and P/L rows and SL/TP rows must move into the left lane during full overlay rendering',
+  );
+
+  assertSourceContains(
+    refreshBody,
+    /label\.style\.boxSizing = isStopLossOrTakeProfitTradeLabel \? 'border-box' : 'content-box'[\s\S]*label\.style\.padding = isStopLossOrTakeProfitTradeLabel \? '0 2px 0 3px' : '0'/,
+    'SL/TP left labels must match the open-position text start column without widening beyond the lane',
   );
 
   // Each entry line stays at its real price even if its label is moved down by stacking.
@@ -1422,12 +1429,13 @@ test('chart preferences exposes persistent show-on-chart filters', () => {
   assert.match(chartSettingsScreenSource, /pointerEvents="none"/);
 });
 
-// Chart preferences has the "One Click panel at the bottom" switch, like in MT5.
-test('chart preferences exposes MT5 one-click panel bottom placement toggle', () => {
-  assert.match(chartSettingsScreenSource, /chartOneClickPanelAtBottom/);
-  assert.match(chartSettingsScreenSource, /setChartOneClickPanelAtBottom/);
-  assert.match(chartSettingsScreenSource, /One Click panel at the bottom/);
-  assert.match(chartSettingsScreenSource, /Show one click trading panel at the bottom of the chart/);
+// Chart preferences no longer exposes the "One Click panel at the bottom" placement toggle.
+test('chart preferences omits the one-click panel bottom/top placement toggle', () => {
+  assert.doesNotMatch(chartSettingsScreenSource, /chartOneClickPanelAtBottom/);
+  assert.doesNotMatch(chartSettingsScreenSource, /setChartOneClickPanelAtBottom/);
+  assert.doesNotMatch(chartSettingsScreenSource, /One Click panel at the bottom/);
+  assert.doesNotMatch(chartSettingsScreenSource, /Show one click trading panel at the bottom of the chart/);
+  assert.doesNotMatch(chartSettingsScreenSource, /t\('TRADING'\)/);
 });
 
 // Chart preferences relies on native Stack edge swipe-back / Android predictive back and the

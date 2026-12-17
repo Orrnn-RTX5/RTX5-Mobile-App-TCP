@@ -105,11 +105,13 @@ export const orrnnDemoPublicMarketSocket = new PublicMarketSocketService({
   openSocket: socketUrl => createFeedWebSocket(socketUrl, Platform.OS),
 
   // Wait briefly for embedded loopback `127.0.0.1:18404` bridge rebind on wake.
+  // iOS `inactive` must not launch fresh probes while the user swipes home
+  // (`RTX5-MOBILE-N`): only probe while AppState is fully `'active'`.
   waitForBridgeReady: (url, shouldContinue) =>
     waitForLoopbackBridgeReady(url, {
       shouldContinue: () =>
         (Platform.OS === 'ios'
-          ? AppState.currentState !== 'background'
+          ? AppState.currentState == null || AppState.currentState === 'active'
           : AppState.currentState === 'active') &&
         !isTimedFetchOtaReloadQuiesced() &&
         shouldContinue(),

@@ -944,10 +944,12 @@ export function ChartScreen() {
     chartColorScheme,
     chartDisplay,
     tradeVolume,
+    tradeSoundsEnabled,
     setChartTimeframe,
     setChartVisualType,
     setChartSymbol,
     setTradeVolume,
+    setTradeSoundsEnabled,
   } = useUserPreferences(
     // Pick just these fields from the store.
     useShallow((state) => ({
@@ -959,10 +961,12 @@ export function ChartScreen() {
       chartColorScheme: state.chartColorScheme,
       chartDisplay: state.chartDisplay,
       tradeVolume: state.tradeVolume,
+      tradeSoundsEnabled: state.tradeSoundsEnabled,
       setChartTimeframe: state.setChartTimeframe,
       setChartVisualType: state.setChartVisualType,
       setChartSymbol: state.setChartSymbol,
       setTradeVolume: state.setTradeVolume,
+      setTradeSoundsEnabled: state.setTradeSoundsEnabled,
     })),
   );
 
@@ -3059,6 +3063,22 @@ export function ChartScreen() {
               hideChartConfigDestination();
               showChartSettingsHost();
             }),
+          },
+
+          // Trade execution sound toggle: mutes or restores Buy, Sell, and Close confirmation sounds.
+          {
+            label: tradeSoundsEnabled ? 'Mute Trade Sound' : 'Enable Trade Sound',
+            icon: (
+              <Ionicons
+                name={tradeSoundsEnabled ? 'volume-mute-outline' : 'volume-high-outline'}
+                size={20}
+                color={TEXT_MUTED}
+              />
+            ),
+            onPress: () => {
+              setShowMoreMenu(false);
+              setTradeSoundsEnabled(!tradeSoundsEnabled);
+            },
           },
 
           // Open the analytics page for this symbol.

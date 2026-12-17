@@ -423,6 +423,21 @@ export const applyLiveQuoteTickToSnapshot = (
   next.symbol = symbol;
   next.bid = bid;
   next.ask = ask;
+  if (tick.rawBid !== undefined) {
+    next.rawBid = tick.rawBid;
+  } else {
+    delete next.rawBid;
+  }
+  if (tick.rawAsk !== undefined) {
+    next.rawAsk = tick.rawAsk;
+  } else {
+    delete next.rawAsk;
+  }
+  if (tick.spreadMarkup !== undefined) {
+    next.spreadMarkup = tick.spreadMarkup;
+  } else {
+    delete next.spreadMarkup;
+  }
 
   // When a price changed, keep the old price as "previous", so the row can color the change up
   // (green) or down (red). Otherwise keep the older "previous" value.
@@ -471,11 +486,14 @@ export const applyLiveQuoteTickToSnapshot = (
   next.authority = tick.authority ?? base?.authority;
 
   // Status flags from this tick: how it arrived (websocket or REST), stale, tradable, market
-  // state (for example open or closed), degraded (lower quality) and why. They are not carried
-  // over, so they always describe the newest tick.
+  // state (for example open or closed), source mismatch / revision / stale reason, degraded
+  // (lower quality) and why. They are not carried over, so they always describe the newest tick.
   next.transport = tick.transport;
   next.stale = tick.stale;
   next.tradable = tick.tradable;
+  next.sourceMismatch = tick.sourceMismatch;
+  next.sourceRevision = tick.sourceRevision;
+  next.staleReason = tick.staleReason;
   next.marketState = tick.marketState;
   next.degraded = tick.degraded;
   next.degradationReason = tick.degradationReason;

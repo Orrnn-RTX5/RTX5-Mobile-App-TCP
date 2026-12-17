@@ -169,6 +169,66 @@ const getLoginDealsWithRangeFallback = async (
 // from a ~15 KB payload instead of blocking on a 1,000-row (~375 KB) first response.
 const VIEWPORT_FIRST_DEALS_PAGE_SIZE = 60;
 
+// Tracks the latest in-flight paged deal walk per query key so a superseded focus/poll
+// fetch can never emit out-of-order `onProgress` partial slices over newer cache data.
+const runningAccountDealsLoads = new Map<string, number>();
+let accountDealsLoadSequence = 0;
+
+const beginAccountDealsLoad = (queryKey: readonly unknown[]) => {
+  const key = JSON.stringify(queryKey);
+  accountDealsLoadSequence += 1;
+  const load = accountDealsLoadSequence;
+  runningAccountDealsLoads.set(key, load);
+  return {
+    isSuperseded: () => runningAccountDealsLoads.get(key) !== load,
+    end: () => {
+      if (runningAccountDealsLoads.get(key) === load) runningAccountDealsLoads.delete(key);
+    },
+  };
+};
+
+// Reuses the previous `DealHistoryResult` reference when a background refetch returns
+// identical deals and completeness metadata, preventing `structuralSharing: false` from
+// triggering full History list remaps and iOS visual blinks on unchanged 30s/focus polls.
+export function reuseUnchangedDealHistoryResult(
+  previous: DealHistoryResult | undefined,
+  next: DealHistoryResult,
+): DealHistoryResult {
+  if (!previous) return next;
+  if (
+    previous.complete !== next.complete ||
+    previous.reason !== next.reason ||
+    previous.deals.length !== next.deals.length
+  ) {
+    return next;
+  }
+  for (let i = 0; i < next.deals.length; i += 1) {
+    const a = previous.deals[i];
+    const b = next.deals[i];
+    if (a === b) continue;
+    if (
+      a.ticket !== b.ticket ||
+      a.order_ticket !== b.order_ticket ||
+      a.position_ticket !== b.position_ticket ||
+      a.symbol !== b.symbol ||
+      a.action !== b.action ||
+      a.entry !== b.entry ||
+      a.volume !== b.volume ||
+      a.price !== b.price ||
+      a.profit !== b.profit ||
+      a.swap !== b.swap ||
+      a.commission !== b.commission ||
+      a.fee !== b.fee ||
+      a.time !== b.time ||
+      a.comment !== b.comment ||
+      a.canceled !== b.canceled
+    ) {
+      return next;
+    }
+  }
+  return previous;
+}
+
 // Primary fetcher: walks `/account/deals` pages first, falling back to `/deals/{login}` only when `/account/deals` fails with a non-schema error.
 const fetchAccountDealsWithLoginFallback = async (
   login: number | undefined,
@@ -300,45 +360,68 @@ export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
   // Register the TanStack Query observer for account deals.
   const query = useQuery({
     queryKey,
-    queryFn: () => runSessionBoundQuery(
-      cacheNamespace,
-      async () => {
-        // When fetching all-time deals (`from` and `to` undefined), try an incremental delta refresh first.
-        if (from === undefined && to === undefined) {
-          const previous =
-            queryClient.getQueryData?.<DealHistoryResult>(queryKey) ??
-            queryClient.getQueryData?.<DealHistoryResult>(getChartDealsQueryKey(cacheNamespace, login));
+    queryFn: () => {
+      const load = beginAccountDealsLoad(queryKey);
+      return runSessionBoundQuery(
+        cacheNamespace,
+        async () => {
+          const existingForKey = queryClient.getQueryData?.<DealHistoryResult>(queryKey);
+          const chartDealsKey = getChartDealsQueryKey(cacheNamespace, login);
 
-          const refreshFrom = getChartDealsRefreshFrom(previous);
-          if (refreshFrom !== undefined && previous) {
-            const incoming = await fetchAccountDealsWithLoginFallback(login, refreshFrom);
-            const merged = mergeChartDealHistory(previous, incoming);
+          // When fetching all-time deals (`from` and `to` undefined), try an incremental delta refresh first.
+          if (from === undefined && to === undefined) {
+            const previous =
+              existingForKey ??
+              queryClient.getQueryData?.<DealHistoryResult>(chartDealsKey);
 
-            // Keep the chart's unfiltered deals cache synchronized with the merged all-time result.
-            queryClient.setQueryData?.(getChartDealsQueryKey(cacheNamespace, login), merged);
+            const refreshFrom = getChartDealsRefreshFrom(previous);
+            if (refreshFrom !== undefined && previous) {
+              const incoming = await fetchAccountDealsWithLoginFallback(login, refreshFrom);
+              const merged = mergeChartDealHistory(previous, incoming);
+              const stableMerged = reuseUnchangedDealHistoryResult(existingForKey, merged);
 
-            return merged;
+              // Keep the chart's unfiltered deals cache synchronized only when its deals actually changed.
+              const existingChartDeals = queryClient.getQueryData?.<DealHistoryResult>(chartDealsKey);
+              const nextChartDeals = reuseUnchangedDealHistoryResult(existingChartDeals, stableMerged);
+              if (nextChartDeals !== existingChartDeals) {
+                queryClient.setQueryData?.(chartDealsKey, nextChartDeals);
+              }
+
+              return stableMerged;
+            }
           }
-        }
 
-        // Full paged walk with progressive `onProgress` cache writes so the UI renders page 1 immediately.
-        const result = await fetchAccountDealsWithLoginFallback(login, from, to, (partial) => {
-          if (partial.deals.length > 0) {
-            queryClient.setQueryData?.(queryKey, {
-              ...partial,
-              deals: filterDealsByTimeRange(partial.deals, from, toExclusive),
-            });
+          // Stream compact page-0 `onProgress` snapshots ONLY on a genuine cold load (no deals
+          // cached for this key yet). Refreshing an already-populated cache must fetch offscreen
+          // and commit atomically so focus/30s refetches never truncate a full list down to 60
+          // deals (`complete: false`) and blink History totals/rows on iOS & Android.
+          const hasCachedDeals = Boolean(existingForKey && existingForKey.deals.length > 0);
+          const onColdProgress = hasCachedDeals
+            ? undefined
+            : (partial: DealHistoryResult) => {
+              if (load.isSuperseded() || partial.deals.length === 0) return;
+              queryClient.setQueryData?.(queryKey, {
+                ...partial,
+                deals: filterDealsByTimeRange(partial.deals, from, toExclusive),
+              });
+            };
+
+          const result = await fetchAccountDealsWithLoginFallback(login, from, to, onColdProgress);
+          const stableResult = reuseUnchangedDealHistoryResult(existingForKey, result);
+
+          // If this was an unfiltered all-time fetch, also seed the chart's unfiltered deals cache when changed.
+          if (from === undefined && to === undefined && stableResult.deals.length > 0) {
+            const existingChartDeals = queryClient.getQueryData?.<DealHistoryResult>(chartDealsKey);
+            const nextChartDeals = reuseUnchangedDealHistoryResult(existingChartDeals, stableResult);
+            if (nextChartDeals !== existingChartDeals) {
+              queryClient.setQueryData?.(chartDealsKey, nextChartDeals);
+            }
           }
-        });
 
-        // If this was an unfiltered all-time fetch, also seed the chart's unfiltered deals cache.
-        if (from === undefined && to === undefined && result.deals.length > 0) {
-          queryClient.setQueryData?.(getChartDealsQueryKey(cacheNamespace, login), result);
-        }
-
-        return result;
-      },
-    ),
+          return stableResult;
+        },
+      ).finally(load.end);
+    },
 
     // Seed placeholder data from `previousData` or by memoized filtering of cached chart deals.
     placeholderData: resolvePlaceholderData,

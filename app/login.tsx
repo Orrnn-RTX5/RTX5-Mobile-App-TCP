@@ -67,6 +67,7 @@ import {
   clearSavedLoginPassword,
   saveSavedLoginCredentials,
 } from '../src/state/savedLoginCredentials';
+import { registerPendingPostAuthCredentialWork } from '../src/state/postAuthCredentialFlush';
 
 // Import login HTTP API caller and helpers for abort/2FA challenge detection.
 import {
@@ -409,6 +410,7 @@ type LoginCredentialsSnapshot = {
 export function AccountLoginScreen() {
   // Store action that inserts or updates an account row in the saved-accounts list.
   const upsertSavedAccount = useSavedAccounts((s) => s.upsertAccount);
+  const savedAccountsHydrated = useSavedAccounts((s) => s.hasHydrated);
 
   // React Query client instance used to refresh session-scoped queries after login succeeds.
   const queryClient = useQueryClient();
@@ -769,7 +771,7 @@ export function AccountLoginScreen() {
     return () => {
       cancelled = true;
     };
-  }, [screenCopy.savedLoginKey]);
+  }, [screenCopy.savedLoginKey, savedAccountsHydrated]);
 
   // Track mount status and clean up in-flight requests, commit tickets, and timers if the user leaves the screen.
   useEffect(() => {
@@ -1929,8 +1931,9 @@ export function AccountLoginScreen() {
       didStartSuccessNavigation = true;
       resetOtpChallengeState();
 
-      // Defer non-blocking post-login persistence and profile fetches until after the route transition frame paints.
-      schedulePostLoginWork(() => {
+      // Register saved-account & password persistence so an immediate OTA reload flushes it
+      // before `Updates.reloadAsync()` even if the deferred post-navigation frame has not fired yet.
+      const runPostLoginCredentialPersistence = registerPendingPostAuthCredentialWork(() => {
         // Record this account in the persistent directory and stash the master
         // password securely so the user can one-tap switch back to it later
         // from the Accounts screen.
@@ -1947,6 +1950,37 @@ export function AccountLoginScreen() {
           lastUsedAt: Date.now(),
           hasCredentials: savePassword,
         });
+
+        // Persist or clear saved credentials in both per-account and remembered-login SecureStore
+        // according to the "Save password" toggle.
+        if (savePassword) {
+          setSavedAccountPassword(canonicalBrokerId, savedLogin, currentPassword).catch((err) => {
+            console.error('[Login] Failed to persist saved-account credential', redactAuthPayload(err));
+          });
+          void saveSavedLoginCredentials(
+            {
+              broker: canonicalBrokerId,
+              server_url: normalizedServerUrl,
+              logo_url: selectedLogoUrl,
+              login: savedLogin,
+              pass: currentPassword,
+            },
+            { getItem: getSecureItemAsync, setItem: setSecureItemAsync },
+          ).catch((err) => {
+            console.error('[Login] Failed to persist remembered login credential', redactAuthPayload(err));
+          });
+        } else {
+          removeSavedAccountPassword(canonicalBrokerId, savedLogin).catch(() => undefined);
+          void clearSavedLoginPassword(canonicalBrokerId, savedLogin, {
+            getItem: (key) => getSecureItemAsync(key),
+            setItem: setSecureItemAsync,
+          }).catch(() => undefined);
+        }
+      });
+
+      // Defer non-blocking post-login persistence and profile fetches until after the route transition frame paints.
+      schedulePostLoginWork(() => {
+        runPostLoginCredentialPersistence();
 
         // The saved row must exist before bootstrap can return classification
         // evidence; otherwise a fast response would update only canonical
@@ -1975,32 +2009,6 @@ export function AccountLoginScreen() {
           committedSession.session.cacheNamespace,
           ['accountDetail', 'brokerConfig'],
         );
-
-        // Persist or clear saved credentials in both per-account and remembered-login SecureStore
-        // according to the "Save password" toggle.
-        if (savePassword) {
-          setSavedAccountPassword(canonicalBrokerId, savedLogin, currentPassword).catch((err) => {
-            console.error('[Login] Failed to persist saved-account credential', redactAuthPayload(err));
-          });
-          void saveSavedLoginCredentials(
-            {
-              broker: canonicalBrokerId,
-              server_url: normalizedServerUrl,
-              logo_url: selectedLogoUrl,
-              login: savedLogin,
-              pass: currentPassword,
-            },
-            { getItem: getSecureItemAsync, setItem: setSecureItemAsync },
-          ).catch((err) => {
-            console.error('[Login] Failed to persist remembered login credential', redactAuthPayload(err));
-          });
-        } else {
-          removeSavedAccountPassword(canonicalBrokerId, savedLogin).catch(() => undefined);
-          void clearSavedLoginPassword(canonicalBrokerId, savedLogin, {
-            getItem: (key) => getSecureItemAsync(key),
-            setItem: setSecureItemAsync,
-          }).catch(() => undefined);
-        }
 
       });
 

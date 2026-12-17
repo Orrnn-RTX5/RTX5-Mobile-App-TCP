@@ -165,9 +165,13 @@ export const useTradingState = create<TradingState>((set, _get, api) => (
           data.transport !== 'rest_snapshot' &&
           !existing.stale &&
           !existing.degraded &&
+          !existing.sourceMismatch &&
           existing.tradable !== false &&
           data.bid === existing.bid &&
           data.ask === existing.ask &&
+          data.rawBid === existing.rawBid &&
+          data.rawAsk === existing.rawAsk &&
+          data.spreadMarkup === existing.spreadMarkup &&
           (data.transport === undefined || data.transport === existing.transport) &&
           (data.degradationReason === undefined || data.degradationReason === existing.degradationReason) &&
           (data.digits === undefined || data.digits === existing.digits) &&
@@ -206,6 +210,9 @@ export const useTradingState = create<TradingState>((set, _get, api) => (
             data.stale !== undefined ||
             data.tradable !== undefined ||
             data.degraded !== undefined ||
+            data.sourceMismatch !== undefined ||
+            data.sourceRevision !== undefined ||
+            data.staleReason !== undefined ||
             data.marketState !== undefined ||
             data.ageMs !== undefined ||
             data.ageSec !== undefined;
@@ -340,6 +347,9 @@ export const useTradingState = create<TradingState>((set, _get, api) => (
           updatedQuote.transport = data.transport ?? (existing.transport === 'rest_snapshot' ? undefined : existing.transport);
           updatedQuote.stale = data.stale;
           updatedQuote.tradable = data.tradable;
+          updatedQuote.sourceMismatch = data.sourceMismatch;
+          updatedQuote.sourceRevision = data.sourceRevision;
+          updatedQuote.staleReason = data.staleReason;
           updatedQuote.degraded = data.degraded;
           updatedQuote.degradationReason = data.degradationReason;
           updatedQuote.marketState = data.marketState;

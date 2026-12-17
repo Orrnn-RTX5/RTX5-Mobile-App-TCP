@@ -99,7 +99,7 @@ test('a logically hidden retained host cannot expose stale backdrop pixels', () 
   const stylesSource = readActionSheetStylesSource();
   assert.match(
     source,
-    /<View[\s\S]*ref=\{visibilityBarrierRef\}[\s\S]*opacity: visibilityBarrierOpen \? 1 : 0[\s\S]*<Animated\.View[\s\S]*ref=\{overlayLayerRef\}/,
+    /<View[\s\S]*ref=\{visibilityBarrierRef\}[\s\S]*opacity: visibilityBarrierOpen \? 1 : 0[\s\S]*<View[\s\S]*ref=\{overlayLayerRef\}/,
     'the React-owned barrier must be a plain parent of every animated sheet pixel',
   );
 
@@ -329,8 +329,12 @@ test('MT5 entry stays on the Reanimated UI runtime with capped body geometry', (
 
   assert.match(
     source,
-    /import Reanimated, \{[\s\S]*executeOnUIRuntimeSync,[\s\S]*useAnimatedStyle,[\s\S]*useSharedValue,[\s\S]*withDelay,[\s\S]*withTiming,[\s\S]*type SharedValue,[\s\S]*\} from 'react-native-reanimated'/,
+    /import Reanimated, \{[\s\S]*runOnUI,[\s\S]*useAnimatedStyle,[\s\S]*useSharedValue,[\s\S]*withDelay,[\s\S]*withTiming,[\s\S]*type SharedValue,[\s\S]*\} from 'react-native-reanimated'/,
   );
+
+  // `executeOnUIRuntimeSync` allocates ephemeral `RetainingSerializable` closures per call
+  // and crashes Android Hermes GC during `onTrimMemory` (`RTX5-MOBILE-B`).
+  assert.doesNotMatch(source, /\bexecuteOnUIRuntimeSync\b/);
 
   assert.match(
     source,
@@ -347,7 +351,7 @@ test('MT5 entry stays on the Reanimated UI runtime with capped body geometry', (
     /const mt5SheetBodyAnimatedStyle = useAnimatedStyle\(\(\) => \(\{[\s\S]*opacity: mt5HostOpacity\.value,[\s\S]*transform: \[\{ translateY: mt5SheetTranslateY\.value \}\]/,
   );
 
-  const uiValueWriterStart = source.indexOf('const writeMt5ActionSheetValuesOnUI');
+  const uiValueWriterStart = source.indexOf('const writeMt5ActionSheetValuesWorklet');
   const entryAnimationEnd = source.indexOf(
     'const startActionSheetExitAnimation',
     uiValueWriterStart,
@@ -359,12 +363,12 @@ test('MT5 entry stays on the Reanimated UI runtime with capped body geometry', (
 
   assert.match(
     uiEntrySource,
-    /executeOnUIRuntimeSync\(\([\s\S]*'worklet';[\s\S]*cancelReanimatedAnimation\(nextHostValue\)[\s\S]*cancelReanimatedAnimation\(nextOverlayValue\)[\s\S]*cancelReanimatedAnimation\(nextSheetValue\)[\s\S]*nextHostValue\.value = 0[\s\S]*nextOverlayValue\.value = nextOpacity[\s\S]*nextSheetValue\.value = nextTranslateY/,
+    /const writeMt5ActionSheetValuesWorklet = \([\s\S]*'worklet';[\s\S]*cancelReanimatedAnimation\(nextHostValue\)[\s\S]*cancelReanimatedAnimation\(nextOverlayValue\)[\s\S]*cancelReanimatedAnimation\(nextSheetValue\)[\s\S]*nextHostValue\.value = 0[\s\S]*nextOverlayValue\.value = nextOpacity[\s\S]*nextSheetValue\.value = nextTranslateY/,
   );
 
   assert.match(
     uiEntrySource,
-    /if \(isMt5Slide && mt5HostOpacity && mt5OverlayOpacity && mt5SheetTranslateY\) \{[\s\S]*executeOnUIRuntimeSync\(\([\s\S]*hostValue\.value = 0;[\s\S]*overlayValue\.value = 0;[\s\S]*sheetValue\.value = entryTranslateY;[\s\S]*hostValue\.value = withDelay\([\s\S]*primeDelayMs,[\s\S]*withTiming\(1, \{ duration: 0 \}\)/,
+    /const startMt5ActionSheetEntryWorklet = \([\s\S]*'worklet';[\s\S]*hostValue\.value = 0;[\s\S]*overlayValue\.value = 0;[\s\S]*sheetValue\.value = entryTranslateY;[\s\S]*hostValue\.value = withDelay\([\s\S]*primeDelayMs,[\s\S]*withTiming\(1, \{ duration: 0 \}\)/,
   );
 
   assert.match(
@@ -379,11 +383,11 @@ test('MT5 entry stays on the Reanimated UI runtime with capped body geometry', (
 
   assert.match(
     uiEntrySource,
-    /\}\)\(\s*mt5HostOpacity,\s*mt5OverlayOpacity,\s*mt5SheetTranslateY,\s*mt5TranslateY,\s*ACTION_SHEET_MT5_OPEN_PRIME_DELAY_MS,\s*mt5OverlayDurationMs,\s*mt5SheetDurationMs,\s*\)/,
+    /runOnUI\(startMt5ActionSheetEntryWorklet\)\(\s*mt5HostOpacity,\s*mt5OverlayOpacity,\s*mt5SheetTranslateY,\s*mt5TranslateY,\s*ACTION_SHEET_MT5_OPEN_PRIME_DELAY_MS,\s*mt5OverlayDurationMs,\s*mt5SheetDurationMs,\s*\)/,
   );
 
   assert.ok(
-    uiEntrySource.indexOf('executeOnUIRuntimeSync') <
+    uiEntrySource.indexOf('runOnUI(startMt5ActionSheetEntryWorklet)') <
       uiEntrySource.indexOf('sheetTranslateY.setValue(isMt5Slide'),
     'MT5 must return through the UI-runtime path before the RN Animated fallback',
   );
@@ -415,7 +419,7 @@ test('MT5 entry stays on the Reanimated UI runtime with capped body geometry', (
 
   assert.match(
     source,
-    /const sheetBodyTranslateY = activeEntryMotion === 'instant' \|\| activeEntryMotion === 'mt5Slide'[\s\S]*\? 0[\s\S]*: sheetTranslateY/,
+    /const useAnimatedSheetTranslateY =[\s\S]*activeEntryMotion === 'standard' \|\| \(activeEntryMotion === 'instant' && Platform\.OS === 'ios'\)/,
   );
 
   assert.doesNotMatch(source, /shouldSeedMt5EntryTransform/);
@@ -426,7 +430,7 @@ test('MT5 entry stays on the Reanimated UI runtime with capped body geometry', (
 
   assert.match(
     source,
-    /activeEntryMotion === 'mt5Slide' \? \([\s\S]*<Reanimated\.View[\s\S]*styles\.backdropMt5Plain,[\s\S]*mt5BackdropAnimatedStyle/,
+    /activeEntryMotion === 'mt5Slide' \? \([\s\S]*<Reanimated\.View[\s\S]*backdropTintStyle,[\s\S]*mt5BackdropAnimatedStyle/,
   );
 });
 
@@ -601,11 +605,11 @@ test('android instant sheets keep final-frame opening while MT5 sheets snap the 
   assert.match(source, /toValue: closeSheetTranslateY/);
   assert.match(
     source,
-    /const sheetBodyTranslateY = activeEntryMotion === 'instant' \|\| activeEntryMotion === 'mt5Slide'[\s\S]*\? 0[\s\S]*: sheetTranslateY/,
+    /const useAnimatedSheetTranslateY =[\s\S]*activeEntryMotion === 'standard' \|\| \(activeEntryMotion === 'instant' && Platform\.OS === 'ios'\)/,
   );
 
   assert.doesNotMatch(source, /shouldSeedMt5EntryTransform/);
-  assert.match(source, /transform: \[\{ translateY: sheetBodyTranslateY \}\]/);
+  assert.match(source, /transform: \[\{ translateY: sheetTranslateY \}\]/);
   assert.match(
     source,
     /const hideMt5ActionSheetHostNow = useCallback\(\(\) => \{[\s\S]*activeEntryMotion !== 'mt5Slide' && !activeImmediateHostHideOnClose[\s\S]*overlayLayerRef\.current\?\.setNativeProps\(\{[\s\S]*style: \{ opacity: 0 \}[\s\S]*accessibilityElementsHidden: true[\s\S]*importantForAccessibility: 'no-hide-descendants'[\s\S]*pointerEvents: 'none'[\s\S]*return true;/,
@@ -713,8 +717,8 @@ test('android instant sheets keep final-frame opening while MT5 sheets snap the 
   assert.match(source, /onChangeText=\{handleSearchQueryChange\}/);
   assert.match(source, /removeClippedSubviews=\{[\s\S]*Platform\.OS === 'android'[\s\S]*&& !activeDeferOffscreenActions[\s\S]*&& !hasVariableActionRowHeights/);
   assert.match(source, /isMt5StylePresentation \? styles\.overlayMt5Plain : null/);
-  assert.match(source, /isMt5StylePresentation[\s\S]*opacity: activeEntryMotion === 'mt5Slide'[\s\S]*mt5ConfigSwapHostParkedRef\.current \|\| hostHiddenImperativelyRef\.current[\s\S]*\? 0[\s\S]*: 1[\s\S]*visible \? 1 : 0[\s\S]*\{ opacity: overlayOpacity \}/);
-  assert.match(source, /styles\.backdropMt5Plain[\s\S]*mt5BackdropAnimatedStyle/);
+  assert.match(source, /const overlayLayerOpen = isMt5StylePresentation[\s\S]*activeEntryMotion === 'mt5Slide'[\s\S]*mt5ConfigSwapHostParkedRef\.current \|\| hostHiddenImperativelyRef\.current[\s\S]*opacity: overlayLayerOpen \? 1 : 0/);
+  assert.match(source, /backdropTintStyle[\s\S]*mt5BackdropAnimatedStyle/);
   assert.match(source, /closeAnimationRunningRef\.current = false[\s\S]*refreshHiddenConfig/);
   assert.match(
     source,

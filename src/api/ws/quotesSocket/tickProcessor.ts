@@ -118,6 +118,12 @@ import { quoteLatencyMonotonicNow } from '../../../market/quoteLatencyMetrics';
 // Records a small health event (for example "a price was dropped").
 import { recordMarketDataEvent } from '../../../market/marketDataTelemetry';
 
+// Applies per-group visible spread shaping for authenticated sessions.
+import { applyAccountSpreadMarkup, getAccountSpreadMarkup } from '../../../market/accountSpreadMarkup';
+
+// Recomputes integer spread in points when per-group spread shaping widens bid/ask.
+import { calculateQuoteSpreadPoints } from '../../../utils/quoteSpread';
+
 // Turns one raw price message into one clean price record (or a reason why not).
 import { normalizeQuoteTickPayload } from '../quoteTickNormalizer';
 
@@ -455,7 +461,15 @@ const QUOTE_ENVELOPE_CONTEXT_KEYS = [
   'serverTime',
   'serverTimeMs',
 
-  // The time of the price itself.
+  // The time of the price itself (including SuperAdmin bridge wire keys).
+  'provider_timestamp',
+  'providerTimestamp',
+  'lp_timestamp',
+  'lpTimestamp',
+  'receive_timestamp',
+  'receiveTimestamp',
+  'source_timestamp',
+  'sourceTimestamp',
   'tick_time',
   'tick_time_ms',
   'tickTime',
@@ -466,7 +480,23 @@ const QUOTE_ENVELOPE_CONTEXT_KEYS = [
   'seq',
   'source_seq',
   'sourceSeq',
+  'sequence_id',
   'sequenceId',
+  'source_sequence',
+  'sourceSequence',
+
+  // Monotonic backend source revision, authority, and mismatch metadata from
+  // envelope frames (e.g. `{"type":"snapshot","source_revision":N,"authority":"rtx5_hub"}`).
+  'source_revision',
+  'sourceRevision',
+  'source_mismatch',
+  'sourceMismatch',
+  'authority',
+  'expected_source',
+  'stale_reason',
+  'staleReason',
+  'state_reason',
+  'stateReason',
 
   // The id of one price.
   'tick_id',
@@ -810,6 +840,8 @@ export const processTick = (
     normalizedUpdate.degraded !== true &&
     // trading is not switched off for it,
     normalizedUpdate.tradable !== false &&
+    // the backend did not flag a source mismatch,
+    normalizedUpdate.sourceMismatch !== true &&
     // and its time is fresh (feed clock or our own arrival time).
     (hasFreshFeedClock || hasFreshReceiptClock);
 
@@ -879,10 +911,13 @@ export const processTick = (
     transport: 'websocket',
     ...(fromFeedSnapshot ? { fromFeedSnapshot: true } : {}),
 
-    // Health of the price: stale, tradable, its age, and if it is incomplete
-    // (and why).
+    // Health of the price: stale, tradable, source mismatch/revision/reason, its age,
+    // and if it is incomplete (and why).
     stale: normalizedUpdate.stale,
     tradable: normalizedUpdate.tradable,
+    ...(normalizedUpdate.sourceRevision !== undefined ? { sourceRevision: normalizedUpdate.sourceRevision } : {}),
+    ...(normalizedUpdate.sourceMismatch !== undefined ? { sourceMismatch: normalizedUpdate.sourceMismatch } : {}),
+    ...(normalizedUpdate.staleReason !== undefined ? { staleReason: normalizedUpdate.staleReason } : {}),
     ageMs: normalizedUpdate.ageMs,
     ageSec: normalizedUpdate.ageSec,
     degraded: normalizedUpdate.degraded,
@@ -908,21 +943,34 @@ export const processTick = (
   if (normalizedUpdate.bidVolume !== undefined) tickEvent.bidVolume = normalizedUpdate.bidVolume;
   if (normalizedUpdate.askVolume !== undefined) tickEvent.askVolume = normalizedUpdate.askVolume;
 
+  // Apply authenticated per-group visible spread shaping (Layer 1 symbol base +
+  // Layer 2 account group markup/diff). Raw feed bid/ask are preserved on
+  // `rawBid`/`rawAsk` for idempotent re-shaping; Guest Mode passes through untouched.
+  const quoteSymbolForMarkup = normalizedUpdate.rawSymbol || normalizedUpdate.symbol;
+  const shapedTickEvent = applyAccountSpreadMarkup(quoteSymbolForMarkup, tickEvent);
+  if (shapedTickEvent !== tickEvent) {
+    const spreadDigits = shapedTickEvent.digits ?? getAccountSpreadMarkup(quoteSymbolForMarkup)?.digits;
+    const shapedSpread = calculateQuoteSpreadPoints(shapedTickEvent.bid, shapedTickEvent.ask, spreadDigits);
+    if (shapedSpread !== undefined) {
+      shapedTickEvent.spread = shapedSpread;
+    }
+  }
+
   // Give the tick to every listener that wants all symbols.
-  bridge.emitTick(tickEvent);
+  bridge.emitTick(shapedTickEvent);
 
   // Fan out to per-symbol listeners synchronously. This is the path the
   // Quotes screen relies on for live bid/ask updates — it doesn't need to
   // wait for the rAF/setTimeout-driven Zustand flush.
   // The server's spelling of the symbol is used when there is one; the
   // socket also finds the listeners of the other spellings by itself.
-  bridge.emitSymbolTick(normalizedUpdate.rawSymbol || normalizedUpdate.symbol, tickEvent);
+  bridge.emitSymbolTick(quoteSymbolForMarkup, shapedTickEvent);
 
   // STEP E: move the current chart candle with this price.
-  // Quote-driven active candle: RTX5 renders one Bid price line, so the live
-  // candle must use that exact same Bid basis for O/H/L/C. Mixing Ask/Last into
-  // the candle makes spread changes look like candle ticks even when Bid did
-  // not move.
+  // Quote-driven active candle: RTX5 renders one Bid price line on raw feed Bid
+  // (matching broker-backend historical OHLC bars and Desktop terminal behavior),
+  // so candles intentionally stay on un-widened `normalizedUpdate.bid` while
+  // quotes/DOM display per-group widened Bid/Ask.
   // The bid as a real number, or null when it is not one.
   const bidPrice = Number.isFinite(normalizedUpdate.bid) ? normalizedUpdate.bid : null;
 
@@ -1008,14 +1056,17 @@ export const processTick = (
     ...(raw && typeof raw === 'object' ? raw : null),
     symbol: normalizedUpdate.symbol,
     rawSymbol: normalizedUpdate.rawSymbol,
-    bid: normalizedUpdate.bid,
-    ask: normalizedUpdate.ask,
+    bid: shapedTickEvent.bid,
+    ask: shapedTickEvent.ask,
     changePct: normalizedUpdate.changePct,
     volume: normalizedUpdate.volume,
     transport: 'websocket',
     feedTickAt: sourceTimestampMs,
     lastReceivedAt: receivedAt,
   };
+  if (shapedTickEvent.rawBid !== undefined) data.rawBid = shapedTickEvent.rawBid;
+  if (shapedTickEvent.rawAsk !== undefined) data.rawAsk = shapedTickEvent.rawAsk;
+  if (shapedTickEvent.spreadMarkup !== undefined) data.spreadMarkup = shapedTickEvent.spreadMarkup;
 
   if (normalizedUpdate.last !== undefined) data.last = normalizedUpdate.last;
   if (normalizedUpdate.high !== undefined) data.high = normalizedUpdate.high;
@@ -1028,7 +1079,7 @@ export const processTick = (
   if (normalizedUpdate.dailyOpen !== undefined) data.dailyOpen = normalizedUpdate.dailyOpen;
   if (normalizedUpdate.previousClose !== undefined) data.previousClose = normalizedUpdate.previousClose;
   if (normalizedUpdate.dailyChange !== undefined) data.dailyChange = normalizedUpdate.dailyChange;
-  if (normalizedUpdate.spread !== undefined) data.spread = normalizedUpdate.spread;
+  if (shapedTickEvent.spread !== undefined) data.spread = shapedTickEvent.spread;
   if (normalizedUpdate.tickVolume !== undefined) data.tickVolume = normalizedUpdate.tickVolume;
   if (normalizedUpdate.realVolume !== undefined) data.realVolume = normalizedUpdate.realVolume;
   if (normalizedUpdate.bidVolume !== undefined) data.bidVolume = normalizedUpdate.bidVolume;
@@ -1044,6 +1095,9 @@ export const processTick = (
   if (normalizedUpdate.marketState !== undefined) data.marketState = normalizedUpdate.marketState;
   if (normalizedUpdate.stale !== undefined) data.stale = normalizedUpdate.stale;
   if (normalizedUpdate.tradable !== undefined) data.tradable = normalizedUpdate.tradable;
+  if (normalizedUpdate.sourceRevision !== undefined) data.sourceRevision = normalizedUpdate.sourceRevision;
+  if (normalizedUpdate.sourceMismatch !== undefined) data.sourceMismatch = normalizedUpdate.sourceMismatch;
+  if (normalizedUpdate.staleReason !== undefined) data.staleReason = normalizedUpdate.staleReason;
   if (normalizedUpdate.ageMs !== undefined) data.ageMs = normalizedUpdate.ageMs;
   if (normalizedUpdate.ageSec !== undefined) data.ageSec = normalizedUpdate.ageSec;
   if (normalizedUpdate.degraded !== undefined) data.degraded = normalizedUpdate.degraded;

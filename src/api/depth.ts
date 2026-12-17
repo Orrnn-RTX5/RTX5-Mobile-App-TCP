@@ -19,6 +19,8 @@ import { getPublicBrokerContext, publicBrokerFetch } from '../state/publicBroker
 import { apiClient } from './apiClient';
 import { brokerApi } from './brokerApi';
 import { createFeedWebSocket } from './ws/feedWebSocket';
+import { getAccountSpreadMarkup } from '../market/accountSpreadMarkup';
+import { applySpreadMarkupToBookLevels } from '../market/spreadMarkup';
 
 export const DEPTH_DEFAULT_LEVELS = 10;
 export const DEPTH_UNAVAILABLE_501_MESSAGE = 'Depth unavailable (501)';
@@ -245,6 +247,47 @@ const computeSpreadText = (
   return null;
 };
 
+const applyAccountSpreadMarkupToOrderBook = (
+  symbol: string,
+  bids: DepthLevel[],
+  asks: DepthLevel[],
+  rawSpread: unknown,
+): { bids: DepthLevel[]; asks: DepthLevel[]; spread: string | null } => {
+  const spreadEntry = getAccountSpreadMarkup(symbol);
+  if (!spreadEntry) {
+    return { bids, asks, spread: computeSpreadText(rawSpread, bids, asks) };
+  }
+
+  const formatShapedLevels = (rawLevels: DepthLevel[], shapedLevels: DepthLevel[]): DepthLevel[] => {
+    if (shapedLevels === rawLevels) return rawLevels;
+    let total = 0;
+    return shapedLevels.map((level, index) => {
+      total += level.size;
+      const original = rawLevels[index];
+      const priceText = original && original.price === level.price
+        ? level.priceText
+        : level.price.toFixed(spreadEntry.digits);
+      return {
+        ...level,
+        priceText,
+        total,
+      };
+    });
+  };
+
+  const shapedBidsRaw = applySpreadMarkupToBookLevels(bids, 'bid', spreadEntry, asks);
+  const shapedAsksRaw = applySpreadMarkupToBookLevels(asks, 'ask', spreadEntry, bids);
+  const shapedBids = formatShapedLevels(bids, shapedBidsRaw);
+  const shapedAsks = formatShapedLevels(asks, shapedAsksRaw);
+  const changed = shapedBids !== bids || shapedAsks !== asks;
+
+  return {
+    bids: shapedBids,
+    asks: shapedAsks,
+    spread: computeSpreadText(changed ? null : rawSpread, shapedBids, shapedAsks),
+  };
+};
+
 export function normalizeOrderBookPayload(
   payload: unknown,
   fallbackSymbol: string,
@@ -309,11 +352,13 @@ export function normalizeOrderBookPayload(
     ? (rawTs < 100_000_000_000 ? rawTs * 1000 : rawTs)
     : Date.now();
 
+  const shaped = applyAccountSpreadMarkupToOrderBook(symbol, bids, asks, inner.spread);
+
   return {
     symbol,
-    bids,
-    asks,
-    spread: computeSpreadText(inner.spread, bids, asks),
+    bids: shaped.bids,
+    asks: shaped.asks,
+    spread: shaped.spread,
     timestamp,
     source,
   };
@@ -385,11 +430,13 @@ export function decodeBinaryDepthBatchPayload(
     if (bids.length === 0 && asks.length === 0) continue;
     if (bids.length > 0 && asks.length > 0 && asks[0].price < bids[0].price) continue;
 
+    const shaped = applyAccountSpreadMarkupToOrderBook(symbol, bids, asks, null);
+
     books.push({
       symbol,
-      bids,
-      asks,
-      spread: computeSpreadText(null, bids, asks),
+      bids: shaped.bids,
+      asks: shaped.asks,
+      spread: shaped.spread,
       timestamp: rawTsMs > 0 ? rawTsMs : Date.now(),
       source: 'tcp',
     });

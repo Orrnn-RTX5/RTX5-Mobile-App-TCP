@@ -17,6 +17,8 @@ import {
 
 // Import timestamp normalizer to convert mixed server timestamp formats into epoch milliseconds.
 import { normalizeQuoteTickTimestampToMs } from '../api/ws/quoteTimestamp';
+import { applyAccountSpreadMarkup, getAccountSpreadMarkup } from '../market/accountSpreadMarkup';
+import { calculateQuoteSpreadPoints } from '../utils/quoteSpread';
 
 /**
  * Normalizes a raw REST `/quotes` snapshot into a display-only (`tradable: false`) `QuoteTickEvent`.
@@ -47,12 +49,29 @@ export const buildRestQuoteTickEvent = (
   const feedTickAt = normalizeQuoteTickTimestampToMs(rawTimestamp) ?? receivedAt;
   const timestamp = feedTickAt;
 
+  // Apply authenticated per-group spread shaping (passes raw quotes through in Guest Mode).
+  const quoteSymbolForMarkup = update.rawSymbol || update.symbol;
+  const shapedPrices = applyAccountSpreadMarkup(quoteSymbolForMarkup, {
+    bid: update.bid,
+    ask: update.ask,
+  });
+  const shapedSpread = shapedPrices.bid !== update.bid || shapedPrices.ask !== update.ask
+    ? calculateQuoteSpreadPoints(
+      shapedPrices.bid,
+      shapedPrices.ask,
+      update.digits ?? getAccountSpreadMarkup(quoteSymbolForMarkup)?.digits,
+    ) ?? update.spread
+    : update.spread;
+
   // Return a `QuoteTickEvent` explicitly marked as a non-tradable, degraded REST snapshot.
   return {
     symbol: update.symbol,
     rawSymbol: update.rawSymbol,
-    bid: update.bid,
-    ask: update.ask,
+    bid: shapedPrices.bid,
+    ask: shapedPrices.ask,
+    ...(shapedPrices.rawBid !== undefined ? { rawBid: shapedPrices.rawBid } : {}),
+    ...(shapedPrices.rawAsk !== undefined ? { rawAsk: shapedPrices.rawAsk } : {}),
+    ...(shapedPrices.spreadMarkup !== undefined ? { spreadMarkup: shapedPrices.spreadMarkup } : {}),
     last: update.last,
     high: update.high,
     low: update.low,
@@ -60,7 +79,7 @@ export const buildRestQuoteTickEvent = (
     dailyOpen: update.dailyOpen,
     previousClose: update.previousClose,
     changePct: update.changePct,
-    spread: update.spread,
+    spread: shapedSpread,
     volume: update.volume,
     digits: update.digits,
     point: update.point,

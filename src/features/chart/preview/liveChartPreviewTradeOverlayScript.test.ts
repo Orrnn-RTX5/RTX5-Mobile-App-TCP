@@ -210,6 +210,26 @@ const openPositionLine = (valueText: string) => ({
   labelPlacement: 'line',
 });
 
+// All stop loss / take profit line ids. These labels must sit on the left with the open
+// position labels, not in the old middle lane.
+const PREVIEW_STOP_LOSS_OR_TAKE_PROFIT_IDS = [
+  'sl-11',
+  'tp-12',
+  'order-sl-13',
+  'order-tp-14',
+  'chart-trade-sl-preview',
+  'chart-trade-tp-preview',
+];
+
+// Makes a sample stop loss / take profit line from the open position sample. Only the id and
+// the label text change, so the test checks the place of each kind of line.
+const stopLossOrTakeProfitLine = (id: string) => ({
+  ...openPositionLine('+0.25 USD'),
+  id,
+  labelSideText: 'STOP 0.03',
+  labelValueText: '142.00',
+});
+
 // One open position plus the live price line. The script must build: a layer that lets touches
 // pass through; a dotted trade line drawn half height so it looks thin; a label with the side text
 // and the P/L text, both in the loss color on a solid background, placed in the open position
@@ -332,6 +352,127 @@ test('preview keeps non-position order labels in their existing lane', () => {
   assert.equal(label?.children[0].style.color, '#2962FF');
   assert.equal(label?.children[0].style.backgroundColor, 'transparent');
   assert.equal(label?.style.display, 'block');
+});
+
+// Stop loss and take profit labels (sl, tp, order SL/TP and the chart trade previews) must sit
+// on the left with the open position BUY/SELL labels: same left edge (41px in the default pane),
+// left aligned text, and a width that does not cross the price axis at 338px.
+test('preview SL/TP labels align with open position labels on the left', () => {
+  for (const id of PREVIEW_STOP_LOSS_OR_TAKE_PROFIT_IDS) {
+    const harness = evaluateTradeOverlayRuntime();
+    harness.window.setPreviewTradeOverlayLines([
+      openPositionLine('+0.25 USD'),
+      stopLossOrTakeProfitLine(id),
+    ]);
+    harness.flush();
+
+    // Find the open position label (BUY) and this SL/TP label (STOP) in the same pane.
+    const labels = harness.chartHost.children[0].children.filter(
+      (child) => child.className === 'rtx5-preview-trade-label',
+    );
+    const openLabel = labels.find((child) => child.children[0]?.textContent === 'BUY 0.03');
+    const stopLossOrTakeProfitLabel = labels.find(
+      (child) => child.children[0]?.textContent === 'STOP 0.03',
+    );
+
+    assert.ok(openLabel, id);
+    assert.ok(stopLossOrTakeProfitLabel, id);
+    assert.equal(openLabel.style.left, '41px', id);
+    assert.equal(stopLossOrTakeProfitLabel.style.left, '41px', id);
+    assert.equal(stopLossOrTakeProfitLabel.style.left, openLabel.style.left, id);
+    assert.equal(stopLossOrTakeProfitLabel.style.textAlign, 'left', id);
+    assert.equal(stopLossOrTakeProfitLabel.style.width, '291px', id);
+
+    // The label ends before the price axis: its left edge plus its width stays within 338px.
+    const labelLeft = Number.parseInt(stopLossOrTakeProfitLabel.style.left, 10);
+    const labelWidth = Number.parseInt(stopLossOrTakeProfitLabel.style.width, 10);
+    assert.ok(labelLeft + labelWidth <= 338, `${id}: ${labelLeft} + ${labelWidth} crosses 338`);
+    assert.equal(stopLossOrTakeProfitLabel.style.display, 'block', id);
+  }
+});
+
+// A stop loss or take profit line can also be recognised by its drag key, or by a side label
+// that is only SL or TP, even when its id does not say so. Those lines must sit in the same
+// left lane as open positions. A pending order entry line keeps its old lane.
+test('preview SL/TP labels align on the left when identified by drag key or side text', () => {
+  const cases = [
+    { dragKey: 'sl', findText: 'STOP 0.03' },
+    { dragKey: 'tp', findText: 'STOP 0.03' },
+    { dragKey: 'position-stop:sl:42', findText: 'STOP 0.03' },
+    { dragKey: 'position-stop:tp:42', findText: 'STOP 0.03' },
+    { labelSideText: 'SL', findText: 'SL' },
+    { labelSideText: 'TP', findText: 'TP' },
+  ];
+
+  for (const testCase of cases) {
+    const harness = evaluateTradeOverlayRuntime();
+    harness.window.setPreviewTradeOverlayLines([
+      {
+        ...openPositionLine('+0.25 USD'),
+        id: 'preview-stop-candidate',
+        price: 150,
+        dragKey: testCase.dragKey,
+        labelSideText: testCase.labelSideText ?? 'STOP 0.03',
+        labelValueText: '142.00',
+      },
+      {
+        ...openPositionLine('pending'),
+        id: 'order-entry-7',
+        price: 140,
+        labelSideText: 'PENDING 0.03',
+      },
+    ]);
+    harness.flush();
+
+    const labels = harness.chartHost.children[0].children.filter(
+      (child) => child.className === 'rtx5-preview-trade-label',
+    );
+    const candidateLabel = labels.find(
+      (child) => child.children[0]?.textContent === testCase.findText,
+    );
+    const entryLabel = labels.find(
+      (child) => child.children[0]?.textContent === 'PENDING 0.03',
+    );
+
+    assert.ok(candidateLabel, testCase.findText);
+    assert.equal(candidateLabel.style.left, '41px', testCase.findText);
+    assert.equal(candidateLabel.style.textAlign, 'left', testCase.findText);
+    assert.ok(entryLabel);
+    assert.equal(entryLabel.style.left, '98px');
+  }
+});
+
+// In a very narrow pane (axis at 72px), SL/TP labels start at the left edge (0px) and stay
+// within 72px, so they never cover the right price axis.
+test('preview SL/TP labels stay inside an ultra-narrow divided pane', () => {
+  for (const id of PREVIEW_STOP_LOSS_OR_TAKE_PROFIT_IDS) {
+    const harness = evaluateTradeOverlayRuntime({
+      axisLeft: 72,
+      axisWidth: 48,
+      chartWidth: 120,
+      plotTop: 0,
+      plotHeight: 280,
+    });
+    harness.window.setPreviewTradeOverlayLines([stopLossOrTakeProfitLine(id)]);
+    harness.flush();
+
+    const label = harness.chartHost.children[0].children.find(
+      (child) => child.className === 'rtx5-preview-trade-label',
+    );
+    const box = harness.chartHost.children[0].children.find(
+      (child) => child.className === 'rtx5-preview-position-price-box',
+    );
+
+    assert.ok(label, id);
+    assert.equal(label.style.left, '0px', id);
+    assert.equal(label.style.textAlign, 'left', id);
+
+    // Width and right edge stay within the 72px before the price axis.
+    const labelWidth = Number.parseInt(label.style.width, 10);
+    assert.ok(labelWidth <= 72, `${id}: width ${labelWidth} exceeds 72`);
+    assert.ok(labelWidth === 70, `${id}: width ${labelWidth} is not the expected 70`);
+    assert.equal(box?.style.left, '72px', id);
+  }
 });
 
 // When the P/L changes from loss to profit, the same label element is reused (no flicker) and only

@@ -20,6 +20,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import {
+  applyIosLoopbackConnectionCloseHeader,
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
 } from './apiLatency';
@@ -93,11 +94,14 @@ export function prewarmStartupIo(): void {
           ? setTimeout(() => controller.abort(), STARTUP_BRIDGE_STATUS_TIMEOUT_MS)
           : null;
         try {
-          const response = await globalThis.fetch(LOCAL_TCP_BRIDGE_STATUS_URL, {
-            method: 'GET',
-            headers: { Accept: 'application/json' },
-            signal: controller?.signal,
-          });
+          const response = await globalThis.fetch(
+            LOCAL_TCP_BRIDGE_STATUS_URL,
+            applyIosLoopbackConnectionCloseHeader(LOCAL_TCP_BRIDGE_STATUS_URL, {
+              method: 'GET',
+              headers: { Accept: 'application/json' },
+              signal: controller?.signal,
+            }),
+          );
           if (!response.ok || isPrewarmedTcpBridgeStatusInvalidated()) {
             return null;
           }

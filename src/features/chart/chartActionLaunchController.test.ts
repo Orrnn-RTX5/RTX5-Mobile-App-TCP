@@ -2,7 +2,7 @@
 // FILE: chartActionLaunchController.test.ts
 //
 // Tests for chartActionLaunchController.ts, the small state machine behind the "More" menu on the
-// Chart screen (Objects, Trading calculator, Analytics, Specification). When the user taps one of
+// Chart screen (Objects, Trading calculator, Analytics). When the user taps one of
 // these, the app at once shows a light "launch cover" that looks like the target screen, then
 // builds the real (heavy) screen behind it. When the real screen has drawn, the cover is removed.
 // This makes the tap feel instant. Each launch gets a revision number, so an old launch can never
@@ -29,12 +29,12 @@ import {
   type ChartActionLaunchDestination,
 } from './chartActionLaunchController';
 
-// The four screens in the Chart "More" menu that use a launch cover.
+// The retained destinations in the Chart launch controller.
 const DESTINATIONS: ChartActionLaunchDestination[] = [
   'objects',
   'calculator',
   'analytics',
-  'specification',
+  'indicators',
 ];
 
 // Runs one full launch for each destination on a fresh controller and checks each step.

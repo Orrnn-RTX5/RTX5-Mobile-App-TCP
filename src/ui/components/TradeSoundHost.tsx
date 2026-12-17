@@ -16,12 +16,16 @@
 // =============================================================================
 
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Platform, StyleSheet, View } from 'react-native';
+import { AppState, DeviceEventEmitter, NativeModules, Platform, StyleSheet, View } from 'react-native';
 import WebView, { type WebViewMessageEvent, type WebViewProps } from 'react-native-webview';
 
 import {
   flushPendingTradeSounds,
+  isDeviceSilent,
   registerTradeSoundNativeHost,
+  setDeviceSilent,
+  setDeviceSilentResolver,
+  setTradeSoundsEnabled,
   subscribeTradeSoundWakeup,
   type TradeSoundKind,
 } from '../../services/tradeSoundEngine';
@@ -33,14 +37,19 @@ const AUDIO_HOST_IDLE_PREWARM_MS = 2_500;
 
 const AUDIO_WEBVIEW_SOURCE = {
   html: TRADE_SOUND_WEBVIEW_HTML,
-  baseUrl: 'about:blank',
+  // Android RNCWebViewClient.onPageFinished calls CookieManager.getCookie(url);
+  // Chromium AwCookieManager throws URISyntaxException on `about:blank`, so use
+  // an inert local HTTPS baseUrl on Android (zero network traffic, local HTML only).
+  baseUrl: Platform.OS === 'android' ? 'https://localhost/' : 'about:blank',
 } as const;
 
 // Strictly iOS-only WKWebView properties so Android Fabric never receives iOS props.
+// `ignoreSilentHardwareSwitch: false` guarantees iOS respects the physical Ring/Silent switch.
 const IOS_ONLY_AUDIO_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
   Platform.OS === 'ios'
     ? {
         allowsInlineMediaPlayback: true,
+        ignoreSilentHardwareSwitch: false,
         allowsLinkPreview: false,
         textInteractionEnabled: false,
         dataDetectorTypes: ['none'],
@@ -48,9 +57,24 @@ const IOS_ONLY_AUDIO_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
       }
     : undefined;
 
+interface Rtx5DeviceAudioNativeModule {
+  isDeviceSilentSync?: () => boolean;
+  getAudioState?: () => Promise<{ silent?: boolean; ringerMode?: string }>;
+}
+
+function getOptionalDeviceAudioModule(): Rtx5DeviceAudioNativeModule | null {
+  if (Platform.OS !== 'android') return null;
+  try {
+    const mod = (NativeModules as Record<string, unknown> | undefined)?.Rtx5DeviceAudio;
+    return mod && typeof mod === 'object' ? (mod as Rtx5DeviceAudioNativeModule) : null;
+  } catch {
+    return null;
+  }
+}
+
 const allowLocalAudioDocumentOnly: NonNullable<WebViewProps['onShouldStartLoadWithRequest']> = (req) => {
   const url = req?.url ?? '';
-  return url === 'about:blank' || url.startsWith('data:');
+  return url === 'about:blank' || url === 'https://localhost/' || url.startsWith('data:');
 };
 
 export const TradeSoundHost = memo(function TradeSoundHost() {
@@ -63,14 +87,77 @@ export const TradeSoundHost = memo(function TradeSoundHost() {
 
 function NativeTradeSoundHost() {
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
+  const tradeSoundsEnabled = useUserPreferences((s) => s.tradeSoundsEnabled);
   const [mounted, setMounted] = useState(false);
   const [generation, setGeneration] = useState(0);
   const webViewRef = useRef<WebView | null>(null);
   const readyRef = useRef(false);
 
-  // Lazy pre-warm 2.5 s after login while foregrounded so the first trade plays in <5 ms.
+  // Keep the global pure-JS trade sound engine aligned with the persisted user toggle,
+  // and release the hidden audio WebView immediately when trade sounds are muted.
   useEffect(() => {
-    if (!isLoggedIn || mounted) return undefined;
+    setTradeSoundsEnabled(tradeSoundsEnabled);
+    if (!tradeSoundsEnabled) {
+      readyRef.current = false;
+      setMounted(false);
+    }
+  }, [tradeSoundsEnabled]);
+
+  // Connect optional native Android ringer/silent/DND bridge when present in the binary
+  // (safe no-op on older Play Store binaries that do not ship `Rtx5DeviceAudio`).
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    const nativeAudio = getOptionalDeviceAudioModule();
+    if (!nativeAudio) return undefined;
+
+    if (typeof nativeAudio.isDeviceSilentSync === 'function') {
+      setDeviceSilentResolver(() => Boolean(nativeAudio.isDeviceSilentSync?.()));
+      try {
+        setDeviceSilent(Boolean(nativeAudio.isDeviceSilentSync()));
+      } catch {
+        // Ignore transient native read error.
+      }
+    }
+
+    const syncAsyncAudioState = () => {
+      if (typeof nativeAudio.getAudioState !== 'function') return;
+      nativeAudio
+        .getAudioState()
+        .then((res) => {
+          if (res && typeof res.silent === 'boolean') {
+            setDeviceSilent(res.silent);
+          }
+        })
+        .catch(() => undefined);
+    };
+
+    syncAsyncAudioState();
+
+    const eventSub = DeviceEventEmitter.addListener('rtx5DeviceSilentChanged', (payload: unknown) => {
+      if (payload && typeof payload === 'object' && typeof (payload as { silent?: unknown }).silent === 'boolean') {
+        setDeviceSilent(Boolean((payload as { silent: boolean }).silent));
+      }
+    });
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        syncAsyncAudioState();
+      }
+    });
+
+    return () => {
+      eventSub.remove();
+      appStateSub.remove();
+      setDeviceSilentResolver(null);
+    };
+  }, []);
+
+  // Lazy pre-warm 2.5 s after login on iOS while foregrounded so the first trade plays in <5 ms.
+  // On Android, skip eager cold-start idle Chromium WebView creation (avoids spawning a
+  // sandboxed renderer process, 3 AAudio streams, and CameraService probes when viewing Quotes);
+  // `subscribeTradeSoundWakeup` mounts on demand on first trade and flushes within the 2.5 s queue TTL.
+  useEffect(() => {
+    if (Platform.OS === 'android' || !isLoggedIn || !tradeSoundsEnabled || mounted) return undefined;
 
     let timer: ReturnType<typeof setTimeout> | null = null;
     const scheduleWarm = () => {
@@ -97,11 +184,13 @@ function NativeTradeSoundHost() {
       sub.remove();
       if (timer) clearTimeout(timer);
     };
-  }, [isLoggedIn, mounted]);
+  }, [isLoggedIn, tradeSoundsEnabled, mounted]);
 
   // Wake immediately if any Buy/Sell/Close executes before idle pre-warm or after memory eviction.
   useEffect(() => subscribeTradeSoundWakeup(() => {
-    setMounted(true);
+    if (useUserPreferences.getState().tradeSoundsEnabled && !isDeviceSilent()) {
+      setMounted(true);
+    }
   }), []);
 
   // Release hidden WebView on severe memory pressure; it remounts transparently on the next trade.
@@ -130,6 +219,9 @@ function NativeTradeSoundHost() {
   }, [mounted]);
 
   const playSound = useCallback((kind: TradeSoundKind) => {
+    if (!useUserPreferences.getState().tradeSoundsEnabled || isDeviceSilent()) {
+      return;
+    }
     const safeKind = kind === 'sell' ? 'sell' : kind === 'close' ? 'close' : 'buy';
     try {
       webViewRef.current?.injectJavaScript(

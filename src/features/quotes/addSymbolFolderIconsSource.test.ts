@@ -73,7 +73,7 @@ test('add symbol navigation and count chips use restrained badge colors', () => 
   assert.match(source, /actionBg: 'rgba\(30,41,59,0\.86\)'/);
   assert.match(source, /actionText: '#8AB4F8'/);
   assert.match(source, /headerCountText, \{ color: addPalette\.chipText \}/);
-  assert.match(source, /breadcrumbText,[\s\S]*item === folder \? addPalette\.chipText : addPalette\.mutedText/);
+  assert.doesNotMatch(source, /breadcrumbScroll|breadcrumbChip|breadcrumbText/);
   assert.match(source, /folderCount, \{ color: addPalette\.chipText \}/);
   assert.match(source, /color=\{alreadyAdded \? T\.trading\.profit : addPalette\.actionText\}/);
   assert.match(source, /borderColor: alreadyAdded \? T\.trading\.profit : addPalette\.chipBorder/);

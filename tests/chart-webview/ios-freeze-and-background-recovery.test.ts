@@ -145,7 +145,6 @@ test('iPhone 60/120fps ProMotion smoothness, scroll-pause coordination, and GPU/
   const orderTicketSource = readSource('src/features/trade/OrderTicketScreen.tsx');
   const pendingOrderSource = readSource('src/features/trade/PendingOrderScreen.tsx');
   const pendingFieldsSource = readSource('src/features/trade/PendingOrderFields.tsx');
-  const symbolDetailsSource = readSource('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx');
   const marketStatsSource = readSource('src/features/quotes/MarketStatisticsScreen/MarketStatisticsScreen.tsx');
   const chartSource = readSource('src/features/chart/ChartScreen.native.tsx');
   const htmlSource = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
@@ -168,9 +167,8 @@ test('iPhone 60/120fps ProMotion smoothness, scroll-pause coordination, and GPU/
   assert.match(publicMarketSource, /private stageTradingStateQuote\(/);
   assert.match(publicMarketSource, /this\.stageTradingStateQuote\(raw,/);
 
-  // 4. GPU & CoreText wins: no offscreen alpha compositing on iOS or Android drawer, zero <BlurView> in SymbolDetailsScreen, memoized OverlayActions
+  // 4. GPU & CoreText wins: no offscreen alpha compositing on iOS or Android drawer, memoized OverlayActions
   assert.match(sidebarSource, /needsOffscreenAlphaCompositing=\{false\}/);
-  assert.doesNotMatch(symbolDetailsSource, /<BlurView\b/);
   assert.match(overlayActionsSource, /export const OverlayActions = memo\(function OverlayActions/);
   assert.match(tradeRowSource, /const overlayActionCtxRef = useRef\(/);
   assert.match(tradeScreenSource, /const tradeListHeaderComponent = useMemo\(/);
@@ -183,7 +181,6 @@ test('iPhone 60/120fps ProMotion smoothness, scroll-pause coordination, and GPU/
   assert.match(pendingOrderSource, /useIosScrollPauseHandlers/);
   assert.doesNotMatch(pendingOrderSource, /useLiveSymbolQuote\(/);
   assert.match(pendingFieldsSource, /export const PendingExpirationPicker = memo\(/);
-  assert.match(symbolDetailsSource, /useIosScrollPauseHandlers/);
   assert.match(marketStatsSource, /useIosScrollPauseHandlers/);
   assert.match(pingBadgeSource, /isIosScrollPaused\(\)/);
   assert.match(connBadgeSource, /isIosScrollPaused\(\)/);

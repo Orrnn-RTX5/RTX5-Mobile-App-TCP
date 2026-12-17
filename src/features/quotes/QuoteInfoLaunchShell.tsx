@@ -37,7 +37,7 @@ import {
   hasDisplayableLiveQuotePrice,
   type LiveQuoteSnapshot,
 } from './liveQuoteSnapshot';
-import { getMeta } from './SymbolDetailsScreen/instrumentMeta';
+import { getMeta } from './instrumentMeta';
 import { useLiveQuoteSnapshot } from './useLiveQuotes';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
@@ -173,22 +173,13 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
   // The display texts, rebuilt only when the price changes.
   const readout = useMemo(() => buildLaunchQuoteReadout(liveQuote), [liveQuote]);
 
-  // Title & structure depend on which of the 3 dedicated quote info screens is opening.
-  const isDetails = destination === 'details';
+  // Title & structure depend on which of the 2 dedicated quote info screens is opening.
   const isProperties = destination === 'properties';
-  const title = isDetails
-    ? t('Quote Details')
-    : isProperties
-      ? t('Properties')
-      : t('Market Statistics');
+  const title = isProperties ? displaySymbol : t('Market Statistics');
 
-  // The full name and descriptor of the instrument from the local name table.
+  // The full name of the instrument from the local name table (used on Market Statistics).
   const localMeta = useMemo(() => getMeta(normalizedSymbol), [normalizedSymbol]);
   const instrumentName = localMeta.name;
-  const propertiesDescriptor = useMemo(
-    () => [localMeta.category, localMeta.sector].filter(Boolean).map((part) => t(part)).join(' · '),
-    [localMeta.category, localMeta.sector, t],
-  );
 
   // Color for the change numbers: grey when unknown, green when up, red when down.
   const changeAccent = readout.changePct === undefined
@@ -241,24 +232,25 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
           />
         </FastPressable>
 
-        {/* Screen title on one line. */}
+        {/* Screen title on one line (left-aligned symbol for MT5 Properties; centered for Details/Stats). */}
         <Text
           style={[
             styles.headerTitle,
-            Platform.OS === 'ios' && styles.headerTitleIosProperties,
+            isProperties && styles.headerTitleMt5Properties,
+            !isProperties && Platform.OS === 'ios' && styles.headerTitleIosProperties,
           ]}
           numberOfLines={1}
         >
           {title}
         </Text>
 
-        {/* Empty box that balances the back button. */}
-        <View style={styles.headerSpacer} />
+        {/* Empty box that balances the back button on centered-title screens. */}
+        {isProperties ? null : <View style={styles.headerSpacer} />}
       </View>
 
       {/* The body is only drawn while the shell is active; a hidden shell keeps just the top bar. */}
       {active ? (
-        <View style={styles.body}>
+        <View style={[styles.body, isProperties && styles.propertiesBody]}>
         <View
           style={
             Platform.OS === 'ios'
@@ -272,53 +264,27 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
         >
         {isProperties ? (
           <>
-            {/* Editorial Properties masthead matching SymbolPropertiesScreen frame-for-frame */}
-            <View style={styles.propertiesMasthead}>
-              <Text style={styles.propertiesSymbol} numberOfLines={1}>{displaySymbol}</Text>
-              <Text style={styles.propertiesName} numberOfLines={1}>{instrumentName}</Text>
-              {propertiesDescriptor ? (
-                <Text style={styles.propertiesDescriptor} numberOfLines={1}>{propertiesDescriptor}</Text>
-              ) : null}
+            {/* Flat MT5 Properties launch preview matching SymbolPropertiesScreen frame-for-frame */}
+            <View style={styles.propertiesSectionHeaderWrap}>
+              <Text style={styles.propertiesSectionHeaderText}>{t('PROPERTIES')}</Text>
+              <View style={styles.propertiesSectionDivider} />
             </View>
-
-            {/* Lightweight 2x2 KPI preview card matching ExecutiveKpiGrid geometry */}
-            <View style={styles.propertiesCard}>
-              <View style={styles.propertiesKpiRow}>
-                <View style={styles.propertiesKpiCell}>
-                  <Text style={styles.propertiesKpiLabel}>{t('Contract Size')}</Text>
-                  <View style={[styles.propertiesSkeleton, { width: '68%' }]} />
-                </View>
-                <View style={[styles.propertiesKpiCell, styles.propertiesKpiCellRight]}>
-                  <Text style={styles.propertiesKpiLabel}>{t('Volume Range')}</Text>
-                  <View style={[styles.propertiesSkeleton, { width: '62%' }]} />
-                </View>
+            {['Exchange', 'Sector', 'Industry', 'Digits', 'Contract size', 'Spread', 'Stop levels', 'Margin currency', 'Profit currency', 'Calculation', 'Trade'].map((label) => (
+              <View key={label} style={styles.propertiesFlatRow}>
+                <Text style={styles.propertiesFlatRowLabel}>{t(label)}</Text>
+                <Text style={styles.propertiesFlatRowValue}>{''}</Text>
               </View>
-              <View style={[styles.propertiesKpiRow, styles.propertiesKpiRowBottom]}>
-                <View style={styles.propertiesKpiCell}>
-                  <Text style={styles.propertiesKpiLabel}>{t('Spread')}</Text>
-                  <Text style={styles.propertiesKpiVal} numberOfLines={1}>{readout.spreadText}</Text>
-                </View>
-                <View style={[styles.propertiesKpiCell, styles.propertiesKpiCellRight]}>
-                  <Text style={styles.propertiesKpiLabel}>{t('Swap L / S')}</Text>
-                  <View style={[styles.propertiesSkeleton, { width: '58%' }]} />
-                </View>
-              </View>
-            </View>
-
-            <LaunchSection title={t('Contract & Pricing')} styles={styles}>
-              <LaunchRow label={t('Symbol')} value={displaySymbol} styles={styles} />
-              <LaunchRow label={t('Spread')} value={readout.spreadText} styles={styles} last />
-            </LaunchSection>
+            ))}
           </>
         ) : (
           <>
-        {/* Main card for Quote Details & Market Statistics. */}
+        {/* Main card for Market Statistics. */}
         <View style={styles.hero}>
           {/* Symbol row: icon, symbol & full name, and status. */}
           <View style={styles.instrumentRow}>
             <View style={styles.symbolMark}>
               <Ionicons
-                name={isDetails ? 'flash-outline' : 'stats-chart-outline'}
+                name="stats-chart-outline"
                 size={20}
                 color={T.trading.buy.primary}
               />
@@ -337,11 +303,11 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
             </View>
           </View>
 
-          {/* Price band for Quote Details (SELL/BUY) and Market Statistics (BID/ASK). */}
+          {/* Price band for Market Statistics (BID/ASK). */}
           <View style={styles.quoteBand}>
             <View style={styles.quoteSide}>
               <Text style={[styles.quoteLabel, { color: T.down }]}>
-                {isDetails ? t('SELL') : t('BID')}
+                {t('BID')}
               </Text>
               <Text style={styles.quoteValue} numberOfLines={1} adjustsFontSizeToFit>{readout.bidText}</Text>
             </View>
@@ -350,14 +316,14 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
 
             <View style={styles.quoteSide}>
               <Text style={[styles.quoteLabel, { color: T.up }]}>
-                {isDetails ? t('BUY') : t('ASK')}
+                {t('ASK')}
               </Text>
               <Text style={styles.quoteValue} numberOfLines={1} adjustsFontSizeToFit>{readout.askText}</Text>
             </View>
           </View>
         </View>
 
-        {/* Preview strip for Market Statistics & Quote Details. */}
+        {/* Preview strip for Market Statistics. */}
         <View style={styles.changeStrip}>
           <LaunchMetric
             label={t('Net Change')}
@@ -374,19 +340,12 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
           <LaunchMetric label={t('Spread')} value={readout.spreadText} styles={styles} />
         </View>
 
-        {/* Destination-matched preview table. */}
-        {isDetails ? (
-          <LaunchSection title={t('More Information')} styles={styles}>
-            <LaunchRow label={t('Market Statistics')} value="›" styles={styles} />
-            <LaunchRow label={t('Properties')} value="›" styles={styles} last />
-          </LaunchSection>
-        ) : (
-          <LaunchSection title={t('Session Prices')} styles={styles}>
-            <LaunchRow label={t('Bid High')} value={readout.highText} styles={styles} />
-            <LaunchRow label={t('Bid Low')} value={readout.lowText} styles={styles} />
-            <LaunchRow label={t('Open Price')} value={readout.openText} styles={styles} last />
-          </LaunchSection>
-        )}
+        {/* Preview table for Market Statistics. */}
+        <LaunchSection title={t('Session Prices')} styles={styles}>
+          <LaunchRow label={t('Bid High')} value={readout.highText} styles={styles} />
+          <LaunchRow label={t('Bid Low')} value={readout.lowText} styles={styles} />
+          <LaunchRow label={t('Open Price')} value={readout.openText} styles={styles} last />
+        </LaunchSection>
           </>
         )}
         </View>
@@ -514,7 +473,15 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       textAlign: 'center',
     },
 
-    // iOS Properties launch shell header title matching SymbolDetailsScreen iOS nav bar.
+    // Left-aligned symbol title for flat MT5 Properties launch shell.
+    headerTitleMt5Properties: {
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.semibold,
+      textAlign: 'left',
+      marginLeft: 4,
+    },
+
+    // iOS Quote Details / Market Statistics launch shell header title.
     headerTitleIosProperties: {
       fontSize: FONT_SIZE.titleSm,
       fontWeight: FONT_WEIGHT.semibold,
@@ -689,72 +656,48 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       overflow: 'hidden',
     },
 
-    // Institutional Properties launch preview masthead & KPI grid (matches SymbolPropertiesScreen).
-    propertiesMasthead: {
-      paddingHorizontal: 2,
-      paddingBottom: 14,
+    // Flat MT5 Properties launch preview (matches SymbolPropertiesScreen & Mt5PropertiesSurface).
+    propertiesBody: {
+      paddingHorizontal: 0,
+      paddingTop: 0,
     },
-    propertiesSymbol: {
+    propertiesSectionHeaderWrap: {
+      paddingTop: 18,
+      paddingBottom: 6,
+    },
+    propertiesSectionHeaderText: {
+      paddingHorizontal: 16,
+      paddingBottom: 8,
       color: T.text,
-      fontSize: FONT_SIZE.hero,
-      lineHeight: 29,
-      fontWeight: FONT_WEIGHT.bold,
-      letterSpacing: -0.6,
-    },
-    propertiesName: {
-      color: T.textSub,
       fontSize: FONT_SIZE.md,
-      marginTop: 3,
-    },
-    propertiesDescriptor: {
-      color: T.textMuted,
-      fontSize: FONT_SIZE.sm,
-      marginTop: 4,
-    },
-    propertiesCard: {
-      backgroundColor: isDark ? '#1E1E1E' : '#FFFFFF',
-      borderColor: isDark ? 'rgba(148,163,184,0.16)' : '#E3E8F0',
-      borderRadius: 16,
-      borderWidth: 1,
-      overflow: 'hidden',
-    },
-    propertiesKpiRow: {
-      flexDirection: 'row',
-      alignItems: 'stretch',
-    },
-    propertiesKpiRowBottom: {
-      borderTopColor: isDark ? 'rgba(255,255,255,0.07)' : '#EEF2F7',
-      borderTopWidth: StyleSheet.hairlineWidth,
-    },
-    propertiesKpiCell: {
-      flex: 1,
-      minWidth: 0,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-    },
-    propertiesKpiCellRight: {
-      borderLeftColor: isDark ? 'rgba(255,255,255,0.07)' : '#EEF2F7',
-      borderLeftWidth: StyleSheet.hairlineWidth,
-    },
-    propertiesKpiLabel: {
-      color: T.textMuted,
-      fontSize: FONT_SIZE.xs,
-      fontWeight: FONT_WEIGHT.semibold,
-      letterSpacing: 0.45,
+      fontWeight: FONT_WEIGHT.bold,
+      letterSpacing: 0.25,
       textTransform: 'uppercase',
     },
-    propertiesKpiVal: {
-      color: T.text,
-      fontSize: FONT_SIZE.xl,
-      fontVariant: ['tabular-nums'],
-      fontWeight: FONT_WEIGHT.semibold,
-      marginTop: 6,
+    propertiesSectionDivider: {
+      marginLeft: 16,
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: isDark ? 'rgba(255,255,255,0.18)' : T.borderMedium,
     },
-    propertiesSkeleton: {
-      backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#E5E7EB',
-      borderRadius: 5,
-      height: 16,
-      marginTop: 8,
+    propertiesFlatRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      minHeight: 40,
+      paddingLeft: 24,
+      paddingRight: 16,
+      paddingVertical: 9,
+    },
+    propertiesFlatRowLabel: {
+      color: T.text,
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.regular,
+    },
+    propertiesFlatRowValue: {
+      color: T.text,
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.regular,
+      textAlign: 'right',
     },
 
     // Small grey upper-case table title.

@@ -31,12 +31,21 @@ import { subscribeToShake, type ShakeSensor } from './shakeSubscription';
 import { createReanimatedShakeSensorBridge } from './reanimatedShakeSensorBridge';
 import { ReanimatedShakeMotionSensor } from './ReanimatedShakeMotionSensor';
 
+const UNAVAILABLE_SHAKE_SENSOR: ShakeSensor = {
+  isAvailableAsync: async () => false,
+  setUpdateInterval: () => undefined,
+  addListener: () => ({ remove: () => undefined }),
+};
+
 async function loadPlatformShakeSensor(reanimatedFallback: ShakeSensor): Promise<ShakeSensor> {
   // Prefer expo-sensors' native Accelerometer on BOTH Android and iOS:
   // - iOS: delivers CoreMotion updates on a background OperationQueue (off main thread).
   // - Android: SensorProxy natively unregisters SensorManager in Activity.onPause() and
-  //   avoids Reanimated's 20Hz Main-UI-Thread SensorEventListener + WindowManager Binder IPC.
-  // Fall back cleanly to Reanimated only on older binaries that lack expo-sensors.
+  //   avoids Reanimated's 20Hz Main-UI-Thread SensorEventListener + WindowManager Binder IPC
+  //   as well as `useAnimatedSensor` HybridClass finalization during background GC (`RTX5-MOBILE-B`).
+  // Fall back cleanly to Reanimated ONLY on legacy binaries where `expo-sensors` is absent;
+  // if `expo-sensors` is linked and explicitly reports no accelerometer hardware, return an
+  // unavailable no-op sensor instead of mounting `ReanimatedShakeMotionSensor`.
   if (Platform.OS === 'ios' || Platform.OS === 'android') {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -47,9 +56,18 @@ async function loadPlatformShakeSensor(reanimatedFallback: ShakeSensor): Promise
         && typeof accel.isAvailableAsync === 'function'
         && typeof accel.setUpdateInterval === 'function'
         && typeof accel.addListener === 'function'
-        && await accel.isAvailableAsync()
       ) {
-        return accel;
+        let available = false;
+        try {
+          available = await accel.isAvailableAsync();
+        } catch {
+          // RTX5-MOBILE-B: `expo-sensors` is linked on this binary (the require
+          // above succeeded), so a hardware failure here means "no accelerometer".
+          // Return the unavailable sensor instead of falling into the outer catch,
+          // which would mount the Reanimated shake sensor on this binary.
+          return UNAVAILABLE_SHAKE_SENSOR;
+        }
+        return available ? accel : UNAVAILABLE_SHAKE_SENSOR;
       }
     } catch {
       // Fall back to Reanimated sensor on legacy native binaries.

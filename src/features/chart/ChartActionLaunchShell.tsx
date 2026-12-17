@@ -2,8 +2,8 @@
 // FILE: ChartActionLaunchShell.tsx
 //
 // What this file does:
-// The light "first frame" copy of four heavy chart pages: Objects, Calculator, Analytics and
-// Specification. These pages open from the chart's "More" menu. On the tap, this copy is shown at
+// The light "first frame" copy of heavy chart pages: Objects, Indicators, Calculator and
+// Analytics. These pages open from the chart's menus. On the tap, this copy is shown at
 // once (by ChartActionLaunchHost) while the real page is still being built underneath. When the
 // real page is drawn, the copy is hidden again.
 //
@@ -16,9 +16,9 @@
 // 1. ChartActionLaunchShell: the header with the back button and title, plus the body for the
 //    chosen page.
 // 2. ObjectsLaunchBody: builds the Objects page copy in a quiet moment before any tap.
-// 3. CalculatorLaunchBody, AnalyticsLaunchBody, SpecificationLaunchBody: still pictures of the
+// 3. CalculatorLaunchBody, AnalyticsLaunchBody: still pictures of the
 //    first part of each real page.
-// 4. SectionLabel and FieldLabel: small text helpers.
+// 4. FieldLabel: small text helper.
 // 5. Styles, made once for dark and once for light mode.
 //
 // Trading words: a lot is the trade size unit, margin is the money the broker holds while a trade
@@ -97,10 +97,8 @@ export const ChartActionLaunchShell = memo(function ChartActionLaunchShell({
     : destination === 'indicators'
       ? t('Indicators')
       : destination === 'calculator'
-      ? t('Calculator')
-      : destination === 'analytics'
-        ? t('Analytics')
-        : t('Specification');
+        ? t('Calculator')
+        : t('Analytics');
 
   // The header bar: back arrow on the left, title in the middle, an empty box on the right so the
   // title stays centred.
@@ -165,13 +163,11 @@ export const ChartActionLaunchShell = memo(function ChartActionLaunchShell({
       {/* The body is built only while this shell is on screen. A hidden shell keeps just its
           header, so it costs almost nothing. */}
       {active ? (
-        // Pick the body for the page being copied. Objects has no body here (its copy is above).
+        // Pick the body for the page being copied. Objects/Indicators render their own page copies above.
         destination === 'calculator' ? (
           <CalculatorLaunchBody styles={styles} T={T} t={t} safeAreaStyle={bodySafeAreaStyle} />
         ) : destination === 'analytics' ? (
           <AnalyticsLaunchBody styles={styles} T={T} t={t} safeAreaStyle={bodySafeAreaStyle} />
-        ) : destination === 'specification' ? (
-          <SpecificationLaunchBody styles={styles} T={T} t={t} safeAreaStyle={bodySafeAreaStyle} />
         ) : null
       ) : null}
     </View>
@@ -469,62 +465,6 @@ function AnalyticsLaunchBody({
   );
 }
 
-// Still picture of the top of the Specification page: trading hours and the info rows.
-function SpecificationLaunchBody({
-  styles,
-  T,
-  t,
-  safeAreaStyle,
-}: {
-  styles: LaunchStyles;
-  T: ThemeColors;
-  t: Translate;
-  safeAreaStyle?: { paddingLeft: number; paddingRight: number; paddingBottom: number };
-}) {
-  // The names of the info rows (volume limits, step, contract size, spread, stop level).
-  const rows = [
-    t('Minimum volume, lots'),
-    t('Maximum volume, lots'),
-    t('Step'),
-    t('Contract size'),
-    t('Spread'),
-    t('Stop level, pips'),
-  ];
-
-  return (
-    <View style={[styles.body, safeAreaStyle]}>
-      {/* Trading hours card with a clock icon and "Loading..." text. */}
-      <SectionLabel styles={styles}>{t('TRADING HOURS')}</SectionLabel>
-      <View style={[styles.card, styles.tradingHoursCard]}>
-        {/* Clock icon, then the text, then an arrow on the right. */}
-        <View style={styles.timeIcon}><Ionicons name="time-outline" size={20} color={T.textMuted} /></View>
-        <View style={styles.tradingHoursCopy}>
-          <Text style={styles.actionLabel}>{t('Loading...')}</Text>
-          <Text style={styles.actionSubtitle}>--:--:--</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={18} color={T.textMuted} />
-      </View>
-
-      {/* Info card: one row per name with a dash as the value. */}
-      <SectionLabel styles={styles}>{t('INFO')}</SectionLabel>
-      <View style={styles.card}>
-        {rows.map((label, index) => (
-          // One info row: the name on the left, a dash on the right.
-          <View key={label} style={[styles.summaryRow, index === rows.length - 1 && styles.rowLast]}>
-            <Text style={styles.rowLabel}>{label}</Text>
-            <Text style={styles.rowValue}>—</Text>
-          </View>
-        ))}
-      </View>
-    </View>
-  );
-}
-
-// Small grey upper-case title above a card.
-function SectionLabel({ children, styles }: { children: ReactNode; styles: LaunchStyles }) {
-  return <Text style={styles.sectionLabel}>{children}</Text>;
-}
-
 // Small grey label above an input field.
 function FieldLabel({ children, styles }: { children: ReactNode; styles: LaunchStyles }) {
   return <Text style={styles.fieldLabel}>{children}</Text>;
@@ -552,13 +492,10 @@ function createChartActionShellStyles(T: ThemeColors, isDark: boolean) {
     backButton: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
     headerTitle: { flex: 1, textAlign: 'center', fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, color: T.text },
 
-    // Page body, section labels, cards and card text.
+    // Page body and cards.
     body: { flex: 1, paddingHorizontal: 16, paddingTop: 16 },
-    sectionLabel: { color: T.textMuted, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.8, marginTop: 14, marginBottom: 10 },
     card: { backgroundColor: surface, borderWidth: StyleSheet.hairlineWidth, borderColor: T.border, borderRadius: 14, overflow: 'hidden' },
     rowLast: { borderBottomWidth: 0 },
-    actionLabel: { color: T.text, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium },
-    actionSubtitle: { color: T.textMuted, fontSize: FONT_SIZE.md, marginTop: 4 },
 
     // Calculator: Buy/Sell switch, field labels, input fields and their text.
     segmented: { height: 40, flexDirection: 'row', padding: 3, borderRadius: 8, backgroundColor: surface, marginBottom: 14 },
@@ -598,11 +535,6 @@ function createChartActionShellStyles(T: ThemeColors, isDark: boolean) {
     rangeTrack: { height: 6, marginHorizontal: 14, marginTop: 24, borderRadius: 3, backgroundColor: T.borderSubtle, overflow: 'hidden' },
     rangeFill: { width: '52%', height: '100%' },
     rangeLabels: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 14, paddingTop: 8 },
-
-    // Specification: the trading hours card and its clock icon box.
-    tradingHoursCard: { minHeight: 76, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center' },
-    timeIcon: { width: 42, height: 42, borderRadius: 12, backgroundColor: isDark ? T.glass3 : '#EEF2F7', alignItems: 'center', justifyContent: 'center', marginRight: 12 },
-    tradingHoursCopy: { flex: 1 },
   });
 }
 

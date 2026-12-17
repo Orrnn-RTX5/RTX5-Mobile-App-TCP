@@ -234,49 +234,12 @@ const formatOrderTicketLeverage = (value: number) => `1:${value}` as const;
 export function OrderTicketScreen() {
   const isScreenFocused = useIsFocused();
   const contentReady = useDeferredRouteContentReady(ORDER_TICKET_FULL_CONTENT_DELAY_MS, isScreenFocused);
-  // On iOS and Android, paint the pixel-identical lightweight OrderTicketInitialShell on Frame 0
-  // so the OS native Stack transition (UIKit `ios_from_right` on iOS; Android ScreenStackFragment
-  // `default` on Android) starts immediately without stalling on the heavy interactive form mount,
-  // then hydrate the full interactive ticket on the next animation frame.
+  // The full-content delay is 0, so `contentReady` is true synchronously on Frame 0
+  // when this screen is focused: the interactive ticket mounts atomically with the
+  // native sheet transition on iOS and Android, with no mid-transition shell swap.
+  // The lightweight shell below is only shown while `contentReady` is still false.
   const isNativeMobileOrderTicket = Platform.OS === 'ios' || Platform.OS === 'android';
-  const [iosInteractiveReady, setIosInteractiveReady] = useState(!isNativeMobileOrderTicket);
   const wasFocusedRef = useRef(false);
-
-  useEffect(() => {
-    if (!isNativeMobileOrderTicket || iosInteractiveReady || !isScreenFocused) {
-      return undefined;
-    }
-
-    let cancelled = false;
-    let frameId: number | null = null;
-    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
-    const markReady = () => {
-      if (cancelled) return;
-      cancelled = true;
-      if (fallbackTimer !== null) {
-        clearTimeout(fallbackTimer);
-        fallbackTimer = null;
-      }
-      setIosInteractiveReady(true);
-    };
-
-    fallbackTimer = setTimeout(markReady, 32);
-    if (typeof globalThis.requestAnimationFrame === 'function') {
-      frameId = globalThis.requestAnimationFrame(markReady);
-    } else {
-      markReady();
-    }
-
-    return () => {
-      cancelled = true;
-      if (frameId !== null) {
-        globalThis.cancelAnimationFrame?.(frameId);
-      }
-      if (fallbackTimer !== null) {
-        clearTimeout(fallbackTimer);
-      }
-    };
-  }, [iosInteractiveReady, isNativeMobileOrderTicket, isScreenFocused]);
 
   // Dismiss the pre-launch handoff shell whenever this route loses focus after having been active.
   useEffect(() => {
@@ -310,10 +273,9 @@ export function OrderTicketScreen() {
     return null;
   }
 
-  if (!contentReady || !iosInteractiveReady) {
+  if (!contentReady) {
     return <OrderTicketInitialShell />;
   }
-
   return <OrderTicketInteractiveContent />;
 }
 

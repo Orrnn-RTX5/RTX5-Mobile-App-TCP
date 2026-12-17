@@ -683,7 +683,7 @@ export const runPrefetchHistory = (
   // when the user then chooses Chart instead of issuing the same REST request
   // twice. The active Chart stream still starts its normal fresh-history load
   // after synchronously painting this seed.
-  const memorySeed = candleMemoryCache.get(normalizedSymbol, normalizedTimeframe);
+  const memorySeed = candleMemoryCache.getCommittedHistory(normalizedSymbol, normalizedTimeframe);
   if (memorySeed.length >= requestedLimit) {
     return Promise.resolve(memorySeed.length);
   }

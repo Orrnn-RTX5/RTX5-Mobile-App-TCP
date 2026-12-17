@@ -40,8 +40,9 @@ import {
 
 // Publication-token ordering and explicit metrics-unavailable helpers.
 import {
-  accountMetricsUnavailable,
   comparePublicationTokens,
+  isAccountSnapshotStructurallyUnavailable,
+  isAccountValuationUnavailable,
   isValidPublicationToken,
 } from '../utils/accountMetrics';
 import { resolveAccountCurrencyDigits } from '../utils/accountCurrency';
@@ -104,6 +105,13 @@ export type LiveAccountData = {
 
   // Optional backend staleness flag.
   stale?: boolean;
+
+  // Optional broker valuation-availability flag (`false` when margin/FX valuation
+  // is temporarily unavailable while settled balance/credit remain valid).
+  available?: boolean;
+
+  // Optional broker reason code (e.g., `"margin_unavailable"`).
+  reason?: string;
 
   // Optional backend status string.
   status?: string;
@@ -587,14 +595,17 @@ function mergeMetrics(
   const hasExplicitValidityField =
     data.valid !== undefined ||
     data.stale !== undefined ||
+    data.available !== undefined ||
     data.status !== undefined ||
     data.publication_token !== undefined ||
     data.calculated_at !== undefined ||
     data.as_of !== undefined ||
     data.source_as_of !== undefined;
 
-  // If the payload explicitly reports metrics as invalid/unavailable, mark all financial fields stale.
-  if (hasExplicitValidityField && accountMetricsUnavailable(data)) {
+  // If the payload is structurally invalid/stale/malformed, mark all financial fields stale.
+  const structurallyUnavailable =
+    hasExplicitValidityField && isAccountSnapshotStructurallyUnavailable(data);
+  if (structurallyUnavailable) {
     return {
       ...baseState,
       ...(data.login !== undefined ? { login: data.login } : {}),
@@ -611,6 +622,8 @@ function mergeMetrics(
       },
     };
   }
+
+  const valuationUnavailable = isAccountValuationUnavailable(data);
 
   // Publication token monotonicity guard (Section 4.4)
   if (loginChanged) {
@@ -683,14 +696,76 @@ function mergeMetrics(
     lastTokenizedMetricUpdateAtMs = Date.now();
   }
 
+  // Broker `NO-INVENTED-RATE` not-valued snapshot (`available: false`, e.g.
+  // `reason: "margin_unavailable"`): preserve/update settled `balance` and
+  // `credit` while marking server-calculated valuation fields stale and
+  // setting `metricsStatus: 'unavailable'`.
+  if (valuationUnavailable) {
+    const normalizedPatch: Partial<LiveAccountData> = {
+      metricsStatus: 'unavailable',
+      available: false,
+      ...(data.reason !== undefined ? { reason: data.reason } : {}),
+      ...(data.login !== undefined ? { login: data.login } : {}),
+      ...(data.currency !== undefined ? { currency: data.currency } : {}),
+      ...(data.currency_digits !== undefined ? { currency_digits: data.currency_digits } : {}),
+      ...(data.leverage !== undefined ? { leverage: data.leverage } : {}),
+      ...(data.publication_token !== undefined ? { publication_token: data.publication_token } : {}),
+      ...(data.calculated_at !== undefined ? { calculated_at: data.calculated_at } : {}),
+      ...(data.as_of !== undefined ? { as_of: data.as_of } : {}),
+      ...(data.source_as_of !== undefined ? { source_as_of: data.source_as_of } : {}),
+      ...(data.broker_id !== undefined ? { broker_id: data.broker_id } : {}),
+    };
+    if (typeof data.balance === 'number' && Number.isFinite(data.balance)) {
+      normalizedPatch.balance = data.balance;
+    }
+    if (typeof data.credit === 'number' && Number.isFinite(data.credit)) {
+      normalizedPatch.credit = data.credit;
+    }
+
+    const prevMetricFlags = loginChanged ? initialMetricFlags : state.metricFlags;
+    const prevStaleFlags = loginChanged ? initialMetricFlags : state.staleMetricFlags;
+    const hasIncomingBalance = normalizedPatch.balance !== undefined;
+    const nextMetricFlags: LiveAccountMetricFlags = {
+      ...prevMetricFlags,
+      balance: prevMetricFlags.balance || hasIncomingBalance,
+    };
+    const nextStaleFlags: LiveAccountMetricFlags = {
+      balance: hasIncomingBalance ? false : prevStaleFlags.balance,
+      equity: true,
+      margin: true,
+      margin_free: true,
+      margin_level: true,
+      floating: true,
+    };
+
+    return {
+      ...baseState,
+      ...normalizedPatch,
+      hasMetrics: hasAnyMetric(nextMetricFlags),
+      metricFlags: nextMetricFlags,
+      staleMetricFlags: nextStaleFlags,
+    };
+  }
+
   // Clamp negative margin sentinels to `0` and set `metricsStatus = 'ok'` when validity fields were present.
   const normalizedData: Partial<LiveAccountData> = { ...data };
   if (typeof normalizedData.margin === 'number' && normalizedData.margin < 0) {
     normalizedData.margin = 0;
   }
 
-  if (hasExplicitValidityField) {
+  const hasIncomingValuationMetric =
+    typeof data.equity === 'number' ||
+    typeof data.margin === 'number' ||
+    typeof data.margin_free === 'number' ||
+    typeof data.margin_level === 'number' ||
+    typeof data.floating === 'number';
+
+  if (hasExplicitValidityField || (state.metricsStatus === 'unavailable' && hasIncomingValuationMetric)) {
     normalizedData.metricsStatus = 'ok';
+    if (data.available !== false) {
+      normalizedData.available = true;
+      normalizedData.reason = undefined;
+    }
   }
 
   // Compute updated readiness and staleness flags.

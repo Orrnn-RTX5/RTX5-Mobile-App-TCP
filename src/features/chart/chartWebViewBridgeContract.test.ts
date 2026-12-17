@@ -1314,8 +1314,8 @@ test('webview bridge: open-position trade labels stay in one vertical column whi
 
   assertSourceContains(
     repositionBody,
-    /var anchoredLabelLane = resolveAnchoredOverlayLabelLane\(_overlayLabelLayer, false\)[\s\S]*var openPositionLabelLane = resolveAnchoredOverlayLabelLane\(_overlayLabelLayer, true\)[\s\S]*applyAnchoredOverlayLabelLane\([\s\S]*isOpenPosition \? openPositionLabelLane : anchoredLabelLane/,
-    'pan and zoom frames must preserve the left open-position lane without moving other anchored labels',
+    /var anchoredLabelLane = resolveAnchoredOverlayLabelLane\(_overlayLabelLayer, false\)[\s\S]*var openPositionLabelLane = resolveAnchoredOverlayLabelLane\(_overlayLabelLayer, true\)[\s\S]*isStopLossOrTakeProfit = typeof isStopLossOrTakeProfitOverlayLine === 'function'[\s\S]*var isLeftAnchored = isOpenPosition \|\| isStopLossOrTakeProfit[\s\S]*applyAnchoredOverlayLabelLane\([\s\S]*isLeftAnchored \? openPositionLabelLane : anchoredLabelLane,[\s\S]*isLeftAnchored \? 'left' : 'center'/,
+    'pan and zoom frames must preserve the left open-position and SL/TP lane without moving other anchored labels',
   );
 
   // Floating order labels also use the real price, and no code pins labels inside the screen.

@@ -26,13 +26,47 @@ export function getChartDealsRefreshFrom(previous: DealHistoryResult | undefined
   return Math.max(0, Math.floor(latest) - 60);
 }
 
+// Checks whether two deal rows have identical visible/financial fields so unchanged refreshes keep reference identity.
+const isDealSnapshotEqual = (a: DealHistoryResult['deals'][number], b: DealHistoryResult['deals'][number]): boolean =>
+  a === b || (
+    a.ticket === b.ticket &&
+    a.order_ticket === b.order_ticket &&
+    a.position_ticket === b.position_ticket &&
+    a.symbol === b.symbol &&
+    a.action === b.action &&
+    a.entry === b.entry &&
+    a.volume === b.volume &&
+    a.price === b.price &&
+    a.profit === b.profit &&
+    a.swap === b.swap &&
+    a.commission === b.commission &&
+    a.fee === b.fee &&
+    a.time === b.time &&
+    a.comment === b.comment &&
+    a.canceled === b.canceled
+  );
+
 // Merges newly fetched incremental deals into the previous deal history snapshot by `deal.ticket`.
 export function mergeChartDealHistory(previous: DealHistoryResult, incoming: DealHistoryResult): DealHistoryResult {
+  const nextComplete = previous.complete && incoming.complete;
+  const nextReason = incoming.reason ?? previous.reason;
+
   // Seed a ticket-keyed Map with the previously cached deals.
   const merged = new Map(previous.deals.map(deal => [deal.ticket, deal]));
 
-  // Overwrite or append each incoming deal by its unique ticket number.
-  incoming.deals.forEach(deal => merged.set(deal.ticket, deal));
+  // Track whether any incoming deal actually added or changed a ticket so no-op 30s polls reuse `previous`.
+  let changed = false;
+  incoming.deals.forEach((deal) => {
+    const existing = merged.get(deal.ticket);
+    if (!existing || !isDealSnapshotEqual(existing, deal)) {
+      changed = true;
+      merged.set(deal.ticket, deal);
+    }
+  });
+
+  if (!changed && nextComplete === previous.complete && nextReason === previous.reason && merged.size <= MAX_CHART_MERGED_DEALS) {
+    return previous;
+  }
 
   // Materialize the deduplicated deals array.
   const deals = [...merged.values()];
@@ -41,5 +75,5 @@ export function mergeChartDealHistory(previous: DealHistoryResult, incoming: Dea
   if (deals.length > MAX_CHART_MERGED_DEALS) return { ...previous, deals: deals.sort((a,b) => b.time-a.time).slice(0,MAX_CHART_MERGED_DEALS), complete: false, reason: 'page-limit' };
 
   // Return the merged result, preserving `fullFetchedAt` from `previous` and combining completeness flags.
-  return { ...previous, deals, complete: previous.complete && incoming.complete, reason: incoming.reason ?? previous.reason };
+  return { ...previous, deals, complete: nextComplete, reason: nextReason };
 }

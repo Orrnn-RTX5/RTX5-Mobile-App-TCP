@@ -141,16 +141,29 @@ export function QuotesHeaderSearch({
   const rowWidth = Math.max(0, hostWidth - contentInsets.left - contentInsets.right);
 
   // Where the left edge of the field starts: the field begins as a circle at the right end of the
-  // row, exactly on top of the search button.
+  // row, exactly on top of the search button. Keep it in a SharedValue so the first `onLayout`
+  // measurement (0 -> width) never stops and recreates `barAnimatedStyle`'s Reanimated mapper
+  // or drops an orphaned `RetainingSerializable` + `SerializableArray` to Hermes GC (`RTX5-MOBILE-B`).
   const collapsedLeft = Math.max(0, rowWidth - SEARCH_BAR_HEIGHT);
+  const collapsedLeftShared = useSharedValue(collapsedLeft);
+  const hasOpenedOnceRef = useRef(open);
+
+  useEffect(() => {
+    collapsedLeftShared.value = collapsedLeft;
+  }, [collapsedLeft, collapsedLeftShared]);
 
   // Run the grow or shrink animation whenever the search opens or closes.
   useEffect(() => {
     if (open) {
+      hasOpenedOnceRef.current = true;
       progress.value = withTiming(1, {
         duration: SEARCH_OPEN_MS,
         easing: Easing.out(Easing.poly(4)),
       });
+      return undefined;
+    }
+
+    if (!hasOpenedOnceRef.current) {
       return undefined;
     }
 
@@ -201,7 +214,7 @@ export function QuotesHeaderSearch({
   // The field: its left edge travels from the search button to the left end of the row, and its
   // right edge moves away from the close button, which then shows next to it.
   const barAnimatedStyle = useAnimatedStyle(() => ({
-    left: collapsedLeft * (1 - progress.value),
+    left: collapsedLeftShared.value * (1 - progress.value),
     right: (SEARCH_BAR_HEIGHT + SEARCH_CLOSE_GAP) * progress.value,
   }));
 
@@ -259,7 +272,7 @@ export function QuotesHeaderSearch({
                 style={styles.closePressable}
               >
                 <Animated.View style={closeIconAnimatedStyle}>
-                  <Ionicons name="close" size={22} color={textColor} />
+                  <Ionicons name="close" size={19} color={textColor} />
                 </Animated.View>
               </FastPressable>
             </View>
@@ -271,14 +284,18 @@ export function QuotesHeaderSearch({
                 isDark={isDark}
                 radius={SEARCH_BAR_HEIGHT / 2}
                 solidColor={surfaceColor}
-                solidBorderColor={borderColor}
+                solidBorderColor={open ? (isDark ? 'rgba(96,165,250,0.58)' : '#2563EB') : borderColor}
               />
 
               <View style={styles.barContent}>
                 {/* The magnifier. At the start it sits exactly on the search button's own icon,
                     then it rides with the left edge of the field. */}
                 <View style={styles.barIconSlot}>
-                  <Ionicons name="search" size={18} color={textColor} />
+                  <Ionicons
+                    name="search"
+                    size={17}
+                    color={value.length > 0 ? (isDark ? '#60A5FA' : '#2563EB') : mutedColor}
+                  />
                 </View>
 
                 <Animated.View style={[styles.field, fieldAnimatedStyle]}>
@@ -290,6 +307,7 @@ export function QuotesHeaderSearch({
                     style={[styles.input, { color: textColor }, { outlineStyle: 'none' } as any]}
                     placeholder={placeholder}
                     placeholderTextColor={placeholderColor}
+                    selectionColor={isDark ? '#60A5FA' : '#2563EB'}
                     autoCapitalize="characters"
                     autoCorrect={false}
                     autoFocus
@@ -300,7 +318,7 @@ export function QuotesHeaderSearch({
                     underlineColorAndroid="transparent"
                   />
 
-                  {/* Clear (x) button. It is invisible and turned off while the search is empty. */}
+                  {/* Tactile circular Clear (x) button. It is hidden and disabled while empty. */}
                   <FastPressable
                     onPress={handleClear}
                     latencyLabel="quotes.search.clear"
@@ -308,9 +326,13 @@ export function QuotesHeaderSearch({
                     hitSlop={10}
                     accessibilityRole="button"
                     accessibilityLabel={clearLabel}
-                    style={[styles.clearButton, value.length === 0 && styles.clearButtonHidden]}
+                    style={[
+                      styles.clearButton,
+                      { backgroundColor: isDark ? 'rgba(255,255,255,0.11)' : '#E2E8F0' },
+                      value.length === 0 && styles.clearButtonHidden,
+                    ]}
                   >
-                    <Ionicons name="close-circle" size={16} color={mutedColor} />
+                    <Ionicons name="close" size={13} color={isDark ? '#CBD5E1' : '#475569'} />
                   </FastPressable>
                 </Animated.View>
               </View>
@@ -377,13 +399,15 @@ const styles = StyleSheet.create({
     height: SEARCH_BAR_HEIGHT,
     paddingVertical: 0,
     paddingHorizontal: 0,
-    fontSize: FONT_SIZE.lg,
-    fontWeight: FONT_WEIGHT.regular,
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: -0.1,
   },
 
   clearButton: {
-    width: 18,
-    height: 18,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
   },

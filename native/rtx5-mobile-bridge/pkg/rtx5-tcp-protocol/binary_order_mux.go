@@ -331,6 +331,7 @@ func (slot *rawBinaryPoolSlot) getOrDial(addr string, dialTimeout time.Duration)
 	dialer := net.Dialer{
 		Timeout:   dialTimeout,
 		KeepAlive: 60 * time.Second,
+		Control:   setSocketNoSigPipeControl,
 	}
 	netConn, err := dialer.Dial("tcp", addr)
 	if err != nil {
@@ -516,6 +517,7 @@ func DialRawGatewayPushStream(addr string, onPush func(eventPayload []byte)) err
 	dialer := net.Dialer{
 		Timeout:   5 * time.Second,
 		KeepAlive: 30 * time.Second,
+		Control:   setSocketNoSigPipeControl,
 	}
 	conn, err := dialer.Dial("tcp", addr)
 	if err != nil {

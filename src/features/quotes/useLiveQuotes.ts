@@ -65,6 +65,7 @@ import {
   resetQuoteLatencyMetrics,
 } from '../../market/quoteLatencyMetrics';
 import { subscribeQuoteSnapshotReconcile } from '../../market/quoteSnapshotReconcileRuntime';
+import type { HealthyDuplicateQuoteLivenessEvent } from '../../market/quoteLivenessRuntime';
 import { subscribePublicBrokerContext } from '../../state/publicBrokerContext';
 import { subscribePublicQuoteInvalidation } from '../../state/publicQuoteAvailability';
 import { getMarketOrderBurstRemainingMs, isMarketOrderBurstActive } from '../../api/orders/marketOrderInFlight';
@@ -166,6 +167,12 @@ const QUOTE_BURST_DEFER_MAX_RENDER_AGE_MS = Math.floor(LIVE_QUOTE_STALE_MS / 2);
 
 // Default length of a pause: 2.5 seconds, after which it ends by itself.
 const QUOTE_SNAPSHOT_NOTIFICATION_PAUSE_MS = 2_500;
+
+// Throttle interval for refreshing `lastReceivedAt` on healthy duplicate ticks
+// (quiet symbols that keep streaming identical bid/ask). Derived directly from
+// `QUOTE_REST_SNAPSHOT_STALE_MS` so actively-streamed quiet symbols stay inside
+// the REST-freshness threshold without extra snapshot allocations or magic numbers.
+const DUPLICATE_LIVENESS_REFRESH_THROTTLE_MS = QUOTE_REST_SNAPSHOT_STALE_MS;
 
 // Returns the "credential key": a text that names exactly who the prices belong to. It changes
 // when the broker, the account or even just the login token changes. An empty text means nobody is
@@ -848,6 +855,255 @@ export const ingestLiveQuoteTick = (tick: QuoteTickEvent, notifyImmediately = tr
   scheduleSymbolNotification(scopedKey, notifyImmediately);
 };
 
+/**
+ * Refreshes ONLY `lastReceivedAt` for an already-live, executable WebSocket
+ * snapshot when the backend continues streaming healthy identical quotes
+ * (deduplicated by `evaluateQuoteStreamTick`).
+ *
+ * Truthfulness invariant:
+ * - Never creates a snapshot or modifies `bid`/`ask`/`prevBid`/`prevAsk`.
+ * - Never refreshes when the backend event or retained snapshot is `stale`,
+ *   `degraded`, `sourceMismatch`, non-executable, or a REST snapshot.
+ * - Never refreshes if prices differ from the retained snapshot.
+ * - Throttled to `DUPLICATE_LIVENESS_REFRESH_THROTTLE_MS` (derived from `QUOTE_REST_SNAPSHOT_STALE_MS`).
+ */
+export const refreshLiveQuoteSnapshotLiveness = (
+  event: HealthyDuplicateQuoteLivenessEvent,
+): boolean => {
+  if (
+    !Number.isFinite(event.bid) ||
+    event.bid <= 0 ||
+    !Number.isFinite(event.ask) ||
+    event.ask < event.bid ||
+    !Number.isFinite(event.receivedAt) ||
+    event.receivedAt <= 0 ||
+    event.stale === true ||
+    event.degraded === true ||
+    event.tradable === false ||
+    event.sourceMismatch === true ||
+    !isQuoteStatusExecutable(event)
+  ) {
+    return false;
+  }
+
+  const candidateSymbols = uniqueQuoteSymbolKeys(
+    [event.rawSymbol ?? '', event.symbol].filter(Boolean),
+  );
+  if (candidateSymbols.length === 0) {
+    return false;
+  }
+
+  let refreshed = false;
+  const displayScope = getQuoteDisplayScope();
+  for (const key of candidateSymbols) {
+    const scopedKey = scopeQuoteSnapshotKey(key);
+    if (!scopedKey) continue;
+    const existing = snapshotsBySymbol.get(scopedKey);
+    if (!existing) {
+      continue;
+    }
+    const matchesEventPrice =
+      (existing.bid === event.bid && existing.ask === event.ask) ||
+      (existing.rawBid === event.bid && existing.rawAsk === event.ask);
+    if (
+      existing.transport !== 'websocket' ||
+      existing.stale === true ||
+      existing.degraded === true ||
+      existing.sourceMismatch === true ||
+      !isQuoteStatusExecutable(existing) ||
+      !matchesEventPrice
+    ) {
+      continue;
+    }
+
+    const previousReceivedAt = existing.lastReceivedAt ?? 0;
+    if (
+      event.receivedAt <= previousReceivedAt ||
+      event.receivedAt - previousReceivedAt < DUPLICATE_LIVENESS_REFRESH_THROTTLE_MS
+    ) {
+      continue;
+    }
+
+    const nextSnapshot: LiveQuoteSnapshot = {
+      ...existing,
+      lastReceivedAt: event.receivedAt,
+      updateSeq: ++updateSeq,
+    };
+    snapshotsBySymbol.set(scopedKey, nextSnapshot);
+    quoteSnapshotContinuity.retain(displayScope, key, nextSnapshot);
+    scheduleSymbolNotification(scopedKey, false);
+    refreshed = true;
+  }
+
+  const stateSymbolKey = normalizeSymbol(event.rawSymbol || event.symbol);
+  if (stateSymbolKey) {
+    const existingStateQuote = useTradingState.getState().quotes[stateSymbolKey];
+    const prevStateReceivedAt = existingStateQuote?.lastReceivedAt ?? 0;
+    const matchesStatePrice =
+      Boolean(existingStateQuote) &&
+      (
+        (existingStateQuote.bid === event.bid && existingStateQuote.ask === event.ask) ||
+        (existingStateQuote.rawBid === event.bid && existingStateQuote.rawAsk === event.ask)
+      );
+    if (
+      existingStateQuote &&
+      existingStateQuote.transport === 'websocket' &&
+      existingStateQuote.stale !== true &&
+      existingStateQuote.degraded !== true &&
+      existingStateQuote.tradable !== false &&
+      existingStateQuote.sourceMismatch !== true &&
+      matchesStatePrice &&
+      event.receivedAt > prevStateReceivedAt &&
+      event.receivedAt - prevStateReceivedAt >= DUPLICATE_LIVENESS_REFRESH_THROTTLE_MS
+    ) {
+      useTradingState.getState().setQuote(event.rawSymbol || event.symbol, {
+        bid: existingStateQuote.bid,
+        ask: existingStateQuote.ask,
+        lastReceivedAt: event.receivedAt,
+        transport: 'websocket',
+      });
+      refreshed = true;
+    }
+  }
+
+  return refreshed;
+};
+
+// Subscribe to healthy duplicate-tick liveness events emitted by QuotesWebSocketService
+// using a guarded require so VM-sandboxed unit tests with explicit dependency maps keep working.
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const quoteLivenessMod = require('../../market/quoteLivenessRuntime') as {
+    subscribeHealthyDuplicateQuoteLiveness?: (
+      listener: (event: HealthyDuplicateQuoteLivenessEvent) => void,
+    ) => () => void;
+  };
+  if (typeof quoteLivenessMod?.subscribeHealthyDuplicateQuoteLiveness === 'function') {
+    quoteLivenessMod.subscribeHealthyDuplicateQuoteLiveness(refreshLiveQuoteSnapshotLiveness);
+  }
+} catch {
+  // Sandboxed tests with custom module maps may omit quoteLivenessRuntime.
+}
+
+// Guarded loader for account-group spread shaping and spread-point calculation
+// so VM-sandboxed unit tests with explicit dependency maps stay compatible.
+type AccountSpreadMarkupRuntime = {
+  applyAccountSpreadMarkup: <T extends { bid?: unknown; ask?: unknown; rawBid?: number; rawAsk?: number; spreadMarkup?: number }>(
+    symbol: unknown,
+    quote: T,
+  ) => T & { rawBid?: number; rawAsk?: number; spreadMarkup?: number };
+  getAccountSpreadMarkup: (symbol: unknown) => { digits: number } | undefined;
+  onAccountSpreadMarkupChange: (listener: () => void) => () => void;
+};
+
+type QuoteSpreadHelperRuntime = {
+  calculateQuoteSpreadPoints: (bid?: number, ask?: number, digits?: number) => number | undefined;
+  resolveQuoteDisplayDigits: (symbol: string, price?: number, explicitDigits?: number, point?: number) => number | undefined;
+};
+
+let accountSpreadMarkupRuntime: AccountSpreadMarkupRuntime | null = null;
+let quoteSpreadHelperRuntime: QuoteSpreadHelperRuntime | null = null;
+
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const spreadMod = require('../../market/accountSpreadMarkup') as Partial<AccountSpreadMarkupRuntime>;
+  if (
+    typeof spreadMod?.applyAccountSpreadMarkup === 'function' &&
+    typeof spreadMod?.getAccountSpreadMarkup === 'function' &&
+    typeof spreadMod?.onAccountSpreadMarkupChange === 'function'
+  ) {
+    accountSpreadMarkupRuntime = spreadMod as AccountSpreadMarkupRuntime;
+  }
+} catch {
+  // Sandboxed tests with custom module maps may omit accountSpreadMarkup.
+}
+
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const quoteSpreadMod = require('../../utils/quoteSpread') as Partial<QuoteSpreadHelperRuntime>;
+  if (
+    typeof quoteSpreadMod?.calculateQuoteSpreadPoints === 'function' &&
+    typeof quoteSpreadMod?.resolveQuoteDisplayDigits === 'function'
+  ) {
+    quoteSpreadHelperRuntime = quoteSpreadMod as QuoteSpreadHelperRuntime;
+  }
+} catch {
+  // Sandboxed tests with custom module maps may omit quoteSpread.
+}
+
+// Re-shape all retained authenticated quotes immediately when `/instruments`
+// finishes loading or a real-time `catalogue` WS push changes group spread terms.
+const reapplyAccountSpreadMarkupToRetainedQuotes = (): void => {
+  if (!accountSpreadMarkupRuntime) return;
+  if (isOrrnnDemoPublicMarketSelection(useUserPreferences.getState())) return;
+
+  const namespace = synchronizeQuoteSnapshotScope();
+  const displayScope = getQuoteDisplayScope();
+  if (namespace) {
+    const scopePrefix = `${namespace}|`;
+    for (const [scopedKey, snapshot] of snapshotsBySymbol.entries()) {
+      if (!snapshot || !scopedKey.startsWith(scopePrefix)) continue;
+      const reshaped = accountSpreadMarkupRuntime.applyAccountSpreadMarkup(snapshot.symbol, snapshot);
+      if (reshaped === snapshot) continue;
+
+      const entryDigits = accountSpreadMarkupRuntime.getAccountSpreadMarkup(snapshot.symbol)?.digits;
+      const digits = quoteSpreadHelperRuntime?.resolveQuoteDisplayDigits(
+        snapshot.symbol,
+        reshaped.bid,
+        snapshot.digits ?? entryDigits,
+        snapshot.point,
+      ) ?? snapshot.digits ?? entryDigits;
+      const spread = quoteSpreadHelperRuntime?.calculateQuoteSpreadPoints(
+        reshaped.bid,
+        reshaped.ask,
+        digits,
+      ) ?? snapshot.spread;
+
+      const updated: LiveQuoteSnapshot = {
+        ...reshaped,
+        ...(spread !== undefined ? { spread } : {}),
+        updateSeq: ++updateSeq,
+      };
+      snapshotsBySymbol.set(scopedKey, updated);
+      quoteSnapshotContinuity.retain(displayScope, snapshot.symbol, updated);
+      scheduleSymbolNotification(scopedKey, true);
+    }
+  }
+
+  useTradingState.setState((tradingState) => {
+    let nextQuotes: typeof tradingState.quotes | null = null;
+    for (const [sym, existing] of Object.entries(tradingState.quotes)) {
+      if (!existing) continue;
+      const reshaped = accountSpreadMarkupRuntime.applyAccountSpreadMarkup(sym, existing);
+      if (reshaped === existing) continue;
+      const entryDigits = accountSpreadMarkupRuntime.getAccountSpreadMarkup(sym)?.digits;
+      const digits = quoteSpreadHelperRuntime?.resolveQuoteDisplayDigits(
+        sym,
+        reshaped.bid,
+        existing.digits ?? entryDigits,
+        existing.point,
+      ) ?? existing.digits ?? entryDigits;
+      const spread = quoteSpreadHelperRuntime?.calculateQuoteSpreadPoints(
+        reshaped.bid,
+        reshaped.ask,
+        digits,
+      ) ?? existing.spread;
+      if (!nextQuotes) {
+        nextQuotes = { ...tradingState.quotes };
+      }
+      nextQuotes[sym] = {
+        ...reshaped,
+        ...(spread !== undefined ? { spread } : {}),
+      };
+    }
+    return nextQuotes ? { quotes: nextQuotes, tickCount: tradingState.tickCount + 1 } : tradingState;
+  });
+};
+
+if (accountSpreadMarkupRuntime) {
+  accountSpreadMarkupRuntime.onAccountSpreadMarkupChange(reapplyAccountSpreadMarkupToRetainedQuotes);
+}
+
 // Stores one quote that came from the REST /quotes answer (used when there is no fresh live
 // price). It is saved both in this store and in the shared trading state, and marked as a REST
 // snapshot that is NOT tradable, so orders still wait for a real live tick. Returns false if the
@@ -878,6 +1134,20 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
   }
 
   const { update } = normalized;
+  const quoteSymbolForMarkup = update.rawSymbol || update.symbol;
+  const shapedRestPrices = accountSpreadMarkupRuntime
+    ? accountSpreadMarkupRuntime.applyAccountSpreadMarkup(quoteSymbolForMarkup, {
+      bid: update.bid,
+      ask: update.ask,
+    })
+    : { bid: update.bid, ask: update.ask, rawBid: undefined, rawAsk: undefined, spreadMarkup: undefined };
+  const shapedRestSpread = shapedRestPrices.bid !== update.bid || shapedRestPrices.ask !== update.ask
+    ? quoteSpreadHelperRuntime?.calculateQuoteSpreadPoints(
+      shapedRestPrices.bid,
+      shapedRestPrices.ask,
+      update.digits ?? accountSpreadMarkupRuntime?.getAccountSpreadMarkup(quoteSymbolForMarkup)?.digits,
+    ) ?? update.spread
+    : update.spread;
 
   // Use the server's time for the quote, or "now" if it sent none.
   const timestamp = update.timestamp ?? now;
@@ -893,8 +1163,11 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
       // Copy all price fields from the cleaned server data.
       symbol: update.symbol,
       rawSymbol: update.rawSymbol,
-      bid: update.bid,
-      ask: update.ask,
+      bid: shapedRestPrices.bid,
+      ask: shapedRestPrices.ask,
+      ...(shapedRestPrices.rawBid !== undefined ? { rawBid: shapedRestPrices.rawBid } : {}),
+      ...(shapedRestPrices.rawAsk !== undefined ? { rawAsk: shapedRestPrices.rawAsk } : {}),
+      ...(shapedRestPrices.spreadMarkup !== undefined ? { spreadMarkup: shapedRestPrices.spreadMarkup } : {}),
       last: update.last,
       high: update.high,
       low: update.low,
@@ -909,13 +1182,22 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
       previousClose: update.previousClose,
       changePct: update.changePct,
       ...(update.dailyChange !== undefined ? { dailyChange: update.dailyChange } : {}),
-      spread: update.spread,
+      spread: shapedRestSpread,
       volume: update.volume,
       ...(update.tickVolume !== undefined ? { tickVolume: update.tickVolume } : {}),
       ...(update.realVolume !== undefined ? { realVolume: update.realVolume } : {}),
       ...(update.bidVolume !== undefined ? { bidVolume: update.bidVolume } : {}),
       ...(update.askVolume !== undefined ? { askVolume: update.askVolume } : {}),
       digits: update.digits,
+      ...(update.source !== undefined ? { source: update.source } : {}),
+      ...(update.authority !== undefined ? { authority: update.authority } : {}),
+      ...(update.sourceRevision !== undefined ? { sourceRevision: update.sourceRevision } : {}),
+      ...(update.sourceMismatch !== undefined ? { sourceMismatch: update.sourceMismatch } : {}),
+      ...(update.stale !== undefined ? { stale: update.stale } : {}),
+      ...(update.staleReason !== undefined ? { staleReason: update.staleReason } : {}),
+      ...(update.marketState !== undefined ? { marketState: update.marketState } : {}),
+      ...(update.ageMs !== undefined ? { ageMs: update.ageMs } : {}),
+      ...(update.ageSec !== undefined ? { ageSec: update.ageSec } : {}),
 
       // Mark it as REST data that may not be used to place an order, and as lower quality.
       transport: 'rest_snapshot',
@@ -933,8 +1215,11 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
   // Copy the same price into the shared trading state so other parts of the app see it too.
   // Optional fields are only copied when the server sent them.
   useTradingState.getState().setQuote(update.rawSymbol || update.symbol, {
-    bid: update.bid,
-    ask: update.ask,
+    bid: shapedRestPrices.bid,
+    ask: shapedRestPrices.ask,
+    ...(shapedRestPrices.rawBid !== undefined ? { rawBid: shapedRestPrices.rawBid } : {}),
+    ...(shapedRestPrices.rawAsk !== undefined ? { rawAsk: shapedRestPrices.rawAsk } : {}),
+    ...(shapedRestPrices.spreadMarkup !== undefined ? { spreadMarkup: shapedRestPrices.spreadMarkup } : {}),
     lastTickAt: timestamp,
     lastReceivedAt: now,
     feedTickAt,
@@ -948,13 +1233,22 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
     ...(update.open !== undefined ? { open: update.open } : {}),
     ...(update.previousClose !== undefined ? { previousClose: update.previousClose } : {}),
     ...(update.changePct !== undefined ? { changePct: update.changePct } : {}),
-    ...(update.spread !== undefined ? { spread: update.spread } : {}),
+    ...(shapedRestSpread !== undefined ? { spread: shapedRestSpread } : {}),
 
     // Volume is marked as coming from the server, which is the only trusted source of volume.
     ...(update.volume !== undefined ? { volume: update.volume, volumeSource: 'backend' as const } : {}),
     ...(update.tickVolume !== undefined ? { tickVolume: update.tickVolume } : {}),
     ...(update.realVolume !== undefined ? { realVolume: update.realVolume } : {}),
     ...(update.digits !== undefined ? { digits: update.digits } : {}),
+    ...(update.source !== undefined ? { source: update.source } : {}),
+    ...(update.authority !== undefined ? { authority: update.authority } : {}),
+    ...(update.sourceRevision !== undefined ? { sourceRevision: update.sourceRevision } : {}),
+    ...(update.sourceMismatch !== undefined ? { sourceMismatch: update.sourceMismatch } : {}),
+    ...(update.stale !== undefined ? { stale: update.stale } : {}),
+    ...(update.staleReason !== undefined ? { staleReason: update.staleReason } : {}),
+    ...(update.marketState !== undefined ? { marketState: update.marketState } : {}),
+    ...(update.ageMs !== undefined ? { ageMs: update.ageMs } : {}),
+    ...(update.ageSec !== undefined ? { ageSec: update.ageSec } : {}),
 
     // The same "REST, not tradable, lower quality" flags in the shared trading state.
     transport: 'rest_snapshot',

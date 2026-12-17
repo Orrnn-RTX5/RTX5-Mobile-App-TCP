@@ -164,6 +164,8 @@ import { normalizeQuoteSymbolKey, normalizeSymbol } from '../../../domain/symbol
 
 // Types only: a cleaned price update, and the tick event given to listeners.
 import type { NormalizedQuoteFeedUpdate, QuoteTickEvent } from '../quoteTickNormalizer';
+import { normalizeQuoteTickTimestampToMs } from '../quoteTimestamp';
+import { notifyHealthyDuplicateQuoteLiveness } from '../../../market/quoteLivenessRuntime';
 
 // The flush pipeline: plans, cancels and runs the "write waiting prices into
 // the store" step. The run step is renamed here because this class has a
@@ -380,7 +382,15 @@ const QUOTE_WS_IDLE_TEARDOWN_GRACE_MS = 1_500;
 
 // Window after a fresh acceptable tick during which one closed/illiquid symbol's
 // stale/non-executable frame will not poison session-wide feed health.
-const QUOTE_WS_STALE_TICK_HEALTH_SUPPRESS_MS = 4_000;
+// Aligned with the shared local-tick stale policy (`8s` normal, `16s` low-bandwidth)
+// so a normal 4-7s market lull followed by one closed watchlist symbol cannot flip
+// every live symbol on Quotes to `STALE`.
+const QUOTE_WS_STALE_TICK_HEALTH_SUPPRESS_MS = FEED_LOCAL_TICK_STALE_AFTER_MS;
+
+const getStaleTickHealthSuppressMs = (): number =>
+  isLowBandwidthNetwork()
+    ? FEED_LOCAL_TICK_STALE_AFTER_LOW_BANDWIDTH_MS
+    : QUOTE_WS_STALE_TICK_HEALTH_SUPPRESS_MS;
 
 // ----------------------------------------------------------------------------
 // SECTION 4: TYPES AND SMALL HELPERS
@@ -599,8 +609,22 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   private pendingSubscribeSentAt: Map<string, number> = new Map();
 
   // Consecutive ordering rejections per symbol so a single bad/future timestamp
-  // cursor self-heals instead of permanently freezing that symbol.
-  private orderingRejectionsBySymbol: Map<string, { count: number; firstRejectedAt: number }> = new Map();
+  // cursor or multi-LP failover clock step self-heals instead of permanently
+  // freezing that symbol.
+  private orderingRejectionsBySymbol: Map<
+    string,
+    {
+      count: number;
+      firstRejectedAt: number;
+      lastRejectedTimestampMs: number;
+      lastRejectedSequence?: number;
+    }
+  > = new Map();
+
+  // Microtask coalescer for synchronous multi-symbol subscribe/unsubscribe loops
+  // on an already-open socket so N calls emit 1 batched wire diff instead of N frames.
+  private pendingSubscriptionSync = false;
+  private subscriptionSyncGeneration = 0;
 
   // Consecutive JSON parse errors on the current socket (reconnects after threshold).
   private consecutiveParseErrors = 0;
@@ -906,9 +930,8 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // Close the old socket (demand is kept).
     this.teardownSocket();
 
-    // Plan a reconnect with no wait at all.
-    // Resume market ticks ASAP after foreground — 500ms felt like a dead quotes list.
-    this.scheduleReconnect(0);
+    // Connect immediately without an extra setTimeout(0) macrotask hop.
+    this.connect();
   }
 
   // -------------------------------------------------------------------------
@@ -1352,20 +1375,11 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         return false;
       }
 
-      if (
-        this.lastFreshAcceptableTickAt === 0 ||
-        receivedAt - this.lastFreshAcceptableTickAt > QUOTE_WS_STALE_TICK_HEALTH_SUPPRESS_MS
-      ) {
-        reportFeedLocalTick(identity, {
-          receivedAt,
-          bid: update.bid,
-          ask: update.ask,
-          transport: 'websocket',
-          stale: update.stale,
-          degraded: update.degraded,
-        });
-      }
-
+      // Cold subscribe-handshake `{"type":"snapshot"}` frames often include
+      // closed or `source_mismatch` symbols before the first live tick arrives
+      // (`lastFreshAcceptableTickAt === 0`). Keep the symbol's own truthful
+      // `stale`/`tradable: false` flags flowing to its row, without poisoning
+      // session-wide `feedHealthState` for all open live symbols.
       return true;
     }
 
@@ -1380,7 +1394,9 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     );
 
     // Self-heal a poisoned per-symbol ordering cursor (e.g. one future/clock-skewed
-    // tick or device-clock-seeded cursor) after sustained consecutive ordering rejections.
+    // tick, device-clock-seeded cursor, or multi-LP failover clock/sequence reset).
+    // A single stray out-of-order replay is still rejected; 2+ consecutive strictly
+    // advancing healthy executable ticks heal immediately instead of stalling 12-20s.
     if (
       !result.accepted &&
       (result.reason === 'backward_time' || result.reason === 'lower_sequence')
@@ -1388,7 +1404,33 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       const prior = this.orderingRejectionsBySymbol.get(symbol);
       const nextCount = (prior?.count ?? 0) + 1;
       const firstRejectedAt = prior?.firstRejectedAt ?? receivedAt;
+      const incomingTimestampMs = normalizeQuoteTickTimestampToMs(update.timestamp) ?? receivedAt;
+      const parsedSeq =
+        typeof update.sequence === 'number'
+          ? update.sequence
+          : typeof update.sequence === 'string' && /^\d+$/.test(update.sequence.trim())
+            ? Number(update.sequence.trim())
+            : undefined;
+      const incomingSequence =
+        parsedSeq !== undefined && Number.isSafeInteger(parsedSeq) && parsedSeq >= 0
+          ? parsedSeq
+          : undefined;
+      const isAdvancingHealthyStream =
+        prior !== undefined &&
+        nextCount >= 2 &&
+        update.stale !== true &&
+        update.degraded !== true &&
+        isQuoteStatusExecutable(update) &&
+        (
+          incomingTimestampMs > prior.lastRejectedTimestampMs ||
+          (
+            incomingSequence !== undefined &&
+            prior.lastRejectedSequence !== undefined &&
+            incomingSequence > prior.lastRejectedSequence
+          )
+        );
       if (
+        isAdvancingHealthyStream ||
         nextCount >= QUOTE_WS_CURSOR_HEAL_FORCE_REJECTS ||
         (nextCount >= QUOTE_WS_CURSOR_HEAL_MIN_REJECTS &&
           receivedAt - firstRejectedAt >= QUOTE_WS_CURSOR_HEAL_WINDOW_MS)
@@ -1400,23 +1442,35 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
             symbol,
             reason: result.reason,
             rejectedCount: nextCount,
+            advancingStream: isAdvancingHealthyStream,
           }, 20);
           result = healed;
         } else {
-          this.orderingRejectionsBySymbol.set(symbol, { count: nextCount, firstRejectedAt });
+          this.orderingRejectionsBySymbol.set(symbol, {
+            count: nextCount,
+            firstRejectedAt,
+            lastRejectedTimestampMs: incomingTimestampMs,
+            ...(incomingSequence === undefined ? {} : { lastRejectedSequence: incomingSequence }),
+          });
         }
       } else {
-        this.orderingRejectionsBySymbol.set(symbol, { count: nextCount, firstRejectedAt });
+        this.orderingRejectionsBySymbol.set(symbol, {
+          count: nextCount,
+          firstRejectedAt,
+          lastRejectedTimestampMs: incomingTimestampMs,
+          ...(incomingSequence === undefined ? {} : { lastRejectedSequence: incomingSequence }),
+        });
       }
     }
 
     // The check failed: record why, and drop the tick.
     if (!result.accepted) {
       // Exact duplicate ticks on quiet/illiquid symbols still prove feed liveness when
-      // healthy: refresh session liveness without advancing the ordering cursor.
+      // healthy: refresh both session liveness and per-symbol snapshot freshness
+      // without advancing the ordering cursor or forcing redundant price redraws.
       if (result.reason === 'duplicate') {
         this.orderingRejectionsBySymbol.delete(symbol);
-        if (update.stale !== true && update.degraded !== true) {
+        if (update.stale !== true && update.degraded !== true && update.sourceMismatch !== true) {
           this.lastFreshAcceptableTickAt = receivedAt;
           this.markSymbolsConfirmed([symbol]);
           reportFeedLocalTick(identity, {
@@ -1427,6 +1481,20 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
             stale: update.stale,
             degraded: update.degraded,
           });
+          if (isQuoteStatusExecutable(update) && previousCursor?.executable !== false) {
+            notifyHealthyDuplicateQuoteLiveness({
+              symbol,
+              rawSymbol: update.rawSymbol,
+              bid: update.bid,
+              ask: update.ask,
+              receivedAt,
+              stale: update.stale,
+              degraded: update.degraded,
+              tradable: update.tradable,
+              sourceMismatch: update.sourceMismatch,
+              marketState: update.marketState,
+            });
+          }
         }
       }
 
@@ -1457,10 +1525,11 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // Tell the feed health state that a valid tick arrived, with its prices
     // and its own stale and degraded flags from the server. If another symbol
-    // on the same socket just delivered a fresh acceptable tick (<4s ago), do
-    // not let one closed/illiquid watchlist symbol's `stale: true` flag poison
-    // session-wide feed health into "Stale Data".
-    const tickIsFreshAcceptable = update.stale !== true && update.degraded !== true;
+    // on the same socket recently delivered a fresh acceptable tick (within the
+    // active local-tick stale window), do not let one closed/illiquid watchlist
+    // symbol's `stale: true` flag poison session-wide feed health into "Stale Data".
+    const tickIsFreshAcceptable =
+      update.stale !== true && update.degraded !== true && update.sourceMismatch !== true;
     if (tickIsFreshAcceptable) {
       this.lastFreshAcceptableTickAt = receivedAt;
       reportFeedLocalTick(identity, {
@@ -1473,7 +1542,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       });
     } else if (
       this.lastFreshAcceptableTickAt === 0 ||
-      receivedAt - this.lastFreshAcceptableTickAt > QUOTE_WS_STALE_TICK_HEALTH_SUPPRESS_MS
+      receivedAt - this.lastFreshAcceptableTickAt > getStaleTickHealthSuppressMs()
     ) {
       reportFeedLocalTick(identity, {
         receivedAt,
@@ -1850,20 +1919,31 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           // malformed/corrupt frames can never keep the silence watchdog suppressed.
           const payload = JSON.parse(event.data as string);
 
-          // Valid JSON frame parsed: clear consecutive parse-error streak and credit liveness.
+          // Valid JSON frame parsed: clear consecutive parse-error streak.
           this.consecutiveParseErrors = 0;
 
-          // How long it was since the message before this one.
-          const feedGapMs = now - this.lastMessageAt;
+          // Error frames (`{"type":"error",...}`) are not market-data liveness;
+          // log them without advancing `lastMessageAt` or clearing `silenceStaleReported`
+          // so server error replies can never mask a silent upstream feed.
+          const isPureErrorFrame =
+            extractFeedError(payload) !== null ||
+            (Array.isArray(payload) &&
+              payload.length > 0 &&
+              payload.every((item) => extractFeedError(item) !== null));
 
-          // Restart the silence clock: a valid message just arrived.
-          this.lastMessageAt = now;
+          if (!isPureErrorFrame) {
+            // How long it was since the message before this one.
+            const feedGapMs = now - this.lastMessageAt;
 
-          // The silence is over, so a new silence may be reported again later.
-          this.silenceStaleReported = false;
+            // Restart the silence clock: a valid message just arrived.
+            this.lastMessageAt = now;
 
-          // Record the pause for developers when it was long.
-          this.recordFeedGapIfNeeded(feedGapMs);
+            // The silence is over, so a new silence may be reported again later.
+            this.silenceStaleReported = false;
+
+            // Record the pause for developers when it was long.
+            this.recordFeedGapIfNeeded(feedGapMs);
+          }
 
           // First note server replies (subscribe answers and feed errors).
           this.handleSubscriptionAckPayload(payload);
@@ -1871,7 +1951,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           // Then let the tick processor handle the prices and candles in it.
           // If it accepted something and price updates are waiting for the
           // store, plan one flush for the next screen frame.
-          if (processIncomingPayload(this, payload) && this.pendingUpdates.size > 0) {
+          if (!isPureErrorFrame && processIncomingPayload(this, payload) && this.pendingUpdates.size > 0) {
             scheduleFlush(this);
           }
         } catch (e) {
@@ -2423,6 +2503,29 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     this.sendSubscriptionDiff(new Set(this.activeSymbols));
   }
 
+  // Coalesces same-turn synchronous multi-symbol subscribe/unsubscribe loops
+  // (e.g. `useWatchlistLiveQuotes` mounting or unmounting 20 symbols) into a
+  // single wire diff in the same microtask checkpoint (0ms wall-clock delay).
+  private scheduleCoalescedSubscriptionSync(): void {
+    if (this.pendingSubscriptionSync) {
+      return;
+    }
+    this.pendingSubscriptionSync = true;
+    const generation = this.subscriptionSyncGeneration;
+    const flush = () => {
+      this.pendingSubscriptionSync = false;
+      if (generation !== this.subscriptionSyncGeneration || !this.isConnected) {
+        return;
+      }
+      this.sendSubscription();
+    };
+    if (typeof queueMicrotask === 'function') {
+      queueMicrotask(flush);
+    } else {
+      void Promise.resolve().then(flush);
+    }
+  }
+
   // Rebuilds the wanted symbol list from the fixed list and all counts, and
   // acts on the change: subscribe, unsubscribe, connect, or plan an idle close.
   private syncActiveSymbols(): void {
@@ -2450,9 +2553,10 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // No symbol is wanted any more.
     if (this.activeSymbols.size === 0) {
-      // The socket is open and still carries symbols: unsubscribe them all.
+      // The socket is open and still carries symbols: coalesce unsubscribe
+      // diffs so same-turn cleanup + re-subscribe emits zero churn.
       if (this.isConnected && this.sentSymbols.size > 0) {
-        this.sendSubscriptionDiff(new Set());
+        this.scheduleCoalescedSubscriptionSync();
       }
 
       // Candle streams are still wanted, so the socket is still needed.
@@ -2476,9 +2580,9 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // Some symbols are wanted: the socket must stay, so cancel an idle close.
     this.cancelIdleTeardown();
 
-    // Connected: send only the difference to the server.
+    // Connected: coalesce same-turn diffs into one batched wire frame.
     if (this.isConnected) {
-      this.sendSubscription();
+      this.scheduleCoalescedSubscriptionSync();
       return;
     }
 
@@ -3225,6 +3329,10 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // Forgets everything we sent to the server or that the server confirmed.
   // Needed for every new socket, because a new socket starts with nothing.
   private resetTransportSubscriptionState(): void {
+    // Invalidate any queued microtask diff from the prior socket lifecycle.
+    this.subscriptionSyncGeneration += 1;
+    this.pendingSubscriptionSync = false;
+
     // Symbols: sent, waiting for subscribe, waiting for unsubscribe, confirmed.
     this.sentSymbols.clear();
     this.pendingSubscribeSymbols.clear();

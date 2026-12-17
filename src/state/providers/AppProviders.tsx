@@ -58,14 +58,17 @@ import { bindNativeQueryFocus } from './nativeQueryFocus';
 import { bindNativeInteractionLifecycle } from '../../utils/interactionLifecycle';
 import {
   abortAllInFlightTimedFetches,
+  abortInFlightSuspendableTimedFetches,
   isAbortOrLifecycleSuspensionError,
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
   setTimedFetchBackgroundSuspended,
 } from '../../utils/apiLatency';
+import { resetBinaryOrderFastLaneSocket } from '../../api/binaryTcpOrderClient';
 import { abortInFlightGatewayLatencyProbe } from '../connectionLatency';
 import { abortInFlightSuperAdminLogoFetches } from '../../api/superAdminBrokerLogos';
 import { abortStartupIoPrewarmFetch } from '../../utils/startupIoPrewarm';
+import { abortInFlightLoopbackBridgeReadyProbe } from '../../utils/loopbackBridgeReady';
 import { clearEconomicCalendarCache } from '../../api/economicCalendar';
 import { candleMemoryCache } from '../../domain/candles/stream/candleMemoryCache';
 import { useTradingState } from '../tradingState';
@@ -95,7 +98,7 @@ import { isIosScrollPaused, subscribeIosScrollPause } from '../../utils/iosScrol
 // mid-glide Fabric ShadowTree commits.
 const MAX_PENDING_IOS_SCROLL_QUERY_CALLBACKS = 128;
 const IOS_SCROLL_QUERY_FLUSH_BATCH_SIZE = 12;
-let resetPendingIosScrollQueryCallbacks = () => {};
+let resetPendingIosScrollQueryCallbacks = () => { };
 
 if (Platform.OS === 'android' || Platform.OS === 'ios') {
   const pendingIosScrollQueryCallbacks = new Set<() => void>();
@@ -421,7 +424,7 @@ export function AppProviders({ children }: PropsWithChildren) {
     // Connect native link state to React Query's `onlineManager` so genuine offline
     // devices pause background retry storms while flaky iOS reachability probes never
     // freeze History queries (and live HTTP successes immediately heal online status).
-    let unbindOnlineManager = () => {};
+    let unbindOnlineManager = () => { };
     if (Platform.OS !== 'web') {
       let disposedOnline = false;
       onlineManager.setEventListener((setOnline) => {
@@ -516,10 +519,15 @@ export function AppProviders({ children }: PropsWithChildren) {
     const backgroundTrimSubscription = Platform.OS !== 'web'
       ? AppState.addEventListener('change', (state) => {
         if (Platform.OS === 'ios' && state === 'inactive') {
-          // Gate brand-new background GET/HEAD loopback reads as soon as the user begins
-          // swiping home (`inactive -> background`, `RTX5-MOBILE-3` / `RTX5-MOBILE-6`),
-          // without suspending live WebSockets or trimming caches during brief overlays.
+          // Gate brand-new background reads/calcs AND abort in-flight non-mutating reads
+          // (GET/HEAD/calculate) as soon as the user begins swiping home (`inactive -> background`,
+          // `RTX5-MOBILE-3` / `RTX5-MOBILE-6` / `RTX5-MOBILE-C`), without suspending live
+          // WebSockets, active trade/auth mutations, or caches during brief overlays.
           setTimedFetchBackgroundSuspended(true);
+          abortInFlightGatewayLatencyProbe();
+          abortStartupIoPrewarmFetch();
+          abortInFlightSuspendableTimedFetches();
+          abortInFlightLoopbackBridgeReadyProbe();
           return;
         }
         if (state === 'background') {
@@ -527,7 +535,9 @@ export function AppProviders({ children }: PropsWithChildren) {
           abortInFlightGatewayLatencyProbe();
           abortInFlightSuperAdminLogoFetches();
           abortStartupIoPrewarmFetch();
+          abortInFlightLoopbackBridgeReadyProbe();
           abortAllInFlightTimedFetches();
+          resetBinaryOrderFastLaneSocket();
           void appQueryClient.cancelQueries().catch(() => undefined);
           trimInactiveQueryCaches('background');
         } else if (state === 'active') {

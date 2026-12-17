@@ -392,6 +392,14 @@ export function resolveChartColorsForTheme(
   }
 
   // Existing installations retain the former default in saved preferences.
+  // Default BUY trade-open lines match the exact Chart BUY button color in each theme.
+  const defaultTradeOpenColors = ['#2962FF', '#0026A3', '#5CA8FF', GDark.trading.buy.primary, GLight.trading.buy.primary];
+  if (defaultTradeOpenColors.some((color) => (
+    normalizeStructuralChartColor(color) === normalizeStructuralChartColor(mergedColors.tradeOpen ?? '')
+  ))) {
+    resolvedColors.tradeOpen = (isDark ? GDark : GLight).trading.buy.primary;
+  }
+
   // Default TP/SL accents follow the app theme; other custom picks stay intact.
   const defaultTradeColors = ['#089981', GDark.trading.profit, GLight.trading.profit];
   if (defaultTradeColors.some((color) => (

@@ -857,6 +857,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
           showActionIcons: true,
           detent: 'auto',
           instantOpen: true,
+          entryMotion: 'mt5Slide',
           immediateHostHideOnClose: true,
           runActionAfterClose: false,
           actions: [
@@ -1053,6 +1054,16 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       tradeLiveActive,
     ],
   );
+
+  // Warm the Order Ticket route module once Trade has painted so tapping "+" opens
+  // atomically on Frame 0 on both iOS and Android without a mid-transition skeleton swap.
+  useEffect(() => {
+    if (!isLiveScreenFocused) return;
+    void preloadDeferredRouteModule(
+      ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
+      loadOrderTicketScreenRoute,
+    ).catch(() => undefined);
+  }, [isLiveScreenFocused]);
 
   // iPhone look: the "+" in the top bar opens the New Order screen for the symbol last shown on
   // the chart (the first open position's symbol is the fallback).

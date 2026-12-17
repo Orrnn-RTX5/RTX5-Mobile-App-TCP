@@ -21,6 +21,11 @@ export type QuoteItem = {
   symbol: string;
   bid: number;
   ask: number;
+  /** Raw feed Bid/Ask prior to per-group account spread shaping (idempotent re-shaping). */
+  rawBid?: number;
+  rawAsk?: number;
+  /** Applied broker `spread_markup` points for the current authenticated account group. */
+  spreadMarkup?: number;
   feedTickAt?: number;
   lastTickAt?: number;
   lastReceivedAt?: number;
@@ -29,6 +34,9 @@ export type QuoteItem = {
   // Feed provenance, transport channel, and freshness/tradability safety flags.
   source?: string;
   authority?: string;
+  sourceRevision?: number;
+  sourceMismatch?: boolean;
+  staleReason?: string;
   transport?: 'websocket' | 'rest_snapshot';
   stale?: boolean;
   tradable?: boolean;

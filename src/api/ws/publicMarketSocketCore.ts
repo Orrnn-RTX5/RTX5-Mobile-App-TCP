@@ -195,6 +195,33 @@ const findLoopbackTargetUrl = (context: PublicBrokerContext): string => {
   return '';
 };
 
+const readPositiveEnvInt = (name: string, fallback: number): number => {
+  try {
+    const raw = typeof process !== 'undefined' ? process.env?.[name] : undefined;
+    if (typeof raw === 'string' && raw.trim()) {
+      const parsed = Number(raw.trim());
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.floor(parsed);
+      }
+    }
+  } catch {
+    // Ignore env access failures in restricted runtimes.
+  }
+  return fallback;
+};
+
+// Shared watchdog interval (3s) and policy/env-driven ordering-cursor heal thresholds
+// (aligned with authenticated `QuotesWebSocketService`, no ad-hoc magic literals).
+const PUBLIC_FEED_WATCHDOG_INTERVAL_MS = 3_000;
+const PUBLIC_ORDER_HEAL_MIN_REJECTS = readPositiveEnvInt(
+  'EXPO_PUBLIC_QUOTE_WS_CURSOR_HEAL_MIN_REJECTS',
+  3,
+);
+const PUBLIC_ORDER_HEAL_WINDOW_MS = readPositiveEnvInt(
+  'EXPO_PUBLIC_QUOTE_WS_CURSOR_HEAL_WINDOW_MS',
+  PUBLIC_FEED_WATCHDOG_INTERVAL_MS,
+);
+
 // ----------------------------------------------------------------------------
 // SECTION 3: TYPES USED INSIDE THIS FILE
 // ----------------------------------------------------------------------------
@@ -296,6 +323,11 @@ export class PublicMarketSocketService {
   private lastFeedPingSentAt = 0;
   private lastFeedPingStartedAt = 0;
 
+  // Set when the active public feed server rejects JSON `{"type":"ping"}` with
+  // `{"type":"error","code":"unsupported_request","request":"ping"}` (e.g.
+  // Broker `/ws/feed` and SuperAdmin `PublicFeedHub`) so we stop spamming pings.
+  private feedPingUnsupported = false;
+
   // When the last candle socket message arrived (ms).
   private lastCandleMessage = 0;
 
@@ -313,6 +345,21 @@ export class PublicMarketSocketService {
   // `{"type":"snapshot"}` frame (e.g. `source_mismatch` / `tradable: false`), so
   // its `feedTickAt` never blocks the immediately-following real live tick.
   private nonExecutableSnapshotSymbols = new Set<string>();
+
+  // Consecutive backward-timestamp rejections per normalized symbol so Guest Mode
+  // self-heals on multi-LP failover / clock step instead of freezing permanently.
+  private orderingRejectionsBySymbol = new Map<
+    string,
+    { count: number; firstRejectedAt: number; lastRejectedTickMs: number }
+  >();
+
+  // Latest accepted backend `source_revision` per normalized symbol (matches
+  // backend `tick_bridge.go` `compare_payload_order`: higher revision supersedes
+  // immediately; lower revision is strictly fenced).
+  private lastSourceRevisionBySymbol = new Map<string, number>();
+
+  // Case-insensitive lookup of demanded wire symbols (normalized -> wire symbol).
+  private demandedWireByNormalized = new Map<string, string>();
 
   // Functions that stop our outside listeners. All are called on dispose.
   private disposers: (() => void)[] = [];
@@ -346,7 +393,7 @@ export class PublicMarketSocketService {
     // Listen to broker changes. Stop all old work, forget old retries and the
     // "first price arrived" flag, remove every old price from the store
     // (they belong to the old broker), then connect for the new broker.
-    this.disposers.push(subscribePublicBrokerContext(() => { this.stop(); this.nonExecutableSnapshotSymbols.clear(); this.retries = 0; this.hasReceivedQuote = false; resetQuoteMarketData(); void this.connect(); }));
+    this.disposers.push(subscribePublicBrokerContext(() => { this.stop(); this.nonExecutableSnapshotSymbols.clear(); this.orderingRejectionsBySymbol.clear(); this.lastSourceRevisionBySymbol.clear(); this.retries = 0; this.hasReceivedQuote = false; resetQuoteMarketData(); void this.connect(); }));
 
     // Listen to login or broker choice changes. Then check the demand again:
     // a user who logged in is no longer a guest, so the work must stop.
@@ -523,8 +570,15 @@ export class PublicMarketSocketService {
     // same server symbol, and a set keeps it only once.
     const next = new Set(this.wireSymbols.values());
 
-    // Store the new set as the current one.
+    // Store the new set as the current one (plus case-insensitive fallback map).
     this.demandedWireSymbols = next;
+    this.demandedWireByNormalized.clear();
+    for (const wire of next) {
+      const normalized = normalizeSymbol(wire);
+      if (normalized && !this.demandedWireByNormalized.has(normalized)) {
+        this.demandedWireByNormalized.set(normalized, wire);
+      }
+    }
 
     // Server symbols that were wanted before but not any more.
     const removed = [...previous].filter(symbol => !next.has(symbol));
@@ -737,6 +791,9 @@ export class PublicMarketSocketService {
       // `subscribedAt` now that the handshake has actually completed.
       if (kind === 'feed') {
         useConnectionTelemetryStore.getState().setConnectionState('connected');
+        this.feedPingUnsupported = false;
+        this.lastFeedPingSentAt = 0;
+        this.lastFeedPingStartedAt = 0;
         this.subscribedAt = Date.now();
         socket.send(JSON.stringify({ type: 'subscribe', symbols: [...this.wireSymbols.values()] }));
       }
@@ -754,14 +811,24 @@ export class PublicMarketSocketService {
       // A broken message is ignored.
       let payload: any; try { payload = typeof event.data === 'string' ? JSON.parse(event.data) : event.data; } catch { return; }
 
-      // If the message names a broker, it must be our broker (the feed broker
-      // id for the price socket, the broker id for the candle socket).
-      if (payload?.broker_id !== undefined && payload.broker_id !== (kind === 'feed' ? context.feedBrokerId : context.brokerId)) return;
+      // If the message names a broker, it must be our broker (case-insensitive,
+      // matching authenticated `evaluateQuoteStreamTick`).
+      const expectedBrokerId = kind === 'feed' ? context.feedBrokerId : context.brokerId;
+      if (
+        payload?.broker_id !== undefined &&
+        String(payload.broker_id).trim().toLowerCase() !== String(expectedBrokerId ?? '').trim().toLowerCase()
+      ) return;
 
       // ---- Price socket messages ----
       if (kind === 'feed') {
-        // Note the time, so the watch timer knows the socket is alive.
-        this.lastFeedMessage = Date.now();
+        const isErrorFrame = String(payload?.type ?? '').trim().toLowerCase() === 'error';
+
+        // Note the time only for non-error messages so server error replies
+        // (including `unsupported_request` for ping) can never reset the 30s
+        // silence watchdog and mask a silent upstream feed.
+        if (!isErrorFrame) {
+          this.lastFeedMessage = Date.now();
+        }
 
         // The server asks "are you there?": answer with a pong that carries
         // the same time value.
@@ -791,12 +858,18 @@ export class PublicMarketSocketService {
         if (ack) { for (const symbol of ack.accepted) this.acknowledged.add(symbol); for (const symbol of ack.rejected) { this.acknowledged.delete(symbol); this.markUnavailable(symbol); } }
 
         // The server reports an error: ignore benign `unsupported_request` replies
-        // (bridge `/ws/feed` rejects JSON `{"type":"ping"}` with `unsupported_request`
-        // while keeping the live quote stream healthy). For any real feed error, mark
-        // every wanted symbol unavailable.
-        else if (payload?.type === 'error') {
+        // (bridge `/ws/feed` and SuperAdmin `PublicFeedHub` reject JSON
+        // `{"type":"ping"}` with `unsupported_request` while keeping the stream
+        // open), and stop sending further JSON pings on this connection. For any
+        // real feed error, mark every wanted symbol unavailable.
+        else if (isErrorFrame) {
           const errorCode = String(payload?.code ?? '').trim().toLowerCase();
-          if (errorCode !== 'unsupported_request') {
+          const errorRequest = String(payload?.request ?? '').trim().toLowerCase();
+          if (errorCode === 'unsupported_request' && errorRequest === 'ping') {
+            this.feedPingUnsupported = true;
+            this.lastFeedPingSentAt = 0;
+            this.lastFeedPingStartedAt = 0;
+          } else if (errorCode !== 'unsupported_request') {
             for (const wire of this.wireSymbols.values()) this.markUnavailable(wire);
           }
 
@@ -891,14 +964,21 @@ export class PublicMarketSocketService {
     // Treat the row as a plain record of named fields.
     const row = payload as Record<string, unknown>;
 
-    // If the row names a broker, it must be our feed broker.
-    if (row.broker_id !== undefined && row.broker_id !== this.context?.feedBrokerId) return;
+    // If the row names a broker, it must be our feed broker (case-insensitive).
+    if (
+      row.broker_id !== undefined &&
+      String(row.broker_id).trim().toLowerCase() !== String(this.context?.feedBrokerId ?? '').trim().toLowerCase()
+    ) return;
 
-    // The server symbol of the row (empty text if missing).
-    const raw = String(row.symbol ?? '');
+    // The server symbol of the row (empty text if missing). Match exact wire
+    // spelling first, then normalized case-insensitive spelling.
+    const incomingRaw = String(row.symbol ?? '').trim();
+    const raw = this.demandedWireSymbols.has(incomingRaw)
+      ? incomingRaw
+      : this.demandedWireByNormalized.get(normalizeSymbol(incomingRaw)) ?? '';
 
     // Ignore symbols that no screen wants right now.
-    if (!this.demandedWireSymbols.has(raw)) return;
+    if (!raw) return;
 
     // The price the store already holds for this symbol (if any).
     const retained = useTradingState.getState().quotes[normalizeSymbol(raw)];
@@ -977,26 +1057,105 @@ export class PublicMarketSocketService {
     }
 
     // The price time, in milliseconds (or null if unknown).
-    const normalizedTickMs = normalizeQuoteTickTimestampToMs(result.update.timestamp);
+    let normalizedTickMs = normalizeQuoteTickTimestampToMs(result.update.timestamp);
     const normalizedSymbolKey = normalizeSymbol(raw);
 
+    // Backend `source_revision` authority (`tick_bridge.go` `compare_payload_order`):
+    // - Lower `source_revision` is strictly fenced (stale old quote source).
+    // - Higher `source_revision` supersedes the old source's timestamp baseline
+    //   immediately on tick #1 without waiting for fallback heuristics.
+    const incomingSourceRevision = result.update.sourceRevision;
+    const previousSourceRevision = this.lastSourceRevisionBySymbol.get(normalizedSymbolKey);
+    let sourceRevisionAdvanced = false;
+    if (
+      incomingSourceRevision !== undefined &&
+      previousSourceRevision !== undefined &&
+      incomingSourceRevision !== previousSourceRevision
+    ) {
+      if (incomingSourceRevision < previousSourceRevision) {
+        return;
+      }
+      sourceRevisionAdvanced = true;
+    }
+
+    // Mixed-resolution tolerance: when a prior snapshot carried millisecond
+    // precision and the next incremental tick arrives in the same UTC second
+    // with Unix-second precision, clamp to `retained.feedTickAt` instead of
+    // falsely dropping it as older.
+    if (
+      !sourceRevisionAdvanced &&
+      result.update.timestampSource === 'feed' &&
+      retained?.feedTickAt !== undefined &&
+      normalizedTickMs !== null &&
+      normalizedTickMs < retained.feedTickAt
+    ) {
+      const rawNumericTs =
+        typeof result.update.timestamp === 'number' && Number.isFinite(result.update.timestamp)
+          ? result.update.timestamp
+          : null;
+      if (
+        rawNumericTs !== null &&
+        rawNumericTs > 0 &&
+        rawNumericTs < 1e11 &&
+        retained.feedTickAt - normalizedTickMs < 1_000 &&
+        Math.floor(normalizedTickMs / 1_000) === Math.floor(retained.feedTickAt / 1_000)
+      ) {
+        normalizedTickMs = retained.feedTickAt;
+      }
+    }
+
     // When the time came from the feed itself and it is OLDER than the feed
-    // time of the price we already show, this price arrived late. Drop it, so
-    // an old price never replaces a newer one. However, if the retained entry
-    // only came from a cold-start non-executable handshake `snapshot` frame
-    // (`source_mismatch` / `tradable: false`), never let its snapshot clock
-    // block the immediately-following real live executable tick.
+    // time of the price we already show, drop single out-of-order replays.
+    // If the backend bumped `source_revision`, accept immediately above;
+    // otherwise self-heal on 2+ consecutive strictly advancing healthy executable
+    // ticks or sustained rejections across `PUBLIC_ORDER_HEAL_WINDOW_MS`.
     const supersedesNonExecutableSnapshot =
       !fromFeedSnapshot &&
       isIncomingExecutable &&
       this.nonExecutableSnapshotSymbols.has(normalizedSymbolKey);
     if (
+      !sourceRevisionAdvanced &&
       !supersedesNonExecutableSnapshot &&
       result.update.timestampSource === 'feed' &&
       retained?.feedTickAt !== undefined &&
       normalizedTickMs !== null &&
       normalizedTickMs < retained.feedTickAt
-    ) return;
+    ) {
+      const prior = this.orderingRejectionsBySymbol.get(normalizedSymbolKey);
+      const nextCount = (prior?.count ?? 0) + 1;
+      const firstRejectedAt = prior?.firstRejectedAt ?? now;
+      const isAdvancingHealthyStream =
+        prior !== undefined &&
+        nextCount >= 2 &&
+        result.update.stale !== true &&
+        result.update.degraded !== true &&
+        result.update.sourceMismatch !== true &&
+        isIncomingExecutable &&
+        normalizedTickMs > prior.lastRejectedTickMs;
+      const isSustainedRejection =
+        nextCount >= PUBLIC_ORDER_HEAL_MIN_REJECTS &&
+        result.update.stale !== true &&
+        result.update.degraded !== true &&
+        result.update.sourceMismatch !== true &&
+        isIncomingExecutable &&
+        now - firstRejectedAt >= PUBLIC_ORDER_HEAL_WINDOW_MS;
+      if (isAdvancingHealthyStream || isSustainedRejection) {
+        this.orderingRejectionsBySymbol.delete(normalizedSymbolKey);
+      } else {
+        this.orderingRejectionsBySymbol.set(normalizedSymbolKey, {
+          count: nextCount,
+          firstRejectedAt,
+          lastRejectedTickMs: normalizedTickMs,
+        });
+        return;
+      }
+    } else {
+      this.orderingRejectionsBySymbol.delete(normalizedSymbolKey);
+    }
+
+    if (incomingSourceRevision !== undefined) {
+      this.lastSourceRevisionBySymbol.set(normalizedSymbolKey, incomingSourceRevision);
+    }
 
     if (fromFeedSnapshot && !isIncomingExecutable) {
       this.nonExecutableSnapshotSymbols.add(normalizedSymbolKey);
@@ -1019,14 +1178,25 @@ export class PublicMarketSocketService {
 
     // Build the final price event. Start from the cleaned update and repeat
     // symbol, bid and ask so they are always present.
+    const rawSequence =
+      row.sequence ??
+      row.seq ??
+      row.source_seq ??
+      row.sourceSeq ??
+      row.sequence_id ??
+      row.sequenceId ??
+      row.source_sequence ??
+      row.sourceSequence;
+
     const tick: QuoteTickEvent = {
       ...update, symbol: update.symbol, bid: update.bid, ask: update.ask,
 
-      // The sequence: if the row has a sequence field (under any of its six
-      // names) that is text, keep it as text exactly. Otherwise use the
-      // cleaned sequence. A long digit text could lose digits as a number.
+      // The sequence: if the row has a sequence field (under any of its wire
+      // names, including SuperAdmin `sequence_id` / `source_sequence`) that is
+      // text, keep it as text exactly. Otherwise use the cleaned sequence. A
+      // long digit text could lose digits as a number.
       // Sequence identifiers are opaque even when they consist solely of digits.
-      sequence: typeof (row.sequence ?? row.seq ?? row.source_seq ?? row.sourceSeq ?? row.sequenceId ?? row.sourceSequence) === 'string' ? String(row.sequence ?? row.seq ?? row.source_seq ?? row.sourceSeq ?? row.sequenceId ?? row.sourceSequence) : update.sequence,
+      sequence: typeof rawSequence === 'string' ? rawSequence : update.sequence,
 
       // When we received it (wall clock and forward-only clock), and the
       // price time (the current time when the price time is unknown).
@@ -1039,8 +1209,11 @@ export class PublicMarketSocketService {
     };
 
     // Save the price in the trading store, so every screen can show it. On iOS,
-    // coalesce rapid guest ticks (~64ms) instead of cloning `{ ...quotes }`
+    // coalesce rapid guest ticks (~33ms) instead of cloning `{ ...quotes }`
     // synchronously on every incoming frame while keeping symbol listeners immediate.
+    // Status/integrity fields are always written explicitly so a fresh live tick
+    // never inherits stale `sourceMismatch`/`staleReason`/`ageMs`/`ageSec` from a
+    // prior snapshot.
     this.stageTradingStateQuote(raw, {
       bid: tick.bid, ask: tick.ask, lastTickAt: tick.timestamp, lastReceivedAt: tick.receivedAt, feedTickAt: tick.feedTickAt,
       ...(tick.high !== undefined ? { high: tick.high } : {}),
@@ -1053,6 +1226,13 @@ export class PublicMarketSocketService {
       ...(tick.tickVolume !== undefined ? { tickVolume: tick.tickVolume } : {}),
       ...(tick.realVolume !== undefined ? { realVolume: tick.realVolume } : {}),
       digits: tick.digits, digitsSource: tick.digits === undefined ? undefined : 'backend', point: tick.point, tickSize: tick.tickSize, sequence: tick.sequence,
+      ...(tick.source !== undefined ? { source: tick.source } : {}),
+      ...(tick.authority !== undefined ? { authority: tick.authority } : {}),
+      sourceRevision: tick.sourceRevision,
+      sourceMismatch: tick.sourceMismatch,
+      staleReason: tick.staleReason,
+      ageMs: tick.ageMs,
+      ageSec: tick.ageSec,
       stale: tick.stale, tradable: tick.tradable, degraded: tick.degraded, marketState: tick.marketState, transport
     });
 
@@ -1141,8 +1321,12 @@ export class PublicMarketSocketService {
     // Only while the price socket is open:
     if (this.feed?.readyState === 1) {
       // Send initial ping on the first 3s tick for immediate RTT seeding, then
-      // throttle subsequent keepalive pings to every 25s (-88% public WS ping traffic).
-      if (this.lastFeedPingSentAt === 0 || now - this.lastFeedPingSentAt >= 25_000) {
+      // throttle subsequent keepalive pings to every 25s — unless the server
+      // explicitly rejected JSON ping with `unsupported_request`.
+      if (
+        !this.feedPingUnsupported &&
+        (this.lastFeedPingSentAt === 0 || now - this.lastFeedPingSentAt >= 25_000)
+      ) {
         this.lastFeedPingSentAt = now;
         this.lastFeedPingStartedAt = monotonicNow();
         this.feed.send(JSON.stringify({ type: 'ping', timestamp: now }));
@@ -1356,6 +1540,9 @@ export class PublicMarketSocketService {
     // Forget all confirmations, the wanted server symbols and the channels.
     this.acknowledged.clear();
     this.demandedWireSymbols.clear();
+    this.demandedWireByNormalized.clear();
+    this.orderingRejectionsBySymbol.clear();
+    this.lastSourceRevisionBySymbol.clear();
     this.candleChannels.clear();
 
     // Reset each candle demand: not confirmed, must be checked again, cancel
@@ -1364,6 +1551,11 @@ export class PublicMarketSocketService {
       demand.ack = false; demand.valid = undefined; demand.controller?.abort();
       demand.controller = undefined; demand.polling = false; demand.lastPollAt = undefined;
     }
+
+    // Reset ping state for the next socket connection.
+    this.feedPingUnsupported = false;
+    this.lastFeedPingSentAt = 0;
+    this.lastFeedPingStartedAt = 0;
 
     // Close both sockets and forget them.
     for (const socket of [this.feed, this.candles]) this.closeSocket(socket);

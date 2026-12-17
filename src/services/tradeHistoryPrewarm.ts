@@ -432,6 +432,20 @@ export function hydrateAndPrewarmTradeHistory(
     // Task A: Fetch a compact single page (200 rows) of account deal history.
     const dealsPromise = (async () => {
       try {
+        const chartDealsKey = getChartDealsQueryKey(cacheNamespace, loginNum);
+        const historyDealsKey = buildAccountDealsQueryKey(cacheNamespace, loginNum, dealsFrom, dealsTo);
+        const shouldCommitPrewarmDeals = (
+          targetKey: readonly unknown[],
+          candidate: DealHistoryResult,
+        ): boolean => {
+          const existing = appQueryClient.getQueryData<DealHistoryResult>(targetKey);
+          if (!existing || existing.deals.length === 0) return true;
+          // Never downgrade an already-complete or larger live History cache with a capped 200-row prewarm slice.
+          if (existing.complete && !candidate.complete) return false;
+          if (existing.deals.length > candidate.deals.length && !candidate.complete) return false;
+          return true;
+        };
+
         let result: DealHistoryResult;
         try {
           const compactPageFetcher = typeof dealsApi.getAccountDeals === 'function'
@@ -443,14 +457,16 @@ export function hydrateAndPrewarmTradeHistory(
             ...(compactPageFetcher ? { fetchPage: compactPageFetcher } : {}),
             onProgress: (partial) => {
               if (!isActiveBrokerSessionProvenanceCurrent(provenance) || partial.deals.length === 0) return;
-              appQueryClient.setQueryData(getChartDealsQueryKey(cacheNamespace, loginNum), partial);
-              appQueryClient.setQueryData(
-                buildAccountDealsQueryKey(cacheNamespace, loginNum, dealsFrom, dealsTo),
-                {
-                  ...partial,
-                  deals: filterDealsByTimeRange(partial.deals, dealsFrom, dealsToExclusive),
-                },
-              );
+              if (shouldCommitPrewarmDeals(chartDealsKey, partial)) {
+                appQueryClient.setQueryData(chartDealsKey, partial);
+              }
+              const rangedPartial: DealHistoryResult = {
+                ...partial,
+                deals: filterDealsByTimeRange(partial.deals, dealsFrom, dealsToExclusive),
+              };
+              if (shouldCommitPrewarmDeals(historyDealsKey, rangedPartial)) {
+                appQueryClient.setQueryData(historyDealsKey, rangedPartial);
+              }
             },
           });
           result = fetched.deals.length >= PREWARM_DEALS_LIMIT
@@ -470,15 +486,17 @@ export function hydrateAndPrewarmTradeHistory(
         if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
         anyNetworkPrewarmSucceeded = true;
 
-        // Commit final deal history into `appQueryClient` and persist to `AsyncStorage`.
-        appQueryClient.setQueryData(getChartDealsQueryKey(cacheNamespace, loginNum), result);
-        appQueryClient.setQueryData(
-          buildAccountDealsQueryKey(cacheNamespace, loginNum, dealsFrom, dealsTo),
-          {
-            ...result,
-            deals: filterDealsByTimeRange(result.deals, dealsFrom, dealsToExclusive),
-          },
-        );
+        // Commit final deal history into `appQueryClient` only if it does not downgrade a richer live cache.
+        if (shouldCommitPrewarmDeals(chartDealsKey, result)) {
+          appQueryClient.setQueryData(chartDealsKey, result);
+        }
+        const rangedResult: DealHistoryResult = {
+          ...result,
+          deals: filterDealsByTimeRange(result.deals, dealsFrom, dealsToExclusive),
+        };
+        if (shouldCommitPrewarmDeals(historyDealsKey, rangedResult)) {
+          appQueryClient.setQueryData(historyDealsKey, rangedResult);
+        }
 
         void persistTradeHistorySnapshot(brokerId, accountLogin, provenance, {
           deals: result.deals,
@@ -501,12 +519,22 @@ export function hydrateAndPrewarmTradeHistory(
           posTo,
         );
 
+        const canCommitPrewarmPositions = (candidate: ClosedPosition[]): boolean => {
+          const existing = appQueryClient.getQueryData<ClosedPosition[]>(posKey);
+          const existingUpdatedAt = appQueryClient.getQueryState(posKey)?.dataUpdatedAt ?? 0;
+          // Never clobber an already-fetched live multi-window cache with a 1-window prewarm slice.
+          if (existing && existing.length > 0 && existingUpdatedAt > 0) return false;
+          if (existing && existing.length > candidate.length) return false;
+          return true;
+        };
+
         const closedPositions = await positionsApi.getPositionHistory(loginNum, {
           from: posFrom,
           to: posTo,
           maxWindows: PREWARM_POSITIONS_MAX_WINDOWS,
           onProgress: (partial) => {
             if (!isActiveBrokerSessionProvenanceCurrent(provenance) || partial.length === 0) return;
+            if (!canCommitPrewarmPositions(partial)) return;
             appQueryClient.setQueryData(posKey, partial, {
               updatedAt: PERSISTED_POSITIONS_UPDATED_AT,
             });
@@ -517,13 +545,15 @@ export function hydrateAndPrewarmTradeHistory(
         anyNetworkPrewarmSucceeded = true;
         // Mark the bounded all-time prewarm as stale (`updatedAt: 0`) so opening History
         // paints the newest 90 days immediately and seamlessly loads older windows if needed.
-        appQueryClient.setQueryData(
-          posKey,
-          closedPositions,
-          posFrom === undefined && posTo === undefined
-            ? { updatedAt: PERSISTED_POSITIONS_UPDATED_AT }
-            : undefined,
-        );
+        if (canCommitPrewarmPositions(closedPositions)) {
+          appQueryClient.setQueryData(
+            posKey,
+            closedPositions,
+            posFrom === undefined && posTo === undefined
+              ? { updatedAt: PERSISTED_POSITIONS_UPDATED_AT }
+              : undefined,
+          );
+        }
 
         // Persist closed positions to disk only when fetched without a date-range filter.
         if (posFrom === undefined && posTo === undefined) {

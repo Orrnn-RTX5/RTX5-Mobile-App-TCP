@@ -256,15 +256,12 @@ test('screen and shared UI pressables use the immediate fast press component', (
 
 test('buy and sell actions use the stricter critical trade budget', () => {
   const ticketSource = readSource('src/features/trade/OrderTicketScreen.tsx');
-  const symbolDetailsSource = readSource('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx');
   const chartWebSource = readSource('src/features/chart/ChartScreen.web.tsx');
   const chartTradeHandlerSource = readSource('src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts');
 
   assert.match(ticketSource, /import \{ CRITICAL_TRADE_ACTION_MAX_LATENCY_MS, runImmediateAction \} from '..\/..\/utils\/actionLatency'/);
   assert.doesNotMatch(ticketSource, /orderTicket\.pricePanel\./);
   assert.match(ticketSource, /latencyLabel=\{`orderTicket\.exec\.\$\{action\.side\}`\}[\s\S]*latencyBudgetMs=\{CRITICAL_TRADE_ACTION_MAX_LATENCY_MS\}/);
-  assert.match(symbolDetailsSource, /latencyLabel="symbolDetails\.trade\.sell"[\s\S]*latencyBudgetMs=\{CRITICAL_TRADE_ACTION_MAX_LATENCY_MS\}/);
-  assert.match(symbolDetailsSource, /latencyLabel="symbolDetails\.trade\.buy"[\s\S]*latencyBudgetMs=\{CRITICAL_TRADE_ACTION_MAX_LATENCY_MS\}/);
   assert.match(chartWebSource, /runCriticalTradeAction\('chart\.web\.trade\.sell'/);
   assert.match(chartWebSource, /runCriticalTradeAction\('chart\.web\.trade\.buy'/);
   assert.match(chartTradeHandlerSource, /runCriticalTradeAction\(`chart\.\$\{variant\}\.trade\.\$\{side\}`/);
@@ -474,7 +471,7 @@ test('action destination modules warm without boot-time route prefetch', () => {
   const rootSource = readSource('app/_layout.tsx');
   const orderTicketRouteSource = readSource('app/trade/order-ticket.tsx');
   const orderTicketLaunchShellSource = readSource('src/features/trade/OrderTicketLaunchShell.tsx');
-  const detailsRouteSource = readSource('app/quotes/details.tsx');
+  const propertiesRouteSource = readSource('app/quotes/properties.tsx');
   const statisticsRouteSource = readSource('app/quotes/market-statistics.tsx');
   const quoteInfoLaunchShellSource = readSource('src/features/quotes/QuoteInfoLaunchShell.tsx');
   const brokersRouteSource = readSource('app/settings/brokers.tsx');
@@ -512,17 +509,17 @@ test('action destination modules warm without boot-time route prefetch', () => {
   assert.match(rootSource, /<\/Stack>[\s\S]*<SidebarDestinationHost \/>[\s\S]*<AboutDetailDestinationHost \/>[\s\S]*<BrokersLaunchHost \/>[\s\S]*<QuotesAddSymbolHost \/>[\s\S]*<HistoryFilterHost \/>[\s\S]*<TradePositionActionHost \/>[\s\S]*<ChartActionLaunchHost \/>[\s\S]*<ChartSettingsHost \/>[\s\S]*<ChartConfigDestinationHost \/>[\s\S]*<SidebarDrawer \/>/);
   assert.match(tabsSource, /lazy: false/);
   assert.doesNotMatch(tabsSource, /lazy: true/);
-  assert.match(rootSource, /<Stack\.Screen name='trade\/order-ticket' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
-  assert.match(rootSource, /<Stack\.Screen name='quotes\/details' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
+  assert.match(rootSource, /<Stack\.Screen name='trade\/order-ticket' options=\{orderTicketSheetOptions\}/);
+  assert.match(rootSource, /<Stack\.Screen name='quotes\/properties' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
   assert.match(rootSource, /<Stack\.Screen name='quotes\/market-statistics' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
   assert.match(orderTicketRouteSource, /cacheKey=\{ORDER_TICKET_ROUTE_MODULE_CACHE_KEY\}/);
   assert.match(orderTicketRouteSource, /fallback=\{\([\s\S]*<OrderTicketLaunchShell/);
   assert.doesNotMatch(orderTicketRouteSource, /SettingsRouteLaunchPreview/);
   assert.doesNotMatch(orderTicketRouteSource, /mountDelayMs|ROUTE_MOUNT_DELAY_MS/);
   assert.match(orderTicketLaunchShellSource, /testID="order-ticket-launch-shell"/);
-  assert.match(detailsRouteSource, /cacheKey=\{SYMBOL_DETAILS_ROUTE_MODULE_CACHE_KEY\}/);
-  assert.match(detailsRouteSource, /fallback=\{\([\s\S]*<QuoteInfoLaunchShell[\s\S]*destination="(?:properties|details)"/);
-  assert.doesNotMatch(detailsRouteSource, /SettingsRouteLaunchPreview|mountDelayMs|ROUTE_MOUNT_DELAY_MS/);
+  assert.match(propertiesRouteSource, /cacheKey=\{SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY\}/);
+  assert.match(propertiesRouteSource, /fallback=\{\([\s\S]*<QuoteInfoLaunchShell[\s\S]*destination="properties"/);
+  assert.doesNotMatch(propertiesRouteSource, /SettingsRouteLaunchPreview|mountDelayMs|ROUTE_MOUNT_DELAY_MS/);
   assert.match(statisticsRouteSource, /cacheKey=\{MARKET_STATISTICS_ROUTE_MODULE_CACHE_KEY\}/);
   assert.match(statisticsRouteSource, /fallback=\{\([\s\S]*<QuoteInfoLaunchShell[\s\S]*destination="market-statistics"/);
   assert.doesNotMatch(statisticsRouteSource, /SettingsRouteLaunchPreview|mountDelayMs|ROUTE_MOUNT_DELAY_MS/);
@@ -1008,8 +1005,14 @@ test('settings navigation surfaces keep heavyweight routes responsive on first t
   assert.notEqual(accountCardEnd, -1);
   assert.notEqual(registerRowStart, -1);
   assert.notEqual(economicCalendarStart, -1);
-  assert.match(settingsSource.slice(accountCardStart, accountCardEnd), /onPressIn=\{\(\) => prepareReadySettingsRoute\('\/settings\/accounts'\)\}[\s\S]*pressRetentionOffset=\{SETTINGS_SCROLL_PRESS_RETENTION_OFFSET\}/);
-  assert.doesNotMatch(settingsSource.slice(accountCardStart, accountCardEnd), /onTouchStart=\{\(\) => showRouteLaunchPreview\('\/settings\/accounts'\)\}|activateOnPressIn/);
+  const accountChevronStart = settingsSource.indexOf('testID="settings-account-chevron-button"', accountCardStart);
+  assert.notEqual(accountChevronStart, -1);
+  assert.match(settingsSource.slice(accountCardStart, accountChevronStart), /onPressIn=\{\(\) => prepareReadySettingsRoute\('\/settings\/accounts'\)\}[\s\S]*pressRetentionOffset=\{SETTINGS_SCROLL_PRESS_RETENTION_OFFSET\}/);
+  assert.doesNotMatch(settingsSource.slice(accountCardStart, accountChevronStart), /onTouchStart=\{\(\) => showRouteLaunchPreview\('\/settings\/accounts'\)\}|activateOnPressIn/);
+  assert.match(
+    settingsSource.slice(accountCardStart, accountCardEnd),
+    /testID="settings-account-chevron-button"[\s\S]*activateOnPressIn=\{Platform\.OS !== 'ios'\}[\s\S]*activateOnTouchStart=\{Platform\.OS !== 'ios'\}/,
+  );
   assert.match(settingsSource.slice(registerRowStart, economicCalendarStart), /onPressIn=\{\(\) => prepareReadySettingsRoute\('\/register-entry'\)\}[\s\S]*pressRetentionOffset=\{SETTINGS_SCROLL_PRESS_RETENTION_OFFSET\}/);
   assert.doesNotMatch(settingsSource.slice(registerRowStart, economicCalendarStart), /onTouchStart=\{\(\) => showRouteLaunchPreview\('\/register-entry'\)\}|activateOnPressIn/);
   assert.match(backBarSource, /<FastPressable[\s\S]*safeRouterBack\(router, '\/\(tabs\)\/settings'\)[\s\S]*activateOnPressIn[\s\S]*activateOnTouchStart[\s\S]*latencyLabel="settings\.back"/);
@@ -1375,7 +1378,7 @@ test('close position actions use the immediate trade path', () => {
   assert.match(rootSource, /<TradePositionActionHost \/>/);
   assert.match(rootSource, /<Stack\.Screen name='quotes\/details' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
   assert.match(rootSource, /<Stack\.Screen name='quotes\/market-statistics' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
-  assert.match(rootSource, /<Stack\.Screen name='trade\/order-ticket' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
+  assert.match(rootSource, /<Stack\.Screen name='trade\/order-ticket' options=\{orderTicketSheetOptions\}/);
   assert.match(rootSource, /<Stack\.Screen name='trade\/close-position' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
   assert.match(rootSource, /<Stack\.Screen name='trade\/close-by' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
   assert.match(rootSource, /<Stack\.Screen name='trade\/modify-position' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);

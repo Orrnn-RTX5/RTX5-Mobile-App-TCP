@@ -100,6 +100,7 @@ export interface SymbolSpecificationSnapshot {
   country: string | null;
   digits: number | null;
   spread: number | null;
+  fixedSpreadPoints: number | null;
   spreadFloating: boolean | null;
   spreadMode: string | null;
   contractSize: number | null;
@@ -575,6 +576,24 @@ const formatSessionRanges = (value: unknown): string[] => {
   return valueText ? [valueText] : [];
 };
 
+// Formats a backend start/end clock pair (converting PostgreSQL TIME midnight end "00:00"
+// into "24:00" as used by `symbol_sessions` in `broker-backend-v2-tcp-new`).
+const formatSessionPairRange = (rawStart: unknown, rawEnd: unknown): string | null => {
+  const start = formatClockValue(rawStart);
+  const endRaw = formatClockValue(rawEnd);
+  if (!start || !endRaw) return null;
+  const end = endRaw === '00:00' ? '24:00' : endRaw;
+  return `${start}-${end}`;
+};
+
+const appendUniqueRanges = (target: string[], additions: readonly string[]): void => {
+  for (const entry of additions) {
+    if (entry && !target.includes(entry)) {
+      target.push(entry);
+    }
+  }
+};
+
 // Merges either a weekday-keyed object or an array of day entries into the
 // Sunday-Saturday sessions map (targeting quotes, trade, or both).
 const populateSessionsByDay = (
@@ -632,14 +651,46 @@ const populateSessionsByDay = (
     if (!day) return;
     const row = target.get(day)!;
     if (kind) {
-      row[kind] = formatSessionRanges(
-        entryRecord.sessions ??
-          entryRecord.ranges ??
-          entryRecord.periods ??
-          entryRecord.value ??
-          entryRecord,
+      const pairRange =
+        kind === 'quotes'
+          ? formatSessionPairRange(
+              entryRecord.quote_from ?? entryRecord.quoteFrom,
+              entryRecord.quote_to ?? entryRecord.quoteTo,
+            )
+          : formatSessionPairRange(
+              entryRecord.trade_from ?? entryRecord.tradeFrom,
+              entryRecord.trade_to ?? entryRecord.tradeTo,
+            );
+      if (pairRange) {
+        appendUniqueRanges(row[kind], [pairRange]);
+        return;
+      }
+      appendUniqueRanges(
+        row[kind],
+        formatSessionRanges(
+          entryRecord.sessions ??
+            entryRecord.ranges ??
+            entryRecord.periods ??
+            entryRecord.value ??
+            entryRecord,
+        ),
       );
     } else {
+      const quotePair = formatSessionPairRange(
+        entryRecord.quote_from ?? entryRecord.quoteFrom,
+        entryRecord.quote_to ?? entryRecord.quoteTo,
+      );
+      const tradePair = formatSessionPairRange(
+        entryRecord.trade_from ?? entryRecord.tradeFrom,
+        entryRecord.trade_to ?? entryRecord.tradeTo,
+      );
+
+      if (quotePair || tradePair) {
+        if (quotePair) appendUniqueRanges(row.quotes, [quotePair]);
+        if (tradePair) appendUniqueRanges(row.trade, [tradePair]);
+        return;
+      }
+
       const quotesValue =
         entryRecord.quotes ??
         entryRecord.quote ??
@@ -653,12 +704,12 @@ const populateSessionsByDay = (
         entryRecord.tradeSessions;
 
       if (quotesValue !== undefined || tradeValue !== undefined) {
-        row.quotes = formatSessionRanges(quotesValue);
-        row.trade = formatSessionRanges(tradeValue);
+        appendUniqueRanges(row.quotes, formatSessionRanges(quotesValue));
+        appendUniqueRanges(row.trade, formatSessionRanges(tradeValue));
       } else {
         const ranges = formatSessionRanges(entryRecord);
-        row.quotes = ranges;
-        row.trade = ranges;
+        appendUniqueRanges(row.quotes, ranges);
+        appendUniqueRanges(row.trade, ranges);
       }
     }
   });
@@ -1041,7 +1092,37 @@ const buildMarginRateSection = (
     ]);
 
   // Collect all margin rows and infer a single shared currency if every row agrees.
-  const rates = collectMarginRates(value, 'Rate', currency);
+  let rates = collectMarginRates(value, 'Rate', currency);
+  if (rates.length === 0) {
+    const flatOrderCols: ReadonlyArray<readonly [string, string, string]> = [
+      ['Buy', 'margin_rate_buy', 'margin_rate_maintenance_buy'],
+      ['Sell', 'margin_rate_sell', 'margin_rate_maintenance_sell'],
+      ['Buy Limit', 'margin_rate_buy_limit', 'margin_rate_maintenance_buy_limit'],
+      ['Sell Limit', 'margin_rate_sell_limit', 'margin_rate_maintenance_sell_limit'],
+      ['Buy Stop', 'margin_rate_buy_stop', 'margin_rate_maintenance_buy_stop'],
+      ['Sell Stop', 'margin_rate_sell_stop', 'margin_rate_maintenance_sell_stop'],
+      ['Buy Stop Limit', 'margin_rate_buy_stop_limit', 'margin_rate_maintenance_buy_stop_limit'],
+      ['Sell Stop Limit', 'margin_rate_sell_stop_limit', 'margin_rate_maintenance_sell_stop_limit'],
+    ];
+    rates = flatOrderCols.flatMap(([label, initKey, maintKey]) => {
+      const initial = readNumber(records, [initKey]);
+      const maintenance = readNumber(records, [maintKey]);
+      if (initial === null && maintenance === null) return [];
+      return [
+        {
+          label,
+          range: null,
+          initial,
+          maintenance,
+          initialPerLot: null,
+          maintenancePerLot: null,
+          initialPerLotApproximate: false,
+          maintenancePerLotApproximate: false,
+          currency,
+        },
+      ];
+    });
+  }
   const rowCurrencies = [
     ...new Set(rates.map(rate => rate.currency).filter((entry): entry is string => Boolean(entry))),
   ];
@@ -1391,13 +1472,26 @@ export const buildSymbolSpecificationSnapshot = (
   const records = collectSpecificationRecords(instrument);
   const identityRecords = [...records, ...collectSpecificationRecords(fallbackInstrument)];
   const digits = readNumber(records, ['digits', 'precision', 'pip_position', 'pipPosition']);
-  const tradeMode = readMode(records, ['trade_mode', 'tradeMode'], {
+  const rawTradeMode = readMode(records, ['trade_mode', 'tradeMode'], {
     0: 'Disabled',
     1: 'Long only',
     2: 'Short only',
     3: 'Close only',
     4: 'Full access',
   });
+  const normalizedTradeModeKey = rawTradeMode?.trim().toLowerCase() ?? '';
+  const tradeMode =
+    normalizedTradeModeKey === 'full' || normalizedTradeModeKey === 'full access'
+      ? 'Full access'
+      : normalizedTradeModeKey === 'close only'
+        ? 'Close only'
+        : normalizedTradeModeKey === 'long only'
+          ? 'Long only'
+          : normalizedTradeModeKey === 'short only'
+            ? 'Short only'
+            : normalizedTradeModeKey === 'disabled'
+              ? 'Disabled'
+              : rawTradeMode;
 
   // Read capability flags, contract date boundaries, margin rates, and currencies.
   const tradingEnabled = readBoolean(records, [
@@ -1412,6 +1506,10 @@ export const buildSymbolSpecificationSnapshot = (
   const rawFillingMode = readRaw(records, [
     'filling_mode',
     'fillingMode',
+    'fill_policy',
+    'fillPolicy',
+    'filling_modes',
+    'fillingModes',
     'trade_fill_flags',
     'tradeFillFlags',
   ]);
@@ -1419,6 +1517,10 @@ export const buildSymbolSpecificationSnapshot = (
   const rawExpirationMode = readRaw(records, [
     'expiration_mode',
     'expirationMode',
+    'expiration_flags',
+    'expirationFlags',
+    'expir_flags',
+    'expirFlags',
     'order_expiration_flags',
     'orderExpirationFlags',
   ]);
@@ -1481,11 +1583,12 @@ export const buildSymbolSpecificationSnapshot = (
       'classification_of_financial_instruments',
       'classificationOfFinancialInstruments',
     ]),
-    sector: readString(records, ['sector', 'sector_name', 'sectorName']),
-    industry: readString(records, ['industry', 'industry_name', 'industryName']),
+    sector: readString(records, ['sector_name', 'sectorName', 'sector']),
+    industry: readString(records, ['industry_name', 'industryName', 'industry']),
     country: readString(records, ['country', 'country_name', 'countryName']),
     digits: digits === null ? null : Math.max(0, Math.min(12, Math.trunc(digits))),
     spread: readNumber(records, ['spread', 'spread_points', 'spreadPoints']),
+    fixedSpreadPoints: readNumber(records, ['fixed_spread_points', 'fixedSpreadPoints']),
     spreadFloating: readBoolean(records, [
       'spread_float',
       'spreadFloat',
@@ -1515,6 +1618,8 @@ export const buildSymbolSpecificationSnapshot = (
     stopsLevel: readNumber(records, [
       'stops_level',
       'stopsLevel',
+      'stops_level_points',
+      'stopsLevelPoints',
       'trade_stops_level',
       'tradeStopsLevel',
     ]),
@@ -1622,6 +1727,7 @@ export const buildSymbolSpecificationSnapshot = (
     chartMode: readMode(records, ['chart_mode', 'chartMode'], {
       0: 'By bid price',
       1: 'By last price',
+      2: 'By ask price',
     }),
     tradeMode,
     calculationMode: readMode(
@@ -1724,6 +1830,8 @@ export const buildSymbolSpecificationSnapshot = (
     sessionTimeZone: readString(records, [
       'session_time_zone',
       'sessionTimeZone',
+      'symbol_timezone',
+      'symbolTimezone',
       'server_time_zone',
       'serverTimeZone',
     ]),
@@ -1822,6 +1930,14 @@ export const formatSpecSpread = (snapshot: SymbolSpecificationSnapshot): string 
     ['floating', 'variable', 'dynamic'].includes(normalizedMode ?? '')
   ) {
     return 'floating';
+  }
+
+  // Per broker-backend migration 603, `fixed_spread_points` is the authoritative MT5 spread setting
+  // (`0` = floating spread, `> 0` = fixed spread in MT5 points; legacy `spread` defaults to 10).
+  if (snapshot.fixedSpreadPoints !== null) {
+    return snapshot.fixedSpreadPoints === 0
+      ? 'floating'
+      : formatSpecNumber(snapshot.fixedSpreadPoints);
   }
 
   if (snapshot.spread !== null) return formatSpecNumber(snapshot.spread);

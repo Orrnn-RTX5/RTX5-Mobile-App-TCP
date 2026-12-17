@@ -46,7 +46,8 @@ test('theme rows use the native platform Switch with visible dark off-track', ()
 });
 
 test('scrollable theme rows activate on press release without touch-down firing and pause background live feeds', () => {
-  assert.doesNotMatch(settings, /activateOnPressIn|activateOnTouchStart/);
+  const withoutChevronButton = settings.replace(/<FastPressable[\s\S]*?testID="settings-account-chevron-button"[\s\S]*?<\/FastPressable>/, '');
+  assert.doesNotMatch(withoutChevronButton, /activateOnPressIn|activateOnTouchStart/);
   assert.match(settings, /title=\{t\('Theme'\)\}[\s\S]*onPress=\{toggleThemeMode\}/);
   assert.match(
     settings,

@@ -81,13 +81,56 @@ export function publicRows(payload: unknown, key: 'instruments' | 'quotes' | 'ca
   return [];
 }
 
-// Unwrap quote rows from WebSocket/HTTP `snapshot`, `ticks`, `quotes`, or single-tick payloads for the Guest Watchlist.
+// Propagate outer envelope metadata (`source_revision`, `broker_id`, `authority`) from
+// `{"type":"snapshot","source_revision":N,"symbols":[...]}` onto child entries when omitted.
+const inheritPublicQuoteEnvelope = (
+  envelope: Record<string, unknown>,
+  items: unknown[],
+): unknown[] => {
+  const outerSourceRevision = envelope.source_revision ?? envelope.sourceRevision;
+  const outerBrokerId = envelope.broker_id ?? envelope.brokerId;
+  const outerAuthority = envelope.authority;
+  if (outerSourceRevision === undefined && outerBrokerId === undefined && outerAuthority === undefined) {
+    return items;
+  }
+  return items.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    const entry = item as Record<string, unknown>;
+    const needsRevision =
+      outerSourceRevision !== undefined &&
+      entry.source_revision === undefined &&
+      entry.sourceRevision === undefined;
+    const needsBroker =
+      outerBrokerId !== undefined &&
+      entry.broker_id === undefined &&
+      entry.brokerId === undefined;
+    const needsAuthority = outerAuthority !== undefined && entry.authority === undefined;
+    if (!needsRevision && !needsBroker && !needsAuthority) return item;
+    return {
+      ...entry,
+      ...(needsRevision ? { source_revision: outerSourceRevision } : {}),
+      ...(needsBroker ? { broker_id: outerBrokerId } : {}),
+      ...(needsAuthority ? { authority: outerAuthority } : {}),
+    };
+  });
+};
+
+// Unwrap quote rows from WebSocket/HTTP `snapshot`, `ticks`, `quotes`, bare array, or single-tick payloads for the Guest Watchlist.
 export const getOrrnnDemoPublicQuotePayloads = (payload: unknown): unknown[] => {
+  if (Array.isArray(payload)) return payload;
   if (!payload || typeof payload !== 'object') return [];
   const record = payload as Record<string, unknown>;
 
-  return Array.isArray(record.symbols) && record.type === 'snapshot' ? record.symbols
-    : Array.isArray(record.ticks) ? record.ticks : Array.isArray(record.quotes) ? record.quotes : [payload];
+  if (Array.isArray(record.symbols) && record.type === 'snapshot') {
+    return inheritPublicQuoteEnvelope(record, record.symbols);
+  }
+  if (Array.isArray(record.ticks)) {
+    return inheritPublicQuoteEnvelope(record, record.ticks);
+  }
+  if (Array.isArray(record.quotes)) {
+    return inheritPublicQuoteEnvelope(record, record.quotes);
+  }
+  return [payload];
 };
 
 // Return true when the user is unauthenticated (Guest Mode) and the selected broker matches the active public broker context.
@@ -142,10 +185,15 @@ export async function getOrrnnDemoPublicMarketCatalog(signal?: AbortSignal): Pro
   }
 
   // Issue parallel anonymous requests for `/instruments` and `/quotes`.
+  // `/quotes` is only a best-effort cold-start display seed — `/ws/feed` delivers
+  // the authoritative live snapshot immediately upon connect, so a transient
+  // `/quotes` HTTP error must never block the instrument catalog or live feed.
   const promise = (async () => {
     const [instrumentPayload, quotePayload] = await Promise.all([
       publicBrokerFetch('/instruments').then(response => json(response, 'Instrument catalog')),
-      publicBrokerFetch('/quotes').then(response => json(response, 'Quote snapshots')),
+      publicBrokerFetch('/quotes')
+        .then(response => json(response, 'Quote snapshots'))
+        .catch(() => []),
     ]);
 
     // Keep only instruments with a non-empty symbol that are not explicitly disabled.

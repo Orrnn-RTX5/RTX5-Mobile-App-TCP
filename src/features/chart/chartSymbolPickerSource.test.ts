@@ -666,7 +666,7 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
   // Chart Preferences has the same scale actions and switches, and each display switch updates
   // both its setting and the linked show-on-chart item.
   assert.match(chartSettingsSource, /title="Scroll to last bar"[\s\S]*handleRunChartCommand\('scrollToLastBar'\)[\s\S]*title="Reset vertical scale"[\s\S]*handleRunChartCommand\('resetVerticalScale'\)[\s\S]*title="Auto-scale"[\s\S]*enabled=\{chartAutoScaleEnabled\}[\s\S]*title="Vertical movement"[\s\S]*enabled=\{!chartVerticalScrollingLocked\}[\s\S]*onValueChange=\{handleToggleChartVerticalMovement\}/);
-  assert.match(chartSettingsSource, /title="One Click panel at the bottom"[\s\S]*enabled=\{chartOneClickPanelAtBottom\}[\s\S]*onValueChange=\{setChartOneClickPanelAtBottom\}/);
+  assert.doesNotMatch(chartSettingsSource, /One Click panel at the bottom|setChartOneClickPanelAtBottom|chartOneClickPanelAtBottom/);
   assert.match(chartSettingsSource, /CHART_SETTINGS_DISPLAY_ITEMS\.map\(\(item\) =>[\s\S]*title=\{item\.label\}[\s\S]*enabled=\{getChartDisplaySettingEnabled\(item\.key\)\}[\s\S]*onValueChange=\{\(value\) => handleToggleChartDisplaySetting\(item\.key, value\)\}/);
   assert.match(chartSettingsSource, /handleToggleChartDisplaySetting[\s\S]*setChartDisplaySetting\(key, value\)[\s\S]*setChartShowOnChartItem\(linkedShowOnChartKey, value\)/);
 

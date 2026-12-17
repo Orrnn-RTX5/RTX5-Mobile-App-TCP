@@ -1476,6 +1476,12 @@ try {
   installOtaFatalErrorInterceptor();
   void beginOtaBootWatch();
 } catch {}
+// Dispatch read-only AsyncStorage (userPreferences), SecureStore (manifest +
+// credentials), and local Go bridge status onto native threads right alongside
+// beginOtaBootWatch() so all 4 overlap with Frame-0 splash paint & watchdog I/O.
+try {
+  require('../../src/utils/startupIoPrewarm').prewarmStartupIo();
+} catch {}
 
 try {
   SplashScreen.hide();
@@ -1508,9 +1514,8 @@ const DeferredAppHost = memo(function DeferredAppHost() {
         // Never block the launch on an optional head start.
         console.warn('[Startup] warmup skipped', String(error && error.message));
       }
-      // Dispatch read-only AsyncStorage (userPreferences), SecureStore (manifest +
-      // credentials), and local Go bridge status onto native threads BEFORE
-      // evaluating the route tree so all 4 are warm in memory by RootLayout mount.
+      // Ensure read-only startup I/O prewarm has run (idempotent no-op when
+      // already started alongside beginOtaBootWatch() at module bootstrap).
       try {
         require('../../src/utils/startupIoPrewarm').prewarmStartupIo();
       } catch {}
@@ -1560,9 +1565,10 @@ function StartupSplashOverlay() {
     View,
     { style: styles.overlay, pointerEvents: 'auto' },
     React.createElement(X5StartupSplash, {
-      // Steady logo: reveal once and hold. The pulse variant fades back to a
-      // dim logo, which then sat on screen for the rest of a slow start.
+      // Steady logo: reveal once and hold. Match the #0a0c10 native splash
+      // surface so dark-mode launches never flash a bright light-mode frame.
       singleSplash: true,
+      theme: 'dark',
       onLayout: () => {
         try {
           SplashScreen.hide();

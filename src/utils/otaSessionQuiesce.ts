@@ -20,9 +20,11 @@
 
 import {
   abortAllInFlightTimedFetches,
+  abortInFlightSuspendableTimedFetches,
   setTimedFetchOtaReloadQuiesced,
 } from './apiLatency';
 import { logStartupDiagnostic } from './startupDiagnostics';
+import { abortInFlightLoopbackBridgeReadyProbe } from './loopbackBridgeReady';
 
 const DEFAULT_OTA_QUIESCE_TIMEOUT_MS = 2500;
 const OTA_NATIVE_TEARDOWN_SETTLE_MS = 140;
@@ -97,6 +99,12 @@ export async function prepareForOtaReload(
         // Non-fatal in minimal test/recovery contexts.
       }
 
+      // Immediately abort non-auth read/calculator fetches (e.g. `/broker/config`, `/quotes`)
+      // before awaiting auth/storage flush so native iOS URLSession / ExpoFetchModule
+      // HostObjects begin draining right away (`RTX5-MOBILE-4`).
+      abortInFlightSuspendableTimedFetches();
+      abortInFlightLoopbackBridgeReadyProbe();
+
       await Promise.allSettled([
         import('../state/connectionLatency')
           .then(({ abortInFlightGatewayLatencyProbe }) => abortInFlightGatewayLatencyProbe())
@@ -115,8 +123,15 @@ export async function prepareForOtaReload(
           .catch(() => undefined),
       ]);
 
-      // 2. Wait for any in-flight single-use refresh rotation, session mutation,
-      //    and saved-password SecureStore writes to finish committing to disk.
+      // 2. Flush any post-login / post-account-switch credential callbacks that are
+      //    still queued for a later visual frame, then wait for any in-flight
+      //    single-use refresh rotation, session mutation, and saved-password
+      //    SecureStore writes (`rtx5_saved_account_pass.*` & `rtx5_saved_login`)
+      //    to finish committing to disk before the JS runtime tears down.
+      await import('../state/postAuthCredentialFlush')
+        .then(({ flushPendingPostAuthCredentialWork }) => flushPendingPostAuthCredentialWork())
+        .catch(() => undefined);
+
       await Promise.allSettled([
         import('../api/brokerApi')
           .then(({ brokerApi }) => brokerApi.waitForPendingRefreshes())
@@ -127,10 +142,16 @@ export async function prepareForOtaReload(
         import('../state/savedAccounts')
           .then(({ waitForSavedAccountCredentialWrites }) => waitForSavedAccountCredentialWrites())
           .catch(() => undefined),
+        import('../state/savedLoginCredentials')
+          .then(({ waitForSavedLoginCredentialWrites }) => waitForSavedLoginCredentialWrites())
+          .catch(() => undefined),
       ]);
 
-      // 3. Flush coalesced preference & journal storage writes after auth/session drains.
+      // 3. Flush coalesced preference, saved-accounts, & journal storage writes after auth/session drains.
       await Promise.allSettled([
+        import('../state/savedAccounts')
+          .then(({ flushSavedAccountsPersistence }) => flushSavedAccountsPersistence())
+          .catch(() => undefined),
         import('../state/userPreferences')
           .then(({ flushUserPreferencesPersistence }) => flushUserPreferencesPersistence())
           .catch(() => undefined),
@@ -150,6 +171,7 @@ export async function prepareForOtaReload(
         // Non-fatal in minimal test/recovery contexts.
       }
       abortAllInFlightTimedFetches();
+      abortInFlightLoopbackBridgeReadyProbe();
       await Promise.allSettled([
         import('../state/connectionLatency')
           .then(({ abortInFlightGatewayLatencyProbe }) => abortInFlightGatewayLatencyProbe())

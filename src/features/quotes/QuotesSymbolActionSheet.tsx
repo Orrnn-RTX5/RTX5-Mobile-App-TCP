@@ -27,9 +27,9 @@
 //   - Interactive 120Hz UI-thread drag-to-dismiss + elastic upward rubber-band
 //     stretch via Reanimated + Gesture Handler so dragging the glass card moves
 //     it 1:1 over the live Quotes list just like built-in iOS sheets.
-//   - Android: renders a crisp, high-contrast frosted translucent surface
-//     (`rgba(20, 24, 34, 0.94)` dark / `rgba(255, 255, 255, 0.96)` light +
-//     subtle Fresnel border rim) with zero BlurView/RenderEffect FBO cost.
+//   - Android: renders a crisp, app-theme-matched surface (`GDark.bgSecondary`
+//     `#1E1E1E` dark / `GLight.bgSecondary` `#FFFFFF` light + neutral theme
+//     border rim) with zero BlurView/RenderEffect FBO cost.
 //
 // It belongs to Quotes only: it does not use the app's shared ActionSheet or
 // the shared UI store, so other screens keep their own sheet appearance and
@@ -66,8 +66,8 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   cancelAnimation,
   Easing as ReanimatedEasing,
-  executeOnUIRuntimeSync,
   runOnJS,
+  runOnUI,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -80,6 +80,7 @@ import { useDeferredThemeMode, useThemeModeState } from '../../state/themeMode';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { resolveOptionalExpoHaptics } from '../../ui/navigation/iosLiquidGlassHaptics';
 import { loadNativeIosGlassRuntime } from '../../ui/navigation/iosLiquidGlassRuntime';
+import { GDark, GLight } from '../../ui/theme/glass';
 import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TEXT_METRICS } from '../../ui/theme/typography';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 
@@ -149,7 +150,7 @@ const QUOTES_SHEET_TITLE_HEIGHT = 40;
 const QUOTES_SHEET_ROW_HEIGHT = 51;
 const QUOTES_SHEET_MAX_WIDTH = 460;
 const QUOTES_SHEET_RADIUS = 28;
-const QUOTES_SHEET_RIM_WIDTH = Platform.OS === 'ios' ? 1 : 1.5;
+const QUOTES_SHEET_RIM_WIDTH = 1;
 
 // The tiny external store: listeners + immutable current snapshot.
 const listeners = new Set<() => void>();
@@ -224,6 +225,129 @@ const triggerIosGlassTaptic = (style: 'light' | 'soft' = 'light') => {
   }
 };
 
+// Hoisted permanent module-level worklets scheduled via `runOnUI` (never
+// synchronous UI-runtime worklet calls, which allocate ephemeral
+// `RetainingSerializable` closures per call and crash Android Hermes GC on
+// `onTrimMemory`, `RTX5-MOBILE-B`).
+const writeHiddenValuesWorklet = (
+  host: SharedValue<number>,
+  backdrop: SharedValue<number>,
+  sheet: SharedValue<number>,
+  scaleX: SharedValue<number>,
+  scaleY: SharedValue<number>,
+  entryY: number,
+  iosPlatform: boolean,
+) => {
+  'worklet';
+
+  cancelAnimation(host);
+  cancelAnimation(backdrop);
+  cancelAnimation(sheet);
+  cancelAnimation(scaleX);
+  cancelAnimation(scaleY);
+
+  // CRITICAL iOS 26 invariant: keep host opacity strictly 1 on iOS so UIKit
+  // never permanently drops UIGlassEffect when ancestor alpha <= 0.02.
+  host.value = iosPlatform ? 1 : 0;
+  backdrop.value = 0;
+  sheet.value = entryY;
+  scaleX.value = 1;
+  scaleY.value = 1;
+};
+
+const startOpenAnimationWorklet = (
+  host: SharedValue<number>,
+  backdrop: SharedValue<number>,
+  sheet: SharedValue<number>,
+  scaleX: SharedValue<number>,
+  scaleY: SharedValue<number>,
+  entryY: number,
+  motionReduced: boolean,
+  iosPlatform: boolean,
+) => {
+  'worklet';
+
+  cancelAnimation(host);
+  cancelAnimation(backdrop);
+  cancelAnimation(sheet);
+  cancelAnimation(scaleX);
+  cancelAnimation(scaleY);
+  host.value = 1;
+
+  if (motionReduced) {
+    backdrop.value = 1;
+    sheet.value = 0;
+    scaleX.value = 1;
+    scaleY.value = 1;
+    return;
+  }
+
+  backdrop.value = 0;
+  sheet.value = entryY;
+  scaleX.value = 1;
+  scaleY.value = 1;
+
+  backdrop.value = withTiming(1, {
+    duration: QUOTES_SHEET_OPEN_BACKDROP_MS,
+    easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+  });
+
+  if (iosPlatform) {
+    // Pure 1:1 scale slide-in so UIKit UIGlassEffect & BlurView lay out at exact
+    // native geometry on frame 0 without distorted scaling artifacts.
+    sheet.value = withSpring(0, QUOTES_IOS_OPEN_SPRING);
+  } else {
+    sheet.value = withTiming(0, {
+      duration: QUOTES_SHEET_OPEN_SURFACE_MS,
+      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+    });
+  }
+};
+
+const startCloseAnimationWorklet = (
+  host: SharedValue<number>,
+  backdrop: SharedValue<number>,
+  sheet: SharedValue<number>,
+  scaleX: SharedValue<number>,
+  scaleY: SharedValue<number>,
+  entryY: number,
+  motionReduced: boolean,
+  iosPlatform: boolean,
+  closeDuration: number,
+) => {
+  'worklet';
+
+  cancelAnimation(host);
+  cancelAnimation(backdrop);
+  cancelAnimation(sheet);
+  cancelAnimation(scaleX);
+  cancelAnimation(scaleY);
+
+  if (motionReduced) {
+    host.value = iosPlatform ? 1 : 0;
+    backdrop.value = 0;
+    sheet.value = entryY;
+    scaleX.value = 1;
+    scaleY.value = 1;
+    return;
+  }
+
+  backdrop.value = withTiming(0, {
+    duration: closeDuration,
+    easing: ReanimatedEasing.in(ReanimatedEasing.quad),
+  });
+
+  sheet.value = withTiming(entryY, {
+    duration: closeDuration,
+    easing: ReanimatedEasing.in(ReanimatedEasing.cubic),
+  });
+
+  if (iosPlatform) {
+    scaleX.value = 1;
+    scaleY.value = 1;
+  }
+};
+
 // Puts the sheet in its hidden position immediately on the UI thread.
 const writeHiddenValuesOnUI = (
   hostOpacity: SharedValue<number>,
@@ -234,31 +358,27 @@ const writeHiddenValuesOnUI = (
   entryTranslateY: number,
   isIOS: boolean,
 ) => {
-  executeOnUIRuntimeSync((
-    host: SharedValue<number>,
-    backdrop: SharedValue<number>,
-    sheet: SharedValue<number>,
-    scaleX: SharedValue<number>,
-    scaleY: SharedValue<number>,
-    entryY: number,
-    iosPlatform: boolean,
-  ) => {
-    'worklet';
-
-    cancelAnimation(host);
-    cancelAnimation(backdrop);
-    cancelAnimation(sheet);
-    cancelAnimation(scaleX);
-    cancelAnimation(scaleY);
-
-    // CRITICAL iOS 26 invariant: keep host opacity strictly 1 on iOS so UIKit
-    // never permanently drops UIGlassEffect when ancestor alpha <= 0.02.
-    host.value = iosPlatform ? 1 : 0;
-    backdrop.value = 0;
-    sheet.value = entryY;
-    scaleX.value = 1;
-    scaleY.value = 1;
-  })(hostOpacity, backdropOpacity, sheetTranslateY, sheetScaleX, sheetScaleY, entryTranslateY, isIOS);
+  if (Platform.OS === 'web' || typeof runOnUI !== 'function') {
+    writeHiddenValuesWorklet(
+      hostOpacity,
+      backdropOpacity,
+      sheetTranslateY,
+      sheetScaleX,
+      sheetScaleY,
+      entryTranslateY,
+      isIOS,
+    );
+    return;
+  }
+  runOnUI(writeHiddenValuesWorklet)(
+    hostOpacity,
+    backdropOpacity,
+    sheetTranslateY,
+    sheetScaleX,
+    sheetScaleY,
+    entryTranslateY,
+    isIOS,
+  );
 };
 
 // Starts the opening animation on the UI thread.
@@ -272,54 +392,20 @@ const startOpenAnimationOnUI = (
   reduceMotion: boolean,
   isIOS: boolean,
 ) => {
-  executeOnUIRuntimeSync((
-    host: SharedValue<number>,
-    backdrop: SharedValue<number>,
-    sheet: SharedValue<number>,
-    scaleX: SharedValue<number>,
-    scaleY: SharedValue<number>,
-    entryY: number,
-    motionReduced: boolean,
-    iosPlatform: boolean,
-  ) => {
-    'worklet';
-
-    cancelAnimation(host);
-    cancelAnimation(backdrop);
-    cancelAnimation(sheet);
-    cancelAnimation(scaleX);
-    cancelAnimation(scaleY);
-    host.value = 1;
-
-    if (motionReduced) {
-      backdrop.value = 1;
-      sheet.value = 0;
-      scaleX.value = 1;
-      scaleY.value = 1;
-      return;
-    }
-
-    backdrop.value = 0;
-    sheet.value = entryY;
-    scaleX.value = 1;
-    scaleY.value = 1;
-
-    backdrop.value = withTiming(1, {
-      duration: QUOTES_SHEET_OPEN_BACKDROP_MS,
-      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
-    });
-
-    if (iosPlatform) {
-      // Pure 1:1 scale slide-in so UIKit UIGlassEffect & BlurView lay out at exact
-      // native geometry on frame 0 without distorted scaling artifacts.
-      sheet.value = withSpring(0, QUOTES_IOS_OPEN_SPRING);
-    } else {
-      sheet.value = withTiming(0, {
-        duration: QUOTES_SHEET_OPEN_SURFACE_MS,
-        easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
-      });
-    }
-  })(
+  if (Platform.OS === 'web' || typeof runOnUI !== 'function') {
+    startOpenAnimationWorklet(
+      hostOpacity,
+      backdropOpacity,
+      sheetTranslateY,
+      sheetScaleX,
+      sheetScaleY,
+      entryTranslateY,
+      reduceMotion,
+      isIOS,
+    );
+    return;
+  }
+  runOnUI(startOpenAnimationWorklet)(
     hostOpacity,
     backdropOpacity,
     sheetTranslateY,
@@ -343,49 +429,21 @@ const startCloseAnimationOnUI = (
   isIOS: boolean,
   durationMs: number = QUOTES_SHEET_CLOSE_MS,
 ) => {
-  executeOnUIRuntimeSync((
-    host: SharedValue<number>,
-    backdrop: SharedValue<number>,
-    sheet: SharedValue<number>,
-    scaleX: SharedValue<number>,
-    scaleY: SharedValue<number>,
-    entryY: number,
-    motionReduced: boolean,
-    iosPlatform: boolean,
-    closeDuration: number,
-  ) => {
-    'worklet';
-
-    cancelAnimation(host);
-    cancelAnimation(backdrop);
-    cancelAnimation(sheet);
-    cancelAnimation(scaleX);
-    cancelAnimation(scaleY);
-
-    if (motionReduced) {
-      host.value = iosPlatform ? 1 : 0;
-      backdrop.value = 0;
-      sheet.value = entryY;
-      scaleX.value = 1;
-      scaleY.value = 1;
-      return;
-    }
-
-    backdrop.value = withTiming(0, {
-      duration: closeDuration,
-      easing: ReanimatedEasing.in(ReanimatedEasing.quad),
-    });
-
-    sheet.value = withTiming(entryY, {
-      duration: closeDuration,
-      easing: ReanimatedEasing.in(ReanimatedEasing.cubic),
-    });
-
-    if (iosPlatform) {
-      scaleX.value = 1;
-      scaleY.value = 1;
-    }
-  })(
+  if (Platform.OS === 'web' || typeof runOnUI !== 'function') {
+    startCloseAnimationWorklet(
+      hostOpacity,
+      backdropOpacity,
+      sheetTranslateY,
+      sheetScaleX,
+      sheetScaleY,
+      entryTranslateY,
+      reduceMotion,
+      isIOS,
+      durationMs,
+    );
+    return;
+  }
+  runOnUI(startCloseAnimationWorklet)(
     hostOpacity,
     backdropOpacity,
     sheetTranslateY,
@@ -432,6 +490,7 @@ type LiquidGlassThemeSpec = Readonly<{
 
 const buildLiquidGlassTheme = (isDark: boolean): LiquidGlassThemeSpec => {
   const isIOS = Platform.OS === 'ios';
+  const T = isDark ? GDark : GLight;
 
   if (isDark) {
     return {
@@ -440,13 +499,12 @@ const buildLiquidGlassTheme = (isDark: boolean): LiquidGlassThemeSpec => {
       // iOS 16–18 fallback: full-strength UIKit `systemThinMaterialDark` at intensity 94
       // (fractionComplete = 0.94) renders real silky Apple frosted glass bokeh so background
       // quote prices melt softly instead of bleeding through like bare transparency.
-      // Android renders a no-FBO frosted translucent surface instead of mounting BlurView.
+      // Android renders a no-FBO app-theme-matched surface (`GDark.bgSecondary` #1E1E1E) instead of mounting BlurView.
       blurTint: isIOS ? 'systemThinMaterialDark' : 'systemUltraThinMaterialDark',
       blurIntensity: isIOS ? 94 : 46,
       blurReductionFactor: 3.8,
       nativeGlassHairlineBorderColor: 'rgba(255, 255, 255, 0.24)',
-      // Apple Notification Centre diagonal Fresnel specular rim: bright silver-white top-left &
-      // bottom-right arcs fading smoothly into refined glass edges.
+      // iOS: neutral silver-white Fresnel specular rim; Android: crisp neutral app-theme border.
       rimGradient: isIOS
         ? [
           'rgba(255, 255, 255, 0.56)',
@@ -455,32 +513,33 @@ const buildLiquidGlassTheme = (isDark: boolean): LiquidGlassThemeSpec => {
           'rgba(255, 255, 255, 0.46)',
         ]
         : [
-          'rgba(255, 255, 255, 0.36)',
-          'rgba(182, 220, 255, 0.22)',
-          'rgba(255, 255, 255, 0.14)',
-          'rgba(255, 255, 255, 0.28)',
+          T.borderHi,
+          T.border,
+          T.borderSubtle,
+          T.borderHi,
         ],
+      // Neutral charcoal tint matching GDark.bgSecondary (#1E1E1E) with zero blue-slate cast.
       bodyGradient: isIOS
-        ? ['rgba(255, 255, 255, 0.09)', 'rgba(22, 26, 38, 0.34)']
-        : ['rgba(255, 255, 255, 0.04)', 'rgba(14, 18, 26, 0.08)'],
-      innerBevelBorderColor: isIOS ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.10)',
+        ? ['rgba(255, 255, 255, 0.06)', 'rgba(30, 30, 30, 0.36)']
+        : ['rgba(30, 30, 30, 0)', 'rgba(30, 30, 30, 0)'],
+      innerBevelBorderColor: isIOS ? 'rgba(255, 255, 255, 0.12)' : 'transparent',
       outerContactBorderColor: 'rgba(0, 0, 0, 0.46)',
       shadowColor: '#000000',
       shadowOpacity: isIOS ? 0.48 : 0.46,
-      handleColor: 'rgba(255, 255, 255, 0.38)',
-      titleColor: 'rgba(255, 255, 255, 0.72)',
-      dividerColor: 'rgba(255, 255, 255, 0.12)',
-      rowIconColor: 'rgba(255, 255, 255, 0.96)',
-      rowTextColor: '#FFFFFF',
-      dangerColor: '#FF6B6B',
-      disabledColor: 'rgba(255, 255, 255, 0.44)',
-      selectedCheckColor: 'rgba(255, 255, 255, 0.74)',
-      pressedPillColor: 'rgba(255, 255, 255, 0.14)',
-      pressedPillBorderColor: 'rgba(255, 255, 255, 0.24)',
-      closeOrbIconColor: '#FFFFFF',
+      handleColor: isIOS ? 'rgba(255, 255, 255, 0.38)' : 'rgba(255, 255, 255, 0.24)',
+      titleColor: T.textSub,
+      dividerColor: T.borderSubtle,
+      rowIconColor: T.text,
+      rowTextColor: T.text,
+      dangerColor: T.down,
+      disabledColor: T.textDimmed,
+      selectedCheckColor: T.textSub,
+      pressedPillColor: isIOS ? 'rgba(255, 255, 255, 0.14)' : T.glass3,
+      pressedPillBorderColor: isIOS ? 'rgba(255, 255, 255, 0.24)' : T.border,
+      closeOrbIconColor: T.text,
       closeOrbPressedColor: 'rgba(255, 255, 255, 0.18)',
-      reducedTransparencyBg: 'rgba(20, 24, 34, 0.96)',
-      androidFrostedSurfaceBg: 'rgba(20, 24, 34, 0.94)',
+      reducedTransparencyBg: T.bgSecondary,
+      androidFrostedSurfaceBg: T.bgSecondary,
     };
   }
 
@@ -497,36 +556,37 @@ const buildLiquidGlassTheme = (isDark: boolean): LiquidGlassThemeSpec => {
       ? [
         'rgba(255, 255, 255, 0.98)',
         'rgba(255, 255, 255, 0.54)',
-        'rgba(15, 23, 42, 0.10)',
+        'rgba(17, 24, 39, 0.10)',
         'rgba(255, 255, 255, 0.94)',
       ]
       : [
-        'rgba(255, 255, 255, 0.95)',
-        'rgba(205, 228, 255, 0.68)',
-        'rgba(15, 23, 42, 0.12)',
-        'rgba(255, 255, 255, 0.92)',
+        T.border,
+        T.borderMedium,
+        T.border,
+        T.border,
       ],
+    // Neutral light tint matching GLight.bgSecondary (#FFFFFF) and GLight.bg (#F2F4F8).
     bodyGradient: isIOS
-      ? ['rgba(255, 255, 255, 0.56)', 'rgba(244, 248, 255, 0.42)']
-      : ['rgba(255, 255, 255, 0.28)', 'rgba(246, 250, 255, 0.24)'],
-    innerBevelBorderColor: 'rgba(255, 255, 255, 0.58)',
-    outerContactBorderColor: 'rgba(15, 23, 42, 0.13)',
-    shadowColor: '#0F172A',
+      ? ['rgba(255, 255, 255, 0.62)', 'rgba(242, 244, 248, 0.46)']
+      : ['rgba(255, 255, 255, 0)', 'rgba(255, 255, 255, 0)'],
+    innerBevelBorderColor: isIOS ? 'rgba(255, 255, 255, 0.58)' : 'transparent',
+    outerContactBorderColor: 'rgba(17, 24, 39, 0.10)',
+    shadowColor: T.textDark,
     shadowOpacity: isIOS ? 0.16 : 0.15,
-    handleColor: 'rgba(15, 23, 42, 0.28)',
-    titleColor: 'rgba(15, 23, 42, 0.64)',
-    dividerColor: 'rgba(15, 23, 42, 0.09)',
-    rowIconColor: '#0F172A',
-    rowTextColor: '#0B1220',
-    dangerColor: '#DC2626',
-    disabledColor: 'rgba(15, 23, 42, 0.40)',
-    selectedCheckColor: 'rgba(15, 23, 42, 0.58)',
-    pressedPillColor: 'rgba(255, 255, 255, 0.48)',
-    pressedPillBorderColor: 'rgba(255, 255, 255, 0.78)',
-    closeOrbIconColor: '#0B1220',
-    closeOrbPressedColor: 'rgba(15, 23, 42, 0.08)',
-    reducedTransparencyBg: 'rgba(248, 250, 252, 0.97)',
-    androidFrostedSurfaceBg: 'rgba(255, 255, 255, 0.96)',
+    handleColor: isIOS ? 'rgba(17, 24, 39, 0.26)' : T.borderMedium,
+    titleColor: T.textSub,
+    dividerColor: T.border,
+    rowIconColor: T.text,
+    rowTextColor: T.text,
+    dangerColor: T.trading.sell.primary,
+    disabledColor: T.textDimmed,
+    selectedCheckColor: T.textMuted,
+    pressedPillColor: isIOS ? 'rgba(255, 255, 255, 0.48)' : T.glass3,
+    pressedPillBorderColor: isIOS ? 'rgba(255, 255, 255, 0.78)' : T.border,
+    closeOrbIconColor: T.text,
+    closeOrbPressedColor: 'rgba(17, 24, 39, 0.08)',
+    reducedTransparencyBg: T.bgSecondary,
+    androidFrostedSurfaceBg: T.bgSecondary,
   };
 };
 
@@ -570,7 +630,9 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   const isClosingRef = useRef(false);
   const openedRevisionRef = useRef(-1);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hasWrittenHiddenRef = useRef(false);
+  // Shared values below start in their exact hidden state on mount, so no initial
+  // or background UI-runtime worklet write is needed until the sheet actually opens.
+  const hasWrittenHiddenRef = useRef(true);
 
   const hostOpacity = useSharedValue(isIOS ? 1 : 0);
   const backdropOpacity = useSharedValue(0);
@@ -701,10 +763,16 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   // Recover immediately on iOS inactive/background transitions (Control Center,
   // Notification Center, Face ID, incoming call, app switch) so a mid-drag or
   // mid-close sheet can never leave its `zIndex: 10000` overlay blocking touches.
+  // Skip redundant UI-runtime worklet dispatch when the sheet is already hidden
+  // and parked so backgrounding/trimming never schedules worklets needlessly (`RTX5-MOBILE-B`).
   useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    const isVisibleNow = getSnapshot().visible;
     if (phase === 'suspend') {
       clearCloseTimer();
       openedRevisionRef.current = -1;
+      if (!isVisibleNow && !isClosingRef.current && hasWrittenHiddenRef.current) {
+        return;
+      }
       isClosingRef.current = false;
       setIsClosing(false);
       hasWrittenHiddenRef.current = true;
@@ -717,13 +785,16 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
         entryTranslateYRef.current,
         isIOS,
       );
-      if (getSnapshot().visible) {
+      if (isVisibleNow) {
         hideQuotesSymbolActionSheet();
       }
       return;
     }
 
-    if (!getSnapshot().visible) {
+    if (!isVisibleNow) {
+      if (!isClosingRef.current && hasWrittenHiddenRef.current) {
+        return;
+      }
       isClosingRef.current = false;
       setIsClosing(false);
       hasWrittenHiddenRef.current = true;
@@ -825,6 +896,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   }, [finishAnimatedClose]);
 
   const hideImmediately = useCallback(() => {
+    hasWrittenHiddenRef.current = true;
     writeHiddenValuesOnUI(
       hostOpacity,
       backdropOpacity,
@@ -1203,8 +1275,8 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   //     `.clear` transparency or nested `GlassContainer` interference.
   //   - iOS 16–18: Full-intensity UIKit frosted `<BlurView>` (`systemThinMaterialDark`/`Light`
   //     at intensity 94/96) + frosted wash + 1px diagonal Fresnel specular rim.
-  //   - Android: High-contrast frosted translucent surface (`rgba(20, 24, 34, 0.94)` dark /
-  //     `rgba(255, 255, 255, 0.96)` light + subtle Fresnel rim) with zero BlurView/RenderEffect FBO cost.
+  //   - Android: App-theme-matched surface (`GDark.bgSecondary` #1E1E1E dark /
+  //     `GLight.bgSecondary` #FFFFFF light + neutral theme border rim) with zero BlurView/RenderEffect FBO cost.
   const renderMainGlassCard = () => {
     if (NativeGlassView) {
       return (
@@ -1292,14 +1364,17 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
               />
             )}
 
-            {/* Clean, even translucent liquid crystal glass wash (no white top shadow). */}
-            <LinearGradient
-              colors={glass.bodyGradient}
-              start={{ x: 0.5, y: 0 }}
-              end={{ x: 0.5, y: 1 }}
-              pointerEvents="none"
-              style={StyleSheet.absoluteFillObject}
-            />
+            {/* Clean, even translucent liquid crystal glass wash on iOS frosted fallback only
+                (Android and Reduce Transparency render pure app-theme surface color without tint wash). */}
+            {Platform.OS === 'ios' && !reduceTransparency ? (
+              <LinearGradient
+                colors={glass.bodyGradient}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                pointerEvents="none"
+                style={StyleSheet.absoluteFillObject}
+              />
+            ) : null}
 
             {renderCardInnerBody()}
           </View>
@@ -1502,7 +1577,7 @@ const localStyles = StyleSheet.create({
   mainCardSurface: {
     ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as const } : undefined),
     borderRadius: QUOTES_SHEET_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: Platform.OS === 'ios' ? StyleSheet.hairlineWidth : 0,
     overflow: 'hidden',
   },
 

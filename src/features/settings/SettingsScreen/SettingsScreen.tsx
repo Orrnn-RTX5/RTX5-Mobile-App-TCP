@@ -61,6 +61,7 @@ import { router } from 'expo-router';
 // Standard React Native UI building blocks and device APIs:
 import {
   Alert,
+  Image,
   Keyboard,
   Linking,
   Platform,
@@ -184,9 +185,12 @@ import { makeSettingsStyles, SETTINGS_STYLES_BY_MODE } from './styles';
 
 // Helpers and badge definitions that decide whether an account is Demo, Real, Contest, or Undefined:
 import {
+  resolveAccountEnvironmentBadgeTheme,
   resolveSettingsAccountEnvironment,
   SETTINGS_ACCOUNT_ENVIRONMENT_BADGES,
 } from './accountEnvironmentBadge';
+import { preloadAccountsScreen } from '../accountsScreenPreload';
+import { isLocalBridgePlaceholderLogoUrl } from '../../../api/superAdminBrokerLogos';
 
 // Hook that turns a boolean flag on only after a chosen delay once all preconditions are true.
 import { useDeferredActiveFlag } from '../../../hooks/useDeferredActiveFlag';
@@ -279,6 +283,9 @@ const SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS = 50;
 // Extra touch margin (in pixels) around scrollable buttons before a slight finger slide cancels a tap.
 const SETTINGS_SCROLL_PRESS_RETENTION_OFFSET = { top: 8, bottom: 8, left: 18, right: 18 } as const;
 
+// Generous touch slop for the right-edge ">" chevron so first taps register reliably on Android & iOS.
+const SETTINGS_ACCOUNT_CHEVRON_HIT_SLOP = { top: 12, bottom: 12, left: 12, right: 20 } as const;
+
 // Cohesive institutional RTX5 icon token system (replaces bright multi-color MT5 tiles).
 type SettingsIconTone = 'primary' | 'secondary' | 'danger' | 'brand';
 
@@ -335,13 +342,16 @@ const SETTINGS_ICON_PALETTES: Readonly<Record<'dark' | 'light', Record<SettingsI
   },
 };
 
-// Institutional corner-ribbon colors for the top-right account environment tag inside Card 1.
-const SETTINGS_ACCOUNT_RIBBON_COLORS = {
-  demo: { bg: '#16A34A', text: '#FFFFFF' },
-  real: { bg: '#D97706', text: '#FFFFFF' },
-  contest: { bg: '#1D4ED8', text: '#FFFFFF' },
-  unknown: { bg: '#475569', text: '#FFFFFF' },
-} as const;
+// Extracts up to 2 crisp monogram initials for the Settings account avatar fallback.
+const formatSettingsAccountInitials = (name: string): string => {
+  const words = name
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return 'AC';
+  return words.slice(0, 2).map((word) => word[0]?.toUpperCase() ?? '').join('').slice(0, 2) || 'AC';
+};
 
 // Fixed list of all Settings destination routes that can be pre-warmed and navigated to from this screen.
 const SETTINGS_READY_ROUTE_PATHS = [
@@ -460,7 +470,9 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const themeMode = pendingThemeMode ?? appliedThemeMode;
 
   const brokerId = useUserPreferences((s) => s.brokerId);
+  const brokerLogoUrl = useUserPreferences((s) => s.brokerLogoUrl);
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
+  const [accountLogoFailed, setAccountLogoFailed] = useState(false);
 
   // True only when both isLoggedIn is true AND valid accountDetails exist (gates all connected-account UI).
   const isAccountConnected = hasAuthenticatedAccountSession(isLoggedIn, accountDetails);
@@ -570,8 +582,10 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     source: accountEnvironmentSource,
   });
 
-  const accountEnvironmentLabel = SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[accountEnvironment].label;
-  const accountRibbonColors = SETTINGS_ACCOUNT_RIBBON_COLORS[accountEnvironment];
+  const accountEnvironmentBadge = resolveAccountEnvironmentBadgeTheme(
+    SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[accountEnvironment],
+    themeMode,
+  );
 
   // Seed the prominent account name from the login-available name so it shows
   // immediately instead of flashing the generic "Account" until the query lands.
@@ -583,6 +597,23 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const displayBalance = balanceToDisplay !== undefined ? fmt.price(balanceToDisplay) : '---';
   const displayCurrency = activeAccount?.currency ?? 'USD';
   const displayBrokerName = resolveAccountCompanyName(brokerConfig?.broker_name, brokerId);
+  const resolvedAccountLogoUri = useMemo(() => {
+    const candidates = [brokerConfig?.logo_url, brokerLogoUrl];
+    for (const candidate of candidates) {
+      const trimmed = String(candidate ?? '').trim();
+      if (trimmed && !isLocalBridgePlaceholderLogoUrl(trimmed)) {
+        const rewriter = (
+          globalThis as unknown as { __rtx5RewriteBridgeHttpUrl?: (value: string) => string }
+        ).__rtx5RewriteBridgeHttpUrl;
+        return typeof rewriter === 'function' ? rewriter(trimmed) : trimmed;
+      }
+    }
+    return '';
+  }, [brokerConfig?.logo_url, brokerLogoUrl]);
+
+  useEffect(() => {
+    setAccountLogoFailed(false);
+  }, [resolvedAccountLogoUri]);
 
   const setSearchActive = useUIState((s) => s.setSearchActive);
 
@@ -772,11 +803,6 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       return undefined;
     }
 
-    const prefetch = (router as PrefetchRouter).prefetch;
-    if (typeof prefetch !== 'function') {
-      return undefined;
-    }
-
     let cancelled = false;
     let timerId: ReturnType<typeof setTimeout> | null = null;
     let frameId: number | null = null;
@@ -788,7 +814,16 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
           return;
         }
 
-        warmSettingsRouteModules();
+        // Preload AccountsScreen on both Android and iOS once Settings is focused so tapping
+        // the top active account card opens Accounts immediately with zero module-parse stall.
+        if (isAccountConnected) {
+          void preloadAccountsScreen().catch(() => undefined);
+        }
+
+        const prefetch = (router as PrefetchRouter).prefetch;
+        if (typeof prefetch === 'function') {
+          warmSettingsRouteModules();
+        }
       }, SETTINGS_ROUTE_PREFETCH_DELAY_MS);
     };
 
@@ -811,7 +846,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
         globalThis.cancelAnimationFrame?.(frameId);
       }
     };
-  }, [isScreenFocused]);
+  }, [isAccountConnected, isScreenFocused]);
 
   useEffect(() => {
     if (!isScreenFocused) {
@@ -867,6 +902,10 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     if (routePath === '/register-entry' || routePath === '/register') {
       scheduleRegisterScreenWarmupAfterTouch();
       return;
+    }
+
+    if (routePath === '/settings/accounts') {
+      void preloadAccountsScreen().catch(() => undefined);
     }
 
     warmSettingsRouteModules();
@@ -1113,8 +1152,8 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     borderRadius: 24,
   };
 
-  // Formatted login-server subtitle matching the centered MT5-style profile header.
-  const accountLoginServerLine = `${accountDetails?.id || '---'} - ${accountDetails?.server || t('Server')}`;
+  // Formatted login · server subtitle for the active account profile header.
+  const accountLoginServerLine = `${accountDetails?.id || '---'} · ${accountDetails?.server || t('Server')}`;
 
   // ---- C7. SCREEN UI (JSX) -------------------------------------------------
 
@@ -1246,74 +1285,119 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
           {/* Main inset-grouped Settings content (unmounted while searching to avoid hidden card-tree RAM) */}
           {!isSearching ? (
           <View>
-            {/* Card 1: Centered Active Account Header (when connected) + New Account + Economic Calendar */}
+            {/* Card 1: Institutional Active Account Header (when connected) + New Account + Economic Calendar */}
             <View style={[styles.groupCard, styles.cardShadow]}>
               {isAccountConnected ? (
-                <FastPressable
-                  onPress={() => openReadySettingsRoute('/settings/accounts')}
-                  onPressIn={() => prepareReadySettingsRoute('/settings/accounts')}
-                  pressRetentionOffset={SETTINGS_SCROLL_PRESS_RETENTION_OFFSET}
-                  unstable_pressDelay={0}
-                  android_ripple={{ color: themeMode === 'dark' ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.06)' }}
-                  latencyLabel="settings.accounts.open"
-                  latencyBudgetMs={SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS}
-                  style={({ pressed }) => [styles.accountCard, pressed && styles.accountCardPressed]}
-                  accessibilityRole="button"
-                >
-                  {/* Top-right diagonal Demo / Real / Contest / Undefined ribbon */}
-                  <View
-                    style={[
-                      styles.ribbonContainer,
-                      { backgroundColor: accountRibbonColors.bg },
-                    ]}
+                <View style={styles.accountCard}>
+                  <FastPressable
+                    onPress={() => openReadySettingsRoute('/settings/accounts')}
+                    onPressIn={() => prepareReadySettingsRoute('/settings/accounts')}
+                    pressRetentionOffset={SETTINGS_SCROLL_PRESS_RETENTION_OFFSET}
+                    unstable_pressDelay={0}
+                    android_ripple={{ color: themeMode === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.045)' }}
+                    latencyLabel="settings.accounts.open"
+                    latencyBudgetMs={SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS}
+                    style={({ pressed }) => [styles.accountCardMain, pressed && styles.accountCardPressed]}
+                    accessibilityRole="button"
                   >
-                    <Text
-                      style={[styles.ribbonText, { color: accountRibbonColors.text }]}
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.72}
-                      allowFontScaling={false}
+                    <View
+                      style={[
+                        styles.accountAvatarWrap,
+                        resolvedAccountLogoUri && !accountLogoFailed ? styles.accountAvatarLogoWrap : null,
+                      ]}
                     >
-                      {t(accountEnvironmentLabel)}
-                    </Text>
-                  </View>
+                      {resolvedAccountLogoUri && !accountLogoFailed ? (
+                        <Image
+                          source={{ uri: resolvedAccountLogoUri }}
+                          style={styles.accountAvatarImage}
+                          resizeMode="contain"
+                          onError={() => setAccountLogoFailed(true)}
+                        />
+                      ) : (
+                        <Text style={styles.accountAvatarInitials} allowFontScaling={false}>
+                          {formatSettingsAccountInitials(displayAccountName || displayBrokerName || '')}
+                        </Text>
+                      )}
+                    </View>
 
-                  {/* Centered account identity stack */}
-                  <View style={styles.accountProfileTextStack}>
-                    <Text
-                      style={styles.accName}
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.82}
-                    >
-                      {displayAccountName}
-                    </Text>
+                    <View style={styles.accountIdentityCol}>
+                      <View style={styles.accountNameRow}>
+                        <Text
+                          style={styles.accName}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                        >
+                          {displayAccountName}
+                        </Text>
 
-                    {displayBrokerName ? (
-                      <Text style={styles.accCompany} numberOfLines={1} ellipsizeMode="tail">
-                        {displayBrokerName}
-                      </Text>
-                    ) : null}
+                        <View
+                          style={[
+                            styles.accountEnvBadge,
+                            { backgroundColor: accountEnvironmentBadge.backgroundColor },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.accountEnvBadgeText,
+                              { color: accountEnvironmentBadge.color },
+                            ]}
+                            numberOfLines={1}
+                            allowFontScaling={false}
+                          >
+                            {t(accountEnvironmentBadge.label)}
+                          </Text>
+                        </View>
+                      </View>
 
-                    <Text
-                      style={styles.accServer}
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.82}
-                    >
-                      {accountLoginServerLine}
-                    </Text>
+                      <View style={styles.accountMetaRow}>
+                        <Text
+                          style={styles.accServer}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                        >
+                          {accountLoginServerLine}
+                        </Text>
+                        {displayBrokerName &&
+                          displayBrokerName.trim().toLowerCase() !== (accountDetails?.server ?? '').trim().toLowerCase() ? (
+                            <Text style={styles.accCompany} numberOfLines={1} ellipsizeMode="tail">
+                              {`· ${displayBrokerName}`}
+                            </Text>
+                          ) : null}
+                      </View>
 
-                    <Text style={styles.accBalanceLine} numberOfLines={1}>
-                      {`${displayBalance} ${displayCurrency}`}
-                    </Text>
-                  </View>
+                      <View style={styles.accountBalanceRow}>
+                        <Text
+                          style={styles.accBalanceValue}
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.85}
+                        >
+                          {displayBalance}
+                        </Text>
+                        <Text style={styles.accBalanceCurrency} numberOfLines={1}>
+                          {displayCurrency}
+                        </Text>
+                      </View>
+                    </View>
+                  </FastPressable>
 
-                  {/* Right-aligned disclosure chevron */}
-                  <View style={styles.accountChevronWrap} pointerEvents="none">
-                    <Ionicons name="chevron-forward" size={17} color={rowChevronColor} />
-                  </View>
-                </FastPressable>
+                  {/* Dedicated right-edge ">" touch target mirroring History's first-tap fix */}
+                  <FastPressable
+                    testID="settings-account-chevron-button"
+                    onPress={() => openReadySettingsRoute('/settings/accounts')}
+                    activateOnPressIn={Platform.OS !== 'ios'}
+                    activateOnTouchStart={Platform.OS !== 'ios'}
+                    latencyLabel="settings.accounts.chevron.open"
+                    latencyBudgetMs={SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS}
+                    unstable_pressDelay={0}
+                    hitSlop={SETTINGS_ACCOUNT_CHEVRON_HIT_SLOP}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('Accounts')}
+                    style={({ pressed }) => [styles.accountChevronButton, pressed && styles.accountChevronButtonPressed]}
+                  >
+                    <Ionicons name="chevron-forward" size={18} color={rowChevronColor} />
+                  </FastPressable>
+                </View>
               ) : null}
 
               {isAccountConnected ? <View style={styles.accountHeaderDivider} /> : null}

@@ -29,8 +29,10 @@ import type { NormalizedQuoteFeedUpdate } from '../api/ws/quoteTickNormalizer';
 import { normalizeQuoteTickTimestampToMs } from '../api/ws/quoteTimestamp';
 import { isQuoteStatusExecutable } from './quotePolicy';
 
-// Per-symbol ordering cursor recording the last accepted tick's timestamp, sequence, tickId, bid, and ask.
+// Per-symbol ordering cursor recording the last accepted tick's source revision,
+// timestamp, sequence, tickId, bid, and ask.
 export type QuoteOrderCursor = Readonly<{
+  sourceRevision?: number;
   timestampMs: number;
   sequence?: number;
   tickId?: string;
@@ -48,6 +50,7 @@ export type QuoteStreamAcceptance =
     | 'wrong_broker'
     | 'wrong_account'
     | 'wrong_epoch'
+    | 'stale_source_revision'
     | 'backward_time'
     | 'lower_sequence'
     | 'duplicate';
@@ -102,6 +105,12 @@ const parseSequence = (value: string | number | undefined): number | undefined =
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
 };
 
+// Parses `value` into a positive safe integer source revision, or `undefined` if absent/invalid.
+const parseSourceRevision = (value: number | undefined): number | undefined =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+    ? value
+    : undefined;
+
 // Evaluates whether a normalized quote tick belongs to `identity` and advances smoothly past `previous`.
 export const evaluateQuoteStreamTick = (
   // Raw incoming payload object (inspected for optional broker/account/epoch fields).
@@ -140,14 +149,56 @@ export const evaluateQuoteStreamTick = (
     return { accepted: false, reason: 'wrong_epoch' };
   }
 
-  // Normalize tick timestamp to milliseconds (falling back to `receivedAt`), sequence, and optional `tickId`.
-  const timestampMs = normalizeQuoteTickTimestampToMs(update.timestamp) ?? receivedAt;
+  // Normalize tick timestamp to milliseconds (falling back to `receivedAt`), source revision,
+  // sequence, and optional `tickId`.
+  let timestampMs = normalizeQuoteTickTimestampToMs(update.timestamp) ?? receivedAt;
+  const sourceRevision = parseSourceRevision(update.sourceRevision);
   const sequence = parseSequence(update.sequence);
   const tickId = update.tickId?.trim() || undefined;
   const executable = isQuoteStatusExecutable(update);
 
-  // If a `previous` cursor exists for this symbol, enforce monotonic time, sequence, and deduplication.
-  if (previous) {
+  // If a `previous` cursor exists for this symbol, follow the backend's ordering contract
+  // (`tick_bridge.go` `compare_payload_order`):
+  //   1. `source_revision` is authoritative across quote-source/LP failovers:
+  //      - lower revision is strictly fenced (`stale_source_revision`);
+  //      - higher revision supersedes the old source's clock/sequence baseline immediately.
+  //   2. Within the same revision (or when revision is absent), enforce monotonic time,
+  //      sequence, and deduplication.
+  let sourceRevisionAdvanced = false;
+  if (
+    previous &&
+    sourceRevision !== undefined &&
+    previous.sourceRevision !== undefined &&
+    sourceRevision !== previous.sourceRevision
+  ) {
+    if (sourceRevision < previous.sourceRevision) {
+      return { accepted: false, reason: 'stale_source_revision' };
+    }
+    sourceRevisionAdvanced = true;
+  }
+
+  if (previous && !sourceRevisionAdvanced) {
+    // Mixed-resolution tolerance: when a prior snapshot/tick carried millisecond
+    // precision (e.g. `1790241466611`) and the next incremental tick arrives in
+    // the exact same UTC second with Unix-second resolution (`1790241466` ->
+    // `1790241466000`), clamp to `previous.timestampMs` instead of falsely
+    // rejecting it as `backward_time`. Earlier seconds still reject as backward.
+    if (timestampMs < previous.timestampMs) {
+      const rawNumericTimestamp =
+        typeof update.timestamp === 'number' && Number.isFinite(update.timestamp)
+          ? update.timestamp
+          : null;
+      const isSameSecondUnixTruncation =
+        rawNumericTimestamp !== null &&
+        rawNumericTimestamp > 0 &&
+        rawNumericTimestamp < 1e11 &&
+        previous.timestampMs - timestampMs < 1_000 &&
+        Math.floor(timestampMs / 1_000) === Math.floor(previous.timestampMs / 1_000);
+      if (isSameSecondUnixTruncation) {
+        timestampMs = previous.timestampMs;
+      }
+    }
+
     // Reject ticks whose timestamp is older than the previous accepted tick.
     if (timestampMs < previous.timestampMs) {
       return { accepted: false, reason: 'backward_time' };
@@ -186,6 +237,7 @@ export const evaluateQuoteStreamTick = (
   return {
     accepted: true,
     cursor: Object.freeze({
+      ...(sourceRevision === undefined ? {} : { sourceRevision }),
       timestampMs,
       ...(sequence === undefined ? {} : { sequence }),
       ...(tickId ? { tickId } : {}),

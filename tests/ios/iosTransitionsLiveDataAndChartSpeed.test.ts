@@ -134,8 +134,8 @@ test('iOS live quote socket, public socket, and chart live candle pipeline avoid
 
   // 4. One closed/stale watchlist symbol cannot poison global feed health while live symbols are actively ticking.
   assert.match(quotesWs, /private lastFreshAcceptableTickAt = 0;/);
-  assert.match(quotesWs, /const QUOTE_WS_STALE_TICK_HEALTH_SUPPRESS_MS = 4_000;/);
-  assert.match(quotesWs, /receivedAt - this\.lastFreshAcceptableTickAt > QUOTE_WS_STALE_TICK_HEALTH_SUPPRESS_MS/);
+  assert.match(quotesWs, /const QUOTE_WS_STALE_TICK_HEALTH_SUPPRESS_MS = FEED_LOCAL_TICK_STALE_AFTER_MS;/);
+  assert.match(quotesWs, /receivedAt - this\.lastFreshAcceptableTickAt > getStaleTickHealthSuppressMs\(\)/);
 
   // 5. Chart WebView runtime initializes active during iOS 'inactive', caps scroll-pause live-paint deferral,
   //    refreshes flat-bid heartbeats, tightens touch failsafe, and aligns LIVE_COUNTDOWN_STALE_MS to 15s.
@@ -186,21 +186,19 @@ test('iOS and Android Sidebar, Settings, Order Ticket, and Quote Info routes use
   const brokersScreen = readSource('src/features/settings/BrokersScreen/BrokersScreen.tsx');
   const orderTicket = readSource('src/features/trade/OrderTicketScreen.tsx');
   const quotesScreen = readSource('src/features/quotes/QuotesScreen.tsx');
-  const symbolDetails = readSource('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx');
   const backButton = readSource('src/ui/components/IosSettingsStackBackButton.tsx');
 
-  // 1. Order Ticket, Quote Details/Properties/Stats, and Close/Modify Position routes all use
+  // 1. Properties/Stats and Close/Modify Position routes use
   //    NO_HEADER_NONE_ANIM_SCREEN_OPTIONS (iOS `ios_from_right` + left-edge swipe-back;
   //    Android built-in `default` ScreenStackFragment transition with `containedTransparentModal`).
+  //    Order Ticket is the exception: it shares History Filter's sheet options below.
   assert.match(
     rootLayout,
     /NO_HEADER_NONE_ANIM_SCREEN_OPTIONS =[\s\S]*?animation: 'ios_from_right'[\s\S]*?animation: 'default'[\s\S]*?presentation: 'containedTransparentModal'/,
   );
   for (const routeName of [
-    'quotes/details',
     'quotes/properties',
     'quotes/market-statistics',
-    'trade/order-ticket',
     'trade/close-position',
     'trade/close-by',
     'trade/modify-position',
@@ -211,6 +209,20 @@ test('iOS and Android Sidebar, Settings, Order Ticket, and Quote Info routes use
       `${routeName} must use NO_HEADER_NONE_ANIM_SCREEN_OPTIONS for native iOS & Android transitions`,
     );
   }
+  assert.match(
+    rootLayout,
+    /<Stack\.Screen name='trade\/order-ticket' options=\{orderTicketSheetOptions\} \/>/,
+    'trade/order-ticket must use orderTicketSheetOptions matching historyFilterSheetOptions',
+  );
+  const orderTicketSheetOpts = rootLayout.slice(
+    rootLayout.indexOf('const orderTicketSheetOptions'),
+    rootLayout.indexOf('const brokersScreenOptions'),
+  );
+  assert.match(orderTicketSheetOpts, /presentation: 'formSheet' as const/);
+  assert.match(orderTicketSheetOpts, /sheetGrabberVisible: true/);
+  assert.match(orderTicketSheetOpts, /sheetAllowedDetents: \[0\.75, 1\.0\]/);
+  assert.match(orderTicketSheetOpts, /animation: 'default' as const/);
+  assert.match(orderTicketSheetOpts, /presentation: 'containedTransparentModal' as const/);
 
   // 2. Sidebar Drawer pushes detail destinations directly onto built-in native Expo Router Stack screens
   //    (matching SettingsScreen), slides closed cleanly on UI-thread Reanimated `translateX` + RNGH `Gesture.Pan()`
@@ -249,20 +261,22 @@ test('iOS and Android Sidebar, Settings, Order Ticket, and Quote Info routes use
   assert.match(settingsScreen, /router\.navigate\('\/\(tabs\)\/chart'\)/);
   assert.doesNotMatch(settingsScreen, /router\.push\('\/chart\/settings'\)/);
   assert.match(settingsScreen, /router\.push\(\{ pathname: '\/settings\/contact-developer' \}\)/);
-  assert.match(aboutScreen, /router\.push\(\{ pathname: '\/settings\/legal', params: \{ document: 'privacy' \} \}\)/);
+  assert.match(aboutScreen, /resolveLegalUrl\(getConfiguredPrivacyPolicyUrl\(\), RTX5_PRIVACY_POLICY_URL\)/);
+  assert.match(aboutScreen, /Linking\.openURL\(privacyPolicyUrl\)/);
   assert.match(newsScreen, /BackHandler\.addEventListener\('hardwareBackPress'/);
   assert.match(chartSettings, /if \(!hosted && \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\)\) \{\s*router\.push\(IOS_CHART_CONFIG_ROUTES\[destination\] as any\)/);
   assert.match(brokersScreen, /if \(!returnToHostedAccounts && \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\)\) \{\s*safeRouterBack\(routerInstance, '\/\(tabs\)\/quotes'\);/);
   assert.match(backButton, /name=\{Platform\.OS === 'ios' \? 'chevron-back' : 'arrow-back'\}/);
 
-  // 4. Order Ticket paints its lightweight launch preview on Frame 0 on both iOS and Android while
-  //    the OS native Stack transition runs, caches its StyleSheet, keeps pixels painted during pop,
-  //    pops immediately on Back, and opens directly via native Stack push from Quotes & Quote Details.
+  // 4. Order Ticket mounts its interactive content atomically on Frame 0 on both iOS and Android
+  //    (`contentReady` is synchronously true at a 0ms delay when focused; the launch shell is only
+  //    the `!contentReady` fallback, never a timed first frame), caches its StyleSheet,
+  //    keeps pixels painted during pop, pops immediately on Back, and opens directly via native Stack push from Quotes & Quote Details.
   assert.match(orderTicket, /const isNativeMobileOrderTicket = Platform\.OS === 'ios' \|\| Platform\.OS === 'android';/);
-  assert.match(orderTicket, /const \[iosInteractiveReady, setIosInteractiveReady\] = useState\(!isNativeMobileOrderTicket\)/);
+  assert.doesNotMatch(orderTicket, /setIosInteractiveReady/);
+  assert.match(orderTicket, /if \(!contentReady\) \{\s*return <OrderTicketInitialShell \/>;\s*\}\s*return <OrderTicketInteractiveContent \/>;/);
   assert.match(orderTicket, /if \(!isScreenFocused && !isNativeMobileOrderTicket\) \{\s*return null;\s*\}/);
   assert.match(orderTicket, /let cachedDarkOrderTicketStyles:/);
   assert.match(orderTicket, /if \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\) \{\s*safeRouterBack\(router, originHref\);\s*return;\s*\}/);
   assert.match(quotesScreen, /if \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\) \{[\s\S]{0,360}router\.push\(\{ pathname: '\/trade\/order-ticket', params: \{ symbol: sym, origin: 'quotes' \} \}\)/);
-  assert.match(symbolDetails, /if \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\) \{[\s\S]{0,360}router\.push\(\{ pathname: '\/trade\/order-ticket', params: \{ symbol, origin: 'quotes' \} \}\)/);
 });

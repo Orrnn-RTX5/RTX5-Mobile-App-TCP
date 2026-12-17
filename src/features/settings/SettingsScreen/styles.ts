@@ -104,96 +104,166 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
 
     // --- Active Account Profile Header (Embedded at Top of Card 1) ---
     accountCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
       position: 'relative',
       overflow: 'hidden',
-      paddingTop: 18,
-      paddingBottom: 18,
-      paddingHorizontal: 42,
+    },
+
+    accountCardMain: {
+      flex: 1,
+      minWidth: 0,
+      flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'center',
+      gap: 12,
+      paddingTop: 15,
+      paddingBottom: 15,
+      paddingLeft: 16,
+      paddingRight: 8,
     },
 
     accountCardPressed: {
-      backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(15, 23, 42, 0.04)',
+      backgroundColor: isDark ? 'rgba(255,255,255,0.045)' : 'rgba(15, 23, 42, 0.035)',
     },
 
-    ribbonContainer: {
-      position: 'absolute',
-      top: 3,
-      right: -46,
-      width: 126,
-      height: 28,
-      justifyContent: 'center',
+    accountAvatarWrap: {
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.07)',
       alignItems: 'center',
-      paddingTop: 6,
-      transform: [{ rotate: '45deg' }],
-      zIndex: 10,
+      justifyContent: 'center',
+      overflow: 'hidden',
+      flexShrink: 0,
     },
 
-    ribbonText: {
-      fontSize: FONT_SIZE.xs,
-      fontWeight: FONT_WEIGHT.uiSemibold,
-      letterSpacing: LETTER_SPACING.badge,
-      textAlign: 'center',
+    accountAvatarLogoWrap: {
+      backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#FFFFFF',
+      borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15, 23, 42, 0.09)',
+    },
+
+    accountAvatarImage: {
+      width: 26,
+      height: 26,
+    },
+
+    accountAvatarInitials: {
+      color: primaryText,
+      fontSize: FONT_SIZE.md,
+      lineHeight: 19,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.2,
       ...TEXT_METRICS,
     },
 
-    accountProfileTextStack: {
-      alignItems: 'center',
+    accountIdentityCol: {
+      flex: 1,
+      minWidth: 0,
       justifyContent: 'center',
-      width: '100%',
+    },
+
+    accountNameRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      minWidth: 0,
     },
 
     accName: {
       color: primaryText,
-      fontSize: FONT_SIZE.heading,
-      lineHeight: 24,
-      fontWeight: FONT_WEIGHT.uiSemibold,
+      fontSize: FONT_SIZE.titleSm,
+      lineHeight: 22,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: -0.25,
-      textAlign: 'center',
+      flexShrink: 1,
+      ...TEXT_METRICS,
+    },
+
+    accountEnvBadge: {
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: 6,
+      flexShrink: 0,
+    },
+
+    accountEnvBadgeText: {
+      fontSize: FONT_SIZE.micro,
+      lineHeight: 13,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.1,
+      ...TEXT_METRICS,
+    },
+
+    accountMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      marginTop: 2,
+      minWidth: 0,
+    },
+
+    accServer: {
+      color: secondaryText,
+      fontSize: FONT_SIZE.sm,
+      lineHeight: LINE_HEIGHT.sm,
+      fontWeight: FONT_WEIGHT.regular,
+      fontVariant: TABULAR_NUMS,
+      flexShrink: 1,
       ...TEXT_METRICS,
     },
 
     accCompany: {
       color: secondaryText,
-      fontSize: FONT_SIZE.base,
-      lineHeight: LINE_HEIGHT.base,
+      fontSize: FONT_SIZE.sm,
+      lineHeight: LINE_HEIGHT.sm,
       fontWeight: FONT_WEIGHT.regular,
-      textAlign: 'center',
-      marginTop: 2,
+      flexShrink: 1,
       ...TEXT_METRICS,
     },
 
-    accServer: {
-      color: isDark ? SETTINGS_DARK_ACCOUNT_META_TEXT : '#374151',
-      fontSize: FONT_SIZE.base,
-      lineHeight: LINE_HEIGHT.base,
-      fontWeight: FONT_WEIGHT.regular,
+    accountBalanceRow: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      gap: 4,
+      marginTop: 6,
+      minWidth: 0,
+    },
+
+    accBalanceValue: {
+      color: primaryText,
+      fontSize: FONT_SIZE.lg,
+      lineHeight: 20,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: TABULAR_NUMS,
-      textAlign: 'center',
-      marginTop: 8,
+      letterSpacing: -0.2,
+      flexShrink: 1,
       ...TEXT_METRICS,
     },
 
-    accBalanceLine: {
+    accBalanceCurrency: {
       color: secondaryText,
-      fontSize: FONT_SIZE.md,
-      lineHeight: LINE_HEIGHT.md,
-      fontWeight: FONT_WEIGHT.regular,
-      fontVariant: TABULAR_NUMS,
-      textAlign: 'center',
-      marginTop: 2,
+      fontSize: FONT_SIZE.xs,
+      lineHeight: 15,
+      fontWeight: FONT_WEIGHT.medium,
+      letterSpacing: 0.2,
+      flexShrink: 0,
       ...TEXT_METRICS,
     },
 
-    accountChevronWrap: {
-      position: 'absolute',
-      right: 16,
-      top: 0,
-      bottom: 0,
-      justifyContent: 'center',
+    accountChevronButton: {
+      width: 48,
+      alignSelf: 'stretch',
+      minHeight: 44,
+      paddingRight: 4,
       alignItems: 'center',
-      zIndex: 2,
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+
+    accountChevronButtonPressed: {
+      backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15, 23, 42, 0.04)',
     },
 
     accountHeaderDivider: {

@@ -89,17 +89,24 @@ import (
 // cannot pile up unbounded OS threads (512 KiB - 1 MiB stack each) under reconnect loops.
 var nat64ResolveSem = make(chan struct{}, 2)
 
+// dialTCPNoSigPipe dials with SO_NOSIGPIPE=1 (Darwin/iOS) so writes to
+// OS-reclaimed sockets return EPIPE instead of a fatal SIGPIPE.
+func dialTCPNoSigPipe(addr string, timeout time.Duration) (net.Conn, error) {
+	d := net.Dialer{Timeout: timeout, Control: setSocketNoSigPipeControl}
+	return d.DialContext(context.Background(), "tcp", addr)
+}
+
 func dialPlatformTCP(addr string, timeout time.Duration) (net.Conn, error) {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
 	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
 	if err != nil || host == "" || port == "" {
-		return net.DialTimeout("tcp", addr, timeout)
+		return dialTCPNoSigPipe(addr, timeout)
 	}
 	// Loopback addresses do not need NAT64 synthesis.
 	if host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost") {
-		return net.DialTimeout("tcp", addr, timeout)
+		return dialTCPNoSigPipe(addr, timeout)
 	}
 
 	startedAt := time.Now()
@@ -118,7 +125,7 @@ func dialPlatformTCP(addr string, timeout time.Duration) (net.Conn, error) {
 	case nat64ResolveSem <- struct{}{}:
 	default:
 		// Both NAT64 resolver slots are already blocked in DNS; dial directly without spawning more pthreads.
-		return net.DialTimeout("tcp", addr, timeout)
+		return dialTCPNoSigPipe(addr, timeout)
 	}
 
 	type nat64Result struct {
@@ -146,7 +153,7 @@ func dialPlatformTCP(addr string, timeout time.Duration) (net.Conn, error) {
 	select {
 	case res := <-resCh:
 		if res.rc != 0 || res.csv == "" {
-			return net.DialTimeout("tcp", addr, timeout)
+			return dialTCPNoSigPipe(addr, timeout)
 		}
 		resolvedCSV = res.csv
 	case <-time.After(resolveBudget):
@@ -154,7 +161,7 @@ func dialPlatformTCP(addr string, timeout time.Duration) (net.Conn, error) {
 		if remaining < time.Second {
 			remaining = time.Second
 		}
-		return net.DialTimeout("tcp", addr, remaining)
+		return dialTCPNoSigPipe(addr, remaining)
 	}
 
 	rawIPs := strings.Split(resolvedCSV, ",")
@@ -184,10 +191,10 @@ func dialPlatformTCP(addr string, timeout time.Duration) (net.Conn, error) {
 	}
 
 	if len(targets) == 0 {
-		return net.DialTimeout("tcp", addr, remaining)
+		return dialTCPNoSigPipe(addr, remaining)
 	}
 	if len(targets) == 1 {
-		return net.DialTimeout("tcp", targets[0], remaining)
+		return dialTCPNoSigPipe(targets[0], remaining)
 	}
 
 	// RFC 8305-style staggered Happy Eyeballs: launch the primary target (e.g.
@@ -207,7 +214,7 @@ func dialPlatformTCP(addr string, timeout time.Duration) (net.Conn, error) {
 
 	startAttempt := func(target string) {
 		go func(t string) {
-			var d net.Dialer
+			d := net.Dialer{Control: setSocketNoSigPipeControl}
 			conn, derr := d.DialContext(ctx, "tcp", t)
 			attemptCh <- dialAttemptResult{conn: conn, err: derr}
 		}(target)
@@ -302,5 +309,5 @@ func dialPlatformTCP(addr string, timeout time.Duration) (net.Conn, error) {
 	if lastErr != nil {
 		return nil, lastErr
 	}
-	return net.DialTimeout("tcp", addr, remaining)
+	return dialTCPNoSigPipe(addr, remaining)
 }

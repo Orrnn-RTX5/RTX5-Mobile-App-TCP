@@ -44,7 +44,7 @@ import { hasProtectedPositionsMutation } from '../state/positionsMutationBarrier
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 // Import order API methods and request/response DTO types.
-import { ordersApi, type PlaceOrderPayload, type PlaceOrderResponse } from '../api/orders';
+import { ordersApi, type LoginOrder, type PlaceOrderPayload, type PlaceOrderResponse } from '../api/orders';
 
 // Import typed error thrown when a broker session changes while an order is in flight.
 import { StaleBrokerSessionError } from '../api/brokerApi';
@@ -168,6 +168,39 @@ const resolvePollingRefetchInterval = (
   };
 };
 
+// Reuses the previous order-history array reference when a focus or 30s refresh returns
+// identical rows, preventing `structuralSharing: false` from remapping and blinking the
+// History Orders list when nothing changed on the server.
+export function reuseUnchangedLoginOrders(
+  previous: LoginOrder[] | undefined,
+  next: LoginOrder[],
+): LoginOrder[] {
+  if (!previous || previous.length !== next.length) return next;
+  for (let i = 0; i < next.length; i += 1) {
+    const a = previous[i];
+    const b = next[i];
+    if (a === b) continue;
+    if (
+      a.ticket !== b.ticket ||
+      a.account_login !== b.account_login ||
+      a.symbol !== b.symbol ||
+      a.type !== b.type ||
+      a.side !== b.side ||
+      a.volume !== b.volume ||
+      a.price_open !== b.price_open ||
+      a.price_sl !== b.price_sl ||
+      a.price_tp !== b.price_tp ||
+      a.status !== b.status ||
+      a.time_setup !== b.time_setup ||
+      a.time_done !== b.time_done ||
+      a.comment !== b.comment
+    ) {
+      return next;
+    }
+  }
+  return previous;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // TanStack Query hook for login-based order history.
 // Uses GET /api/v2/orders/{login} — returns orders for a specific MT5 account.
@@ -219,15 +252,20 @@ export function useOrdersByLoginQuery(
     [cacheNamespace, login, queryClient],
   );
 
+  // Key the cache entry by session namespace, login, and optional `from`/`to` bounds.
+  const queryKey = [...getOrdersByLoginQueryKey(cacheNamespace, login), options.from, options.to] as const;
+
   // Register and return the TanStack Query observer for order history.
   return useQuery({
-    // Key the cache entry by session namespace, login, and optional `from`/`to` bounds.
-    queryKey: [...getOrdersByLoginQueryKey(cacheNamespace, login), options.from, options.to],
+    queryKey,
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
-
-      // Contract 6.4: paged /account/orders first, /orders/{login} fallback.
-      () => ordersApi.getOrderHistory(login!, { from: options.from, to: options.to }),
+      async () => {
+        const existing = queryClient.getQueryData?.<LoginOrder[]>(queryKey);
+        // Contract 6.4: paged /account/orders first, /orders/{login} fallback.
+        const fetched = await ordersApi.getOrderHistory(login!, { from: options.from, to: options.to });
+        return reuseUnchangedLoginOrders(existing, fetched);
+      },
     ),
 
     // Seed initial render from `previousData` or from the pre-warmed unfiltered orders cache for the same session + login.

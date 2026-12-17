@@ -94,6 +94,7 @@ const createRuntime = () => {
     'upsertOverlayDomNode', 'pruneOverlayDomNodes',
     'resolveTradeOverlayPaneBounds', 'isTradeOverlayYInsidePane',
     'resolveAnchoredOverlayLabelLane', 'applyAnchoredOverlayLabelLane',
+    'isStopLossOrTakeProfitOverlayLine',
     'applyPendingOrderDraftLabelLayout', 'renderPendingOrderDraftAdornment',
     'resolveAnchoredOverlayLabelTops', 'resolveAnchoredOverlayRowY',
     'resolveOverlayDomLineBorderStyle', 'renderAnchoredTradeLine',

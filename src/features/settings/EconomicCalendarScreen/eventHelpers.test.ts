@@ -43,6 +43,7 @@ const {
   COUNTRY_COLORS,
   formatCalendarUtcClock,
   formatHistoryReleaseDate,
+  getCurrentWeekDays,
   getDayRelativeTag,
   getEventsForTab,
   getTabEventCounts,
@@ -175,6 +176,30 @@ test('getEventsForTab includes dateKey and sorts events within a day', () => {
 
   const week = getEventsForTab('This Week', events);
   assert.equal(week[0].dateKey, today);
+});
+
+test('getCurrentWeekDays returns all 7 Mon-Sun UTC days with today flagged', () => {
+  const wedDays = getCurrentWeekDays(new Date(Date.UTC(2026, 11, 16, 12, 0)));
+  assert.equal(wedDays.length, 7);
+  assert.deepEqual(
+    Array.from(wedDays, (d: any) => `${d.weekday}:${d.dayNum}:${d.dateKey}`),
+    [
+      'MON:14:2026-12-14',
+      'TUE:15:2026-12-15',
+      'WED:16:2026-12-16',
+      'THU:17:2026-12-17',
+      'FRI:18:2026-12-18',
+      'SAT:19:2026-12-19',
+      'SUN:20:2026-12-20',
+    ],
+  );
+  assert.deepEqual(Array.from(wedDays, (d: any) => d.isToday), [false, false, true, false, false, false, false]);
+
+  // On Sunday, the week still runs Monday through Sunday with Sunday marked today.
+  const sunDays = getCurrentWeekDays(new Date(Date.UTC(2026, 11, 20, 12, 0)));
+  assert.equal(sunDays[0].dateKey, '2026-12-14');
+  assert.equal(sunDays[6].dateKey, '2026-12-20');
+  assert.equal(sunDays[6].isToday, true);
 });
 
 test('resolveEventMetricDiff honors backend surprise direction for forecast', () => {

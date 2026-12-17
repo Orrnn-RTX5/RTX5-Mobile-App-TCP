@@ -20,15 +20,6 @@
  * taps never pay the heavy screen mounts inside the navigation commit; these
  * loaders are also warmed at boot by actionRouteWarmup.
  */
-// Cache key for the Symbol Details ("Quote Details") screen.
-export const SYMBOL_DETAILS_ROUTE_MODULE_CACHE_KEY = 'quotes/details';
-
-/**
- * Loads the Symbol Details ("Quote Details") screen code and returns the screen component.
- */
-export const loadSymbolDetailsScreenRoute = () =>
-  import('./SymbolDetailsScreen').then((module) => module.SymbolDetailsScreen);
-
 // Cache key for the Symbol Properties (Contract Specification) screen.
 export const SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY = 'quotes/properties';
 

@@ -2,17 +2,36 @@
 // FILE: src/features/chart/components/OneClickRiskDisclaimerOverlay.tsx
 //
 // What this file does in the UI (in simple words):
-// Renders a concise, theme-adaptive "One-Click Trading" risk disclaimer popup
-// with "Reject" and "Accept" actions when the user takes their first One-Click
-// trade or enables One-Click Trading on the Chart / Trade screens.
+// Renders a compact, theme-adaptive "One-Click Trading" confirmation dialog
+// with "Reject" and "Accept" actions when the user enables One-Click Trading
+// or taps a One-Click order for the first time.
+// Always matches the active in-app Light or Dark theme on Android, iOS, and Web.
 // =============================================================================
 
-import React, { memo, useEffect, useRef } from 'react';
-import { Alert, BackHandler, Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import React, { memo, useEffect } from 'react';
+import {
+  BackHandler,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
-import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
+import {
+  FONT_SIZE,
+  FONT_WEIGHT,
+  LETTER_SPACING,
+  LINE_HEIGHT,
+  MAX_FONT_SIZE_MULTIPLIER,
+  TEXT_METRICS,
+} from '../../../ui/theme/typography';
+import { getOneClickDialogPalette } from '../../trade/oneClickDialogTheme';
 
 // Callback invoked once after the user taps "Accept" on the disclaimer popup.
 export type OneClickDisclaimerConfirmCallback = () => void;
@@ -72,7 +91,7 @@ export function subscribeOneClickRiskDisclaimer(
   };
 }
 
-// Props for the centered One-Click Trading risk disclaimer dialog component.
+// Props for the centered One-Click Trading confirmation dialog component.
 export type OneClickRiskDisclaimerOverlayProps = Readonly<{
   visible: boolean;
   isDark: boolean;
@@ -80,92 +99,49 @@ export type OneClickRiskDisclaimerOverlayProps = Readonly<{
   onAccept: () => void;
 }>;
 
-// Renders the dimmed backdrop and centered Reject / Accept confirmation card
-// warning users that One-Click orders execute immediately with no review step.
+// Zero-cost outer wrapper so hidden screens never subscribe to viewport/safe-area updates.
 export const OneClickRiskDisclaimerOverlay = memo(function OneClickRiskDisclaimerOverlay({
   visible,
   isDark,
   onCancel,
   onAccept,
 }: OneClickRiskDisclaimerOverlayProps) {
+  if (!visible) {
+    return null;
+  }
+
+  return (
+    <PresentedOneClickRiskDisclaimerOverlay
+      isDark={isDark}
+      onCancel={onCancel}
+      onAccept={onAccept}
+    />
+  );
+});
+
+const PresentedOneClickRiskDisclaimerOverlay = memo(function PresentedOneClickRiskDisclaimerOverlay({
+  isDark,
+  onCancel,
+  onAccept,
+}: Omit<OneClickRiskDisclaimerOverlayProps, 'visible'>) {
   const { t } = useTranslation();
-  const isNativeAlertPlatform = Platform.OS === 'ios' || Platform.OS === 'android';
-  const wasVisibleRef = useRef(false);
-  const onCancelRef = useRef(onCancel);
-  const onAcceptRef = useRef(onAccept);
-  const translateRef = useRef(t);
-  const isDarkRef = useRef(isDark);
-  onCancelRef.current = onCancel;
-  onAcceptRef.current = onAccept;
-  translateRef.current = t;
-  isDarkRef.current = isDark;
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions();
 
+  // Intercept Android's hardware back button while the modal is open.
   useEffect(() => {
-    if (!isNativeAlertPlatform) return;
-    if (!visible) {
-      wasVisibleRef.current = false;
-      return;
-    }
-    if (wasVisibleRef.current) return;
-    wasVisibleRef.current = true;
-
-    let settled = false;
-    const handleNativeReject = () => {
-      if (settled) return;
-      settled = true;
-      onCancelRef.current();
-    };
-    const handleNativeAccept = () => {
-      if (settled) return;
-      settled = true;
-      onAcceptRef.current();
-    };
-
-    const translate = translateRef.current;
-    Alert.alert(
-      translate('One-Click Trading'),
-      translate(
-        'One-Click trading is highly risky. Orders execute immediately without confirmation. Are you sure you want to enable?',
-      ),
-      [
-        { text: translate('Reject'), style: 'cancel', onPress: handleNativeReject },
-        { text: translate('Accept'), onPress: handleNativeAccept },
-      ],
-      {
-        cancelable: true,
-        onDismiss: handleNativeReject,
-        userInterfaceStyle: isDarkRef.current ? 'dark' : 'light',
-      },
-    );
-  }, [isNativeAlertPlatform, visible]);
-
-  // Intercept Android's hardware back button while the Web/fallback modal is open.
-  useEffect(() => {
-    if (!visible || isNativeAlertPlatform) return undefined;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       onCancel();
       return true;
     });
 
     return () => subscription.remove();
-  }, [isNativeAlertPlatform, onCancel, visible]);
+  }, [onCancel]);
 
-  if (!visible || isNativeAlertPlatform) {
-    return null;
-  }
+  const palette = getOneClickDialogPalette(isDark, 'warning');
+  const stackActions = fontScale >= 1.35 || windowWidth < 300;
+  const dialogMaxHeight = Math.max(180, windowHeight - insets.top - insets.bottom - 32);
 
-  // Pick light-mode or dark-mode surface, divider, and button label colors.
-  const backdropColor = isDark ? 'rgba(0, 0, 0, 0.55)' : 'rgba(0, 0, 0, 0.35)';
-  const cardBg = isDark ? '#242426' : '#FFFFFF';
-  const dividerColor = isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.12)';
-  const pressedBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
-  const titleColor = isDark ? '#FFFFFF' : '#111827';
-  const messageColor = isDark ? '#A1A1AA' : '#4B5563';
-  const cancelColor = isDark ? '#E4E4E7' : '#374151';
-  const confirmColor = isDark ? '#3B82F6' : '#2563EB';
-
-  // Render a dimmed full-screen press-to-dismiss backdrop behind the centered
-  // risk warning card containing the warning copy and split Reject / Accept buttons.
   return (
     <Modal
       {...OVERLAY_MODAL_PROPS}
@@ -175,7 +151,16 @@ export const OneClickRiskDisclaimerOverlay = memo(function OneClickRiskDisclaime
       onRequestClose={onCancel}
     >
       <View
-        style={[styles.root, { backgroundColor: backdropColor }]}
+        style={[
+          styles.root,
+          {
+            backgroundColor: palette.backdrop,
+            paddingTop: Math.max(16, insets.top + 12),
+            paddingBottom: Math.max(16, insets.bottom + 12),
+            paddingLeft: Math.max(28, insets.left + 20),
+            paddingRight: Math.max(28, insets.right + 20),
+          },
+        ]}
         testID="one-click-risk-disclaimer-overlay"
       >
         <Pressable
@@ -192,58 +177,88 @@ export const OneClickRiskDisclaimerOverlay = memo(function OneClickRiskDisclaime
           style={[
             styles.dialog,
             {
-              backgroundColor: cardBg,
-              borderColor: dividerColor,
+              maxHeight: dialogMaxHeight,
+              backgroundColor: palette.cardBg,
+              borderColor: palette.cardBorder,
+              shadowColor: palette.shadowColor,
+              shadowOpacity: palette.shadowOpacity,
             },
           ]}
         >
-          <View style={styles.content}>
+          <ScrollView
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
+            contentInsetAdjustmentBehavior="never"
+            automaticallyAdjustContentInsets={false}
+            style={styles.contentScroll}
+            contentContainerStyle={styles.content}
+          >
             <Text
               accessibilityRole="header"
-              style={[styles.title, { color: titleColor }]}
-              numberOfLines={1}
+              style={[styles.title, { color: palette.titleColor }]}
+              numberOfLines={2}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}
             >
               {t('One-Click Trading')}
             </Text>
 
-            <Text style={[styles.message, { color: messageColor }]}>
-              {t(
-                'One-Click trading is highly risky. Orders execute immediately without confirmation. Are you sure you want to enable?',
-              )}
+            <Text
+              style={[styles.message, { color: palette.messageColor }]}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}
+            >
+              {t('Orders execute immediately without confirmation. Enable One-Click Trading?')}
             </Text>
-          </View>
+          </ScrollView>
 
-          <View style={[styles.actionsRow, { borderTopColor: dividerColor }]}>
+          <View style={[styles.actionsRow, stackActions && styles.actionsRowStacked]}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t('Reject')}
               testID="one-click-disclaimer-reject"
+              latencyLabel="chart.oneClick.disclaimer.reject"
               style={({ pressed }) => [
                 styles.button,
-                pressed && { backgroundColor: pressedBg },
+                !stackActions && styles.buttonInline,
+                { backgroundColor: pressed ? palette.secondaryPressedBg : palette.secondaryBg },
+                pressed && styles.buttonPressed,
               ]}
               onPress={onCancel}
               unstable_pressDelay={0}
             >
-              <Text style={[styles.cancelText, { color: cancelColor }]}>
+              <Text
+                style={[styles.secondaryText, { color: palette.secondaryText }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+                maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}
+              >
                 {t('Reject')}
               </Text>
             </Pressable>
-
-            <View style={[styles.verticalDivider, { backgroundColor: dividerColor }]} />
 
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t('Accept')}
               testID="one-click-disclaimer-accept"
+              latencyLabel="chart.oneClick.disclaimer.accept"
               style={({ pressed }) => [
                 styles.button,
-                pressed && { backgroundColor: pressedBg },
+                !stackActions && styles.buttonInline,
+                { backgroundColor: pressed ? palette.primaryPressedBg : palette.primaryBg },
+                pressed && styles.buttonPressed,
               ]}
               onPress={onAccept}
               unstable_pressDelay={0}
             >
-              <Text style={[styles.confirmText, { color: confirmColor }]}>
+              <Text
+                style={[styles.primaryText, { color: palette.primaryText }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+                maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}
+              >
                 {t('Accept')}
               </Text>
             </Pressable>
@@ -254,13 +269,12 @@ export const OneClickRiskDisclaimerOverlay = memo(function OneClickRiskDisclaime
   );
 });
 
-// Layout and typography styles for the centered disclaimer card and split Reject/Accept bar.
+// Compact, native-clean layout styles for the centered confirmation card.
 const styles = StyleSheet.create({
   root: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 28,
   },
 
   backdrop: {
@@ -269,61 +283,83 @@ const styles = StyleSheet.create({
 
   dialog: {
     width: '100%',
-    maxWidth: 332,
-    borderRadius: 14,
+    maxWidth: 316,
+    borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 18,
     overflow: 'hidden',
-    elevation: 12,
-    shadowColor: '#000000',
+    elevation: 6,
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 16,
+    shadowRadius: 18,
+  },
+
+  contentScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
 
   content: {
-    paddingHorizontal: 18,
-    paddingTop: 20,
-    paddingBottom: 16,
-    alignItems: 'center',
+    gap: 8,
   },
 
   title: {
     fontSize: FONT_SIZE.titleSm,
-    fontWeight: FONT_WEIGHT.medium,
-    textAlign: 'center',
+    lineHeight: LINE_HEIGHT.titleSm,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.title,
+    ...TEXT_METRICS,
   },
 
   message: {
-    marginTop: 6,
-    fontSize: FONT_SIZE.md,
-    lineHeight: 18,
-    textAlign: 'center',
+    fontSize: FONT_SIZE.base,
+    lineHeight: 20,
+    fontWeight: FONT_WEIGHT.regular,
+    ...TEXT_METRICS,
   },
 
   actionsRow: {
     flexDirection: 'row',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    height: 44,
+    gap: 10,
+    marginTop: 20,
+  },
+
+  actionsRowStacked: {
+    flexDirection: 'column',
   },
 
   button: {
-    flex: 1,
+    minHeight: 44,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
 
-  verticalDivider: {
-    width: StyleSheet.hairlineWidth,
-    height: '100%',
+  buttonInline: {
+    flex: 1,
+    minWidth: 0,
   },
 
-  cancelText: {
-    fontSize: FONT_SIZE.xl,
-    fontWeight: FONT_WEIGHT.regular,
+  buttonPressed: {
+    opacity: 0.9,
   },
 
-  confirmText: {
-    fontSize: FONT_SIZE.xl,
+  secondaryText: {
+    fontSize: FONT_SIZE.base,
+    lineHeight: LINE_HEIGHT.base,
     fontWeight: FONT_WEIGHT.semibold,
+    textAlign: 'center',
+    ...TEXT_METRICS,
+  },
+
+  primaryText: {
+    fontSize: FONT_SIZE.base,
+    lineHeight: LINE_HEIGHT.base,
+    fontWeight: FONT_WEIGHT.semibold,
+    textAlign: 'center',
+    ...TEXT_METRICS,
   },
 });

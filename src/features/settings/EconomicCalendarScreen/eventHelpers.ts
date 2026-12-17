@@ -339,6 +339,38 @@ export function getDayRelativeTag(dateKey?: string): 'TODAY' | 'TOMORROW' | null
   return null;
 }
 
+export type WeekDayItem = Readonly<{
+  dateKey: string;
+  weekday: string;
+  dayNum: string;
+  fullDate: string;
+  isToday: boolean;
+}>;
+
+const SHORT_WEEKDAYS_MON_FIRST = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
+
+// Builds all 7 days (Monday through Sunday) of the current UTC week for the
+// "This Week" interactive 7-day strip, aligned with `resolveDefaultCalendarWindow`.
+export function getCurrentWeekDays(now: Date = new Date()): WeekDayItem[] {
+  const todayKey = toDateKey(now);
+  const utcDayStartMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const mondayOffsetDays = (now.getUTCDay() + 6) % 7;
+  const mondayMs = utcDayStartMs - mondayOffsetDays * 24 * 60 * 60 * 1000;
+  const days: WeekDayItem[] = [];
+  for (let i = 0; i < 7; i += 1) {
+    const d = new Date(mondayMs + i * 24 * 60 * 60 * 1000);
+    const dateKey = toDateKey(d);
+    days.push({
+      dateKey,
+      weekday: SHORT_WEEKDAYS_MON_FIRST[i],
+      dayNum: String(d.getUTCDate()),
+      fullDate: formatDateLabel(d),
+      isToday: dateKey === todayKey,
+    });
+  }
+  return days;
+}
+
 // Formats a millisecond timestamp as a UTC clock string such as "13:30 UTC".
 export function formatCalendarUtcClock(timestampMs: number | null): string | null {
   if (timestampMs === null || timestampMs === undefined || !Number.isFinite(timestampMs)) return null;

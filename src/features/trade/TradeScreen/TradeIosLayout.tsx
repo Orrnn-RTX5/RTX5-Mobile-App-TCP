@@ -22,26 +22,36 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import React, { memo, useSyncExternalStore } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import { formatMarginLevel } from '../../../api/account';
 import { blockInvestorTradeAction } from '../../../hooks/useInvestorReadOnlySession';
 import { useTranslation } from '../../../i18n/useTranslation';
-import { useIsDarkTheme } from '../../../state/themeMode';
 import { useUserPreferences } from '../../../state/userPreferences';
 import { AppHeader } from '../../../ui/components/AppHeader';
 import { FastPressable } from '../../../ui/components/FastPressable';
-import { IosGlassSurface } from '../../../ui/components/IosGlassSurface';
 import type { ThemeColors } from '../../../ui/theme/glass';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 import { useTheme } from '../../../ui/theme/useTheme';
 import { fmt } from '../../../utils/format';
+import { runImmediateAction } from '../../../utils/actionLatency';
 import { prefetchOrderTicketData } from '../../../utils/navigationPrefetch';
 import type { TradeAccountSummary } from '../accountSummary';
 import { requestOrrnnDemoTradeAuth } from '../tradeAuthPrompt';
 
-// Size of the round "+" button in the top bar.
-const NEW_ORDER_BUTTON_SIZE = 40;
+// Full 44pt/44dp touch target (Apple HIG & Material) so the top-right "+" button
+// opens New Order reliably on the first tap without parent-bounds or edge clipping.
+// It is a clean borderless circle with just the icon, like History's top-right clock.
+const NEW_ORDER_BUTTON_SIZE = 44;
+
+/**
+ * Width of the "+" button. The Trade screen gives this number to the top bar, so
+ * both of the bar's side slots get this width and the title stays in the middle.
+ * This mirrors History's header actions width.
+ */
+export const TRADE_IOS_HEADER_ACTIONS_WIDTH = NEW_ORDER_BUTTON_SIZE;
+
+const NEW_ORDER_BUTTON_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 12 } as const;
 
 // ---------------------------------------------------------------------------
 // The floating profit/loss shown in the top bar
@@ -92,6 +102,8 @@ const getTradeIosHeadline = () => tradeIosHeadline;
  *
  * It runs the same checks as the "Trade" action of a position: guests are asked to log in first,
  * and read-only (investor) logins get the "password required" popup instead.
+ * After those checks, it pushes the Order Ticket as a new native screen (like History's
+ * clock pushes its filter) and prefetches the ticket data, all in one immediate action.
  */
 export function openTradeIosNewOrder(options: {
   resolvedLogin: number | undefined;
@@ -108,8 +120,10 @@ export function openTradeIosNewOrder(options: {
     return;
   }
 
-  router.navigate({ pathname: '/trade/order-ticket', params: { symbol, origin: 'trade' } });
-  prefetchOrderTicketData(String(options.resolvedLogin ?? ''), symbol);
+  runImmediateAction('trade.newOrder.open', () => {
+    router.push({ pathname: '/trade/order-ticket', params: { symbol, origin: 'trade' } });
+    prefetchOrderTicketData(String(options.resolvedLogin ?? ''), symbol);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -119,17 +133,17 @@ export function openTradeIosNewOrder(options: {
 /**
  * The iOS top bar of the Trade screen: menu button, live floating profit/loss, and "+".
  *
- * `active` is true while Trade is the visible tab (the glass of the "+" button is only drawn then).
+ * `active` stays in the prop type so callers keep the same API, but the "+" button no
+ * longer draws anything extra for it: like History's clock, it is a clean borderless
+ * round tap target with just the icon, so it looks the same whether Trade is focused.
  */
 export const TradeIosTopBar = memo(function TradeIosTopBar({
-  active,
   onNewOrder,
 }: {
   active: boolean;
   onNewOrder: () => void;
 }) {
   const T = useTheme();
-  const isDark = useIsDarkTheme();
   const { t } = useTranslation();
   const headline = useSyncExternalStore(subscribeTradeIosHeadline, getTradeIosHeadline, getTradeIosHeadline);
 
@@ -146,25 +160,24 @@ export const TradeIosTopBar = memo(function TradeIosTopBar({
       title={title}
       titleColor={titleColor}
       noBorder
+      sideSlotWidth={TRADE_IOS_HEADER_ACTIONS_WIDTH}
       rightActions={
-        // The round "+" button. Like the menu button, it waits for a completed tap on iOS.
+        // The round "+" button. Mirrors History's top-right icon: a clean borderless
+        // 44x44 circular tap target with just the icon, immediate touch-down
+        // activation on Android so right-edge taps open New Order reliably on the first tap,
+        // and clean release activation on iOS.
         <FastPressable
           onPress={onNewOrder}
+          activateOnPressIn={Platform.OS !== 'ios'}
+          activateOnTouchStart={Platform.OS !== 'ios'}
           latencyLabel="trade.newOrder.open"
           unstable_pressDelay={0}
-          hitSlop={10}
+          hitSlop={NEW_ORDER_BUTTON_HIT_SLOP}
           accessibilityRole="button"
           accessibilityLabel={t('Order')}
           testID="trade-ios-new-order-button"
           style={styles.newOrderButton}
         >
-          <IosGlassSurface
-            active={active}
-            isDark={isDark}
-            radius={NEW_ORDER_BUTTON_SIZE / 2}
-            solidColor={T.glass1}
-            solidBorderColor={T.border}
-          />
           <Ionicons name="add" size={26} color={T.text} />
         </FastPressable>
       }
@@ -302,7 +315,8 @@ export const TradeIosSummaryDetails = memo(function TradeIosSummaryDetails({
 });
 
 const styles = StyleSheet.create({
-  // The round "+" button. The glass (or solid) circle fills it; the icon sits on top.
+  // The round "+" button: a clean borderless 44x44 circular tap target with just the
+  // icon on top, like History's clock button.
   // Clip to the circle radius so Android press ripples stay neatly inside the ring.
   newOrderButton: {
     width: NEW_ORDER_BUTTON_SIZE,

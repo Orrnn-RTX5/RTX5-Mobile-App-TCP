@@ -126,6 +126,7 @@ import {
 
 // Priority-aware theme clock setter that paints navigation/drawer chrome before background persistence.
 import { setImmediateThemeMode } from '../themeMode';
+import { setTradeSoundsEnabled as syncTradeSoundsEnabled } from '../../services/tradeSoundEngine';
 
 // Atomic merger that publishes restored chart drawings from disk into `useUserPreferences`.
 import { completeChartDrawingHydration } from './chartDrawingHydration';
@@ -198,6 +199,7 @@ type PersistedUserPreferencesState = Omit<
   | 'updateAccountDetails'
   | 'setBiometricLockEnabled'
   | 'setEnableNews'
+  | 'setTradeSoundsEnabled'
 >;
 
 // Buffer of latest un-flushed preference snapshots keyed by storage name (`'rtx5-user-preferences-v2'`).
@@ -287,6 +289,50 @@ const asStringArray = (value: unknown): string[] =>
       .map((item) => (typeof item === 'string' ? item.trim() : ''))
       .filter(Boolean)
     : [];
+
+// Sanitizes a persisted One-Click disclaimer acceptance map, keeping only non-empty trimmed keys with strictly `true` values.
+const normalizeOneClickDisclaimerAcceptedByAccount = (value: unknown): Record<string, boolean> => {
+  const record = asRecord(value);
+  const next: Record<string, boolean> = {};
+
+  Object.entries(record).forEach(([key, accepted]) => {
+    const accountKey = key.trim();
+    if (accountKey && accepted === true) {
+      next[accountKey] = true;
+    }
+  });
+
+  return next;
+};
+
+// Sanitizes a persisted per-account One-Click enabled map, keeping only non-empty trimmed keys with boolean values.
+const normalizeOneClickEnabledByAccount = (value: unknown): Record<string, boolean> => {
+  const record = asRecord(value);
+  const next: Record<string, boolean> = {};
+
+  Object.entries(record).forEach(([key, enabled]) => {
+    const accountKey = key.trim();
+    if (accountKey && typeof enabled === 'boolean') {
+      next[accountKey] = enabled;
+    }
+  });
+
+  return next;
+};
+
+// Resolves the active signed-in account key for per-account One-Click tracking, or `''` when signed out.
+const resolveActiveOneClickAccountKey = (
+  state: Pick<UserPreferencesState, 'isLoggedIn' | 'accountDetails' | 'accountEnvironmentKey' | 'brokerId'>,
+): string => {
+  if (!state.isLoggedIn || !state.accountDetails?.id) return '';
+
+  const trimmedEnvironmentKey = typeof state.accountEnvironmentKey === 'string'
+    ? state.accountEnvironmentKey.trim()
+    : '';
+
+  // Prefer the canonical environment key when present; otherwise rebuild it from the broker and account login.
+  return trimmedEnvironmentKey || buildAccountEnvironmentKey(state.brokerId ?? '', String(state.accountDetails.id).trim());
+};
 
 // Type guard checking whether `value` is a valid `ThemeMode` (`'light'` or `'dark'`).
 const isThemeMode = (value: unknown): value is ThemeMode => value === 'light' || value === 'dark';
@@ -709,6 +755,45 @@ export function normalizePersistedUserPreferencesState(
         ? state.themeMode
         : 'light';
 
+  // One-Click disclaimer acceptance is tracked per account so the risk popup
+  // appears at most once per account — never again after the app is closed
+  // and reopened, after logout/login, or after switching accounts and back.
+  const persistedOneClickAccepted = asBoolean(state.oneClickAccepted, false);
+  const persistedOneClickDisclaimerAccepted = asBoolean(state.oneClickDisclaimerAccepted, false);
+
+  // Preserve the legacy safety invariant: `{ oneClickAccepted: true, oneClickDisclaimerAccepted: false }`
+  // normalizes to One-Click OFF, while `{ oneClickAccepted: false, oneClickDisclaimerAccepted: true }`
+  // (accepted before, currently toggled OFF) keeps its disclaimer acceptance.
+  const normalizedOneClickAccepted = persistedOneClickAccepted && persistedOneClickDisclaimerAccepted;
+  let normalizedOneClickDisclaimerAccepted = persistedOneClickDisclaimerAccepted;
+
+  const nextOneClickDisclaimerAcceptedByAccount = normalizeOneClickDisclaimerAcceptedByAccount(
+    state.oneClickDisclaimerAcceptedByAccount,
+  );
+  const nextOneClickEnabledByAccount = normalizeOneClickEnabledByAccount(
+    state.oneClickEnabledByAccount,
+  );
+
+  // Legacy migration for users upgrading from builds before per-account tracking:
+  // seed the maps from the scalar flags of the persisted (last signed-in) account.
+  const legacyAccountKey = persistedEnvironmentKey || (persistedBrokerId && accountDetails?.id
+    ? buildAccountEnvironmentKey(persistedBrokerId, accountDetails.id)
+    : '');
+
+  if (legacyAccountKey && normalizedOneClickDisclaimerAccepted) {
+    if (!nextOneClickDisclaimerAcceptedByAccount[legacyAccountKey]) {
+      nextOneClickDisclaimerAcceptedByAccount[legacyAccountKey] = true;
+    }
+    if (typeof nextOneClickEnabledByAccount[legacyAccountKey] !== 'boolean') {
+      nextOneClickEnabledByAccount[legacyAccountKey] = normalizedOneClickAccepted;
+    }
+  }
+
+  // When the persisted signed-in account already accepted for this account, restore disclaimer acceptance.
+  if (expectedAccountEnvironmentKey && nextOneClickDisclaimerAcceptedByAccount[expectedAccountEnvironmentKey]) {
+    normalizedOneClickDisclaimerAccepted = true;
+  }
+
   // Return the fully normalized persisted state ready to merge into `useUserPreferences`.
   return {
     themeMode: nextThemeMode,
@@ -748,10 +833,12 @@ export function normalizePersistedUserPreferencesState(
     // accepts the disclaimer. Any legacy persisted `{ oneClickAccepted: true,
     // oneClickDisclaimerAccepted: false }` state normalizes to OFF so trading
     // without One-Click opens the Order Ticket directly with no One-Click popup.
-    oneClickAccepted:
-      asBoolean(state.oneClickAccepted, false) && asBoolean(state.oneClickDisclaimerAccepted, false),
-    oneClickDisclaimerAccepted:
-      asBoolean(state.oneClickAccepted, false) && asBoolean(state.oneClickDisclaimerAccepted, false),
+    // The per-account maps below preserve each account's one-time acceptance
+    // across logout, app restarts, and account switches.
+    oneClickAccepted: normalizedOneClickAccepted,
+    oneClickDisclaimerAccepted: normalizedOneClickDisclaimerAccepted,
+    oneClickDisclaimerAcceptedByAccount: nextOneClickDisclaimerAcceptedByAccount,
+    oneClickEnabledByAccount: nextOneClickEnabledByAccount,
     historyRange: nextHistoryRange,
     historyFromMs: asFiniteNumber(state.historyFromMs, null),
     historyToMs: asFiniteNumber(state.historyToMs, null),
@@ -768,6 +855,7 @@ export function normalizePersistedUserPreferencesState(
     language: normalizeLanguageCode(state.language),
     biometricLockEnabled: asBoolean(state.biometricLockEnabled, false),
     enableNews: asBoolean(state.enableNews, true),
+    tradeSoundsEnabled: asBoolean(state.tradeSoundsEnabled, true),
   };
 }
 
@@ -1021,6 +1109,8 @@ function partializeUserPreferences(state: UserPreferencesState): PersistedUserPr
     openOrderMode: state.openOrderMode,
     oneClickAccepted: state.oneClickAccepted,
     oneClickDisclaimerAccepted: state.oneClickDisclaimerAccepted,
+    oneClickDisclaimerAcceptedByAccount: state.oneClickDisclaimerAcceptedByAccount,
+    oneClickEnabledByAccount: state.oneClickEnabledByAccount,
     historyRange: state.historyRange,
     historyFromMs: state.historyFromMs,
     historyToMs: state.historyToMs,
@@ -1048,6 +1138,7 @@ function partializeUserPreferences(state: UserPreferencesState): PersistedUserPr
     language: state.language,
     biometricLockEnabled: state.biometricLockEnabled,
     enableNews: state.enableNews,
+    tradeSoundsEnabled: state.tradeSoundsEnabled,
   };
 }
 
@@ -1129,6 +1220,12 @@ export const useUserPreferences = create<UserPreferencesState>()(
       // UI: Tracks explicit acceptance of the One-Click disclaimer modal (`false` initially).
       oneClickDisclaimerAccepted: false,
 
+      // UI: Per-account One-Click disclaimer acceptance map (`brokerId:accountLogin` -> `true` once accepted).
+      oneClickDisclaimerAcceptedByAccount: {},
+
+      // UI: Per-account One-Click ON/OFF map (`brokerId:accountLogin` -> boolean).
+      oneClickEnabledByAccount: {},
+
       // UI: Default History tab period filter (`'All time'`).
       historyRange: 'All time',
 
@@ -1186,11 +1283,21 @@ export const useUserPreferences = create<UserPreferencesState>()(
       // UI: Market News feed is enabled by default and toggleable in Settings.
       enableNews: true,
 
+      // UI: Trade execution sounds (Buy / Sell / Close) are enabled by default and toggleable from the Chart 3-dot menu.
+      tradeSoundsEnabled: true,
+
       // UI Action: Toggles the local biometric lock preference.
       setBiometricLockEnabled: (enabled) => set({ biometricLockEnabled: Boolean(enabled) }),
 
       // UI Action: Enables or disables the Market News feed.
       setEnableNews: (enabled) => set({ enableNews: Boolean(enabled) }),
+
+      // UI Action: Enables or disables trade execution confirmation sounds immediately and persists the preference.
+      setTradeSoundsEnabled: (enabled) => {
+        const next = Boolean(enabled);
+        syncTradeSoundsEnabled(next);
+        set({ tradeSoundsEnabled: next });
+      },
 
       // UI Action: Normalizes and updates the active interface language code.
       setLanguage: (lang) => set({ language: normalizeLanguageCode(lang) }),
@@ -1210,16 +1317,44 @@ export const useUserPreferences = create<UserPreferencesState>()(
             allowInitialFallback: true,
           });
 
-          const sameAccount = String(state.accountDetails?.id ?? '') === String(id);
+          const sameAccount = String(state.accountDetails?.id ?? '') === String(id)
+            && normalizeBrokerConnectionId(state.brokerId) === normalizeBrokerConnectionId(nextBrokerId);
+
+          // Restore this account's persisted One-Click state from the per-account maps.
+          // The disclaimer appears at most once per account: an account that already
+          // accepted keeps `oneClickDisclaimerAccepted: true` (and its saved ON/OFF
+          // choice) across app restarts, logout/login, and account switches, while a
+          // brand-new account starts with both flags `false` and sees the popup once.
+          const accountKey = buildAccountEnvironmentKey(nextBrokerId, id);
+          const disclaimerAcceptedForAccount =
+            Boolean(state.oneClickDisclaimerAcceptedByAccount[accountKey]) ||
+            (sameAccount && state.oneClickDisclaimerAccepted);
+          const oneClickEnabledForAccount =
+            disclaimerAcceptedForAccount &&
+            (typeof state.oneClickEnabledByAccount[accountKey] === 'boolean'
+              ? state.oneClickEnabledByAccount[accountKey]
+              : sameAccount && state.oneClickAccepted);
+          const nextOneClickDisclaimerAcceptedByAccount =
+            disclaimerAcceptedForAccount && !state.oneClickDisclaimerAcceptedByAccount[accountKey]
+              ? {
+                  ...state.oneClickDisclaimerAcceptedByAccount,
+                  [accountKey]: true,
+                }
+              : state.oneClickDisclaimerAcceptedByAccount;
+          const nextOneClickEnabledByAccount =
+            disclaimerAcceptedForAccount && typeof state.oneClickEnabledByAccount[accountKey] !== 'boolean'
+              ? {
+                  ...state.oneClickEnabledByAccount,
+                  [accountKey]: oneClickEnabledForAccount,
+                }
+              : state.oneClickEnabledByAccount;
 
           return {
             isLoggedIn: true,
-            ...(sameAccount
-              ? {}
-              : {
-                oneClickAccepted: false,
-                oneClickDisclaimerAccepted: false,
-              }),
+            oneClickAccepted: oneClickEnabledForAccount,
+            oneClickDisclaimerAccepted: disclaimerAcceptedForAccount,
+            oneClickDisclaimerAcceptedByAccount: nextOneClickDisclaimerAcceptedByAccount,
+            oneClickEnabledByAccount: nextOneClickEnabledByAccount,
             ...toAccountEnvironmentPatch(accountEnvironment),
 
             // Persist brokerId atomically with login to prevent race conditions.
@@ -1251,6 +1386,10 @@ export const useUserPreferences = create<UserPreferencesState>()(
           accountEnvironmentSource: 'unknown',
           accountEnvironmentKey: '',
           isDemoAccount: false,
+          // Reset only the active session flags. The per-account maps
+          // (`oneClickDisclaimerAcceptedByAccount` / `oneClickEnabledByAccount`)
+          // are intentionally left untouched so each account's one-time
+          // One-Click disclaimer acceptance survives logout and app restarts.
           oneClickAccepted: false,
           oneClickDisclaimerAccepted: false,
           quoteSymbols: [],
@@ -1448,14 +1587,72 @@ export const useUserPreferences = create<UserPreferencesState>()(
       setOpenOrderMode: (mode) => set({ openOrderMode: mode }),
 
       // UI Action: Enables or disables One-Click trading execution.
+      // Turning OFF preserves disclaimer acceptance so re-enabling One-Click
+      // for an account that already accepted never re-shows the popup.
       setOneClickAccepted: (accepted) =>
-        set({
-          oneClickAccepted: accepted,
-          oneClickDisclaimerAccepted: accepted,
+        set((state) => {
+          const accountKey = resolveActiveOneClickAccountKey(state);
+
+          if (accepted) {
+            return {
+              oneClickAccepted: true,
+              oneClickDisclaimerAccepted: true,
+              ...(accountKey
+                ? {
+                  oneClickDisclaimerAcceptedByAccount: {
+                    ...state.oneClickDisclaimerAcceptedByAccount,
+                    [accountKey]: true,
+                  },
+                  oneClickEnabledByAccount: {
+                    ...state.oneClickEnabledByAccount,
+                    [accountKey]: true,
+                  },
+                }
+                : {}),
+            };
+          }
+
+          return {
+            oneClickAccepted: false,
+            oneClickDisclaimerAccepted:
+              state.oneClickDisclaimerAccepted || Boolean(accountKey && state.oneClickDisclaimerAcceptedByAccount[accountKey]),
+            ...(accountKey
+              ? {
+                oneClickEnabledByAccount: {
+                  ...state.oneClickEnabledByAccount,
+                  [accountKey]: false,
+                },
+              }
+                : {}),
+          };
         }),
 
       // UI Action: Records acceptance of the One-Click trading disclaimer modal.
-      setOneClickDisclaimerAccepted: (accepted) => set({ oneClickDisclaimerAccepted: accepted }),
+      // Once an account has accepted, a later `false` must never erase that record.
+      setOneClickDisclaimerAccepted: (accepted) =>
+        set((state) => {
+          const accountKey = resolveActiveOneClickAccountKey(state);
+
+          if (accepted) {
+            return {
+              oneClickDisclaimerAccepted: true,
+              ...(accountKey
+                ? {
+                  oneClickDisclaimerAcceptedByAccount: {
+                    ...state.oneClickDisclaimerAcceptedByAccount,
+                    [accountKey]: true,
+                  },
+                }
+                : {}),
+            };
+          }
+
+          if (accountKey && state.oneClickDisclaimerAcceptedByAccount[accountKey]) {
+            return { oneClickDisclaimerAccepted: true };
+          }
+
+          return { oneClickDisclaimerAccepted: false };
+        }),
 
       // UI Action: Selects a preset History date filter and clears custom `historyFromMs`/`historyToMs` bounds.
       setHistoryRange: (range) => set({ historyRange: range, historyFromMs: null, historyToMs: null }),
@@ -1607,6 +1804,9 @@ export const useUserPreferences = create<UserPreferencesState>()(
         if (state?.themeMode) {
           setImmediateThemeMode(state.themeMode, { deferRetained: false });
         }
+
+        // Sync persisted trade sound preference into the audio engine immediately on hydration.
+        syncTradeSoundsEnabled(state?.tradeSoundsEnabled ?? true);
 
         // Mark preferences hydrated immediately once the core preferences blob is
         // loaded so Quotes can paint without waiting on potentially large per-symbol

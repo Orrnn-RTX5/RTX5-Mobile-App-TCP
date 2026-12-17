@@ -25,7 +25,6 @@ test('authenticated quote runtime paths do not import or merge mock quote values
     'src/features/quotes/liveQuoteSnapshot.ts',
     'src/state/tradingState.ts',
     'src/api/ws/quotesSocket/flushPipeline.ts',
-    'src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx',
     'src/features/quotes/MarketStatisticsScreen/MarketStatisticsScreen.tsx',
   ];
 

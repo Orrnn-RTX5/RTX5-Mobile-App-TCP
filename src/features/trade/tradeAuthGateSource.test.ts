@@ -122,13 +122,6 @@ test('primary trade entry points guard before navigation, prefetch, or execution
   assertGuardBefore(quoteOrder, 'runQuoteSheetOption');
   assertGuardBefore(quoteOrder, 'prepareOrderTicketLaunch');
 
-  const details = readSource('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx');
-  const detailsTrade = sourceBetween(details, 'const handleTrade', 'const handleTradeNow');
-  assertGuardBefore(detailsTrade, 'resolveSessionQuoteActionAvailability');
-  assertGuardBefore(detailsTrade, 'placeOrder(');
-  const tradeNow = sourceBetween(details, 'const handleTradeNow', '  return (');
-  assertGuardBefore(tradeNow, 'prefetchOrderTicketData');
-
   const chart = readSource('src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts');
   const chartTrade = sourceBetween(chart, 'const executeTrade', 'const handleTrade');
   assert.match(
@@ -146,8 +139,6 @@ test('primary trade entry points guard before navigation, prefetch, or execution
   );
 
   assert.match(chartButtons, /const tradeBlocked = chartTradeActionDisabled \|\| lotInvalid/);
-  assert.match(details, /const tradeSideDisabled = !isPublicDemoTradePrompt && oneClickAccepted && !quoteActionAvailability\.allowed/);
-  assert.match(details, /disabled=\{tradeSideDisabled\}/);
 
   const webChart = readSource('src/features/chart/ChartScreen.web.tsx');
   const webTrade = sourceBetween(

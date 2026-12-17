@@ -62,7 +62,12 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { resolveAppDisplayVersion } from '../../config/appDisplayVersion';
-import { getConfiguredDeveloperEmail, RTX5_PRIVACY_POLICY_URL } from '../../config/legalLinks';
+import {
+  getConfiguredDeveloperEmail,
+  getConfiguredPrivacyPolicyUrl,
+  resolveLegalUrl,
+  RTX5_PRIVACY_POLICY_URL,
+} from '../../config/legalLinks';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useUIState } from '../../state/uiState';
@@ -180,15 +185,18 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
     }
   }, [androidPackageName, t]);
 
-  // Privacy Policy pushes the built-in in-app legal route directly onto the native Stack.
+  // Privacy Policy opens the same external RTX5 Privacy Policy URL used on Demo Account.
   const handleOpenPrivacyPolicy = useCallback(() => {
-    router.push({ pathname: '/settings/legal', params: { document: 'privacy' } });
-  }, [router]);
+    const privacyPolicyUrl = resolveLegalUrl(getConfiguredPrivacyPolicyUrl(), RTX5_PRIVACY_POLICY_URL);
+    void Linking.openURL(privacyPolicyUrl).catch(() => {
+      Alert.alert(t('Privacy Policy'), privacyPolicyUrl);
+    });
+  }, [t]);
 
   /**
-   * Always pushes About sub-pages directly onto the native Stack (`/settings/legal`,
-   * `/settings/account-deletion`, `/settings/contact-developer`, `/settings/user-guide`),
-   * bypassing the legacy JS overlay hosts completely.
+   * Routes About actions: Privacy Policy opens the external RTX5 Privacy Policy URL
+   * (matching Demo Account), while in-app About sub-pages (`/settings/account-deletion`,
+   * `/settings/contact-developer`, `/settings/user-guide`) push onto the native Stack.
    */
   const handleAboutAction = useCallback((action: AboutAction) => {
     runImmediateAction(`about.${action.id}.open`, () => {

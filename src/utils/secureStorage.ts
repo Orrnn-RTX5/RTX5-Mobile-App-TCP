@@ -47,12 +47,18 @@ const knownAbsentSecureKeys = new Set<string>();
 // eliminates duplicate iOS Keychain / Android Keystore IPC round trips during cold start.
 const cachedSecureValues = new Map<string, string>();
 const inFlightSecureReads = new Map<string, Promise<string | null>>();
+const keyWriteEpoch = new Map<string, number>();
+
+const bumpKeyWriteEpoch = (key: string): void => {
+  keyWriteEpoch.set(key, (keyWriteEpoch.get(key) ?? 0) + 1);
+};
 
 // Test-only helper to clear the absent-key & read caches between isolated unit tests.
 export const __resetKnownAbsentSecureKeysForTests = (): void => {
   knownAbsentSecureKeys.clear();
   cachedSecureValues.clear();
   inFlightSecureReads.clear();
+  keyWriteEpoch.clear();
 };
 
 // Returns `true` on native platforms (iOS/Android) where hardware-backed SecureStore is active.
@@ -77,6 +83,7 @@ const sleepRetry = (ms: number): Promise<void> =>
 // Encrypts and writes `value` under `key` in native SecureStore (retrying on transient native errors).
 export const setSecureItemAsync = async (key: string, value: string): Promise<void> => {
   assertNativeSecureStorage();
+  bumpKeyWriteEpoch(key);
   knownAbsentSecureKeys.delete(key);
   cachedSecureValues.delete(key);
   inFlightSecureReads.delete(key);
@@ -85,6 +92,7 @@ export const setSecureItemAsync = async (key: string, value: string): Promise<vo
   for (let attempt = 0; attempt <= SECURE_STORAGE_RETRY_DELAYS_MS.length; attempt += 1) {
     try {
       await SecureStore.setItemAsync(key, value, options);
+      bumpKeyWriteEpoch(key);
       knownAbsentSecureKeys.delete(key);
       cachedSecureValues.set(key, value);
       return;
@@ -113,6 +121,7 @@ export const getSecureItemAsync = async (key: string, throwOnError = false): Pro
 
     let readPromise = inFlightSecureReads.get(key);
     if (!readPromise) {
+      const readEpoch = keyWriteEpoch.get(key) ?? 0;
       readPromise = (async () => {
         let value: string | null = null;
         let lastError: unknown = null;
@@ -135,12 +144,21 @@ export const getSecureItemAsync = async (key: string, throwOnError = false): Pro
         if (!succeeded) {
           throw lastError;
         }
-        if (value === null) {
-          cachedSecureValues.delete(key);
-          knownAbsentSecureKeys.add(key);
-        } else {
-          knownAbsentSecureKeys.delete(key);
-          cachedSecureValues.set(key, value);
+        // Only cache the result if no concurrent write/delete touched `key` while this read was in flight.
+        // Never cache saved-credential keys as permanently absent in `knownAbsentSecureKeys`,
+        // so saved passwords are always queried live from Keychain/Keystore when not positively cached.
+        if ((keyWriteEpoch.get(key) ?? 0) === readEpoch) {
+          const isSavedCredentialKey =
+            key === 'rtx5_saved_login' || key.startsWith('rtx5_saved_account_pass.');
+          if (value === null) {
+            cachedSecureValues.delete(key);
+            if (!isSavedCredentialKey) {
+              knownAbsentSecureKeys.add(key);
+            }
+          } else {
+            knownAbsentSecureKeys.delete(key);
+            cachedSecureValues.set(key, value);
+          }
         }
         return value;
       })();
@@ -169,8 +187,11 @@ export const getSecureItemAsync = async (key: string, throwOnError = false): Pro
 // Deletes the secret stored under `key` from native SecureStore (retrying on transient native errors).
 export const removeSecureItemAsync = async (key: string): Promise<void> => {
   assertNativeSecureStorage();
+  bumpKeyWriteEpoch(key);
   cachedSecureValues.delete(key);
   inFlightSecureReads.delete(key);
+  const isSavedCredentialKey =
+    key === 'rtx5_saved_login' || key.startsWith('rtx5_saved_account_pass.');
   if (knownAbsentSecureKeys.has(key)) {
     return;
   }
@@ -178,8 +199,11 @@ export const removeSecureItemAsync = async (key: string): Promise<void> => {
   for (let attempt = 0; attempt <= SECURE_STORAGE_RETRY_DELAYS_MS.length; attempt += 1) {
     try {
       await SecureStore.deleteItemAsync(key);
+      bumpKeyWriteEpoch(key);
       cachedSecureValues.delete(key);
-      knownAbsentSecureKeys.add(key);
+      if (!isSavedCredentialKey) {
+        knownAbsentSecureKeys.add(key);
+      }
       return;
     } catch (error) {
       lastError = error;

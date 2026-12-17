@@ -11,7 +11,6 @@
 //   at once (see chartConfigDestinationController.ts).
 // - CHART SCALE: "Scroll to last bar" and "Reset vertical scale" (one-time commands for the
 //   chart), plus switches for Auto-scale and Vertical movement.
-// - TRADING: switch to put the One Click trading panel at the bottom.
 // - SHOW ON CHART: switches for what the chart draws (ticker, OHLC, price lines, grid, trade
 //   levels, trade history, buy trades, sell trades...).
 // - ALERTS: link to Price Alerts.
@@ -155,12 +154,10 @@ export function ChartSettingsScreen({
   // screen when its own value changes.
   const priceSource = useUserPreferences((s) => s.priceSource);
   const openOrderMode = useUserPreferences((s) => s.openOrderMode);
-  const chartOneClickPanelAtBottom = useUserPreferences((s) => s.chartOneClickPanelAtBottom);
   const chartVerticalScrollingLocked = useUserPreferences((s) => s.chartVerticalScrollingLocked);
   const chartAutoScaleEnabled = useUserPreferences((s) => s.chartAutoScaleEnabled);
   const chartDisplay = useUserPreferences((s) => s.chartDisplay);
   const chartShowOnChart = useUserPreferences((s) => s.chartShowOnChart);
-  const setChartOneClickPanelAtBottom = useUserPreferences((s) => s.setChartOneClickPanelAtBottom);
   const setChartVerticalScrollingLocked = useUserPreferences((s) => s.setChartVerticalScrollingLocked);
   const setChartAutoScaleEnabled = useUserPreferences((s) => s.setChartAutoScaleEnabled);
   const setChartDisplaySetting = useUserPreferences((s) => s.setChartDisplaySetting);
@@ -448,25 +445,6 @@ export function ChartSettingsScreen({
               onValueChange={handleToggleChartVerticalMovement}
               styles={styles}
               latencyLabel="chartSettings.verticalMovement"
-            />
-          </View>
-
-          {/* TRADING section. */}
-          <View style={styles.sectionHeader}>
-            <Ionicons name="swap-horizontal-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
-            <Text style={styles.sectionTitle}>{t('TRADING')}</Text>
-          </View>
-          <View style={styles.card}>
-            {/* Switch: show the One Click buy / sell panel at the bottom of the chart. */}
-            <PreferenceToggleRow
-              title="One Click panel at the bottom"
-              description="Show one click trading panel at the bottom of the chart"
-              iconName="trail-sign-outline"
-              enabled={chartOneClickPanelAtBottom}
-              isDark={isDark}
-              onValueChange={setChartOneClickPanelAtBottom}
-              styles={styles}
-              latencyLabel="chartSettings.oneClickPanelAtBottom"
             />
           </View>
 

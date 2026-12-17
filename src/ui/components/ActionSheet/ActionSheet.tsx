@@ -76,7 +76,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import Reanimated, {
   cancelAnimation as cancelReanimatedAnimation,
   Easing as ReanimatedEasing,
-  executeOnUIRuntimeSync,
+  runOnUI,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
@@ -340,7 +340,72 @@ const ACTION_SHEET_KEEP_HOST_MOUNTED = true;
 // Finger movement threshold (10px): if a touch moves more than 10px before release, treat it as a scroll/drag and cancel the row tap.
 const ACTION_SHEET_ROW_PRESS_CANCEL_MOVE_PX = 10;
 
-// Synchronously parks the Reanimated MT5 shared values (`hostOpacity = 0`, `overlayOpacity`, `sheetTranslateY`) on the native UI thread.
+// Hoisted permanent module-level worklets scheduled via `runOnUI` so Worklets
+// caches ONE `RetainingSerializable<SerializableWorklet>` per helper forever
+// instead of allocating ephemeral synchronous UI-runtime closures that crash
+// Android Hermes GC during `onTrimMemory` (`RTX5-MOBILE-B`).
+const writeMt5ActionSheetValuesWorklet = (
+  nextHostValue: SharedValue<number>,
+  nextOverlayValue: SharedValue<number>,
+  nextSheetValue: SharedValue<number>,
+  nextOpacity: number,
+  nextTranslateY: number,
+) => {
+  'worklet';
+  cancelReanimatedAnimation(nextHostValue);
+  cancelReanimatedAnimation(nextOverlayValue);
+  cancelReanimatedAnimation(nextSheetValue);
+  nextHostValue.value = 0;
+  nextOverlayValue.value = nextOpacity;
+  nextSheetValue.value = nextTranslateY;
+};
+
+const startMt5ActionSheetEntryWorklet = (
+  hostValue: SharedValue<number>,
+  overlayValue: SharedValue<number>,
+  sheetValue: SharedValue<number>,
+  entryTranslateY: number,
+  primeDelayMs: number,
+  overlayDurationMs: number,
+  sheetDurationMs: number,
+) => {
+  'worklet';
+  cancelReanimatedAnimation(hostValue);
+  cancelReanimatedAnimation(overlayValue);
+  cancelReanimatedAnimation(sheetValue);
+  hostValue.value = 0;
+  overlayValue.value = 0;
+  sheetValue.value = entryTranslateY;
+
+  // Reveal only after the parked entry pose is installed in this same UI
+  // worklet. React can restore the parent host on any frame without ever
+  // exposing the previous open's final sheet position.
+  // Keep one native frame fully parked after React swaps the retained rows.
+  // Without this compositor barrier Android can paint the new subtree once
+  // at the previous sheet's completed translate before animated props flush.
+  hostValue.value = withDelay(
+    primeDelayMs,
+    withTiming(1, { duration: 0 }),
+  );
+
+  overlayValue.value = withDelay(
+    primeDelayMs,
+    withTiming(1, {
+      duration: overlayDurationMs,
+      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+    }),
+  );
+
+  sheetValue.value = withDelay(
+    primeDelayMs,
+    withTiming(0, {
+      duration: sheetDurationMs,
+      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+    }),
+  );
+};
+
+// Parks the Reanimated MT5 shared values (`hostOpacity = 0`, `overlayOpacity`, `sheetTranslateY`) on the native UI thread.
 const writeMt5ActionSheetValuesOnUI = (
   hostValue: SharedValue<number>,
   overlayValue: SharedValue<number>,
@@ -348,21 +413,11 @@ const writeMt5ActionSheetValuesOnUI = (
   opacity: number,
   translateY: number,
 ) => {
-  executeOnUIRuntimeSync((
-    nextHostValue: SharedValue<number>,
-    nextOverlayValue: SharedValue<number>,
-    nextSheetValue: SharedValue<number>,
-    nextOpacity: number,
-    nextTranslateY: number,
-  ) => {
-    'worklet';
-    cancelReanimatedAnimation(nextHostValue);
-    cancelReanimatedAnimation(nextOverlayValue);
-    cancelReanimatedAnimation(nextSheetValue);
-    nextHostValue.value = 0;
-    nextOverlayValue.value = nextOpacity;
-    nextSheetValue.value = nextTranslateY;
-  })(hostValue, overlayValue, sheetValue, opacity, translateY);
+  if (Platform.OS === 'web' || typeof runOnUI !== 'function') {
+    writeMt5ActionSheetValuesWorklet(hostValue, overlayValue, sheetValue, opacity, translateY);
+    return;
+  }
+  runOnUI(writeMt5ActionSheetValuesWorklet)(hostValue, overlayValue, sheetValue, opacity, translateY);
 };
 
 // Starts the visual opening animation of the ActionSheet according to `mode` ('instant', 'mt5Slide', or 'standard').
@@ -411,50 +466,20 @@ const startActionSheetEntryAnimation = ({
 
   // Primary MT5 path: run the entire slide-up and backdrop fade on the Reanimated native UI thread.
   if (isMt5Slide && mt5HostOpacity && mt5OverlayOpacity && mt5SheetTranslateY) {
-    executeOnUIRuntimeSync((
-      hostValue: SharedValue<number>,
-      overlayValue: SharedValue<number>,
-      sheetValue: SharedValue<number>,
-      entryTranslateY: number,
-      primeDelayMs: number,
-      overlayDurationMs: number,
-      sheetDurationMs: number,
-    ) => {
-      'worklet';
-      cancelReanimatedAnimation(hostValue);
-      cancelReanimatedAnimation(overlayValue);
-      cancelReanimatedAnimation(sheetValue);
-      hostValue.value = 0;
-      overlayValue.value = 0;
-      sheetValue.value = entryTranslateY;
-
-      // Reveal only after the parked entry pose is installed in this same UI
-      // worklet. React can restore the parent host on any frame without ever
-      // exposing the previous open's final sheet position.
-      // Keep one native frame fully parked after React swaps the retained rows.
-      // Without this compositor barrier Android can paint the new subtree once
-      // at the previous sheet's completed translate before animated props flush.
-      hostValue.value = withDelay(
-        primeDelayMs,
-        withTiming(1, { duration: 0 }),
+    if (Platform.OS === 'web' || typeof runOnUI !== 'function') {
+      startMt5ActionSheetEntryWorklet(
+        mt5HostOpacity,
+        mt5OverlayOpacity,
+        mt5SheetTranslateY,
+        mt5TranslateY,
+        ACTION_SHEET_MT5_OPEN_PRIME_DELAY_MS,
+        mt5OverlayDurationMs,
+        mt5SheetDurationMs,
       );
+      return;
+    }
 
-      overlayValue.value = withDelay(
-        primeDelayMs,
-        withTiming(1, {
-          duration: overlayDurationMs,
-          easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
-        }),
-      );
-
-      sheetValue.value = withDelay(
-        primeDelayMs,
-        withTiming(0, {
-          duration: sheetDurationMs,
-          easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
-        }),
-      );
-    })(
+    runOnUI(startMt5ActionSheetEntryWorklet)(
       mt5HostOpacity,
       mt5OverlayOpacity,
       mt5SheetTranslateY,
@@ -1116,7 +1141,8 @@ export function ActionSheet({
       visible &&
       activeEntryMotion === 'mt5Slide' &&
       mt5ConfigSwapAnimationPendingRef.current &&
-      !mt5ConfigSwapHostParkedRef.current;
+      !mt5ConfigSwapHostParkedRef.current &&
+      mt5ConfigSwapAnimationCancelRef.current === null;
 
     if (
       !visibilityChanged &&
@@ -1132,6 +1158,19 @@ export function ActionSheet({
     if (visible) {
       clearStandardExitFailsafeTimer();
       clearRetainedAdoptionWatchdog();
+      if ((visibilityChanged || shouldRestoreHiddenOpen) && !retainedMt5RevealInFlight) {
+        // Cancel any superseded reveal/animation frame handles from an earlier
+        // open so a fresh open or rapid close+reopen can never inherit stale
+        // callbacks or be blocked from scheduling its own entry reveal.
+        if (mt5ConfigSwapRevealCancelRef.current !== null) {
+          mt5ConfigSwapRevealCancelRef.current();
+          mt5ConfigSwapRevealCancelRef.current = null;
+        }
+        if (mt5ConfigSwapAnimationCancelRef.current !== null) {
+          mt5ConfigSwapAnimationCancelRef.current();
+          mt5ConfigSwapAnimationCancelRef.current = null;
+        }
+      }
       if (shouldPrepareParkedMt5Open) {
         // A preceding close hid the whole native host. Keep that parent parked
         // while the child receives its hidden entry pose, then reuse the
@@ -2188,6 +2227,11 @@ export function ActionSheet({
   const resetActionSheetForLifecycle = useCallback((phase: 'suspend' | 'resume') => {
     if (phase !== 'suspend') return;
     const shouldClose = reactVisibleRef.current || retainedVisualOwnerRef.current !== null;
+    const shouldResetMt5OnUI =
+      shouldClose ||
+      closeAnimationRunningRef.current ||
+      mt5ConfigSwapAnimationPendingRef.current ||
+      entryAnimationStartedForOpenRef.current;
 
     // Stop old passive effects and queued reveal/action callbacks before
     // touching animation values; stopAnimation can itself invoke callbacks.
@@ -2212,7 +2256,9 @@ export function ActionSheet({
     sheetTranslateY.stopAnimation();
     overlayOpacity.setValue(0);
     sheetTranslateY.setValue(resolveMt5EntryTranslateY());
-    writeMt5ActionSheetValuesOnUI(mt5HostOpacity, mt5OverlayOpacity, mt5SheetTranslateY, 0, resolveMt5EntryTranslateY());
+    if (shouldResetMt5OnUI) {
+      writeMt5ActionSheetValuesOnUI(mt5HostOpacity, mt5OverlayOpacity, mt5SheetTranslateY, 0, resolveMt5EntryTranslateY());
+    }
     overlayLayerRef.current?.setNativeProps({
       style: { opacity: 0 }, pointerEvents: 'none',
       accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants',
@@ -2278,8 +2324,8 @@ export function ActionSheet({
     hiddenActionsReleasedRef.current = true;
     if (cachedConfigRef.current.actions.length > 0) {
       cachedConfigRef.current = { ...cachedConfigRef.current, actions: [] };
+      refreshHiddenConfig((revision) => revision + 1);
     }
-    refreshHiddenConfig((revision) => revision + 1);
   }), [refreshHiddenConfig]);
 
   // Updates `currentOverlayHeight` and ratchets `measuredHeight` upward when the outer overlay View measures its layout.
@@ -2980,12 +3026,13 @@ export function ActionSheet({
     return null;
   }
 
-  // Standard sheets keep the existing React Native Animated path. MT5 sheets
-  // use a UI-runtime wrapper below so Android never detaches back to a stale
-  // offscreen JS value at the end of the animation.
-  const sheetBodyTranslateY = activeEntryMotion === 'instant' || activeEntryMotion === 'mt5Slide'
-    ? 0
-    : sheetTranslateY;
+  // Keep `sheetBodyRef` as a plain `<View>` (never an `<Animated.View>` toggling
+  // between `sheetTranslateY` and literal `0`). On iOS RN 0.88 Fabric, driving
+  // `transform` via `useNativeDriver: true` permanently registers `"transform"` in
+  // `RCTViewComponentView._propKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN`
+  // until unmount, causing later MT5/instant sheets to stay translated offscreen.
+  const useAnimatedSheetTranslateY =
+    activeEntryMotion === 'standard' || (activeEntryMotion === 'instant' && Platform.OS === 'ios');
 
   // No fixed height on Android: instant sheets start from the visible window
   // height and then ratchet upward from real layout. The sheet body paints on
@@ -3074,20 +3121,14 @@ export function ActionSheet({
     </View>
   );
 
-  // Inner animated sheet container holding the visible sheet card and the bottom keyboard spacer.
+  // Inner plain sheet container holding the visible sheet card and the bottom keyboard spacer.
   const sheetBody = (
-    <Animated.View
+    <View
       ref={sheetBodyRef}
       collapsable={false}
       onLayout={handleSheetBodyLayout}
       pointerEvents={visible ? 'auto' : 'none'}
-      style={[
-        styles.sheetContainer,
-        {
-          opacity: 1,
-          transform: [{ translateY: sheetBodyTranslateY }],
-        },
-      ]}
+      style={styles.sheetContainer}
     >
       {/* Visible bottom-sheet card surface with left/right safe-area padding and calculated height/maxHeight. */}
       <View
@@ -3190,15 +3231,37 @@ export function ActionSheet({
           backgroundColor: isDark ? T.bg : T.glass2,
         }}
       />
-    </Animated.View>
+    </View>
   );
 
-  // Wrap `sheetBody` in a `Reanimated.View` when using `'mt5Slide'` so its slide-up animation runs entirely on the UI thread.
+  // Wrap `sheetBody` in the motion-specific animated layer so no single native
+  // `<Animated.View>` ever mixes `Animated.Value` props with static numbers.
   const renderedSheetBody = activeEntryMotion === 'mt5Slide' ? (
     <Reanimated.View style={[styles.sheetContainer, mt5SheetBodyAnimatedStyle]}>
       {sheetBody}
     </Reanimated.View>
-  ) : sheetBody;
+  ) : useAnimatedSheetTranslateY ? (
+    <Animated.View
+      key={isMt5StylePresentation ? 'animated-sheet-mt5' : 'animated-sheet-default'}
+      style={[
+        styles.sheetContainer,
+        isMt5StylePresentation
+          ? { transform: [{ translateY: sheetTranslateY }] }
+          : { opacity: overlayOpacity, transform: [{ translateY: sheetTranslateY }] },
+      ]}
+    >
+      {sheetBody}
+    </Animated.View>
+  ) : isMt5StylePresentation ? (
+    sheetBody
+  ) : (
+    <Animated.View
+      key="animated-sheet-default-instant"
+      style={[styles.sheetContainer, { opacity: overlayOpacity }]}
+    >
+      {sheetBody}
+    </Animated.View>
+  );
 
   // Check whether `retainedActionSheetVisualController` has already committed this sheet to visible pixels in the current tap turn.
   const retainedSnapshotAtRender = getRetainedActionSheetVisualSnapshot();
@@ -3215,6 +3278,22 @@ export function ActionSheet({
     retainedCommitOwnsHost,
   });
 
+  // Compute React-owned opacity for the plain `overlayLayerRef` host View.
+  // Keeping `overlayLayerRef` as a plain `<View>` prevents iOS RN 0.88 Fabric
+  // from permanently locking `"opacity"` in `_propKeysManagedByAnimated` after
+  // a non-MT5 fade, which previously hid subsequent MT5 Trade/Bulk sheets until logout.
+  const overlayLayerOpen = isMt5StylePresentation
+    ? (
+      activeEntryMotion === 'mt5Slide'
+        ? !(mt5ConfigSwapHostParkedRef.current || hostHiddenImperativelyRef.current)
+        : (visible || retainedCommitOwnsHost)
+    )
+    : (visible || isStartingClose || closeAnimationRunningRef.current || retainedCommitOwnsHost);
+
+  const backdropTintStyle = isMt5StylePresentation
+    ? styles.backdropMt5Plain
+    : styles.backdropDefault;
+
   // Render the full-screen ActionSheet overlay hierarchy.
   return (
     // Outermost master visibility barrier View (`zIndex: 9999`, `elevation: 9999`) that blocks stale pixels when hidden or parked.
@@ -3230,8 +3309,8 @@ export function ActionSheet({
       ]}
       testID="global-action-sheet-visibility-barrier"
     >
-      {/* Full-screen overlay container that measures available window height (`onLayout`) and holds the backdrop + sheet host. */}
-      <Animated.View
+      {/* Full-screen plain overlay container that measures available window height (`onLayout`) and holds the backdrop + sheet host. */}
+      <View
         ref={overlayLayerRef}
         collapsable={false}
         pointerEvents={visible ? 'auto' : 'none'}
@@ -3240,52 +3319,37 @@ export function ActionSheet({
         style={[
           styles.overlay,
           isMt5StylePresentation ? styles.overlayMt5Plain : null,
-          isMt5StylePresentation
-            ? {
-              // Keep the MT5 parent composited except for explicit close/config
-              // barriers. Those barriers remain transparent until the child is
-              // parked, preventing both stale close pixels and cached-open flash.
-              opacity: activeEntryMotion === 'mt5Slide'
-                ? (
-                  mt5ConfigSwapHostParkedRef.current || hostHiddenImperativelyRef.current
-                    ? 0
-                    : 1
-                )
-                : (visible ? 1 : 0),
-            }
-            : { opacity: overlayOpacity },
+          { opacity: overlayLayerOpen ? 1 : 0 },
         ]}
         onLayout={handleOverlayLayout}
       >
-        {/* For MT5 presentations, render the dimmed backdrop tint in its own layer so the sheet surface stays 100% opaque. */}
-        {isMt5StylePresentation ? (
-          activeEntryMotion === 'mt5Slide' ? (
-            <Reanimated.View
-              pointerEvents="none"
-              style={[
-                StyleSheet.absoluteFillObject,
-                styles.backdropMt5Plain,
-                mt5BackdropAnimatedStyle,
-              ]}
-            />
-          ) : (
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                StyleSheet.absoluteFillObject,
-                styles.backdropMt5Plain,
-                { opacity: overlayOpacity },
-              ]}
-            />
-          )
-        ) : null}
+        {/* Dedicated animated dimmed backdrop scrim layer (Reanimated for `mt5Slide`, isolated `Animated.View` otherwise). */}
+        {activeEntryMotion === 'mt5Slide' ? (
+          <Reanimated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFillObject,
+              backdropTintStyle,
+              mt5BackdropAnimatedStyle,
+            ]}
+          />
+        ) : (
+          <Animated.View
+            key={isMt5StylePresentation ? 'animated-backdrop-mt5' : 'animated-backdrop-default'}
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFillObject,
+              backdropTintStyle,
+              { opacity: overlayOpacity },
+            ]}
+          />
+        )}
 
         {/* Full-screen pressable backdrop behind the sheet: tapping anywhere outside the sheet dismisses it. */}
         <FastPressable
           style={[
             StyleSheet.absoluteFillObject,
             styles.backdrop,
-            isMt5StylePresentation ? null : styles.backdropDefault,
           ]}
           latencyLabel="actionSheet.dismissOverlay"
           onPress={handleBackdropPress}
@@ -3335,7 +3399,7 @@ export function ActionSheet({
             {renderedSheetBody}
           </View>
         )}
-      </Animated.View>
+      </View>
     </View>
   );
 }

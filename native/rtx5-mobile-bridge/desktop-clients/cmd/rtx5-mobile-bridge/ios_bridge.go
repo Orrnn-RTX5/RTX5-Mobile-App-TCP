@@ -49,6 +49,7 @@ func Rtx5SuspendMobileBridge() {
 
 //export Rtx5TrimMobileBridgeMemory
 func Rtx5TrimMobileBridgeMemory() {
+	signal.Ignore(syscall.SIGPIPE)
 	trimMobileBridgeMemory()
 }
 

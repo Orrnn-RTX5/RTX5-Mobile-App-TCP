@@ -15,6 +15,7 @@ package clientcore
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	_ "embed"
 	"encoding/hex"
@@ -141,6 +142,20 @@ type DesktopClient struct {
 
 var activeMobileClient atomic.Pointer[DesktopClient]
 
+// listenLoopbackNoSigPipe binds a TCP listener with SO_NOSIGPIPE=1 on every
+// Darwin/iOS socket (no-op elsewhere) so accepted loopback connections can
+// never deliver a fatal SIGPIPE to the host iOS app (`RTX5-MOBILE-P`).
+func listenLoopbackNoSigPipe(addr string) (net.Listener, error) {
+	lc := net.ListenConfig{Control: setSocketNoSigPipeControl}
+	return lc.Listen(context.Background(), "tcp", addr)
+}
+
+// dialLoopbackNoSigPipe dials with the same SO_NOSIGPIPE control hook.
+func dialLoopbackNoSigPipe(addr string, timeout time.Duration) (net.Conn, error) {
+	d := net.Dialer{Timeout: timeout, Control: setSocketNoSigPipeControl}
+	return d.DialContext(context.Background(), "tcp", addr)
+}
+
 func listenLoopback(addr string, isMobile bool) (net.Listener, error) {
 	attempts := 1
 	if isMobile {
@@ -149,7 +164,7 @@ func listenLoopback(addr string, isMobile bool) (net.Listener, error) {
 	var ln net.Listener
 	var err error
 	for i := 0; i < attempts; i++ {
-		ln, err = net.Listen("tcp", addr)
+		ln, err = listenLoopbackNoSigPipe(addr)
 		if err == nil {
 			return ln, nil
 		}
@@ -164,7 +179,7 @@ func probeLocalListener(addr string, timeout time.Duration) bool {
 	if strings.TrimSpace(addr) == "" {
 		return false
 	}
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+	conn, err := dialLoopbackNoSigPipe(addr, timeout)
 	if err != nil {
 		return false
 	}
@@ -205,7 +220,7 @@ func (c *DesktopClient) serveLoopMobileListener(
 		mu.Unlock()
 
 		if curLn == nil {
-			rawLn, err := net.Listen("tcp", listenAddr)
+			rawLn, err := listenLoopbackNoSigPipe(listenAddr)
 			if err != nil {
 				if c.suspended.Load() {
 					continue
@@ -660,6 +675,7 @@ func (l tcpNoDelayListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	setConnNoSigPipe(conn)
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
 		bufBytes := 256 * 1024
@@ -828,7 +844,7 @@ func Run(cfg AppConfig) {
 	isMobileRuntime := cfg.Kind == KindMobile && runtime.GOOS != "windows"
 	ln, err := listenLoopback(*localFlag, isMobileRuntime)
 	if err != nil {
-		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		ln, err = listenLoopbackNoSigPipe("127.0.0.1:0")
 		if err != nil {
 			if isMobileRuntime {
 				log.Printf("Failed to bind loopback mobile bridge: %v", err)
@@ -851,7 +867,7 @@ func Run(cfg AppConfig) {
 	var fastLn net.Listener
 	rawFastLn, ferr := listenLoopback(fmt.Sprintf("127.0.0.1:%d", tcpAddr.Port+10), isMobileRuntime)
 	if ferr != nil {
-		rawFastLn, ferr = net.Listen("tcp", "127.0.0.1:0")
+		rawFastLn, ferr = listenLoopbackNoSigPipe("127.0.0.1:0")
 	}
 	if ferr == nil && rawFastLn != nil {
 		fastAddr := rawFastLn.Addr().(*net.TCPAddr)

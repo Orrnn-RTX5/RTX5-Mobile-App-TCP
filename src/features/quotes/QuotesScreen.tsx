@@ -47,7 +47,7 @@ import React, {
   useCallback, useDeferredValue, useEffect, useRef, useMemo, useState, useSyncExternalStore,
 } from 'react';
 import {
-  AccessibilityInfo, Animated, BackHandler, Easing, FlatList, Keyboard, ScrollView, StyleSheet, Text, TextInput, View, Modal, Platform, useWindowDimensions,
+  AccessibilityInfo, Animated, BackHandler, Easing, FlatList, Keyboard, StyleSheet, Text, TextInput, View, Modal, Platform, useWindowDimensions,
   type GestureResponderEvent,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -133,7 +133,17 @@ import {
 } from './quotesRoutePreloads';
 import { preloadDeferredRouteModule } from '../../ui/components/DeferredRouteMount';
 import { prefetchSymbolSpecification } from '../specification/useSymbolSpecification';
-import { navigateMountedSidebarTab } from '../../ui/components/sidebarDrawerController';
+import {
+  navigateMountedSidebarTab,
+  preloadMountedSidebarTab,
+} from '../../ui/components/sidebarDrawerController';
+import {
+  cancelChartSurfacePrewarmPreview,
+  notifyChartSurfacePrefetchReady,
+  requestChartSurfacePrewarm,
+} from '../chart/chartSurfacePrewarmController';
+import { candleMemoryCache } from '../../domain/candles/stream/candleMemoryCache';
+import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
 import {
   showFastTabVisual,
 } from '../../ui/navigation/fastTabVisualController';
@@ -228,7 +238,7 @@ import {
 
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import { registerMemoryPressureListener } from '../../utils/memoryPressure';
-import { isOfflineNetwork, subscribeNetworkQuality } from '../../utils/networkQuality';
+import { isLowBandwidthNetwork, isOfflineNetwork, subscribeNetworkQuality } from '../../utils/networkQuality';
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_METRICS } from '../../ui/theme/typography';
 
 /* ───── Helpers ───── */
@@ -257,11 +267,12 @@ const QUOTE_ROW_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 1 };
 
 // Timings for the symbol options sheet. When a finger touches a row, price redraws pause (at most
 // 15 s) so the tap and the sheet stay smooth. After an option that stays on Quotes the pause is
-// 0.9 s; after an option that opens another screen it is 2.5 s. The live socket keeps running
-// during a pause, so no price is lost.
+// 0.25 s; after an option that opens another screen it is 0.45 s so destination screens (Order,
+// Chart, Quote Details) paint live ticks immediately after the transition settles instead of
+// inheriting a multi-second frozen quote buffer. The live socket keeps running during a pause.
 const QUOTE_SHEET_OPEN_FEED_PAUSE_MS = 15_000;
-const QUOTE_SHEET_OPTION_FEED_PAUSE_MS = 900;
-const QUOTE_SHEET_ROUTE_FEED_PAUSE_MS = 2_500;
+const QUOTE_SHEET_OPTION_FEED_PAUSE_MS = 250;
+const QUOTE_SHEET_ROUTE_FEED_PAUSE_MS = 450;
 
 // If the finger moves more than 10 pixels, the touch is a scroll, not a tap.
 const QUOTE_SHEET_PRESS_CANCEL_MOVE_PX = 10;
@@ -1283,7 +1294,7 @@ const QuoteCard = React.memo(function QuoteCard({
       changePct: 0,
       spread: 0,
       volume: 0,
-      digits: 5,
+      digits: undefined,
     };
 
   // Daily change in percent: is it known, and is it up (zero counts as up)?
@@ -2301,19 +2312,15 @@ const getAddSymbolParentFolder = (folder: AddSymbolFolderKey): AddSymbolFolderKe
   return 'quotes';
 };
 
-// The path shown as chips at the top (after the home chip), for example Quotes > Indices.
-const getAddSymbolBreadcrumb = (folder: AddSymbolFolderKey): AddSymbolFolderKey[] => {
-  if (folder === 'root') return [];
-  if (folder === 'forex' || folder === 'metals' || folder === 'quotes') return [folder];
-  return ['quotes', folder];
-};
-
 // The colors of the "Add symbol" screen: background, search box, rows, chips and buttons.
 type AddSymbolPalette = {
   screenBg: string;
   headerBorder: string;
   searchBg: string;
   searchBorder: string;
+  searchFocusBorder: string;
+  searchIconActive: string;
+  searchClearBg: string;
   rowBg: string;
   rowBorder: string;
   rowPressed: string;
@@ -2336,6 +2343,9 @@ function getAddSymbolPalette(T: ThemeColors, isDark: boolean): AddSymbolPalette 
       headerBorder: QUOTES_DARK_BORDER_SUBTLE,
       searchBg: QUOTES_DARK_SURFACE,
       searchBorder: QUOTES_DARK_INTERACTIVE_BORDER,
+      searchFocusBorder: 'rgba(96,165,250,0.68)',
+      searchIconActive: '#8AB4F8',
+      searchClearBg: 'rgba(255,255,255,0.10)',
       rowBg: QUOTES_DARK_SURFACE,
       rowBorder: QUOTES_DARK_BORDER,
       rowPressed: QUOTES_DARK_SURFACE_RAISED,
@@ -2355,7 +2365,10 @@ function getAddSymbolPalette(T: ThemeColors, isDark: boolean): AddSymbolPalette 
     screenBg: '#F2F4F8',
     headerBorder: '#E3E8F0',
     searchBg: '#FFFFFF',
-    searchBorder: '#E1E7F0',
+    searchBorder: '#D8E0EC',
+    searchFocusBorder: '#2563EB',
+    searchIconActive: '#2563EB',
+    searchClearBg: '#EEF2F7',
     rowBg: '#FFFFFF',
     rowBorder: '#E3E8F0',
     rowPressed: '#F1F5F9',
@@ -2567,8 +2580,10 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
   // Space taken by the phone's notch and home bar, so content is not hidden under them.
   const insets = useSafeAreaInsets();
 
-  // The search text, and the open folder (it starts in "Quotes").
+  // The search text, focus state, input ref, and the open folder (it starts in "Quotes").
   const [query, setQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchInputRef = useRef<TextInput>(null);
   const [folder, setFolder] = useState<AddSymbolFolderKey>('quotes');
 
   // The broker's symbol list, loaded only while the screen is open.
@@ -2595,6 +2610,7 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
       if (!visible) {
         if (folder !== 'quotes') setFolder('quotes');
         if (query !== '') setQuery('');
+        setSearchFocused(false);
         prevFolderRef.current = 'quotes';
       }
 
@@ -2814,8 +2830,7 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
     [folderRows, shouldShowSymbols, visibleSymbols],
   );
 
-  // Header details: the path chips, the Back target, the folder title and the added count.
-  const breadcrumb = getAddSymbolBreadcrumb(folder);
+  // Header details: the Back target, the folder title and the added count.
   const parentFolder = getAddSymbolParentFolder(folder);
   const activeFolderLabel = folder === 'root' ? t('All symbols') : t(ADD_SYMBOL_FOLDER_LABELS[folder]);
   const activeScopeAdded = useMemo(
@@ -2961,106 +2976,79 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
         </View>
       </View>
 
-      {/* Search row: icon, text field and a clear button. */}
-      <View
+      {/* Refined institutional search bar: brand-blue focus ring, result count pill, and tactile clear button. */}
+      <Pressable
+        onPress={() => searchInputRef.current?.focus()}
+        latencyLabel="quotes.addSymbol.search.focus"
+        unstable_pressDelay={0}
         style={[
           addSymbolStyles.searchRow,
-          { backgroundColor: addPalette.searchBg, borderColor: addPalette.searchBorder },
+          {
+            backgroundColor: addPalette.searchBg,
+            borderColor: searchFocused ? addPalette.searchFocusBorder : addPalette.searchBorder,
+          },
+          !isDark && addSymbolStyles.searchRowLightShadow,
+          searchFocused && addSymbolStyles.searchRowFocused,
         ]}
       >
-        <Ionicons name="search" size={21} color={addPalette.mutedText} />
+        <Ionicons
+          name="search"
+          size={18}
+          color={searchFocused || query.length > 0 ? addPalette.searchIconActive : addPalette.mutedText}
+        />
 
         {/* Search field. It types capital letters and does not auto-correct. */}
         <TextInput
+          ref={searchInputRef}
           value={query}
           onChangeText={setQuery}
+          onFocus={() => setSearchFocused(true)}
+          onBlur={() => setSearchFocused(false)}
           placeholder={isLoading && allSymbols.length === 0 ? t('Loading assets...') : t('Find symbols')}
           placeholderTextColor={isDark ? QUOTES_DARK_PLACEHOLDER_TEXT : '#B8B8B8'}
+          selectionColor={isDark ? '#60A5FA' : '#2563EB'}
           style={[addSymbolStyles.searchInput, { color: T.text }, { outlineStyle: 'none' } as any]}
           autoCapitalize="characters"
           autoCorrect={false}
+          returnKeyType="search"
+          keyboardAppearance={isDark ? 'dark' : 'light'}
+          underlineColorAndroid="transparent"
+          maxFontSizeMultiplier={1.4}
         />
 
-        {/* Clear (x) button. It is invisible and turned off while the search is empty. */}
-        <Pressable
-          onPress={() => setQuery('')}
-          disabled={query.length === 0}
-          hitSlop={8}
-          activateOnPressIn
-          latencyLabel="quotes.addSymbol.search.clear"
-          unstable_pressDelay={0}
-          style={[addSymbolStyles.searchClearButton, query.length === 0 && addSymbolStyles.searchClearButtonHidden]}
-        >
-          <Ionicons name="close-circle" size={18} color={addPalette.mutedText} />
-        </Pressable>
-      </View>
+        {/* Compact live match counter while actively filtering symbols. */}
+        {query.trim().length > 0 ? (
+          <View
+            style={[
+              addSymbolStyles.searchResultBadge,
+              { backgroundColor: addPalette.chipBg, borderColor: addPalette.chipBorder },
+            ]}
+          >
+            <Text style={[addSymbolStyles.searchResultBadgeText, { color: addPalette.chipText }]}>
+              {visibleSymbols.length}
+            </Text>
+          </View>
+        ) : null}
 
-      {/* A side-scrolling row of path chips (home, then each folder on the way). */}
-      <ScrollView
-        keyboardShouldPersistTaps="always"
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={addSymbolStyles.breadcrumbScroll}
-        contentContainerStyle={addSymbolStyles.breadcrumbRow}
-      >
-        {/* Home chip: jumps back to the Quotes folder and clears the search. */}
-        <Pressable
-          onPress={() => {
-            setFolder('quotes');
-            setQuery('');
-          }}
-          hitSlop={10}
-          activateOnPressIn={Platform.OS !== 'ios'}
-          latencyLabel="quotes.addSymbol.breadcrumb.root"
-          unstable_pressDelay={0}
-          style={[
-            addSymbolStyles.breadcrumbChip,
-            {
-              backgroundColor: addPalette.iconBg,
-              borderColor: addPalette.rowBorder,
-            },
-          ]}
-        >
-          {/* The home icon. */}
-          <Ionicons name="home-outline" size={19} color={addPalette.mutedText} />
-        </Pressable>
-
-        {/* One chip per folder on the path, with an arrow before it. The open folder is
-            highlighted. */}
-        {breadcrumb.map((item) => (
-          <React.Fragment key={item}>
-            <Ionicons name="chevron-forward" size={14} color={addPalette.mutedText} />
-
-            {/* Tapping a chip opens that folder and clears the search. */}
-            <Pressable
-              onPress={() => {
-                setFolder(item);
-                setQuery('');
-              }}
-              activateOnPressIn={Platform.OS !== 'ios'}
-              latencyLabel={`quotes.addSymbol.breadcrumb.${item}`}
-              unstable_pressDelay={0}
-              style={[
-                addSymbolStyles.breadcrumbChip,
-                {
-                  backgroundColor: item === folder ? addPalette.chipBg : addPalette.iconBg,
-                  borderColor: item === folder ? addPalette.chipBorder : addPalette.rowBorder,
-                },
-              ]}
-            >
-              {/* The folder name on the chip. */}
-              <Text
-                style={[
-                  addSymbolStyles.breadcrumbText,
-                  { color: item === folder ? addPalette.chipText : addPalette.mutedText },
-                ]}
-              >
-                {t(ADD_SYMBOL_FOLDER_LABELS[item])}
-              </Text>
-            </Pressable>
-          </React.Fragment>
-        ))}
-      </ScrollView>
+        {/* Tactile circular Clear (x) button (shown only while text is entered). */}
+        {query.length > 0 ? (
+          <Pressable
+            onPress={() => {
+              setQuery('');
+              searchInputRef.current?.focus();
+            }}
+            hitSlop={8}
+            activateOnPressIn
+            latencyLabel="quotes.addSymbol.search.clear"
+            unstable_pressDelay={0}
+            accessibilityRole="button"
+            accessibilityLabel={t('Clear')}
+            style={[addSymbolStyles.searchClearButton, { backgroundColor: addPalette.searchClearBg }]}
+          >
+            <Ionicons name="close" size={14} color={isDark ? '#CBD5E1' : '#475569'} />
+          </Pressable>
+        ) : null}
+      </Pressable>
 
       {/* Holds the list and gives it the sideways slide when the folder changes. */}
       <Animated.View
@@ -4022,6 +4010,103 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   // Backfill session volume from today's D1 candle when live ticks / REST /quotes omit volume.
   useWatchlistCandleVolumeBackfill(quoteFeedSymbols, quoteStickyFeedActive, isPublicDemoMarket);
 
+  // Bounded idle warm-up for the top 5 visible watchlist symbols on the current
+  // chart timeframe. Runs strictly off the initial Quotes render (1.5s settle,
+  // sequential 300ms spacing, skipped offline / low-bandwidth / memory-conserved)
+  // using real backend `/candles` history only, so even a fast human tap
+  // (Row -> ActionSheet -> Chart in ~350ms) finds real committed bars already in
+  // RAM without waiting on a fresh network round trip.
+  const idleWatchlistPrefetchSymbolsKey = useMemo(
+    () => quoteFeedSymbols.slice(0, 5).join('|'),
+    [quoteFeedSymbols],
+  );
+  useEffect(() => {
+    if (
+      !isScreenFocused
+      || !appForeground
+      || !quoteStickyFeedActive
+      || !idleWatchlistPrefetchSymbolsKey
+      || isOfflineNetwork()
+      || isLowBandwidthNetwork()
+      || shouldConserveDeviceMemory()
+    ) {
+      return undefined;
+    }
+
+    const targets = idleWatchlistPrefetchSymbolsKey.split('|').filter(Boolean);
+    if (targets.length === 0) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let stepTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const warmNext = (index: number) => {
+      if (
+        cancelled
+        || index >= targets.length
+        || isOfflineNetwork()
+        || isLowBandwidthNetwork()
+        || shouldConserveDeviceMemory()
+      ) {
+        return;
+      }
+
+      const targetSymbol = targets[index];
+      const { chartTimeframe } = useUserPreferences.getState();
+      if (
+        !isPublicDemoMarket
+        && candleMemoryCache.getCommittedHistory(targetSymbol, chartTimeframe).length > 0
+      ) {
+        warmNext(index + 1);
+        return;
+      }
+
+      void prefetchChartSelectionHistory(targetSymbol, chartTimeframe)
+        .then((count) => {
+          if (cancelled) {
+            return;
+          }
+          if (count > 0) {
+            notifyChartSurfacePrefetchReady(targetSymbol, chartTimeframe);
+          }
+          stepTimer = setTimeout(() => {
+            stepTimer = null;
+            warmNext(index + 1);
+          }, 300);
+        })
+        .catch(() => {
+          if (cancelled) {
+            return;
+          }
+          stepTimer = setTimeout(() => {
+            stepTimer = null;
+            warmNext(index + 1);
+          }, 300);
+        });
+    };
+
+    stepTimer = setTimeout(() => {
+      stepTimer = null;
+      warmNext(0);
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      if (stepTimer !== null) {
+        clearTimeout(stepTimer);
+        stepTimer = null;
+      }
+    };
+  }, [
+    appForeground,
+    idleWatchlistPrefetchSymbolsKey,
+    isPublicDemoMarket,
+    isScreenFocused,
+    quoteFallbackSessionScopeKey,
+    quoteStickyFeedActive,
+  ]);
+
   // Starts a pause of price redraws (15 s by default) and delays socket reconnects for the same
   // time. A new pause ends the previous one.
   // Pause quote re-renders and reconnect work while the sheet opens. The live
@@ -4139,7 +4224,9 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       return;
     }
 
-    // Closed by the backdrop or the Back button: let the prices move again now.
+    // Closed by the backdrop or the Back button: cancel any hidden Chart preview
+    // started for this ActionSheet and let the prices move again now.
+    cancelChartSurfacePrewarmPreview();
     releaseQuoteSheetFeedPause();
   }, [cancelPendingQuoteSheetDestinationPreparation, releaseQuoteSheetFeedPause]);
 
@@ -4209,15 +4296,14 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     destination: QuoteInfoLaunchDestination,
     sym: string,
   ) => {
+    cancelChartSurfacePrewarmPreview();
     // Runs as a sheet option that opens another screen.
     runQuoteSheetOption(() => {
       if (Platform.OS === 'ios' || Platform.OS === 'android') {
         // On iOS and Android, push directly onto the built-in native Stack (UIKit on iOS;
         // Android ScreenStackFragment on Android) so open and Back animate natively without
         // a competing JS launch overlay.
-        if (destination === 'details') {
-          router.push({ pathname: '/quotes/details', params: { symbol: sym } });
-        } else if (destination === 'properties') {
+        if (destination === 'properties') {
           router.push({ pathname: '/quotes/properties', params: { symbol: sym } });
         } else {
           router.push({ pathname: '/quotes/market-statistics', params: { symbol: sym } });
@@ -4236,9 +4322,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       // After the placeholder has painted, open the real screen behind it.
       scheduleQuoteInfoLaunchNavigation(launchRevision, () => {
         try {
-          if (destination === 'details') {
-            router.push({ pathname: '/quotes/details', params: { symbol: sym } });
-          } else if (destination === 'properties') {
+          if (destination === 'properties') {
             router.push({ pathname: '/quotes/properties', params: { symbol: sym } });
           } else {
             router.push({ pathname: '/quotes/market-statistics', params: { symbol: sym } });
@@ -4252,11 +4336,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     }, { routeChange: true });
   }, [quoteFeedSymbolByDisplay, router, runQuoteSheetOption]);
 
-  // Short helpers for Quote Details, Market Statistics, and Properties.
-  const goDetail = useCallback((sym: string) => {
-    openQuoteInfoForSymbol('details', sym);
-  }, [openQuoteInfoForSymbol]);
-
+  // Short helpers for Properties and Market Statistics.
   const openPropertiesForSymbol = useCallback((sym: string) => {
     // Ensure both the Properties screen module and contract specification start warming
     // on the exact press turn in parallel with the instant launch shell.
@@ -4272,13 +4352,6 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     openQuoteInfoForSymbol('market-statistics', sym);
   }, [openQuoteInfoForSymbol]);
 
-  const openSpecificationForSymbol = useCallback((sym: string) => {
-    prefetchSymbolSpecification(sym);
-    runQuoteSheetOption(() => {
-      router.push({ pathname: '/chart/specification', params: { symbol: sym } });
-    }, { routeChange: true });
-  }, [router, runQuoteSheetOption]);
-
   // Chart option: switch to the Chart tab, showing this symbol.
   const openChartTabForSymbol = useCallback((sym: string) => {
     runQuoteSheetOption(() => {
@@ -4288,7 +4361,15 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       // example XAUUSD while BTCUSD was opening), which is incorrect even for
       // a single frame. The history warm-up is exact backend candle data; it
       // never builds OHLC from Bid/Ask or another symbol.
-      const targetSymbol = quoteFeedSymbolByDisplay.get(sym) ?? sym; const chartTimeframe = prepareChartSymbol(targetSymbol); void prefetchChartSelectionHistory(targetSymbol, chartTimeframe);
+      const targetSymbol = quoteFeedSymbolByDisplay.get(sym) ?? sym; const chartTimeframe = prepareChartSymbol(targetSymbol);
+      preloadMountedSidebarTab('/chart');
+      requestChartSurfacePrewarm({ symbol: targetSymbol, timeframe: chartTimeframe, immediate: true });
+      const chartPrefetchPromise = prefetchChartSelectionHistory(targetSymbol, chartTimeframe);
+      void chartPrefetchPromise.then((count) => {
+        if (count > 0) {
+          notifyChartSurfacePrefetchReady(targetSymbol, chartTimeframe);
+        }
+      });
 
 
       // Shows the Chart tab.
@@ -4321,6 +4402,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
 
   // For users who are not logged in: open the "create demo account" form or the login form.
   const openGuestAccountEntryForSymbol = useCallback((form: 'demo' | 'login') => {
+    cancelChartSurfacePrewarmPreview();
     runQuoteSheetOption(() => {
       requestAccountEntry(form);
     });
@@ -4328,6 +4410,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
 
   // New Order option: open the order ticket for this symbol.
   const openOrderTicketForSymbol = useCallback((sym: string) => {
+    cancelChartSurfacePrewarmPreview();
     // No trading session: this shows the login prompt instead, and we stop here.
     if (requestOrrnnDemoTradeAuth({
       kind: 'order-ticket',
@@ -4398,10 +4481,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           describeMarketSymbol(sym),
           isLoggedIn ? t('Order') : `${t('Create Demo Account')}|${t('Login')}`,
           t('Chart'),
-          t('Quote Details'),
           t('Market Statistics'),
           t('Properties'),
-          t('Specification'),
           t('Simple view mode'),
           t('Advanced view mode'),
         ].join('|'),
@@ -4445,14 +4526,6 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             onPress: () => openChartTabForSymbol(sym),
           },
 
-          // Opens live quote & quick execution hub (Bid/Ask, Trade Now, Full Chart, alerts & links).
-          {
-            label: t('Quote Details'),
-            icon: 'flash-outline' as const,
-            activateOnPressIn: true,
-            onPress: () => goDetail(sym),
-          },
-
           // Opens live spread, price-change, high/low, day range, and market sentiment statistics.
           {
             label: t('Market Statistics'),
@@ -4469,14 +4542,6 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             onPress: () => openPropertiesForSymbol(sym),
           },
 
-          // Opens contract specification & trading hours screen (moved from Chart 3-dot menu).
-          {
-            label: t('Specification'),
-            icon: 'clipboard-outline' as const,
-            activateOnPressIn: true,
-            onPress: () => openSpecificationForSymbol(sym),
-          },
-
           // Both view modes are listed; the currently-active one is shown
           // disabled (via `selected`) and you tap the other to switch.
           // The quotes rows treat viewMode === 'table' as the simple view.
@@ -4487,6 +4552,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             activateOnPressIn: true,
             selected: quoteViewMode === 'table',
             onPress: () => {
+              cancelChartSurfacePrewarmPreview();
               // Save the new view mode, through the option runner (short pause).
               runQuoteSheetOption(() => {
                 setQuoteViewMode('table');
@@ -4501,6 +4567,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             activateOnPressIn: true,
             selected: quoteViewMode === 'list',
             onPress: () => {
+              cancelChartSurfacePrewarmPreview();
               runQuoteSheetOption(() => {
                 setQuoteViewMode('list');
               });
@@ -4528,7 +4595,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     };
 
     // Rebuilt only when the watchlist, fallback rows, view mode, login or language changes.
-  }, [cryptoFallbackState.extraDisplaySymbols, goDetail, handleQuotesSymbolSheetClosed, isLoggedIn, openChartTabForSymbol, openGuestAccountEntryForSymbol, openMarketStatisticsForSymbol, openOrderTicketForSymbol, openPropertiesForSymbol, openSpecificationForSymbol, quoteSymbols, quoteViewMode, runQuoteSheetOption, setQuoteViewMode, t]);
+  }, [cryptoFallbackState.extraDisplaySymbols, handleQuotesSymbolSheetClosed, isLoggedIn, openChartTabForSymbol, openGuestAccountEntryForSymbol, openMarketStatisticsForSymbol, openOrderTicketForSymbol, openPropertiesForSymbol, quoteSymbols, quoteViewMode, runQuoteSheetOption, setQuoteViewMode, t]);
 
   // On-demand shorter menu for a long press on a row: Chart, Properties and Hide.
   const quoteLongPressActionSheetConfigs = useMemo(() => {
@@ -4576,6 +4643,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           danger: true,
           activateOnPressIn: true,
           onPress: () => {
+            cancelChartSurfacePrewarmPreview();
             runQuoteSheetOption(() => {
               dismissFallbackSymbol(sym);
               if (watchlistSymbolSet.has(sym)) {
@@ -4633,8 +4701,15 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       // Quotes animation frame. A normal row tap still warms its exact symbol,
       // but only after the dedicated sheet has visibly settled.
       if (prefetchChartHistory) {
-        const { chartTimeframe } = useUserPreferences.getState(); const targetSymbol = quoteFeedSymbolByDisplay.get(sym) ?? sym; void prefetchChartSelectionHistory(targetSymbol, chartTimeframe);
-
+        const { chartTimeframe } = useUserPreferences.getState(); const targetSymbol = quoteFeedSymbolByDisplay.get(sym) ?? sym;
+        preloadMountedSidebarTab('/chart');
+        requestChartSurfacePrewarm({ symbol: targetSymbol, timeframe: chartTimeframe });
+        const chartPrefetchPromise = prefetchChartSelectionHistory(targetSymbol, chartTimeframe);
+        void chartPrefetchPromise.then((count) => {
+          if (count > 0) {
+            notifyChartSurfacePrefetchReady(targetSymbol, chartTimeframe);
+          }
+        });
       }
 
       // Get the order ticket, quote info placeholders, and Properties module/spec ready for this symbol.
@@ -4941,8 +5016,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
                 ? t('Add instruments to start building the quotes watchlist.')
                 : showCatalogEmptyRetry
                   ? (isNetworkOffline
-                      ? t('Check your internet connection and tap Retry to load market quotes.')
-                      : t('Connection is slow or timed out. Tap Retry to reload market quotes.'))
+                    ? t('Check your internet connection and tap Retry to load market quotes.')
+                    : t('Connection is slow or timed out. Tap Retry to reload market quotes.'))
                   : t('Instruments will appear here as soon as fresh quotes start streaming.')}
           </Text>
 
@@ -5340,71 +5415,65 @@ const addSymbolStyles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
 
-  // The search box and its parts (text field, clear button, hidden clear button).
+  // Refined institutional search bar (46dp height, crisp border, active blue focus state).
   searchRow: {
-    minHeight: 54,
+    height: 46,
     marginHorizontal: 16,
-    marginTop: 14,
-    marginBottom: 8,
-    borderRadius: 16,
+    marginTop: 12,
+    marginBottom: 10,
+    borderRadius: 13,
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 15,
-    gap: 10,
+    paddingHorizontal: 13,
+    gap: 9,
   },
 
-  // The text field, and the clear button (invisible when the search is empty).
+  searchRowLightShadow: {
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
+  },
+
+  searchRowFocused: {
+    borderWidth: 1.25,
+  },
+
+  // The text field, result counter badge, and tactile circular clear button.
   searchInput: {
     flex: 1,
     minWidth: 0,
-    height: 44,
-    fontSize: FONT_SIZE.titleSm,
-    fontWeight: FONT_WEIGHT.regular,
+    height: 42,
+    paddingVertical: 0,
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: -0.1,
+  },
+
+  searchResultBadge: {
+    minWidth: 24,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1,
+    paddingHorizontal: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  searchResultBadgeText: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: ['tabular-nums'],
   },
 
   searchClearButton: {
-    width: 22,
-    height: 22,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-
-  searchClearButtonHidden: {
-    opacity: 0,
-  },
-
-  // The row of path chips and one chip.
-  breadcrumbScroll: {
-    flexGrow: 0,
-    height: 60,
-    marginTop: -6,
-    marginBottom: 0,
-  },
-
-  breadcrumbRow: {
-    minHeight: 60,
-    paddingHorizontal: 16,
-    paddingBottom: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-
-  // One round path chip and its text.
-  breadcrumbChip: {
-    height: 42,
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexDirection: 'row',
-  },
-
-  breadcrumbText: {
-    fontSize: FONT_SIZE.base,
-    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
   // Space around the list.
@@ -6119,7 +6188,7 @@ const QuotesPingControl = React.memo(function QuotesPingControl({
   const telemetryOnline = useConnectionTelemetryStore((st) => (active ? st.isOnline : true));
   const connectionState = useConnectionTelemetryStore((st) => (active ? st.connectionState : 'connected'));
   const subscribeNetwork = useCallback(
-    (listener: () => void) => (active ? subscribeNetworkQuality(listener) : () => {}),
+    (listener: () => void) => (active ? subscribeNetworkQuality(listener) : () => { }),
     [active],
   );
   const getNetworkOffline = useCallback(

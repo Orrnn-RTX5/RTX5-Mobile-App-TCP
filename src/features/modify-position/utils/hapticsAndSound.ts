@@ -3,7 +3,12 @@
 // player is missing, the helpers quietly do nothing instead of crashing.
 // This keeps the file safe to load in plain Node and in tests.
 
-import { playTradeSound, wasTradeSoundRecentlyPlayed } from '../../../services/tradeSoundEngine';
+import {
+  isDeviceSilent,
+  isTradeSoundsEnabled,
+  playTradeSound,
+  wasTradeSoundRecentlyPlayed,
+} from '../../../services/tradeSoundEngine';
 
 // Picks up the native touch feedback module only when it is actually present.
 // The lookup happens lazily on each call so loading this file never fails.
@@ -132,6 +137,9 @@ export function triggerSuccessHaptic(): void {
 // its canonical Buy / Sell / Close chime within the last 450 ms.
 export function playTradeExecutionSound(side: 'BUY' | 'SELL'): void {
   try {
+    if (!isTradeSoundsEnabled() || isDeviceSilent()) {
+      return;
+    }
     triggerSuccessHaptic();
     if (wasTradeSoundRecentlyPlayed(450)) {
       return;

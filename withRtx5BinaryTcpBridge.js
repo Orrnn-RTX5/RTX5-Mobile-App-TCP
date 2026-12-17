@@ -13,7 +13,169 @@ const {
 const BRIDGE_MARKER = 'rtx5-binary-tcp-bridge';
 const BRIDGE_ANDROID_V2_MARKER = 'rtx5-binary-tcp-bridge-v2';
 const BRIDGE_ANDROID_V3_MARKER = 'rtx5-binary-tcp-bridge-v3';
+const BRIDGE_ANDROID_V4_MARKER = 'rtx5-binary-tcp-bridge-v4';
+const DEVICE_AUDIO_PACKAGE_MARKER = 'Rtx5DeviceAudioPackage()';
 const WEBVIEW_LIFECYCLE_MARKER = 'rtx5-webview-lifecycle';
+
+const ANDROID_DEVICE_AUDIO_MODULE_KT = `package com.rtx5.app
+
+import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import android.os.Build
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.Promise
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReactContextBaseJavaModule
+import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.WritableMap
+
+class Rtx5DeviceAudioModule(private val reactContext: ReactApplicationContext) :
+  ReactContextBaseJavaModule(reactContext) {
+
+  private var receiverRegistered = false
+  private val audioStateReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      emitCurrentAudioState()
+    }
+  }
+
+  override fun getName(): String = "Rtx5DeviceAudio"
+
+  override fun initialize() {
+    super.initialize()
+    registerAudioReceivers()
+  }
+
+  override fun invalidate() {
+    unregisterAudioReceivers()
+    super.invalidate()
+  }
+
+  private fun registerAudioReceivers() {
+    if (receiverRegistered) return
+    try {
+      val filter = IntentFilter().apply {
+        addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+          addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+        }
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        reactContext.registerReceiver(audioStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+      } else {
+        @Suppress("DEPRECATION")
+        reactContext.registerReceiver(audioStateReceiver, filter)
+      }
+      receiverRegistered = true
+    } catch (_: Throwable) {
+      receiverRegistered = false
+    }
+  }
+
+  private fun unregisterAudioReceivers() {
+    if (!receiverRegistered) return
+    try {
+      reactContext.unregisterReceiver(audioStateReceiver)
+    } catch (_: Throwable) {
+    } finally {
+      receiverRegistered = false
+    }
+  }
+
+  private fun readAudioState(): WritableMap {
+    val map = Arguments.createMap()
+    val audioManager = reactContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+    val ringVolume = try {
+      audioManager?.getStreamVolume(AudioManager.STREAM_RING) ?: 1
+    } catch (_: Throwable) {
+      1
+    }
+    val mediaVolume = try {
+      audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1
+    } catch (_: Throwable) {
+      1
+    }
+    val dndSilenced = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      try {
+        val nm = reactContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        val filter = nm?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
+        filter == NotificationManager.INTERRUPTION_FILTER_NONE ||
+          filter == NotificationManager.INTERRUPTION_FILTER_ALARMS
+      } catch (_: Throwable) {
+        false
+      }
+    } else {
+      false
+    }
+
+    val silent = ringerMode != AudioManager.RINGER_MODE_NORMAL ||
+      ringVolume <= 0 ||
+      mediaVolume <= 0 ||
+      dndSilenced
+
+    val ringerLabel = when (ringerMode) {
+      AudioManager.RINGER_MODE_SILENT -> "silent"
+      AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+      else -> "normal"
+    }
+
+    map.putBoolean("silent", silent)
+    map.putString("ringerMode", ringerLabel)
+    map.putBoolean("dndSilenced", dndSilenced)
+    map.putInt("ringVolume", ringVolume)
+    map.putInt("mediaVolume", mediaVolume)
+    return map
+  }
+
+  private fun emitCurrentAudioState() {
+    try {
+      if (reactContext.hasActiveReactInstance()) {
+        reactContext.emitDeviceEvent("rtx5DeviceSilentChanged", readAudioState())
+      }
+    } catch (_: Throwable) {
+    }
+  }
+
+  @ReactMethod(isBlockingSynchronousMethod = true)
+  fun isDeviceSilentSync(): Boolean {
+    return try {
+      readAudioState().getBoolean("silent")
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  @ReactMethod
+  fun getAudioState(promise: Promise) {
+    try {
+      promise.resolve(readAudioState())
+    } catch (err: Throwable) {
+      promise.reject("RTX5_DEVICE_AUDIO_ERR", err)
+    }
+  }
+}
+`;
+
+const ANDROID_DEVICE_AUDIO_PACKAGE_KT = `package com.rtx5.app
+
+import com.facebook.react.ReactPackage
+import com.facebook.react.bridge.NativeModule
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.uimanager.ViewManager
+
+class Rtx5DeviceAudioPackage : ReactPackage {
+  override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
+    listOf(Rtx5DeviceAudioModule(reactContext))
+
+  override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
+    emptyList()
+}
+`;
 
 function withBridgeManifestAttributes(config) {
   return withAndroidManifest(config, async modConfig => {
@@ -261,6 +423,11 @@ function withBridgeJniLibsCopy(config) {
         fs.writeFileSync(gradlePropsPath, gradleProps, 'utf8');
       }
 
+      const kotlinPkgDir = path.join(platformProjectRoot, 'app', 'src', 'main', 'java', 'com', 'rtx5', 'app');
+      fs.mkdirSync(kotlinPkgDir, { recursive: true });
+      fs.writeFileSync(path.join(kotlinPkgDir, 'Rtx5DeviceAudioModule.kt'), ANDROID_DEVICE_AUDIO_MODULE_KT, 'utf8');
+      fs.writeFileSync(path.join(kotlinPkgDir, 'Rtx5DeviceAudioPackage.kt'), ANDROID_DEVICE_AUDIO_PACKAGE_KT, 'utf8');
+
       return modConfig;
     },
   ]);
@@ -269,16 +436,24 @@ function withBridgeJniLibsCopy(config) {
 function withBridgeMainApplicationLauncher(config) {
   return withMainApplication(config, modConfig => {
     let contents = modConfig.modResults.contents;
-    if (contents.includes(BRIDGE_ANDROID_V3_MARKER)) {
+    if (!contents.includes(DEVICE_AUDIO_PACKAGE_MARKER)) {
+      contents = contents.replace(
+        /(PackageList\(this\)\.packages\.apply\s*\{)/,
+        `$1\n          add(${DEVICE_AUDIO_PACKAGE_MARKER})`,
+      );
+    }
+    if (contents.includes(BRIDGE_ANDROID_V4_MARKER)) {
+      modConfig.modResults.contents = contents;
       return modConfig;
     }
 
     if (
+      contents.includes(BRIDGE_ANDROID_V3_MARKER) ||
       contents.includes(BRIDGE_ANDROID_V2_MARKER) ||
       contents.includes(BRIDGE_MARKER) ||
       contents.includes('rtx5-okhttp-concurrency')
     ) {
-      // Upgrade stale v1/v2 MainApplication.kt files in-place during incremental
+      // Upgrade stale v1/v2/v3 MainApplication.kt files in-place during incremental
       // `expo prebuild` by stripping legacy call sites and injected helper methods first.
       contents = contents.replace(
         /^[ \t]*(?:configureRtx5OkHttpDispatcher|startRtx5BinaryTcpBridge|registerRtx5BridgeLifecycleCallbacks|registerRtx5NetworkCallback)\(\)[ \t]*\r?\n/gm,
@@ -301,19 +476,19 @@ function withBridgeMainApplicationLauncher(config) {
   private val rtx5LifecycleExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
   @Volatile private var rtx5HasStartedActivity = false
   @Volatile private var rtx5StartedActivities = 0
+  @Volatile private var rtx5WasBackgrounded = false
   @Volatile private var lastAndroidNetworkHandle = -1L
   @Volatile private var lastAndroidNetworkChangeAtMs = 0L
   @Volatile private var rtx5SharedOkHttpClient: okhttp3.OkHttpClient? = null
   private val rtx5OkHttpLock = Any()
 
   private fun startRtx5BinaryTcpBridge() {
-    // ${BRIDGE_ANDROID_V3_MARKER}
-    // Load librtx5tcp.so and wait for its local loopback listener off the
+    // ${BRIDGE_ANDROID_V4_MARKER}
+    // Load librtx5tcp.so and launch its in-process loopback listener off the
     // Android Main UI Thread so Application.onCreate() never stalls cold start
-    // (previously blocked up to 1,200ms before React Native could boot).
-    // Because rtx5LifecycleExecutor is a single-thread serial executor, later
-    // lifecycle hooks (onActivityStarted / onTrimMemory / network handoffs)
-    // naturally queue after nativeStartRtx5Bridge completes.
+    // (legacy v1/v2 builds blocked the main thread up to 1,200ms).
+    // nativeStartRtx5Bridge() binds 127.0.0.1:18404 asynchronously on a Go
+    // goroutine, so return immediately without a 1,200ms socket polling loop.
     val bridgeDataDir = filesDir.absolutePath
     rtx5LifecycleExecutor.execute {
       try {
@@ -323,19 +498,8 @@ function withBridgeMainApplicationLauncher(config) {
         } catch (jniErr: Throwable) {
           android.util.Log.w("RTX5TCP", "nativeStartRtx5Bridge JNI call fallback to JNI_OnLoad", jniErr)
         }
-        val deadline = System.currentTimeMillis() + 1200L
-        while (System.currentTimeMillis() < deadline) {
-          try {
-            java.net.Socket().use { sock ->
-              sock.connect(java.net.InetSocketAddress("127.0.0.1", 18404), 30)
-              android.util.Log.i("RTX5TCP", "librtx5tcp.so in-process bridge ready on 127.0.0.1:18404")
-              return@execute
-            }
-          } catch (_: Throwable) {
-            Thread.sleep(15)
-          }
-        }
-        android.util.Log.i("RTX5TCP", "librtx5tcp.so loaded in-process (continuing startup)")
+        android.util.Log.i("RTX5TCP", "librtx5tcp.so started in-process on background executor")
+        return@execute
       } catch (outer: Throwable) {
         android.util.Log.e("RTX5TCP", "startRtx5BinaryTcpBridge fatal error", outer)
       }
@@ -347,9 +511,10 @@ function withBridgeMainApplicationLauncher(config) {
       override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
       override fun onActivityStarted(activity: android.app.Activity) {
         rtx5HasStartedActivity = true
-        val wasBackground = rtx5StartedActivities == 0
+        val resumedFromBackground = rtx5StartedActivities == 0 && rtx5WasBackgrounded
         rtx5StartedActivities += 1
-        if (wasBackground) {
+        if (resumedFromBackground) {
+          rtx5WasBackgrounded = false
           rtx5LifecycleExecutor.execute {
             try {
               nativeEnsureRtx5BridgeActive(filesDir.absolutePath)
@@ -365,6 +530,7 @@ function withBridgeMainApplicationLauncher(config) {
       override fun onActivityStopped(activity: android.app.Activity) {
         rtx5StartedActivities = kotlin.math.max(0, rtx5StartedActivities - 1)
         if (rtx5StartedActivities == 0 && !activity.isChangingConfigurations) {
+          rtx5WasBackgrounded = true
           rtx5LifecycleExecutor.execute {
             try {
               nativeSuspendRtx5Bridge()
@@ -707,6 +873,7 @@ function withIosBinaryTcpBridge(config) {
       const objcLoaderPath = path.join(podDir, 'Rtx5BinaryTcpBridgeLoader.m');
       const objcLoaderContent = [
         '#import <Foundation/Foundation.h>',
+        '#import <AVFoundation/AVFoundation.h>',
         '#import <UIKit/UIKit.h>',
         '#import <Network/Network.h>',
         '#import <objc/runtime.h>',
@@ -731,6 +898,12 @@ function withIosBinaryTcpBridge(config) {
         'static nw_path_status_t gRtx5LastPathStatus = nw_path_status_invalid;',
         'static int gRtx5LastInterfaceMask = -1;',
         'static CFAbsoluteTime gRtx5LastNetNotifyAt = 0.0;',
+        'typedef void (*Rtx5SentryStartOptionsIMP)(id, SEL, id);',
+        'typedef void (*Rtx5SentryStartConfigureIMP)(id, SEL, id);',
+        'typedef void (*Rtx5RNSentryInitNativeSdkIMP)(id, SEL, id, id, id);',
+        'static Rtx5SentryStartOptionsIMP gOrigSentryStartWithOptionsIMP = NULL;',
+        'static Rtx5SentryStartConfigureIMP gOrigSentryStartWithConfigureIMP = NULL;',
+        'static Rtx5RNSentryInitNativeSdkIMP gOrigRNSentryInitNativeSdkIMP = NULL;',
         '',
         'typedef NSURLSessionConfiguration * _Nullable (^Rtx5URLSessionConfigProvider)(void);',
         'typedef void (*Rtx5SetRCTSessionProviderFn)(Rtx5URLSessionConfigProvider);',
@@ -740,6 +913,7 @@ function withIosBinaryTcpBridge(config) {
         '+ (void)handleForegroundResume;',
         '+ (void)handleBackgroundSuspend;',
         '+ (void)handleMemoryWarning;',
+        '+ (void)installSentrySigpipeGuard;',
         '@end',
         '',
         '@implementation Rtx5BinaryTcpBridgeLoader',
@@ -787,6 +961,17 @@ function withIosBinaryTcpBridge(config) {
         '                  usingBlock:^(__unused NSNotification *note) {',
         '    [self handleMemoryWarning];',
         '  }];',
+        '  // Scene-based foreground transitions (RTX5-MOBILE-N): re-assert SIG_IGN',
+        '  // the instant a scene will enter foreground, even before WebKit/UIkit',
+        '  // application-state observers run.',
+        '  if (@available(iOS 13.0, *)) {',
+        '    [center addObserverForName:UISceneWillEnterForegroundNotification',
+        '                        object:nil',
+        '                         queue:nil',
+        '                    usingBlock:^(__unused NSNotification *note) {',
+        '      signal(SIGPIPE, SIG_IGN);',
+        '    }];',
+        '  }',
         '}',
         '',
         '+ (NSString *)bridgeDataDir {',
@@ -896,6 +1081,61 @@ function withIosBinaryTcpBridge(config) {
         '  });',
         '}',
         '',
+        '+ (void)installSentrySigpipeGuard {',
+        '  static dispatch_once_t onceToken;',
+        '  dispatch_once(&onceToken, ^{',
+        '    // Close the Frame-0 SIGPIPE race window to zero milliseconds: SentryCrash',
+        '    // (Sentry-cocoa) installs its signal handlers inside +[SentrySDK start...],',
+        '    // briefly replacing SIG_IGN for SIGPIPE. Wrapping the start methods lets',
+        '    // us restore SIG_IGN synchronously on the very next line after the',
+        '    // original implementation returns (`RTX5-MOBILE-P` / `RTX5-MOBILE-H` /',
+        '    // `RTX5-MOBILE-C`), instead of waiting for a deferred dispatch_after.',
+        '    signal(SIGPIPE, SIG_IGN);',
+        '    Class sentryCls = NSClassFromString(@"SentrySDK");',
+        '    if (sentryCls) {',
+        '      SEL startWithOptionsSel = @selector(startWithOptions:);',
+        '      Method startWithOptionsMethod = class_getClassMethod(sentryCls, startWithOptionsSel);',
+        '      if (startWithOptionsMethod) {',
+        '        gOrigSentryStartWithOptionsIMP = (Rtx5SentryStartOptionsIMP)method_getImplementation(startWithOptionsMethod);',
+        '        IMP rtx5StartWithOptionsImp = imp_implementationWithBlock(^(id selfObj, id arg) {',
+        '          if (gOrigSentryStartWithOptionsIMP) {',
+        '            gOrigSentryStartWithOptionsIMP(selfObj, startWithOptionsSel, arg);',
+        '          }',
+        '          signal(SIGPIPE, SIG_IGN);',
+        '        });',
+        '        method_setImplementation(startWithOptionsMethod, rtx5StartWithOptionsImp);',
+        '      }',
+        '      SEL startWithConfigureSel = @selector(startWithConfigureOptions:);',
+        '      Method startWithConfigureMethod = class_getClassMethod(sentryCls, startWithConfigureSel);',
+        '      if (startWithConfigureMethod) {',
+        '        gOrigSentryStartWithConfigureIMP = (Rtx5SentryStartConfigureIMP)method_getImplementation(startWithConfigureMethod);',
+        '        IMP rtx5StartWithConfigureImp = imp_implementationWithBlock(^(id selfObj, id arg) {',
+        '          if (gOrigSentryStartWithConfigureIMP) {',
+        '            gOrigSentryStartWithConfigureIMP(selfObj, startWithConfigureSel, arg);',
+        '          }',
+        '          signal(SIGPIPE, SIG_IGN);',
+        '        });',
+        '        method_setImplementation(startWithConfigureMethod, rtx5StartWithConfigureImp);',
+        '      }',
+        '    }',
+        '    Class rnSentryCls = NSClassFromString(@"RNSentry");',
+        '    if (rnSentryCls) {',
+        '      SEL initNativeSdkSel = NSSelectorFromString(@"initNativeSdk:resolve:reject:");',
+        '      Method initNativeSdkMethod = class_getInstanceMethod(rnSentryCls, initNativeSdkSel);',
+        '      if (initNativeSdkMethod) {',
+        '        gOrigRNSentryInitNativeSdkIMP = (Rtx5RNSentryInitNativeSdkIMP)method_getImplementation(initNativeSdkMethod);',
+        '        IMP rtx5InitImp = imp_implementationWithBlock(^(id selfObj, id arg1, id arg2, id arg3) {',
+        '          if (gOrigRNSentryInitNativeSdkIMP) {',
+        '            gOrigRNSentryInitNativeSdkIMP(selfObj, initNativeSdkSel, arg1, arg2, arg3);',
+        '          }',
+        '          signal(SIGPIPE, SIG_IGN);',
+        '        });',
+        '        method_setImplementation(initNativeSdkMethod, rtx5InitImp);',
+        '      }',
+        '    }',
+        '  });',
+        '}',
+        '',
         '+ (dispatch_queue_t)lifecycleQueue {',
         '  static dispatch_queue_t queue = nil;',
         '  static dispatch_once_t onceToken;',
@@ -961,10 +1201,25 @@ function withIosBinaryTcpBridge(config) {
         '  });',
         '}',
         '',
+        '+ (void)configureAmbientAudioSession {',
+        '  // Keep the app audio session in Ambient + MixWithOthers so iOS strictly',
+        '  // obeys the physical Ring/Silent switch and never pauses background music.',
+        '  @try {',
+        '    AVAudioSession *session = [AVAudioSession sharedInstance];',
+        '    NSError *err = nil;',
+        '    [session setCategory:AVAudioSessionCategoryAmbient',
+        '             withOptions:AVAudioSessionCategoryOptionMixWithOthers',
+        '                   error:&err];',
+        '  } @catch (__unused NSException *ex) {',
+        '  }',
+        '}',
+        '',
         '+ (BOOL)startBridgeOnceIfNeeded {',
         '  signal(SIGPIPE, SIG_IGN);',
+        '  [self configureAmbientAudioSession];',
         '  [self configureURLSessionConcurrency];',
         '  [self configureWebSocketDelegateQueue];',
+        '  [self installSentrySigpipeGuard];',
         '  static dispatch_once_t startOnce;',
         '  __block BOOL didColdStart = NO;',
         '  dispatch_once(&startOnce, ^{',
@@ -972,6 +1227,15 @@ function withIosBinaryTcpBridge(config) {
         '    NSString *docsDir = [self bridgeDataDir];',
         '    Rtx5StartMobileBridge([docsDir UTF8String]);',
         '    [self startNetworkPathMonitorIfNeeded];',
+        '    // Re-assert SIG_IGN after deferred Frame-0 JS SDK init (RNSentry.initNativeSdk',
+        '    // installs SentryCrashMonitor_Signal right after Frame 0 paints) so the initial',
+        '    // foreground session never runs with an unignored SIGPIPE handler (`RTX5-MOBILE-D`).',
+        '    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), [self lifecycleQueue], ^{',
+        '      signal(SIGPIPE, SIG_IGN);',
+        '    });',
+        '    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), [self lifecycleQueue], ^{',
+        '      signal(SIGPIPE, SIG_IGN);',
+        '    });',
         '    // Poll local listener readiness on the serial lifecycle queue instead of',
         '    // sleeping up to 2.0s on the UIKit Main Thread during app launch.',
         '    dispatch_async([self lifecycleQueue], ^{',
@@ -1026,6 +1290,7 @@ function withIosBinaryTcpBridge(config) {
         '}',
         '',
         '+ (void)handleMemoryWarning {',
+        '  signal(SIGPIPE, SIG_IGN);',
         '  dispatch_async([self lifecycleQueue], ^{',
         '    Rtx5TrimMobileBridgeMemory();',
         '  });',
@@ -1033,6 +1298,7 @@ function withIosBinaryTcpBridge(config) {
         '',
         '+ (void)handleForegroundResume {',
         '  signal(SIGPIPE, SIG_IGN);',
+        '  [self configureAmbientAudioSession];',
         '  BOOL didColdStart = [self startBridgeOnceIfNeeded];',
         '  dispatch_async([self lifecycleQueue], ^{',
         '    gRtx5AppInBackground = NO;',
@@ -1061,7 +1327,7 @@ function withIosBinaryTcpBridge(config) {
         '  s.source       = { :path => "." }',
         '  s.source_files = "Rtx5BinaryTcpBridgeLoader.m"',
         '  s.vendored_libraries = "librtx5tcp.a"',
-        '  s.frameworks   = "Foundation", "CoreFoundation", "Security", "UIKit", "Network"',
+        '  s.frameworks   = "Foundation", "CoreFoundation", "AVFoundation", "Security", "UIKit", "Network"',
         '  s.user_target_xcconfig = {',
         '    "OTHER_LDFLAGS" => "$(inherited) -ObjC -Wl,-u,_Rtx5StartMobileBridge -Wl,-u,_Rtx5EnsureMobileBridgeActive -Wl,-u,_Rtx5SuspendMobileBridge -Wl,-u,_Rtx5TrimMobileBridgeMemory -Wl,-u,_Rtx5NotifyMobileNetworkChanged -Wl,-u,_OBJC_CLASS_$_Rtx5BinaryTcpBridgeLoader"',
         '  }',

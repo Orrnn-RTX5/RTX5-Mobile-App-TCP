@@ -69,10 +69,12 @@ import { enableFreeze } from 'react-native-screens';
 import { AppProviders, appQueryClient } from '../src/state/providers/AppProviders';
 import {
   abortAllInFlightTimedFetches,
+  abortInFlightSuspendableTimedFetches,
   isTimedFetchOtaReloadQuiesced,
   setTimedFetchBackgroundSuspended,
 } from '../src/utils/apiLatency';
 import { abortInFlightGatewayLatencyProbe } from '../src/state/connectionLatency';
+import { abortStartupIoPrewarmFetch } from '../src/utils/startupIoPrewarm';
 
 // Import the crash-catching ErrorBoundary component that prevents a UI bug from white-screening the app.
 import { ErrorBoundary } from '../src/ui/components/ErrorBoundary';
@@ -248,10 +250,25 @@ function AppStatusBar() {
   return <StatusBar style={isDark ? 'light' : 'dark'} />;
 }
 
+// Android system font styles omit `fontFamily` so React Navigation / react-native-screens
+// never trigger `ReactFontManager` asset lookups (`fonts/sans-serif-medium.ttf/.otf` IOExceptions)
+// on cold start and instead resolve `Typeface.DEFAULT` with native weights immediately.
+const ANDROID_SYSTEM_NAVIGATION_FONTS =
+  Platform.OS === 'android'
+    ? ({
+        regular: { fontWeight: '400' },
+        medium: { fontWeight: '500' },
+        bold: { fontWeight: '600' },
+        heavy: { fontWeight: '700' },
+      } as unknown as typeof DarkTheme.fonts)
+    : undefined;
+
 // Pre-built React Navigation dark theme object customized with our exact GDark background color.
 const DARK_NAVIGATION_THEME = {
   // Copy all standard dark theme defaults (fonts, notification colors, border defaults).
   ...DarkTheme,
+
+  ...(ANDROID_SYSTEM_NAVIGATION_FONTS ? { fonts: ANDROID_SYSTEM_NAVIGATION_FONTS } : {}),
 
   // Override specific surface colors so screen transitions never flash a mismatched gray background.
   colors: {
@@ -270,6 +287,8 @@ const DARK_NAVIGATION_THEME = {
 const LIGHT_NAVIGATION_THEME = {
   // Copy all standard light theme defaults.
   ...DefaultTheme,
+
+  ...(ANDROID_SYSTEM_NAVIGATION_FONTS ? { fonts: ANDROID_SYSTEM_NAVIGATION_FONTS } : {}),
 
   // Override surface colors so light-mode navigation cards and backgrounds match our design system.
   colors: {
@@ -414,6 +433,29 @@ function ThemedNavigatorShell() {
       }
   ), [T.bg]);
 
+  // Memoize screen options for Order Ticket: genuine native iOS UISheetPresentationController
+  // (`formSheet` with grabber + [0.75, 1.0] detents) matching History Filter's smooth bottom-up
+  // sheet on iOS, and native Android transition (`default` + `containedTransparentModal`) keeping
+  // `(tabs)` and the warm Chart WebView attached underneath on Android.
+  const orderTicketSheetOptions = useMemo(() => (
+    Platform.OS === 'ios'
+      ? {
+        headerShown: false,
+        presentation: 'formSheet' as const,
+        sheetGrabberVisible: true,
+        sheetAllowedDetents: [0.75, 1.0],
+        gestureEnabled: true,
+        contentStyle: { backgroundColor: T.bg },
+      }
+      : {
+        headerShown: false,
+        animation: 'default' as const,
+        presentation: 'containedTransparentModal' as const,
+        gestureEnabled: false,
+        contentStyle: { backgroundColor: T.bg },
+      }
+  ), [T.bg]);
+
   // Memoize screen options for the Brokers directory route: native UIKit push slide + swipe-back
   // on iOS and Android built-in ScreenStackFragment transition preserving `(tabs)` underneath.
   const brokersScreenOptions = useMemo(() => ({
@@ -510,8 +552,12 @@ function ThemedNavigatorShell() {
   // Memoized title option for the Chart Colors customization screen.
   const colorsScreenOptions = useMemo(() => ({ title: t('Colors') }), [t]);
 
-  // Memoized options for the Accounts management screen (translated title + instant modal presentation).
-  const accountsScreenOptions = useMemo(() => ({ title: t('Accounts'), ...sidebarHeaderScreenOptions }), [t, T.bg]);
+  // Memoized options for the Accounts management screen (headerShown: false upfront so native
+  // Stack never creates-then-destroys a duplicate header before AccountsScreen's custom bar mounts).
+  const accountsScreenOptions = useMemo(
+    () => ({ title: t('Accounts'), headerShown: false, ...sidebarHeaderScreenOptions }),
+    [t, T.bg],
+  );
 
   // Memoized title option for the Chart Schema & Colors settings screen.
   const chartsScreenOptions = useMemo(() => ({ title: t('Chart Schema & Colors') }), [t]);
@@ -592,17 +638,14 @@ function ThemedNavigatorShell() {
         {/* Main bottom-tab navigator group (Quotes, Chart, Trade, History, Settings). */}
         <Stack.Screen name='(tabs)' options={TABS_SCREEN_OPTIONS} />
 
-        {/* Quote Details (live quote & quick execution hub) screen opened from Quotes. */}
-        <Stack.Screen name='quotes/details' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
-
-        {/* Symbol Properties / Contract Specification screen opened from Quotes or Quote Details. */}
+        {/* Symbol Properties / Contract Specification screen opened from Quotes. */}
         <Stack.Screen name='quotes/properties' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
 
         {/* Market Statistics screen (session OHLC, volume, high/low) opened from Quotes. */}
         <Stack.Screen name='quotes/market-statistics' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
 
         {/* Full Order Ticket screen for placing market or pending trades. */}
-        <Stack.Screen name='trade/order-ticket' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
+        <Stack.Screen name='trade/order-ticket' options={orderTicketSheetOptions} />
 
         {/* Dedicated Pending Order entry screen. */}
         <Stack.Screen name='trade/pending-order' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
@@ -675,9 +718,6 @@ function ThemedNavigatorShell() {
 
         {/* Horizontal overbought/oversold level editor for oscillator indicators. */}
         <Stack.Screen name='chart/indicator-level' options={NO_HEADER_SCREEN_OPTIONS} />
-
-        {/* Symbol Specification screen launched from the Chart toolbar/menu. */}
-        <Stack.Screen name='chart/specification' options={chartPageScreenOptions} />
 
         {/* Price Alerts creation and management screen launched from Chart. */}
         <Stack.Screen name='chart/alerts' options={chartPageScreenOptions} />
@@ -959,7 +999,7 @@ const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
           {/* Close / Close By / Modify — retained host (no stack push on open/back). */}
           <TradePositionActionHost />
 
-          {/* Chart toolbar/radial action host (Indicators, Objects, Alerts, Specification). */}
+          {/* Chart toolbar/radial action host (Indicators, Objects, Calculator, Analytics). */}
           <ChartActionLaunchHost />
 
           {/* Chart Preferences + nested config rows (sidebar-style instant open/back). */}
@@ -1004,6 +1044,11 @@ import { accountWsService } from '../src/api/ws/accountSocket';
 
 // Import the live market quotes WebSocket service so we can pause/resume quote streams when backgrounded.
 import { wsService } from '../src/api/ws/socket';
+
+// Import the high-frequency Bid/Ask quotes WebSocket service + symbol normalizer so cold-start
+// authenticated sessions can begin the `/ws/feed` handshake in parallel with Frame 0 paint.
+import { quotesWsService } from '../src/api/ws/quotesSocket';
+import { normalizeQuoteSymbolKey } from '../src/domain/symbols';
 
 // Import the real-time candlestick chart WebSocket service so we can pause/resume candle streams when backgrounded.
 import { candlesWsService } from '../src/domain/candles/ws/candlesSocket';
@@ -1084,7 +1129,10 @@ import {
 
 // Import redaction helper that strips tokens/passwords from error objects before logging them to the console.
 import { redactDiagnosticValue } from '../src/utils/securityRedaction';
-import { waitForLoopbackBridgeReady } from '../src/utils/loopbackBridgeReady';
+import {
+  abortInFlightLoopbackBridgeReadyProbe,
+  waitForLoopbackBridgeReady,
+} from '../src/utils/loopbackBridgeReady';
 
 // Register global unhandled-exception and unhandled-promise-rejection diagnostic listeners once when module loads.
 installGlobalStartupErrorHandlers();
@@ -1388,6 +1436,7 @@ function RootLayout() {
     const suspendSocketDemand = () => {
       recovery.suspend();
       abortInFlightGatewayLatencyProbe();
+      abortInFlightLoopbackBridgeReadyProbe();
       brokerApi.abortInFlightRequests();
       void appQueryClient.cancelQueries().catch(() => undefined);
       resetBinaryOrderFastLaneSocket();
@@ -1421,6 +1470,10 @@ function RootLayout() {
       // right before `background`. Returning to `'active'` lifts the gate immediately.
       if (Platform.OS === 'ios' && nextState === 'inactive') {
         setTimedFetchBackgroundSuspended(true);
+        abortInFlightGatewayLatencyProbe();
+        abortStartupIoPrewarmFetch();
+        abortInFlightSuspendableTimedFetches();
+        abortInFlightLoopbackBridgeReadyProbe();
         return;
       }
 
@@ -1487,6 +1540,22 @@ function RootLayout() {
 
       // Extract the session identity so we can verify it is still current when the frame callback runs.
       const identity = getActiveBrokerSessionIdentity(capture.session);
+
+      // Start the lightweight `/ws/feed` quote subscription immediately in parallel with Frame 0
+      // paint (Contract v3: `/ws/feed` needs no auth token and reads `feedWsBase` straight from
+      // the restored session), eliminating the visual-frame + bootstrapApp delay before first ticks.
+      if (isActiveBrokerSessionCurrent(identity)) {
+        const warmSymbols = Array.from(
+          new Set(
+            (useUserPreferences.getState().quoteSymbols ?? [])
+              .map((symbol) => normalizeQuoteSymbolKey(String(symbol ?? '')))
+              .filter(Boolean),
+          ),
+        );
+        if (warmSymbols.length > 0) {
+          quotesWsService.setSubscriptions(warmSymbols);
+        }
+      }
 
       // Async helper that aborts if accountLogin is missing or stale, otherwise connects sockets and runs bootstrapApp.
       const bootAccountData = async () => {

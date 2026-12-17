@@ -114,6 +114,7 @@ export function GuestFlowHost() {
   const context = useSyncExternalStore(subscribePublicBrokerContext, getPublicBrokerContext, getPublicBrokerContext);
   const brokerId = useUserPreferences(state => state.brokerId);
   const isLoggedIn = useUserPreferences(state => state.isLoggedIn);
+  const savedAccountsHydrated = useSavedAccounts(state => state.hasHydrated);
   const [brokerPickerVisible, setBrokerPickerVisible] = useState(false);
   const busy = flow.screen === 'submitting' || flow.screen === 'hydrating';
   const visible = !['guest', 'ready'].includes(flow.screen);
@@ -143,6 +144,7 @@ export function GuestFlowHost() {
   const userEditedIdentityRef = useRef(false);
   const userEditedPasswordRef = useRef(false);
   const autoFilledLoginRef = useRef('');
+  const previousContextBrokerKeyRef = useRef('');
   const loginVariant = useRef<'login' | 'broker'>('login');
   if (flow.screen === 'choice') loginVariant.current = flow.variant ?? 'broker';
   else if (flow.screen === 'guest' || flow.screen === 'ready') loginVariant.current = 'login';
@@ -245,15 +247,31 @@ export function GuestFlowHost() {
     } catch (error) { setPublicBrokerContext(null); setLocalError(error instanceof Error ? error.message : 'Invalid broker configuration.'); }
   }, [directory.data, brokerId, context, isLoggedIn, visible, brokerPickerVisible]);
 
-  // Clear stale broker config and sensitive form inputs when switching to another broker
-  // (while keeping typed login credentials if the user stayed on the same login broker).
+  // Clear stale broker config and sensitive form inputs ONLY when switching to a genuinely
+  // different broker (never wiping or hiding pre-filled saved credentials on a same-broker
+  // directory refresh or broker-variant choice screen).
   const shouldFetchBrokerConfig = Boolean(context);
   useEffect(() => {
     const currentFlow = getAuthFlowState();
-    const retainLoginFields = currentFlow.screen === 'login' && currentFlow.form === 'login' && currentFlow.context === context;
+    const nextBrokerKey = (context?.brokerId ?? '').trim().toLowerCase();
+    const previousBrokerKey = previousContextBrokerKeyRef.current;
+    previousContextBrokerKeyRef.current = nextBrokerKey;
+    const isSameBroker = Boolean(nextBrokerKey && previousBrokerKey === nextBrokerKey);
+    const isActiveLoginScreen =
+      currentFlow.form === 'login'
+      && (currentFlow.screen === 'login' || (currentFlow.screen === 'choice' && currentFlow.variant === 'broker'));
+    const hasManualLoginDraft = userEditedIdentityRef.current || userEditedPasswordRef.current;
+    const retainLoginFields =
+      isActiveLoginScreen
+      && (isSameBroker || (currentFlow.context === context && hasManualLoginDraft));
     setBrokerConfig(null); setRegisteredAccount(null); setConfirmation(''); setRetryAt(0); setAmbiguous(false);
     setInvestorPassword('');
-    if (!retainLoginFields) { setPassword(''); setName(''); setIdentity(''); setPhone(''); }
+    if (!retainLoginFields) {
+      userEditedIdentityRef.current = false;
+      userEditedPasswordRef.current = false;
+      autoFilledLoginRef.current = '';
+      setPassword(''); setName(''); setIdentity(''); setPhone('');
+    }
     if (!context) return;
     setLocalError('');
   }, [context]);
@@ -392,9 +410,6 @@ export function GuestFlowHost() {
   useEffect(() => {
     if (!isLoginFormOpen || !activeLoginBrokerId) return;
     let cancelled = false;
-    userEditedIdentityRef.current = false;
-    userEditedPasswordRef.current = false;
-    autoFilledLoginRef.current = '';
     void resolveSavedCredentialsForBroker(activeLoginBrokerId).then((saved) => {
       if (cancelled || !saved) return;
       const latestFlow = getAuthFlowState();
@@ -402,15 +417,24 @@ export function GuestFlowHost() {
         latestFlow.form === 'login'
         && (latestFlow.screen === 'login' || (latestFlow.screen === 'choice' && latestFlow.variant === 'broker'));
       if (!latestIsLoginOpen) return;
-      if (userEditedIdentityRef.current || userEditedPasswordRef.current) return;
-      if (identityValue.current || passwordValue.current) return;
-      autoFilledLoginRef.current = saved.login.trim();
-      setIdentity(saved.login);
-      setPassword(saved.password);
-      setRemember(true);
+      const latestBrokerKey = (latestFlow.context?.brokerId ?? getPublicBrokerContext()?.brokerId ?? '').trim().toLowerCase();
+      if (latestBrokerKey && latestBrokerKey !== activeLoginBrokerId.trim().toLowerCase()) return;
+
+      const currentIdentity = identityValue.current.trim();
+      const savedLoginTrimmed = saved.login.trim();
+      if (!currentIdentity && !userEditedIdentityRef.current) {
+        autoFilledLoginRef.current = savedLoginTrimmed;
+        setIdentity(saved.login);
+      }
+      const identityMatchesSaved = !currentIdentity || currentIdentity === savedLoginTrimmed;
+      if (identityMatchesSaved && !passwordValue.current && !userEditedPasswordRef.current) {
+        autoFilledLoginRef.current = savedLoginTrimmed;
+        setPassword(saved.password);
+        setRemember(true);
+      }
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [isLoginFormOpen, activeLoginBrokerId, setIdentity, setPassword, setRemember]);
+  }, [isLoginFormOpen, activeLoginBrokerId, savedAccountsHydrated, setIdentity, setPassword, setRemember]);
 
   // When the user types a previously saved account Login ID for the current broker,
   // automatically populate its saved password unless they have already edited the password field.
@@ -435,7 +459,7 @@ export function GuestFlowHost() {
       setRemember(true);
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [isLoginFormOpen, activeLoginBrokerId, identity, setPassword, setRemember]);
+  }, [isLoginFormOpen, activeLoginBrokerId, identity, savedAccountsHydrated, setPassword, setRemember]);
 
   // Dismiss the auth dialog, clear form inputs, and roll back any incomplete session.
   const close = () => {
@@ -566,6 +590,11 @@ export function GuestFlowHost() {
             }
           };
 
+          // Always enqueue saved-account & password persistence immediately upon session
+          // activation (covering normal login, demo signup, and pending Buy/Sell handoffs)
+          // so a concurrent directory refresh or rapid OTA reload can never drop credentials.
+          persistAuthenticatedCredentials();
+
           // Finish the ordinary login in this same activation turn. Waiting
           // for the coordinator Promise first permits a full intermediate
           // authenticated render underneath the still-visible login dialog.
@@ -579,9 +608,6 @@ export function GuestFlowHost() {
             hideBrokersLaunch();
             router.dismissTo('/(tabs)/quotes');
             if (__DEV__) console.info('[AuthTiming] dashboard navigation', Date.now() - authStartedAt);
-            // Register saved-account password writes immediately in the credential queue so a rapid
-            // OTA reload waits for them cleanly instead of losing remembered credentials.
-            persistAuthenticatedCredentials();
           }
 
           // Launch background hydration (profile, balances, symbols) and optional password save.

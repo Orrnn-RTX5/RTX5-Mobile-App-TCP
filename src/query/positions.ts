@@ -79,6 +79,43 @@ export const resolvePositionHistoryPollMs = (lastLoadFailed: boolean): number =>
 const runningPositionHistoryLoads = new Map<string, number>();
 let positionHistoryLoadSequence = 0;
 
+// Reuses the previous closed-position array reference when a focus or safety-net refresh
+// returns identical rows, preventing `structuralSharing: false` from remapping and blinking
+// the History list when nothing changed on the server.
+export function reuseUnchangedClosedPositions(
+  previous: ClosedPosition[] | undefined,
+  next: ClosedPosition[],
+): ClosedPosition[] {
+  if (!previous || previous.length !== next.length) return next;
+  for (let i = 0; i < next.length; i += 1) {
+    const a = previous[i];
+    const b = next[i];
+    if (a === b) continue;
+    if (
+      a.ticket !== b.ticket ||
+      a.account_login !== b.account_login ||
+      a.symbol !== b.symbol ||
+      a.side !== b.side ||
+      a.volume !== b.volume ||
+      a.price_open !== b.price_open ||
+      a.price_close !== b.price_close ||
+      a.price_current !== b.price_current ||
+      a.price_sl !== b.price_sl ||
+      a.price_tp !== b.price_tp ||
+      a.profit !== b.profit ||
+      a.swap !== b.swap ||
+      a.commission !== b.commission ||
+      a.time_create !== b.time_create ||
+      a.time_update !== b.time_update ||
+      a.time_close !== b.time_close ||
+      a.comment !== b.comment
+    ) {
+      return next;
+    }
+  }
+  return previous;
+}
+
 // Registers a new multi-window history load for `queryKey` and returns a handle to check or clean up its sequence ID.
 const beginPositionHistoryLoad = (queryKey: readonly unknown[]) => {
   const key = JSON.stringify(queryKey);
@@ -266,20 +303,31 @@ export function usePositionHistoryQuery(
     queryKey,
     queryFn: () => {
       const load = beginPositionHistoryLoad(queryKey);
+      const existingForKey = queryClient.getQueryData?.<ClosedPosition[]>(queryKey);
+      const existingUpdatedAt = queryClient.getQueryState?.(queryKey)?.dataUpdatedAt ?? 0;
+      const hasLiveCachedRows = Boolean(
+        existingForKey && existingForKey.length > 0 && existingUpdatedAt > 0,
+      );
 
       return runSessionBoundQuery(
         cacheNamespace,
-        () => positionsApi.getPositionHistory(login!, {
-          maxWindows: options.maxPages,
-          from: options.from,
-          to: options.to,
-          isSuperseded: load.isSuperseded,
-          onProgress: (partial) => {
-            if (partial.length > 0) {
+        async () => {
+          const fetched = await positionsApi.getPositionHistory(login!, {
+            maxWindows: options.maxPages,
+            from: options.from,
+            to: options.to,
+            isSuperseded: load.isSuperseded,
+            onProgress: (partial) => {
+              // Stream progressive multi-window snapshots only on cold loads (or when expanding
+              // a disk-hydrated stub without shrinking it). Never truncate an already-loaded
+              // live multi-window cache down to Window 1 during a focus or safety-net refresh.
+              if (partial.length === 0 || load.isSuperseded() || hasLiveCachedRows) return;
+              if (existingForKey && partial.length < existingForKey.length) return;
               queryClient.setQueryData?.(queryKey, partial);
-            }
-          },
-        }),
+            },
+          });
+          return reuseUnchangedClosedPositions(existingForKey, fetched);
+        },
       ).finally(load.end);
     },
     placeholderData: resolvePlaceholderData,

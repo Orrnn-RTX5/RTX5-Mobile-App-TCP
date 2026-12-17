@@ -59,7 +59,7 @@
 // The unit is NOT changed here. Seconds stay seconds, ms stay ms.
 // ----------------------------------------------------------------------------
 
-const coerceQuoteTimestampCandidate = (value: unknown): number | null => {
+export const coerceQuoteTimestampCandidate = (value: unknown): number | null => {
   // Case 1: the value is already a number.
   if (typeof value === 'number') {
     // Accept it only if it is a real number (not NaN, not Infinity) and above
@@ -125,10 +125,17 @@ export const resolveQuoteTickTimestamp = (
     // The time of the last price the server saw for this symbol.
     lastTickAt?: unknown;
 
-    // The server clock when it sent the message.
+    // Immutable bridge/hub ingest receipt timestamps (e.g. SuperAdmin
+    // `receive_timestamp` ms and `source_timestamp` seconds, or broker
+    // `hub_ingest_timestamp`). Tried after direct quote timestamps and before
+    // mutable publish/server-clock timestamps.
+    ingestTimeMs?: unknown;
+    ingestTime?: unknown;
+
+    // The server clock when it sent/published the message.
     serverTime?: unknown;
 
-    // The server clock, clearly in milliseconds.
+    // The server/publish clock, clearly in milliseconds.
     serverTimeMs?: unknown;
   },
 
@@ -137,20 +144,26 @@ export const resolveQuoteTickTimestamp = (
   fallbackMs: number | null = null,
 ): number | null => {
   // The fields in the order we trust them. The first usable one wins.
+  // Matches SuperAdmin (`bridge/feed.go`) and Broker (`ws/tick_bridge.go`):
+  //   1. Explicit millisecond quote/LP timestamps (`provider_timestamp`,
+  //      `lp_timestamp`, `quote_time_ms`, `timestamp_ms`, `time_ms`)
+  //   2. General quote timestamps (`timestamp`, `time`, `t`)
+  //   3. Immutable hub/bridge receipt timestamps (`receive_timestamp`,
+  //      `hub_ingest_timestamp`, `source_timestamp`)
+  //   4. Last-tick metadata and mutable publish/server-clock timestamps
+  //      (`bridge_publish_timestamp`, `publish_timestamp`, `hub_publish_timestamp`,
+  //      `server_time_ms`, `server_time`). Publish/server clocks are observability
+  //      only and MUST NOT override a real quote timestamp on snapshots or replays.
   const candidates = [
-    // First the three fields that say "milliseconds" in their name. Their
-    // unit is certain, so they are the safest.
     payload.timestampMs,
     payload.timeMs,
-    payload.serverTimeMs,
-
-    // Then the general fields, where the unit must be guessed later.
     payload.timestamp,
     payload.time,
     payload.t,
-
-    // Last the fields that are about the server, not about this exact price.
+    payload.ingestTimeMs,
+    payload.ingestTime,
     payload.lastTickAt,
+    payload.serverTimeMs,
     payload.serverTime,
   ];
 

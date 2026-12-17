@@ -357,6 +357,9 @@ const styles = StyleSheet.create({
 
   // Right-side action buttons container.
   rightSlot: {
+    // Minimum 44pt/44dp touch target height matching leftGutter so action icons never clip vertically.
+    minHeight: 44,
+
     // Prevent the right slot from shrinking when the center title is long.
     flexShrink: 0,
 

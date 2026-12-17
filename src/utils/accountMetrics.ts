@@ -61,6 +61,7 @@ export interface NormalizedAccountMetrics {
   leverage?: number;
   publicationToken?: string;
   metricsStatus: 'ok' | 'unavailable';
+  metricsUnavailableReason?: string;
   calculatedAt?: string | number;
   asOf?: string | number;
   sourceAsOf?: string | number;
@@ -81,6 +82,10 @@ const OUTER_METADATA_KEYS = [
   'status',
   'valid',
   'stale',
+  'available',
+  'reason',
+  'metrics_available',
+  'metricsAvailable',
   'calculated_at',
   'calculatedAt',
   'as_of',
@@ -344,16 +349,30 @@ const parseBackendTimestampMs = (value: unknown): number | null => {
   return null;
 };
 
-// Determines whether an account metrics payload is unavailable, invalid, malformed, future-dated, or expired.
-export const accountMetricsUnavailable = (
+// Returns true when the broker explicitly marks valuation metrics unavailable
+// (`available: false`, e.g. `reason: "margin_unavailable"` per broker docs/NO-INVENTED-RATE.md)
+// while ledger-settled `balance` and `credit` remain valid numeric fields.
+export const isAccountValuationUnavailable = (raw: unknown): boolean => {
+  const record = extractAccountMetrics(raw);
+  if (!record) return false;
+  return (
+    record.available === false ||
+    record.metrics_available === false ||
+    record.metricsAvailable === false
+  );
+};
+
+// Returns true when the entire account snapshot is structurally invalid, stale,
+// malformed, future-dated, or expired (neither balance nor valuation can be trusted).
+export const isAccountSnapshotStructurallyUnavailable = (
   raw: unknown,
   options?: { maxAgeMs?: number; nowMs?: number },
 ): boolean => {
   const record = extractAccountMetrics(raw);
   if (!record) return true;
 
-  // Already normalized as unavailable.
-  if (record.metricsStatus === 'unavailable') {
+  // Already normalized as unavailable without being a valuation-only unavailable snapshot.
+  if (record.metricsStatus === 'unavailable' && !isAccountValuationUnavailable(record)) {
     return true;
   }
 
@@ -376,7 +395,7 @@ export const accountMetricsUnavailable = (
     }
   }
 
-  // Validate timestamps against future skew (>5s ahead) and optional maximum age (`maxAgeMs`).
+  // Validate timestamps against future skew (>30s ahead) and optional maximum age (`maxAgeMs`).
   const nowMs = options?.nowMs ?? Date.now();
   const maxAgeMs = options?.maxAgeMs ?? Number.POSITIVE_INFINITY;
   const timestampKeys = [
@@ -410,6 +429,13 @@ export const accountMetricsUnavailable = (
 
   return false;
 };
+
+// Determines whether an account metrics payload has unavailable valuation metrics
+// (either whole-snapshot invalid/stale OR explicit broker `available: false`).
+export const accountMetricsUnavailable = (
+  raw: unknown,
+  options?: { maxAgeMs?: number; nowMs?: number },
+): boolean => isAccountSnapshotStructurallyUnavailable(raw, options) || isAccountValuationUnavailable(raw);
 
 // Returns true if the payload carries an explicit `broker_id` that differs from `activeBrokerId`.
 export const isOtherBrokerId = (
@@ -466,7 +492,6 @@ export const normalizeAccountMetrics = (
   options?: { maxAgeMs?: number; nowMs?: number },
 ): NormalizedAccountMetrics => {
   const record = extractAccountMetrics(raw) ?? {};
-  const unavailable = accountMetricsUnavailable(record, options);
 
   // Extract each individual financial metric from its candidate keys.
   const balanceField = readFirstMetricValue(record, BALANCE_KEYS);
@@ -477,11 +502,18 @@ export const normalizeAccountMetrics = (
   const floatingField = readFirstMetricValue(record, FLOATING_PNL_KEYS);
   const marginLevelField = readFirstMetricValue(record, MARGIN_LEVEL_KEYS);
 
+  // Determine structural vs valuation-only unavailability.
+  // When broker backend returns `available: false` (`reason: "margin_unavailable"`),
+  // ledger-settled `balance` and `credit` stay valid while valuation fields are unavailable.
+  const structurallyUnavailable = isAccountSnapshotStructurallyUnavailable(record, options);
+  const valuationUnavailable = isAccountValuationUnavailable(record);
+  const unavailable = structurallyUnavailable || valuationUnavailable;
+
   // Compute availability flags so the UI knows whether a 0 value is a real backend 0 or a missing field.
   const hasBackendBalance =
-    !unavailable && record.hasBackendBalance !== false && balanceField.value !== undefined;
+    !structurallyUnavailable && record.hasBackendBalance !== false && balanceField.value !== undefined;
   const hasBackendCredit =
-    !unavailable && record.hasBackendCredit !== false && creditField.value !== undefined;
+    !structurallyUnavailable && record.hasBackendCredit !== false && creditField.value !== undefined;
   const hasBackendEquity =
     !unavailable && record.hasBackendEquity !== false && equityField.value !== undefined;
   const hasBackendMargin =
@@ -501,6 +533,11 @@ export const normalizeAccountMetrics = (
   const hasBackendUnrealizedPL = hasBackendFloatingPnL;
   const hasBackendMarginLevel =
     !unavailable && record.hasBackendMarginLevel !== false && marginLevelField.value !== undefined;
+
+  const metricsUnavailableReason =
+    typeof record.reason === 'string' && record.reason.trim()
+      ? record.reason.trim()
+      : undefined;
 
   // Fall back to currency/scale embedded inside money objects if top-level currency metadata is omitted.
   const inferredMoneyCurrency =
@@ -582,6 +619,7 @@ export const normalizeAccountMetrics = (
     ...(leverage !== undefined ? { leverage } : {}),
     ...(publicationToken ? { publicationToken } : {}),
     metricsStatus: unavailable ? 'unavailable' : 'ok',
+    ...(unavailable && metricsUnavailableReason ? { metricsUnavailableReason } : {}),
     ...(record.calculated_at !== undefined || record.calculatedAt !== undefined
       ? { calculatedAt: (record.calculated_at ?? record.calculatedAt) as string | number }
       : {}),
@@ -745,8 +783,8 @@ export const resolveTradeAccountMetrics = (
 ): TradeAccountMetrics => {
   const maxAgeMs = options?.maxAgeMs ?? Number.POSITIVE_INFINITY;
 
-  // If no account payload is present or the snapshot is stale/unavailable, return all nulls for the UI.
-  if (!account || accountMetricsUnavailable(account, { maxAgeMs, nowMs: options?.nowMs })) {
+  // If no account payload is present or the snapshot is structurally stale/invalid, return all nulls for the UI.
+  if (!account || isAccountSnapshotStructurallyUnavailable(account, { maxAgeMs, nowMs: options?.nowMs })) {
     return {
       balance: null,
       credit: null,
@@ -759,9 +797,22 @@ export const resolveTradeAccountMetrics = (
     };
   }
 
-  // Normalize the account metrics and double-check `metricsStatus`.
+  // Normalize the account metrics and handle valuation-only unavailability (`available: false`):
+  // preserve settled `balance` and `credit` while keeping valuation fields explicitly `null`.
   const normalized = normalizeAccountMetrics(account, { maxAgeMs, nowMs: options?.nowMs });
   if (normalized.metricsStatus === 'unavailable') {
+    if (isAccountValuationUnavailable(account)) {
+      return {
+        balance: normalized.hasBackendBalance ? normalized.balance : null,
+        credit: normalized.hasBackendCredit ? normalized.credit : null,
+        equity: null,
+        margin: null,
+        freeMargin: null,
+        marginLevel: null,
+        floatingPnL: null,
+        unrealizedPL: null,
+      };
+    }
     return {
       balance: null,
       credit: null,

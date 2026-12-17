@@ -12,7 +12,7 @@
 export const ONE_CLICK_DISABLE_TITLE = 'Disable One-Click Trading?';
 
 export const ONE_CLICK_DISABLE_MESSAGE =
-  'One-Click Trading places trades faster with fewer taps. Are you sure you want to disable it?';
+  'Future orders will require confirmation before execution.';
 
 // Translation helper signature passed in from the caller's i18n hook.
 type Translate = (value: string) => string;

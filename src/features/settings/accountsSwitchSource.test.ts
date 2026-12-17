@@ -306,8 +306,15 @@ test('saved account switch removes stale entries when the broker reports a missi
   // The user is told that the account does not exist.
   assert.match(switchBody, /Alert\.alert\(\s*t\('Account does not exist'\),\s*t\(ACCOUNT_SWITCH_ACCOUNT_MISSING_MESSAGE\),\s*\)/);
 
-  // When the saved password is gone, the saved account is also cleaned up.
-  assert.match(switchBody, /const handleMissingSavedPassword = \(\) => \{[\s\S]*removeSavedAccount\(row\.login, row\.brokerId\);[\s\S]*removeSavedAccountPassword\(row\.brokerId, row\.login\)\.catch\(\(\) => undefined\);/);
+  // When the saved password cannot be read during switch, prompt re-login WITHOUT deleting
+  // the saved account or erasing any stored password (only explicit account deletion removes them).
+  const missingPasswordStart = switchBody.indexOf('const handleMissingSavedPassword = () => {');
+  const missingPasswordEnd = switchBody.indexOf('const passwordPromise =', missingPasswordStart);
+  assert.notEqual(missingPasswordStart, -1);
+  assert.notEqual(missingPasswordEnd, -1);
+  const missingPasswordBody = switchBody.slice(missingPasswordStart, missingPasswordEnd);
+  assert.doesNotMatch(missingPasswordBody, /removeSavedAccount\(/);
+  assert.doesNotMatch(missingPasswordBody, /removeSavedAccountPassword\(/);
 
   // A missing password stops the switch right away.
   assert.match(switchBody, /if \(!password\) \{\s*handleMissingSavedPassword\(\);\s*return;/);

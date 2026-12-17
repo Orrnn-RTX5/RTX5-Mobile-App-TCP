@@ -128,6 +128,7 @@ test('iOS WKWebView pending order labels have 36px touch target, 120Hz tap toler
     'upsertOverlayDomNode', 'pruneOverlayDomNodes',
     'resolveTradeOverlayPaneBounds', 'isTradeOverlayYInsidePane',
     'resolveAnchoredOverlayLabelLane', 'applyAnchoredOverlayLabelLane',
+    'isStopLossOrTakeProfitOverlayLine',
     'applyPendingOrderDraftLabelLayout', 'renderPendingOrderDraftAdornment',
     'resolveAnchoredOverlayLabelTops', 'resolveAnchoredOverlayRowY',
     'resolveOverlayDomLineBorderStyle', 'renderAnchoredTradeLine',

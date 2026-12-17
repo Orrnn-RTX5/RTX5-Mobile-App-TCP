@@ -359,24 +359,6 @@ function buildUserGuideStyles(isDark = false) {
       letterSpacing: -0.2,
     },
 
-    sectionSummaryWrap: {
-      borderLeftWidth: 3,
-      borderLeftColor: palette.accent,
-      backgroundColor: palette.surfaceSoft,
-      borderTopRightRadius: 8,
-      borderBottomRightRadius: 8,
-      paddingHorizontal: 11,
-      paddingVertical: 8,
-      marginBottom: 11,
-    },
-
-    sectionSummary: {
-      color: palette.textSubtle,
-      fontSize: FONT_SIZE.md,
-      lineHeight: 19,
-      fontWeight: FONT_WEIGHT.regular,
-    },
-
     bulletList: {
       gap: 8,
     },

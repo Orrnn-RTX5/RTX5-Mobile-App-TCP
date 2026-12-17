@@ -119,10 +119,6 @@ test('market-order surfaces report accepted responses without fill evidence as u
     'src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts',
   );
 
-  const symbolDetails = readSource(
-    'src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx',
-  );
-
   const modal = readSource('src/ui/components/TradeFeedbackModal.tsx');
   const presentation = readSource('src/ui/components/tradeFeedbackPresentation.ts');
 
@@ -132,8 +128,6 @@ test('market-order surfaces report accepted responses without fill evidence as u
     assert.match(source, /Confirmation Pending/);
   }
 
-  assert.match(symbolDetails, /useMarketTradeReceipts\(\)/);
-  assert.match(symbolDetails, /createTradeReceipt\(\{ symbol, side, volume: resolvedVolume \}/);
   const receiptCallbacks = readSource('src/features/trade/marketTradeReceiptCallbacks.ts');
   assert.match(receiptCallbacks, /resolveBrokerExecutionEvidence\(data\)/);
   assert.match(receiptCallbacks, /evidence\.confirmed \? 'confirmed' : 'unconfirmed'/);

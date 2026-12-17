@@ -38,6 +38,23 @@ type SecureLoginStorage = {
 const normalizeBroker = (value: unknown): string => String(value ?? '').trim().toLowerCase();
 const normalizeLogin = (value: unknown): string => String(value ?? '').trim();
 
+// Tracks in-flight `rtx5_saved_login` SecureStore mutations so `prepareForOtaReload()`
+// awaits them before `Updates.reloadAsync()` restarts the JS runtime.
+const pendingSavedLoginWrites = new Set<Promise<unknown>>();
+
+const trackSavedLoginWrite = <T>(promise: Promise<T>): Promise<T> => {
+  pendingSavedLoginWrites.add(promise);
+  return promise.finally(() => {
+    pendingSavedLoginWrites.delete(promise);
+  });
+};
+
+/** Awaits any in-flight `rtx5_saved_login` SecureStore writes before an OTA reload. */
+export async function waitForSavedLoginCredentialWrites(): Promise<void> {
+  if (pendingSavedLoginWrites.size === 0) return;
+  await Promise.allSettled(Array.from(pendingSavedLoginWrites));
+}
+
 export function parseSavedLoginCredentials(raw: string | null | undefined): SavedLoginCredentials | null {
   if (!raw) return null;
   try {
@@ -92,27 +109,29 @@ export async function saveSavedLoginCredentials(
   const login = input.login.trim();
   if (!broker || !login || !input.pass) return;
 
-  let existing: SavedLoginCredentials | null = null;
-  try {
-    existing = parseSavedLoginCredentials(await storage.getItem(SAVED_LOGIN_KEY));
-  } catch {
-    existing = null;
-  }
+  await trackSavedLoginWrite((async () => {
+    let existing: SavedLoginCredentials | null = null;
+    try {
+      existing = parseSavedLoginCredentials(await storage.getItem(SAVED_LOGIN_KEY));
+    } catch {
+      existing = null;
+    }
 
-  const sameBroker = existing && normalizeBroker(existing.broker) === normalizeBroker(broker);
-  const serverUrl = (input.server_url ?? '').trim() || (sameBroker ? existing?.server_url : '') || '';
-  const logoUrl = (input.logo_url ?? '').trim() || (sameBroker ? existing?.logo_url : '') || '';
+    const sameBroker = existing && normalizeBroker(existing.broker) === normalizeBroker(broker);
+    const serverUrl = (input.server_url ?? '').trim() || (sameBroker ? existing?.server_url : '') || '';
+    const logoUrl = (input.logo_url ?? '').trim() || (sameBroker ? existing?.logo_url : '') || '';
 
-  await storage.setItem(
-    SAVED_LOGIN_KEY,
-    JSON.stringify({
-      broker,
-      ...(serverUrl ? { server_url: serverUrl } : {}),
-      ...(logoUrl ? { logo_url: logoUrl } : {}),
-      login,
-      pass: input.pass,
-    }),
-  );
+    await storage.setItem(
+      SAVED_LOGIN_KEY,
+      JSON.stringify({
+        broker,
+        ...(serverUrl ? { server_url: serverUrl } : {}),
+        ...(logoUrl ? { logo_url: logoUrl } : {}),
+        login,
+        pass: input.pass,
+      }),
+    );
+  })());
 }
 
 /**
@@ -126,24 +145,26 @@ export async function updateSavedLoginPasswordIfMatching(
   storage: SecureLoginStorage,
 ): Promise<boolean> {
   if (!brokerId.trim() || !login.trim() || !newPassword) return false;
-  const raw = await storage.getItem(SAVED_LOGIN_KEY);
-  if (!raw) return false;
-  let saved: unknown;
-  try {
-    saved = JSON.parse(raw);
-  } catch {
-    return false;
-  }
-  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return false;
-  const record = saved as Record<string, unknown>;
-  if (
-    normalizeBroker(record.broker) !== normalizeBroker(brokerId)
-    || normalizeLogin(record.login) !== normalizeLogin(login)
-  ) {
-    return false;
-  }
-  await storage.setItem(SAVED_LOGIN_KEY, JSON.stringify({ ...record, pass: newPassword }));
-  return true;
+  return trackSavedLoginWrite((async () => {
+    const raw = await storage.getItem(SAVED_LOGIN_KEY);
+    if (!raw) return false;
+    let saved: unknown;
+    try {
+      saved = JSON.parse(raw);
+    } catch {
+      return false;
+    }
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return false;
+    const record = saved as Record<string, unknown>;
+    if (
+      normalizeBroker(record.broker) !== normalizeBroker(brokerId)
+      || normalizeLogin(record.login) !== normalizeLogin(login)
+    ) {
+      return false;
+    }
+    await storage.setItem(SAVED_LOGIN_KEY, JSON.stringify({ ...record, pass: newPassword }));
+    return true;
+  })());
 }
 
 /** Forget this account's autofill password while preserving broker/login fields. */
@@ -152,28 +173,62 @@ export async function clearSavedLoginPassword(
   login: string,
   storage: SecureLoginStorage,
 ): Promise<void> {
-  // SecureStore key holding the login screen's last autofill payload.
-  const key = 'rtx5_saved_login';
+  await trackSavedLoginWrite((async () => {
+    // SecureStore key holding the login screen's last autofill payload.
+    const key = 'rtx5_saved_login';
 
-  // Read the current serialized autofill JSON blob.
-  const raw = await storage.getItem(key);
+    // Read the current serialized autofill JSON blob.
+    const raw = await storage.getItem(key);
 
-  // Nothing to clear if no autofill blob is stored.
-  if (!raw) return;
+    // Nothing to clear if no autofill blob is stored.
+    if (!raw) return;
 
-  // Parse the stored JSON payload.
-  const saved = JSON.parse(raw);
+    // Parse the stored JSON payload.
+    const saved = JSON.parse(raw);
 
-  // Ignore malformed non-object or array payloads.
-  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+    // Ignore malformed non-object or array payloads.
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
 
-  // Only strip the password if the stored autofill entry belongs to the exact same broker (case-insensitive) and login.
-  if (String(saved.broker ?? '').trim().toLowerCase() !== brokerId.trim().toLowerCase()
-    || String(saved.login ?? '').trim() !== login.trim()) return;
+    // Only strip the password if the stored autofill entry belongs to the exact same broker (case-insensitive) and login.
+    if (String(saved.broker ?? '').trim().toLowerCase() !== brokerId.trim().toLowerCase()
+      || String(saved.login ?? '').trim() !== login.trim()) return;
 
-  // UI: Destructure out `pass` so the Login form's password input is no longer prefilled, keeping broker/login fields intact.
-  const { pass: _password, ...withoutPassword } = saved;
+    // UI: Destructure out `pass` so the Login form's password input is no longer prefilled, keeping broker/login fields intact.
+    const { pass: _password, ...withoutPassword } = saved;
 
-  // Persist the sanitized autofill object back to SecureStore.
-  await storage.setItem(key, JSON.stringify(withoutPassword));
+    // Persist the sanitized autofill object back to SecureStore.
+    await storage.setItem(key, JSON.stringify(withoutPassword));
+  })());
+}
+
+/**
+ * Removes the `rtx5_saved_login` autofill entry ONLY when it belongs to the deleted
+ * `(brokerId, login)` account (case-insensitive broker, trimmed login), so deleting one
+ * account never removes another saved account's password.
+ */
+export async function removeSavedLoginCredentialsIfMatching(
+  brokerId: string,
+  login: string,
+  storage: Pick<SecureLoginStorage, 'getItem'> & {
+    removeItem: (key: string) => Promise<void>;
+  },
+): Promise<boolean> {
+  const normalizedTargetBroker = normalizeBroker(brokerId);
+  const normalizedTargetLogin = normalizeLogin(login);
+  if (!normalizedTargetBroker || !normalizedTargetLogin) return false;
+
+  return trackSavedLoginWrite((async () => {
+    const raw = await storage.getItem(SAVED_LOGIN_KEY);
+    if (!raw) return false;
+    const saved = parseSavedLoginCredentials(raw);
+    if (!saved) return false;
+    if (
+      normalizeBroker(saved.broker) !== normalizedTargetBroker
+      || normalizeLogin(saved.login) !== normalizedTargetLogin
+    ) {
+      return false;
+    }
+    await storage.removeItem(SAVED_LOGIN_KEY);
+    return true;
+  })());
 }

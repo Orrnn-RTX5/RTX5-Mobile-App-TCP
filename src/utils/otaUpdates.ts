@@ -100,6 +100,14 @@ const OTA_RELOAD_TIMEOUT_MS = 9000;
 // finalizers drain cleanly before `RCTHost` teardown and `ReloadScreenManager.show()` (`RTX5-MOBILE-4`).
 const OTA_MODAL_DISMISS_SETTLE_MS = 220;
 
+// Poll interval (250ms) while waiting for AppState to return to 'active' right before OTA reload.
+const OTA_RELOAD_FOREGROUND_POLL_MS = 250;
+
+// Max wait (2s) for the app to become 'active' before OTA reload; covers transient
+// 'inactive' overlays (notification shade / OS dialog) without letting a reload
+// proceed while truly backgrounded (`RTX5-MOBILE-B`).
+const OTA_RELOAD_FOREGROUND_WAIT_MS = 2000;
+
 // Allowlisted EAS update channels where OTA updates are enabled.
 const EAS_UPDATE_CHANNELS = new Set(['preview', 'staging', 'production', 'yoforex-rtx5']);
 
@@ -108,6 +116,23 @@ const DISABLE_OTA_UPDATES = process.env.EXPO_PUBLIC_DISABLE_OTA_UPDATES === 'tru
 
 // Simple Promise-based sleep helper for retry backoff delays.
 const delayMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+// Waits (bounded) for AppState 'active' before a native OTA reload, then throws if
+// the app is still not foreground. A reload that runs while paused/stopped/backgrounded
+// races native worklet/sensor finalizers against JS-runtime teardown (`RTX5-MOBILE-B`
+// Android SIGSEGV in `facebook::jsi::Value::~Value()`), so it must never proceed.
+// Throwing here flows into the existing reload error path (quiesce released, modal
+// shows a retryable error) and the already-downloaded update reloads instantly on retry.
+const waitForForegroundBeforeOtaReload = async (): Promise<void> => {
+  let waitedMs = 0;
+  while (AppState.currentState !== 'active' && waitedMs < OTA_RELOAD_FOREGROUND_WAIT_MS) {
+    await delayMs(OTA_RELOAD_FOREGROUND_POLL_MS);
+    waitedMs += OTA_RELOAD_FOREGROUND_POLL_MS;
+  }
+  if (AppState.currentState !== 'active') {
+    throw new Error('OTA reload skipped while the app is not in the foreground. Please reopen the app and try again.');
+  }
+};
 
 // Normalizes optional string candidates so empty strings never shadow valid fallback channels.
 const normalizeChannelValue = (value: unknown): string | null => {
@@ -390,6 +415,12 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       visibleRef.current = false;
       setVisible(false);
       await delayMs(OTA_MODAL_DISMISS_SETTLE_MS);
+      // RTX5-MOBILE-B: the user may have backgrounded the app during the download
+      // or session quiesce above. Never call `Updates.reloadAsync()` (via the reload
+      // coordinator) while not 'active': background native teardown then races
+      // retained worklets against the dying JS runtime. This bounded foreground
+      // wait doubles as a settle window for native sensor/keyboard listeners.
+      await waitForForegroundBeforeOtaReload();
       await reloadRef.current!();
     } catch (error) {
       clearReloadTimeout();

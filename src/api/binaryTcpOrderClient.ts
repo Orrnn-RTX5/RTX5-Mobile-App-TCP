@@ -82,9 +82,21 @@ export const BIN_FLAG_CLEAR_TP = 0x0010;
 export const BIN_FLAG_HAS_PRICE = 0x0020;
 export const BIN_FLAG_HAS_STOP_LIMIT = 0x0040;
 export const BIN_FLAG_HAS_EXPIRATION = 0x0080;
+export const BIN_FLAG_HAS_TRAILING = 0x0100;
+export const BIN_FLAG_CLEAR_TRAILING = 0x0200;
 export const BIN_FLAG_HAS_EXTRAS = 0x0400;
 
+// TLV limits matching broker-backend-v2-tcp-new `binary_tcp_order_server.go`
+export const BINARY_ORDER_EXTRAS_MAX_BYTES = 512;
+export const BINARY_ORDER_COMMENT_MAX_BYTES = 64;
+export const BINARY_ORDER_TRAILING_MAX_POINTS = 100_000;
+
 // Optional TLV extras tags appended after JWT token when BIN_FLAG_HAS_EXTRAS is set
+export const BIN_EXTRA_TAG_COMMENT = 0x01;
+export const BIN_EXTRA_TAG_MAGIC = 0x02;
+export const BIN_EXTRA_TAG_TRAILING_STOP = 0x03;
+export const BIN_EXTRA_TAG_TRAILING_STEP = 0x04;
+export const BIN_EXTRA_TAG_REASON = 0x06;
 export const BIN_EXTRA_TAG_PRICE_DEVIATION = 0x13;
 export const BIN_EXTRA_TAG_FILL_POLICY = 0x18;
 export const BIN_EXTRA_TAG_TIME_TYPE = 0x19;
@@ -115,6 +127,11 @@ export interface BinaryOrderFastRequestInput {
   hasExpiration?: boolean;
   symbol?: string;
   clientOrderId?: string;
+  comment?: string;
+  magic?: number | bigint;
+  trailingStop?: number;
+  trailingStep?: number;
+  reason?: number;
   deviation?: number;
   priceDeviation?: number;
   fillPolicyCode?: number;
@@ -263,12 +280,73 @@ const resolveBinaryPriceDeviation = (req: BinaryOrderFastRequestInput): number |
   return Math.min(10_000, Math.trunc(raw));
 };
 
+const resolveBinaryCommentBytes = (comment: unknown): Uint8Array | null | undefined => {
+  if (comment === undefined || comment === null) return undefined;
+  if (typeof comment !== 'string') return null;
+  const trimmed = comment.trim();
+  if (!trimmed) return undefined;
+  const bytes = encodeUtf8(trimmed);
+  if (bytes.byteLength < 1 || bytes.byteLength > BINARY_ORDER_COMMENT_MAX_BYTES) {
+    return null;
+  }
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    if (bytes[i] === 0) return null;
+  }
+  return bytes;
+};
+
+const resolveBinaryMagic = (magic: unknown): bigint | undefined => {
+  if (typeof magic === 'bigint') {
+    return magic !== 0n ? magic : undefined;
+  }
+  if (typeof magic === 'number' && Number.isSafeInteger(magic) && magic !== 0) {
+    return BigInt(magic);
+  }
+  return undefined;
+};
+
+const resolveBinaryTrailingPoints = (value: unknown): number | null | undefined => {
+  if (value === undefined || value === null || value === '') return undefined;
+  const parsed = typeof value === 'number' ? value : Number(String(value).trim());
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 0 || parsed > BINARY_ORDER_TRAILING_MAX_POINTS) {
+    return null;
+  }
+  return parsed;
+};
+
+/**
+ * Returns true when `comment` can be transported losslessly on Binary TCP `0x38`
+ * via TLV `0x01` (absent/empty OR 1..64 UTF-8 bytes without NUL bytes).
+ */
+export const canEncodeBinaryOrderComment = (comment: unknown): boolean => {
+  return resolveBinaryCommentBytes(comment) !== null;
+};
+
+/**
+ * Returns true when `trailingStop`/`trailingStep` can be transported on Binary
+ * TCP `0x38` via TLV `0x03`/`0x04` (uint32 integer points in 0..100000).
+ */
+export const canEncodeBinaryOrderTrailing = (
+  trailingStop: unknown,
+  trailingStep?: unknown,
+): boolean => {
+  const stop = resolveBinaryTrailingPoints(trailingStop);
+  if (stop === null) return false;
+  const step = resolveBinaryTrailingPoints(trailingStep);
+  if (step === null) return false;
+  if (step !== undefined && step > 0 && !(stop !== undefined && stop > 0)) {
+    return false;
+  }
+  return true;
+};
+
 // Writes the 128-byte little-endian 0x38 header into `buf` starting at `headerOffset`.
 const writeBinaryOrderReqHeader = (
   buf: Uint8Array,
   dv: DataView,
   headerOffset: number,
   req: BinaryOrderFastRequestInput,
+  hasExtrasOverride?: boolean,
 ): void => {
   let flags = req.flags ?? 0;
   const slNum = toFloat64(req.sl);
@@ -276,10 +354,9 @@ const writeBinaryOrderReqHeader = (
   const priceNum = toFloat64(req.price);
   const stopLimitNum = toFloat64(req.stopLimitPrice);
   const expNum = toBigInt64(req.expiration ?? 0);
+  const trailingStop = resolveBinaryTrailingPoints(req.trailingStop);
 
-  const hasPriceDeviation = resolveBinaryPriceDeviation(req) !== undefined;
-  const hasFillPolicy = req.fillPolicyCode !== undefined && req.fillPolicyCode > 0 && req.fillPolicyCode <= 4;
-  const hasTimeType = req.timeType !== undefined && req.timeType >= 0 && req.timeType <= 3;
+  const hasExtras = hasExtrasOverride ?? (buildBinaryOrderExtrasTrailer(req).byteLength > 0);
 
   if (slNum > 0) flags |= BIN_FLAG_HAS_SL;
   if (tpNum > 0) flags |= BIN_FLAG_HAS_TP;
@@ -288,7 +365,15 @@ const writeBinaryOrderReqHeader = (
   if (req.hasExpiration === true || (req.hasExpiration !== false && expNum > 0n)) {
     flags |= BIN_FLAG_HAS_EXPIRATION;
   }
-  if (hasPriceDeviation || hasFillPolicy || hasTimeType) {
+  if (
+    trailingStop !== undefined &&
+    trailingStop !== null &&
+    trailingStop > 0 &&
+    (flags & BIN_FLAG_CLEAR_TRAILING) === 0
+  ) {
+    flags |= BIN_FLAG_HAS_TRAILING;
+  }
+  if (hasExtras) {
     flags |= BIN_FLAG_HAS_EXTRAS;
   }
 
@@ -314,6 +399,46 @@ const writeBinaryOrderReqHeader = (
 
 export function buildBinaryOrderExtrasTrailer(req: BinaryOrderFastRequestInput): Uint8Array {
   const entries: number[] = [];
+
+  const commentBytes = resolveBinaryCommentBytes(req.comment);
+  if (commentBytes && commentBytes.byteLength > 0) {
+    entries.push(BIN_EXTRA_TAG_COMMENT, commentBytes.byteLength, ...commentBytes);
+  }
+
+  const magic = resolveBinaryMagic(req.magic);
+  if (magic !== undefined) {
+    const magicBytes = new Uint8Array(8);
+    new DataView(magicBytes.buffer).setBigInt64(0, magic, true);
+    entries.push(BIN_EXTRA_TAG_MAGIC, 8, ...magicBytes);
+  }
+
+  const trailingStop = resolveBinaryTrailingPoints(req.trailingStop);
+  if (trailingStop !== undefined && trailingStop !== null && trailingStop > 0) {
+    const stopBytes = new Uint8Array(4);
+    new DataView(stopBytes.buffer).setUint32(0, trailingStop >>> 0, true);
+    entries.push(BIN_EXTRA_TAG_TRAILING_STOP, 4, ...stopBytes);
+  }
+
+  const trailingStep = resolveBinaryTrailingPoints(req.trailingStep);
+  if (
+    trailingStep !== undefined &&
+    trailingStep !== null &&
+    (trailingStep > 0 || (trailingStop !== undefined && trailingStop !== null && trailingStop > 0))
+  ) {
+    const stepBytes = new Uint8Array(4);
+    new DataView(stepBytes.buffer).setUint32(0, trailingStep >>> 0, true);
+    entries.push(BIN_EXTRA_TAG_TRAILING_STEP, 4, ...stepBytes);
+  }
+
+  if (
+    typeof req.reason === 'number' &&
+    Number.isInteger(req.reason) &&
+    req.reason >= 0 &&
+    req.reason <= 255
+  ) {
+    entries.push(BIN_EXTRA_TAG_REASON, 1, req.reason & 0xff);
+  }
+
   const priceDeviation = resolveBinaryPriceDeviation(req);
   if (priceDeviation !== undefined) {
     const devBytes = new Uint8Array(8);
@@ -326,7 +451,7 @@ export function buildBinaryOrderExtrasTrailer(req: BinaryOrderFastRequestInput):
   if (req.timeType !== undefined && req.timeType >= 0 && req.timeType <= 3) {
     entries.push(BIN_EXTRA_TAG_TIME_TYPE, 1, req.timeType & 0xff);
   }
-  if (entries.length === 0) {
+  if (entries.length === 0 || entries.length > BINARY_ORDER_EXTRAS_MAX_BYTES) {
     return new Uint8Array(0);
   }
 
@@ -354,7 +479,7 @@ export function encodeBinaryOrderFastReq(
   const buf = new Uint8Array(totalLen);
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
 
-  writeBinaryOrderReqHeader(buf, dv, 0, req);
+  writeBinaryOrderReqHeader(buf, dv, 0, req, extrasTrailer.byteLength > 0);
 
   // Append uint16 token length and raw UTF-8 JWT bytes at [128..]
   dv.setUint16(128, tokenBytes.byteLength, true);
@@ -825,7 +950,7 @@ export const encodeWsBinaryOrderFrame = (
   const wsFrame = new Uint8Array(totalLen);
   const dv = new DataView(wsFrame.buffer, wsFrame.byteOffset, wsFrame.byteLength);
   dv.setUint32(0, reqId, true);
-  writeBinaryOrderReqHeader(wsFrame, dv, 4, input);
+  writeBinaryOrderReqHeader(wsFrame, dv, 4, input, hasExtras);
   if (needsTokenLenSlot) {
     dv.setUint16(FAST_WS_MODE_A_FRAME_SIZE, tokenLen, true);
     if (tokenBytes && tokenLen > 0) {

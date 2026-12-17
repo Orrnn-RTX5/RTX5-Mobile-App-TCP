@@ -84,6 +84,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type RefCallback,
 } from 'react';
@@ -124,6 +125,40 @@ import { ThemeModeRenderPriorityContext } from '../../state/themeMode';
 
 // Import context used to supply the live tab-bar `navigation` object to `FastTabBarButton`.
 import { FastTabPressNavigationContext } from './commitFastTabPress';
+
+// Direct preload registry for lazy Android tabs (`FastTabView`).
+// Expo Router SDK 58's vendored `TabRouter` ignores `CommonActions.preload` for
+// already-declared tab routes (never stamping `isPreloaded: true`), leaving
+// `state.preloadedRouteKeys` empty. This registry guarantees offscreen pre-mount
+// when the Quotes ActionSheet or Sidebar Drawer requests a lazy tab preload.
+const preloadedFastTabRouteNames = new Set<string>();
+const fastTabPreloadListeners = new Set<() => void>();
+let fastTabPreloadRevision = 0;
+
+export function preloadFastTabRoute(routeName: string): void {
+  const normalized = routeName.trim().replace(/^\/+/, '');
+  if (!normalized || preloadedFastTabRouteNames.has(normalized)) {
+    return;
+  }
+  preloadedFastTabRouteNames.add(normalized);
+  fastTabPreloadRevision += 1;
+  fastTabPreloadListeners.forEach((listener) => listener());
+}
+
+export function resetPreloadedFastTabRoutesForTests(): void {
+  preloadedFastTabRouteNames.clear();
+  fastTabPreloadRevision += 1;
+  fastTabPreloadListeners.forEach((listener) => listener());
+}
+
+const subscribeFastTabPreloads = (listener: () => void) => {
+  fastTabPreloadListeners.add(listener);
+  return () => {
+    fastTabPreloadListeners.delete(listener);
+  };
+};
+
+const getFastTabPreloadRevision = () => fastTabPreloadRevision;
 
 // Map of route keys to their React Navigation descriptor objects.
 type DescriptorMap = BottomTabBarProps['descriptors'];
@@ -666,10 +701,24 @@ export function FastTabView({
     setFastTabActualRoute(focusedRoute.name);
   }, [focusedRoute.name]);
 
+  // Re-render when an explicit offscreen tab preload (`preloadFastTabRoute`) is requested.
+  useSyncExternalStore(
+    subscribeFastTabPreloads,
+    getFastTabPreloadRevision,
+    getFastTabPreloadRevision,
+  );
+
   // Once a main screen has loaded, keep it mounted for later taps and Back.
   loadedRouteKeysRef.current.add(focusedRouteKey);
   for (const routeKey of state.preloadedRouteKeys) {
     loadedRouteKeysRef.current.add(routeKey);
+  }
+  if (preloadedFastTabRouteNames.size > 0) {
+    for (const route of state.routes) {
+      if (preloadedFastTabRouteNames.has(route.name)) {
+        loadedRouteKeysRef.current.add(route.key);
+      }
+    }
   }
 
   let eagerHiddenSlot = 0;

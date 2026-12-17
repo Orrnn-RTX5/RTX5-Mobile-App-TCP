@@ -66,15 +66,52 @@ test('persisted user preferences are normalized before second-launch hydration r
   // so trading without One-Click opens the Order Ticket directly without showing a popup.
   assert.match(storeSource, /chartVerticalScrollingLocked: asBoolean\(state\.chartVerticalScrollingLocked, false\)/);
   assert.match(storeSource, /chartAutoScaleEnabled: asBoolean\(state\.chartAutoScaleEnabled, false\)/);
-  assert.match(
-    storeSource,
-    /oneClickAccepted:\s*asBoolean\(state\.oneClickAccepted, false\) && asBoolean\(state\.oneClickDisclaimerAccepted, false\)/,
-  );
+  // One-Click normalization preserves the legacy safety invariant: a persisted
+  // `{ oneClickAccepted: true, oneClickDisclaimerAccepted: false }` half-state
+  // normalizes to OFF, while `{ oneClickAccepted: false, oneClickDisclaimerAccepted: true }`
+  // (accepted before, currently toggled OFF) keeps its disclaimer acceptance.
+  assert.match(storeSource, /const persistedOneClickAccepted = asBoolean\(state\.oneClickAccepted, false\);/);
+  assert.match(storeSource, /const persistedOneClickDisclaimerAccepted = asBoolean\(state\.oneClickDisclaimerAccepted, false\);/);
+  assert.match(storeSource, /const normalizedOneClickAccepted = persistedOneClickAccepted && persistedOneClickDisclaimerAccepted;/);
+  assert.match(storeSource, /let normalizedOneClickDisclaimerAccepted = persistedOneClickDisclaimerAccepted;/);
+  assert.match(storeSource, /oneClickAccepted: normalizedOneClickAccepted,/);
+  assert.match(storeSource, /oneClickDisclaimerAccepted: normalizedOneClickDisclaimerAccepted,/);
   assert.match(storeSource, /oneClickAccepted: false/);
+
+  // Per-account One-Click tracking: sanitizers, legacy migration seeding, and
+  // persisted maps must be present so acceptance survives logout/restarts per account.
+  assert.match(storeSource, /normalizeOneClickDisclaimerAcceptedByAccount/);
+  assert.match(storeSource, /normalizeOneClickEnabledByAccount/);
+  assert.match(storeSource, /resolveActiveOneClickAccountKey/);
+  assert.match(storeSource, /oneClickDisclaimerAcceptedByAccount: nextOneClickDisclaimerAcceptedByAccount,/);
+  assert.match(storeSource, /oneClickEnabledByAccount: nextOneClickEnabledByAccount,/);
+  assert.match(storeSource, /oneClickDisclaimerAcceptedByAccount: \{\}/);
+  assert.match(storeSource, /oneClickEnabledByAccount: \{\}/);
+  assert.match(storeSource, /oneClickDisclaimerAcceptedByAccount: state\.oneClickDisclaimerAcceptedByAccount,/);
+  assert.match(storeSource, /oneClickEnabledByAccount: state\.oneClickEnabledByAccount,/);
+  assert.match(storeSource, /const disclaimerAcceptedForAccount =[\s\S]*Boolean\(state\.oneClickDisclaimerAcceptedByAccount\[accountKey\]\)/);
+  assert.match(storeSource, /oneClickAccepted: oneClickEnabledForAccount,/);
+  assert.match(storeSource, /oneClickDisclaimerAccepted: disclaimerAcceptedForAccount,/);
+
+  // Turning One-Click OFF preserves disclaimer acceptance; turning it ON records
+  // per-account acceptance and enabled state for the active account.
   assert.match(
     storeSource,
-    /setOneClickAccepted: \(accepted\) =>\s*set\(\{\s*oneClickAccepted: accepted,\s*oneClickDisclaimerAccepted: accepted,\s*\}\)/,
+    /setOneClickAccepted: \(accepted\) =>[\s\S]*oneClickDisclaimerAccepted:\s*state\.oneClickDisclaimerAccepted \|\| Boolean\(accountKey && state\.oneClickDisclaimerAcceptedByAccount\[accountKey\]\)/,
   );
+  assert.match(
+    storeSource,
+    /setOneClickDisclaimerAccepted: \(accepted\) =>[\s\S]*if \(accountKey && state\.oneClickDisclaimerAcceptedByAccount\[accountKey\]\) \{[\s\S]*oneClickDisclaimerAccepted: true/,
+  );
+
+  // `logout()` resets only the active session flags and never wipes the per-account maps.
+  const logoutStart = storeSource.indexOf('logout: () => {');
+  const logoutEnd = storeSource.indexOf('updateTokens:', logoutStart);
+  const logoutSource = storeSource.slice(logoutStart, logoutEnd);
+  assert.match(logoutSource, /oneClickAccepted: false/);
+  assert.match(logoutSource, /oneClickDisclaimerAccepted: false/);
+  assert.doesNotMatch(logoutSource, /oneClickDisclaimerAcceptedByAccount:/);
+  assert.doesNotMatch(logoutSource, /oneClickEnabledByAccount:/);
 
   // Legacy `showBidPriceLine` migrates to `showLivePriceLine` while `showAskPriceLine` defaults to `false`.
   assert.match(storeSource, /hasPersistedLivePriceLine = typeof record\.showLivePriceLine === 'boolean'/);

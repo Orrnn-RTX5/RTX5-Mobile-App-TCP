@@ -14,16 +14,17 @@
 
 import { isLocalBridgePlaceholderLogoUrl } from '../../api/superAdminBrokerLogos';
 
-// Minimal broker branding record containing a broker identifier and optional logo URL.
-type BrokerBranding = Readonly<{ broker_id: string; logo_url?: string | null }>;
+// Minimal broker branding record. Both fields may be missing at runtime
+// (a platform-default config can omit `broker_id`), so reads must stay safe.
+type BrokerBranding = Readonly<{ broker_id?: string | null; logo_url?: string | null }>;
 
 // Input parameters required to resolve prioritized broker logo URLs for the sidebar header.
 type SidebarBrokerLogoInput = Readonly<{
   // Whether an authenticated trading session is currently active (guests always see the default RTX5 logo).
   isLoggedIn: boolean;
 
-  // Identifier of the currently active broker (e.g., `'rtx5-demo'`).
-  brokerId: string;
+  // Identifier of the currently active broker (e.g., `'rtx5-demo'`); may be missing before login settles.
+  brokerId?: string | null;
 
   // Optional logo URL persisted in the session/account store from login.
   persistedLogoUrl?: string;
@@ -35,19 +36,21 @@ type SidebarBrokerLogoInput = Readonly<{
   directoryApiBase?: string;
 
   // Optional runtime broker configuration object fetched from the active broker server.
-  brokerConfig?: BrokerBranding;
+  brokerConfig?: BrokerBranding | null;
 
-  // Optional list of discovered broker servers from the directory service.
-  brokerServers?: readonly BrokerBranding[];
+  // Optional list of discovered broker servers from the directory service; entries may be partial.
+  brokerServers?: readonly (BrokerBranding | null | undefined)[];
 }>;
 
-// Normalize a broker ID string for case-insensitive comparison by trimming whitespace and lowercasing.
-const normalizeBrokerId = (value: string) => value.trim().toLowerCase();
+// Normalize a broker ID for case-insensitive comparison. Any non-string value
+// (missing, null, number, object) becomes empty text, so a config without a
+// usable `broker_id` can never crash with "Cannot read property 'trim'".
+const normalizeBrokerId = (value: unknown): string => (typeof value === 'string' ? value.trim().toLowerCase() : '');
 
 /** Native image sources need an absolute URL. Branding never receives auth headers. */
-const normalizeLogoUri = (value: string | null | undefined, base?: string): string => {
-  // Trim surrounding whitespace from the raw logo URL candidate.
-  const raw = value?.trim();
+const normalizeLogoUri = (value: unknown, base?: string): string => {
+  // Trim surrounding whitespace from the raw logo URL candidate; non-strings become empty.
+  const raw = typeof value === 'string' ? value.trim() : '';
 
   // Return empty string if the input is null, undefined, or blank.
   if (!raw) return '';
@@ -91,14 +94,17 @@ export function resolveSidebarBrokerLogoCandidates(input: SidebarBrokerLogoInput
   // Priority 1: persisted logo URL saved with the active session, resolved against the directory or broker API base.
   const candidates = [normalizeLogoUri(input.persistedLogoUrl, input.directoryApiBase || input.brokerApiBase)];
 
-  // Priority 2: live `brokerConfig.logo_url` if `brokerConfig` belongs to the active `brokerId`.
-  if (input.brokerConfig && normalizeBrokerId(input.brokerConfig.broker_id) === brokerId) {
+  // Priority 2: live `brokerConfig.logo_url` only when the config verifiably belongs to the
+  // active `brokerId`. A platform-default fallback (no usable `broker_id`) is skipped, so its
+  // logo can never overwrite this broker's real logo.
+  if (input.brokerConfig && brokerId.length > 0 && normalizeBrokerId(input.brokerConfig.broker_id) === brokerId) {
     candidates.push(normalizeLogoUri(input.brokerConfig.logo_url, input.brokerApiBase));
   }
 
   // Priority 3: any matching broker entry in the directory server list (`brokerServers`).
   for (const broker of input.brokerServers ?? []) {
-    if (normalizeBrokerId(broker.broker_id) === brokerId) {
+    if (!broker) continue;
+    if (brokerId.length > 0 && normalizeBrokerId(broker.broker_id) === brokerId) {
       candidates.push(normalizeLogoUri(broker.logo_url, input.directoryApiBase || input.brokerApiBase));
     }
   }

@@ -2,17 +2,35 @@
 // FILE: src/features/trade/OneClickDisableModal.tsx
 //
 // What this file does in the UI (in simple words):
-// Renders a clean, natural, theme-adaptive confirmation dialog when the user
-// switches off One-Click Trading in Settings or One-Click Terms.
+// Renders a compact, theme-adaptive confirmation dialog when the user switches
+// off One-Click Trading in Settings or One-Click Terms.
+// Always matches the active in-app Light or Dark theme on Android, iOS, and Web.
 // =============================================================================
 
-import React, { memo, useEffect, useRef } from 'react';
-import { Alert, Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { memo, useCallback, useEffect } from 'react';
+import {
+  BackHandler,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
+import {
+  FONT_SIZE,
+  FONT_WEIGHT,
+  LETTER_SPACING,
+  LINE_HEIGHT,
+  MAX_FONT_SIZE_MULTIPLIER,
+  TEXT_METRICS,
+} from '../../ui/theme/typography';
 import type { OneClickDisableAlertButton } from './oneClickDisableConfirmation';
-import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+import { getOneClickDialogPalette } from './oneClickDialogTheme';
 
 // Structured prompt data needed to display the confirmation dialog.
 export type OneClickDisablePromptState = Readonly<{
@@ -24,7 +42,6 @@ export type OneClickDisablePromptState = Readonly<{
   onConfirm?: () => void;
 }>;
 
-// Normalizes the title, message, and two button descriptors into a dialog prompt object.
 /**
  * Converts the `requestOneClickPreferenceChange` alert payload into modal state.
  */
@@ -54,91 +71,66 @@ export type OneClickDisableModalProps = Readonly<{
 }>;
 
 /**
- * Natural, icon-free Dark & Light confirmation dialog for disabling One-Click Trading.
+ * Zero-cost outer wrapper so hidden screens never subscribe to viewport/safe-area updates.
  */
 export const OneClickDisableModal = memo(function OneClickDisableModal({
   prompt,
   isDark,
   onClose,
 }: OneClickDisableModalProps) {
-  const insets = useSafeAreaInsets();
-  const isNativeAlertPlatform = Platform.OS === 'ios' || Platform.OS === 'android';
-  const alertedPromptRef = useRef<OneClickDisablePromptState | null>(null);
-  const onCloseRef = useRef(onClose);
-  const isDarkRef = useRef(isDark);
-  onCloseRef.current = onClose;
-  isDarkRef.current = isDark;
-
-  useEffect(() => {
-    if (!isNativeAlertPlatform) return;
-    if (!prompt) {
-      alertedPromptRef.current = null;
-      return;
-    }
-    if (alertedPromptRef.current === prompt) return;
-    alertedPromptRef.current = prompt;
-
-    let settled = false;
-    const handleNativeCancel = () => {
-      if (settled) return;
-      settled = true;
-      const cancelCallback = prompt.onCancel;
-      onCloseRef.current();
-      cancelCallback?.();
-    };
-    const handleNativeConfirm = () => {
-      if (settled) return;
-      settled = true;
-      const confirmCallback = prompt.onConfirm;
-      onCloseRef.current();
-      confirmCallback?.();
-    };
-
-    Alert.alert(
-      prompt.title,
-      prompt.message,
-      [
-        { text: prompt.cancelText, style: 'cancel', onPress: handleNativeCancel },
-        { text: prompt.confirmText, onPress: handleNativeConfirm },
-      ],
-      {
-        cancelable: true,
-        onDismiss: handleNativeCancel,
-        userInterfaceStyle: isDarkRef.current ? 'dark' : 'light',
-      },
-    );
-  }, [isNativeAlertPlatform, prompt]);
-
-  // Render nothing while inactive or when delegated to native Alert.alert on iOS/Android.
-  if (!prompt || isNativeAlertPlatform) {
+  if (!prompt) {
     return null;
   }
 
+  return (
+    <PresentedOneClickDisableModal
+      prompt={prompt}
+      isDark={isDark}
+      onClose={onClose}
+    />
+  );
+});
+
+const PresentedOneClickDisableModal = memo(function PresentedOneClickDisableModal({
+  prompt,
+  isDark,
+  onClose,
+}: {
+  prompt: OneClickDisablePromptState;
+  isDark: boolean;
+  onClose: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions();
+
   // Close the dialog first, then invoke any cancel callback so state updates feel instant.
-  const handleCancel = () => {
+  const handleCancel = useCallback(() => {
     const cancelCallback = prompt.onCancel;
     onClose();
     cancelCallback?.();
-  };
+  }, [onClose, prompt.onCancel]);
 
   // Close the dialog first, then commit the disable action so the switch turns off cleanly.
-  const handleConfirm = () => {
+  const handleConfirm = useCallback(() => {
     const confirmCallback = prompt.onConfirm;
     onClose();
     confirmCallback?.();
-  };
+  }, [onClose, prompt.onConfirm]);
 
-  // Pick high-contrast dark or light colors for the backdrop, dialog card, dividers, and labels.
-  const overlayBg = isDark ? 'rgba(0, 0, 0, 0.55)' : 'rgba(0, 0, 0, 0.35)';
-  const cardBg = isDark ? '#242426' : '#FFFFFF';
-  const dividerColor = isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.12)';
-  const pressedBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
-  const titleColor = isDark ? '#FFFFFF' : '#111827';
-  const messageColor = isDark ? '#A1A1AA' : '#4B5563';
-  const cancelColor = isDark ? '#E4E4E7' : '#374151';
-  const confirmColor = isDark ? '#3B82F6' : '#2563EB';
+  // Intercept Android's hardware back button while the confirmation dialog is open.
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleCancel();
+      return true;
+    });
 
-  // Render centered translucent overlay with tap-outside dismiss and Cancel / Confirm action bar.
+    return () => subscription.remove();
+  }, [handleCancel]);
+
+  const palette = getOneClickDialogPalette(isDark, 'neutral');
+  const stackActions = fontScale >= 1.35 || windowWidth < 300;
+  const dialogMaxHeight = Math.max(180, windowHeight - insets.top - insets.bottom - 32);
+
   return (
     <Modal
       {...OVERLAY_MODAL_PROPS}
@@ -150,12 +142,12 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
       <View
         style={[
           styles.overlay,
-          { backgroundColor: overlayBg },
-          Platform.OS === 'ios' && {
+          {
+            backgroundColor: palette.backdrop,
             paddingTop: Math.max(16, insets.top + 12),
             paddingBottom: Math.max(16, insets.bottom + 12),
-            paddingLeft: Math.max(28, insets.left + 16),
-            paddingRight: Math.max(28, insets.right + 16),
+            paddingLeft: Math.max(28, insets.left + 20),
+            paddingRight: Math.max(28, insets.right + 20),
           },
         ]}
         testID="one-click-disable-modal"
@@ -166,16 +158,19 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
           accessible={false}
           importantForAccessibility="no"
         />
+
         <View
           accessibilityViewIsModal
           onAccessibilityEscape={handleCancel}
           style={[
             styles.dialog,
             {
-              backgroundColor: cardBg,
-              borderColor: dividerColor,
+              maxHeight: dialogMaxHeight,
+              backgroundColor: palette.cardBg,
+              borderColor: palette.cardBorder,
+              shadowColor: palette.shadowColor,
+              shadowOpacity: palette.shadowOpacity,
             },
-            Platform.OS === 'ios' && { maxHeight: '100%' },
           ]}
         >
           <ScrollView
@@ -183,24 +178,29 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={Platform.OS === 'ios'}
+            contentInsetAdjustmentBehavior="never"
+            automaticallyAdjustContentInsets={false}
             style={styles.contentScroll}
             contentContainerStyle={styles.content}
           >
             <Text
               accessibilityRole="header"
-              style={[styles.title, { color: titleColor }]}
+              style={[styles.title, { color: palette.titleColor }]}
               numberOfLines={2}
-              adjustsFontSizeToFit
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}
             >
               {prompt.title}
             </Text>
 
-            <Text style={[styles.message, { color: messageColor }]}>
+            <Text
+              style={[styles.message, { color: palette.messageColor }]}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}
+            >
               {prompt.message}
             </Text>
           </ScrollView>
 
-          <View style={[styles.actionsRow, { borderTopColor: dividerColor }]}>
+          <View style={[styles.actionsRow, stackActions && styles.actionsRowStacked]}>
             <FastPressable
               onPress={handleCancel}
               accessibilityRole="button"
@@ -209,15 +209,21 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
               latencyLabel="settings.oneClick.cancel"
               style={({ pressed }) => [
                 styles.button,
-                pressed && { backgroundColor: pressedBg },
+                !stackActions && styles.buttonInline,
+                { backgroundColor: pressed ? palette.secondaryPressedBg : palette.secondaryBg },
+                pressed && styles.buttonPressed,
               ]}
             >
-              <Text style={[styles.cancelText, { color: cancelColor }]}>
+              <Text
+                style={[styles.secondaryText, { color: palette.secondaryText }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+                maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}
+              >
                 {prompt.cancelText}
               </Text>
             </FastPressable>
-
-            <View style={[styles.verticalDivider, { backgroundColor: dividerColor }]} />
 
             <FastPressable
               onPress={handleConfirm}
@@ -227,10 +233,18 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
               latencyLabel="settings.oneClick.confirm"
               style={({ pressed }) => [
                 styles.button,
-                pressed && { backgroundColor: pressedBg },
+                !stackActions && styles.buttonInline,
+                { backgroundColor: pressed ? palette.primaryPressedBg : palette.primaryBg },
+                pressed && styles.buttonPressed,
               ]}
             >
-              <Text style={[styles.confirmText, { color: confirmColor }]}>
+              <Text
+                style={[styles.primaryText, { color: palette.primaryText }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+                maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}
+              >
                 {prompt.confirmText}
               </Text>
             </FastPressable>
@@ -241,78 +255,93 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
   );
 });
 
-// Static layout styles for the centered overlay card and two-button footer.
+// Compact, native-clean layout styles for the centered confirmation card.
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 28,
   },
 
   dialog: {
     width: '100%',
-    maxWidth: 332,
-    borderRadius: 14,
+    maxWidth: 316,
+    borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 18,
     overflow: 'hidden',
-    elevation: 12,
-    shadowColor: '#000000',
+    elevation: 6,
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 16,
+    shadowRadius: 18,
   },
 
   contentScroll: {
+    flexGrow: 0,
     flexShrink: 1,
   },
 
   content: {
-    paddingHorizontal: 18,
-    paddingTop: 20,
-    paddingBottom: 16,
-    alignItems: 'center',
+    gap: 8,
   },
 
   title: {
     fontSize: FONT_SIZE.titleSm,
-    fontWeight: FONT_WEIGHT.medium,
-    textAlign: 'center',
+    lineHeight: LINE_HEIGHT.titleSm,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.title,
+    ...TEXT_METRICS,
   },
 
   message: {
-    marginTop: 6,
-    fontSize: FONT_SIZE.md,
-    lineHeight: 18,
-    textAlign: 'center',
+    fontSize: FONT_SIZE.base,
+    lineHeight: 20,
+    fontWeight: FONT_WEIGHT.regular,
+    ...TEXT_METRICS,
   },
 
   actionsRow: {
     flexDirection: 'row',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    minHeight: 44,
+    gap: 10,
+    marginTop: 20,
+  },
+
+  actionsRowStacked: {
+    flexDirection: 'column',
   },
 
   button: {
-    flex: 1,
+    minHeight: 44,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 8,
   },
 
-  verticalDivider: {
-    width: StyleSheet.hairlineWidth,
-    height: '100%',
+  buttonInline: {
+    flex: 1,
+    minWidth: 0,
   },
 
-  cancelText: {
-    fontSize: FONT_SIZE.xl,
-    fontWeight: FONT_WEIGHT.regular,
+  buttonPressed: {
+    opacity: 0.9,
   },
 
-  confirmText: {
-    fontSize: FONT_SIZE.xl,
+  secondaryText: {
+    fontSize: FONT_SIZE.base,
+    lineHeight: LINE_HEIGHT.base,
     fontWeight: FONT_WEIGHT.semibold,
+    textAlign: 'center',
+    ...TEXT_METRICS,
+  },
+
+  primaryText: {
+    fontSize: FONT_SIZE.base,
+    lineHeight: LINE_HEIGHT.base,
+    fontWeight: FONT_WEIGHT.semibold,
+    textAlign: 'center',
+    ...TEXT_METRICS,
   },
 });

@@ -38,8 +38,11 @@ import {
 // Import safeRouterBack so pressing Back pops history if available, or safely redirects to Settings without crashing.
 import { safeRouterBack } from '../../src/utils/navigation';
 
-// Extra timer delay before mounting the loaded screen (0 ms means start right away after the initial paint frames).
-const SETTINGS_ROUTE_MOUNT_DELAY_MS = 0;
+// Mount synchronously on Frame 0 once AccountsScreen is already warm in DeferredRouteModule's
+// shared cache (preloaded on startup, Settings focus, and card press-in), avoiding a 2-frame
+// SettingsRouteLaunchPreview flash/unmount stall on Android & iOS. Cold deep-links still display
+// the preview fallback until the async module resolves.
+const SETTINGS_ROUTE_MOUNT_DELAY_MS: number | undefined = undefined;
 
 // Default route component rendered by Expo Router when navigating to "/settings/accounts".
 export default function AccountsRoute() {

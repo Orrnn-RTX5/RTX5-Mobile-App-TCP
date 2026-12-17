@@ -16,14 +16,19 @@ import {
 import {
   beginTradeSoundBatch,
   flushPendingTradeSounds,
+  isDeviceSilent,
   isTradeSoundsEnabled,
   playTradeSound,
   registerTradeSoundNativeHost,
   resetTradeSoundEngineForTests,
+  setDeviceSilent,
+  setDeviceSilentResolver,
   setTradeSoundsEnabled,
   subscribeTradeSoundWakeup,
   wasTradeSoundRecentlyPlayed,
 } from './tradeSoundEngine';
+import { translate } from '../i18n/translations';
+import type { LanguageCode } from '../state/userPreferences/types';
 
 const readSource = (relativePath: string) =>
   readFileSync(resolve(process.cwd(), relativePath), 'utf8');
@@ -161,6 +166,7 @@ test('TRADE_SOUND_WEBVIEW_HTML is pure ASCII, compiles cleanly, and supports bot
     },
   };
   sandbox.window = sandbox;
+  sandbox.navigator = { audioSession: { type: 'playback' } };
   sandbox.AudioContext = MockAudioContext;
   sandbox.ReactNativeWebView = {
     postMessage: (msg: string) => postedMessages.push(msg),
@@ -169,11 +175,15 @@ test('TRADE_SOUND_WEBVIEW_HTML is pure ASCII, compiles cleanly, and supports bot
   vm.runInNewContext(scripts[0][1], sandbox);
 
   assert.deepEqual(postedMessages, ['SOUND_READY']);
+  assert.equal(sandbox.navigator.audioSession.type, 'ambient', 'init must force iOS ambient audio session so silent switch is respected');
   assert.equal(typeof sandbox.__rtx5PlayTradeSound, 'function');
   assert.equal(typeof sandbox.__rtx5ResumeAudio, 'function');
 
+  // Even if external playback switched audioSession to playback, trade play resets it to ambient.
+  sandbox.navigator.audioSession.type = 'playback';
   // When Web Audio context is running (e.g. Android or resumed iOS), uses low-latency Web Audio.
   sandbox.__rtx5PlayTradeSound('buy');
+  assert.equal(sandbox.navigator.audioSession.type, 'ambient');
   assert.equal(webAudioStarts.length, 1);
   assert.equal(htmlAudioPlays.length, 0);
 
@@ -316,5 +326,105 @@ test('beginTradeSoundBatch plays strictly 1 close sound across a multi-second se
   } finally {
     unreg();
     resetTradeSoundEngineForTests();
+  }
+});
+
+test('device silent mode and native resolver silence trade audio without altering user preference', () => {
+  resetTradeSoundEngineForTests();
+
+  const played: TradeSoundKind[] = [];
+  let hostReady = false;
+  let liveSilent = false;
+  const unsubWake = subscribeTradeSoundWakeup(() => undefined);
+  const unreg = registerTradeSoundNativeHost({
+    isReady: () => hostReady,
+    play: (kind) => played.push(kind),
+  });
+
+  try {
+    const baseNow = 200_000;
+
+    // Cached device silent flag blocks playback while preserving tradeSoundsEnabled === true.
+    setDeviceSilent(true);
+    assert.equal(isDeviceSilent(), true);
+    assert.equal(isTradeSoundsEnabled(), true);
+    assert.equal(playTradeSound('buy', { dedupeKey: 'silent-1', triggerHaptic: false, nowMs: baseNow }), false);
+
+    // Queue a sound while audible, then flip device to silent before host becomes ready -> flush drops it.
+    setDeviceSilent(false);
+    assert.equal(playTradeSound('sell', { dedupeKey: 'silent-2', triggerHaptic: false, nowMs: baseNow + 200 }), true);
+    setDeviceSilent(true);
+    hostReady = true;
+    assert.equal(flushPendingTradeSounds(baseNow + 300), 0);
+    assert.deepEqual(played, []);
+
+    // Live synchronous native resolver overrides cached state in real time.
+    setDeviceSilent(false);
+    setDeviceSilentResolver(() => liveSilent);
+    liveSilent = true;
+    assert.equal(isDeviceSilent(), true);
+    assert.equal(playTradeSound('buy', { dedupeKey: 'silent-3', triggerHaptic: false, nowMs: baseNow + 1_000 }), false);
+
+    // Exiting silent mode restores normal playback immediately.
+    liveSilent = false;
+    assert.equal(isDeviceSilent(), false);
+    assert.equal(playTradeSound('buy', { dedupeKey: 'silent-4', triggerHaptic: false, nowMs: baseNow + 1_500 }), true);
+    assert.deepEqual(played, ['buy']);
+  } finally {
+    unreg();
+    unsubWake();
+    resetTradeSoundEngineForTests();
+  }
+});
+
+test('Chart 3-dot menu exposes persisted Trade Sound toggle (translated), and native silent safeguards are wired', () => {
+  const nativeChart = readSource('src/features/chart/ChartScreen.native.tsx');
+  const webChart = readSource('src/features/chart/ChartScreen.web.tsx');
+  const hostSource = readSource('src/ui/components/TradeSoundHost.tsx');
+  const prefsSource = readSource('src/state/userPreferences/store.ts');
+  const hapticsSource = readSource('src/features/modify-position/utils/hapticsAndSound.ts');
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  const androidAudioKt = readSource('android/app/src/main/java/com/rtx5/app/Rtx5DeviceAudioModule.kt');
+  const mainAppKt = readSource('android/app/src/main/java/com/rtx5/app/MainApplication.kt');
+
+  // Chart 3-dot menu on native & web provides the Trade Sound on/off toggle.
+  const moreStart = nativeChart.indexOf('const chartMoreActions = useMemo(');
+  const moreEnd = nativeChart.indexOf('const chartScaleActions = useMemo(', moreStart);
+  assert.ok(moreStart > 0 && moreEnd > moreStart);
+  const moreSlice = nativeChart.slice(moreStart, moreEnd);
+  assert.match(moreSlice, /label: t\(tradeSoundsEnabled \? 'Mute Trade Sound' : 'Enable Trade Sound'\)/);
+  assert.match(moreSlice, /onPress: \(\) => setTradeSoundsEnabled\(!tradeSoundsEnabled\)/);
+  assert.match(webChart, /tradeSoundsEnabled \? 'Mute Trade Sound' : 'Enable Trade Sound'/);
+
+  // Preference persists and syncs immediately on set and hydration.
+  assert.match(prefsSource, /tradeSoundsEnabled: asBoolean\(state\.tradeSoundsEnabled, true\)/);
+  assert.match(prefsSource, /syncTradeSoundsEnabled\(state\?\.tradeSoundsEnabled \?\? true\)/);
+  assert.match(hapticsSource, /if \(!isTradeSoundsEnabled\(\) \|\| isDeviceSilent\(\)\)/);
+
+  // iOS ambient silent-switch respect + Android optional native silent bridge wiring.
+  assert.match(hostSource, /ignoreSilentHardwareSwitch: false/);
+  assert.match(hostSource, /Rtx5DeviceAudio/);
+  assert.match(hostSource, /rtx5DeviceSilentChanged/);
+  assert.match(hostSource, /setDeviceSilentResolver\(/);
+  assert.match(androidAudioKt, /RINGER_MODE_NORMAL/);
+  assert.match(androidAudioKt, /INTERRUPTION_FILTER_NONE/);
+  assert.match(androidAudioKt, /isDeviceSilentSync/);
+  assert.match(mainAppKt, /add\(Rtx5DeviceAudioPackage\(\)\)/);
+  assert.match(bridgePlugin, /Rtx5DeviceAudioPackage\(\)/);
+  assert.match(bridgePlugin, /AVAudioSessionCategoryAmbient/);
+
+  // Translations exist for every supported non-English language.
+  const languages: LanguageCode[] = [
+    'en', 'es', 'pt', 'fr', 'de', 'it', 'ru', 'tr', 'ar', 'hi', 'bn', 'zh', 'ja', 'ko', 'id',
+  ];
+  for (const code of languages) {
+    const mute = translate('Mute Trade Sound', code);
+    const enable = translate('Enable Trade Sound', code);
+    assert.ok(mute.trim().length > 0, `${code}: Mute Trade Sound`);
+    assert.ok(enable.trim().length > 0, `${code}: Enable Trade Sound`);
+    if (code !== 'en') {
+      assert.notEqual(mute, 'Mute Trade Sound', `${code}: Mute Trade Sound must be translated`);
+      assert.notEqual(enable, 'Enable Trade Sound', `${code}: Enable Trade Sound must be translated`);
+    }
   }
 });

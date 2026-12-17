@@ -117,11 +117,12 @@ test('about account deletion request is available as an in-app contact category'
   const layoutSource = readSource('app/_layout.tsx');
 
   assert.match(screenSource, /case 'account-deletion':/);
-  assert.match(screenSource, /showAboutDetailDestination\('account-deletion'\)/);
+  assert.match(screenSource, /router\.push\('\/settings\/account-deletion'\)/);
   assert.match(screenSource, /case 'contact-developer':/);
-  assert.match(screenSource, /showAboutDetailDestination\('contact-developer'\)/);
-  assert.match(screenSource, /showSidebarDestination\('user-guide'/);
-  assert.match(screenSource, /showAboutDetailDestination\('privacy-policy'\)/);
+  assert.match(screenSource, /router\.push\('\/settings\/contact-developer'\)/);
+  assert.match(screenSource, /pathname: '\/settings\/user-guide'/);
+  assert.match(screenSource, /resolveLegalUrl\(getConfiguredPrivacyPolicyUrl\(\), RTX5_PRIVACY_POLICY_URL\)/);
+  assert.match(screenSource, /Linking\.openURL\(privacyPolicyUrl\)/);
   assert.match(accountDeletionRouteSource, /<DeveloperContactRequestScreen mode="account-deletion" \/>/);
   assert.match(contactDeveloperRouteSource, /<DeveloperContactRequestScreen mode="contact-developer" \/>/);
   assert.match(layoutSource, /<Stack\.Screen name='settings\/account-deletion'/);
@@ -131,8 +132,7 @@ test('about account deletion request is available as an in-app contact category'
   assert.match(screenSource, /buildAccountDeletionRequestMessage\(\{/);
   assert.match(screenSource, /categoryLocked=\{isAccountDeletion\}/);
 
-  // The configured privacy web address is now the "View online version" link
-  // on the in-app privacy page; About itself opens that page in the app.
+  // LegalDocumentScreen also preserves its configured web privacy link fallback.
   const legalScreenSource = readSource('src/features/settings/LegalDocumentScreen.tsx');
   assert.match(legalScreenSource, /resolveLegalUrl\(undefined, getConfiguredPrivacyPolicyUrl\(\)\)/);
 });
@@ -213,7 +213,7 @@ test('about action rows open via retained hosts on the immediate press path', ()
 
   assert.match(
     screenSource,
-    /activateOnPressIn[\s\S]*activateOnTouchStart[\s\S]*unstable_pressDelay=\{0\}[\s\S]*latencyLabel=\{`about\.\$\{action\.id\}`\}/,
+    /activateOnPressIn=\{Platform\.OS !== 'ios'\}[\s\S]*unstable_pressDelay=\{0\}[\s\S]*latencyLabel=\{`about\.\$\{action\.id\}`\}/,
   );
 
   assert.match(hostSource, /AboutDetailDestinationHost/);

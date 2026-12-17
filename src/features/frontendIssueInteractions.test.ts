@@ -119,15 +119,6 @@ test('clear password waits for both secure stores and reports failure without fa
   }
 });
 
-test('symbol bell navigates to real alerts with the selected symbol', () => {
-  let request: any;
-  handler('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx', 'handleOpenPriceAlerts', {
-    symbol: 'EURUSD', router: { push: (value: any) => { request = value; } },
-  })();
-
-  assert.equal(request.pathname, '/chart/alerts'); assert.equal(request.params.symbol, 'EURUSD');
-});
-
 test('forget password treats an unreadable autofill keychain as failure', async () => {
   const calls: string[] = [];
   const clear = handler(accountsPath, 'handleClearSavedPassword', {
@@ -151,6 +142,9 @@ test('secure reader propagates errors when clearing passwords while retaining ex
     SECURE_STORAGE_RETRY_DELAYS_MS: [60, 150, 320],
     sleepRetry: async () => {},
     knownAbsentSecureKeys: new Set(),
+    cachedSecureValues: new Map(),
+    inFlightSecureReads: new Map(),
+    keyWriteEpoch: new Map(),
     SecureStore: { getItemAsync: async () => { throw new Error('keychain locked'); } },
     console: { error: () => {} },
   });

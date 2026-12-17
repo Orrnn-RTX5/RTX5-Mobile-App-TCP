@@ -32,6 +32,7 @@ export type QuoteExecutionStatusInput = {
   stale?: boolean;
   degraded?: boolean;
   tradable?: boolean;
+  sourceMismatch?: boolean;
   marketState?: string | null;
 };
 
@@ -43,7 +44,8 @@ export const isQuoteMarketStateExecutable = (marketState?: string | null): boole
   return EXECUTABLE_QUOTE_MARKET_STATES.has(marketState.toLowerCase());
 };
 
-// Returns `true` when quote metadata does not mark the symbol stale, degraded, non-tradable, or non-open.
+// Returns `true` when quote metadata does not mark the symbol stale, degraded, non-tradable,
+// source-mismatched, or non-open.
 export const isQuoteStatusExecutable = (
   quote: QuoteExecutionStatusInput | null | undefined,
 ): boolean =>
@@ -51,6 +53,7 @@ export const isQuoteStatusExecutable = (
   quote?.stale !== true &&
   quote?.degraded !== true &&
   quote?.tradable !== false &&
+  quote?.sourceMismatch !== true &&
   isQuoteMarketStateExecutable(quote?.marketState);
 
 // Lowercase set of recognized RTX market-data hub / liquidity provider identifiers.

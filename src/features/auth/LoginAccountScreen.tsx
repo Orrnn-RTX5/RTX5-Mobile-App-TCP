@@ -28,7 +28,7 @@ import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-
 import Reanimated, {
   cancelAnimation,
   Easing as ReanimatedEasing,
-  executeOnUIRuntimeSync,
+  runOnUI,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
@@ -92,6 +92,65 @@ type TradeAccountChoiceSheetProps = {
   onBack: () => void;
 };
 
+// Hoisted permanent module-level worklets scheduled via `runOnUI` so Worklets
+// never allocates ephemeral synchronous UI-runtime closures (`RTX5-MOBILE-B`).
+const runChoiceSheetOpenWorklet = (
+  backdrop: SharedValue<number>,
+  visibility: SharedValue<number>,
+  translateY: SharedValue<number>,
+  startY: number,
+  motionReduced: boolean,
+  backdropDuration: number,
+  slideDuration: number,
+) => {
+  'worklet';
+
+  cancelAnimation(backdrop);
+  cancelAnimation(visibility);
+  cancelAnimation(translateY);
+
+  visibility.value = 1;
+
+  if (motionReduced) {
+    backdrop.value = 1;
+    translateY.value = 0;
+    return;
+  }
+
+  backdrop.value = 0;
+  translateY.value = startY;
+  backdrop.value = withTiming(1, {
+    duration: backdropDuration,
+    easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+  });
+  translateY.value = withTiming(0, {
+    duration: slideDuration,
+    easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+  });
+};
+
+const runChoiceSheetCloseWorklet = (
+  backdrop: SharedValue<number>,
+  translateY: SharedValue<number>,
+  endY: number,
+  backdropDuration: number,
+  slideDuration: number,
+) => {
+  'worklet';
+
+  cancelAnimation(backdrop);
+  cancelAnimation(translateY);
+
+  backdrop.value = withTiming(0, {
+    duration: backdropDuration,
+    easing: ReanimatedEasing.in(ReanimatedEasing.quad),
+  });
+  translateY.value = withTiming(endY, {
+    duration: slideDuration,
+    easing: ReanimatedEasing.in(ReanimatedEasing.cubic),
+  });
+};
+
 const runChoiceSheetOpenOnUI = (
   backdropOpacity: SharedValue<number>,
   sheetVisibility: SharedValue<number>,
@@ -99,63 +158,20 @@ const runChoiceSheetOpenOnUI = (
   entryY: number,
   reduceMotion: boolean,
 ) => {
-  if (Platform.OS === 'web' || typeof executeOnUIRuntimeSync !== 'function') {
-    cancelAnimation(backdropOpacity);
-    cancelAnimation(sheetVisibility);
-    cancelAnimation(sheetTranslateY);
-    sheetVisibility.value = 1;
-    if (reduceMotion) {
-      backdropOpacity.value = 1;
-      sheetTranslateY.value = 0;
-      return;
-    }
-    backdropOpacity.value = 0;
-    sheetTranslateY.value = entryY;
-    backdropOpacity.value = withTiming(1, {
-      duration: CHOICE_SHEET_OPEN_BACKDROP_MS,
-      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
-    });
-    sheetTranslateY.value = withTiming(0, {
-      duration: CHOICE_SHEET_OPEN_SLIDE_MS,
-      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
-    });
+  if (Platform.OS === 'web' || typeof runOnUI !== 'function') {
+    runChoiceSheetOpenWorklet(
+      backdropOpacity,
+      sheetVisibility,
+      sheetTranslateY,
+      entryY,
+      reduceMotion,
+      CHOICE_SHEET_OPEN_BACKDROP_MS,
+      CHOICE_SHEET_OPEN_SLIDE_MS,
+    );
     return;
   }
 
-  executeOnUIRuntimeSync((
-    backdrop: SharedValue<number>,
-    visibility: SharedValue<number>,
-    translateY: SharedValue<number>,
-    startY: number,
-    motionReduced: boolean,
-    backdropDuration: number,
-    slideDuration: number,
-  ) => {
-    'worklet';
-
-    cancelAnimation(backdrop);
-    cancelAnimation(visibility);
-    cancelAnimation(translateY);
-
-    visibility.value = 1;
-
-    if (motionReduced) {
-      backdrop.value = 1;
-      translateY.value = 0;
-      return;
-    }
-
-    backdrop.value = 0;
-    translateY.value = startY;
-    backdrop.value = withTiming(1, {
-      duration: backdropDuration,
-      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
-    });
-    translateY.value = withTiming(0, {
-      duration: slideDuration,
-      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
-    });
-  })(
+  runOnUI(runChoiceSheetOpenWorklet)(
     backdropOpacity,
     sheetVisibility,
     sheetTranslateY,
@@ -171,41 +187,18 @@ const runChoiceSheetCloseOnUI = (
   sheetTranslateY: SharedValue<number>,
   exitY: number,
 ) => {
-  if (Platform.OS === 'web' || typeof executeOnUIRuntimeSync !== 'function') {
-    cancelAnimation(backdropOpacity);
-    cancelAnimation(sheetTranslateY);
-    backdropOpacity.value = withTiming(0, {
-      duration: CHOICE_SHEET_CLOSE_BACKDROP_MS,
-      easing: ReanimatedEasing.in(ReanimatedEasing.quad),
-    });
-    sheetTranslateY.value = withTiming(exitY, {
-      duration: CHOICE_SHEET_CLOSE_SLIDE_MS,
-      easing: ReanimatedEasing.in(ReanimatedEasing.cubic),
-    });
+  if (Platform.OS === 'web' || typeof runOnUI !== 'function') {
+    runChoiceSheetCloseWorklet(
+      backdropOpacity,
+      sheetTranslateY,
+      exitY,
+      CHOICE_SHEET_CLOSE_BACKDROP_MS,
+      CHOICE_SHEET_CLOSE_SLIDE_MS,
+    );
     return;
   }
 
-  executeOnUIRuntimeSync((
-    backdrop: SharedValue<number>,
-    translateY: SharedValue<number>,
-    endY: number,
-    backdropDuration: number,
-    slideDuration: number,
-  ) => {
-    'worklet';
-
-    cancelAnimation(backdrop);
-    cancelAnimation(translateY);
-
-    backdrop.value = withTiming(0, {
-      duration: backdropDuration,
-      easing: ReanimatedEasing.in(ReanimatedEasing.quad),
-    });
-    translateY.value = withTiming(endY, {
-      duration: slideDuration,
-      easing: ReanimatedEasing.in(ReanimatedEasing.cubic),
-    });
-  })(
+  runOnUI(runChoiceSheetCloseWorklet)(
     backdropOpacity,
     sheetTranslateY,
     exitY,

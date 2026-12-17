@@ -90,13 +90,53 @@ let samples: ApiLatencySample[] = [];
 type TrackedTimedFetchEntry = {
   controller: AbortController;
   source: ApiLatencySource;
+  method: string;
+  endpoint: string;
 };
 const activeTimedFetches = new Set<TrackedTimedFetchEntry>();
+
+// Non-mutating calculator preview POST endpoints (`/api/v2/calculate/margin`,
+// `/api/v2/calculate/profit`) have zero trade side effects and must be gated/aborted
+// alongside GET/HEAD when iOS enters `inactive -> background` (`RTX5-MOBILE-3`).
+const READ_ONLY_CALCULATOR_POST_PATTERN =
+  /(?:^|\/)calculate\/(?:margin|profit)(?:\/|\?|$)/i;
+
+/**
+ * Returns true for read-only requests (GET, HEAD, and stateless calculator preview POSTs)
+ * that are safe to gate and abort on iOS `inactive` / background suspension without
+ * interrupting user-submitted trade or auth mutations (`RTX5-MOBILE-3` / `RTX5-MOBILE-C`).
+ */
+export function isBackgroundSuspendableRequest(method: string, endpoint: string): boolean {
+  const upperMethod = method.toUpperCase();
+  if (upperMethod === 'GET' || upperMethod === 'HEAD') {
+    return true;
+  }
+  return upperMethod === 'POST' && READ_ONLY_CALCULATOR_POST_PATTERN.test(endpoint);
+}
 
 // Lifecycle gates preventing post-background read leaks (`RTX5-MOBILE-6` / `RTX5-MOBILE-3`)
 // and preventing new native `ExpoFetchModule` JSI HostObjects during OTA reload (`RTX5-MOBILE-4`).
 let timedFetchBackgroundSuspended = false;
 let timedFetchOtaReloadQuiesced = false;
+const timedFetchLifecycleListeners = new Set<() => void>();
+
+const notifyTimedFetchLifecycleListeners = (): void => {
+  timedFetchLifecycleListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // One lifecycle observer failure must never block other listeners.
+    }
+  });
+};
+
+/** Subscribes to changes in background-suspension or OTA-reload-quiesce state. */
+export function subscribeTimedFetchLifecycle(listener: () => void): () => void {
+  timedFetchLifecycleListeners.add(listener);
+  return () => {
+    timedFetchLifecycleListeners.delete(listener);
+  };
+}
 
 export const createLifecycleAbortError = (message: string): Error => {
   const error = new Error(message);
@@ -214,7 +254,11 @@ export function applyIosLoopbackConnectionCloseHeader(
 
 /** Marks whether the native app is currently suspended in OS background. */
 export function setTimedFetchBackgroundSuspended(suspended: boolean): void {
+  if (timedFetchBackgroundSuspended === suspended) {
+    return;
+  }
   timedFetchBackgroundSuspended = suspended;
+  notifyTimedFetchLifecycleListeners();
 }
 
 /** Returns true while the native app is suspended in OS background. */
@@ -224,7 +268,11 @@ export function isTimedFetchBackgroundSuspended(): boolean {
 
 /** Marks whether an OTA `Updates.reloadAsync()` quiesce is actively tearing down the JS runtime. */
 export function setTimedFetchOtaReloadQuiesced(quiesced: boolean): void {
+  if (timedFetchOtaReloadQuiesced === quiesced) {
+    return;
+  }
   timedFetchOtaReloadQuiesced = quiesced;
+  notifyTimedFetchLifecycleListeners();
 }
 
 /** Returns true while an OTA reload quiesce is active. */
@@ -258,6 +306,28 @@ export function abortAllInFlightTimedFetches(options?: {
   let abortedCount = 0;
   for (const entry of Array.from(activeTimedFetches)) {
     if (excluded?.has(entry.source)) {
+      continue;
+    }
+    abortedCount += 1;
+    try {
+      entry.controller.abort();
+    } catch {
+      // Ignore abort listener errors during bulk teardown.
+    }
+  }
+  return abortedCount;
+}
+
+/**
+ * Aborts ONLY currently in-flight non-mutating read/calculator `timedFetch` requests
+ * (GET, HEAD, `/calculate/margin`, `/calculate/profit`) while leaving active trade/auth
+ * mutations untouched. Called on iOS `inactive` so slow reads like `/api/v2/quotes`
+ * never linger past the ~300ms swipe-home transition into `background` (`RTX5-MOBILE-C`).
+ */
+export function abortInFlightSuspendableTimedFetches(): number {
+  let abortedCount = 0;
+  for (const entry of Array.from(activeTimedFetches)) {
+    if (!isBackgroundSuspendableRequest(entry.method, entry.endpoint)) {
       continue;
     }
     abortedCount += 1;
@@ -399,6 +469,8 @@ function wrapResponseWithBodyTimeout(
   bodyTimeoutMs: number,
   source: ApiLatencySource,
   shouldReportNetworkQuality: boolean,
+  method: string,
+  endpoint: string,
 ): Response {
   if (typeof Proxy === 'undefined' || !response || typeof response !== 'object') {
     return response;
@@ -414,13 +486,15 @@ function wrapResponseWithBodyTimeout(
             bodyTimeoutMs,
             source,
             shouldReportNetworkQuality,
+            method,
+            endpoint,
           );
       }
 
       const value = Reflect.get(target, property, target);
       if (GUARDED_BODY_TIMEOUT_METHODS.has(property) && typeof value === 'function') {
         return async (...args: unknown[]) => {
-          const trackedEntry: TrackedTimedFetchEntry = { controller, source };
+          const trackedEntry: TrackedTimedFetchEntry = { controller, source, method, endpoint };
           activeTimedFetches.add(trackedEntry);
           let bodyTimer: ReturnType<typeof setTimeout> | null = null;
           let bodyTimedOut = false;
@@ -472,6 +546,8 @@ function createTimedFetchInit(
   timeoutMs: number,
   hasClientTimeout: boolean,
   source: ApiLatencySource,
+  method: string,
+  endpoint: string,
 ) {
   let timeout: ReturnType<typeof setTimeout> | null = null;
   const state = { didTimeout: false };
@@ -502,7 +578,7 @@ function createTimedFetchInit(
   // Forward any caller-provided `AbortSignal` into our local `AbortController`.
   const existingSignal = init?.signal;
   const controller = new AbortController();
-  const trackedEntry: TrackedTimedFetchEntry = { controller, source };
+  const trackedEntry: TrackedTimedFetchEntry = { controller, source, method, endpoint };
   activeTimedFetches.add(trackedEntry);
   const abortFromCaller = () => controller.abort();
 
@@ -546,7 +622,7 @@ export async function timedFetch(
   if (timedFetchOtaReloadQuiesced) {
     throw createLifecycleAbortError('Request aborted: OTA update reload in progress.');
   }
-  if (timedFetchBackgroundSuspended && (method === 'GET' || method === 'HEAD')) {
+  if (timedFetchBackgroundSuspended && isBackgroundSuspendableRequest(method, endpoint)) {
     throw createLifecycleAbortError('Request aborted: app is suspended in background.');
   }
 
@@ -561,7 +637,14 @@ export async function timedFetch(
   const shouldReportNetworkQuality =
     !endpoint.includes('/api/tcp-client/status') && meta.label !== 'tcp.status';
   const normalizedInit = applyIosLoopbackConnectionCloseHeader(input, init);
-  const timedRequest = createTimedFetchInit(normalizedInit, effectiveTimeoutMs, hasClientTimeout, source);
+  const timedRequest = createTimedFetchInit(
+    normalizedInit,
+    effectiveTimeoutMs,
+    hasClientTimeout,
+    source,
+    method,
+    endpoint,
+  );
 
   try {
     const fetchPromise = fetch(input, timedRequest.init);
@@ -601,6 +684,8 @@ export async function timedFetch(
           bodyTimeoutMs,
           source,
           shouldReportNetworkQuality,
+          method,
+          endpoint,
         )
       : response;
   } catch (error) {

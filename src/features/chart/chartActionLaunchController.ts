@@ -2,7 +2,7 @@
 // FILE: chartActionLaunchController.ts
 //
 // What this file does:
-// Makes four heavy chart pages open instantly: Objects, Calculator, Analytics and Specification.
+// Makes heavy chart pages open instantly: Objects, Calculator, Analytics and Indicators.
 // The user opens them from the chart's "More" menu. Building the real page takes time, so on the
 // tap the app first shows a light copy of the page (a "launch shell" that is always mounted and
 // only hidden). Then it opens the real page behind it. When the real page has drawn itself, the
@@ -40,7 +40,6 @@ export type ChartActionLaunchDestination =
   | 'objects'
   | 'calculator'
   | 'analytics'
-  | 'specification'
   | 'indicators';
 
 /**

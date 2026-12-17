@@ -761,6 +761,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
                 entry.symbol,
                 entry.timeframe,
                 frozenSeries as unknown as typeof safeTailArr,
+                { hasCommittedHistory: entry.historyCandles.length > 0 },
               );
               this.notify(entry);
               return;
@@ -809,6 +810,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
                 entry.symbol,
                 entry.timeframe,
                 frozenSeries as unknown as typeof safeTailArr,
+                { hasCommittedHistory: entry.historyCandles.length > 0 },
               );
               prevMeta.liveMapSize = currentLiveSize;
               prevMeta.lastLiveBucketTime = maxLiveTime;
@@ -858,7 +860,9 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     // `safeNextCandles` is already sanitized for `entry.timeframe`; mark it pre-sanitized
     // so `candleMemoryCache.set` skips a redundant O(N) sanitization pass on every 16ms tick.
     markCandlesPreSanitized(safeNextCandles);
-    candleMemoryCache.set(entry.symbol, entry.timeframe, safeNextCandles);
+    candleMemoryCache.set(entry.symbol, entry.timeframe, safeNextCandles, {
+      hasCommittedHistory: entry.historyCandles.length > 0,
+    });
 
     let historyMaxTime: number | null = null;
     for (let i = 0; i < entry.historyCandles.length; i += 1) {

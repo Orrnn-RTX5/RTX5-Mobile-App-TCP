@@ -39,8 +39,8 @@ import { scheduleAfterVisualFrame, scheduleAfterVisualFrames } from '../../utils
  */
 import { normalizeSymbol } from '../../domain/symbols';
 
-// Which screen is being opened: Quote Details, Properties (Contract Specification), or Market Statistics.
-export type QuoteInfoLaunchDestination = 'details' | 'properties' | 'market-statistics';
+// Which screen is being opened: Properties (Contract Specification) or Market Statistics.
+export type QuoteInfoLaunchDestination = 'properties' | 'market-statistics';
 
 // The four steps of a launch, explained in the comment above.
 // prepared: symbol is ready; launching: preview is visible; covered: the real

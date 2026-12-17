@@ -32,8 +32,10 @@
 // - isPreviewTradeOverlayLine: decides if a line belongs here: a positive price and either an id
 //   that starts with a trade prefix (open position, order entry, stop-limit, order SL / TP, SL /
 //   TP, chart trade) or a label placed on the line.
-// - isPreviewOpenPositionLine, shouldRenderPreviewTradePriceBox: open positions get a thinner line
-//   and a centered label; most trade lines also get a price box on the axis.
+// - isPreviewOpenPositionLine, isPreviewStopLossOrTakeProfitLine,
+//   shouldRenderPreviewTradePriceBox: open positions get a thinner line and a centered label;
+//   SL / TP labels align with open positions at the left lane; most trade lines also get a
+//   price box on the axis.
 // - resolvePreviewOpenPositionLabelLane: where the open position label sits (a lane up to 164 px
 //   wide, a little in from the left).
 // - ensurePreviewTradeOverlayLayer, upsertPreviewTradeOverlayNode, prunePreviewTradeOverlayNodes:
@@ -93,6 +95,20 @@ export const LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT = String.raw`
 
       function isPreviewOpenPositionLine(line) {
         return !!(line && typeof line.id === 'string' && line.id.indexOf('open-') === 0);
+      }
+
+      function isPreviewStopLossOrTakeProfitLine(line) {
+        return !!(
+          line &&
+          ((typeof line.id === 'string' &&
+            /^(?:sl-|tp-|order-sl-|order-tp-|chart-trade-sl-preview|chart-trade-tp-preview)/.test(line.id)) ||
+          (typeof line.dragKey === 'string' &&
+            (line.dragKey === 'sl' ||
+              line.dragKey === 'tp' ||
+              /^position-stop:(?:sl|tp):/.test(line.dragKey))) ||
+          (typeof line.labelSideText === 'string' &&
+            /^(?:SL|TP)$/i.test(line.labelSideText.trim())))
+        );
       }
 
       function snapPreviewOverlayLineY(rawY) {
@@ -378,6 +394,7 @@ export const LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT = String.raw`
             liveKeys.push(labelKey);
             var label = upsertPreviewTradeOverlayNode(layer, labelKey, 'rtx5-preview-trade-label');
             var isOpenPositionLabel = isPreviewOpenPositionLine(item);
+            var isStopLossOrTakeProfitLabel = isPreviewStopLossOrTakeProfitLine(item);
             applyPreviewTradeLabelText(label, item, colors.background);
             if (!label._rtx5StaticStyled) {
               label._rtx5StaticStyled = true;
@@ -394,11 +411,13 @@ export const LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT = String.raw`
               label.style.pointerEvents = 'none';
             }
             var nextLabelDisplay = isOpenPositionLabel && item.labelSideText && item.labelValueText ? 'flex' : 'block';
-            var nextLabelLeft = (isOpenPositionLabel ? openPositionLabelLane.left : labelLeft) + 'px';
+            var nextLabelLeft = (isOpenPositionLabel || isStopLossOrTakeProfitLabel ? openPositionLabelLane.left : labelLeft) + 'px';
             var nextLabelTop = Math.round(rows[renderIndex].top) + 'px';
-            var nextLabelWidth = (isOpenPositionLabel ? openPositionLabelLane.width : labelWidth) + 'px';
+            var nextLabelWidth = (isStopLossOrTakeProfitLabel
+              ? Math.min(Math.max(0, Math.round(metrics.axisLeft - openPositionLabelLane.left)), Math.max(70, Math.round(metrics.axisLeft - openPositionLabelLane.left - 6)))
+              : (isOpenPositionLabel ? openPositionLabelLane.width : labelWidth)) + 'px';
             var nextLabelFontSize = item.labelSideText && item.labelValueText ? '9px' : '11px';
-            var nextLabelAlign = isOpenPositionLabel ? 'center' : 'initial';
+            var nextLabelAlign = isOpenPositionLabel ? 'center' : (isStopLossOrTakeProfitLabel ? 'left' : 'initial');
             if (label._rtx5Display !== nextLabelDisplay) { label._rtx5Display = nextLabelDisplay; label.style.display = nextLabelDisplay; }
             if (label._rtx5Left !== nextLabelLeft) { label._rtx5Left = nextLabelLeft; label.style.left = nextLabelLeft; }
             if (label._rtx5Top !== nextLabelTop) { label._rtx5Top = nextLabelTop; label.style.top = nextLabelTop; }

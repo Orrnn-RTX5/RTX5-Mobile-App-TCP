@@ -69,13 +69,15 @@ test('REST API calls are routed through the backend latency recorder', () => {
         'localBridgeBinaryStream(',
       );
     } else if (file === 'src/api/ws/binaryTradeEvents.ts') {
+      assert.match(source, /`\$\{origin\}\/__rtx5_binary_account_sub`/);
+      assert.match(source, /`\$\{origin\}\/__rtx5_binary_stream\?only=trade`/);
       source = source
         .replace(
-          /fetch\(`\$\{origin\}\/__rtx5_binary_account_sub`,\s*\{/g,
+          /fetch\(\s*subUrl,\s*applyIosLoopbackConnectionCloseHeader\(subUrl,\s*\{/g,
           'localBridgeAccountSub(',
         )
         .replace(
-          /fetch\(`\$\{origin\}\/__rtx5_binary_stream\?only=trade`,\s*\{/g,
+          /fetch\(\s*streamUrl,\s*applyIosLoopbackConnectionCloseHeader\(streamUrl,\s*\{/g,
           'localBridgeTradeStream(',
         );
     } else if (file === 'src/api/superAdminBrokerLogos.ts') {

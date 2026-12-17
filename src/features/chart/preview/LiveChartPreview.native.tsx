@@ -1440,14 +1440,17 @@ export default function LiveChartPreviewNative({
   // compaction or swaps the `<WebView source>` identity on re-render/remount.
   const mountedPreviewSourceRef = useRef<{
     needsDrawingTools: boolean;
+    devSourceKey: string;
     source: { html: string; baseUrl: string };
   } | null>(null);
   if (
     !mountedPreviewSourceRef.current ||
-    mountedPreviewSourceRef.current.needsDrawingTools !== needsDrawingTools
+    mountedPreviewSourceRef.current.needsDrawingTools !== needsDrawingTools ||
+    mountedPreviewSourceRef.current.devSourceKey !== PREVIEW_DEV_SOURCE_KEY
   ) {
     mountedPreviewSourceRef.current = {
       needsDrawingTools,
+      devSourceKey: PREVIEW_DEV_SOURCE_KEY,
       source: {
         html: needsDrawingTools ? getPreviewHtml() : getLightweightPreviewHtml(),
         baseUrl: 'about:blank',
@@ -2514,7 +2517,7 @@ export default function LiveChartPreviewNative({
         thirdPartyCookiesEnabled={false}
         sharedCookiesEnabled={false}
         saveFormDataDisabled={true}
-        androidLayerType={runtimeActive && appForeground ? 'hardware' : 'none'}
+        androidLayerType={appForeground ? 'hardware' : 'none'}
         textZoom={Platform.OS === 'android' ? 100 : undefined}
       />
       </React.Fragment>

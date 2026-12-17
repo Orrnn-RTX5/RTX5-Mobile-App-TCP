@@ -41,6 +41,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 // Import platform-safe SecureStore wrappers for reading, writing, and deleting account passwords.
 import {
   getSecureItemAsync,
+  isNativeSecureStoragePlatform,
   removeSecureItemAsync,
   setSecureItemAsync,
 } from '../utils/secureStorage';
@@ -262,6 +263,139 @@ const normalizeSavedAccountsPersistedState = (state: unknown): Pick<SavedAccount
   };
 };
 
+// Backoff delays for transient AsyncStorage SQLite lock/busy contention right after OTA reload.
+const SAVED_ACCOUNTS_READ_RETRY_DELAYS_MS = [60, 150, 320] as const;
+
+const sleepSavedAccountsRetry = (ms: number): Promise<void> =>
+  typeof setTimeout === 'function'
+    ? new Promise<void>((resolve) => setTimeout(resolve, ms))
+    : Promise.resolve();
+
+// Guards against a pre-hydration write (e.g. from an eager screen or login racing cold-start
+// hydration) overwriting persisted `savedAccounts` on disk with a partial subset, and serializes
+// AsyncStorage writes so `flushSavedAccountsPersistence()` can drain them before OTA reload.
+let hasCompletedSavedAccountsHydration = false;
+let hasDeferredPreHydrationWrite = false;
+let hasTransientHydrationReadFailure = false;
+let savedAccountsWriteQueue: Promise<void> = Promise.resolve();
+const pendingSavedAccountsStorageWrites = new Set<Promise<unknown>>();
+
+const trackSavedAccountsStorageWrite = <T>(promise: Promise<T>): Promise<T> => {
+  pendingSavedAccountsStorageWrites.add(promise);
+  return promise.finally(() => {
+    pendingSavedAccountsStorageWrites.delete(promise);
+  });
+};
+
+const enqueueSavedAccountsStorageWrite = (operation: () => Promise<void>): Promise<void> => {
+  const next = savedAccountsWriteQueue.then(operation, operation);
+  savedAccountsWriteQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return trackSavedAccountsStorageWrite(next);
+};
+
+// If the initial AsyncStorage read failed transiently during OTA boot, re-read and merge
+// before writing so a subsequent upsert can never clobber existing accounts on disk.
+const persistSavedAccountsSafely = (name: string, serializedValue: string): Promise<void> =>
+  enqueueSavedAccountsStorageWrite(async () => {
+    let payloadToWrite = serializedValue;
+    if (hasTransientHydrationReadFailure) {
+      try {
+        const diskRaw = await AsyncStorage.getItem(name);
+        hasTransientHydrationReadFailure = false;
+        if (diskRaw != null) {
+          const parsedDisk = JSON.parse(diskRaw);
+          const diskAccounts = normalizeSavedAccountsPersistedState(parsedDisk?.state ?? parsedDisk).accounts;
+          const parsedIncoming = JSON.parse(serializedValue);
+          const incomingAccounts = normalizeSavedAccountsPersistedState(parsedIncoming?.state ?? parsedIncoming).accounts;
+          const merged = mergeHydratedSavedAccounts(diskAccounts, incomingAccounts);
+          payloadToWrite = JSON.stringify({
+            state: { accounts: merged },
+            version: typeof parsedIncoming?.version === 'number' ? parsedIncoming.version : 0,
+          });
+          if (merged.length > incomingAccounts.length) {
+            useSavedAccounts.setState({ accounts: merged });
+          }
+        }
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          hasTransientHydrationReadFailure = false;
+        } else {
+          // Disk is still transiently unreadable; avoid clobbering persisted accounts.
+          return;
+        }
+      }
+    }
+    await AsyncStorage.setItem(name, payloadToWrite);
+  });
+
+// Merges persisted `savedAccounts` with any in-memory entries written before hydration finished,
+// so neither persisted accounts nor newly saved passwords/accounts are ever dropped on OTA reload.
+export const mergeHydratedSavedAccounts = (
+  persistedAccounts: readonly SavedAccount[],
+  currentAccounts: readonly SavedAccount[],
+  knownCredentialKeys: ReadonlySet<string> = savedCredentialKeys,
+): SavedAccount[] => {
+  const mergedByKey = new Map<string, SavedAccount>();
+
+  for (const persisted of persistedAccounts) {
+    const key = buildAccountEnvironmentKey(persisted.brokerId, persisted.login);
+    if (!key) continue;
+    mergedByKey.set(key, {
+      ...persisted,
+      hasCredentials: persisted.hasCredentials || knownCredentialKeys.has(key),
+    });
+  }
+
+  for (const current of currentAccounts) {
+    const key = buildAccountEnvironmentKey(current.brokerId, current.login);
+    if (!key) continue;
+    const existing = mergedByKey.get(key);
+    if (!existing) {
+      mergedByKey.set(key, {
+        ...current,
+        hasCredentials: current.hasCredentials || knownCredentialKeys.has(key),
+      });
+      continue;
+    }
+
+    const previousEnvironment: AccountEnvironmentState | null =
+      existing.accountType !== 'unknown'
+        ? {
+            accountKey: key,
+            accountType: existing.accountType,
+            accountEnvironmentSource: existing.accountEnvironmentSource,
+            isDemoAccount: existing.accountType === 'demo',
+          }
+        : null;
+    const mergedEnvironment = mergeAccountEnvironment(previousEnvironment, {
+      accountKey: key,
+      resolved: current.accountType,
+      source: current.accountEnvironmentSource,
+    });
+
+    mergedByKey.set(key, {
+      ...existing,
+      ...current,
+      name: current.name || existing.name,
+      server: current.server || existing.server,
+      serverUrl: current.serverUrl || existing.serverUrl,
+      logoUrl: current.logoUrl || existing.logoUrl,
+      rawGroup: current.rawGroup || existing.rawGroup,
+      snapshot: current.snapshot ?? existing.snapshot,
+      lastUsedAt: Math.max(existing.lastUsedAt || 0, current.lastUsedAt || 0),
+      accountType: mergedEnvironment?.accountType ?? current.accountType,
+      accountEnvironmentSource:
+        mergedEnvironment?.accountEnvironmentSource ?? current.accountEnvironmentSource,
+      hasCredentials: existing.hasCredentials || current.hasCredentials || knownCredentialKeys.has(key),
+    });
+  }
+
+  return Array.from(mergedByKey.values());
+};
+
 // Create the persisted `useSavedAccounts` Zustand store.
 export const useSavedAccounts = create<SavedAccountsState>()(
   persist(
@@ -391,46 +525,138 @@ export const useSavedAccounts = create<SavedAccountsState>()(
     {
       name: STORAGE_KEY,
 
-      // Corrupt-data tolerant: a malformed persisted blob is cleared and treated
-      // as empty rather than throwing during rehydrate (mirrors userPreferences).
-      // The inner storage validates the JSON and drops it on parse failure.
+      // Corrupt-data tolerant without wiping valid accounts on transient SQLite/OTA lock errors:
+      // retries transient native `AsyncStorage.getItem` failures and only clears storage on genuine
+      // JSON `SyntaxError`. Pre-hydration writes are buffered until merged hydration completes.
       storage: createJSONStorage(() => ({
         getItem: async (name) => {
-          try {
-            const value = await AsyncStorage.getItem(name);
-            if (value == null) return null;
-            JSON.parse(value);
+          let value: string | null = null;
+          let readSucceeded = false;
+          let lastReadError: unknown = null;
+          for (let attempt = 0; attempt <= SAVED_ACCOUNTS_READ_RETRY_DELAYS_MS.length; attempt += 1) {
+            try {
+              value = await AsyncStorage.getItem(name);
+              readSucceeded = true;
+              break;
+            } catch (error) {
+              lastReadError = error;
+              if (attempt < SAVED_ACCOUNTS_READ_RETRY_DELAYS_MS.length) {
+                await sleepSavedAccountsRetry(SAVED_ACCOUNTS_READ_RETRY_DELAYS_MS[attempt]);
+              }
+            }
+          }
 
+          if (!readSucceeded) {
+            hasTransientHydrationReadFailure = true;
+            console.error('[SavedAccounts] Transient storage read failure; preserving persisted accounts', lastReadError);
+            return null;
+          }
+          hasTransientHydrationReadFailure = false;
+          if (value == null) return null;
+
+          try {
+            JSON.parse(value);
             return value;
           } catch (error) {
             console.error('[SavedAccounts] Ignoring unreadable persisted accounts', error);
-            void AsyncStorage.removeItem(name).catch(() => {});
+            if (error instanceof SyntaxError) {
+              void AsyncStorage.removeItem(name).catch(() => {});
+            }
             return null;
           }
         },
-        setItem: (name, value) => AsyncStorage.setItem(name, value),
-        removeItem: (name) => AsyncStorage.removeItem(name),
+        setItem: (name, value) => {
+          if (!hasCompletedSavedAccountsHydration) {
+            hasDeferredPreHydrationWrite = true;
+            return Promise.resolve();
+          }
+          return persistSavedAccountsSafely(name, value);
+        },
+        removeItem: (name) => enqueueSavedAccountsStorageWrite(() => AsyncStorage.removeItem(name)),
       })),
 
       // Persist only the `accounts` array (excluding transient flags like `hasHydrated`).
       partialize: (state) => ({ accounts: state.accounts }),
 
-      // Normalize persisted accounts on merge and mark `hasHydrated: true`.
+      // Normalize persisted accounts, merge with any pre-hydration in-memory updates, and mark `hasHydrated: true`.
       merge: (persistedState, currentState) => ({
         ...currentState,
-        ...normalizeSavedAccountsPersistedState(persistedState),
+        accounts: mergeHydratedSavedAccounts(
+          normalizeSavedAccountsPersistedState(persistedState).accounts,
+          currentState.accounts,
+        ),
         hasHydrated: true,
       }),
 
-      // Ensure `hasHydrated` is set to `true` even when storage was empty.
+      // Ensure `hasHydrated` is set to `true` and flush any pre-hydration writes after merging.
       onRehydrateStorage: () => (state) => {
+        hasCompletedSavedAccountsHydration = true;
         if (state) {
           (state as SavedAccountsState).hasHydrated = true;
+        }
+        if (hasDeferredPreHydrationWrite) {
+          hasDeferredPreHydrationWrite = false;
+          const mergedAccounts = useSavedAccounts.getState().accounts;
+          void persistSavedAccountsSafely(
+            STORAGE_KEY,
+            JSON.stringify({ state: { accounts: mergedAccounts }, version: 0 }),
+          ).catch(() => undefined);
         }
       },
     },
   ),
 );
+
+/**
+ * Awaits initial AsyncStorage rehydration of `useSavedAccounts` (resolving immediately when
+ * already hydrated) so post-OTA credential lookups never observe an empty pre-hydration list.
+ */
+export const awaitSavedAccountsHydrated = async (timeoutMs = 1500): Promise<void> => {
+  if (hasTransientHydrationReadFailure && typeof useSavedAccounts.persist?.rehydrate === 'function') {
+    await Promise.race([
+      Promise.resolve(useSavedAccounts.persist.rehydrate()).catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+    return;
+  }
+  if (useSavedAccounts.getState().hasHydrated || useSavedAccounts.persist?.hasHydrated?.()) {
+    return;
+  }
+  const onFinish = useSavedAccounts.persist?.onFinishHydration;
+  if (typeof onFinish !== 'function') {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    let unsubscribe: (() => void) | null = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unsubscribe?.();
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    unsubscribe = onFinish(() => finish());
+    if (useSavedAccounts.getState().hasHydrated || useSavedAccounts.persist?.hasHydrated?.()) {
+      finish();
+    }
+  });
+};
+
+/** Awaits any in-flight `savedAccounts` AsyncStorage writes before an OTA runtime reload. */
+export async function flushSavedAccountsPersistence(): Promise<void> {
+  if (hasDeferredPreHydrationWrite && hasCompletedSavedAccountsHydration) {
+    hasDeferredPreHydrationWrite = false;
+    const mergedAccounts = useSavedAccounts.getState().accounts;
+    await persistSavedAccountsSafely(
+      STORAGE_KEY,
+      JSON.stringify({ state: { accounts: mergedAccounts }, version: 0 }),
+    ).catch(() => undefined);
+  }
+  if (pendingSavedAccountsStorageWrites.size === 0) return;
+  await Promise.allSettled(Array.from(pendingSavedAccountsStorageWrites));
+}
 
 // Encodes an arbitrary string into hex code-points joined by underscores so SecureStore keys contain only `[A-Za-z0-9._-]`.
 const encodeCredentialKeyPart = (value: string) =>
@@ -497,14 +723,26 @@ export async function setSavedAccountPassword(
 // Reads the saved master password for `(brokerId, login)` from SecureStore, ordered behind any pending write.
 // Falls back to the normalized (case-insensitive broker / trimmed login) key and finally the
 // remembered `rtx5_saved_login` entry when matching, self-healing the primary per-account key on hit.
+// On native platforms, rethrows transient Keychain/Keystore read failures instead of returning `null`,
+// so callers never misclassify a transient post-OTA storage error as a missing password and erase it.
 export async function getSavedAccountPassword(
   brokerId: string,
   login: string,
 ): Promise<string | null> {
   const accountKey = buildAccountEnvironmentKey(brokerId, login);
   return enqueueCredentialOperation(accountKey, async () => {
+    const isNative = typeof isNativeSecureStoragePlatform === 'function' && isNativeSecureStoragePlatform();
+    let nativeReadError: unknown = null;
+
     const exactKey = makeSavedAccountCredentialKey(brokerId, login);
-    const exactValue = await getSecureItemAsync(makeSavedAccountCredentialKey(brokerId, login));
+    let exactValue: string | null = null;
+    try {
+      exactValue = isNative
+        ? await getSecureItemAsync(exactKey, true)
+        : await getSecureItemAsync(makeSavedAccountCredentialKey(brokerId, login));
+    } catch (error) {
+      nativeReadError = error;
+    }
     if (exactValue) {
       return exactValue;
     }
@@ -512,10 +750,45 @@ export async function getSavedAccountPassword(
     if (typeof makeNormalizedSavedAccountCredentialKey === 'function') {
       const normalizedKey = makeNormalizedSavedAccountCredentialKey(brokerId, login);
       if (normalizedKey !== exactKey) {
-        const normalizedValue = await getSecureItemAsync(normalizedKey);
+        let normalizedValue: string | null = null;
+        try {
+          normalizedValue = await getSecureItemAsync(normalizedKey, isNative);
+        } catch (error) {
+          if (nativeReadError === null) nativeReadError = error;
+        }
         if (normalizedValue) {
           void setSecureItemAsync(exactKey, normalizedValue).catch(() => undefined);
           return normalizedValue;
+        }
+      }
+    }
+
+    // Legacy mixed-case brokerId fallback: if the account was saved in an earlier version under
+    // different brokerId casing (recorded on the `useSavedAccounts` entry), recover from that
+    // stored exact key and self-heal both exact & normalized keys.
+    if (typeof useSavedAccounts !== 'undefined' && typeof useSavedAccounts.getState === 'function') {
+      const storedEntry = useSavedAccounts.getState().accounts.find(
+        (account) => buildAccountEnvironmentKey(account.brokerId, account.login) === accountKey,
+      );
+      if (storedEntry) {
+        const storedExactKey = makeSavedAccountCredentialKey(storedEntry.brokerId, storedEntry.login);
+        const normalizedKey = typeof makeNormalizedSavedAccountCredentialKey === 'function'
+          ? makeNormalizedSavedAccountCredentialKey(brokerId, login)
+          : exactKey;
+        if (storedExactKey !== exactKey && storedExactKey !== normalizedKey) {
+          let storedValue: string | null = null;
+          try {
+            storedValue = await getSecureItemAsync(storedExactKey, isNative);
+          } catch (error) {
+            if (nativeReadError === null) nativeReadError = error;
+          }
+          if (storedValue) {
+            void setSecureItemAsync(exactKey, storedValue).catch(() => undefined);
+            if (normalizedKey !== exactKey) {
+              void setSecureItemAsync(normalizedKey, storedValue).catch(() => undefined);
+            }
+            return storedValue;
+          }
         }
       }
     }
@@ -524,9 +797,14 @@ export async function getSavedAccountPassword(
     // exact same `(broker, login)` (case-insensitive broker, trimmed login), reuse and
     // self-heal the per-account key so one-tap switching and autofill never lose it.
     if (typeof readSavedLoginCredentials === 'function') {
-      const remembered = await readSavedLoginCredentials({
-        getItem: (key) => getSecureItemAsync(key),
-      }).catch(() => null);
+      let remembered: Awaited<ReturnType<typeof readSavedLoginCredentials>> = null;
+      try {
+        remembered = await readSavedLoginCredentials({
+          getItem: (key) => getSecureItemAsync(key, isNative),
+        });
+      } catch (error) {
+        if (nativeReadError === null) nativeReadError = error;
+      }
       if (
         remembered?.pass
         && buildAccountEnvironmentKey(remembered.broker, remembered.login) === accountKey
@@ -540,6 +818,10 @@ export async function getSavedAccountPassword(
         }
         return remembered.pass;
       }
+    }
+
+    if (nativeReadError !== null) {
+      throw nativeReadError;
     }
 
     return null;
@@ -612,7 +894,8 @@ export async function resolveSavedCredentialsForBroker(
   }
 
   // 2) Fall back to the per-account SecureStore credentials in `useSavedAccounts`,
-  //    preferring accounts marked `hasCredentials: true` and most recently used.
+  //    awaiting AsyncStorage hydration first so post-OTA login screens never read an empty list.
+  await awaitSavedAccountsHydrated();
   const accounts = useSavedAccounts.getState().accounts;
   const candidates = accounts
     .filter((account) => !targetBroker || account.brokerId.trim().toLowerCase() === targetBroker)

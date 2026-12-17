@@ -101,7 +101,7 @@ const findExactSymbolRow = (
 
 // Remember which specification endpoint tier responded on a given account so
 // brokers that only expose Tier 2/3 never waste 1-2 extra 404 round-trips per symbol.
-type SpecificationEndpointTier = 'v2-direct' | 'v2-query' | 'v1-query';
+type SpecificationEndpointTier = 'v2-direct' | 'catalog' | 'v2-query' | 'v1-query';
 const TIER_MEMORY_TTL_MS = 10 * 60_000;
 const workingTierByAccount = new Map<string, { tier: SpecificationEndpointTier; expiresAt: number }>();
 
@@ -122,10 +122,18 @@ const rememberSpecificationTier = (key: string, tier: SpecificationEndpointTier)
   workingTierByAccount.set(key, { tier, expiresAt: Date.now() + TIER_MEMORY_TTL_MS });
 };
 
+/** @internal Test seam to clear remembered specification tiers and catalog cache between tests. */
+export const __resetSpecificationFetchCacheForTests = (): void => {
+  cachedSpecCatalog = null;
+  workingTierByAccount.clear();
+};
+
 /**
- * Fetches the contract specification record for `symbol` to display on the Specification Screen.
- * Tries the dedicated v2 specification endpoint first, then falls back to v2/v1 `/instruments` query routes
- * when the backend returns 404 or 405. Remembers the working tier per account to avoid repeating 404 round-trips.
+ * Fetches the contract specification record for `symbol` to display on the Properties / Specification screen.
+ * Tries the dedicated `GET /api/v2/instruments/{symbol}/specification` endpoint first (which returns full
+ * MT5 specification fields including sessions, swaps, stops level, margin rates, trade/execution/expiration/order
+ * flags, and broker metadata). Falls back to the cached `/api/v2/instruments` catalog or legacy query routes
+ * only when a broker returns 404 or 405. Remembers the working tier per session/account to avoid repeated 404 probes.
  */
 export const getInstrumentSpecification = async (
   symbol: string,
@@ -136,11 +144,29 @@ export const getInstrumentSpecification = async (
   const normalizedSymbol = String(symbol ?? '').trim().toUpperCase();
   if (!normalizedSymbol) return null;
 
-  // Fast path: resolve directly from the active session's cached `/api/v2/instruments`
-  // catalog (`broker-backend-v2-tcp-new` has no `/instruments/{symbol}/specification` route
-  // and ignores `?symbol=`/`?include=specification`, always returning the full catalog).
   const activeProvenance = captureActiveBrokerSessionProvenance();
-  if (activeProvenance) {
+
+  // Include optional `account_login` query parameter when provided by the caller.
+  const loginParam =
+    accountLogin !== undefined && accountLogin !== null && String(accountLogin).trim() !== ''
+      ? String(accountLogin).trim()
+      : undefined;
+
+  const tierKey = activeProvenance?.cacheNamespace ?? loginParam ?? '__default__';
+  const rememberedTier = getRememberedSpecificationTier(tierKey);
+
+  const directQuery = loginParam
+    ? `?account_login=${encodeURIComponent(loginParam)}`
+    : '';
+
+  const fallbackParams = [
+    `symbol=${encodeURIComponent(normalizedSymbol)}`,
+    'include=specification',
+    ...(loginParam ? [`account_login=${encodeURIComponent(loginParam)}`] : []),
+  ].join('&');
+
+  const queryCachedCatalog = async (): Promise<Record<string, unknown> | null> => {
+    if (!activeProvenance) return null;
     const now = Date.now();
     if (
       cachedSpecCatalog &&
@@ -161,32 +187,17 @@ export const getInstrumentSpecification = async (
           expiresAt: Date.now() + SPEC_CATALOG_CACHE_TTL_MS,
         };
         const row = findExactSymbolRow(catalogResp.data, normalizedSymbol);
-        if (row) return row;
+        if (row) {
+          rememberSpecificationTier(tierKey, 'catalog');
+          return row;
+        }
       }
     } catch (error: unknown) {
       if (signal?.aborted) throw error;
-      // Fall through to legacy endpoint tier fallback below if catalog request fails.
     }
-  }
 
-  // Include optional `account_login` query parameter when provided by the caller.
-  const loginParam =
-    accountLogin !== undefined && accountLogin !== null && String(accountLogin).trim() !== ''
-      ? String(accountLogin).trim()
-      : undefined;
-
-  const tierKey = loginParam ?? '__default__';
-  const rememberedTier = getRememberedSpecificationTier(tierKey);
-
-  const directQuery = loginParam
-    ? `?account_login=${encodeURIComponent(loginParam)}`
-    : '';
-
-  const fallbackParams = [
-    `symbol=${encodeURIComponent(normalizedSymbol)}`,
-    'include=specification',
-    ...(loginParam ? [`account_login=${encodeURIComponent(loginParam)}`] : []),
-  ].join('&');
+    return null;
+  };
 
   const queryDirectV2 = async (): Promise<{ status: number; record: Record<string, unknown> | null } | null> => {
     try {
@@ -269,8 +280,13 @@ export const getInstrumentSpecification = async (
     return findExactSymbolRow(v1Payload, normalizedSymbol);
   };
 
-  // Fast path: jump straight to the tier already proven to work for this account.
-  if (rememberedTier === 'v2-query') {
+  // Fast path: jump straight to a previously proven fallback tier for older brokers
+  // that returned 404/405 for `/instruments/{symbol}/specification`.
+  if (rememberedTier === 'catalog') {
+    const row = await queryCachedCatalog();
+    if (row) return row;
+    workingTierByAccount.delete(tierKey);
+  } else if (rememberedTier === 'v2-query') {
     const hit = await queryFallbackV2();
     if (hit) return hit.record;
     workingTierByAccount.delete(tierKey);
@@ -283,9 +299,13 @@ export const getInstrumentSpecification = async (
     }
   }
 
-  // Tier 1: Query `/api/v2/instruments/{symbol}/specification`.
+  // Tier 1: Query `/api/v2/instruments/{symbol}/specification` (authoritative full MT5 spec).
   const tier1 = await queryDirectV2();
   if (tier1) return tier1.record;
+
+  // Tier 1b: For legacy brokers without `/specification`, reuse the session's cached `/instruments` catalog.
+  const catalogFallbackRow = await queryCachedCatalog();
+  if (catalogFallbackRow) return catalogFallbackRow;
 
   // Tier 2: Query `/api/v2/instruments?symbol=...&include=specification`.
   const tier2 = await queryFallbackV2();

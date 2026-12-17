@@ -36,7 +36,14 @@ test('Trade screen: both iOS and Android show floating P/L and "+" in the top ba
     /\{TRADE_IOS_PLAIN_LAYOUT \? \(\s*<TradeIosTopBar active=\{isScreenFocused\} onNewOrder=\{handleIosNewOrderPress\} \/>\s*\) : \(\s*<AppHeader title=\{t\('Trade'\)\} noBorder \/>\s*\)\}/,
   );
 
-  // Circular "+" and rounded "..." buttons clip Android press ripples inside their bounds.
+  // Circular "+" and rounded "..." buttons clip Android press ripples inside their bounds,
+  // and the top-right "+" button matches History's 44px touch target & Android first-tap activation.
+  // Like History's clock, it is a clean borderless target: no glass surface behind the icon.
+  assert.match(ios, /const NEW_ORDER_BUTTON_SIZE = 44;/);
+  assert.match(ios, /export const TRADE_IOS_HEADER_ACTIONS_WIDTH = NEW_ORDER_BUTTON_SIZE;/);
+  assert.match(ios, /sideSlotWidth=\{TRADE_IOS_HEADER_ACTIONS_WIDTH\}/);
+  assert.doesNotMatch(ios, /IosGlassSurface/);
+  assert.match(ios, /activateOnPressIn=\{Platform\.OS !== 'ios'\}[\s\S]*activateOnTouchStart=\{Platform\.OS !== 'ios'\}[\s\S]*testID="trade-ios-new-order-button"/);
   assert.match(ios, /newOrderButton:\s*\{[\s\S]*borderRadius:\s*NEW_ORDER_BUTTON_SIZE \/ 2,[\s\S]*overflow:\s*'hidden',/);
   assert.match(ios, /bandMenuButton:\s*\{[\s\S]*borderRadius:\s*8,[\s\S]*overflow:\s*'hidden',/);
 
@@ -56,16 +63,70 @@ test('Trade screen: both iOS and Android show floating P/L and "+" in the top ba
   // With no open trade the title is the screen name, never a 0.00 readout.
   assert.match(ios, /headline\.hasOpenPositions\s*\? `\$\{fmt\.pnlPrecise\(floating\)\} \$\{headline\.currency \|\| 'USD'\}`\s*: t\('Trade'\)/);
 
-  // "+" runs the same guards as the "Trade" action of a position before opening the ticket.
+  // "+" runs the same guards as the "Trade" action of a position before opening the ticket,
+  // then pushes it as a new native screen inside one immediate action (like History's clock).
   const open = ios.slice(ios.indexOf('export function openTradeIosNewOrder'), ios.indexOf('// Top bar'));
-  assert.ok(open.indexOf('requestOrrnnDemoTradeAuth') < open.indexOf('router.navigate('));
-  assert.ok(open.indexOf('blockInvestorTradeAction') < open.indexOf('router.navigate('));
+  assert.ok(open.indexOf('requestOrrnnDemoTradeAuth') < open.indexOf('router.push('));
+  assert.ok(open.indexOf('blockInvestorTradeAction') < open.indexOf('router.push('));
+  assert.match(open, /runImmediateAction\('trade\.newOrder\.open'/);
+  assert.match(open, /router\.push\(/);
   assert.match(open, /pathname: '\/trade\/order-ticket', params: \{ symbol, origin: 'trade' \}/);
 
   // The row's plain look is opt-in and part of its memo check.
   assert.match(row, /plain && styles\.rowPlain/);
   assert.match(row, /prev\.plain === next\.plain &&/);
   assert.match(row, /formatLivePositionPnl\(displayPnl\)/);
+});
+
+test('Trade "+" to Order Ticket matches History clock to filter: same sheet options, preload, and atomic Frame-0 mount', () => {
+  const rootLayout = readSource('app/_layout.tsx');
+  const tradeIos = readSource('src/features/trade/TradeScreen/TradeIosLayout.tsx');
+  const tradeScreen = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
+  const orderTicket = readSource('src/features/trade/OrderTicketScreen.tsx');
+  const history = readSource('src/features/history/HistoryScreen.tsx');
+
+  // Both flows push a new native screen (no replace/navigate hop) inside an immediate action.
+  assert.match(history, /runImmediateAction\('history\.filter\.open', \(\) => \{[\s\S]*?router\.push\('\/history\/filter'\)/);
+  assert.match(tradeIos, /runImmediateAction\('trade\.newOrder\.open', \(\) => \{[\s\S]*?router\.push\(\{ pathname: '\/trade\/order-ticket', params: \{ symbol, origin: 'trade' \} \}\);/);
+
+  // Both top bars widen their side slots by the 44px action width so the title stays centred.
+  assert.match(history, /sideSlotWidth=\{HISTORY_IOS_HEADER_ACTIONS_WIDTH\}/);
+  assert.match(tradeIos, /sideSlotWidth=\{TRADE_IOS_HEADER_ACTIONS_WIDTH\}/);
+  assert.doesNotMatch(tradeIos, /IosGlassSurface/);
+  assert.match(tradeIos, /<Ionicons name="add" size=\{26\} color=\{T\.text\} \/>/);
+
+  // Order Ticket gets the same sheet options as History Filter on both platforms.
+  assert.match(rootLayout, /<Stack\.Screen name='history\/filter' options=\{historyFilterSheetOptions\} \/>/);
+  assert.match(rootLayout, /<Stack\.Screen name='trade\/order-ticket' options=\{orderTicketSheetOptions\} \/>/);
+  const historyOpts = rootLayout.slice(
+    rootLayout.indexOf('const historyFilterSheetOptions'),
+    rootLayout.indexOf('const orderTicketSheetOptions'),
+  );
+  const orderOpts = rootLayout.slice(
+    rootLayout.indexOf('const orderTicketSheetOptions'),
+    rootLayout.indexOf('const brokersScreenOptions'),
+  );
+  for (const opts of [historyOpts, orderOpts]) {
+    assert.match(opts, /presentation: 'formSheet' as const/);
+    assert.match(opts, /sheetGrabberVisible: true/);
+    assert.match(opts, /sheetAllowedDetents: \[0\.75, 1\.0\]/);
+    assert.match(opts, /animation: 'default' as const/);
+    assert.match(opts, /presentation: 'containedTransparentModal' as const/);
+  }
+
+  // Visiting Trade pre-warms the Order Ticket route module once Trade has painted,
+  // so the first "+" tap never pays a cold dynamic-import stall mid-transition.
+  assert.match(
+    tradeScreen,
+    /useEffect\(\(\) => \{\s*if \(!isLiveScreenFocused\) return;[\s\S]*?void preloadDeferredRouteModule\(\s*ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,\s*loadOrderTicketScreenRoute,\s*\)\.catch\(\(\) => undefined\);[\s\S]*?\}, \[isLiveScreenFocused\]\);/,
+  );
+
+  // The ticket mounts atomically on Frame 0: the shell is only a fallback for
+  // `!contentReady`, never a timed first frame that is ripped out mid-transition.
+  assert.doesNotMatch(orderTicket, /setIosInteractiveReady/);
+  assert.match(orderTicket, /if \(!contentReady\) \{\s*return <OrderTicketInitialShell \/>;\s*\}\s*return <OrderTicketInteractiveContent \/>;/);
+  assert.match(orderTicket, /const isNativeMobileOrderTicket = Platform\.OS === 'ios' \|\| Platform\.OS === 'android';/);
+  assert.match(orderTicket, /if \(!isScreenFocused && !isNativeMobileOrderTicket\) \{\s*return null;\s*\}/);
 });
 
 test('Quotes screen: both iOS and Android use plain flat rows directly on the screen background', () => {
@@ -378,43 +439,14 @@ test('History screen: Balance typography matches Trade screen on both iOS and An
   assert.match(baseStyles, /summaryBalanceValue:\s*\{ minWidth: 0, flexShrink: 1, \.\.\.TYPE\.kpi, textAlign: 'right' \}/);
 });
 
-test('3-Screen Quote Info Architecture: Quote Details hub, deduplicated Market Statistics, and dedicated Properties screen', () => {
-  const detailsScreen = readSource('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx');
-  const detailsStyles = readSource('src/features/quotes/SymbolDetailsScreen/styles.ts');
+test('2-Screen Quote Info Architecture: deduplicated Market Statistics and dedicated MT5 Properties screen (Quote Details removed)', () => {
   const statsScreen = readSource('src/features/quotes/MarketStatisticsScreen/MarketStatisticsScreen.tsx');
   const statsStyles = readSource('src/features/quotes/MarketStatisticsScreen/styles.ts');
   const propertiesScreen = readSource('src/features/quotes/SymbolPropertiesScreen/SymbolPropertiesScreen.tsx');
   const quotesScreen = readSource('src/features/quotes/QuotesScreen.tsx');
   const layout = readSource('app/_layout.tsx');
 
-  // 1) Quote Details (/quotes/details): focused Live Quote & Quick Execution Hub — zero duplicated session stats or contract spec table.
-  assert.match(detailsScreen, /const QUOTE_DETAILS_IOS_PREMIUM = Platform\.OS === 'ios';/);
-  const iosBranch = detailsScreen.slice(
-    detailsScreen.indexOf('{QUOTE_DETAILS_IOS_PREMIUM ? ('),
-    detailsScreen.indexOf('/* The big "glass" card (Android layout,'),
-  );
-  assert.ok(iosBranch.length > 0, 'iOS Quote Details branch missing');
-  assert.match(detailsScreen, /IosGlassSurface/);
-  assert.match(detailsScreen, /splitIosTicketPrice/);
-  assert.match(iosBranch, /s\.ios\.masthead/);
-  assert.match(iosBranch, /s\.ios\.mastheadSpotPrice/);
-  assert.match(iosBranch, /s\.ios\.execDeck/);
-  assert.match(iosBranch, /s\.ios\.quoteRow/);
-  assert.match(iosBranch, /s\.ios\.quotePriceBig/);
-  assert.match(iosBranch, /s\.ios\.spreadBridgePill/);
-  assert.match(iosBranch, /s\.ios\.actionsRow/);
-  assert.doesNotMatch(iosBranch, /BlurView|LinearGradient|glassHero/);
-
-  // Zero duplication on Quote Details: no Day Range, no Market Sentiment, no inline SymbolSpecificationSurface.
-  assert.doesNotMatch(detailsScreen, /SymbolSpecificationSurface|calculateMarketSentiment|<MetricPill|<RangeBar|<MomentumBar/);
-  assert.match(detailsScreen, /handleOpenMarketStatistics[\s\S]*pathname: '\/quotes\/market-statistics'/);
-  assert.match(detailsScreen, /handleOpenProperties[\s\S]*pathname: '\/quotes\/properties'/);
-  assert.match(detailsScreen, /onPress=\{handleOpenMarketStatistics\}/);
-  assert.match(detailsScreen, /onPress=\{handleOpenProperties\}/);
-  assert.match(detailsStyles, /ios: StyleSheet\.create\(\{/);
-  assert.match(detailsStyles, /linkRow:/);
-
-  // 2) Market Statistics (/quotes/market-statistics): pure real-time session analytics with zero duplicate overview grid, static Digits, or synthetic Market Sentiment.
+  // 1) Market Statistics (/quotes/market-statistics): pure real-time session analytics with zero duplicate overview grid, static Digits, or synthetic Market Sentiment.
   assert.match(statsScreen, /IosGlassSurface/);
   assert.match(statsScreen, /splitIosTicketPrice/);
   assert.match(statsScreen, /t\('Session Prices'\)/);
@@ -423,15 +455,16 @@ test('3-Screen Quote Info Architecture: Quote Details hub, deduplicated Market S
   assert.match(statsStyles, /perfStrip:/);
   assert.match(statsStyles, /analyticsCard:/);
 
-  // 3) Properties (/quotes/properties): dedicated pure Contract Specification & Trading Hours screen.
+  // 2) Properties (/quotes/properties): dedicated flat MT5-style Contract Specification & Trading Hours screen.
   assert.match(propertiesScreen, /export function SymbolPropertiesScreen/);
   assert.match(propertiesScreen, /<SymbolSpecificationSurface/);
-  assert.match(propertiesScreen, /IosGlassSurface/);
+  assert.match(propertiesScreen, /variant="mt5"/);
   assert.doesNotMatch(propertiesScreen, /handleTrade|OrderTicket|calculateMarketSentiment/);
   assert.match(layout, /name='quotes\/properties'/);
+  assert.doesNotMatch(layout, /name='quotes\/details'/);
 
-  // 4) Quotes action sheet cleanly exposes all 3 dedicated destinations.
-  assert.match(quotesScreen, /label: t\('Quote Details'\)[\s\S]*onPress: \(\) => goDetail\(sym\)/);
+  // 3) Quotes action sheet exposes Market Statistics & Properties (Quote Details removed).
+  assert.doesNotMatch(quotesScreen, /label: t\('Quote Details'\)/);
   assert.match(quotesScreen, /label: t\('Market Statistics'\)[\s\S]*onPress: \(\) => openMarketStatisticsForSymbol\(sym\)/);
   assert.match(quotesScreen, /label: t\('Properties'\)[\s\S]*onPress: \(\) => openPropertiesForSymbol\(sym\)/);
 });

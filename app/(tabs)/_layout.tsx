@@ -178,6 +178,7 @@ import {
 
 // Import our custom high-speed bottom tab navigator (`FastTabs`, aliased as `Tabs`).
 import { FastTabs as Tabs } from '../../src/ui/navigation/FastTabNavigator';
+import { preloadFastTabRoute } from '../../src/ui/navigation/FastTabNavigator';
 
 // Import the gesture gate factory that prevents a single tap from firing twice (once on touch-start and once on release).
 import { createBottomTabPressGate } from '../../src/ui/navigation/bottomTabPressGate';
@@ -1056,6 +1057,7 @@ function SidebarTabNavigationRegistrar({
       return;
     }
 
+    preloadFastTabRoute(routeName);
     navigation.dispatch(CommonActions.preload(routeName));
   }), [navigation]);
 

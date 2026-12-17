@@ -60,7 +60,6 @@ import { HistoryIosDetailsList } from './HistoryIosDetails';
 // The iPhone look of the controls: the date filter on the right of the "History" title.
 import { HISTORY_IOS_HEADER_ACTIONS_WIDTH, HistoryIosHeaderActions } from './HistoryIosHeaderActions';
 import { useUserPreferences } from '../../state/userPreferences';
-import { useActiveOrDeferredThemeMode } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
 import { useResolvedTradingLogin } from '../../state/tradingLogin';
 import { AccountPageGate } from '../auth/AccountPageGate';
@@ -111,7 +110,7 @@ import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 // The four list tabs, and the sort choices offered in the "Sort By" sheet.
 type Tab = 'Positions' | 'Orders' | 'Deals' | 'Deals & Orders';
 
-type SortBy = 'Default' | 'Symbol' | 'Ticket' | 'Type' | 'Volume' | 'Open Time' | 'Close Time' | 'Profit';
+type SortBy = 'Ticket' | 'Volume' | 'Open Time' | 'Close Time' | 'Profit';
 
 // One row of the list, already turned into display text. "line1" holds symbol, side and size;
 // "line2" holds the price text; times are ready-made text. "profit" is null for rows that have no
@@ -205,7 +204,11 @@ function shouldShowHistoryNote(note: string | undefined): note is string {
   if (HISTORY_BULK_CLOSE_NOTE.test(note)) return false;
   return !(HISTORY_IOS_PLAIN && HISTORY_CLOSE_TICKET_NOTE.test(note));
 }
-const SORT_OPTIONS: SortBy[] = ['Default', 'Symbol', 'Ticket', 'Type', 'Volume', 'Open Time', 'Close Time', 'Profit'];
+const SORT_OPTIONS: SortBy[] = ['Ticket', 'Volume', 'Open Time', 'Close Time', 'Profit'];
+
+// Stable style reference for the dark-mode root Screen container so non-body re-renders
+// never allocate a fresh style object on every render.
+const DARK_HISTORY_SCREEN_STYLE = { backgroundColor: '#121212' } as const;
 
 // Shared empty lists. Using the same empty list every time stops calculations below from running
 // again just because a new empty list was made.
@@ -680,7 +683,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // useState is a value the screen remembers; changing it redraws the screen. These hold the
   // chosen tab (Positions first) and the chosen sort order.
   const [tab, setTab] = useState<Tab>('Positions');
-  const [sortBy, setSortBy] = useState<SortBy>('Default');
+  const [sortBy, setSortBy] = useState<SortBy | null>(null);
 
   // Opens the date filter screen natively on iOS (`formSheet`) and Android (`containedTransparentModal`).
   const openHistoryFilter = useCallback(() => {
@@ -761,10 +764,9 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   }, [iosScrollY, isIosStickyHero]);
   const { t } = useTranslation();
 
-  // The list follows theme changes right away while visible. While hidden it follows them a little
-  // later (after a short delay) so a theme switch on another screen stays fast.
-  const themeMode = useActiveOrDeferredThemeMode(isScreenFocused, 560);
-  const isDark = themeMode === 'dark';
+  // Synchronize list colors with `T = useTheme()` on every frame so switching Dark/Light mode
+  // on another tab and tapping History on iOS never flashes a mismatched header/body palette.
+  const isDark = T === GDark;
   const listIsDark = isDark;
 
   // Pick the color set and styles for the list. useMemo remembers a calculated value and only
@@ -796,7 +798,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     runActionAfterClose: false,
 
     // A name for exactly this version of the sheet, so a prepared copy can be shown at once.
-    visualKey: `history.sortBy|${sortBy}|${HISTORY_IOS_PLAIN ? tab : ''}|${t('Sort By')}`,
+    visualKey: `history.sortBy|${sortBy ?? 'none'}|${HISTORY_IOS_PLAIN ? tab : ''}|${t('Sort By')}`,
     actions: [
       ...(HISTORY_IOS_PLAIN
         ? HISTORY_IOS_TABS.map((option) => ({
@@ -878,7 +880,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // Load the closed positions for the chosen range. Each query gives its data, a "load again"
   // function, a "still loading" flag and an "error" flag. "enabled" allows network loading;
   // "subscribed" listens to updates in the shared data cache.
-  const { data: rawPositionHistory = EMPTY_CLOSED_POSITIONS, refetch: refetchPositionHistory, isPending: positionsPending, isFetching: positionsFetching, isError: positionsError } = usePositionHistoryQuery(accountLogin, {
+  const { data: rawPositionHistory = EMPTY_CLOSED_POSITIONS, refetch: refetchPositionHistory, isPending: positionsPending, isError: positionsError } = usePositionHistoryQuery(accountLogin, {
     enabled: historyDataActive,
     subscribed: historySubscribed,
     from: positionHistoryRange.from,
@@ -893,7 +895,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   });
 
   // Load the orders for the chosen range.
-  const { data: rawOrders = EMPTY_ORDERS, refetch: refetchOrders, isPending: ordersPending, isFetching: ordersFetching, isError: ordersError } = useOrdersByLoginQuery(accountLogin, {
+  const { data: rawOrders = EMPTY_ORDERS, refetch: refetchOrders, isPending: ordersPending, isError: ordersError } = useOrdersByLoginQuery(accountLogin, {
     enabled: historyDataActive,
     subscribed: historySubscribed,
     from: positionHistoryRange.from,
@@ -1121,12 +1123,13 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     positionsRows: [],
   });
 
-  // Release retained server arrays, mapped row caches, and formatted time strings as soon
-  // as the History tab blurs so React Query GC can reclaim thousands of deal/order objects
-  // immediately rather than waiting for an OS background transition.
+  // On Android, eagerly release mapped row caches and formatted broker times on tab blur
+  // to stay within tight low-RAM budgets. On iOS, keep the active tab's mapped rows intact
+  // across foreground tab switches (reclaimed on `background` / `memoryWarning` / `tradeClose`
+  // below) so returning to History reuses identical row objects with zero flash.
   const wasFocusedForCacheRef = useRef(isScreenFocused);
   useEffect(() => {
-    if (wasFocusedForCacheRef.current && !isScreenFocused) {
+    if (Platform.OS !== 'ios' && wasFocusedForCacheRef.current && !isScreenFocused) {
       mappedCacheRef.current = {
         tab: 'Positions',
         ordersSrc: EMPTY_ORDERS,
@@ -1305,20 +1308,24 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // show something when only one of them failed.
   const historyError = accountLogin !== undefined && (tab === 'Orders' ? ordersError : tab === 'Deals' ? dealsError : tab === 'Deals & Orders' ? dealsError && ordersError : positionsError && dealsError);
 
-  // Show "Loading" only when the list is still empty, data is being listened to, there is no
-  // error, and a list this tab needs is still loading.
-  const historyLoading =
-    accountLogin !== undefined &&
-    data.length === 0 &&
-    (historySubscribed || historyDataActive) &&
-    !historyError &&
-    (tab === 'Orders'
+  // True while the active tab's underlying query has not yet received any initial response.
+  const activeTabPending =
+    tab === 'Orders'
       ? ordersPending
       : tab === 'Deals'
         ? dealsPending
         : tab === 'Deals & Orders'
           ? dealsPending || ordersPending
-          : positionsPending || dealsPending);
+          : positionsPending || dealsPending;
+
+  // Show the initial loading skeleton whenever the list is still empty and the active tab's
+  // query is still pending (including Frame 0 before deferred focus settles on eagerly-mounted
+  // iOS tabs), so iOS never flashes "No history records" / "0" -> skeleton -> rows on open.
+  const historyLoading =
+    accountLogin !== undefined &&
+    data.length === 0 &&
+    !historyError &&
+    activeTabPending;
 
   // "Retry" button: load again only the lists this tab needs.
   const retryHistory = useCallback(() => {
@@ -1330,18 +1337,16 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     else { void refetchPositionHistory(); void refetchDeals(); }
   }, [accountLogin, historyDataActive, refetchDeals, refetchOrders, refetchPositionHistory, tab]);
 
-  // True while additional server history pages are streaming after the first viewport painted.
+  // True only while an incomplete multi-page deal stream is still fetching after the first
+  // viewport painted. Routine focus and 30s background refreshes of an already-loaded list must
+  // stay silent so `HistoryLazyFooter` never blinks "Loading more..." on and off under rows.
   const historyFetchingMore =
     accountLogin !== undefined &&
     visibleData.length > 0 &&
     !historyError &&
-    (tab === 'Orders'
-      ? ordersFetching
-      : tab === 'Deals'
-        ? dealsFetching
-        : tab === 'Deals & Orders'
-          ? dealsFetching || ordersFetching
-          : positionsFetching || dealsFetching);
+    tab !== 'Orders' &&
+    historyComplete === false &&
+    dealsFetching;
 
   // Message for an empty list: an error text, or a warning that the server sent only part of the
   // deals (does not matter for the Orders tab). None when there is no account.
@@ -1358,13 +1363,18 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     [listBottomPadding, styles.listContent],
   );
 
+  // Only spin the ActivityIndicator while History is actually loading AND visible on screen,
+  // keeping hidden iOS tabs completely idle (0 CoreAnimation work) while preventing any
+  // `listEmptyComponent` identity churn on warm tab visits (`historyLoading === false`).
+  const animateLoadingSpinner = historyLoading && isScreenFocused;
+
   const listEmptyComponent = useMemo(
     () => (
       <View style={lazyStyles.emptyWrap} accessibilityLiveRegion="polite">
         {historyLoading ? (
           <>
             <View style={lazyStyles.loadingBadgeRow}>
-              <ActivityIndicator size="small" color={listT.accent} />
+              <ActivityIndicator size="small" color={listT.accent} animating={animateLoadingSpinner} />
               <Text style={[styles.emptyText, { color: listT.textMuted }]}>{t('Loading history...')}</Text>
             </View>
             <HistoryViewportSkeleton count={viewportConfig.skeletonRowCount} isDark={listIsDark} />
@@ -1377,8 +1387,17 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
         )}
       </View>
     ),
-    [historyLoading, historyNotice, listIsDark, listT.accent, listT.textMuted, retryHistory, styles.emptyText, t, viewportConfig.skeletonRowCount],
+    [animateLoadingSpinner, historyLoading, historyNotice, listIsDark, listT.accent, listT.textMuted, retryHistory, styles.emptyText, t, viewportConfig.skeletonRowCount],
   );
+
+  // Keep iOS virtualized list window & initial render count constant across tab switches so
+  // eagerly-mounted iOS History never unmounts rows 4..N on blur and pops them back in on focus.
+  const listInitialNumToRender = Platform.OS === 'ios'
+    ? viewportConfig.initialRenderCount
+    : (isScreenFocused ? viewportConfig.initialRenderCount : 3);
+  const listWindowSize = Platform.OS === 'ios'
+    ? 5
+    : (isScreenFocused ? 4 : 2);
 
   const listFooterComponent = useMemo(
     () => (
@@ -1430,7 +1449,8 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
               <Text
                 style={[styles.summaryBalanceValue, { color: listT.text }]}
                 numberOfLines={1}
-                adjustsFontSizeToFit
+                adjustsFontSizeToFit={Math.abs(balance) >= 1_000_000}
+                minimumFontScale={0.82}
               >
                 {typeof balance === 'number' && Number.isFinite(balance) ? fmt.decimal(balance) : '--'}
               </Text>
@@ -1491,10 +1511,10 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
             keyExtractor={historyRowKey}
             contentContainerStyle={listContentContainerStyle}
             showsVerticalScrollIndicator={false}
-            initialNumToRender={isScreenFocused ? viewportConfig.initialRenderCount : 3}
+            initialNumToRender={listInitialNumToRender}
             maxToRenderPerBatch={6}
             updateCellsBatchingPeriod={32}
-            windowSize={isScreenFocused ? 5 : 2}
+            windowSize={listWindowSize}
             removeClippedSubviews={false}
             scrollEventThrottle={1}
             onScroll={iosHeroScrollEvent}
@@ -1543,10 +1563,10 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
           keyExtractor={historyRowKey}
           contentContainerStyle={listContentContainerStyle}
           showsVerticalScrollIndicator={false}
-          initialNumToRender={isScreenFocused ? viewportConfig.initialRenderCount : 3}
+          initialNumToRender={listInitialNumToRender}
           maxToRenderPerBatch={Platform.OS === 'ios' ? 6 : 8}
           updateCellsBatchingPeriod={Platform.OS === 'ios' ? 32 : 16}
-          windowSize={isScreenFocused ? (Platform.OS === 'ios' ? 5 : 4) : 2}
+          windowSize={listWindowSize}
           removeClippedSubviews={Platform.OS === 'android'}
           onEndReached={handleLoadMoreHistory}
           onEndReachedThreshold={0.45}
@@ -1590,12 +1610,13 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     iosStickyHeroAnimatedStyle,
     iosStickyHeroHeight,
     isIosStickyHero,
-    isScreenFocused,
     listContentContainerStyle,
     listEmptyComponent,
     listFooterComponent,
+    listInitialNumToRender,
     listIsDark,
     listT,
+    listWindowSize,
     netProfit,
     netTone,
     openHistoryFilter,
@@ -1607,14 +1628,13 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     tab,
     toggleHistorySummaryDetails,
     totalClosedPnl,
-    viewportConfig.initialRenderCount,
     visibleData,
     winRate,
   ]);
 
   // The screen: dark background in dark mode, the "History" top bar, then the body above.
   return (
-    <Screen noBottomInset style={isDark ? { backgroundColor: '#121212' } : undefined}>
+    <Screen noBottomInset style={isDark ? DARK_HISTORY_SCREEN_STYLE : undefined}>
       {/* iPhone look: the top bar carries the History filter on the right of the title.
           Sort By is the "..." on the list band, and that sheet also holds Orders, Positions
           and Deals. Android keeps the plain title; its controls are the row inside the list. */}
@@ -2062,6 +2082,37 @@ function HistoryTradeLikeBody({
   );
 }
 
+// Compares rendered row fields so prepending one newly closed trade (or re-keying rows)
+// skips re-rendering all unchanged visible rows on iOS & Android.
+function areHistoryRowItemPropsEqual(
+  prev: { item: HistoryRow; T?: ThemeColors; isDark?: boolean; currency: string },
+  next: { item: HistoryRow; T?: ThemeColors; isDark?: boolean; currency: string },
+): boolean {
+  if (prev.T !== next.T || prev.isDark !== next.isDark || prev.currency !== next.currency) {
+    return false;
+  }
+  const a = prev.item;
+  const b = next.item;
+  if (a === b) return true;
+  return (
+    a.id === b.id &&
+    a.ticketLabel === b.ticketLabel &&
+    a.line1 === b.line1 &&
+    a.line2 === b.line2 &&
+    a.time === b.time &&
+    a.status === b.status &&
+    a.recordKind === b.recordKind &&
+    a.profit === b.profit &&
+    a.note === b.note &&
+    a.displaySymbol === b.displaySymbol &&
+    a.displayLots === b.displayLots &&
+    a.displayOpenPrice === b.displayOpenPrice &&
+    a.displayClosePrice === b.displayClosePrice &&
+    a.displayTimeWide === b.displayTimeWide &&
+    a.displayShortTime === b.displayShortTime
+  );
+}
+
 // One row in the list, laid out like a Trade position: ticket and symbol on the left, profit and
 // time on the right. Closed positions use their own row (below); orders, deals and balance rows
 // use this general row.
@@ -2247,7 +2298,7 @@ const HistoryItemRow = memo(function HistoryItemRow({
       </View>
     </View>
   );
-});
+}, areHistoryRowItemPropsEqual);
 
 // One closed trade. On iPhone it matches a Trade position row. Android keeps the card.
 const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, currency }: { item: HistoryRow; T: ThemeColors; isDark: boolean; currency: string }) {
@@ -2386,7 +2437,7 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
       </View>
     </View>
   );
-});
+}, areHistoryRowItemPropsEqual);
 
 // Android: a small pill, icon and label on top, value below. iPhone: a plain name-and-value line,
 // like a Trade account row. On iPhone the Range line is not a button.
@@ -2489,9 +2540,9 @@ function parseTicketSortKey(label: string): number {
 }
 
 // Returns the rows in the chosen order. The original list is not changed.
-function sortHistoryRows<Row extends HistoryRow>(rows: Row[], sortBy: SortBy) {
-  // "Default" keeps the order the server sent.
-  if (sortBy === 'Default') return [...rows];
+function sortHistoryRows<Row extends HistoryRow>(rows: Row[], sortBy: SortBy | null) {
+  // No explicit sort selected: keep the order the server sent.
+  if (sortBy === null) return rows;
 
   // Schwartzian transform: extract each sort key once in O(N) instead of O(N log N)
   // and compare with numeric/ASCII primitives (avoids ~60,000 ICU calls at 5,000 deals).
@@ -2525,25 +2576,12 @@ function sortHistoryRows<Row extends HistoryRow>(rows: Row[], sortBy: SortBy) {
     return decorated.map((d) => d.row);
   }
 
-  const decorated = rows.map((row) => {
-    if (sortBy === 'Symbol') {
-      return { row, key: (row.parsedSymbol ?? parseLine1(row.line1).symbol).toUpperCase() };
-    }
-    if (sortBy === 'Type') {
-      return { row, key: (row.parsedSide ?? parseLine1(row.line1).side).toLowerCase() };
-    }
-    if (sortBy === 'Open Time') {
-      return { row, key: row.openTime ?? row.time };
-    }
-    // Close Time
-    return { row, key: row.closeTime ?? row.time };
-  });
-
-  if (sortBy === 'Open Time' || sortBy === 'Close Time') {
-    decorated.sort((a, b) => compareAscii(b.key, a.key));
-  } else {
-    decorated.sort((a, b) => compareAscii(a.key, b.key));
-  }
+  // Open Time or Close Time (newest first)
+  const decorated = rows.map((row) => ({
+    row,
+    key: sortBy === 'Open Time' ? (row.openTime ?? row.time) : (row.closeTime ?? row.time),
+  }));
+  decorated.sort((a, b) => compareAscii(b.key, a.key));
 
   return decorated.map((d) => d.row);
 }

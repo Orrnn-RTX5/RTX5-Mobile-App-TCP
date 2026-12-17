@@ -25,6 +25,18 @@ import { normalizePriceDigits, resolveDecimalsFromPriceStep } from '../utils/pri
 // Import helper to derive the 10^-digits quote point from broker digits.
 import { derivePointFromDigits } from '../utils/pricePoint';
 import { registerMemoryPressureListener } from '../utils/memoryPressure';
+import {
+  buildSpreadMarkupMap,
+  readNonNegativeSpreadPoints,
+  readSignedSpreadPoints,
+  readSpreadMarkupPoints,
+  type SpreadMarkupMap,
+} from '../market/spreadMarkup';
+import {
+  clearAccountSpreadMarkups,
+  isAccountSpreadMarkupOwner,
+  setAccountSpreadMarkups,
+} from '../market/accountSpreadMarkup';
 
 /**
  * Normalized symbol execution mode (`request`, `instant`, `market`, `exchange`, or `unsupported`).
@@ -103,6 +115,15 @@ export interface InstrumentMetaDTO {
   // Reference or current spread in points from the instrument catalog.
   spread?: number;
 
+  // Broker per-group / per-symbol spread shaping terms from `GET /api/v2/instruments`.
+  spreadMarkup?: number;
+  fixedSpreadPoints?: number;
+  spreadBalancePoints?: number;
+  symbolSpreadDiffPoints?: number;
+  symbolSpreadDiffBalancePoints?: number;
+  spreadDiffPoints?: number;
+  spreadDiffBalancePoints?: number;
+
   // Standard commission rate when reported by the catalog.
   commission?: number;
 
@@ -148,6 +169,7 @@ registerMemoryPressureListener((reason) => {
 // response. Normalize it once without retaining response objects after their
 // owning request/query is collected. A fresh response always normalizes again.
 let normalizedCatalogs = new WeakMap<object, readonly InstrumentMetaDTO[]>();
+let catalogSpreadMarkupMaps = new WeakMap<object, SpreadMarkupMap>();
 
 /**
  * Clears all cached instrument metadata and weak catalog normalization caches.
@@ -159,6 +181,10 @@ export const resetInstrumentMetaCache = (): void => {
 
   // Reset the WeakMap of pre-normalized catalog response objects.
   normalizedCatalogs = new WeakMap();
+  catalogSpreadMarkupMaps = new WeakMap();
+
+  // Clear session-scoped account spread shaping map on teardown.
+  clearAccountSpreadMarkups();
 };
 
 // Candidate property names that can wrap an array of instruments in backend responses.
@@ -682,6 +708,15 @@ export const normalizeInstrumentMetaPayload = (
   // Extract reference spread in points.
   const spread = pickFiniteNumber(record, SPREAD_FIELD_KEYS);
 
+  // Extract broker two-layer visible spread shaping parameters (broker-backend v1.35.38).
+  const spreadMarkup = readSpreadMarkupPoints(record);
+  const fixedSpreadPoints = readNonNegativeSpreadPoints(record, ['fixed_spread_points', 'fixedSpreadPoints']);
+  const spreadBalancePoints = readSignedSpreadPoints(record, ['spread_balance_points', 'spreadBalancePoints']);
+  const symbolSpreadDiffPoints = readSignedSpreadPoints(record, ['symbol_spread_diff_points', 'symbolSpreadDiffPoints']);
+  const symbolSpreadDiffBalancePoints = readSignedSpreadPoints(record, ['symbol_spread_diff_balance_points', 'symbolSpreadDiffBalancePoints']);
+  const spreadDiffPoints = readSignedSpreadPoints(record, ['spread_diff_points', 'spreadDiffPoints']);
+  const spreadDiffBalancePoints = readSignedSpreadPoints(record, ['spread_diff_balance_points', 'spreadDiffBalancePoints']);
+
   // Extract commission value.
   const commission = pickFiniteNumber(record, COMMISSION_FIELD_KEYS);
 
@@ -790,6 +825,34 @@ export const normalizeInstrumentMetaPayload = (
 
   if (spread !== undefined) {
     meta.spread = spread;
+  }
+
+  if (spreadMarkup !== undefined) {
+    meta.spreadMarkup = spreadMarkup;
+  }
+
+  if (fixedSpreadPoints !== undefined) {
+    meta.fixedSpreadPoints = fixedSpreadPoints;
+  }
+
+  if (spreadBalancePoints !== undefined) {
+    meta.spreadBalancePoints = spreadBalancePoints;
+  }
+
+  if (symbolSpreadDiffPoints !== undefined) {
+    meta.symbolSpreadDiffPoints = symbolSpreadDiffPoints;
+  }
+
+  if (symbolSpreadDiffBalancePoints !== undefined) {
+    meta.symbolSpreadDiffBalancePoints = symbolSpreadDiffBalancePoints;
+  }
+
+  if (spreadDiffPoints !== undefined) {
+    meta.spreadDiffPoints = spreadDiffPoints;
+  }
+
+  if (spreadDiffBalancePoints !== undefined) {
+    meta.spreadDiffBalancePoints = spreadDiffBalancePoints;
   }
 
   if (commission !== undefined) {
@@ -947,6 +1010,21 @@ export const primeInstrumentMetaCacheFromCatalogPayload = (payload: unknown, sco
   // Populate the session-scoped lookup map with each normalized instrument.
   for (const meta of normalized) {
     cacheInstrumentMeta(meta, scope);
+  }
+
+  // Publish authenticated per-group spread shaping terms whenever `scope` owns
+  // the current active broker session (guest / stale scopes are ignored).
+  if (scope && isAccountSpreadMarkupOwner(scope)) {
+    let spreadMap = payload && typeof payload === 'object'
+      ? catalogSpreadMarkupMaps.get(payload)
+      : undefined;
+    if (!spreadMap) {
+      spreadMap = buildSpreadMarkupMap(normalized);
+      if (payload && typeof payload === 'object') {
+        catalogSpreadMarkupMaps.set(payload, spreadMap);
+      }
+    }
+    setAccountSpreadMarkups(scope, spreadMap);
   }
 };
 

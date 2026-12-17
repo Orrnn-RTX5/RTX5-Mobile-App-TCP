@@ -97,12 +97,12 @@ test('every Chart Preferences display filter is listed and wired into the native
   assert.match(overlaySource, /showOnChart\.sellTrade/);
   assert.match(overlaySource, /showOnChart\.slTpLevels/);
 
-  // Auto scale, vertical movement and the one-click panel switches exist in settings, and the
-  // chart sends auto scale and the vertical lock to the WebView.
-  // Scale / trading toggles applied through the shared WebView bridge.
+  // Auto scale and vertical movement switches exist in settings, the one-click panel bottom/top
+  // toggle is removed from Chart Preferences, and the chart sends auto scale and vertical lock to the WebView.
+  // Scale toggles applied through the shared WebView bridge.
   assert.match(settingsSource, /setChartAutoScaleEnabled/);
   assert.match(settingsSource, /handleToggleChartVerticalMovement/);
-  assert.match(settingsSource, /setChartOneClickPanelAtBottom/);
+  assert.doesNotMatch(settingsSource, /setChartOneClickPanelAtBottom|One Click panel at the bottom/);
   assert.match(nativeSource, /setChartAutoScaleEnabled\(\$\{isChartAutoScaleEnabled\}\)/);
   assert.match(nativeSource, /setVerticalScrollingLocked\(\$\{isVerticalScrollingLocked\}\)/);
   assert.match(nativeSource, /autoScale: isChartAutoScaleEnabled/);

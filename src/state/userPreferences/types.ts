@@ -236,6 +236,12 @@ export type UserPreferencesState = {
   // UI: Whether the user has already accepted the One-Click trading legal disclaimer modal.
   oneClickDisclaimerAccepted: boolean;
 
+  // UI: Accounts (`brokerId:accountLogin` keys) that have already accepted the One-Click disclaimer once.
+  oneClickDisclaimerAcceptedByAccount: Record<string, boolean>;
+
+  // UI: Per-account persisted One-Click Trading ON/OFF state (`brokerId:accountLogin` -> boolean).
+  oneClickEnabledByAccount: Record<string, boolean>;
+
   // UI: Active preset label on the History Filter screen (e.g. `'All time'`, `'Today'`, `'Last week'`, `'Custom'`).
   historyRange: string;
 
@@ -319,11 +325,17 @@ export type UserPreferencesState = {
   // UI: Whether the Market News feed is enabled in Settings/Options (default true).
   enableNews: boolean;
 
+  // UI: Whether trade execution confirmation sounds (Buy / Sell / Close) are enabled (default true).
+  tradeSoundsEnabled: boolean;
+
   // UI Action: Enables or disables the local biometric lock preference.
   setBiometricLockEnabled: (enabled: boolean) => void;
 
   // UI Action: Enables or disables the Market News feed across the app.
   setEnableNews: (enabled: boolean) => void;
+
+  // UI Action: Enables or disables trade execution confirmation sounds across the app.
+  setTradeSoundsEnabled: (enabled: boolean) => void;
 
   // UI Action: Updates the active UI language across all screens using `t(...)`.
   setLanguage: (lang: LanguageCode) => void;

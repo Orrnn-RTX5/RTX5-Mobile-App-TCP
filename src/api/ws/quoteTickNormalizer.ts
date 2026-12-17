@@ -81,7 +81,7 @@
 import { normalizeQuoteSymbolKey, normalizeSymbol } from '../../domain/symbols';
 
 // Picks the best time field of a message (see quoteTimestamp.ts).
-import { resolveQuoteTickTimestamp } from './quoteTimestamp';
+import { coerceQuoteTimestampCandidate, resolveQuoteTickTimestamp } from './quoteTimestamp';
 
 // ----------------------------------------------------------------------------
 // SECTION 2: RESULT TYPES
@@ -100,6 +100,12 @@ export type QuoteTickEvent = {
   // The sell price and the buy price. Always present.
   bid: number;
   ask: number;
+
+  // Raw un-widened feed prices and applied spread markup when account-group
+  // spread shaping is active on an authenticated session.
+  rawBid?: number;
+  rawAsk?: number;
+  spreadMarkup?: number;
 
   // The last traded price, if the server sends one.
   last?: number;
@@ -148,9 +154,11 @@ export type QuoteTickEvent = {
   // The server's own id for this tick.
   tickId?: string;
 
-  // Which price provider sent it, and which server is the trusted owner of it.
+  // Which price provider sent it, which server is the trusted owner of it, and
+  // the monotonic backend source revision (increments on quote-source/LP switches).
   source?: string;
   authority?: string;
+  sourceRevision?: number;
 
   // The state of the market for this symbol, as the hub sees it.
   /** Hub quote state: live | delayed | inactive | no_quote | source_mismatch. */
@@ -163,9 +171,11 @@ export type QuoteTickEvent = {
   // frame rather than a live incremental tick update.
   fromFeedSnapshot?: boolean;
 
-  // Is the price old? May it be used to trade?
+  // Is the price old? May it be used to trade? Did the backend flag a source mismatch?
   stale?: boolean;
   tradable?: boolean;
+  sourceMismatch?: boolean;
+  staleReason?: string;
 
   // How old the price is, in milliseconds and in seconds, said by the server.
   ageMs?: number;
@@ -246,17 +256,20 @@ export type NormalizedQuoteFeedUpdate = {
   sequence?: string | number;
   tickId?: string;
 
-  // The price provider, and the server that is the trusted owner of it.
+  // The price provider, trusted owner, and monotonic backend source revision.
   source?: string;
   authority?: string;
+  sourceRevision?: number;
 
   // The state of the market for this symbol, as the hub sees it.
   /** Hub quote state: live | delayed | inactive | no_quote | source_mismatch. */
   marketState?: string;
 
-  // Is the price old? May it be used to trade?
+  // Is the price old? May it be used to trade? Did the backend flag a source mismatch?
   stale?: boolean;
   tradable?: boolean;
+  sourceMismatch?: boolean;
+  staleReason?: string;
 
   // How old the price is, said by the server (ms and seconds).
   ageMs?: number;
@@ -461,8 +474,19 @@ const TICK_SIZE_KEYS = [
   'minimum_price_increment',
 ];
 
-// Names of the tick counter (sequence) field.
-const SEQUENCE_KEYS = ['sequence', 'seq', 'source_seq', 'sourceSeq', 'sequenceId', 'sourceSequence'];
+// Names of the tick counter (sequence) field (includes SuperAdmin `sequence_id`
+// and `source_sequence` wire fields from `central-market-data-bridge/bridge/feed.go`).
+const SEQUENCE_KEYS = [
+  'sequence',
+  'seq',
+  'source_seq',
+  'sourceSeq',
+  'sequence_id',
+  'sequenceId',
+  'source_sequence',
+  'sourceSequence',
+  'upstream_source_sequence',
+] as const;
 
 // Names of the market state field (live, delayed, ...).
 const MARKET_STATE_KEYS = ['market_state', 'marketState'];
@@ -478,25 +502,37 @@ const AUTHORITY_KEYS = ['authority', 'feed_authority', 'feedAuthority'];
 
 // Hoisted key lists for boolean/age/timestamp extraction (avoid per-tick array literals).
 const STALE_KEYS = ['stale', 'is_stale', 'isStale'] as const;
+const FRESH_KEYS = ['fresh', 'is_fresh', 'isFresh'] as const;
 const DEGRADED_KEYS = ['degraded', 'is_degraded', 'isDegraded'] as const;
 const TRADABLE_KEYS = ['tradable', 'trade_allowed', 'tradeAllowed'] as const;
+const SOURCE_REVISION_KEYS = ['source_revision', 'sourceRevision'] as const;
+const SOURCE_MISMATCH_KEYS = ['source_mismatch', 'sourceMismatch'] as const;
+const STALE_REASON_KEYS = ['stale_reason', 'staleReason', 'state_reason', 'stateReason'] as const;
 const AGE_MS_KEYS = ['age_ms', 'ageMs'] as const;
 const AGE_SEC_KEYS = ['age_sec', 'ageSec'] as const;
 
 const TIMESTAMP_KEYS = ['timestamp', 'Timestamp', 'TIMESTAMP'] as const;
+// Precedence matches SuperAdmin (`central-market-data-bridge/bridge/feed.go`) and
+// Broker (`services/bridge/ws/tick_bridge.go` `effective_time_ms`):
+//   1. LP / provider / explicit quote ms timestamps (`provider_timestamp`,
+//      `lp_timestamp`, `quote_time_ms`, `timestamp_ms`)
+//   2. Explicit quote `time_ms` / `tick_time_ms` / `source_time_ms`
+//   3. General quote `timestamp`, `time`, `t`
+//   4. Immutable receipt/ingest timestamps (`receive_timestamp`, `hub_ingest_timestamp`,
+//      `source_timestamp`)
+//   5. Mutable observability/server publish clocks (`bridge_publish_timestamp`,
+//      `publish_timestamp`, `hub_publish_timestamp`, `server_time_ms`, `server_time`)
 const TIMESTAMP_MS_KEYS = [
-  'timestamp_ms',
-  'timestampMs',
-  'quote_time_ms',
-  'quoteTimeMs',
-  'TimestampMs',
-  'TIMESTAMP_MS',
-  'hub_publish_timestamp',
-  'hubPublishTimestamp',
   'provider_timestamp',
   'providerTimestamp',
-  'hub_ingest_timestamp',
-  'hubIngestTimestamp',
+  'lp_timestamp',
+  'lpTimestamp',
+  'quote_time_ms',
+  'quoteTimeMs',
+  'timestamp_ms',
+  'timestampMs',
+  'TimestampMs',
+  'TIMESTAMP_MS',
 ] as const;
 const TIME_KEYS = [
   'time',
@@ -518,6 +554,15 @@ const TIME_MS_KEYS = [
   'sourceTimeMs',
 ] as const;
 const SHORT_TIME_KEYS = ['t', 'T', 'ts', 'TS'] as const;
+const INGEST_TIME_MS_KEYS = [
+  'receive_timestamp',
+  'receiveTimestamp',
+  'upstream_receive_timestamp',
+  'upstreamReceiveTimestamp',
+  'hub_ingest_timestamp',
+  'hubIngestTimestamp',
+] as const;
+const INGEST_TIME_KEYS = ['source_timestamp', 'sourceTimestamp'] as const;
 const LAST_TICK_AT_KEYS = ['lastTickAt', 'last_tick_at', 'last_tick_time'] as const;
 const SERVER_TIME_KEYS = [
   'serverTime',
@@ -532,6 +577,14 @@ const SERVER_TIME_KEYS = [
   'received_at',
 ] as const;
 const SERVER_TIME_MS_KEYS = [
+  'bridge_publish_timestamp',
+  'bridgePublishTimestamp',
+  'publish_timestamp',
+  'publishTimestamp',
+  'upstream_publish_timestamp',
+  'upstreamPublishTimestamp',
+  'hub_publish_timestamp',
+  'hubPublishTimestamp',
   'serverTimeMs',
   'server_time_ms',
   'serverTimestampMs',
@@ -624,6 +677,26 @@ const pickFirstValue = (
   }
 
   // Nothing found anywhere.
+  return undefined;
+};
+
+// Searches for the first valid positive timestamp candidate in key-priority order.
+// Crucially, explicit zeros such as SuperAdmin's `"lp_timestamp": 0` /
+// `"provider_timestamp": 0` (serialized without `omitempty` when an LP omits FIX
+// tags 272/273) are skipped instead of shadowing later valid timestamps.
+const pickFirstTimestampValue = (
+  records: Record<string, unknown>[],
+  keys: readonly string[],
+): number | undefined => {
+  for (const key of keys) {
+    for (const record of records) {
+      const coerced = coerceQuoteTimestampCandidate(record[key]);
+      if (coerced !== null) {
+        return coerced;
+      }
+    }
+  }
+
   return undefined;
 };
 
@@ -936,34 +1009,38 @@ const resolveTimestamp = (
 
 // The answer: the time (or null) and where it came from.
 ): { timestamp: number | null; timestampSource: NormalizedQuoteFeedUpdate['timestampSource'] } => {
-  // Try to find a time inside the message itself.
+  // Try to find a time inside the message itself. Using `pickFirstTimestampValue`
+  // guarantees that zeroed/false fields (such as SuperAdmin `lp_timestamp: 0`)
+  // never short-circuit valid timestamps in subsequent keys.
   const fromFeed = resolveQuoteTickTimestamp({
     // A general time field (unit not known for sure).
-    timestamp: pickFirstValue(records, TIMESTAMP_KEYS),
+    timestamp: pickFirstTimestampValue(records, TIMESTAMP_KEYS),
 
-    // Time fields that are in milliseconds. This also covers the times the
-    // hub and the price provider stamped on the price.
-    timestampMs: pickFirstValue(records, TIMESTAMP_MS_KEYS),
+    // LP / provider / explicit quote millisecond timestamps.
+    timestampMs: pickFirstTimestampValue(records, TIMESTAMP_MS_KEYS),
 
     // /ws/feed `time` is Unix seconds (scaled later by
-    // normalizeQuoteTickTimestampToMs); timestamp_ms above always wins.
-    time: pickFirstValue(records, TIME_KEYS),
+    // normalizeQuoteTickTimestampToMs); millisecond quote fields above win.
+    time: pickFirstTimestampValue(records, TIME_KEYS),
 
     // Tick time fields that are clearly in milliseconds.
-    timeMs: pickFirstValue(records, TIME_MS_KEYS),
+    timeMs: pickFirstTimestampValue(records, TIME_MS_KEYS),
 
     // Very short names some servers use for the time.
-    t: pickFirstValue(records, SHORT_TIME_KEYS),
+    t: pickFirstTimestampValue(records, SHORT_TIME_KEYS),
+
+    // Immutable bridge/hub ingest receipt timestamps (SuperAdmin `receive_timestamp`
+    // and `source_timestamp`, Broker `hub_ingest_timestamp`).
+    ingestTimeMs: pickFirstTimestampValue(records, INGEST_TIME_MS_KEYS),
+    ingestTime: pickFirstTimestampValue(records, INGEST_TIME_KEYS),
 
     // The time of the last price the server saw for this symbol.
-    lastTickAt: pickFirstValue(records, LAST_TICK_AT_KEYS),
+    lastTickAt: pickFirstTimestampValue(records, LAST_TICK_AT_KEYS),
 
-    // Server clock fields: when the server made, changed or received the
-    // message. They are the least exact, so they are tried last.
-    serverTime: pickFirstValue(records, SERVER_TIME_KEYS),
-
-    // The same server clock fields, clearly in milliseconds.
-    serverTimeMs: pickFirstValue(records, SERVER_TIME_MS_KEYS),
+    // Server/publish clock fields: observability only, never allowed to
+    // override a real quote or ingest timestamp on snapshots/replays.
+    serverTime: pickFirstTimestampValue(records, SERVER_TIME_KEYS),
+    serverTimeMs: pickFirstTimestampValue(records, SERVER_TIME_MS_KEYS),
   });
 
   // The message had a usable time: use it and say it came from the feed.
@@ -1099,20 +1176,36 @@ export const normalizeQuoteTickPayload = (
   // The tick counter (a number when safe, else text).
   const sequence = parseQuoteSequence(pickFirstValue(metricRecords, SEQUENCE_KEYS));
 
-  // Text facts: market state, tick id, price provider and trusted owner.
+  // Text facts: market state, tick id, price provider, trusted owner, and backend stale/state reason.
   const marketState = toCleanString(pickFirstValue(metricRecords, MARKET_STATE_KEYS));
   const tickId = toCleanString(pickFirstValue(metricRecords, TICK_ID_KEYS));
   const source = toCleanString(pickFirstValue(metricRecords, SOURCE_KEYS));
   const authority = toCleanString(pickFirstValue(metricRecords, AUTHORITY_KEYS));
+  const staleReason = toCleanString(pickFirstValue(metricRecords, STALE_REASON_KEYS));
 
-  // Yes/no facts: is the price old?
-  const stale = toOptionalBoolean(pickFirstValue(metricRecords, STALE_KEYS));
+  // Monotonic backend source revision (positive safe integer; 0 means unset/unmanaged in Go omitempty).
+  const rawSourceRevision = toPositiveOptionalNumber(pickFirstValue(metricRecords, SOURCE_REVISION_KEYS));
+  const sourceRevision =
+    rawSourceRevision !== undefined && Number.isSafeInteger(rawSourceRevision)
+      ? rawSourceRevision
+      : undefined;
+
+  // Yes/no facts from the backend response:
+  // - `stale` falls back to `!fresh` when the backend sends `fresh` without `stale`.
+  // - `source_mismatch: true` always forces `tradable: false` (matching `feed_hub.go` & `feed_snapshot.go`).
+  const explicitStale = toOptionalBoolean(pickFirstValue(metricRecords, STALE_KEYS));
+  const fresh = toOptionalBoolean(pickFirstValue(metricRecords, FRESH_KEYS));
+  const stale = explicitStale !== undefined ? explicitStale : fresh !== undefined ? !fresh : undefined;
 
   // Is the price incomplete?
   const degraded = toOptionalBoolean(pickFirstValue(metricRecords, DEGRADED_KEYS));
 
+  // Did the backend report a source authority mismatch?
+  const sourceMismatch = toOptionalBoolean(pickFirstValue(metricRecords, SOURCE_MISMATCH_KEYS));
+
   // May the price be used to trade?
-  const tradable = toOptionalBoolean(pickFirstValue(metricRecords, TRADABLE_KEYS));
+  const explicitTradable = toOptionalBoolean(pickFirstValue(metricRecords, TRADABLE_KEYS));
+  const tradable = sourceMismatch === true ? false : explicitTradable;
 
   // How old the server says the price is, in ms and in seconds (zero or more).
   const ageMs = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, AGE_MS_KEYS));
@@ -1167,6 +1260,9 @@ export const normalizeQuoteTickPayload = (
   if (bidVolume !== undefined) update.bidVolume = bidVolume;
   if (askVolume !== undefined) update.askVolume = askVolume;
   if (marketState !== undefined) update.marketState = marketState;
+  if (sourceRevision !== undefined) update.sourceRevision = sourceRevision;
+  if (sourceMismatch !== undefined) update.sourceMismatch = sourceMismatch;
+  if (staleReason !== undefined) update.staleReason = staleReason;
 
   return {
     ok: true,

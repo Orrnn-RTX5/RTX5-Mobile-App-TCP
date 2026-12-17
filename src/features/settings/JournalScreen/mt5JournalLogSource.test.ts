@@ -101,7 +101,6 @@ test('market orders record one placement_terminal telemetry sample from the tap'
   for (const path of [
     'src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts',
     'src/features/trade/OrderTicketScreen.tsx',
-    'src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx',
     'src/features/chart/ChartScreen.web.tsx',
   ]) {
     assert.match(readSource(path), /\/\/ Tap time for the Journal's order latency telemetry\.\s*markTradeIntent\(\);/, path);

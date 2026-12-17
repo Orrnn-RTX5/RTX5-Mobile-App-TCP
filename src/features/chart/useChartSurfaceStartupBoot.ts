@@ -20,6 +20,10 @@ import {
   shouldConserveDeviceMemory,
   subscribeDeviceMemoryConservation,
 } from '../../utils/devicePerformanceTier';
+import {
+  isChartSurfacePrewarmRequested,
+  subscribeChartSurfacePrewarm,
+} from './chartSurfacePrewarmController';
 
 // Wait at least 1 second; if the phone never becomes idle, run anyway after at most 3 seconds.
 /**
@@ -67,6 +71,14 @@ export function useChartSurfaceStartupBoot(surfaceAlreadyActivated: boolean): bo
     subscribeDeviceMemoryConservation,
     shouldConserveDeviceMemory,
     shouldConserveDeviceMemory,
+  );
+
+  // True once an explicit user interaction on Quotes (ActionSheet settle or
+  // "Chart" tap) requested the Chart WebView surface to warm up on demand.
+  const prewarmRequested = useSyncExternalStore(
+    subscribeChartSurfacePrewarm,
+    isChartSurfacePrewarmRequested,
+    () => false,
   );
 
   // useState is a value the hook remembers; changing it redraws. True once the early start fired.
@@ -120,6 +132,8 @@ export function useChartSurfaceStartupBoot(surfaceAlreadyActivated: boolean): bo
     );
   }, [conserveDeviceMemory, preferencesHydrated, startupBooted, surfaceAlreadyActivated]);
 
-  // Tell the caller if the chart may start now.
-  return startupBooted;
+  // Tell the caller if the chart may start now. On-demand Quotes ActionSheet /
+  // Chart taps bypass the cold-start Android idle skip once preferences are
+  // hydrated and market demand is allowed (`!surfaceAlreadyActivated`).
+  return startupBooted || (prewarmRequested && preferencesHydrated && !surfaceAlreadyActivated);
 }

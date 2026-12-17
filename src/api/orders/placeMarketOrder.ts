@@ -77,6 +77,10 @@ import {
   // Maps a decoded 0x39 response directly into the JSON body shape without wrapping in Response.
   buildBinaryOrderResponseBody,
 
+  // Validates whether optional comment / trailing extras fit in Binary TCP `0x38` TLV tags.
+  canEncodeBinaryOrderComment,
+  canEncodeBinaryOrderTrailing,
+
   // Sends a binary TCP order frame and wraps the reply as an HTTP `Response` (or null).
   executeBinaryOrderAsHttpResponse,
 
@@ -738,12 +742,11 @@ const placeMarketOrderAttempt = async (
       createRequestStarted = true;
       const isLocalBridgeUrl =
         /^https?:\/\/(?:127\.0\.0\.1|localhost|10\.0\.2\.2)(?::\d+)?(?:\/|$)/i.test(owner.apiBase);
-      // Bypass compact 128B binary fast-lane when REST-only extras (`comment`, `trailing_stop`)
-      // are present, since the mobile JS binary frame does not carry TLV `0x0400` extras yet.
-      const hasBinaryUnsupportedExtras = Boolean(
-        (typeof orderBody.comment === 'string' && orderBody.comment.trim().length > 0) ||
-        (orderBody.trailing_stop !== undefined && orderBody.trailing_stop !== null && Number(orderBody.trailing_stop) > 0),
-      );
+      // Fall back to REST only when `comment` (>64 UTF-8 bytes or NUL) or `trailing_stop`/`trailing_step`
+      // cannot be represented losslessly via Binary TCP `0x38` TLV extras (`0x01`/`0x03`/`0x04`).
+      const hasBinaryUnsupportedExtras =
+        !canEncodeBinaryOrderComment(orderBody.comment) ||
+        !canEncodeBinaryOrderTrailing(orderBody.trailing_stop, orderBody.trailing_step);
       const canUseDirectBinaryFastLane =
         isLocalBridgeUrl &&
         !hasBinaryUnsupportedExtras &&
@@ -769,6 +772,26 @@ const placeMarketOrderAttempt = async (
         restWithoutBroker.deviation >= 0
           ? Math.min(10_000, Math.trunc(restWithoutBroker.deviation))
           : undefined;
+      const binaryComment =
+        typeof orderBody.comment === 'string' && orderBody.comment.trim().length > 0
+          ? orderBody.comment.trim()
+          : undefined;
+      const parsedBinaryTrailingStop =
+        orderBody.trailing_stop !== undefined && orderBody.trailing_stop !== null
+          ? Number(orderBody.trailing_stop)
+          : undefined;
+      const binaryTrailingStop =
+        parsedBinaryTrailingStop !== undefined && Number.isInteger(parsedBinaryTrailingStop) && parsedBinaryTrailingStop > 0
+          ? parsedBinaryTrailingStop
+          : undefined;
+      const parsedBinaryTrailingStep =
+        orderBody.trailing_step !== undefined && orderBody.trailing_step !== null
+          ? Number(orderBody.trailing_step)
+          : undefined;
+      const binaryTrailingStep =
+        binaryTrailingStop !== undefined && parsedBinaryTrailingStep !== undefined && Number.isInteger(parsedBinaryTrailingStep) && parsedBinaryTrailingStep >= 0
+          ? parsedBinaryTrailingStep
+          : undefined;
 
       const buildBinaryInput = () => ({
         action: BIN_ACTION_PLACE_MARKET,
@@ -782,6 +805,9 @@ const placeMarketOrderAttempt = async (
         tp: orderBody.tp as string | undefined,
         symbol: canonicalSymbol,
         clientOrderId,
+        ...(binaryComment !== undefined ? { comment: binaryComment } : {}),
+        ...(binaryTrailingStop !== undefined ? { trailingStop: binaryTrailingStop } : {}),
+        ...(binaryTrailingStep !== undefined ? { trailingStep: binaryTrailingStep } : {}),
         ...(normalizedExecutionPolicy ? { fillPolicyCode: ORDER_FILL_POLICY_CODES[normalizedExecutionPolicy] } : {}),
       });
 

@@ -15,12 +15,15 @@
 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { memo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { FastPressable } from '../../ui/components/FastPressable';
 
-// Size of the icon button.
-const BUTTON_SIZE = 32;
+// Full 44pt/44dp touch target (Apple HIG & Material) so the top-right clock button
+// opens History Filter reliably on the first tap without parent-bounds clipping.
+const BUTTON_SIZE = 44;
+
+const FILTER_BUTTON_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 12 } as const;
 
 /**
  * Width of the button. The History screen gives this number to the top bar, so
@@ -47,9 +50,11 @@ export const HistoryIosHeaderActions = memo(function HistoryIosHeaderActions({
       {/* History filter (the date range). */}
       <FastPressable
         onPress={onFilter}
+        activateOnPressIn={Platform.OS !== 'ios'}
+        activateOnTouchStart={Platform.OS !== 'ios'}
         latencyLabel="history.range.open"
         unstable_pressDelay={0}
-        hitSlop={4}
+        hitSlop={FILTER_BUTTON_HIT_SLOP}
         accessibilityRole="button"
         accessibilityLabel={filterLabel}
         testID="history-ios-header-filter"

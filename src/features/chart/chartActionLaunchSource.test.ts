@@ -1,8 +1,8 @@
 // =============================================================================
 // FILE: chartActionLaunchSource.test.ts
 //
-// Source checks for the "instant launch" of the four Chart "More" screens (Objects, Trading
-// calculator, Analytics, Specification). How it works in the app: light "launch shells" (covers
+// Source checks for the "instant launch" of the Chart launch shells (Objects, Trading
+// calculator, Analytics, Indicators). How it works in the app: light "launch shells" (covers
 // that look like each screen) stay mounted above the navigation stack. A tap shows the right cover
 // at once; the real screen is built behind it and removes the cover once it has been laid out. How
 // it checks: it reads the source files as text and searches them with regular expressions. It does
@@ -41,19 +41,20 @@ test('root keeps four lightweight Chart More launch shells mounted above the sta
   assert.match(hostSource, /subscribeAfterVisualFrame/);
   assert.match(hostSource, /registerVisualApplier\([\s\S]*applyVisualDestinationNow/);
 
-  // The host knows all four destinations and draws one shell per destination.
-  for (const destination of ['objects', 'calculator', 'analytics', 'specification']) {
+  // The host knows the active chart destinations and draws one shell per destination.
+  for (const destination of ['objects', 'calculator', 'analytics', 'indicators']) {
     assert.match(hostSource, new RegExp(`'${destination}'`));
   }
+  assert.doesNotMatch(hostSource, /'specification'/);
 
   assert.match(hostSource, /CHART_ACTION_LAUNCH_DESTINATIONS\.map/);
   assert.match(hostSource, /<ChartActionLaunchShell[\s\S]*destination=\{destination\}/);
 
-  // The shell has a light body for each destination.
+  // The shell has a light body for each destination (and no retired Specification shell).
   assert.match(shellSource, /ObjectsLaunchBody/);
   assert.match(shellSource, /CalculatorLaunchBody/);
   assert.match(shellSource, /AnalyticsLaunchBody/);
-  assert.match(shellSource, /SpecificationLaunchBody/);
+  assert.doesNotMatch(shellSource, /SpecificationLaunchBody/);
 
   // The shells must not load live market data or run calculations. They are always mounted, so any
   // live data hook here would cost work all the time.
@@ -61,8 +62,8 @@ test('root keeps four lightweight Chart More launch shells mounted above the sta
 });
 
 // In the Chart "More" sheet, Analytics acts on touch-down before deferred route construction,
-// while retired/moved items (Objects, Remove from favorites, Trading calculator, Depth of Market,
-// Specification) are removed from the Chart 3-dot More menu (Specification lives on Quotes ActionSheet).
+// while retired items (Objects, Remove from favorites, Trading calculator, Depth of Market,
+// Specification) are removed from both the Chart 3-dot More menu and the Quotes ActionSheet.
 test('Chart More route actions reveal on touch-down before deferred route construction', () => {
   assert.match(chartSource, /runActionAfterClose: false[\s\S]*actions: chartMoreActions/);
 
@@ -93,9 +94,10 @@ test('Chart More route actions reveal on touch-down before deferred route constr
     1,
   );
 
-  // Specification is now offered directly from the Quotes screen ActionSheet.
+  // Specification screen is removed from Quotes ActionSheet as well (Properties provides MT5 specification).
   const quotesSource = readSource('src/features/quotes/QuotesScreen.tsx');
-  assert.match(quotesSource, /label: t\('Specification'\)[\s\S]*?onPress: \(\) => openSpecificationForSymbol\(sym\)/);
+  assert.doesNotMatch(quotesSource, /label: t\('Specification'\)/);
+  assert.doesNotMatch(quotesSource, /openSpecificationForSymbol/);
 
   // Analytics handler reveals its cover and schedules navigation cleanly.
   const start = chartSource.indexOf('const handleOpenChartAnalytics');
@@ -115,7 +117,6 @@ test('real Chart More screens remove only their matching retained cover after na
     ['src/features/chart/ObjectsScreen/ObjectsScreen.tsx', 'objects'],
     ['src/features/chart/ChartTradingCalculatorScreen.tsx', 'calculator'],
     ['src/features/chart/ChartAnalyticsScreen.tsx', 'analytics'],
-    ['src/features/chart/ChartSpecificationScreen.tsx', 'specification'],
   ] as const) {
     // The screen accepts the launch revision as a route parameter, asks to mark its cover as
     // covered with that revision, and listens for the first layout of its body. Turning off

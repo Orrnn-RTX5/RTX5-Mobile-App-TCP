@@ -311,7 +311,16 @@ export const TRADE_SOUND_WEBVIEW_HTML = `<!DOCTYPE html>
     return 'data:audio/wav;base64,' + btoa(bin);
   }
 
+  function ensureAmbientAudioSession() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator && navigator.audioSession && navigator.audioSession.type !== 'ambient') {
+        navigator.audioSession.type = 'ambient';
+      }
+    } catch (e) {}
+  }
+
   function ensureAudioContext() {
+    ensureAmbientAudioSession();
     if (audioCtx) return audioCtx;
     try {
       var Ctx = window.AudioContext || window.webkitAudioContext;
@@ -325,6 +334,7 @@ export const TRADE_SOUND_WEBVIEW_HTML = `<!DOCTYPE html>
   }
 
   function initSounds() {
+    ensureAmbientAudioSession();
     var ctx = ensureAudioContext();
     var kinds = ['buy', 'sell', 'close'];
     for (var k = 0; k < kinds.length; k++) {
@@ -362,6 +372,7 @@ export const TRADE_SOUND_WEBVIEW_HTML = `<!DOCTYPE html>
   }
 
   function playViaWebAudio(kind) {
+    ensureAmbientAudioSession();
     if (!audioCtx || !audioBuffers[kind]) return false;
     try {
       var src = audioCtx.createBufferSource();
@@ -378,6 +389,7 @@ export const TRADE_SOUND_WEBVIEW_HTML = `<!DOCTYPE html>
   }
 
   function playViaHtmlAudio(kind) {
+    ensureAmbientAudioSession();
     var pool = audioPools[kind];
     if (!pool || !pool.length) return false;
     var idx = poolCursor[kind] % pool.length;
@@ -402,6 +414,7 @@ export const TRADE_SOUND_WEBVIEW_HTML = `<!DOCTYPE html>
   }
 
   window.__rtx5ResumeAudio = function() {
+    ensureAmbientAudioSession();
     var ctx = ensureAudioContext();
     if (ctx && ctx.state !== 'running' && typeof ctx.resume === 'function') {
       try { ctx.resume().catch(function(){}); } catch (e) {}
@@ -410,6 +423,7 @@ export const TRADE_SOUND_WEBVIEW_HTML = `<!DOCTYPE html>
 
   window.__rtx5PlayTradeSound = function(kind) {
     if (kind !== 'buy' && kind !== 'sell' && kind !== 'close') return;
+    ensureAmbientAudioSession();
     if (audioCtx && audioCtx.state === 'running' && playViaWebAudio(kind)) {
       return;
     }

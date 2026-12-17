@@ -28,7 +28,23 @@ type CacheEntry = {
   key: CandleStreamKey;
   candles: Candle[];
   updatedAt: number;
+  hasCommittedHistory: boolean;
 };
+
+type CandleMemoryCacheWriteOptions = {
+  hasCommittedHistory?: boolean;
+};
+
+const inferSeriesHasCommittedHistory = (candles: readonly Candle[]): boolean =>
+  candles.length > 0 &&
+  candles.some((candle) => {
+    const record = candle as Record<string, unknown>;
+    return (
+      record.source !== 'live' &&
+      record.source !== 'live_candle' &&
+      record.closed !== false
+    );
+  });
 
 // WeakSet tracking candle arrays already verified by `sanitizeCandlesForChart` so
 // 60Hz live commits skip a duplicate O(N) sanitization pass when writing to RAM cache.
@@ -66,20 +82,44 @@ export class CandleMemoryCache {
     return entry.candles.map((candle) => ({ ...candle }));
   }
 
+  // Returns shallow-cloned candles ONLY when the cached entry contains committed
+  // backend REST/history bars (never live-tick-only 1-bar bootstrap data).
+  getCommittedHistory(symbol: string, timeframe: string): Candle[] {
+    const key = createCandleStreamKey(symbol, timeframe);
+    const entry = this.entries.get(key);
+    if (!entry || !entry.hasCommittedHistory || entry.candles.length === 0) {
+      return [];
+    }
+
+    entry.updatedAt = this.nextUpdatedAt();
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+
+    return entry.candles.map((candle) => ({ ...candle }));
+  }
+
   // Sanitizes and caps the candle list to the newest bars, saves it into RAM,
   // and evicts the least-recently-used chart if the cache exceeds `maxEntries`.
-  set(symbol: string, timeframe: string, candles: readonly Candle[]): Candle[] {
+  set(
+    symbol: string,
+    timeframe: string,
+    candles: readonly Candle[],
+    options?: CandleMemoryCacheWriteOptions,
+  ): Candle[] {
     const key = createCandleStreamKey(symbol, timeframe);
     const safeCandles = preSanitizedCandleArrays.has(candles)
       ? (candles.length > this.maxCandlesPerEntry
           ? candles.slice(-this.maxCandlesPerEntry)
           : (candles as Candle[]))
       : sanitizeCandlesForChart(candles, { timeframe }).slice(-this.maxCandlesPerEntry);
+    const hasCommittedHistory =
+      options?.hasCommittedHistory ?? inferSeriesHasCommittedHistory(safeCandles);
     this.entries.delete(key);
     this.entries.set(key, {
       key,
       candles: safeCandles,
       updatedAt: this.nextUpdatedAt(),
+      hasCommittedHistory,
     });
 
     this.trim();
@@ -90,16 +130,24 @@ export class CandleMemoryCache {
   // Fast path for callers (such as `LiveCandleStreamManager.commit`) that have
   // already sanitized and capped the candle array, avoiding duplicate O(N) scans
   // and object allocations on every live tick.
-  setSanitized(symbol: string, timeframe: string, sanitizedCandles: readonly Candle[]): Candle[] {
+  setSanitized(
+    symbol: string,
+    timeframe: string,
+    sanitizedCandles: readonly Candle[],
+    options?: CandleMemoryCacheWriteOptions,
+  ): Candle[] {
     const key = createCandleStreamKey(symbol, timeframe);
     const stored = sanitizedCandles.length > this.maxCandlesPerEntry
       ? sanitizedCandles.slice(-this.maxCandlesPerEntry)
       : (sanitizedCandles as Candle[]);
+    const hasCommittedHistory =
+      options?.hasCommittedHistory ?? inferSeriesHasCommittedHistory(stored);
     this.entries.delete(key);
     this.entries.set(key, {
       key,
       candles: stored,
       updatedAt: this.nextUpdatedAt(),
+      hasCommittedHistory,
     });
 
     this.trim();

@@ -6,7 +6,6 @@
 import { memo, useState, type ComponentType } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { FONT_FAMILY, FONT_SIZE, FONT_WEIGHT, TABULAR_NUMS } from '../../ui/theme/typography';
 import type { ModifyPositionPalette } from './theme';
@@ -16,10 +15,9 @@ import type {
   ModifyPositionTarget,
   PendingExpiryMode,
 } from './types';
-import {
-  PROTECTION_PRESET_PIPS,
-  type ProtectionImpactMetrics,
-  type RiskRewardMetrics,
+import type {
+  ProtectionImpactMetrics,
+  RiskRewardMetrics,
 } from './utils/protectionMetrics';
 
 export interface ModifyPositionFormProps {
@@ -230,6 +228,8 @@ export const ModifyPositionActionDock = memo(function ModifyPositionActionDock(p
     isDark = false,
     isDirty = false,
   } = props;
+  void isDark;
+  void isDirty;
 
   return (
     <View style={[styles.dockRoot, { gap: compact ? 8 : 10 }]}>
@@ -282,19 +282,6 @@ export const ModifyPositionActionDock = memo(function ModifyPositionActionDock(p
       ) : null}
       {mode === 'modify' ? (
         <>
-          <View
-            style={[
-              { borderRadius: 14 },
-              !modifyDisabled && Platform.OS === 'ios'
-                ? {
-                    shadowColor: palette.primaryCtaGradientEnd,
-                    shadowOpacity: isDark ? 0.22 : isDirty ? 0.28 : 0.18,
-                    shadowRadius: 10,
-                    shadowOffset: { width: 0, height: 4 },
-                  }
-                : null,
-            ]}
-          >
           <FastPressable
             disabled={modifyDisabled}
             onPress={onSubmitModify}
@@ -305,19 +292,11 @@ export const ModifyPositionActionDock = memo(function ModifyPositionActionDock(p
               styles.dockPrimaryOuter,
               {
                 borderColor: modifyDisabled ? palette.primaryCtaDisabledBorder : palette.primaryCtaBorder,
-                backgroundColor: modifyDisabled ? palette.primaryCtaDisabledBg : undefined,
+                backgroundColor: modifyDisabled ? palette.primaryCtaDisabledBg : palette.buyBtnBg,
               },
             ]}
           >
-            {!modifyDisabled ? (
-              <LinearGradient
-                colors={[palette.primaryCtaGradientStart, palette.primaryCtaGradientEnd]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-                style={StyleSheet.absoluteFillObject}
-              />
-            ) : null}
-            <View style={[styles.dockPrimaryInner, { minHeight: compact ? 46 : 48 }]}>
+            <View style={[styles.dockPrimaryInner, { minHeight: compact ? 44 : 46 }]}>
               {isSubmitting ? (
                 <ActivityIndicator size="small" color={modifyDisabled ? palette.primaryCtaDisabledText : '#FFFFFF'} />
               ) : (
@@ -340,7 +319,6 @@ export const ModifyPositionActionDock = memo(function ModifyPositionActionDock(p
               </Text>
             </View>
           </FastPressable>
-          </View>
           {kind === 'position' ? (
             <View style={[styles.dockMarketRow, { gap: compact ? 8 : 8 }]}>
               <FastPressable
@@ -521,6 +499,8 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
   } = props;
 
   const [focusedField, setFocusedField] = useState<FocusedField>(null);
+  const [slPointsDraft, setSlPointsDraft] = useState<string | null>(null);
+  const [tpPointsDraft, setTpPointsDraft] = useState<string | null>(null);
   const [iosPickerOpen, setIosPickerOpen] = useState(false);
 
   // The native picker module is resolved once per render when the GTD field shows.
@@ -635,12 +615,13 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
   const showPartialClosePill = kind === 'position' && mode === 'modify';
   const steppersDisabled = volumeReadOnly || isSubmitting;
   const protectionEditable = !protectionDisabled && !isSubmitting;
+  const pointsEditable = !pointsDisabled && !isSubmitting;
   void symbolDisplayText;
-  void slPointsDisplay;
-  void tpPointsDisplay;
-  void pointsDisabled;
-  void onSlPointsChange;
-  void onTpPointsChange;
+  void slImpact;
+  void tpImpact;
+  void canUseProtectionPresets;
+  void onApplySlPreset;
+  void onApplyTpPreset;
   void isDirty;
   const expiryPickerValue = new Date(resolveExpiryBaseMs());
   const expiryMinimumDate = new Date(Date.now());
@@ -668,6 +649,16 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
     : focusedField === 'tp'
       ? palette.tpAccent
       : recessedBorder;
+  const slPointsBorderColor = slInvalid
+    ? palette.inputInvalidBorder
+    : focusedField === 'slPoints'
+      ? palette.slAccent
+      : recessedBorder;
+  const tpPointsBorderColor = tpInvalid
+    ? palette.inputInvalidBorder
+    : focusedField === 'tpPoints'
+      ? palette.tpAccent
+      : recessedBorder;
   const pendingPriceBorderColor = pendingPriceInvalid ? palette.inputInvalidBorder : recessedBorder;
   const pendingLimitBorderColor = pendingLimitPriceInvalid ? palette.inputInvalidBorder : recessedBorder;
 
@@ -677,14 +668,11 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
 
   const activeSegmentBg = palette.segmentActiveBg;
   const activeSegmentBorder = palette.segmentActiveBorder;
-  const cardShadow = !isDark ? styles.cardShadowLight : null;
 
-  const slColumnActive = focusedField === 'sl' || (slInput.length > 0 && !slIsLivePreview);
-  const tpColumnActive = focusedField === 'tp' || (tpInput.length > 0 && !tpIsLivePreview);
-  const showSlImpact = Boolean(slImpact && !slIsLivePreview);
-  const showTpImpact = Boolean(tpImpact && !tpIsLivePreview);
-  const slPresetPrefix = position.side === 'BUY' ? '-' : '+';
-  const tpPresetPrefix = position.side === 'BUY' ? '+' : '-';
+  const slPointsValue = focusedField === 'slPoints' ? (slPointsDraft ?? slPointsDisplay) : slPointsDisplay;
+  const tpPointsValue = focusedField === 'tpPoints' ? (tpPointsDraft ?? tpPointsDisplay) : tpPointsDisplay;
+  void cardBorder;
+  void isDark;
 
   const eyebrowStyle = {
     color: eyebrowColor,
@@ -712,7 +700,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
           style={[
             styles.segmentTrack,
             {
-              borderColor: palette.cardBorder,
+              borderColor: dividerColor,
               backgroundColor: palette.segmentTrackBg,
             },
           ]}
@@ -735,7 +723,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
           style={[
             styles.segmentTrack,
             {
-              borderColor: palette.cardBorder,
+              borderColor: dividerColor,
               backgroundColor: palette.segmentTrackBg,
             },
           ]}
@@ -753,7 +741,6 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 backgroundColor: mode === 'modify' ? activeSegmentBg : 'transparent',
                 opacity: isSubmitting ? 0.45 : 1,
               },
-              mode === 'modify' && !isDark ? styles.segmentShadowLight : null,
             ]}
           >
             <Ionicons
@@ -786,7 +773,6 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 backgroundColor: mode === 'close' ? activeSegmentBg : 'transparent',
                 opacity: isSubmitting ? 0.45 : 1,
               },
-              mode === 'close' && !isDark ? styles.segmentShadowLight : null,
             ]}
           >
             <Ionicons
@@ -809,26 +795,15 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
         </View>
       )}
 
-      {/* Premium Protection Limits Studio rendered first in modify mode. */}
+      {/* Plane Protection Limits section: Stop Loss & Take Profit Price + Points inputs (no box or shadow). */}
       {showProtectionRows ? (
-        <View
-          style={[
-            cardShadow,
-            { borderRadius: 16, backgroundColor: palette.cardBg },
-          ]}
-        >
-          <View
-            style={[
-              styles.card,
-              { borderColor: cardBorder, backgroundColor: palette.cardBg },
-            ]}
-          >
+        <View style={[styles.planeSection, { borderBottomColor: dividerColor }]}>
           <View
             style={[
               styles.protectionHeader,
               {
-                paddingVertical: compact ? 8 : 10,
-                borderBottomColor: palette.divider,
+                paddingTop: compact ? 4 : 6,
+                paddingBottom: compact ? 6 : 8,
               },
             ]}
           >
@@ -854,10 +829,6 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 >
                   <Text style={[styles.rrBadgeText, { color: palette.rrBadgeText }]}>{`R:R ${riskReward.label}`}</Text>
                 </View>
-              ) : slIsLivePreview && tpIsLivePreview ? (
-                <View style={[styles.livePreviewTag, { backgroundColor: palette.chipBg }]}>
-                  <Text style={[styles.livePreviewText, { color: palette.unitText }]}>LIVE PREVIEW</Text>
-                </View>
               ) : null}
             </View>
             {riskReward !== null ? (
@@ -874,31 +845,31 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
             <View
               style={[
                 styles.protectionColumn,
+                styles.protectionColumnLeft,
                 {
-                  paddingHorizontal: compact ? 8 : 10,
-                  paddingVertical: compact ? 8 : 10,
-                  gap: compact ? 5 : 7,
-                  backgroundColor: slColumnActive ? palette.slSurfaceBg : palette.cardBg,
+                  paddingBottom: compact ? 8 : 10,
+                  gap: compact ? 5 : 6,
                 },
               ]}
             >
               <View style={styles.columnHeaderRow}>
-                <View style={styles.columnTitleGroup}>
-                  <View style={[styles.semanticDot, { backgroundColor: palette.slAccent }]} />
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.columnTitle,
-                      { color: palette.titleText },
-                    ]}
-                  >
-                    Stop Loss
-                  </Text>
-                </View>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.columnTitle,
+                    { color: palette.titleText },
+                  ]}
+                >
+                  Stop Loss
+                </Text>
                 {slInput.length > 0 && !slIsLivePreview ? (
                   <FastPressable
                     disabled={!protectionEditable}
-                    onPress={onClearSl}
+                    onPress={() => {
+                      setSlPointsDraft(null);
+                      if (focusedField === 'slPoints') setFocusedField(null);
+                      onClearSl();
+                    }}
                     hitSlop={8}
                     accessibilityRole="button"
                     accessibilityLabel="Clear Stop Loss"
@@ -907,10 +878,6 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                   >
                     <Ionicons name="close-circle" size={16} color={eyebrowColor} />
                   </FastPressable>
-                ) : slIsLivePreview ? (
-                  <View style={[styles.livePill, { backgroundColor: palette.chipBg }]}>
-                    <Text style={[styles.livePillText, { color: palette.unitText }]}>LIVE</Text>
-                  </View>
                 ) : null}
               </View>
 
@@ -918,18 +885,26 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 style={[
                   styles.stepperRow,
                   {
-                    minHeight: compact ? 38 : 42,
-                    borderRadius: 11,
-                    borderWidth: slInvalid || focusedField === 'sl' ? 1.25 : 1,
+                    minHeight: compact ? 36 : 40,
+                    borderRadius: 8,
+                    borderWidth: 1,
                     borderColor: slInputBorderColor,
-                    backgroundColor: protectionEditable ? recessedBg : palette.inputDisabledBg,
+                    backgroundColor: !protectionEditable
+                      ? palette.inputDisabledBg
+                      : slInvalid
+                        ? palette.slSurfaceBg
+                        : recessedBg,
                   },
                 ]}
               >
                 {onStepSl ? (
                   <FastPressable
                     disabled={!protectionEditable}
-                    onPress={() => onStepSl(-1)}
+                    onPress={() => {
+                      setSlPointsDraft(null);
+                      if (focusedField === 'slPoints') setFocusedField(null);
+                      onStepSl(-1);
+                    }}
                     hitSlop={4}
                     accessibilityRole="button"
                     accessibilityLabel="Decrease Stop Loss"
@@ -937,9 +912,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                     style={[
                       styles.protectionStepper,
                       {
-                        width: compact ? 30 : 34,
-                        borderRightWidth: 1, borderRightColor: dividerColor,
-                        backgroundColor: palette.stepperBtnBg,
+                        width: compact ? 28 : 30,
                         opacity: protectionEditable ? 1 : 0.35,
                       },
                     ]}
@@ -963,13 +936,17 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                     monoInputStyle,
                     styles.protectionInput,
                     {
-                      minHeight: compact ? 38 : 42,
+                      minHeight: compact ? 36 : 40,
                       fontSize: compact ? FONT_SIZE.sm : FONT_SIZE.md,
                       color: !protectionEditable ? palette.inputDisabledText : slIsLivePreview && focusedField !== 'sl' ? palette.metaText : palette.inputText,
                     },
                   ]}
-                  onChangeText={onSlChange}
+                  onChangeText={(text) => {
+                    setSlPointsDraft(null);
+                    onSlChange(text);
+                  }}
                   onFocus={() => {
+                    setSlPointsDraft(null);
                     setFocusedField('sl');
                     onSlFocusChange?.(true);
                   }}
@@ -981,7 +958,11 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 {onStepSl ? (
                   <FastPressable
                     disabled={!protectionEditable}
-                    onPress={() => onStepSl(1)}
+                    onPress={() => {
+                      setSlPointsDraft(null);
+                      if (focusedField === 'slPoints') setFocusedField(null);
+                      onStepSl(1);
+                    }}
                     hitSlop={4}
                     accessibilityRole="button"
                     accessibilityLabel="Increase Stop Loss"
@@ -989,9 +970,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                     style={[
                       styles.protectionStepper,
                       {
-                        width: compact ? 30 : 34,
-                        borderLeftWidth: 1, borderLeftColor: dividerColor,
-                        backgroundColor: palette.stepperBtnBg,
+                        width: compact ? 28 : 30,
                         opacity: protectionEditable ? 1 : 0.35,
                       },
                     ]}
@@ -1001,69 +980,69 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 ) : null}
               </View>
 
+              {/* Stop Loss Points Input + points unit label (bidirectional Price <-> Points sync) */}
+              <View
+                style={[
+                  styles.pointsRow,
+                  {
+                    minHeight: compact ? 32 : 36,
+                    borderColor: slPointsBorderColor,
+                    backgroundColor: pointsEditable ? recessedBg : palette.inputDisabledBg,
+                    opacity: pointsEditable ? 1 : 0.6,
+                  },
+                ]}
+              >
+                <TextInput
+                  value={slPointsValue}
+                  editable={pointsEditable}
+                  keyboardType="number-pad"
+                  returnKeyType="done"
+                  selectTextOnFocus
+                  autoCorrect={false}
+                  spellCheck={false}
+                  accessibilityLabel="Stop Loss points"
+                  placeholder="0"
+                  placeholderTextColor={palette.inputPlaceholder}
+                  style={[
+                    monoInputStyle,
+                    styles.pointsInput,
+                    {
+                      minHeight: compact ? 32 : 36,
+                      fontSize: FONT_SIZE.sm,
+                      color: pointsEditable ? palette.inputText : palette.inputDisabledText,
+                    },
+                  ]}
+                  onChangeText={(text) => {
+                    const clean = text.replace(/\D/g, '');
+                    setSlPointsDraft(clean);
+                    onSlPointsChange(clean);
+                  }}
+                  onFocus={() => {
+                    setFocusedField('slPoints');
+                    setSlPointsDraft(slPointsDisplay);
+                  }}
+                  onBlur={() => {
+                    setFocusedField(null);
+                    setSlPointsDraft(null);
+                  }}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.pointsUnit,
+                    { color: pointsEditable ? palette.unitText : palette.inputDisabledText },
+                  ]}
+                >
+                  points
+                </Text>
+              </View>
+
               {slInvalid && slViolationHint ? (
                 <View style={styles.hintRow}>
                   <Ionicons name="alert-circle-outline" size={11} color={palette.inlineErrorText} />
                   <Text style={[styles.hintText, { color: palette.inlineErrorText }]}>{slViolationHint}</Text>
                 </View>
               ) : null}
-
-              {canUseProtectionPresets && onApplySlPreset && protectionEditable ? (
-                <View style={styles.presetRow}>
-                  {PROTECTION_PRESET_PIPS.map((pips) => {
-                    const isActivePreset = !slIsLivePreview && slImpact != null && Math.abs(slImpact.pipsFromMarket - pips) < 0.6;
-                    return (
-                      <FastPressable
-                        key={pips}
-                        disabled={isSubmitting}
-                        onPress={() => onApplySlPreset(pips)}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Stop Loss preset ${slPresetPrefix}${pips} pips`}
-                        accessibilityState={{ selected: isActivePreset, disabled: isSubmitting }}
-                        style={[
-                          styles.presetChip,
-                          {
-                            minHeight: compact ? 24 : 26,
-                            backgroundColor: isActivePreset ? palette.slSoftBadgeBg : palette.presetChipBg,
-                            borderColor: isActivePreset ? palette.slSurfaceBorder : palette.presetChipBorder,
-                          },
-                        ]}
-                      >
-                        <Text
-                          numberOfLines={1}
-                          adjustsFontSizeToFit
-                          minimumFontScale={0.78}
-                          style={[
-                            styles.presetChipText,
-                            { color: isActivePreset ? palette.slSoftBadgeText : palette.slAccent },
-                          ]}
-                        >
-                          {`${slPresetPrefix}${pips}`}
-                        </Text>
-                      </FastPressable>
-                    );
-                  })}
-                </View>
-              ) : null}
-
-              <View style={styles.telemetryRow}>
-                <Text numberOfLines={1} style={[styles.telemetryMuted, { color: palette.unitText }]}>
-                  {slImpact && !slIsLivePreview ? `${slImpact.pointsFromMarket} pts` : 'Not set'}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.telemetryAmount,
-                    {
-                      color: showSlImpact && slImpact && slImpact.estAmount !== null
-                        ? (slImpact.estAmount >= 0 ? palette.profitText : palette.lossText)
-                        : palette.unitText,
-                    },
-                  ]}
-                >
-                  {showSlImpact && slImpact && slImpact.estAmount !== null ? `${slImpact.estSign}$${Math.abs(slImpact.estAmount).toFixed(2)}` : '—'}
-                </Text>
-              </View>
             </View>
 
             <View style={[styles.verticalDivider, { backgroundColor: dividerColor }]} />
@@ -1072,31 +1051,31 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
             <View
               style={[
                 styles.protectionColumn,
+                styles.protectionColumnRight,
                 {
-                  paddingHorizontal: compact ? 8 : 10,
-                  paddingVertical: compact ? 8 : 10,
-                  gap: compact ? 5 : 7,
-                  backgroundColor: tpColumnActive ? palette.tpSurfaceBg : palette.cardBg,
+                  paddingBottom: compact ? 8 : 10,
+                  gap: compact ? 5 : 6,
                 },
               ]}
             >
               <View style={styles.columnHeaderRow}>
-                <View style={styles.columnTitleGroup}>
-                  <View style={[styles.semanticDot, { backgroundColor: palette.tpAccent }]} />
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.columnTitle,
-                      { color: palette.titleText },
-                    ]}
-                  >
-                    Take Profit
-                  </Text>
-                </View>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.columnTitle,
+                    { color: palette.titleText },
+                  ]}
+                >
+                  Take Profit
+                </Text>
                 {tpInput.length > 0 && !tpIsLivePreview ? (
                   <FastPressable
                     disabled={!protectionEditable}
-                    onPress={onClearTp}
+                    onPress={() => {
+                      setTpPointsDraft(null);
+                      if (focusedField === 'tpPoints') setFocusedField(null);
+                      onClearTp();
+                    }}
                     hitSlop={8}
                     accessibilityRole="button"
                     accessibilityLabel="Clear Take Profit"
@@ -1105,10 +1084,6 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                   >
                     <Ionicons name="close-circle" size={16} color={eyebrowColor} />
                   </FastPressable>
-                ) : tpIsLivePreview ? (
-                  <View style={[styles.livePill, { backgroundColor: palette.chipBg }]}>
-                    <Text style={[styles.livePillText, { color: palette.unitText }]}>LIVE</Text>
-                  </View>
                 ) : null}
               </View>
 
@@ -1116,18 +1091,26 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 style={[
                   styles.stepperRow,
                   {
-                    minHeight: compact ? 38 : 42,
-                    borderRadius: 11,
-                    borderWidth: tpInvalid || focusedField === 'tp' ? 1.25 : 1,
+                    minHeight: compact ? 36 : 40,
+                    borderRadius: 8,
+                    borderWidth: 1,
                     borderColor: tpInputBorderColor,
-                    backgroundColor: protectionEditable ? recessedBg : palette.inputDisabledBg,
+                    backgroundColor: !protectionEditable
+                      ? palette.inputDisabledBg
+                      : tpInvalid
+                        ? palette.tpSurfaceBg
+                        : recessedBg,
                   },
                 ]}
               >
                 {onStepTp ? (
                   <FastPressable
                     disabled={!protectionEditable}
-                    onPress={() => onStepTp(-1)}
+                    onPress={() => {
+                      setTpPointsDraft(null);
+                      if (focusedField === 'tpPoints') setFocusedField(null);
+                      onStepTp(-1);
+                    }}
                     hitSlop={4}
                     accessibilityRole="button"
                     accessibilityLabel="Decrease Take Profit"
@@ -1135,9 +1118,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                     style={[
                       styles.protectionStepper,
                       {
-                        width: compact ? 30 : 34,
-                        borderRightWidth: 1, borderRightColor: dividerColor,
-                        backgroundColor: palette.stepperBtnBg,
+                        width: compact ? 28 : 30,
                         opacity: protectionEditable ? 1 : 0.35,
                       },
                     ]}
@@ -1161,13 +1142,17 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                     monoInputStyle,
                     styles.protectionInput,
                     {
-                      minHeight: compact ? 38 : 42,
+                      minHeight: compact ? 36 : 40,
                       fontSize: compact ? FONT_SIZE.sm : FONT_SIZE.md,
                       color: !protectionEditable ? palette.inputDisabledText : tpIsLivePreview && focusedField !== 'tp' ? palette.metaText : palette.inputText,
                     },
                   ]}
-                  onChangeText={onTpChange}
+                  onChangeText={(text) => {
+                    setTpPointsDraft(null);
+                    onTpChange(text);
+                  }}
                   onFocus={() => {
+                    setTpPointsDraft(null);
                     setFocusedField('tp');
                     onTpFocusChange?.(true);
                   }}
@@ -1179,7 +1164,11 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 {onStepTp ? (
                   <FastPressable
                     disabled={!protectionEditable}
-                    onPress={() => onStepTp(1)}
+                    onPress={() => {
+                      setTpPointsDraft(null);
+                      if (focusedField === 'tpPoints') setFocusedField(null);
+                      onStepTp(1);
+                    }}
                     hitSlop={4}
                     accessibilityRole="button"
                     accessibilityLabel="Increase Take Profit"
@@ -1187,9 +1176,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                     style={[
                       styles.protectionStepper,
                       {
-                        width: compact ? 30 : 34,
-                        borderLeftWidth: 1, borderLeftColor: dividerColor,
-                        backgroundColor: palette.stepperBtnBg,
+                        width: compact ? 28 : 30,
                         opacity: protectionEditable ? 1 : 0.35,
                       },
                     ]}
@@ -1199,91 +1186,79 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 ) : null}
               </View>
 
+              {/* Take Profit Points Input + points unit label (bidirectional Price <-> Points sync) */}
+              <View
+                style={[
+                  styles.pointsRow,
+                  {
+                    minHeight: compact ? 32 : 36,
+                    borderColor: tpPointsBorderColor,
+                    backgroundColor: pointsEditable ? recessedBg : palette.inputDisabledBg,
+                    opacity: pointsEditable ? 1 : 0.6,
+                  },
+                ]}
+              >
+                <TextInput
+                  value={tpPointsValue}
+                  editable={pointsEditable}
+                  keyboardType="number-pad"
+                  returnKeyType="done"
+                  selectTextOnFocus
+                  autoCorrect={false}
+                  spellCheck={false}
+                  accessibilityLabel="Take Profit points"
+                  placeholder="0"
+                  placeholderTextColor={palette.inputPlaceholder}
+                  style={[
+                    monoInputStyle,
+                    styles.pointsInput,
+                    {
+                      minHeight: compact ? 32 : 36,
+                      fontSize: FONT_SIZE.sm,
+                      color: pointsEditable ? palette.inputText : palette.inputDisabledText,
+                    },
+                  ]}
+                  onChangeText={(text) => {
+                    const clean = text.replace(/\D/g, '');
+                    setTpPointsDraft(clean);
+                    onTpPointsChange(clean);
+                  }}
+                  onFocus={() => {
+                    setFocusedField('tpPoints');
+                    setTpPointsDraft(tpPointsDisplay);
+                  }}
+                  onBlur={() => {
+                    setFocusedField(null);
+                    setTpPointsDraft(null);
+                  }}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.pointsUnit,
+                    { color: pointsEditable ? palette.unitText : palette.inputDisabledText },
+                  ]}
+                >
+                  points
+                </Text>
+              </View>
+
               {tpInvalid && tpViolationHint ? (
                 <View style={styles.hintRow}>
                   <Ionicons name="alert-circle-outline" size={11} color={palette.inlineErrorText} />
                   <Text style={[styles.hintText, { color: palette.inlineErrorText }]}>{tpViolationHint}</Text>
                 </View>
               ) : null}
-
-              {canUseProtectionPresets && onApplyTpPreset && protectionEditable ? (
-                <View style={styles.presetRow}>
-                  {PROTECTION_PRESET_PIPS.map((pips) => {
-                    const isActivePreset = !tpIsLivePreview && tpImpact != null && Math.abs(tpImpact.pipsFromMarket - pips) < 0.6;
-                    return (
-                      <FastPressable
-                        key={pips}
-                        disabled={isSubmitting}
-                        onPress={() => onApplyTpPreset(pips)}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Take Profit preset ${tpPresetPrefix}${pips} pips`}
-                        accessibilityState={{ selected: isActivePreset, disabled: isSubmitting }}
-                        style={[
-                          styles.presetChip,
-                          {
-                            minHeight: compact ? 24 : 26,
-                            backgroundColor: isActivePreset ? palette.tpSoftBadgeBg : palette.presetChipBg,
-                            borderColor: isActivePreset ? palette.tpSurfaceBorder : palette.presetChipBorder,
-                          },
-                        ]}
-                      >
-                        <Text
-                          numberOfLines={1}
-                          adjustsFontSizeToFit
-                          minimumFontScale={0.78}
-                          style={[
-                            styles.presetChipText,
-                            { color: isActivePreset ? palette.tpSoftBadgeText : palette.tpAccent },
-                          ]}
-                        >
-                          {`${tpPresetPrefix}${pips}`}
-                        </Text>
-                      </FastPressable>
-                    );
-                  })}
-                </View>
-              ) : null}
-
-              <View style={styles.telemetryRow}>
-                <Text numberOfLines={1} style={[styles.telemetryMuted, { color: palette.unitText }]}>
-                  {tpImpact && !tpIsLivePreview ? `${tpImpact.pointsFromMarket} pts` : 'Not set'}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.telemetryAmount,
-                    {
-                      color: showTpImpact && tpImpact && tpImpact.estAmount !== null
-                        ? (tpImpact.estAmount >= 0 ? palette.profitText : palette.lossText)
-                        : palette.unitText,
-                    },
-                  ]}
-                >
-                  {showTpImpact && tpImpact && tpImpact.estAmount !== null ? `${tpImpact.estSign}$${Math.abs(tpImpact.estAmount).toFixed(2)}` : '—'}
-                </Text>
-              </View>
             </View>
-          </View>
           </View>
         </View>
       ) : null}
 
-      {/* Order Parameters Card with pending fields, volume, and comment. */}
-      <View
-        style={[
-          cardShadow,
-          { borderRadius: 16, backgroundColor: palette.cardBg },
-        ]}
-      >
-        <View
-          style={[
-            styles.card,
-            { borderColor: cardBorder, backgroundColor: palette.cardBg },
-          ]}
-        >
+      {/* Plane Order Parameters section (pending fields, volume, and comment — no card box or shadow). */}
+      <View style={styles.planeGroup}>
         {isPendingOrder ? (
           <>
-            <View style={[styles.paramsSection, { paddingVertical: 12 }]}>
+            <View style={[styles.paramsSection, { paddingVertical: 8 }]}>
               <View style={styles.fieldGroup}>
                 <View style={styles.fieldHeaderRow}>
                   <Text style={eyebrowStyle}>ORDER PRICE</Text>
@@ -1496,8 +1471,8 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
           style={[
             styles.paramsSection,
             {
-              paddingTop: compact ? 8 : 11,
-              paddingBottom: compact ? 9 : 11,
+              paddingTop: compact ? 6 : 8,
+              paddingBottom: compact ? 4 : 6,
               gap: compact ? 6 : 8,
             },
           ]}
@@ -1505,22 +1480,15 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
           <View style={styles.volumeHeaderRow}>
             <View style={styles.volumeHeaderLeft}>
               <Text style={eyebrowStyle}>VOLUME</Text>
-              <View
+              <Text
+                numberOfLines={1}
                 style={[
-                  styles.contractChip,
-                  { backgroundColor: palette.chipBg },
+                  styles.contractChipText,
+                  { color: palette.titleText },
                 ]}
               >
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.contractChipText,
-                    { color: palette.chipText },
-                  ]}
-                >
-                  {contractVolumeChip}
-                </Text>
-              </View>
+                {contractVolumeChip}
+              </Text>
               {showDeltaBadge ? (
                 <View
                   style={[
@@ -1553,12 +1521,8 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 accessibilityLabel="Switch to Partial Close"
                 accessibilityState={{ disabled: isSubmitting }}
                 style={[
-                  styles.partialClosePill,
-                  {
-                    backgroundColor: palette.partialCloseBg,
-                    borderColor: palette.partialCloseBorder,
-                    opacity: isSubmitting ? 0.45 : 1,
-                  },
+                  styles.partialCloseLink,
+                  { opacity: isSubmitting ? 0.45 : 1 },
                 ]}
               >
                 <Text
@@ -1580,8 +1544,8 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
               styles.stepperRow,
               styles.volumeStepperRow,
               {
-                minHeight: compact ? 40 : 44,
-                borderRadius: 11,
+                minHeight: compact ? 38 : 42,
+                borderRadius: 8,
                 borderColor: volumeBorderColor,
                 backgroundColor: volumeReadOnly ? palette.inputDisabledBg : recessedBg,
               },
@@ -1596,11 +1560,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
               accessibilityState={{ disabled: steppersDisabled }}
               style={[
                 styles.volumeStepper,
-                {
-                  borderRightWidth: 1, borderRightColor: dividerColor,
-                  backgroundColor: palette.stepperBtnBg,
-                  opacity: steppersDisabled ? 0.35 : 1,
-                },
+                { opacity: steppersDisabled ? 0.35 : 1 },
               ]}
             >
               <Ionicons name="remove" size={18} color={palette.inputText} />
@@ -1619,8 +1579,8 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 monoInputStyle,
                 styles.volumeInput,
                 {
-                  minHeight: compact ? 40 : 44,
-                  fontSize: FONT_SIZE.title,
+                  minHeight: compact ? 38 : 42,
+                  fontSize: FONT_SIZE.titleSm,
                   color: volumeReadOnly ? palette.inputDisabledText : palette.inputText,
                 },
               ]}
@@ -1641,11 +1601,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
               accessibilityState={{ disabled: steppersDisabled }}
               style={[
                 styles.volumeStepper,
-                {
-                  borderLeftWidth: 1, borderLeftColor: dividerColor,
-                  backgroundColor: palette.stepperBtnBg,
-                  opacity: steppersDisabled ? 0.35 : 1,
-                },
+                { opacity: steppersDisabled ? 0.35 : 1 },
               ]}
             >
               <Ionicons name="add" size={18} color={palette.inputText} />
@@ -1654,11 +1610,13 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
         </View>
 
         {/* Subtle integrated Comment row (capped at 31 chars) */}
-        <View style={[styles.hairline, { backgroundColor: dividerColor }]} />
         <View
           style={[
             styles.commentRow,
-            { minHeight: compact ? 38 : 42 },
+            {
+              minHeight: compact ? 36 : 40,
+              borderBottomColor: focusedField === 'comment' ? palette.inputFocusBorder : dividerColor,
+            },
           ]}
         >
           <Ionicons name="create-outline" size={16} color={eyebrowColor} />
@@ -1671,7 +1629,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
             placeholderTextColor={palette.inputPlaceholder}
             style={[
               styles.commentInput,
-              { minHeight: compact ? 38 : 42, color: palette.inputText },
+              { minHeight: compact ? 36 : 40, color: palette.inputText },
             ]}
             onChangeText={onCommentChange}
             onFocus={() => setFocusedField('comment')}
@@ -1680,7 +1638,6 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
           {focusedField === 'comment' || commentInput.length > 0 ? (
             <Text style={[styles.commentCounter, { color: palette.unitText }]}>{`${commentInput.length}/31`}</Text>
           ) : null}
-        </View>
         </View>
       </View>
 
@@ -1717,25 +1674,20 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
 
 const styles = StyleSheet.create({
   root: {
-    gap: 11,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    gap: 10,
   },
-  card: {
-    borderRadius: 16,
-    borderWidth: 1,
-    overflow: 'hidden',
+  planeSection: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  cardShadowLight: {
-    borderRadius: 16,
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.07,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 2,
+  planeGroup: {
+    gap: 4,
   },
   segmentTrack: {
-    minHeight: 42,
+    minHeight: 38,
     flexDirection: 'row',
-    borderRadius: 13,
+    borderRadius: 10,
     padding: 3,
     borderWidth: 1,
     gap: 3,
@@ -1746,29 +1698,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    minHeight: 34,
+    minHeight: 30,
   },
   segmentButton: {
     flex: 1,
-    minHeight: 34,
+    minHeight: 30,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    borderRadius: 10,
+    borderRadius: 8,
     borderWidth: 1,
   },
   segmentLabelActive: {
     fontSize: FONT_SIZE.sm,
     fontWeight: FONT_WEIGHT.semibold,
     includeFontPadding: false,
-  },
-  segmentShadowLight: {
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.08,
-    shadowRadius: 5,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: 1,
   },
   ticketTag: {
     paddingHorizontal: 6,
@@ -1784,8 +1729,7 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   protectionHeader: {
-    paddingHorizontal: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 0,
   },
   protectionHeaderRow: {
     flexDirection: 'row',
@@ -1808,7 +1752,7 @@ const styles = StyleSheet.create({
   },
   rrBadge: {
     paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingVertical: 2,
     borderRadius: 999,
     borderWidth: 1,
   },
@@ -1819,22 +1763,11 @@ const styles = StyleSheet.create({
     fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
   },
-  livePreviewTag: {
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  livePreviewText: {
-    fontSize: FONT_SIZE.nano,
-    fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: 0.5,
-    includeFontPadding: false,
-  },
   rrBarRow: {
     flexDirection: 'row',
     height: 3,
     gap: 2,
-    marginTop: 8,
+    marginTop: 6,
     borderRadius: 2,
     overflow: 'hidden',
   },
@@ -1848,26 +1781,22 @@ const styles = StyleSheet.create({
   protectionColumn: {
     flex: 1,
   },
+  protectionColumnLeft: {
+    paddingRight: 10,
+  },
+  protectionColumnRight: {
+    paddingLeft: 10,
+  },
   verticalDivider: {
-    width: 1,
+    width: StyleSheet.hairlineWidth,
+    marginVertical: 2,
   },
   columnHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 4,
-    minHeight: 20,
-  },
-  columnTitleGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexShrink: 1,
-  },
-  semanticDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
+    minHeight: 18,
   },
   columnTitle: {
     fontSize: FONT_SIZE.xs,
@@ -1875,24 +1804,13 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
     flexShrink: 1,
   },
-  livePill: {
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 4,
-  },
-  livePillText: {
-    fontSize: FONT_SIZE.nano,
-    fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: 0.4,
-    includeFontPadding: false,
-  },
   stepperRow: {
     flexDirection: 'row',
     alignItems: 'stretch',
     overflow: 'hidden',
   },
   protectionStepper: {
-    width: 34,
+    width: 30,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1900,6 +1818,26 @@ const styles = StyleSheet.create({
     flex: 1,
     textAlign: 'center',
     paddingHorizontal: 2,
+  },
+  pointsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 8,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  pointsInput: {
+    flex: 1,
+    paddingLeft: 10,
+    paddingRight: 6,
+    textAlign: 'left',
+  },
+  pointsUnit: {
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
+    paddingRight: 10,
+    includeFontPadding: false,
   },
   hintRow: {
     flexDirection: 'row',
@@ -1912,48 +1850,9 @@ const styles = StyleSheet.create({
     fontWeight: FONT_WEIGHT.medium,
     includeFontPadding: false,
   },
-  presetRow: {
-    flexDirection: 'row',
-    gap: 4,
-  },
-  presetChip: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 7,
-    borderWidth: 1,
-    paddingHorizontal: 2,
-  },
-  presetChipText: {
-    fontFamily: FONT_FAMILY.mono,
-    fontSize: FONT_SIZE.nano,
-    fontWeight: FONT_WEIGHT.semibold,
-    fontVariant: TABULAR_NUMS,
-    includeFontPadding: false,
-  },
-  telemetryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-  },
-  telemetryMuted: {
-    fontFamily: FONT_FAMILY.mono,
-    fontSize: FONT_SIZE.nano,
-    fontWeight: FONT_WEIGHT.regular,
-    fontVariant: TABULAR_NUMS,
-    includeFontPadding: false,
-  },
-  telemetryAmount: {
-    fontFamily: FONT_FAMILY.mono,
-    fontSize: FONT_SIZE.nano,
-    fontWeight: FONT_WEIGHT.bold,
-    fontVariant: TABULAR_NUMS,
-    includeFontPadding: false,
-  },
   paramsSection: {
-    paddingHorizontal: 14,
-    gap: 10,
+    paddingHorizontal: 0,
+    gap: 8,
   },
   fieldGroup: {
     gap: 6,
@@ -1964,26 +1863,26 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   pendingInputBox: {
-    minHeight: 40,
+    minHeight: 38,
     justifyContent: 'center',
-    borderRadius: 10,
+    borderRadius: 8,
     borderWidth: 1,
     paddingHorizontal: 12,
   },
   expiryTrack: {
-    minHeight: 38,
+    minHeight: 36,
     flexDirection: 'row',
-    borderRadius: 10,
+    borderRadius: 8,
     borderWidth: 1,
     padding: 3,
     gap: 3,
   },
   expirySegment: {
     flex: 1,
-    minHeight: 32,
+    minHeight: 30,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 7,
+    borderRadius: 6,
     borderWidth: 1,
   },
   expiryQuickRow: {
@@ -1993,21 +1892,21 @@ const styles = StyleSheet.create({
   },
   expiryPickerButton: {
     flex: 1,
-    minHeight: 38,
+    minHeight: 36,
     justifyContent: 'center',
     paddingHorizontal: 12,
-    borderRadius: 10,
+    borderRadius: 8,
     borderWidth: 1,
   },
   expiryQuickChip: {
-    minHeight: 38,
+    minHeight: 36,
     justifyContent: 'center',
     paddingHorizontal: 11,
-    borderRadius: 10,
+    borderRadius: 8,
     borderWidth: 1,
   },
   iosPickerBox: {
-    borderRadius: 10,
+    borderRadius: 8,
     borderWidth: 1,
     paddingHorizontal: 6,
     paddingVertical: 4,
@@ -2040,14 +1939,14 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   contractChip: {
-    paddingHorizontal: 7,
+    paddingHorizontal: 6,
     paddingVertical: 2,
-    borderRadius: 6,
+    borderRadius: 5,
   },
   contractChipText: {
     fontFamily: FONT_FAMILY.mono,
     fontSize: FONT_SIZE.micro,
-    fontWeight: FONT_WEIGHT.medium,
+    fontWeight: FONT_WEIGHT.semibold,
     fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
   },
@@ -2061,14 +1960,11 @@ const styles = StyleSheet.create({
     fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
   },
-  partialClosePill: {
+  partialCloseLink: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
+    paddingVertical: 2,
   },
   partialCloseText: {
     fontSize: FONT_SIZE.xs,
@@ -2079,8 +1975,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   volumeStepper: {
-    width: 48,
-    minHeight: 40,
+    width: 44,
+    minHeight: 38,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2090,13 +1986,14 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   hairline: {
-    height: 1,
+    height: StyleSheet.hairlineWidth,
   },
   commentRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,
-    paddingHorizontal: 14,
+    paddingHorizontal: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   commentInput: {
     flex: 1,
@@ -2112,15 +2009,15 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   dockRoot: {
-    gap: 10,
+    gap: 8,
   },
   dockBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     justifyContent: 'flex-start',
-    paddingHorizontal: 14,
-    borderRadius: 12,
+    paddingHorizontal: 12,
+    borderRadius: 10,
     borderWidth: 1,
   },
   dockBannerText: {
@@ -2130,7 +2027,7 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   dockPrimaryOuter: {
-    borderRadius: 14,
+    borderRadius: 10,
     borderWidth: 1,
     overflow: 'hidden',
   },
@@ -2156,7 +2053,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
     paddingHorizontal: 12,
-    borderRadius: 12,
+    borderRadius: 10,
     borderWidth: 1,
   },
   dockMarketText: {
@@ -2170,7 +2067,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     paddingHorizontal: 16,
-    borderRadius: 14,
+    borderRadius: 10,
     borderWidth: 1,
   },
 });

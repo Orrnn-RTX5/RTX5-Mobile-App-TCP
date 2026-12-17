@@ -66,6 +66,7 @@ export type ExecutableQuoteInput = {
   stale?: boolean;
   tradable?: boolean;
   degraded?: boolean;
+  sourceMismatch?: boolean;
   marketState?: string;
 };
 
@@ -123,8 +124,14 @@ export const resolveQuoteActionAvailability = (
   // Explicit `degraded: true` flag -> `'degraded_quote'`.
   if (quote.degraded === true) return { allowed: false, reason: 'degraded_quote' };
 
-  // Explicit `tradable: false` or non-open `marketState` -> `'not_tradable'`.
-  if (quote.tradable === false || !isQuoteMarketStateExecutable(quote.marketState)) return { allowed: false, reason: 'not_tradable' };
+  // Explicit `tradable: false`, `source_mismatch: true`, or non-open `marketState` -> `'not_tradable'`.
+  if (
+    quote.tradable === false ||
+    quote.sourceMismatch === true ||
+    !isQuoteMarketStateExecutable(quote.marketState)
+  ) {
+    return { allowed: false, reason: 'not_tradable' };
+  }
 
   // Only live `'websocket'` quotes can execute trades; REST snapshots fail closed as `'snapshot_only'`.
   if (quote.transport !== 'websocket') {

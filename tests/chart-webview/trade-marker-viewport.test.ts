@@ -39,8 +39,14 @@ test('trade markers reposition from their real price on every visible-range chan
 
   assertSourceContains(
     repositionBody,
-    /resolveAnchoredOverlayLabelLane\(_overlayLabelLayer, false\)[\s\S]*resolveAnchoredOverlayLabelLane\(_overlayLabelLayer, true\)[\s\S]*applyAnchoredOverlayLabelLane\([\s\S]*isOpenPosition \? openPositionLabelLane : anchoredLabelLane/,
-    'reposition pass must keep open-position labels in the left lane and other trade labels in their existing lane',
+    /resolveAnchoredOverlayLabelLane\(_overlayLabelLayer, false\)[\s\S]*resolveAnchoredOverlayLabelLane\(_overlayLabelLayer, true\)[\s\S]*isStopLossOrTakeProfit = typeof isStopLossOrTakeProfitOverlayLine === 'function'[\s\S]*var isLeftAnchored = isOpenPosition \|\| isStopLossOrTakeProfit[\s\S]*applyAnchoredOverlayLabelLane\([\s\S]*isLeftAnchored \? openPositionLabelLane : anchoredLabelLane,[\s\S]*isLeftAnchored \? 'left' : 'center'/,
+    'reposition pass must keep open-position and SL/TP labels in the left lane and other trade labels in their existing lane',
+  );
+
+  assertSourceContains(
+    source,
+    /function isStopLossOrTakeProfitOverlayLine\(line\) \{[\s\S]*order-sl-[\s\S]*chart-trade-sl-preview[\s\S]*chart-trade-tp-preview/,
+    'SL/TP detection must cover persisted and preview protection line ids',
   );
 
   assertSourceContains(
@@ -430,6 +436,7 @@ test('clustered open-position right-axis price boxes never blink between refresh
     'formatOverlayClusterPnl',
     'resolveOpenPositionOverlapClusters',
     'applyOpenPositionBoxOverlapVisibility',
+    'isStopLossOrTakeProfitOverlayLine',
     'resolveOverlayDomLineBorderStyle',
     'renderAnchoredTradeLine',
     'refreshOverlayDomLabels',
@@ -524,4 +531,247 @@ test('clustered open-position right-axis price boxes never blink between refresh
     assert.equal(nodes['label:anchored:open-200'].childNodes[0].style.color, '#2962FF');
     assert.equal(nodes['label:anchored:open-200'].childNodes[2].style.color, '#EF5350');
   }
+});
+
+// SL/TP labels must sit flush left like open BUY/SELL labels, in both the full
+// refresh pass and the pan/zoom reposition pass, while other anchored labels
+// (live-ask) keep the centred lane. This also covers SL/TP lines matched by
+// drag key or side label text instead of by id. 420px chart, 360px pane: left lane is
+// left:6px/width:348px, centred lane is left:50px/width:260px.
+test('SL/TP labels render flush left like open positions in refresh and reposition, while live-ask stays centred', () => {
+  class FakeElement {
+    className = '';
+    textContent = '';
+    nodeName = 'DIV';
+    nodeType = 1;
+    style: Record<string, string> = {};
+    attrs: Record<string, string> = {};
+    childNodes: FakeElement[] = [];
+    parentNode: FakeElement | null = null;
+    clientWidth = 420;
+    constructor(tag = 'div') {
+      this.nodeName = tag.toUpperCase();
+    }
+    get firstChild() {
+      return this.childNodes[0] ?? null;
+    }
+    setAttribute(name: string, value: string) {
+      this.attrs[name] = value;
+    }
+    removeAttribute(name: string) {
+      delete this.attrs[name];
+    }
+    appendChild(child: FakeElement) {
+      child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    }
+    removeChild(child: FakeElement) {
+      const idx = this.childNodes.indexOf(child);
+      if (idx >= 0) this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+      return child;
+    }
+  }
+
+  const layer = new FakeElement('div');
+  const coordByPrice = new Map<number, number>([
+    [1010, 100],
+    [1000, 140],
+    [1025, 60],
+    [990, 180],
+    [1040, 220],
+    [980, 260],
+    [1050, 300],
+    [1060, 340],
+    [995, 115],
+    [1030, 75],
+    [975, 275],
+    [1045, 235],
+    [985, 195],
+    [1020, 85],
+  ]);
+
+  const context: Record<string, any> = {
+    document: { createElement: (tag: string) => new FakeElement(tag) },
+    series: {
+      priceToCoordinate: (price: number) => coordByPrice.get(price) ?? 200,
+    },
+    _overlayLabelLayer: layer,
+    _overlayDomNodesByKey: Object.create(null),
+    _overlayPriceLinesByDragKey: Object.create(null),
+    _overlayPayload: { priceLines: [] },
+    _appliedOverlayPayload: { priceLines: [] },
+    activeTradeLineDrag: null,
+    lastChartBackgroundColor: '#0E1014',
+    OVERLAY_LABEL_LINE_HEIGHT: 14,
+    OVERLAY_LABEL_LINE_GAP: 2,
+    OVERLAY_LABEL_HEIGHT: 18,
+    OVERLAY_LABEL_GAP: 4,
+    OVERLAY_POSITION_BOX_HEIGHT: 18,
+    OVERLAY_ANCHORED_LABEL_LEFT: 6,
+    OVERLAY_ANCHORED_LABEL_LANE_WIDTH: 260,
+    OVERLAY_ANCHORED_LABEL_RIGHT_PADDING: 16,
+    OVERLAY_OPEN_POSITION_LABEL_MAX_LEFT: 6,
+    OVERLAY_OPEN_POSITION_LABEL_LEFT_RATIO: 0,
+    resolvePrimaryPaneMetrics: () => ({ chartWidth: 420, leftAxisWidth: 0, paneWidth: 360, paneHeight: 400 }),
+    resolveMarketPriceScaleAxisMetrics: () => ({ axisLeft: 360, axisWidth: 60 }),
+    resolvePositionBoxGap: () => 4,
+    ensureOverlayLabelLayer: () => layer,
+    renderFallbackRightPriceScaleLabels() {},
+    renderTradeHistorySegmentDom() {},
+    refreshMarketPriceScaleDom() {},
+    renderMoveDirectionOverlayBadge() {},
+    hasTradeHistoryArrowMarkers: () => false,
+    isOpenPositionOverlayLine: (line: { id?: string }) =>
+      Boolean(line && typeof line.id === 'string' && line.id.startsWith('open-')),
+    resolveOpenPositionOverlapClusters: (items: any[]) =>
+      items.map(() => ({ isCluster: false, occludedLabel: false, occludedLine: false, lineOpacity: '1' })),
+    applyOpenPositionBoxOverlapVisibility: () => {},
+    applyOpenPositionLabelBadgeChrome: () => {},
+    isChartCanvasDarkTheme: () => true,
+    formatChartBrokerPrice: (price: number) => price.toFixed(2),
+    postError: (_label: string, error: Error) => {
+      throw error;
+    },
+  };
+
+  const fnNames = [
+    'isTradeStopDragKey',
+    'isPendingOrderDraftLine',
+    'shouldRenderRightAxisTradePriceBox',
+    'configureTradeStopDragHandle',
+    'upsertOverlayDomNode',
+    'pruneOverlayDomNodes',
+    'resolveTradeOverlayPaneBounds',
+    'isTradeOverlayYInsidePane',
+    'resolveAnchoredOverlayLabelLane',
+    'applyAnchoredOverlayLabelLane',
+    'isStopLossOrTakeProfitOverlayLine',
+    'applyPendingOrderDraftLabelLayout',
+    'renderPendingOrderDraftAdornment',
+    'resolveAnchoredOverlayLabelTops',
+    'resolveAnchoredOverlayRowY',
+    'parseOverlayOpenPositionSideAndLot',
+    'parseOverlayOpenPositionPnl',
+    'formatOverlayClusterLots',
+    'formatOverlayClusterPnl',
+    'resolveOverlayDomLineBorderStyle',
+    'renderAnchoredTradeLine',
+    'refreshOverlayDomLabels',
+    'repositionTradeOverlayDomNodes',
+  ];
+
+  vm.createContext(context);
+  for (const name of fnNames) {
+    const lookupKey = name === 'refreshOverlayDomLabels' ? 'refreshOverlayDomLabels(payload)' : name;
+    const body = extractFunctionBody(source, lookupKey);
+    const start = source.indexOf(`function ${name}(`);
+    const open = source.indexOf('{', start);
+    vm.runInContext(source.slice(start, open + 1) + body + '}', context);
+  }
+
+  const slTpIds = [
+    'sl-42',
+    'tp-42',
+    'order-sl-42',
+    'order-tp-42',
+    'chart-trade-sl-preview',
+    'chart-trade-tp-preview',
+  ];
+  // SL/TP variants whose ids do not match the id prefixes above: they must
+  // still sit flush left via their drag key or their side label text.
+  const slTpDragKeyIds = [
+    'protection-position-sl',
+    'protection-position-tp',
+    'protection-drag-sl',
+    'protection-drag-tp',
+  ];
+  const slTpLabelSideIds = [
+    'protection-label-sl',
+    'protection-label-tp',
+  ];
+  const allSlTpLeftIds = [...slTpIds, ...slTpDragKeyIds, ...slTpLabelSideIds];
+  const makeLine = (id: string, price: number, title: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    price,
+    color: '#2962FF',
+    title,
+    labelPlacement: 'line',
+    ...extra,
+  });
+  const payload = {
+    priceLines: [
+      makeLine('open-42', 1010, 'BUY 0.01, +10.00 USD', {
+        labelSideText: 'BUY 0.01',
+        labelValueText: '+10.00 USD',
+        labelSideColor: '#2962FF',
+        labelValueColor: '#2962FF',
+        positionSide: 'buy',
+        positionVolume: 0.01,
+      }),
+      makeLine('sl-42', 1000, 'SL, - 33.00, 165 points'),
+      makeLine('tp-42', 1025, 'TP, + 20.00, 100 points'),
+      makeLine('order-sl-42', 990, 'SL, - 11.00, 55 points'),
+      makeLine('order-tp-42', 1040, 'TP, + 22.00, 110 points'),
+      makeLine('chart-trade-sl-preview', 980, 'SL, - 33.00, 165 points'),
+      makeLine('chart-trade-tp-preview', 1050, 'TP, + 20.00, 100 points'),
+      makeLine('protection-position-sl', 995, 'SL, - 33.00, 165 points', {
+        dragKey: 'position-stop:sl:42',
+      }),
+      makeLine('protection-position-tp', 1030, 'TP, + 20.00, 100 points', {
+        dragKey: 'position-stop:tp:42',
+      }),
+      makeLine('protection-drag-sl', 975, 'SL, - 33.00, 165 points', {
+        dragKey: 'sl',
+      }),
+      makeLine('protection-drag-tp', 1045, 'TP, + 20.00, 100 points', {
+        dragKey: 'tp',
+      }),
+      makeLine('protection-label-sl', 985, 'SL, - 33.00, 165 points', {
+        labelSideText: 'SL',
+      }),
+      makeLine('protection-label-tp', 1020, 'TP, + 20.00, 100 points', {
+        labelSideText: 'TP',
+      }),
+      makeLine('live-ask', 1060, 'Ask 1050.00'),
+    ],
+  };
+  context._overlayPayload = payload;
+  context._appliedOverlayPayload = payload;
+
+  const nodes = context._overlayDomNodesByKey as Record<string, FakeElement & Record<string, any>>;
+  const assertLeftLanes = (phase: string) => {
+    const openLabel = nodes['label:anchored:open-42'];
+    assert.ok(openLabel, `${phase}: open label must exist`);
+    assert.equal(openLabel.style.left, '6px', `${phase}: open label must sit flush left`);
+    assert.equal(openLabel.style.textAlign, 'left', `${phase}: open label must be left-aligned`);
+    for (const id of allSlTpLeftIds) {
+      const label = nodes[`label:anchored:${id}`];
+      assert.ok(label, `${phase}: ${id} label must exist`);
+      assert.equal(label.style.left, '6px', `${phase}: ${id} must sit flush left like open labels`);
+      assert.equal(label.style.textAlign, 'left', `${phase}: ${id} must be left-aligned`);
+      assert.equal(label.style.padding, '0 2px 0 3px', `${phase}: ${id} must match the open-label text start column`);
+      assert.equal(label.style.boxSizing, 'border-box', `${phase}: ${id} padding must stay inside the lane width`);
+    }
+    const liveAsk = nodes['label:anchored:live-ask'];
+    assert.ok(liveAsk, `${phase}: live-ask label must exist`);
+    assert.equal(liveAsk.style.left, '50px', `${phase}: live-ask must keep the centred lane`);
+    assert.equal(liveAsk.style.textAlign, 'center', `${phase}: live-ask must stay centred`);
+  };
+
+  context.refreshOverlayDomLabels(payload);
+  assertLeftLanes('refresh');
+
+  // Force the reposition pass to recompute every lane, then verify it alone
+  // restores the same left/centred placement.
+  for (const node of Object.values(nodes)) {
+    if (node.style && ('left' in node.style || node._rtx5LastLaneKey)) {
+      node.style.left = '999px';
+      node.style.textAlign = 'center';
+      node._rtx5LastLaneKey = '';
+    }
+  }
+  context.repositionTradeOverlayDomNodes();
+  assertLeftLanes('reposition');
 });

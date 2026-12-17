@@ -88,3 +88,31 @@ test('normalizeQuoteTickTimestampToMs keeps millisecond and ISO timestamps in mi
   assert.equal(normalizeQuoteTickTimestampToMs(1713705004000), 1713705004000);
   assert.equal(normalizeQuoteTickTimestampToMs('2024-04-21T10:30:03.000Z'), 1713695403000);
 });
+
+// RULE: real quote and immutable ingest timestamps always beat mutable server/publish
+// wall-clock timestamps (`serverTimeMs` / `serverTime`) so snapshot envelopes never
+// stamp older quote entries with NOW.
+test('resolveQuoteTickTimestamp keeps quote and ingest timestamps ahead of serverTimeMs', () => {
+  assert.equal(
+    resolveQuoteTickTimestamp({
+      time: 1790241460,
+      serverTimeMs: 1790241599999,
+    }),
+    1790241460,
+  );
+  assert.equal(
+    resolveQuoteTickTimestamp({
+      ingestTimeMs: 1790241500123,
+      ingestTime: 1790241500,
+      serverTimeMs: 1790241500950,
+    }),
+    1790241500123,
+  );
+  assert.equal(
+    resolveQuoteTickTimestamp({
+      ingestTime: 1790241500,
+      serverTimeMs: 1790241500950,
+    }),
+    1790241500,
+  );
+});

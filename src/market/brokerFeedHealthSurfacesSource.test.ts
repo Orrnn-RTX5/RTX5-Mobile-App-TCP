@@ -38,9 +38,6 @@ test('authenticated price surfaces show broker-scoped outage reason, last succes
   // Read the source code of the native Chart screen.
   const chart = readSource('src/features/chart/ChartScreen.native.tsx');
 
-  // Read the source code of the Symbol Details screen.
-  const details = readSource('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx');
-
   // Read the source code of the Trade screen.
   const trade = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
 
@@ -67,9 +64,6 @@ test('authenticated price surfaces show broker-scoped outage reason, last succes
 
   // Verify ChartScreen mounts `<BrokerFeedHealthBanner>` with `latencyLabel="chart.feedHealth.retry"`.
   assert.match(chart, /<BrokerFeedHealthBanner[\s\S]*latencyLabel="chart\.feedHealth\.retry"/);
-
-  // Verify SymbolDetailsScreen mounts `<BrokerFeedHealthBanner>` with `latencyLabel="symbolDetails.feedHealth.retry"`.
-  assert.match(details, /<BrokerFeedHealthBanner[\s\S]*latencyLabel="symbolDetails\.feedHealth\.retry"/);
 
   // Verify TradeScreen references `feedHealthModel.lastSuccessAt` in its diagnostics/status logic.
   assert.match(trade, /feedHealthModel\.lastSuccessAt/);

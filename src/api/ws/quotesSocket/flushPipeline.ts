@@ -450,10 +450,16 @@ export const flushUpdates = (state: FlushPipelineState): void => {
           existing &&
           !priceChanged &&
           !changePctChanged &&
+          existing.rawBid === data.rawBid &&
+          existing.rawAsk === data.rawAsk &&
+          existing.spreadMarkup === data.spreadMarkup &&
           data.transport !== 'rest_snapshot' &&
           existing.transport === (data.transport ?? 'websocket') &&
           existing.stale === data.stale &&
           existing.tradable === data.tradable &&
+          existing.sourceMismatch === data.sourceMismatch &&
+          existing.sourceRevision === data.sourceRevision &&
+          existing.staleReason === data.staleReason &&
           existing.degraded === data.degraded &&
           existing.degradationReason === data.degradationReason &&
           existing.marketState === data.marketState &&
@@ -583,6 +589,21 @@ export const flushUpdates = (state: FlushPipelineState): void => {
           updated.symbol = symbol;
           updated.bid = bid;
           updated.ask = ask;
+          if (data.rawBid !== undefined) {
+            updated.rawBid = data.rawBid;
+          } else {
+            delete updated.rawBid;
+          }
+          if (data.rawAsk !== undefined) {
+            updated.rawAsk = data.rawAsk;
+          } else {
+            delete updated.rawAsk;
+          }
+          if (data.spreadMarkup !== undefined) {
+            updated.spreadMarkup = data.spreadMarkup;
+          } else {
+            delete updated.spreadMarkup;
+          }
 
           // Live WebSocket ticks own their own integrity/freshness flags. Never inherit
           // stale/degraded/non-tradable/delayed provenance from a prior REST snapshot or
@@ -590,6 +611,9 @@ export const flushUpdates = (state: FlushPipelineState): void => {
           updated.transport = data.transport ?? 'websocket';
           updated.stale = data.stale;
           updated.tradable = data.tradable;
+          updated.sourceMismatch = data.sourceMismatch;
+          updated.sourceRevision = data.sourceRevision;
+          updated.staleReason = data.staleReason;
           updated.degraded = data.degraded;
           updated.degradationReason = data.degradationReason;
           updated.marketState = data.marketState;

@@ -84,3 +84,59 @@ test('invalid image schemes and unresolved relative URLs do not reach the native
     isLoggedIn: true, brokerId: 'broker-a', persistedLogoUrl: '/uploads/a.png',
   }), []);
 });
+
+// Checks that a broker config without a usable broker_id (platform-default fallback) never crashes
+// and never overwrites the saved or directory logo with the platform default logo
+test('broker config with missing or empty broker_id is skipped without throwing', () => {
+  for (const brokerConfig of [
+    { logo_url: 'https://platform.example.com/default.png' },
+    { broker_id: null, logo_url: 'https://platform.example.com/default.png' },
+    { broker_id: '', logo_url: 'https://platform.example.com/default.png' },
+    { broker_id: '   ', logo_url: 'https://platform.example.com/default.png' },
+    null,
+  ]) {
+    assert.deepEqual(resolveSidebarBrokerLogoCandidates({
+      ...active,
+      persistedLogoUrl: 'https://cdn.broker-a.com/saved.png',
+      brokerConfig,
+      brokerServers: [{ broker_id: 'broker-a', logo_url: 'https://cdn.broker-a.com/directory.png' }],
+    }), ['https://cdn.broker-a.com/saved.png', 'https://cdn.broker-a.com/directory.png']);
+  }
+});
+
+// Checks that non-string broker_id values in config or directory rows are ignored instead of throwing on .trim()
+test('non-string broker_id values in branding never crash the resolver', () => {
+  for (const badId of [123, true, {}, ['broker-a']]) {
+    assert.deepEqual(resolveSidebarBrokerLogoCandidates({
+      ...active,
+      brokerConfig: { broker_id: badId as unknown as string, logo_url: 'https://cdn.broker-a.com/config.png' },
+      brokerServers: [{ broker_id: badId as unknown as string, logo_url: 'https://cdn.broker-a.com/directory.png' }],
+    }), []);
+  }
+});
+
+// Checks that directory rows missing broker_id, or null/undefined rows, are skipped while a valid row still matches
+test('partial directory rows are skipped and a later valid row still provides the logo', () => {
+  assert.deepEqual(resolveSidebarBrokerLogoCandidates({
+    ...active,
+    brokerServers: [
+      { logo_url: 'https://cdn.example.com/no-id.png' },
+      null,
+      undefined,
+      { broker_id: null, logo_url: 'https://cdn.example.com/null-id.png' },
+      { broker_id: ' BROKER-A ', logo_url: 'https://cdn.broker-a.com/directory.png' },
+    ],
+  }), ['https://cdn.broker-a.com/directory.png']);
+});
+
+// Checks that a missing or empty active brokerId shows no broker logo and never throws
+test('missing active brokerId yields no candidates without throwing', () => {
+  for (const brokerId of [undefined, null, '', '   ']) {
+    assert.deepEqual(resolveSidebarBrokerLogoCandidates({
+      isLoggedIn: true,
+      brokerId,
+      persistedLogoUrl: 'https://cdn.broker-a.com/saved.png',
+      brokerConfig: { broker_id: 'broker-a', logo_url: 'https://cdn.broker-a.com/config.png' },
+    }), []);
+  }
+});

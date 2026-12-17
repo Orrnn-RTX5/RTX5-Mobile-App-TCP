@@ -1326,11 +1326,53 @@ export const BROKER_LIST_UNAVAILABLE_MESSAGE =
 // unavailable". The probe additionally retries once on timeout only.
 const BROKER_HEALTH_TIMEOUT_MS = 8000;
 
-// Type guard that distinguishes a full BrokerConfigResponse from a BrokerConfigFallbackResponse
+// Safely normalize any broker ID value to a lowercase lookup key.
+// Non-string values (missing, null, number, object) become empty text, so a
+// directory row or config without a usable `broker_id` can never crash on `.trim()`.
+const normalizeBrokerIdKey = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().toLowerCase() : '';
+
+// Type guard that distinguishes a full BrokerConfigResponse from a BrokerConfigFallbackResponse.
+// Accepts any runtime value: null, undefined, and primitives simply return false.
 export function isBrokerConfigFull(
-  data: BrokerConfigResponse | BrokerConfigFallbackResponse
+  data: unknown,
 ): data is BrokerConfigResponse {
-  return 'broker_id' in data && typeof (data as BrokerConfigResponse).broker_id === 'string';
+  if (typeof data !== 'object' || data === null || !('broker_id' in data)) return false;
+  const brokerId = (data as { broker_id?: unknown }).broker_id;
+  return typeof brokerId === 'string' && brokerId.trim().length > 0;
+}
+
+/**
+ * Parses a raw `/broker/config` JSON payload into a `BrokerConfigResponse`.
+ *
+ * - Unwraps a `{ data: { ... } }` envelope when `data` is a plain object.
+ * - Keeps every other field untouched (e.g. `server_name`, `broker_name`).
+ * - When `broker_id` is missing or not a non-empty string (unauthenticated or
+ *   platform-default fallback response), the result carries no `broker_id`
+ *   instead of crashing or falsely stamping another broker's identity, so
+ *   `isBrokerConfigFull` reports false and branding consumers skip it.
+ *
+ * @throws BrokerConfigError when the payload is not a plain object.
+ */
+export function parseBrokerConfigPayload(payload: unknown, statusCode = 200): BrokerConfigResponse {
+  // Unwrap a `{ data: ... }` envelope only when `data` is a non-null plain object.
+  const record = asDirectoryRecord(payload);
+  const unwrapped = record && asDirectoryRecord(record.data) ? record.data as Record<string, unknown> : record;
+  if (!unwrapped) {
+    throw new BrokerConfigError(statusCode, 'Broker config returned an invalid response.');
+  }
+
+  // Copy the fields, then keep a trimmed `broker_id` only when it is a usable string.
+  const normalized = { ...unwrapped };
+  const brokerId = typeof normalized.broker_id === 'string' && normalized.broker_id.trim().length > 0
+    ? normalized.broker_id.trim()
+    : undefined;
+  if (brokerId === undefined) {
+    delete normalized.broker_id;
+  } else {
+    normalized.broker_id = brokerId;
+  }
+  return normalized as unknown as BrokerConfigResponse;
 }
 
 // ─── API Function ───────────────────────────────────────────────────────────────
@@ -1395,8 +1437,16 @@ export async function getBrokerConfig(brokerId?: string): Promise<BrokerConfigRe
     throw new BrokerConfigError(response.status, fullMessage);
   }
 
-  // Parse and return the JSON BrokerConfigResponse body
-  return response.json();
+  // Parse the JSON body; a non-JSON body is an invalid-response error, never a crash.
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new BrokerConfigError(response.status, 'Broker config returned an invalid response.');
+  }
+
+  // Normalize the payload (envelope unwrap + safe `broker_id` handling) before returning it.
+  return parseBrokerConfigPayload(payload, response.status);
 }
 
 /** Retain returned names even when a row's endpoints cannot authorize a connection. */
@@ -1654,10 +1704,10 @@ const applySuperAdminBrokerLogosToDirectory = async (
   let needsRewrite = false;
 
   for (const server of allServers) {
-    const brokerKey = server.broker_id.trim().toLowerCase();
+    const brokerKey = normalizeBrokerIdKey(server.broker_id);
     if (!brokerKey) continue;
 
-    const currentLogo = server.logo_url?.trim() ?? '';
+    const currentLogo = typeof server.logo_url === 'string' ? server.logo_url.trim() : '';
     const isPlaceholder = isLocalBridgePlaceholderLogoUrl(currentLogo);
     if (currentLogo && !isPlaceholder) {
       continue;
@@ -1716,13 +1766,13 @@ const applySuperAdminBrokerLogosToDirectory = async (
   }
 
   const patchServerLogo = <T extends ValidatedBrokerServer>(server: T): T => {
-    const currentLogo = server.logo_url?.trim() ?? '';
+    const currentLogo = typeof server.logo_url === 'string' ? server.logo_url.trim() : '';
     const isPlaceholder = isLocalBridgePlaceholderLogoUrl(currentLogo);
     if (currentLogo && !isPlaceholder) {
       return server;
     }
 
-    const brokerKey = server.broker_id.trim().toLowerCase();
+    const brokerKey = normalizeBrokerIdKey(server.broker_id);
     const candidateUrl = candidateByBrokerKey.get(brokerKey);
     const nextLogo = candidateUrl ? (resolvedByCandidateUrl.get(candidateUrl) ?? '') : '';
 
@@ -1776,34 +1826,34 @@ const mergeAdditionalBrokerDirectory = (
   allowedBrokerIds: readonly string[],
 ): BrokerDirectoryResult => {
   // Build case-insensitive lookup sets for allowlisted IDs and existing primary IDs
-  const allowed = new Set(allowedBrokerIds.map((brokerId) => brokerId.trim().toLowerCase()));
+  const allowed = new Set(allowedBrokerIds.map((brokerId) => normalizeBrokerIdKey(brokerId)));
   const primaryEntryIds = new Set(
-    primary.entries.map((entry) => directoryEntryBrokerId(entry).trim().toLowerCase()),
+    primary.entries.map((entry) => normalizeBrokerIdKey(directoryEntryBrokerId(entry))),
   );
 
   const primarySelectableIds = new Set(
-    primary.selectableServers.map((server) => server.broker_id.trim().toLowerCase()),
+    primary.selectableServers.map((server) => normalizeBrokerIdKey(server.broker_id)),
   );
 
   const primaryApprovedIds = new Set(
-    primary.approvedServers.map((server) => server.broker_id.trim().toLowerCase()),
+    primary.approvedServers.map((server) => normalizeBrokerIdKey(server.broker_id)),
   );
 
-  const isAllowed = (brokerId: string) => allowed.has(brokerId.trim().toLowerCase());
+  const isAllowed = (brokerId: string) => allowed.has(normalizeBrokerIdKey(brokerId));
 
   // Keep only allowlisted entries from `additional` that are not already in `primary`
   const extraEntries = additional.entries.filter((entry) => {
-    const brokerId = directoryEntryBrokerId(entry).trim().toLowerCase();
+    const brokerId = normalizeBrokerIdKey(directoryEntryBrokerId(entry));
     return allowed.has(brokerId) && !primaryEntryIds.has(brokerId);
   });
 
   const extraSelectableServers = additional.selectableServers.filter((server) => {
-    const brokerId = server.broker_id.trim().toLowerCase();
+    const brokerId = normalizeBrokerIdKey(server.broker_id);
     return isAllowed(brokerId) && !primarySelectableIds.has(brokerId);
   });
 
   const extraApprovedServers = additional.approvedServers.filter((server) => {
-    const brokerId = server.broker_id.trim().toLowerCase();
+    const brokerId = normalizeBrokerIdKey(server.broker_id);
     return isAllowed(brokerId) && !primaryApprovedIds.has(brokerId);
   });
 
@@ -1878,15 +1928,41 @@ export async function getBrokerDirectory(
     ),
   );
 
+  // When the embedded loopback bridge already serves the entire broker list
+  // (`ADDITIONAL_BROKER_DIRECTORY_IDS.length === 0`) and the caller did not
+  // request a forced logo refresh, never block Guest startup / directory reads
+  // on a remote HTTPS SuperAdmin logo round-trip. Apply cached logos if warm,
+  // otherwise warm them asynchronously in the background.
+  const canDeferLoopbackLogos =
+    isPrimaryLoopback &&
+    ADDITIONAL_BROKER_DIRECTORY_IDS.length === 0 &&
+    !forceRefresh;
+
+  const cachedLoopbackAdditional =
+    shouldFetchAdditional && canDeferLoopbackLogos
+      ? additionalBrokerDirectoryReadCache.peek(ADDITIONAL_BROKER_DIRECTORY_BASE_URL)
+      : null;
+
   // The independent, approved public origins can load together. Waiting for
   // primary first added its entire network round trip to the search popup.
   // Handle optional rejection immediately even if primary is still pending.
   const additionalRequest = shouldFetchAdditional
-    ? additionalBrokerDirectoryReadCache.read(
-      ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
-      () => fetchAdditionalBrokerDirectoryAndLogos(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
-      true,
-    ).catch(() => null)
+    ? (canDeferLoopbackLogos
+      ? (() => {
+        if (!cachedLoopbackAdditional) {
+          void additionalBrokerDirectoryReadCache.read(
+            ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
+            () => fetchAdditionalBrokerDirectoryAndLogos(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
+            true,
+          ).catch(() => null);
+        }
+        return Promise.resolve(cachedLoopbackAdditional);
+      })()
+      : additionalBrokerDirectoryReadCache.read(
+        ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
+        () => fetchAdditionalBrokerDirectoryAndLogos(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
+        true,
+      ).catch(() => null))
     : null;
 
   const primary = await primaryRequest;
@@ -1939,7 +2015,7 @@ export async function getBrokerDirectoryForBroker(
     () => fetchBrokerDirectoryFromBase(PUBLIC_BROKER_DIRECTORY_BASE_URL),
   );
 
-  const requestedId = brokerId.trim().toLowerCase();
+  const requestedId = normalizeBrokerIdKey(brokerId);
   const isPrimaryLoopback = isLoopbackOriginUrl(PUBLIC_BROKER_DIRECTORY_BASE_URL);
   const canReadAdditional = Boolean(
     ADDITIONAL_BROKER_DIRECTORY_BASE_URL
@@ -1948,7 +2024,7 @@ export async function getBrokerDirectoryForBroker(
 
   // Match merge precedence here; the session coordinator still requires the
   // exact directory ID and approved endpoints before accepting credentials.
-  if (primary.selectableServers.some((server) => server.broker_id.toLowerCase() === requestedId)) {
+  if (primary.selectableServers.some((server) => normalizeBrokerIdKey(server.broker_id) === requestedId)) {
     if (!isPrimaryLoopback || !canReadAdditional || !resolveSuperAdminOrigin(ADDITIONAL_BROKER_DIRECTORY_BASE_URL)) {
       return primary;
     }
@@ -1982,7 +2058,7 @@ export async function getBrokerDirectoryForBroker(
   // Only query the secondary directory if `brokerId` is explicitly allowlisted for secondary discovery
   if (
     !canReadAdditional
-    || !ADDITIONAL_BROKER_DIRECTORY_IDS.some((id) => id.trim().toLowerCase() === requestedId)
+    || !ADDITIONAL_BROKER_DIRECTORY_IDS.some((id) => normalizeBrokerIdKey(id) === requestedId)
   ) return primary;
 
   try {

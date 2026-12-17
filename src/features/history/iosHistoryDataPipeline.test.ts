@@ -203,10 +203,14 @@ function loadAppProvidersInIosSandbox(overrides?: {
       },
       '../../utils/apiLatency': {
         abortAllInFlightTimedFetches: () => 0,
+        abortInFlightSuspendableTimedFetches: () => 0,
         isAbortOrLifecycleSuspensionError,
         isTimedFetchBackgroundSuspended: () => false,
         isTimedFetchOtaReloadQuiesced: () => false,
         setTimedFetchBackgroundSuspended,
+      },
+      '../../api/binaryTcpOrderClient': {
+        resetBinaryOrderFastLaneSocket: () => undefined,
       },
       '../connectionLatency': {
         abortInFlightGatewayLatencyProbe: () => undefined,

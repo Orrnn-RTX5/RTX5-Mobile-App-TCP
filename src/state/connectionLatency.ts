@@ -48,6 +48,7 @@ import {
   applyIosLoopbackConnectionCloseHeader,
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
+  subscribeTimedFetchLifecycle,
 } from '../utils/apiLatency';
 import { deferUntilAndroidKeyboardGlideSettled } from '../ui/components/androidKeyboardGlideState';
 import {
@@ -66,6 +67,9 @@ import {
 // Poll `/api/tcp-client/status` every 10 seconds locally; gate remote HTTPS fallback to once per 60s.
 export const GATEWAY_PING_POLL_INTERVAL_MS = TCP_STATUS_POLL_INTERVAL_MS;
 export const EXTERNAL_STATUS_FALLBACK_COOLDOWN_MS = 60_000;
+// Stagger the first post-resume `/api/tcp-client/status` probe after background/inactive wake so
+// the iOS loopback Go bridge finishes rebinding and NSURLSession flushes dead sockets (`RTX5-MOBILE-D`).
+export const GATEWAY_RESUME_PROBE_STAGGER_MS = 350;
 
 // Default local Binary TCP bridge origin on Android/iOS standalone builds.
 const DEFAULT_LOCAL_BRIDGE_ORIGIN = 'http://127.0.0.1:18404';
@@ -317,6 +321,8 @@ export function resolveLatestTradeLatencyMs(params: {
 const listeners = new Set<Listener>();
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let resumeProbeStaggerTimer: ReturnType<typeof setTimeout> | null = null;
+let pollingWasSuspended = false;
 let probeAbortController: AbortController | null = null;
 let inFlightProbePromise: Promise<void> | null = null;
 let probeGeneration = 0;
@@ -774,7 +780,15 @@ export function probeGatewayLatencyOnce(options?: GatewayProbeOptions): Promise<
   return probePromise;
 }
 
+const clearResumeProbeStaggerTimer = (): void => {
+  if (resumeProbeStaggerTimer !== null) {
+    clearTimeout(resumeProbeStaggerTimer);
+    resumeProbeStaggerTimer = null;
+  }
+};
+
 const stopPolling = (): void => {
+  clearResumeProbeStaggerTimer();
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
@@ -788,18 +802,25 @@ const stopPolling = (): void => {
 
 /**
  * Immediately stops scheduled `/api/tcp-client/status` polling and aborts any
- * in-flight probe (called on OS background suspension and pre-OTA reload quiesce).
+ * in-flight probe (called on OS background suspension, iOS inactive, and pre-OTA reload quiesce).
  */
 export function abortInFlightGatewayLatencyProbe(): void {
+  pollingWasSuspended = true;
   stopPolling();
 }
 
 const syncPollingLifecycle = (): void => {
-  if (
-    listeners.size === 0 ||
+  const suspendedByLifecycle =
     !interactionLifecycle.isForeground() ||
     isTimedFetchBackgroundSuspended() ||
-    isTimedFetchOtaReloadQuiesced() ||
+    isTimedFetchOtaReloadQuiesced();
+  if (suspendedByLifecycle) {
+    pollingWasSuspended = true;
+  }
+
+  if (
+    listeners.size === 0 ||
+    suspendedByLifecycle ||
     isOfflineNetwork() ||
     !useConnectionTelemetryStore.getState().isOnline
   ) {
@@ -808,7 +829,17 @@ const syncPollingLifecycle = (): void => {
   }
 
   if (!pollTimer) {
-    void probeGatewayLatencyOnce();
+    if (pollingWasSuspended) {
+      pollingWasSuspended = false;
+      clearResumeProbeStaggerTimer();
+      resumeProbeStaggerTimer = setTimeout(() => {
+        resumeProbeStaggerTimer = null;
+        void probeGatewayLatencyOnce();
+      }, GATEWAY_RESUME_PROBE_STAGGER_MS);
+      (resumeProbeStaggerTimer as { unref?: () => void }).unref?.();
+    } else {
+      void probeGatewayLatencyOnce();
+    }
     pollTimer = setInterval(() => {
       void probeGatewayLatencyOnce();
     }, GATEWAY_PING_POLL_INTERVAL_MS);
@@ -884,6 +915,9 @@ const ensureRuntimeSubscriptions = (): void => {
     interactionLifecycle.register(() => {
       syncPollingLifecycle();
     }),
+    subscribeTimedFetchLifecycle(() => {
+      syncPollingLifecycle();
+    }),
   ];
 };
 
@@ -932,6 +966,7 @@ export function useConnectionLatency(active = true): ConnectionLatencySnapshot {
 
 /** @internal Test seam to reset module runtime state between unit tests. */
 export function __resetConnectionLatencyForTests(): void {
+  pollingWasSuspended = false;
   stopPolling();
   listeners.clear();
   for (const unsubscribe of runtimeUnsubscribers) {

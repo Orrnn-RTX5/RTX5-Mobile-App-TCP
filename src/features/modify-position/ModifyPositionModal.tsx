@@ -39,7 +39,6 @@ import { useTradingState } from '../../state/tradingState';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { getModifyPositionPalette } from './theme';
 import { ModifyPositionActionDock, ModifyPositionForm } from './ModifyPositionForm';
-import { PositionContextStrip } from './PositionContextStrip';
 import {
   computePresetProtectionPrice,
   computeProtectionImpact,
@@ -1118,16 +1117,15 @@ function ModifyPositionDialogContent({
       style={[
         styles.toolButton,
         {
-          backgroundColor: isActive ? palette.toolBtnActiveBg : palette.toolBtnBg,
-          borderColor: isActive ? palette.toolBtnActiveBorder : palette.toolBtnBorder,
+          backgroundColor: isActive ? palette.toolBtnActiveBg : 'transparent',
           opacity: disabled ? 0.4 : 1,
         },
       ]}
     >
       <Ionicons
         name={icon}
-        size={18}
-        color={isActive ? palette.toolBtnActiveIcon : palette.toolBtnIcon}
+        size={19}
+        color={isActive ? palette.toolBtnActiveIcon : palette.titleText}
       />
     </FastPressable>
   );
@@ -1206,40 +1204,18 @@ function ModifyPositionDialogContent({
       </View>
     ) : null;
 
-  // Institutional position context strip shown above the terminal chart card.
-  const contextStripNode = (
-    <PositionContextStrip
-      kind={kind}
-      position={position}
-      digits={displayDigits}
-      liveMarketPrice={liveReferencePrice}
-      hasSl={parsedSl > 0}
-      hasTp={parsedTp > 0}
-      palette={palette}
-      isDark={isDark}
-      compact={phoneLayout.isCompactPhone}
-    />
-  );
-
-  // Clean bordered terminal card holding the live tick chart with zero dead toolbar band above it.
+  // Plane edge-to-edge tick chart strip directly on the app canvas with no card box or shadow.
   const terminalCardNode = (
     <View
       style={[
-        { borderRadius: 16, backgroundColor: palette.chartBg },
-        !isDark
-          ? {
-              shadowColor: '#0F172A',
-              shadowOpacity: 0.08,
-              shadowRadius: 10,
-              shadowOffset: { width: 0, height: 3 },
-              elevation: 3,
-            }
-          : null,
+        styles.terminalCard,
+        {
+          backgroundColor: palette.sheetBg,
+          borderBottomColor: palette.divider,
+        },
       ]}
     >
-      <View style={[styles.terminalCard, { borderColor: palette.chartBorder, backgroundColor: palette.chartBg }]}>
-        {chartDomNode}
-      </View>
+      {chartDomNode}
     </View>
   );
 
@@ -1264,38 +1240,22 @@ function ModifyPositionDialogContent({
           accessibilityState={{ disabled: isSubmitting }}
           style={[
             styles.backButton,
-            {
-              backgroundColor: palette.toolBtnBg,
-              borderColor: palette.toolBtnBorder,
-              borderWidth: 1,
-              borderRadius: 18,
-              opacity: isSubmitting ? 0.45 : 1,
-            },
+            { opacity: isSubmitting ? 0.45 : 1 },
           ]}
         >
-          <Ionicons name="arrow-back" size={19} color={palette.titleText} />
+          <Ionicons name="arrow-back" size={21} color={palette.titleText} />
         </FastPressable>
       </View>
       <View style={styles.headerTitleBlock}>
-        <View style={styles.headerSymbolRow}>
-          {hasRawTick ? (
-            <View
-              style={[
-                styles.liveDot,
-                { backgroundColor: palette.statusLiveDot },
-              ]}
-            />
-          ) : null}
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.headerSymbol,
-              { color: palette.titleText },
-            ]}
-          >
-            {position.symbol.trim().toUpperCase()}
-          </Text>
-        </View>
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.headerSymbol,
+            { color: palette.titleText },
+          ]}
+        >
+          {position.symbol.trim().toUpperCase()}
+        </Text>
         {headerSubtitle ? (
           <Text
             numberOfLines={1}
@@ -1324,16 +1284,10 @@ function ModifyPositionDialogContent({
               maxWidth: 860,
               width: '96%',
               alignSelf: 'center' as const,
-              borderRadius: 18,
+              borderRadius: 16,
               borderWidth: 1,
               borderColor: palette.sheetBorder,
-              borderTopColor: palette.sheetTopBorder,
               marginVertical: 16,
-              shadowColor: '#000000',
-              shadowOpacity: isDark ? 0.45 : 0.16,
-              shadowRadius: 24,
-              shadowOffset: { width: 0, height: 12 },
-              elevation: 12,
             }
           : {
               borderRadius: 0,
@@ -1350,7 +1304,6 @@ function ModifyPositionDialogContent({
               { maxWidth: showDom ? 460 : 400 },
             ]}
           >
-            {contextStripNode}
             {terminalCardNode}
           </View>
           <ScrollView
@@ -1377,7 +1330,6 @@ function ModifyPositionDialogContent({
               phoneLayout.isCompactPhone && styles.scrollContentCompact,
             ]}
           >
-            {contextStripNode}
             {terminalCardNode}
             {formNode}
           </ScrollView>
@@ -1390,14 +1342,6 @@ function ModifyPositionDialogContent({
                 borderTopColor: palette.dockTopBorder,
                 paddingBottom: phoneLayout.footerBottomPadding,
               },
-              Platform.OS === 'ios' && !isDark
-                ? {
-                    shadowColor: '#0F172A',
-                    shadowOpacity: 0.08,
-                    shadowRadius: 10,
-                    shadowOffset: { width: 0, height: -3 },
-                  }
-                : null,
             ]}
           >
             {actionDockNode}
@@ -1529,19 +1473,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerSymbolRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  liveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
   terminalCard: {
-    borderRadius: 16,
-    borderWidth: 1,
+    borderRadius: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
   toolButton: {
@@ -1550,18 +1484,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 18,
-    borderWidth: 1,
   },
   scrollContent: {
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    paddingBottom: 18,
-    gap: 12,
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    paddingBottom: 14,
+    gap: 0,
   },
   scrollContentCompact: {
-    paddingTop: 8,
-    paddingBottom: 12,
-    gap: 10,
+    paddingTop: 0,
+    paddingBottom: 10,
+    gap: 0,
   },
   phoneBody: {
     flex: 1,

@@ -36,7 +36,13 @@ test('settings search results reuse the same routes as settings rows', () => {
   assert.match(source, /onPress=\{isThemeItem \? toggleThemeMode : routePath \|\| item\.action \? \(\) => handleSearchResultPress\(item\) : undefined\}/);
   assert.match(source, /onPressIn=\{routePath \? \(\) => prepareReadySettingsRoute\(routePath\) : undefined\}/);
   assert.doesNotMatch(source, /onTouchStart=\{routePath \? \(\) => showRouteLaunchPreview\(routePath\) : undefined\}/);
-  assert.doesNotMatch(source, /activateOnPressIn|activateOnTouchStart/);
+  // Scrollable Settings rows stay press-on-release; only the dedicated right-edge ">" chevron activates on touch-down.
+  const withoutChevronButton = source.replace(/<FastPressable[\s\S]*?testID="settings-account-chevron-button"[\s\S]*?<\/FastPressable>/, '');
+  assert.doesNotMatch(withoutChevronButton, /activateOnPressIn|activateOnTouchStart/);
+  assert.match(
+    source,
+    /testID="settings-account-chevron-button"[\s\S]*activateOnPressIn=\{Platform\.OS !== 'ios'\}[\s\S]*activateOnTouchStart=\{Platform\.OS !== 'ios'\}/,
+  );
   assert.match(source, /title=\{t\('Support'\)\}[\s\S]*sub=\{supportEmail\}[\s\S]*onPress=\{handleEmailSupport\}/);
   assert.match(source, /title=\{t\('Help'\)\}[\s\S]*sub=\{t\('FAQ'\)\}[\s\S]*onPress=\{\(\) => openReadySettingsRoute\('\/settings\/help'\)\}/);
   assert.match(source, /title=\{t\('Economic Calender'\)\}[\s\S]*onPress=\{\(\) => openReadySettingsRoute\('\/settings\/economic-calendar'\)\}/);

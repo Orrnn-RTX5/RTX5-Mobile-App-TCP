@@ -31,9 +31,6 @@ const readQuotesSource = () =>
 const readQuotesSymbolActionSheetSource = () =>
   readFileSync(resolve(process.cwd(), 'src/features/quotes/QuotesSymbolActionSheet.tsx'), 'utf8');
 
-const readSymbolDetailsSource = () =>
-  readFileSync(resolve(process.cwd(), 'src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx'), 'utf8');
-
 const readSymbolPropertiesSource = () =>
   readFileSync(resolve(process.cwd(), 'src/features/quotes/SymbolPropertiesScreen/SymbolPropertiesScreen.tsx'), 'utf8');
 
@@ -238,11 +235,12 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
     /const runQuoteSheetOption = useCallback\(\(action: \(\) => void, options\?: QuoteSheetOptionOptions\) => \{[\s\S]*options\?\.routeChange === true[\s\S]*pauseQuoteSheetFeed\(routeChange \? QUOTE_SHEET_ROUTE_FEED_PAUSE_MS : QUOTE_SHEET_OPTION_FEED_PAUSE_MS\);[\s\S]*quoteSheetOptionCloseExpectedRef\.current = true;[\s\S]*try \{[\s\S]*action\(\);[\s\S]*finally \{[\s\S]*setTimeout\(\(\) => \{[\s\S]*quoteSheetOptionCloseExpectedRef\.current = false;/,
   );
 
-  // The menu choices react on press-in. The old "Depth of Market" choice is gone. All 3 quote info
-  // screens (Quote Details, Market Statistics, Properties) and both view modes are listed.
+  // The menu choices react on press-in. The old "Depth of Market", "Quote Details", and
+  // "Specification" choices are gone. Market Statistics, Properties, and both view modes are listed.
   assert.match(tapConfigSource, /label: t\('Order'\),[\s\S]*activateOnPressIn: true/);
   assert.match(tapConfigSource, /label: t\('Chart'\),[\s\S]*activateOnPressIn: true/);
-  assert.match(tapConfigSource, /label: t\('Quote Details'\),[\s\S]*activateOnPressIn: true/);
+  assert.doesNotMatch(tapConfigSource, /label: t\('Quote Details'\)/);
+  assert.doesNotMatch(tapConfigSource, /label: t\('Specification'\)/);
   assert.match(tapConfigSource, /label: t\('Market Statistics'\),[\s\S]*activateOnPressIn: true/);
   assert.match(tapConfigSource, /label: t\('Properties'\),[\s\S]*activateOnPressIn: true/);
 
@@ -262,15 +260,14 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   // The Chart option still uses the retained fast-tab path, but it must commit
   // the target symbol before revealing that retained scene.
   assert.match(tapConfigSource, /label: t\('Chart'\),[\s\S]*onPress: \(\) => openChartTabForSymbol\(sym\)/);
-  assert.match(tapConfigSource, /label: t\('Quote Details'\),[\s\S]*onPress: \(\) => goDetail\(sym\)/);
   assert.match(tapConfigSource, /label: t\('Market Statistics'\),[\s\S]*onPress: \(\) => openMarketStatisticsForSymbol\(sym\)/);
   assert.match(tapConfigSource, /label: t\('Properties'\),[\s\S]*onPress: \(\) => openPropertiesForSymbol\(sym\)/);
 
-  // Quote Details, Properties, and Market Statistics: prepare the shell, show it, then move to the
+  // Properties and Market Statistics: prepare the shell, show it, then move to the
   // real page after a frame (and hide the shell if moving fails).
   assert.match(
     source,
-    /const openQuoteInfoForSymbol = useCallback\([\s\S]*prepareQuoteInfoLaunch\(sym\);[\s\S]*showQuoteInfoLaunch\(destination, sym\);[\s\S]*scheduleQuoteInfoLaunchNavigation\(launchRevision, \(\) => \{[\s\S]*pathname: '\/quotes\/details'[\s\S]*pathname: '\/quotes\/properties'[\s\S]*pathname: '\/quotes\/market-statistics'[\s\S]*hideQuoteInfoLaunch\(launchRevision\)[\s\S]*\}, \{ routeChange: true \}\);/,
+    /const openQuoteInfoForSymbol = useCallback\([\s\S]*prepareQuoteInfoLaunch\(sym\);[\s\S]*showQuoteInfoLaunch\(destination, sym\);[\s\S]*scheduleQuoteInfoLaunchNavigation\(launchRevision, \(\) => \{[\s\S]*pathname: '\/quotes\/properties'[\s\S]*pathname: '\/quotes\/market-statistics'[\s\S]*hideQuoteInfoLaunch\(launchRevision\)[\s\S]*\}, \{ routeChange: true \}\);/,
   );
 
   // New Order: show the order ticket shell first, then open the order ticket page for the symbol.
@@ -404,14 +401,22 @@ test('quotes symbol action sheet renders a Quotes-only translucent frosted-glass
   assert.match(sheetSource, /export const quotesSymbolActionSheetBlurTargetRef = createRef/);
   assert.doesNotMatch(tabsLayoutSource, /BlurTargetView/);
 
-  // Light and dark Liquid Glass definitions (iOS true frosted glass material, Android crisp no-FBO
-  // frosted translucent surface with Fresnel rim, zero white top haze), top drag pill, leading icons,
+  // Light and dark theme definitions: iOS keeps true frosted glass material, Android uses the
+  // app's official GDark/GLight elevated surface (`T.bgSecondary`: #1E1E1E dark / #FFFFFF light)
+  // and neutral theme border tokens (zero blue-navy slate tint), with top drag pill, leading icons,
   // tap-outside transparent backdrop dismiss, and NO Cancel button below.
+  assert.match(sheetSource, /import \{ GDark, GLight \} from '\.\.\/\.\.\/ui\/theme\/glass'/);
+  assert.match(sheetSource, /const T = isDark \? GDark : GLight;/);
   assert.match(sheetSource, /systemThinMaterialDark/);
   assert.match(sheetSource, /systemThinMaterialLight/);
   assert.match(sheetSource, /systemUltraThinMaterialDark/);
-  assert.match(sheetSource, /androidFrostedSurfaceBg:\s*'rgba\(20, 24, 34, 0\.94\)'/);
-  assert.match(sheetSource, /androidFrostedSurfaceBg:\s*'rgba\(255, 255, 255, 0\.96\)'/);
+  assert.match(sheetSource, /androidFrostedSurfaceBg:\s*T\.bgSecondary/);
+  assert.match(sheetSource, /reducedTransparencyBg:\s*T\.bgSecondary/);
+  assert.doesNotMatch(
+    sheetSource,
+    /rgba\(20,\s*24,\s*34|rgba\(22,\s*26,\s*38|rgba\(14,\s*18,\s*26|rgba\(182,\s*220,\s*255|rgba\(205,\s*228,\s*255/,
+    'Quotes symbol action sheet must match GDark/GLight app colors instead of blue-slate tints',
+  );
   assert.match(sheetSource, /testID="quotes-symbol-action-sheet-android-frosted-surface"/);
   assert.doesNotMatch(sheetSource, /dimezisBlurView/);
   assert.match(sheetSource, /testID="quotes-symbol-action-sheet-liquid-rim"/);
@@ -452,127 +457,23 @@ test('quotes symbol action sheet renders a Quotes-only translucent frosted-glass
   assert.doesNotMatch(sharedActionSheetStyles, /BlurView|dimezisBlurView/);
 });
 
-// The Properties screen first shows its light shell and builds the full content only when ready;
-// Back reacts on press-in, shows a cover, and goes back after a frame. Full Chart loads the
-// history and switches symbol before showing the chart, and never opens a second copy of the tabs.
-test('quote details paints an exact shell before mounting its focused heavy body', () => {
-  const source = readSymbolDetailsSource();
-
-  // Cut out the back button's code (it must start with the button directly followed by its press
-  // handler).
-  const backControlStart = source.search(/<Pressable\s+onPress=\{onBack\}/);
-  const backControlEnd = source.indexOf('</Pressable>', backControlStart);
-  const backControlSource = source.slice(backControlStart, backControlEnd);
-
-  assert.match(source, /export function SymbolDetailsScreen\(\) \{[\s\S]*launchCovers[\s\S]*useDeferredRouteContentReady\(0, isScreenFocused\)[\s\S]*bodyMountedRef[\s\S]*if \(!contentReady\) \{[\s\S]*<QuoteInfoLaunchShell[\s\S]*destination="details"[\s\S]*return <SymbolDetailsInteractiveContent onBack=\{handleBack\} \/>/);
-  assert.match(source, /markQuoteInfoLaunchCovered\('details'\)/);
-  assert.match(source, /completeQuoteInfoLaunch\('details'\)/);
-  assert.match(source, /backNavigationStartedRef\.current = true;[\s\S]*beginQuoteInfoBackCover\('details', symbol\);[\s\S]*scheduleBackNavigationAfterVisualFrame\(\(\) => \{[\s\S]*safeRouterBack\(router, '\/\(tabs\)\/quotes'\);[\s\S]*scheduleQuoteInfoBackCoverRemoval\(coverRevision\)/);
-  assert.notEqual(backControlStart, -1);
-  assert.notEqual(backControlEnd, -1);
-  assert.match(backControlSource, /onPress=\{onBack\}[\s\S]*activateOnPressIn[\s\S]*latencyLabel="quoteInfo\.properties\.back"[\s\S]*latencyBudgetMs=\{50\}/);
-  assert.doesNotMatch(backControlSource, /activateOnTouchStart/);
-  assert.doesNotMatch(source, /SYMBOL_DETAILS_FULL_CONTENT_DELAY_MS/);
-  assert.match(
-    source,
-    /const handleOpenFullChart = useCallback\(\(\) => \{[\s\S]*prefetchChartSelectionHistory\(symbol, chartTimeframe\);[\s\S]*setChartSymbol\(symbol\);[\s\S]*scheduleAfterVisualFrame\(\(\) => \{[\s\S]*showFastTabVisual\('chart'\);[\s\S]*router\.dismissTo\('\/\(tabs\)\/chart'\);[\s\S]*onPress=\{handleOpenFullChart\}/,
-    'Full Chart must dispatch exact-symbol history before revealing the retained Chart route',
-  );
-
-  assert.doesNotMatch(
-    source,
-    /router\.(?:push|navigate)\('\/\(tabs\)\/chart'\)/,
-    'Quote Details is above the tabs: pushing a tab href from it mounts a second, cold tab navigator',
-  );
-});
-
-// Once built, the Quote Details content stays built when another screen opens on top of it,
-// and Price Alerts entries are removed from Quote Details and Chart Preferences.
-test('quote details keeps its body mounted under a stacked route and omits retired Price Alerts controls', () => {
-  const source = readSymbolDetailsSource();
+// The Properties screen paints its flat MT5 launch shell before mounting its focused interactive body,
+// omits retired Price Alerts controls in Chart Preferences, and renders SymbolSpecificationSurface.
+test('properties screen paints an exact shell before mounting its focused body and keeps real swaps', () => {
+  const propertiesSource = readSymbolPropertiesSource();
   const chartSettingsSource = readFileSync(
     resolve(process.cwd(), 'src/features/chart/ChartSettingsScreen.tsx'),
     'utf8',
   );
-  const wrapperStart = source.indexOf('export function SymbolDetailsScreen() {');
-  const wrapperSource = source.slice(wrapperStart, source.indexOf('export type SymbolDetailsInteractiveContentProps'));
-
-  assert.notEqual(wrapperStart, -1);
-
-  // Stacked routes (Order Ticket, Market Statistics, Properties) sit on top of Quote Details.
-  // Resetting the latch on blur unmounted the whole body inside the commit that opens the
-  // incoming screen and rebuilt it inside the commit that returns here.
-  assert.match(
-    wrapperSource,
-    /if \(isScreenFocused && \(deferredReady \|\| launchCovers\)\) \{\s*bodyMountedRef\.current = true;\s*\}[\s\S]*?const contentReady = bodyMountedRef\.current;/,
-  );
-
-  assert.doesNotMatch(
-    wrapperSource,
-    /bodyMountedRef\.current = false/,
-    'a blur caused by a stacked route must not tear the interactive body down',
-  );
-
-  // Price Alerts UI entries are removed from both Quote Details and Chart Preferences.
-  assert.doesNotMatch(source, /Price Alerts|Manage Price Alerts|handleOpenPriceAlerts/);
-  assert.doesNotMatch(chartSettingsSource, /label="Price Alerts"/);
-});
-
-// "Trade Now" pushes directly onto the native Stack on mobile without a redundant JS cover
-// (OrderTicketScreen paints its own Frame-0 shell), while keeping the fallback launch path for non-mobile.
-test('quote details Trade Now paints the ticket shell before mounting the heavy ticket route', () => {
-  const source = readSymbolDetailsSource();
-  const detailsRouteSource = readFileSync(resolve(process.cwd(), 'app/quotes/details.tsx'), 'utf8');
-
-  const tradeNowStart = source.indexOf('const handleTradeNow = useCallback');
-  const tradeNowSource = source.slice(tradeNowStart, source.indexOf('\n\n  return (', tradeNowStart));
-
-  assert.notEqual(tradeNowStart, -1);
-  assert.match(
-    tradeNowSource,
-    /requestOrrnnDemoTradeAuth\([\s\S]*if \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\) \{[\s\S]*router\.push\(\{ pathname: '\/trade\/order-ticket', params: \{ symbol, origin: 'quotes' \} \}\);[\s\S]*prefetchOrderTicketData\(resolveTradingLoginString\(\), symbol\);[\s\S]*return;[\s\S]*\}[\s\S]*prepareOrderTicketLaunch\(symbol, 'quotes'\);[\s\S]*const launchRevision = showOrderTicketLaunch\(symbol, 'quotes'\);[\s\S]*scheduleOrderTicketLaunchNavigation\(launchRevision, \(\) => \{[\s\S]*router\.navigate\(\{ pathname: '\/trade\/order-ticket', params: \{ symbol, origin: 'quotes' \} \}\);[\s\S]*hideOrderTicketLaunch\(launchRevision\)/,
-    'mobile Trade Now pushes directly onto the native Stack while non-mobile keeps the fallback launch shell',
-  );
-
-  // Native Stack renders OrderTicketScreen's own Frame-0 shell, so the Quote Details route mounts
-  // DeferredRouteModule cleanly without the retired OrderTicketStackLaunchCover JS overlay.
-  assert.match(detailsRouteSource, /<DeferredRouteModule[\s\S]*<QuoteInfoLaunchShell[\s\S]*destination="details"/);
-  assert.doesNotMatch(detailsRouteSource, /OrderTicketStackLaunchCover/);
-});
-
-// The specification shows the symbol's point and routes contract details to Properties without
-// reading local saved-account overrides.
-test('quote details specification shows point and account leverage', () => {
-  const source = readSymbolDetailsSource();
-  const propertiesSource = readSymbolPropertiesSource();
-  assert.match(source, /resolveTradingLoginString/);
-  const publicDemoTradeSelector = /const isPublicDemoTradePrompt = useUserPreferences\(\s*\(state\) => !state\.isLoggedIn,\s*\);/;
-  assert.match(source, publicDemoTradeSelector);
-  assert.doesNotMatch(
-    source.replace(publicDemoTradeSelector, ''),
-    /useSavedAccounts|activeSavedAccountLeverage|\bbrokerId\b/,
-  );
-
-  assert.match(source, /base\.point = remoteMeta\.point \?\? base\.point/);
-  assert.match(source, /const point = remoteMeta\?\.point \?\? q\.point \?\? q\.tickSize \?\? pip/);
-  assert.match(source, /const handleOpenProperties = useCallback\([\s\S]*pathname: '\/quotes\/properties'/);
-  assert.match(propertiesSource, /<SymbolSpecificationSurface\b/);
-});
-
-// Swap values come only from the server; when the server sends none, the swap rows are hidden
-// instead of showing a made-up 0.
-test('quote details keeps real swap values visible and hides absent swaps (contract v3)', () => {
-  const source = readSymbolDetailsSource();
   const specModalSource = readSymbolSpecificationModalSource();
 
-  assert.match(source, /const resolveDetailNumber = \(\.\.\.values: Array<number \| null \| undefined>\) =>/);
-  assert.match(source, /base\.swapLong = resolveDetailNumber\(remoteMeta\?\.swapLong, base\.swapLong\) \?\? Number\.NaN/);
-  assert.match(source, /base\.swapShort = resolveDetailNumber\(remoteMeta\?\.swapShort, base\.swapShort\) \?\? Number\.NaN/);
-  assert.doesNotMatch(source, /mock\.swapLong|mock\.swapShort/);
-  assert.doesNotMatch(source, /\(q\.swapLong \?\? 0\)\.toFixed\(2\)/);
-  assert.doesNotMatch(source, /\(q\.swapShort \?\? 0\)\.toFixed\(2\)/);
+  assert.match(propertiesSource, /export function SymbolPropertiesScreen\(\) \{[\s\S]*launchCovers[\s\S]*useDeferredRouteContentReady\(0, isScreenFocused\)[\s\S]*bodyMountedRef[\s\S]*if \(!contentReady\) \{[\s\S]*<QuoteInfoLaunchShell[\s\S]*destination="properties"[\s\S]*return <SymbolPropertiesInteractiveContent onBack=\{handleBack\} \/>/);
+  assert.match(propertiesSource, /markQuoteInfoLaunchCovered\('properties'\)/);
+  assert.match(propertiesSource, /completeQuoteInfoLaunch\('properties'\)/);
+  assert.match(propertiesSource, /<SymbolSpecificationSurface[\s\S]*variant="mt5"/);
+  assert.doesNotMatch(chartSettingsSource, /label="Price Alerts"/);
 
-  // v3 instruments carry no swap_* keys: swap rows render only when a value exists.
+  // v3 instruments carry no swap_* keys: institutional swap rows render only when a value exists.
   assert.match(specModalSource, /const hasSwapRates = model\.swaps\.swapLong !== '—' \|\| model\.swaps\.swapShort !== '—';/);
   assert.match(
     specModalSource,

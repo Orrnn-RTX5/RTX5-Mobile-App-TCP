@@ -348,7 +348,7 @@ function SummaryCard({
   );
 }
 
-// Single chapter card rendering its category tag, title, summary blurb, and bulleted tips.
+// Single chapter card rendering its category tag, title, and bulleted tips.
 function GuideSectionRow({
   section,
   styles,
@@ -373,10 +373,6 @@ function GuideSectionRow({
             </View>
             <Text style={styles.sectionTitle} numberOfLines={2}>{t(section.title)}</Text>
           </View>
-        </View>
-
-        <View style={styles.sectionSummaryWrap}>
-          <Text style={styles.sectionSummary}>{section.summary}</Text>
         </View>
 
         <View style={styles.bulletList}>

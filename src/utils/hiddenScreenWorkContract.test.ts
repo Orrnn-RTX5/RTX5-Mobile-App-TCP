@@ -55,7 +55,6 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
   const alertsSource = readSource('src/query/alerts.ts');
   const marketStatusSource = readSource('src/query/marketStatus.ts');
   const priceAlertsSource = readSource('src/features/chart/PriceAlertsScreen/PriceAlertsScreen.tsx');
-  const chartSpecificationSource = readSource('src/features/chart/ChartSpecificationScreen.tsx');
   const registerSource = readSource('app/register.tsx');
   const registerEntrySource = readSource('app/register-entry.tsx');
   const authEntrySource = readSource('src/features/auth/AuthEntryScreen.tsx');
@@ -380,9 +379,6 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
   // is always true — hosted instances must trust only hostedActive.
   assert.match(priceAlertsSource, /const isScreenFocused = hosted \? hostedActive : navigationFocused/);
   assert.match(priceAlertsSource, /useAlertsQuery\(\{[\s\S]*enabled: isScreenFocused/);
-  assert.match(chartSpecificationSource, /const isScreenFocused = useIsFocused\(\)/);
-  assert.match(chartSpecificationSource, /useInstrumentMeta\(currentSymbol, isScreenFocused\)/);
-  assert.match(chartSpecificationSource, /useMarketStatus\(currentSymbol, isScreenFocused\)/);
 });
 
 // Test 2: Verify that Accounts, Settings, Trade, History, and Economic Calendar screens pause work when unfocused.

@@ -421,9 +421,20 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
                   const toneColor =
                     impact === 'high'
                       ? (T.trading?.loss ?? config.color)
-                      : impact === 'low'
-                        ? (isDark ? T.accent : (T.trading?.buy?.primary ?? T.accent))
-                        : config.color;
+                      : impact === 'medium'
+                        ? (isDark ? config.color : '#D97706')
+                        : impact === 'low'
+                          ? (isDark ? T.accent : (T.trading?.buy?.primary ?? T.accent))
+                          : config.color;
+                  const activeBorderColor = isDark
+                    ? `${toneColor}66`
+                    : (impact === 'high' ? '#FCA5A5' : impact === 'medium' ? '#FCD34D' : '#93C5FD');
+                  const activeBgColor = isDark
+                    ? `${toneColor}16`
+                    : (impact === 'high' ? '#FEF2F2' : impact === 'medium' ? '#FFFBEB' : '#EFF6FF');
+                  const activeLabelColor = isDark
+                    ? toneColor
+                    : (impact === 'high' ? '#B91C1C' : impact === 'medium' ? '#B45309' : '#1D4ED8');
 
                   return (
                     <FastPressable
@@ -431,8 +442,8 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
                       style={[
                         styles.modalImpactBtn,
                         isActive && {
-                          borderColor: `${toneColor}66`,
-                          backgroundColor: `${toneColor}16`,
+                          borderColor: activeBorderColor,
+                          backgroundColor: activeBgColor,
                         },
                       ]}
                       onPress={() => toggleDraftImpact(impact)}
@@ -450,13 +461,13 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
                               borderRadius: 1.5,
                               backgroundColor:
                                 barIdx < activeBars
-                                  ? (isActive ? toneColor : isDark ? 'rgba(255,255,255,0.28)' : '#9CA3AF')
-                                  : (isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.10)'),
+                                  ? (isActive ? toneColor : isDark ? 'rgba(255,255,255,0.28)' : '#64748B')
+                                  : (isDark ? 'rgba(255,255,255,0.12)' : '#DCE3EE'),
                             }}
                           />
                         ))}
                       </View>
-                      <Text style={[styles.modalImpactLabel, isActive && { color: toneColor }]}>
+                      <Text style={[styles.modalImpactLabel, isActive && { color: activeLabelColor }]}>
                         {t(config.label)}
                       </Text>
                     </FastPressable>

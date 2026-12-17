@@ -42,7 +42,7 @@ import { resolveQuoteDayRange } from '../../../domain/marketSentiment';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { IosGlassSurface } from '../../../ui/components/IosGlassSurface';
 import { splitIosTicketPrice } from '../../trade/OrderTicketIosLayout';
-import { getMeta } from '../SymbolDetailsScreen/instrumentMeta';
+import { getMeta } from '../instrumentMeta';
 import { makeMarketStatisticsStyles } from './styles';
 import { QuoteInfoLaunchShell } from '../QuoteInfoLaunchShell';
 import {

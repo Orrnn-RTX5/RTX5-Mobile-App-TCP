@@ -1,13 +1,15 @@
 // =============================================================================
 // FILE: src/features/quotes/symbolPropertiesCardShellSource.test.ts
 //
-// Protects the institutional visual and architectural invariants of the
-// Symbol Properties screen (`/quotes/properties`) and shared
-// `SymbolSpecificationSurface`:
-// - Unified monochrome institutional card shell (#1E1E1E / #FFFFFF, 16px
-//   radius, 1px crisp border, zero noisy per-row icon walls or 5-col squeeze)
-// - Zero duplicate symbol identity banner on SymbolPropertiesScreen
-// - Scroll-to-section anchor navigation with zero per-frame scroll overhead
+// Protects the flat MT5-style visual and architectural invariants of the
+// Symbol Properties screen (`/quotes/properties`) and `Mt5PropertiesSurface`:
+// - Flat edge-to-edge MT5 list using app Light & Dark theme colors (zero boxed
+//   cards, zero shadows, zero KPI grid, zero quick-jump pills, zero footnote)
+// - Sticky MT5 left-aligned header (`← SYMBOL` + backend description only;
+//   zero hardcoded `getMeta` / `resolveSymbolDescription` fallback)
+// - All 6 MT5 sections in exact MT5 order: PROPERTIES, SWAP RATES, COMMISSIONS,
+//   MARGIN RATE: INITIAL / MAINTENANCE, QUOTES SESSIONS, TRADES SESSIONS
+// - Strict blank ('') representation for absent backend fields (zero em-dash spam)
 // - Tap-safe ScrollView contracts and zero trade-execution leakage
 // =============================================================================
 
@@ -18,33 +20,43 @@ import test from 'node:test';
 
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
-test('properties screen and specification surface enforce the unified monochrome institutional design', () => {
+test('properties screen enforces the flat MT5-style design and strict backend-only values', () => {
   const propertiesScreen = readSource('src/features/quotes/SymbolPropertiesScreen/SymbolPropertiesScreen.tsx');
   const propertiesStyles = readSource('src/features/quotes/SymbolPropertiesScreen/styles.ts');
+  const mt5Surface = readSource('src/features/specification/Mt5PropertiesSurface.tsx');
   const specSurface = readSource('src/features/specification/SymbolSpecificationModal.tsx');
 
-  // 1. Unified palette & monochrome card grammar matching Market Statistics and Quote Details.
+  // 1. Uses application Light & Dark canvas colors with zero card boxes or shadows on Properties.
   assert.match(propertiesStyles, /const pageBg = isDark \? '#121212' : T\.bg;/);
-  assert.match(propertiesStyles, /const panelBg = isDark \? '#1E1E1E' : '#FFFFFF';/);
-  assert.match(propertiesStyles, /const cardBorder = isDark \? 'rgba\(148,163,184,0\.16\)' : '#E3E8F0';/);
-  assert.match(specSurface, /const panelBg = isDark \? '#1E1E1E' : '#FFFFFF';/);
-  assert.match(specSurface, /const cardBorder = isDark \? 'rgba\(148,163,184,0\.16\)' : '#E3E8F0';/);
-  assert.match(specSurface, /card:\s*\{[\s\S]*borderRadius: 16,[\s\S]*backgroundColor: panelBg,[\s\S]*borderWidth: 1,[\s\S]*borderColor: cardBorder,/);
+  assert.doesNotMatch(propertiesStyles, /shadowColor|shadowOpacity|elevation:|borderRadius:\s*16/);
+  assert.doesNotMatch(mt5Surface, /shadowColor|shadowOpacity|elevation:|borderRadius:\s*16/);
 
-  // 2. Zero duplicate identity banner on Properties; masthead, Share action, and scroll-sync are wired cleanly.
-  assert.match(propertiesScreen, /showIdentityBanner=\{false\}/);
-  assert.match(propertiesScreen, /onJumpToOffset=\{handleJumpToOffset\}/);
+  // 2. Sticky MT5 left-aligned header (`← SYMBOL` + backend description only); zero hardcoded localMeta fallback or Share/KPI/footnote clutter.
+  assert.match(propertiesScreen, /variant="mt5"/);
+  assert.match(propertiesScreen, /<SymbolSpecificationSurface/);
   assert.match(propertiesScreen, /onRetry=\{spec\.retry\}/);
-  assert.match(propertiesScreen, /Share\.share\(/);
-  assert.match(propertiesScreen, /IosGlassSurface/);
-  assert.doesNotMatch(propertiesScreen, /onScroll=\{/);
-  assert.doesNotMatch(propertiesScreen, /handleTrade|OrderTicket|calculateMarketSentiment/);
+  assert.doesNotMatch(propertiesScreen, /getMeta\(|resolveSymbolDescription|Share\.share\(|footnoteWrap|ExecutiveKpiGrid|handleTrade|OrderTicket|calculateMarketSentiment/);
 
-  // 3. No legacy Win32 per-row icon boxes, cramped 16% 5-column margin squeeze, or dot access pill.
-  assert.doesNotMatch(specSurface, /PropertyMarker|MARKER_ICON_MAP|width: '16%'|StatusPill/);
-  assert.doesNotMatch(propertiesScreen, /accessPill|accessDot/);
+  // 3. All 6 MT5 sections rendered in exact MT5 order inside Mt5PropertiesSurface.
+  const sectionTitles = [
+    "t('PROPERTIES')",
+    "t('SWAP RATES')",
+    "t('COMMISSIONS')",
+    "t('MARGIN RATE: INITIAL / MAINTENANCE')",
+    "t('QUOTES SESSIONS')",
+    "t('TRADES SESSIONS')",
+  ];
+  let prevIdx = -1;
+  for (const title of sectionTitles) {
+    const idx = mt5Surface.indexOf(title);
+    assert.ok(idx > prevIdx, `Expected ${title} in exact MT5 order inside Mt5PropertiesSurface`);
+    prevIdx = idx;
+  }
+  assert.match(mt5Surface, /<Switch/);
+  assert.doesNotMatch(mt5Surface, /'—'|Not provided/);
 
-  // 4. Institutional grouped sections & KPI summary present.
+  // 4. Institutional surface remains intact inside SymbolSpecificationModal.
+  assert.match(specSurface, /if \(props\.variant === 'mt5'\)/);
   assert.match(specSurface, /ExecutiveKpiGrid/);
   assert.match(specSurface, /SwapScheduleStrip/);
   assert.match(specSurface, /MarginRatesBlock/);

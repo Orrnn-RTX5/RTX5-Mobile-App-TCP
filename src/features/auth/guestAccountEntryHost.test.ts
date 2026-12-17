@@ -123,6 +123,7 @@ function mountHost() {
       selections.push(row);
       return publicContext.setPublicBrokerContext(row);
     } },
+    '../../api/broker': { switchTcpBroker: async () => undefined },
     '../../services/bootstrapApp': {},
     '../../services/tradingAccess': {},
     '../../api/orrnnDemoPublicMarket': { getOrrnnDemoPublicMarketCatalog: async () => ({ symbols: ['EURUSD'] }) },

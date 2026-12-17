@@ -39,6 +39,11 @@ test('History sort sheet prepares its actions before the press-in opener runs', 
   assert.match(configSource, /runActionAfterClose: false/);
   assert.match(configSource, /SORT_OPTIONS\.map/);
   assert.match(
+    source,
+    /const SORT_OPTIONS: SortBy\[\] = \['Ticket', 'Volume', 'Open Time', 'Close Time', 'Profit'\];/,
+    'Sort By sheet must only expose Ticket, Volume, Open Time, Close Time, and Profit (without Default, Type, or Symbol)',
+  );
+  assert.match(
     source.slice(openerStart, triggerStart),
     /runImmediateAction\('history\.sortSheet\.open'[\s\S]*showHistoryActionSheet\(historySortSheetConfig\)/,
   );

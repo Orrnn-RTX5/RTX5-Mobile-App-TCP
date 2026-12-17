@@ -44,7 +44,7 @@ import {
   updateActiveBrokerSessionCredentials,
 } from '../../state/activeBrokerSession';
 import { replaceAuthSessionCredentials } from '../../state/brokerSessionStorage';
-import { getSavedAccountPassword, setSavedAccountPassword, useSavedAccounts } from '../../state/savedAccounts';
+import { awaitSavedAccountsHydrated, getSavedAccountPassword, setSavedAccountPassword, useSavedAccounts } from '../../state/savedAccounts';
 import { updateSavedLoginPasswordIfMatching } from '../../state/savedLoginCredentials';
 import { getSecureItemAsync, setSecureItemAsync } from '../../utils/secureStorage';
 import { buildAccountEnvironmentKey } from '../../domain/accountType';
@@ -193,6 +193,7 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
     setServerError(null);
     setIsPending(true);
     try {
+      await awaitSavedAccountsHydrated();
       const activeBrokerId = useUserPreferences.getState().brokerId;
       const normalizedLogin = String(loginId).trim();
       const expectedKey = activeBrokerId && normalizedLogin
@@ -226,11 +227,17 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
         });
 
         // Keep both quick-switch and remembered-login credentials in sync when Master password rotates.
+        // If SecureStore throws transiently on read, treat conservatively and still persist the new password
+        // rather than leaving a stale password behind.
         if (type === 'master' && loginId && targetBrokerId && targetLogin) {
-          const hadStoredPassword = Boolean(
-            savedAccount?.hasCredentials
-            || await getSavedAccountPassword(targetBrokerId, targetLogin).catch(() => null),
-          );
+          let hadStoredPassword = Boolean(savedAccount?.hasCredentials);
+          if (!hadStoredPassword) {
+            try {
+              hadStoredPassword = Boolean(await getSavedAccountPassword(targetBrokerId, targetLogin));
+            } catch {
+              hadStoredPassword = true;
+            }
+          }
           if (hadStoredPassword) {
             await setSavedAccountPassword(targetBrokerId, targetLogin, data.newPassword).catch(() => undefined);
           }

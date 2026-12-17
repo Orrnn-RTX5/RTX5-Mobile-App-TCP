@@ -13969,9 +13969,14 @@ export const CH_HTML = `
               if (isPendingDraftOrEntry) {
                 applyPendingOrderDraftLabelLayout(labelNode);
               } else {
+                var isStopLossOrTakeProfit = typeof isStopLossOrTakeProfitOverlayLine === 'function'
+                  ? isStopLossOrTakeProfitOverlayLine(ln)
+                  : !!(ln && typeof ln.id === 'string' && /^(?:sl-|tp-|order-sl-|order-tp-|chart-trade-sl-preview|chart-trade-tp-preview)/.test(ln.id));
+                var isLeftAnchored = isOpenPosition || isStopLossOrTakeProfit;
                 applyAnchoredOverlayLabelLane(
                   labelNode,
-                  isOpenPosition ? openPositionLabelLane : anchoredLabelLane
+                  isLeftAnchored ? openPositionLabelLane : anchoredLabelLane,
+                  isLeftAnchored ? 'left' : 'center'
                 );
               }
               if (!isOpenPosition && labelNode._rtx5LastVis !== visibility) {
@@ -15109,6 +15114,17 @@ export const CH_HTML = `
         return !!(line && typeof line.id === 'string' && line.id.indexOf('open-') === 0);
       }
 
+      function isStopLossOrTakeProfitOverlayLine(line) {
+        return !!(
+          line &&
+          ((typeof line.id === 'string' &&
+            /^(?:sl-|tp-|order-sl-|order-tp-|chart-trade-sl-preview|chart-trade-tp-preview)/.test(line.id)) ||
+            (typeof line.dragKey === 'string' &&
+              (line.dragKey === 'sl' || line.dragKey === 'tp' || /^position-stop:(?:sl|tp):/.test(line.dragKey))) ||
+            (typeof line.labelSideText === 'string' && /^(?:SL|TP)$/i.test(line.labelSideText.trim())))
+        );
+      }
+
       function parseOverlayHexOrRgb(color) {
         if (typeof color !== 'string') return null;
         var trimmed = color.trim();
@@ -15235,18 +15251,19 @@ export const CH_HTML = `
         };
       }
 
-      function applyAnchoredOverlayLabelLane(label, lane) {
+      function applyAnchoredOverlayLabelLane(label, lane, textAlign) {
         if (!label || !lane) return;
         var nextLeft = Math.round(lane.left);
         var nextWidth = Math.max(0, Math.round(lane.width));
-        var laneKey = nextLeft + ':' + nextWidth;
+        var nextTextAlign = textAlign === 'left' ? 'left' : 'center';
+        var laneKey = nextLeft + ':' + nextWidth + ':' + nextTextAlign;
         if (label._rtx5LastLaneKey === laneKey) return;
         label._rtx5LastLaneKey = laneKey;
         label._rtx5LastDraftLayoutKey = '';
         label.style.left = Math.round(lane.left) + 'px';
         label.style.width = nextWidth + 'px';
         label.style.maxWidth = nextWidth + 'px';
-        label.style.textAlign = 'center';
+        label.style.textAlign = nextTextAlign;
       }
 
       function applyPendingOrderDraftLabelLayout(label) {
@@ -16322,9 +16339,13 @@ export const CH_HTML = `
             var hasSplitTradeLabel = !!(item.labelSideText && item.labelValueText);
             var isAnchoredTradeLabel = item.drawAnchoredTradeLine === true;
             var isOpenPositionTradeLabel = isOpenPositionOverlayLine(item);
+            var isStopLossOrTakeProfitTradeLabel = typeof isStopLossOrTakeProfitOverlayLine === 'function'
+              ? isStopLossOrTakeProfitOverlayLine(item)
+              : !!(item && typeof item.id === 'string' && /^(?:sl-|tp-|order-sl-|order-tp-|chart-trade-sl-preview|chart-trade-tp-preview)/.test(item.id));
+            var isLeftAnchoredTradeLabel = isOpenPositionTradeLabel || isStopLossOrTakeProfitTradeLabel;
             var isPendingDraftLabel = isPendingOrderDraftLine(item);
             var isPendingEntryLabel = typeof item.id === 'string' && (item.id.indexOf('order-entry-') === 0 || item.id.indexOf('order-stop-limit-') === 0);
-            var activeAnchoredLabelLane = isOpenPositionTradeLabel
+            var activeAnchoredLabelLane = isLeftAnchoredTradeLabel
               ? openPositionLabelLane
               : anchoredLabelLane;
             var labelLeft = isAnchoredTradeLabel
@@ -16478,7 +16499,8 @@ export const CH_HTML = `
             if (isAnchoredTradeLabel) {
               applyAnchoredOverlayLabelLane(
                 label,
-                activeAnchoredLabelLane
+                activeAnchoredLabelLane,
+                isLeftAnchoredTradeLabel ? 'left' : 'center'
               );
             } else {
               label.style.left = labelLeft + 'px';
@@ -16515,11 +16537,11 @@ export const CH_HTML = `
             if (!keepOpenBadgeChrome) {
               label.style.height = OVERLAY_LABEL_LINE_HEIGHT + 'px';
               label.style.lineHeight = OVERLAY_LABEL_LINE_HEIGHT + 'px';
-              label.style.boxSizing = 'content-box';
+              label.style.boxSizing = isStopLossOrTakeProfitTradeLabel ? 'border-box' : 'content-box';
               label.style.backgroundColor = 'transparent';
               label.style.border = 'none';
               label.style.borderRadius = '0';
-              label.style.padding = '0';
+              label.style.padding = isStopLossOrTakeProfitTradeLabel ? '0 2px 0 3px' : '0';
               label.style.marginTop = '0';
               label._rtx5OpenBadgeChromeApplied = false;
               label._rtx5OpenBadgeChromeKey = '';
@@ -17574,9 +17596,12 @@ export const CH_HTML = `
             }
           }
           // Active chart data is already held in lastRawSeriesData + LWC series;
-          // release all redundant context snapshot clones on background/memoryWarning.
-          cachedChartContextSnapshots = Object.create(null);
-          cachedChartContextLru = [];
+          // release redundant context snapshot clones on background/memoryWarning,
+          // while preserving the bounded LRU across normal foreground tab switches.
+          if (aggressive === true) {
+            cachedChartContextSnapshots = Object.create(null);
+            cachedChartContextLru = [];
+          }
           // Aggressive trimming when chart is off-screen or document is hidden and memory pressure is high
           if (aggressive === true && (!chartRuntimeActive || document.hidden)) {
             // Trim lastRawSeriesData to keep only last 1200 bars when off-screen,
@@ -17797,17 +17822,17 @@ export const CH_HTML = `
           if (typeof restoreHiddenAndroidChartCanvases === 'function') {
             restoreHiddenAndroidChartCanvases();
           }
-        } else {
-          if (typeof collapseHiddenAndroidChartCanvases === 'function') {
-            collapseHiddenAndroidChartCanvases();
-          }
         }
         syncChartRuntimeTimers();
       }
       document.addEventListener('visibilitychange', function() {
         syncChartRuntimeTimers();
-        if (document.hidden && typeof trimChartMemoryForBackground === 'function') {
-          trimChartMemoryForBackground(true);
+        if (document.hidden) {
+          if (typeof trimChartMemoryForBackground === 'function') {
+            trimChartMemoryForBackground(true);
+          }
+        } else if (chartRuntimeActive && typeof restoreHiddenAndroidChartCanvases === 'function') {
+          restoreHiddenAndroidChartCanvases();
         }
       });
       window.addEventListener('pagehide', function() {

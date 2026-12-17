@@ -80,6 +80,7 @@ import {
   clearSavedLoginPassword,
   saveSavedLoginCredentials,
 } from '../../state/savedLoginCredentials';
+import { registerPendingPostAuthCredentialWork } from '../../state/postAuthCredentialFlush';
 import { isLoginRequestAbortedError, loginAPI } from '../../api/auth';
 
 import { getBrokerConfig, switchTcpBroker, type BrokerServer } from '../../api/broker';
@@ -436,6 +437,7 @@ function BrokerDetailInteractiveContent({
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
   const activeAccountType = useUserPreferences((s) => s.accountType);
   const upsertSavedAccount = useSavedAccounts((s) => s.upsertAccount);
+  const savedAccountsHydrated = useSavedAccounts((s) => s.hasHydrated);
   const queryClient = useQueryClient();
   const showBrokerDetailActionSheet = useUIState((s) => s.showBrokerDetailActionSheet);
   const actionSheet = useUIState((s) => s.scopedActionSheets.settingsBrokerDetail);
@@ -747,16 +749,22 @@ function BrokerDetailInteractiveContent({
     let cancelled = false;
     void resolveSavedCredentialsForBroker(activeSelectedBrokerId).then((saved) => {
       if (cancelled || !saved) return;
-      if (userEditedLoginRef.current || userEditedPasswordRef.current) return;
-      setLoginValue(saved.login);
-      setPasswordValue(saved.password);
-      setSavePassword(true);
+      const currentLogin = loginValueRef.current.trim();
+      const savedLoginTrimmed = saved.login.trim();
+      if (!currentLogin && !userEditedLoginRef.current) {
+        setLoginValue(saved.login);
+      }
+      const loginMatchesSaved = !currentLogin || currentLogin === savedLoginTrimmed;
+      if (loginMatchesSaved && !passwordValueRef.current && !userEditedPasswordRef.current) {
+        setPasswordValue(saved.password);
+        setSavePassword(true);
+      }
     }).catch(() => undefined);
 
     return () => {
       cancelled = true;
     };
-  }, [isScreenFocused, activeSelectedBrokerId]);
+  }, [isScreenFocused, activeSelectedBrokerId, savedAccountsHydrated]);
 
   // When the user types a saved Login ID on the selected broker, auto-fill its saved
   // password unless they have already manually typed a password for this login.
@@ -776,7 +784,7 @@ function BrokerDetailInteractiveContent({
     return () => {
       cancelled = true;
     };
-  }, [isScreenFocused, activeSelectedBrokerId, loginValue]);
+  }, [isScreenFocused, activeSelectedBrokerId, loginValue, savedAccountsHydrated]);
 
   // When the user retargets the login form via the Server dropdown, demo/real
   // registration must follow the newly selected broker — not the route params
@@ -1076,10 +1084,9 @@ function BrokerDetailInteractiveContent({
         accountLogin: savedLogin,
       });
 
-      // Step 7: Navigate immediately to Quotes, then run saved-account, secure-storage, and profile refresh work.
-      router.replace('/(tabs)/quotes');
-      didStartSuccessNavigation = true;
-      scheduleBrokerDetailPostLoginWork(() => {
+      // Register saved-account & password persistence so an immediate OTA reload flushes it
+      // before `Updates.reloadAsync()` even if the deferred post-navigation frame has not fired yet.
+      const runBrokerDetailCredentialPersistence = registerPendingPostAuthCredentialWork(() => {
         upsertSavedAccount({
           login: savedLogin,
           name: accountName,
@@ -1093,17 +1100,6 @@ function BrokerDetailInteractiveContent({
           lastUsedAt: Date.now(),
           hasCredentials: savePassword,
         });
-
-        // Seed persistence before the refresh starts so even a synchronous
-        // test/mock response has a matching row to update.
-        void refreshActiveAccountEnvironment(committedProvenance).catch(() => undefined);
-
-        // Name from /account/{login}, server from /broker/config (contract v3).
-        void enrichSignedInAccountProfile({
-          provenance: committedProvenance,
-          brokerId: canonicalBrokerId,
-          accountLogin: savedLogin,
-        }).catch(() => undefined);
 
         if (savePassword) {
           setSavedAccountPassword(canonicalBrokerId, savedLogin, trimmedPassword).catch(() => undefined);
@@ -1124,6 +1120,24 @@ function BrokerDetailInteractiveContent({
             setItem: setSecureItemAsync,
           }).catch(() => undefined);
         }
+      });
+
+      // Step 7: Navigate immediately to Quotes, then run saved-account, secure-storage, and profile refresh work.
+      router.replace('/(tabs)/quotes');
+      didStartSuccessNavigation = true;
+      scheduleBrokerDetailPostLoginWork(() => {
+        runBrokerDetailCredentialPersistence();
+
+        // Seed persistence before the refresh starts so even a synchronous
+        // test/mock response has a matching row to update.
+        void refreshActiveAccountEnvironment(committedProvenance).catch(() => undefined);
+
+        // Name from /account/{login}, server from /broker/config (contract v3).
+        void enrichSignedInAccountProfile({
+          provenance: committedProvenance,
+          brokerId: canonicalBrokerId,
+          accountLogin: savedLogin,
+        }).catch(() => undefined);
 
         void invalidateSessionQueryRoots(
           queryClient,

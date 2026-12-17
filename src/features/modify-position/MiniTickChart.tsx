@@ -159,14 +159,6 @@ export const MiniTickChart = memo(function MiniTickChart({
   const scale = computeTickChartScale(samples, digits);
   const { min, max, span } = scale;
 
-  // Compute observed session window high (ask) and low (bid) for the HUD readout.
-  let windowHigh: number | null = null;
-  let windowLow: number | null = null;
-  for (const sample of samples) {
-    if (windowHigh === null || sample.ask > windowHigh) windowHigh = sample.ask;
-    if (windowLow === null || sample.bid < windowLow) windowLow = sample.bid;
-  }
-
   // A single sample is drawn as a flat line across one minute of time.
   const drawSamples: TickSample[] = samples.length === 1
     ? [
@@ -300,20 +292,8 @@ export const MiniTickChart = memo(function MiniTickChart({
     ? formatClockTime(scale.endTs - 30_000)
     : formatClockTime(scale.startTs + (scale.endTs - scale.startTs) / 2);
   const endLabel = formatClockTime(scale.endTs);
-
-  const hudBg = isDark ? 'rgba(24, 24, 24, 0.84)' : 'rgba(255, 255, 255, 0.90)';
-  const hudText = isDark ? 'rgba(255, 255, 255, 0.88)' : '#111827';
-  const hudLiveDot = isDark ? '#22C55E' : '#16A34A';
-  const hudRangeText =
-    windowHigh !== null && windowLow !== null
-      ? `H ${formatPriceWithDigits(windowHigh, digits)}  L ${formatPriceWithDigits(windowLow, digits)}`
-      : null;
-  // Measure the pill honestly for the 9px mono HUD font (~5.6px per character):
-  // LIVE + ASK + BID + hairline + range, so the text never clips the pill edge.
-  const hudRangePillWidth = hudRangeText ? Math.round(107 + hudRangeText.length * 5.6) : 0;
-  const showHudRange =
-    hudRangeText !== null && plotWidth >= 220 && hudRangePillWidth <= plotWidth - 16;
-  const hudPillWidth = showHudRange ? hudRangePillWidth : 96;
+  const plotSurfaceBg = borderless ? palette.sheetBg : palette.chartBg;
+  const axisSurfaceBg = borderless ? palette.sheetBg : palette.chartAxisBg;
 
   return (
     <View
@@ -345,14 +325,14 @@ export const MiniTickChart = memo(function MiniTickChart({
           </ClipPath>
         </Defs>
 
-        {/* Chart plot background and right price axis gutter. */}
-        <Rect x={0} y={0} width={width} height={height} fill={palette.chartBg} />
+        {/* Chart plot background and right price axis gutter — blends seamlessly into the plane app canvas. */}
+        <Rect x={0} y={0} width={width} height={height} fill={plotSurfaceBg} />
         <Rect
           x={plotWidth}
           y={0}
           width={Math.max(0, width - plotWidth)}
           height={height}
-          fill={palette.chartAxisBg}
+          fill={axisSurfaceBg}
         />
 
         {/* Optional dashed gridlines inside the plot area. */}
@@ -558,79 +538,6 @@ export const MiniTickChart = memo(function MiniTickChart({
             });
           })()}
         </G>
-
-        {/* Subtle top-left floating glass HUD: live pulse, Ask/Bid legend, and window H/L range. */}
-        {plotWidth >= 140 ? (
-          <G>
-            <Rect
-              x={8}
-              y={8}
-              width={hudPillWidth}
-              height={18}
-              rx={6}
-              fill={hudBg}
-              stroke={palette.chartBorder}
-              strokeOpacity={0.9}
-              strokeWidth={0.75}
-            />
-            <Circle cx={16} cy={17} r={4.5} fill={hudLiveDot} fillOpacity={0.18} />
-            <Circle cx={16} cy={17} r={2.4} fill={hudLiveDot} />
-            <SvgText
-              x={21}
-              y={20}
-              fontSize={FONT_SIZE.nano}
-              fontWeight={FONT_WEIGHT.semibold}
-              fontFamily={FONT_FAMILY.mono}
-              fill={hudText}
-            >
-              LIVE
-            </SvgText>
-            <Circle cx={47} cy={17} r={2.2} fill={palette.askColor} />
-            <SvgText
-              x={52}
-              y={20}
-              fontSize={FONT_SIZE.nano}
-              fontWeight={FONT_WEIGHT.semibold}
-              fontFamily={FONT_FAMILY.mono}
-              fill={hudText}
-            >
-              ASK
-            </SvgText>
-            <Circle cx={74} cy={17} r={2.2} fill={palette.bidColor} />
-            <SvgText
-              x={79}
-              y={20}
-              fontSize={FONT_SIZE.nano}
-              fontWeight={FONT_WEIGHT.semibold}
-              fontFamily={FONT_FAMILY.mono}
-              fill={hudText}
-            >
-              BID
-            </SvgText>
-            {showHudRange && hudRangeText ? (
-              <>
-                <Line
-                  x1={102}
-                  y1={12.5}
-                  x2={102}
-                  y2={21.5}
-                  stroke={palette.chartBorder}
-                  strokeOpacity={0.7}
-                  strokeWidth={1}
-                />
-                <SvgText
-                  x={108}
-                  y={20}
-                  fontSize={FONT_SIZE.nano}
-                  fontFamily={FONT_FAMILY.mono}
-                  fill={palette.chartAxisText}
-                >
-                  {hudRangeText}
-                </SvgText>
-              </>
-            ) : null}
-          </G>
-        ) : null}
 
         {/* Axis divider lines between the plot and its labels. */}
         <Line

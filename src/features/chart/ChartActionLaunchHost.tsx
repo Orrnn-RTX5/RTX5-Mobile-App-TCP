@@ -3,8 +3,8 @@
 //
 // What this file does:
 // ChartActionLaunchHost is mounted once at the root of the app (in the main layout file), above
-// all screens. It holds four hidden layers, one for each heavy page opened from the chart's "More"
-// menu: Objects, Calculator, Analytics and Specification. Each layer holds a light copy of its
+// all screens. It holds hidden layers, one for each heavy page opened from the chart's menus:
+// Objects, Calculator, Analytics and Indicators. Each layer holds a light copy of its
 // page (ChartActionLaunchShell).
 //
 // When the user taps one of these menu items, the launch controller asks this host to show the
@@ -54,7 +54,6 @@ const CHART_ACTION_LAUNCH_DESTINATIONS: ChartActionLaunchDestination[] = [
   'objects',
   'calculator',
   'analytics',
-  'specification',
   'indicators',
 ];
 
@@ -64,7 +63,6 @@ const CHART_ACTION_LAUNCH_PATHS: Record<ChartActionLaunchDestination, string> = 
   calculator: '/chart/calculator',
   indicators: '/chart/indicators',
   objects: '/chart/objects',
-  specification: '/chart/specification',
 };
 
 /**
@@ -380,8 +378,8 @@ export function ChartActionLaunchHost() {
     return () => subscription.remove();
   }, [closeLaunch]);
 
-  // Skip mounting the 5 dormant <ChartActionLaunchShell> trees (`objects`, `calculator`,
-  // `analytics`, `specification`, `indicators`) while closed so they do not sit permanently
+  // Skip mounting the 4 dormant <ChartActionLaunchShell> trees (`objects`, `calculator`,
+  // `analytics`, `indicators`) while closed so they do not sit permanently
   // in idle root RAM (matching QuoteInfoLaunchHost's inactive-shell guard).
   const skipInactiveShellMount = !snapshot.visible;
   if (skipInactiveShellMount) {
@@ -396,7 +394,7 @@ export function ChartActionLaunchHost() {
       testID="chart-action-launch-host"
     >
       {/* Render only the active destination shell matching `snapshot.destination` while visible,
-          avoiding mounting all 5 <ChartActionLaunchShell> trees simultaneously. */}
+          avoiding mounting all 4 <ChartActionLaunchShell> trees simultaneously. */}
       {CHART_ACTION_LAUNCH_DESTINATIONS.map((destination) => {
         if (destination !== snapshot.destination) {
           return null;

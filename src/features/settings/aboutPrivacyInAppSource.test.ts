@@ -31,8 +31,9 @@ const sliceCallback = (source: string, declaration: string): string => {
   return source.slice(start, end);
 };
 
-test('About > Privacy Policy opens the in-app policy in the tap, never the browser', () => {
+test('About > Privacy Policy opens the Demo Account external RTX5 Privacy Policy URL', () => {
   const source = readSource('src/features/settings/AboutScreen.tsx');
+  const legalLinks = readSource('src/config/legalLinks.ts');
   const aboutScreen = source.slice(
     source.indexOf('export const AboutScreenInner'),
     source.indexOf('export function AboutScreen()'),
@@ -40,11 +41,10 @@ test('About > Privacy Policy opens the in-app policy in the tap, never the brows
 
   const handler = sliceCallback(aboutScreen, 'const handleOpenPrivacyPolicy = useCallback(');
 
-  assert.match(handler, /showAboutDetailDestination\('privacy-policy'\)/);
-  assert.doesNotMatch(handler, /Linking|openURL|openExternalUrl/);
-
-  // About no longer reads the web address at all; the in-app page owns it.
-  assert.doesNotMatch(source, /getConfiguredPrivacyPolicyUrl/);
+  assert.match(legalLinks, /RTX5_PRIVACY_POLICY_URL = 'https:\/\/rtx5\.orrnn\.com\/privacy-policy'/);
+  assert.match(handler, /resolveLegalUrl\(getConfiguredPrivacyPolicyUrl\(\), RTX5_PRIVACY_POLICY_URL\)/);
+  assert.match(handler, /Linking\.openURL\(privacyPolicyUrl\)/);
+  assert.doesNotMatch(handler, /\/settings\/legal|showAboutDetailDestination/);
 });
 
 test('the Account Deletion form opens the external RTX5 Privacy Policy URL directly', () => {

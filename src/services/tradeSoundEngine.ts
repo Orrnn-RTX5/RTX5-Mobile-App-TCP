@@ -44,6 +44,8 @@ const QUEUED_SOUND_TTL_MS = 2_500;
 const MAX_QUEUED_SOUNDS = 3;
 
 let soundsEnabled = true;
+let deviceSilent = false;
+let deviceSilentResolver: (() => boolean) | null = null;
 let activeNativeHost: TradeSoundHostController | null = null;
 const wakeupListeners = new Set<() => void>();
 const recentKeys = new Map<string, number>();
@@ -132,6 +134,47 @@ export function isTradeSoundsEnabled(): boolean {
 }
 
 /**
+ * Updates cached device silent/vibrate/DND state (e.g. from native Android
+ * AudioManager ringer-mode broadcasts). When true, trade sounds are suppressed
+ * without altering the user's explicit in-app sound preference.
+ */
+export function setDeviceSilent(silent: boolean): void {
+  deviceSilent = Boolean(silent);
+  if (deviceSilent) {
+    pendingQueue = [];
+  }
+}
+
+/**
+ * Registers an optional synchronous native probe (such as Android
+ * `NativeModules.Rtx5DeviceAudio.isDeviceSilentSync`) so `playTradeSound`
+ * checks the live hardware ringer/silent mode right before playing.
+ */
+export function setDeviceSilentResolver(resolver: (() => boolean) | null): void {
+  deviceSilentResolver = typeof resolver === 'function' ? resolver : null;
+}
+
+/**
+ * Returns true if the device is currently in Silent, Vibrate, or Total-Silence
+ * Do Not Disturb mode according to either the live native probe or cached state.
+ */
+export function isDeviceSilent(): boolean {
+  if (deviceSilentResolver) {
+    try {
+      const liveSilent = Boolean(deviceSilentResolver());
+      deviceSilent = liveSilent;
+      if (liveSilent) {
+        pendingQueue = [];
+      }
+      return liveSilent;
+    } catch {
+      // Fall back to last cached silent state if native probe throws.
+    }
+  }
+  return deviceSilent;
+}
+
+/**
  * Returns true if any canonical trade execution sound (buy/sell/close) played
  * within the last `withinMs` milliseconds. Used by legacy callers so they never
  * double-play or overwrite a close chime with an open tone.
@@ -155,7 +198,11 @@ export function subscribeTradeSoundWakeup(listener: () => void): () => void {
  * Flushes any fresh queued trade sounds into the active native host once ready.
  */
 export function flushPendingTradeSounds(nowMs = Date.now()): number {
-  if (!soundsEnabled || !activeNativeHost || !activeNativeHost.isReady() || pendingQueue.length === 0) {
+  if (!soundsEnabled || isDeviceSilent()) {
+    pendingQueue = [];
+    return 0;
+  }
+  if (!activeNativeHost || !activeNativeHost.isReady() || pendingQueue.length === 0) {
     return 0;
   }
   const fresh = pendingQueue.filter((entry) => nowMs - entry.queuedAt <= QUEUED_SOUND_TTL_MS);
@@ -215,7 +262,7 @@ export function playTradeSound(
   kind: TradeSoundKind,
   options: PlayTradeSoundOptions = {},
 ): boolean {
-  if (!soundsEnabled) return false;
+  if (!soundsEnabled || isDeviceSilent()) return false;
 
   // 0. Active batch guard: sequential multi-trade operations (bulk close,
   //    multiple close-by fallback) play at most 1 confirmation chime total.
@@ -300,6 +347,8 @@ export function playTradeSound(
 /** Resets module-level state for deterministic unit tests. */
 export function resetTradeSoundEngineForTests(): void {
   soundsEnabled = true;
+  deviceSilent = false;
+  deviceSilentResolver = null;
   activeNativeHost = null;
   wakeupListeners.clear();
   recentKeys.clear();

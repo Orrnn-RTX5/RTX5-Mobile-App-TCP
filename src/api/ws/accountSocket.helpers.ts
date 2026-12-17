@@ -261,6 +261,17 @@ function extractMetricsFromRecord(source: Record<string, unknown>): Partial<Live
     metrics.stale = source.stale;
   }
 
+  // Broker `NO-INVENTED-RATE` valuation availability flag (`available: false`,
+  // `reason: "margin_unavailable"` when FX/margin valuation cannot be computed).
+  const rawAvailable = source.available ?? source.metrics_available ?? source.metricsAvailable;
+  if (typeof rawAvailable === 'boolean') {
+    metrics.available = rawAvailable;
+  }
+
+  if (typeof source.reason === 'string' && source.reason.trim()) {
+    metrics.reason = source.reason.trim();
+  }
+
   // A status word from the server, only when it is non-empty text.
   if (typeof source.status === 'string' && source.status.trim()) {
     metrics.status = source.status.trim();

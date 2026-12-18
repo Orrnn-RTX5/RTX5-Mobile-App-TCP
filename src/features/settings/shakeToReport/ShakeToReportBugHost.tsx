@@ -80,6 +80,7 @@ async function loadPlatformShakeSensor(reanimatedFallback: ShakeSensor): Promise
 export function ShakeToReportBugHost() {
   const [visible, setVisible] = useState(false);
   const T = useTheme({ active: visible });
+  const rootInsets = useSafeAreaInsets();
   const pathname = usePathname();
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
@@ -141,7 +142,11 @@ export function ShakeToReportBugHost() {
           onRequestClose={() => requestBugReportClose(close)}
         >
           <SafeAreaProvider style={{ flex: 1, backgroundColor: T.bg }}>
-            <ShakeBugReportPage onClose={close} />
+            <ShakeBugReportPage
+              onClose={close}
+              rootTopInset={rootInsets.top}
+              rootBottomInset={rootInsets.bottom}
+            />
           </SafeAreaProvider>
         </Modal>
       ) : null}
@@ -150,14 +155,27 @@ export function ShakeToReportBugHost() {
 }
 
 // Wraps BugReportScreen with fresh safe-area insets and matching status-bar contrast inside the overlay.
-function ShakeBugReportPage({ onClose }: { onClose: () => void }) {
+function ShakeBugReportPage({
+  onClose,
+  rootTopInset,
+  rootBottomInset,
+}: {
+  onClose: () => void;
+  rootTopInset: number;
+  rootBottomInset: number;
+}) {
   const insets = useSafeAreaInsets();
   const dark = useIsDarkTheme();
 
   return (
     <>
       <StatusBar style={dark ? 'light' : 'dark'} />
-      <BugReportScreen insetsTop={insets.top} insetsBottom={insets.bottom} onClose={onClose} />
+      <BugReportScreen
+        inModal
+        insetsTop={Math.max(insets.top, rootTopInset)}
+        insetsBottom={Math.max(insets.bottom, rootBottomInset)}
+        onClose={onClose}
+      />
     </>
   );
 }

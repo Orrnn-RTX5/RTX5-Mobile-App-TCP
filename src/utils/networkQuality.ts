@@ -105,7 +105,27 @@ function computeSnapshot(nowMs = Date.now()): NetworkQualitySnapshot {
   });
 }
 
-let lastEmittedSnapshot: NetworkQualitySnapshot = computeSnapshot();
+let cachedSnapshot: NetworkQualitySnapshot = computeSnapshot();
+let lastEmittedSnapshot: NetworkQualitySnapshot = cachedSnapshot;
+
+function refreshCachedSnapshot(nowMs?: number): NetworkQualitySnapshot {
+  const next = computeSnapshot(nowMs);
+  if (!snapshotsEqual(cachedSnapshot, next)) {
+    cachedSnapshot = next;
+  }
+  return cachedSnapshot;
+}
+
+function getFreshCachedSnapshot(): NetworkQualitySnapshot {
+  if (recentTimeoutTimestamps.length === 0) {
+    return cachedSnapshot;
+  }
+  const nowMs = Date.now();
+  if (recentTimeoutTimestamps[0] > nowMs - TIMEOUT_WINDOW_MS) {
+    return cachedSnapshot;
+  }
+  return refreshCachedSnapshot(nowMs);
+}
 
 function snapshotsEqual(a: NetworkQualitySnapshot, b: NetworkQualitySnapshot): boolean {
   return (
@@ -122,7 +142,7 @@ function snapshotsEqual(a: NetworkQualitySnapshot, b: NetworkQualitySnapshot): b
 }
 
 function commitAndNotify(nowMs = Date.now()): NetworkQualitySnapshot {
-  const next = computeSnapshot(nowMs);
+  const next = refreshCachedSnapshot(nowMs);
   if (!snapshotsEqual(lastEmittedSnapshot, next)) {
     lastEmittedSnapshot = next;
     listeners.forEach((listener) => {
@@ -137,11 +157,11 @@ function commitAndNotify(nowMs = Date.now()): NetworkQualitySnapshot {
 }
 
 export function getNetworkQualitySnapshot(): NetworkQualitySnapshot {
-  return computeSnapshot();
+  return getFreshCachedSnapshot();
 }
 
 export function isOfflineNetwork(): boolean {
-  return !getNetworkQualitySnapshot().isOnline;
+  return !cachedSnapshot.isOnline;
 }
 
 /**
@@ -154,11 +174,11 @@ export function isLinkDownNetwork(): boolean {
 }
 
 export function isLowBandwidthNetwork(): boolean {
-  return getNetworkQualitySnapshot().lowBandwidth;
+  return getFreshCachedSnapshot().lowBandwidth;
 }
 
 export function is2gCellularNetwork(): boolean {
-  return getNetworkQualitySnapshot().cellularGeneration === '2g';
+  return cellularGenerationState === '2g';
 }
 
 export function getAdaptiveTimeoutMs(
@@ -232,7 +252,7 @@ export function reportObservedNetworkRttMs(
     return getNetworkQualitySnapshot();
   }
   observedRttMsState = Math.round(rttMs);
-  const next = computeSnapshot();
+  const next = refreshCachedSnapshot();
   const prev = lastEmittedSnapshot;
   const shouldNotify =
     next.lowBandwidth !== prev.lowBandwidth ||
@@ -283,5 +303,6 @@ export function __resetNetworkQualityForTests(): void {
   isConnectionExpensiveState = false;
   observedRttMsState = null;
   recentTimeoutTimestamps = [];
-  lastEmittedSnapshot = computeSnapshot();
+  cachedSnapshot = computeSnapshot();
+  lastEmittedSnapshot = cachedSnapshot;
 }

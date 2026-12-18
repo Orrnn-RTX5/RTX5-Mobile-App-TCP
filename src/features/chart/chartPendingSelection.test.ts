@@ -84,7 +84,7 @@ for (const quoteAvailable of [true, false]) {
     // stub functions. The quote check returns a live bid/ask or "not allowed".
     const state: Record<string, any> = {
       chartTradeOrderType: 'Market Execution', chartDirectProtectionActive: false,
-      chartLiveQuote: {}, chartPendingOffset: 0.00075, chartStopLimitOffset: 0.00015,
+      chartLiveQuote: {}, chartLiveQuoteRef: { current: {} }, chartPendingOffset: 0.00075, chartStopLimitOffset: 0.00015,
       chartAsk: 1.12374, chartBid: 1.12373,
       displayDecimals: 5, chartProtectionTickSize: 0.00001, chartInstrumentMeta: { stopsLevel: 0 },
       roundTradePrice: (value: number) => Number(value.toFixed(5)),

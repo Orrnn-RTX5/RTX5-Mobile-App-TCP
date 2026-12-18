@@ -1165,9 +1165,18 @@ export function sanitizePersistedChartDrawings(value: unknown): PersistedChartDr
     return [];
   }
 
-  return value
-    .map((item, index) => sanitizePersistedChartDrawing(item, index))
-    .filter((item): item is PersistedChartDrawing => item !== null);
+  const seenIds = new Set<string>();
+  const sanitized: PersistedChartDrawing[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const drawing = sanitizePersistedChartDrawing(value[index], index);
+    if (!drawing || seenIds.has(drawing.id)) {
+      continue;
+    }
+    seenIds.add(drawing.id);
+    sanitized.push(drawing);
+  }
+
+  return sanitized;
 }
 
 // The app's standard symbol key maker, used by getChartDrawingBucketKey above. (Imports are loaded

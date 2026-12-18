@@ -536,6 +536,18 @@ export class BrokerAPI {
   // Optional callback invoked when a session's credentials are terminally invalidated
   private sessionInvalidationHandler: SessionInvalidationHandler | null = null;
 
+  // Optional callback registered by the session coordinator to persist rotated credentials without dynamic imports
+  private credentialReplacerHandler: ((input: {
+    brokerId: string;
+    accountLogin: string;
+    accessToken: string;
+    refreshToken: string;
+    expiresAt: string;
+  }) => Promise<SecureAuthCredentialBundle>) | null = null;
+
+  // Optional callback registered by the session coordinator to rebind feed health after token rotation
+  private feedHealthRebindHandler: ((capture: ActiveBrokerSessionCapture) => void) | null = null;
+
   // Subscribe to session transitions on construction so in-flight requests abort immediately on switch/logout
   constructor() {
     this.unsubscribeFromSession = subscribeActiveBrokerSession((event) => {
@@ -574,6 +586,24 @@ export class BrokerAPI {
   /** Registered by the top-level coordinator to include sockets/caches/UI in auth invalidation. */
   setSessionInvalidationHandler(handler: SessionInvalidationHandler | null): void {
     this.sessionInvalidationHandler = handler;
+  }
+
+  /** Registered by the top-level coordinator to persist rotated credentials without dynamic imports. */
+  setCredentialReplacerHandler(
+    handler: ((input: {
+      brokerId: string;
+      accountLogin: string;
+      accessToken: string;
+      refreshToken: string;
+      expiresAt: string;
+    }) => Promise<SecureAuthCredentialBundle>) | null,
+  ): void {
+    this.credentialReplacerHandler = handler;
+  }
+
+  /** Registered by the top-level coordinator to rebind feed health after token rotation without dynamic imports. */
+  setFeedHealthRebindHandler(handler: ((capture: ActiveBrokerSessionCapture) => void) | null): void {
+    this.feedHealthRebindHandler = handler;
   }
 
   // Executes an HTTP request bound to the active broker session and guards its Response body readers
@@ -997,9 +1027,11 @@ export class BrokerAPI {
       this.assertOwnerCurrent(refreshOwner);
       let storedCredentials: SecureAuthCredentialBundle;
       try {
-        const { replaceAuthSessionCredentials } = await import('../state/brokerSessionStorage');
+        const replaceCredentials =
+          this.credentialReplacerHandler ??
+          (await import('../state/brokerSessionStorage')).replaceAuthSessionCredentials;
         this.assertOwnerCurrent(refreshOwner);
-        storedCredentials = await replaceAuthSessionCredentials({
+        storedCredentials = await replaceCredentials({
           brokerId: session.brokerId,
           accountLogin: session.accountLogin,
           accessToken: normalized.accessToken,
@@ -1038,10 +1070,17 @@ export class BrokerAPI {
       // Note: `userPreferences` and `binaryTcpOrderClient` synchronize rotated tokens
       // automatically via `subscribeActiveBrokerSession` on `credentials_updated`.
 
-      const { rebindActiveBrokerFeedHealthSession } =
-        await import('../services/brokerSessionCoordinator');
       this.assertOwnerCurrent(owner);
-      rebindActiveBrokerFeedHealthSession(this.requireCurrentCapture(identity));
+      const refreshedCapture = this.requireCurrentCapture(identity);
+      if (this.feedHealthRebindHandler) {
+        this.feedHealthRebindHandler(refreshedCapture);
+      } else {
+        void import('../services/brokerSessionCoordinator')
+          .then(({ rebindActiveBrokerFeedHealthSession }) => {
+            rebindActiveBrokerFeedHealthSession(refreshedCapture);
+          })
+          .catch(() => undefined);
+      }
       recordRefreshOutcome(outcome, status !== undefined ? { status } : {});
 
       return Object.freeze({

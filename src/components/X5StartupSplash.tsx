@@ -442,14 +442,10 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
       // Spoken label read aloud by screen readers while the app is starting up.
       accessibilityLabel="Loading application"
     >
-      {/* System StatusBar: syncs top clock/wifi/battery icon colors and Android bar background with the splash theme. */}
+      {/* System StatusBar: syncs top clock/wifi/battery icon colors with the splash theme. */}
       <StatusBar
-
         // Show dark icons on the light `#f0f2f5` splash background, and light (white) icons on the dark `#0a0c10` background.
         barStyle={isLight ? 'dark-content' : 'light-content'}
-
-        // Set the Android status bar background color to match the splash backdrop (`as Record` satisfies cross-platform TS types).
-        {...({ backgroundColor } as Record<string, unknown>)}
       />
 
       {/* Animated logo wrapper: applies responsive width/height, animated opacity & scale, and the iOS green glow shadow. */}
@@ -530,16 +526,12 @@ const styles = StyleSheet.create({
     padding: 24,
   },
 
-  // Ambient green glow shadow behind the `<Animated.View>` logo wrapper (rendered on iOS).
+  // Keep shadowRadius/shadowOpacity at 0 during animated scale+opacity reveal so
+  // iOS CoreAnimation never re-rasterizes an 18pt Gaussian shadow every frame at boot.
   iconWrapper: {
-    // Keep the glow centered directly behind the X5 logo (`0` horizontal and `0` vertical offset).
     shadowOffset: { width: 0, height: 0 },
-
-    // Set glow intensity to 36% opacity.
-    shadowOpacity: 0.36,
-
-    // Spread the glow softly with an 18pt blur radius.
-    shadowRadius: 18,
+    shadowOpacity: 0,
+    shadowRadius: 0,
   },
 });
 

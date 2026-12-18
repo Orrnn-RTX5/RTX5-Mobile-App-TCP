@@ -15,20 +15,14 @@ const liveQuotesSource = readFileSync(
   'utf8',
 );
 
-test('modify position SL and TP controls use semantic theme colors in the chart overlay', () => {
+test('modify position Stop Loss and Take Profit controls use semantic theme colors with graph removed', () => {
   assert.match(source, /const SL_COLOR = T\.trading\.loss;/);
   assert.match(source, /const TP_COLOR = T\.trading\.profit;/);
   assert.match(source, /renderCard\('sl', SL_COLOR/);
   assert.match(source, /renderCard\('tp', TP_COLOR/);
-  assert.match(source, /resolveModifyPositionMarkerYPositions/);
-  assert.match(source, /lineY\('sl', stopLoss\)/);
-  assert.match(source, /lineY\('tp', takeProfit\)/);
-  assert.match(source, /lineY\('ask', ASK\)/);
-  assert.match(source, /lineY\('bid', BID\)/);
-  assert.match(source, /y1=\{lineY\('sl', stopLoss\)\}[\s\S]*stroke=\{SL_COLOR\}/);
-  assert.match(source, /<Rect width=\{60\} height=\{20\} fill=\{SL_COLOR\}/);
-  assert.match(source, /y1=\{lineY\('tp', takeProfit\)\}[\s\S]*stroke=\{TP_COLOR\}/);
-  assert.match(source, /<Rect width=\{60\} height=\{20\} fill=\{TP_COLOR\}/);
+  assert.match(source, /stepperStatusDot/);
+  assert.doesNotMatch(source, /ModifyPositionTickChart|resolveModifyPositionMarkerYPositions|react-native-svg|useLiveCandles/);
+  assert.doesNotMatch(source, /stepperBadge|t\('SL\/TP is on the wrong side/);
   assert.doesNotMatch(source, /#22D3EE|#06B6D4|#388E3C/);
 });
 
@@ -111,7 +105,7 @@ test('modify position disables stale quotes and revalidates market price and sto
   assert.doesNotMatch(source, /accountDetails\?\.credentials\?\.accessToken/);
 });
 
-test('modify position step controls stay synchronous while decorative chart work is isolated', () => {
+test('modify position step controls stay synchronous with zero decorative chart overhead', () => {
   const slStart = source.indexOf('const handleStepSl = useCallback');
   const tpStart = source.indexOf('const handleStepTp = useCallback');
   const changeStart = source.indexOf('const handleSlChange', tpStart);
@@ -125,46 +119,12 @@ test('modify position step controls stay synchronous while decorative chart work
     /\bawait\b|Promise|setTimeout|requestAnimationFrame|positionsApi|runAfterModifyClosePaint/,
   );
 
-  assert.match(source, /const ModifyPositionTickChart = memo\(function ModifyPositionTickChart/);
   assert.match(source, /const MODIFY_POSITION_QUOTE_COMMIT_INTERVAL_MS = 50/);
-  assert.match(source, /const MODIFY_POSITION_CHART_COMMIT_INTERVAL_MS = 100/);
-  assert.match(
-    source,
-    /useLiveCandles\([\s\S]*active && tickChartReady,[\s\S]*MODIFY_POSITION_CHART_COMMIT_INTERVAL_MS/,
-  );
-
   assert.doesNotMatch(source, /useDeferredValue/);
-  assert.match(source, /const chartLiveInputRef = useRef<ModifyPositionChartLiveInput>/);
-  assert.match(
-    source,
-    /chartLiveInputRef\.current = \{[\s\S]*symbol: viewSymbol,[\s\S]*bid: BID,[\s\S]*ask: ASK,[\s\S]*stopLoss,[\s\S]*takeProfit/,
-  );
-
-  assert.match(
-    source,
-    /<ModifyPositionTickChart[\s\S]*liveInputRef=\{chartLiveInputRef\}/,
-  );
-
-  const chartSource = source.slice(
-    source.indexOf('const ModifyPositionTickChart = memo'),
-    source.indexOf('/**\n * Screen used to adjust', source.indexOf('const ModifyPositionTickChart = memo')),
-  );
-
   assert.doesNotMatch(
-    chartSource,
-    /setTicks|useState<ModifyPositionChartTick/,
-    'the coalesced candle snapshot must derive one SVG render without a second tick-state render',
-  );
-
-  assert.match(
-    chartSource,
-    /const interval = setInterval\([\s\S]*commitLatestInput,[\s\S]*MODIFY_POSITION_CHART_COMMIT_INTERVAL_MS/,
-  );
-
-  assert.match(chartSource, /return \(\) => clearInterval\(interval\)/);
-  assert.match(
-    chartSource,
-    /previous\.bid === latest\.bid[\s\S]*previous\.ask === latest\.ask[\s\S]*previous\.stopLoss === latest\.stopLoss[\s\S]*previous\.takeProfit === latest\.takeProfit/,
+    source,
+    /ModifyPositionTickChart|MODIFY_POSITION_CHART_COMMIT_INTERVAL_MS|chartLiveInputRef|useLiveCandles|react-native-svg/,
+    'graph removal must eliminate all tick chart refs, candle streams, and SVG rendering',
   );
 
   assert.match(
@@ -397,7 +357,7 @@ test('modify position typed SL/TP keeps the raw text while editing so decimals c
   // silently, which previously read as "Modify does nothing".
   assert.match(
     source,
-    /if \(requestedSl === previousSl && requestedTp === previousTp\) \{\s*\/\/ Closing silently here read as "Modify does nothing"[\s\S]*setSubmitMessage\(t\('No SL\/TP changes to submit\.'\)\);\s*return;/,
+    /if \(requestedSl === previousSl && requestedTp === previousTp\) \{\s*\/\/ Closing silently here read as "Modify does nothing"[\s\S]*setSubmitMessage\(t\('No Stop Loss or Take Profit changes to submit\.'\)\);\s*return;/,
   );
 
   assert.doesNotMatch(

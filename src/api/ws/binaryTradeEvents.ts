@@ -29,6 +29,7 @@ import {
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
 } from '../../utils/apiLatency';
+import { resolveFullJitterBackoffMs } from './reconnectBackoff';
 
 export const FRAME_BINARY_TICK_BATCH = 0x21;
 export const FRAME_BINARY_CANDLE_BATCH = 0x22;
@@ -420,6 +421,14 @@ export class BinaryTradeEventSubscriber {
     this.target = target;
     this.activeOrigin = origin;
 
+    if (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced()) {
+      this.running = false;
+      if (this.boundKey !== nextKey) {
+        this.boundKey = null;
+      }
+      return;
+    }
+
     if (this.boundKey !== nextKey) {
       this.boundKey = nextKey;
       if (!this.accountSubUnsupported) {
@@ -540,6 +549,10 @@ export class BinaryTradeEventSubscriber {
       }
     } catch {
       // Best-effort acceleration; /ws/v2 remains active in parallel.
+      // Clear cached binding on transient failure so the next resume/start retries 0x3B.
+      if (accountLogin > 0 && this.boundKey === `${origin}:${accountLogin}:${token}`) {
+        this.boundKey = null;
+      }
     } finally {
       if (timeoutController) {
         this.accountSubControllers.delete(timeoutController);
@@ -556,6 +569,7 @@ export class BinaryTradeEventSubscriber {
     }
     if (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced()) {
       this.running = false;
+      this.boundKey = null;
       return;
     }
 
@@ -605,7 +619,6 @@ export class BinaryTradeEventSubscriber {
 
       this.consecutiveMissingBodyCount = 0;
       const wasReconnect = this.reconnectAttempts > 0;
-      this.reconnectAttempts = 0;
 
       // Only re-bind account on reconnect (`start()` already posted the initial 0x3B binding).
       if (wasReconnect && this.target && this.generation === runGen) {
@@ -617,6 +630,7 @@ export class BinaryTradeEventSubscriber {
 
       const reader = resp.body.getReader();
       activeReader = reader;
+      let receivedValidTradeFrame = false;
       while (this.running && this.generation === runGen && !controller.signal.aborted) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -626,6 +640,12 @@ export class BinaryTradeEventSubscriber {
             if (!this.running || this.generation !== runGen || !this.target) break;
             const normalized = toRealtimeSocketPayloadFromBinaryTradeEvent(events[i]);
             if (normalized) {
+              // Reset reconnect backoff only after receiving a valid parsed 0x3A frame,
+              // never on bare HTTP fetch-resolve, so flapping bridges cannot cause a dial storm.
+              if (!receivedValidTradeFrame) {
+                receivedValidTradeFrame = true;
+                this.reconnectAttempts = 0;
+              }
               try {
                 this.target.onPayload(normalized);
               } catch {
@@ -679,9 +699,13 @@ export class BinaryTradeEventSubscriber {
         !isTimedFetchBackgroundSuspended() &&
         !isTimedFetchOtaReloadQuiesced()
       ) {
-        const delayMs = Math.min(
-          RECONNECT_MAX_DELAY_MS,
-          RECONNECT_MIN_DELAY_MS * Math.pow(2, Math.min(this.reconnectAttempts, 4)),
+        const delayMs = Math.max(
+          RECONNECT_MIN_DELAY_MS,
+          resolveFullJitterBackoffMs({
+            attempt: this.reconnectAttempts,
+            baseMs: RECONNECT_MIN_DELAY_MS,
+            capMs: RECONNECT_MAX_DELAY_MS,
+          }),
         );
         this.reconnectAttempts += 1;
         this.reconnectTimer = setTimeout(() => {
@@ -690,6 +714,7 @@ export class BinaryTradeEventSubscriber {
         }, delayMs);
       } else if (this.generation === runGen && (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced())) {
         this.running = false;
+        this.boundKey = null;
       }
     }
   }

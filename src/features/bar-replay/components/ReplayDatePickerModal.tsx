@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
   Platform,
   ScrollView,
@@ -8,6 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS } from '../../../ui/theme/typography';
@@ -112,6 +114,7 @@ function buildMondayFirstCalendarCells(year: number, monthIndex: number): Array<
 export const ReplayDatePickerModal: React.FC = () => {
   const isDark = useIsDarkTheme();
   const palette = getReplayPalette(isDark);
+  const insets = useSafeAreaInsets();
 
   const visible = useReplayStore((s) => s.datePickerOpen);
   const cursorSec = useReplayStore((s) => (s.datePickerOpen ? s.cursorSec : null));
@@ -286,9 +289,27 @@ export const ReplayDatePickerModal: React.FC = () => {
       animationType="fade"
       onRequestClose={() => setDatePickerOpen(false)}
     >
-      <View style={styles.modalRoot}>
+      <View style={styles.modalHost}>
         <Pressable style={[styles.backdrop, { backgroundColor: palette.backdrop }]} onPress={() => setDatePickerOpen(false)} />
-        <View style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }]}>
+        <KeyboardAvoidingView
+          behavior="padding"
+          enabled
+          pointerEvents="box-none"
+          style={styles.kavRoot}
+        >
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.modalRoot,
+              {
+                paddingTop: Math.max(IS_IOS ? 20 : 16, insets.top + 12),
+                paddingBottom: Math.max(IS_IOS ? 20 : 16, insets.bottom + 12),
+                paddingLeft: Math.max(IS_IOS ? 20 : 16, insets.left + 12),
+                paddingRight: Math.max(IS_IOS ? 20 : 16, insets.right + 12),
+              },
+            ]}
+          >
+            <View style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }]}>
           <ScrollView
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="always"
@@ -511,7 +532,9 @@ export const ReplayDatePickerModal: React.FC = () => {
               </Pressable>
             </View>
           </ScrollView>
-        </View>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
@@ -520,6 +543,12 @@ export const ReplayDatePickerModal: React.FC = () => {
 const IS_IOS = Platform.OS === 'ios';
 
 const styles = StyleSheet.create({
+  modalHost: {
+    flex: 1,
+  },
+  kavRoot: {
+    flex: 1,
+  },
   modalRoot: {
     flex: 1,
     justifyContent: 'center',
@@ -564,7 +593,8 @@ const styles = StyleSheet.create({
   },
   presetBtn: {
     flex: 1,
-    height: IS_IOS ? 34 : 32,
+    minHeight: IS_IOS ? 34 : 32,
+    paddingVertical: 6,
     borderRadius: IS_IOS ? 8 : 7,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -593,7 +623,8 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   nativePickerBtn: {
-    height: IS_IOS ? 42 : 40,
+    minHeight: IS_IOS ? 42 : 40,
+    paddingVertical: 8,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: IS_IOS ? 9 : 8,
     paddingHorizontal: 11,
@@ -626,11 +657,11 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
   input: {
-    height: IS_IOS ? 40 : 36,
+    minHeight: IS_IOS ? 40 : 36,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: IS_IOS ? 9 : 7,
     paddingHorizontal: IS_IOS ? 11 : 9,
-    paddingVertical: 0,
+    paddingVertical: 6,
     fontSize: FONT_SIZE.md,
     fontWeight: FONT_WEIGHT.medium,
     fontVariant: TABULAR_NUMS,
@@ -687,7 +718,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    height: IS_IOS ? 40 : 36,
+    minHeight: IS_IOS ? 40 : 36,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
     borderRadius: IS_IOS ? 10 : 8,
     borderWidth: StyleSheet.hairlineWidth,
     marginBottom: IS_IOS ? 10 : 8,
@@ -710,7 +743,8 @@ const styles = StyleSheet.create({
   },
   actionBtn: {
     flex: 1,
-    height: IS_IOS ? 42 : 38,
+    minHeight: IS_IOS ? 42 : 38,
+    paddingVertical: 8,
     borderRadius: IS_IOS ? 10 : 8,
     alignItems: 'center',
     justifyContent: 'center',

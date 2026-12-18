@@ -13,7 +13,8 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
+import { persist } from 'zustand/middleware';
+import { createDeferredJsonStorage } from './deferredJsonStorage';
 
 // Shape of the Zustand store managing per-account trade notification toggles.
 type TradeNotificationsState = {
@@ -61,32 +62,14 @@ const normalizeTradeNotificationsPersistedState = (
   enabledKeys: normalizeEnabledKeys(asRecord(state).enabledKeys),
 });
 
-// Resilient JSON storage adapter that validates JSON on read and purges corrupted entries.
-const tradeNotificationsStorage = createJSONStorage<PersistedTradeNotificationsState>(() => ({
-  getItem: async (name) => {
-    try {
-      // Read the raw JSON string from AsyncStorage.
-      const value = await AsyncStorage.getItem(name);
-      if (value == null) return null;
-
-      // Validate that the stored string parses as valid JSON before handing it to Zustand persist.
-      JSON.parse(value);
-
-      return value;
-    } catch (error) {
-      // If corrupted JSON is encountered, log the error, remove the bad key, and fall back to defaults.
-      console.error('[TradeNotifications] Ignoring unreadable persisted settings', error);
-      void AsyncStorage.removeItem(name).catch(() => {});
-      return null;
-    }
+// Deferred, coalescing, corrupt-data tolerant JSON storage adapter (moves JSON.stringify off caller stack).
+const tradeNotificationsPersistence = createDeferredJsonStorage<PersistedTradeNotificationsState>(
+  AsyncStorage,
+  (error) => {
+    console.error('[TradeNotifications] Persisted settings storage error', error);
   },
-
-  // Write serialized JSON string to AsyncStorage.
-  setItem: (name, value) => AsyncStorage.setItem(name, value),
-
-  // Remove the key from AsyncStorage.
-  removeItem: (name) => AsyncStorage.removeItem(name),
-}));
+);
+const tradeNotificationsStorage = tradeNotificationsPersistence.storage;
 
 // UI: Persisted Zustand store consumed by Settings / Accounts toggle rows and trade notification dispatchers.
 export const useTradeNotifications = create<TradeNotificationsState>()(

@@ -11,9 +11,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { TradeSide } from '../../domain/tradeSide';
 import { FastPressable } from '../../ui/components/FastPressable';
-import { MODAL_SUPPORTED_ORIENTATIONS } from '../../ui/overlayModalProps';
+import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 import type { ThemeColors } from '../../ui/theme/useTheme';
 import { formatBackendPrice } from '../../utils/backendPrice';
@@ -61,6 +62,8 @@ export function RequotePromptModal({
   onAccept: (acceptedPrice: number | undefined) => void;
   onDecline: () => void;
 }) {
+  const insets = useSafeAreaInsets();
+
   if (!state.visible) {
     return null;
   }
@@ -85,15 +88,25 @@ export function RequotePromptModal({
 
   return (
     <Modal
+      {...OVERLAY_MODAL_PROPS}
       visible={state.visible}
       transparent
-      animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
       presentationStyle="overFullScreen"
-      supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
+      animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
       onRequestClose={onDecline}
       testID="requote-prompt-modal"
     >
-      <View style={styles.overlay}>
+      <View
+        style={[
+          styles.overlay,
+          {
+            paddingTop: Math.max(24, insets.top + 12),
+            paddingBottom: Math.max(24, insets.bottom + 12),
+            paddingLeft: Math.max(24, insets.left + 16),
+            paddingRight: Math.max(24, insets.right + 16),
+          },
+        ]}
+      >
         <View
           style={[
             styles.card,
@@ -252,6 +265,7 @@ const styles = StyleSheet.create({
   button: {
     flex: 1,
     minHeight: 44,
+    paddingVertical: 8,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',

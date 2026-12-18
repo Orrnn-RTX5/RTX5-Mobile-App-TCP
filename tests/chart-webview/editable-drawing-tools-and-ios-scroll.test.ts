@@ -57,14 +57,14 @@ test('ChartScreen.native wires floating selection bar, in-place drawing updates,
   assert.match(chartSource, /onEditProperties:/);
   assert.match(chartSource, /onDuplicate:\s*handleDuplicateSelectedDrawing/);
 
-  // iOS chart scroll / WebView IPC optimizations
+  // iOS chart scroll / WebView IPC optimizations (bounded 200ms deferral cap + 66ms coalescing)
   assert.match(
     chartSource,
-    /Platform\.OS === 'ios' &&\s*isIosScrollPaused\(\) &&\s*!chartTradeLineDragActiveRef\.current &&[\s\S]{0,120}livePaintTimer = setTimeout\(flushCanonicalLivePaint, 120\);\s*return;/,
+    /Platform\.OS === 'ios' &&\s*isIosScrollPaused\(\) &&\s*!chartTradeLineDragActiveRef\.current &&[\s\S]{0,120}sinceLastIosPaint < 200[\s\S]{0,40}livePaintTimer = setTimeout\(flushCanonicalLivePaint, 66\);\s*return;/,
   );
   assert.match(
     chartSource,
-    /if \(Platform\.OS === 'ios'\) \{\s*if \(!chartTradeLineDragActiveRef\.current && \(chartViewportTouchActiveRef\.current \|\| isIosScrollPaused\(\)\)\) \{\s*livePaintTimer = setTimeout\(flushCanonicalLivePaint, 150\);\s*return;\s*\}/,
+    /if \(Platform\.OS === 'ios'\) \{\s*if \(!chartTradeLineDragActiveRef\.current && \(chartViewportTouchActiveRef\.current \|\| isIosScrollPaused\(\)\)\) \{\s*livePaintTimer = setTimeout\(flushCanonicalLivePaint, 66\);\s*return;\s*\}/,
   );
   assert.match(
     chartSource,

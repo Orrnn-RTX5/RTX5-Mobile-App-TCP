@@ -107,6 +107,8 @@ const ReceiptRow = React.memo(({
     sellColor,
     onDismiss,
     pendingLabel,
+    cardHeight,
+    compact = false,
 }: {
     event: ChartTradeQueueEvent;
     isDark: boolean;
@@ -114,6 +116,8 @@ const ReceiptRow = React.memo(({
     sellColor: string;
     onDismiss: (queueId: number) => void;
     pendingLabel?: string;
+    cardHeight?: number;
+    compact?: boolean;
 }) => {
     // Blue-ish for buy, red-ish for sell (colors come from the screen's theme).
     const sideColor = event.side === 'buy' ? buyColor : sellColor;
@@ -154,6 +158,8 @@ const ReceiptRow = React.memo(({
             // Card colors for dark or light theme, and a little fade while pressed.
             style={({ pressed }) => [
                 styles.card,
+                cardHeight !== undefined && { height: cardHeight },
+                compact && styles.cardCompact,
                 {
                     backgroundColor: isDark ? '#171B24' : '#FFFFFF',
                     borderColor: isFailed
@@ -167,30 +173,32 @@ const ReceiptRow = React.memo(({
             {/* Symbol name, with any slash removed (for example "EUR/USD" becomes "EURUSD"). */}
             <Text
                 numberOfLines={1}
+                maxFontSizeMultiplier={1.35}
                 style={[styles.symbol, { color: isDark ? '#F8FAFC' : '#0F172A' }]}
             >
                 {event.symbol.replace(/\//g, '')}
             </Text>
 
             {/* "Buy" or "Sell" in the side color. */}
-            <Text numberOfLines={1} style={[styles.side, { color: sideColor }]}>
+            <Text numberOfLines={1} maxFontSizeMultiplier={1.35} style={[styles.side, compact && styles.sideCompact, { color: sideColor }]}>
                 {event.side === 'buy' ? 'Buy' : 'Sell'}
             </Text>
 
             {/* Trade size in lots. */}
             <Text
                 numberOfLines={1}
-                style={[styles.volume, { color: isDark ? '#CBD5E1' : '#475569' }]}
+                maxFontSizeMultiplier={1.35}
+                style={[styles.volume, compact && styles.volumeCompact, { color: isDark ? '#CBD5E1' : '#475569' }]}
             >
                 {formatVolume(event.volume)}
             </Text>
 
             {/* Status on the right: a spinner while pending, otherwise the result word. */}
-            <View style={styles.statusSlot}>
+            <View style={compact ? [styles.statusSlot, styles.statusSlotCompact] : styles.statusSlot}>
                 {isPending && !pendingLabel ? (
                     <ActivityIndicator size="small" color={sideColor} />
                 ) : (
-                    <Text numberOfLines={1} style={[styles.status, { color: statusColor }]}>
+                    <Text numberOfLines={1} maxFontSizeMultiplier={1.35} style={[styles.status, { color: statusColor }]}>
                         {label}
                     </Text>
                 )}
@@ -244,7 +252,13 @@ export const ChartTradeReceiptStack = React.memo(({
     // useState = a value the component remembers; changing it redraws. Here: the measured free
     // height.
     const [availableHeight, setAvailableHeight] = useState<number | null>(null);
-    const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+    const { height: windowHeight, width: windowWidth, fontScale: rawFontScale } = useWindowDimensions();
+    const safeFontScale =
+        typeof rawFontScale === 'number' && Number.isFinite(rawFontScale) && rawFontScale > 0
+            ? rawFontScale
+            : 1;
+    const cardHeight = Math.round(CARD_HEIGHT * Math.min(Math.max(1, safeFontScale), 1.35));
+    const itemHeight = cardHeight + CARD_GAP;
 
     // Tallest the list may be: the free height, and at most about two thirds of the screen (never
     // less than 160, never more than 680 points).
@@ -255,7 +269,7 @@ export const ChartTradeReceiptStack = React.memo(({
 
     // Height of all cards together (no gap after the last one). The list is as tall as its cards,
     // but not taller than the maximum.
-    const contentHeight = Math.max(0, receipts.length * ITEM_HEIGHT - CARD_GAP);
+    const contentHeight = Math.max(0, receipts.length * itemHeight - CARD_GAP);
     const listHeight = Math.min(
         maxListHeight,
         contentHeight,
@@ -268,6 +282,7 @@ export const ChartTradeReceiptStack = React.memo(({
     const listWidth = Number.isFinite(paneWidth) && Number(paneWidth) > 0
         ? Math.min(preferredListWidth, Math.max(1, Number(paneWidth) - 12))
         : preferredListWidth;
+    const compactRow = listWidth < 240;
 
     // Runs right after each update, before it is shown. When a new card arrives, jump to show it.
     useLayoutEffect(() => {
@@ -316,7 +331,7 @@ export const ChartTradeReceiptStack = React.memo(({
         // Follow a new receipt once it has laid out, without delaying its display.
         if (
             scrollAfterLayoutRef.current === null ||
-            Math.abs(height - scrollAfterLayoutRef.current) > CARD_HEIGHT / 2
+            Math.abs(height - scrollAfterLayoutRef.current) > cardHeight / 2
         ) {
             if (height <= listHeight) {
                 listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
@@ -333,7 +348,7 @@ export const ChartTradeReceiptStack = React.memo(({
             listRef.current?.scrollToEnd({ animated: false });
             listRef.current?.scrollToOffset?.({ offset: Math.max(0, height - listHeight), animated: false });
         }
-    }, [listHeight]);
+    }, [cardHeight, listHeight]);
 
     // When the list box itself is laid out or resized, show the top if all fits, else the end.
     const handleListLayout = useCallback(() => {
@@ -352,6 +367,7 @@ export const ChartTradeReceiptStack = React.memo(({
     }, []);
 
     // How the list draws one card. Tapping a card removes it through the controller.
+    const rowHeightOverride = cardHeight !== CARD_HEIGHT ? cardHeight : undefined;
     const renderItem = useCallback<ListRenderItem<ChartTradeQueueEvent>>(({ item }) => (
         <ReceiptRow
             event={item}
@@ -360,8 +376,10 @@ export const ChartTradeReceiptStack = React.memo(({
             sellColor={sellColor}
             onDismiss={controller.dismiss}
             pendingLabel={pendingLabel}
+            cardHeight={rowHeightOverride}
+            compact={compactRow}
         />
-    ), [buyColor, controller.dismiss, isDark, sellColor, pendingLabel]);
+    ), [buyColor, compactRow, controller.dismiss, isDark, pendingLabel, rowHeightOverride, sellColor]);
 
     // No trades sent recently: draw nothing.
     if (receipts.length === 0) return null;
@@ -378,15 +396,14 @@ export const ChartTradeReceiptStack = React.memo(({
             <FlatList
                 ref={listRef}
                 data={receipts}
-                extraData={receipts}
                 renderItem={renderItem}
                 ItemSeparatorComponent={ReceiptSeparator}
                 keyExtractor={(item) => String(item.queueId)}
 
                 // Tell the list each card's size and place up front (the last card has no gap after it).
                 getItemLayout={(_data, index) => ({
-                    length: index < receipts.length - 1 ? ITEM_HEIGHT : CARD_HEIGHT,
-                    offset: ITEM_HEIGHT * index,
+                    length: index < receipts.length - 1 ? itemHeight : cardHeight,
+                    offset: itemHeight * index,
                     index,
                 })}
                 contentContainerStyle={styles.listContent}
@@ -394,10 +411,10 @@ export const ChartTradeReceiptStack = React.memo(({
                 onLayout={handleListLayout}
                 style={{ width: listWidth, height: listHeight, maxHeight: '100%', flexGrow: 0 }}
 
-                // Draw all cards at once, even during a burst of many trades, so none appear late or
-                // blank.
-                initialNumToRender={Math.max(32, receipts.length)}
-                maxToRenderPerBatch={Math.max(32, receipts.length)}
+                // Keep baseline initial render lean (8 cells) while synchronously expanding on bursts so
+                // every newly tapped popup renders immediately without batching delay.
+                initialNumToRender={Math.max(8, receipts.length)}
+                maxToRenderPerBatch={Math.max(8, receipts.length)}
                 updateCellsBatchingPeriod={0}
                 windowSize={7}
                 removeClippedSubviews={false}
@@ -408,6 +425,7 @@ export const ChartTradeReceiptStack = React.memo(({
 
                 // Taps on cards work even while the keyboard is open.
                 keyboardShouldPersistTaps="always"
+                canCancelContentTouches={Platform.OS === 'ios'}
             />
         </View>
     );
@@ -452,6 +470,10 @@ const styles = StyleSheet.create({
         elevation: 3,
     },
 
+    cardCompact: {
+        paddingHorizontal: 6,
+    },
+
     // Slight fade while the card is pressed.
     cardPressed: {
         opacity: 0.72,
@@ -475,12 +497,26 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
 
+    sideCompact: {
+        width: undefined,
+        minWidth: 26,
+        marginLeft: 4,
+        flexShrink: 1,
+    },
+
     // Lot size, right aligned with digits of equal width.
     volume: {
         width: 38,
         fontSize: FONT_SIZE.xs,
         fontVariant: ['tabular-nums'],
         textAlign: 'right',
+    },
+
+    volumeCompact: {
+        width: undefined,
+        minWidth: 28,
+        marginLeft: 4,
+        flexShrink: 1,
     },
 
     // Right-side slot for the spinner or status word ("done" / "order failed"); expands cleanly without clipping.
@@ -490,6 +526,12 @@ const styles = StyleSheet.create({
         flexShrink: 0,
         alignItems: 'flex-end',
         justifyContent: 'center',
+    },
+
+    statusSlotCompact: {
+        minWidth: 36,
+        marginLeft: 4,
+        flexShrink: 1,
     },
 
     // Status word, always written in small letters.

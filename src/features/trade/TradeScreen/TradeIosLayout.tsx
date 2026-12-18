@@ -21,7 +21,7 @@
 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
-import React, { memo, useSyncExternalStore } from 'react';
+import React, { memo, useCallback, useSyncExternalStore } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import { formatMarginLevel } from '../../../api/account';
@@ -153,12 +153,13 @@ export function openTradeIosNewOrder(options: {
  * round tap target with just the icon, so it looks the same whether Trade is focused.
  */
 export const TradeIosTopBar = memo(function TradeIosTopBar({
+  active,
   onNewOrder,
 }: {
   active: boolean;
   onNewOrder: () => void;
 }) {
-  const T = useTheme();
+  const T = useTheme({ active });
   const { t } = useTranslation();
   const headline = useSyncExternalStore(subscribeTradeIosHeadline, getTradeIosHeadline, getTradeIosHeadline);
 
@@ -204,15 +205,110 @@ export const TradeIosTopBar = memo(function TradeIosTopBar({
 // Account rows and the "Positions" band
 // ---------------------------------------------------------------------------
 
-// One plain row: the name on the left, the number on the right.
-function TradeIosMetricRow({ label, value, T }: { label: string; value: string; T: ThemeColors }) {
+// One plain row: the name on the left, the number on the right. Memoized so static rows
+// (Balance, Credit, unchanged Margin / Margin Level) bail out on floating-only ticks.
+const TradeIosMetricRow = memo(function TradeIosMetricRow({
+  label,
+  value,
+  T,
+}: {
+  label: string;
+  value: string;
+  T: ThemeColors;
+}) {
   return (
     <View style={styles.metricRow}>
       <Text numberOfLines={1} style={[styles.metricLabel, { color: T.text }]}>{label}:</Text>
       <Text numberOfLines={1} style={[styles.metricValue, { color: T.text }]}>{value}</Text>
     </View>
   );
-}
+});
+
+// Memoized Positions/Orders section band so live Equity/Free Margin ticks never re-render the
+// switcher tabs or bulk action button.
+const TradeIosPositionsBand = memo(function TradeIosPositionsBand({
+  showSectionTabs,
+  isPendingSection,
+  pendingOrdersCount,
+  onSelectSection,
+  onBulkPress,
+  bulkDisabled,
+  bandColor,
+  T,
+  t,
+}: {
+  showSectionTabs: boolean;
+  isPendingSection: boolean;
+  pendingOrdersCount: number;
+  onSelectSection?: (section: 'positions' | 'pending') => void;
+  onBulkPress: () => void;
+  bulkDisabled: boolean;
+  bandColor: string;
+  T: ThemeColors;
+  t: (key: string) => string;
+}) {
+  const handleSelectPositions = useCallback(() => {
+    onSelectSection?.('positions');
+  }, [onSelectSection]);
+  const handleSelectPending = useCallback(() => {
+    onSelectSection?.('pending');
+  }, [onSelectSection]);
+
+  return (
+    <View style={[styles.band, { backgroundColor: bandColor }]}>
+      {showSectionTabs && onSelectSection ? (
+        <View style={styles.bandTabs} accessibilityRole="tablist">
+          <FastPressable
+            latencyLabel="trade.section.positions"
+            accessibilityRole="tab"
+            accessibilityLabel={t('Positions')}
+            accessibilityState={{ selected: !isPendingSection }}
+            onPress={handleSelectPositions}
+            unstable_pressDelay={0}
+            hitSlop={8}
+          >
+            <Text style={[styles.bandTitle, { color: isPendingSection ? T.textMuted : T.text }]}>
+              {t('Positions')}
+            </Text>
+          </FastPressable>
+
+          <FastPressable
+            latencyLabel="trade.section.pending"
+            accessibilityRole="tab"
+            accessibilityLabel={t('Pending Orders')}
+            accessibilityState={{ selected: isPendingSection }}
+            onPress={handleSelectPending}
+            unstable_pressDelay={0}
+            hitSlop={8}
+          >
+            <Text style={[styles.bandTitle, { color: isPendingSection ? T.text : T.textMuted }]}>
+              {t('Orders')} {pendingOrdersCount}
+            </Text>
+          </FastPressable>
+        </View>
+      ) : (
+        <Text style={[styles.bandTitle, { color: T.text }]}>{t('Positions')}</Text>
+      )}
+
+      {/* "..." opens the bulk menu (close all, close losing, ...). It fires on release, so
+          starting a scroll on the band still scrolls the list. */}
+      <FastPressable
+        latencyLabel="trade.bulk.open"
+        accessibilityRole="button"
+        accessibilityLabel={t(isPendingSection ? 'Pending order bulk options' : 'Position bulk options')}
+        disabled={bulkDisabled}
+        accessibilityState={{ disabled: bulkDisabled }}
+        onPress={onBulkPress}
+        activateOnTouchStart={false}
+        unstable_pressDelay={0}
+        hitSlop={10}
+        style={[styles.bandMenuButton, bulkDisabled && styles.bandMenuButtonDisabled]}
+      >
+        <Ionicons name="ellipsis-horizontal" size={20} color={T.textMuted} />
+      </FastPressable>
+    </View>
+  );
+});
 
 /**
  * The scrolling top of the iOS Trade list: the account rows and the "Positions" band.
@@ -273,58 +369,17 @@ export const TradeIosSummaryDetails = memo(function TradeIosSummaryDetails({
       </View>
 
       {/* The band over the list: section name(s) on the left, the bulk menu on the right. */}
-      <View style={[styles.band, { backgroundColor: bandColor }]}>
-        {showSectionTabs && onSelectSection ? (
-          <View style={styles.bandTabs} accessibilityRole="tablist">
-            <FastPressable
-              latencyLabel="trade.section.positions"
-              accessibilityRole="tab"
-              accessibilityLabel={t('Positions')}
-              accessibilityState={{ selected: !isPendingSection }}
-              onPress={() => onSelectSection('positions')}
-              unstable_pressDelay={0}
-              hitSlop={8}
-            >
-              <Text style={[styles.bandTitle, { color: isPendingSection ? T.textMuted : T.text }]}>
-                {t('Positions')}
-              </Text>
-            </FastPressable>
-
-            <FastPressable
-              latencyLabel="trade.section.pending"
-              accessibilityRole="tab"
-              accessibilityLabel={t('Pending Orders')}
-              accessibilityState={{ selected: isPendingSection }}
-              onPress={() => onSelectSection('pending')}
-              unstable_pressDelay={0}
-              hitSlop={8}
-            >
-              <Text style={[styles.bandTitle, { color: isPendingSection ? T.text : T.textMuted }]}>
-                {t('Orders')} {pendingOrdersCount}
-              </Text>
-            </FastPressable>
-          </View>
-        ) : (
-          <Text style={[styles.bandTitle, { color: T.text }]}>{t('Positions')}</Text>
-        )}
-
-        {/* "..." opens the bulk menu (close all, close losing, ...). It fires on release, so
-            starting a scroll on the band still scrolls the list. */}
-        <FastPressable
-          latencyLabel="trade.bulk.open"
-          accessibilityRole="button"
-          accessibilityLabel={t(isPendingSection ? 'Pending order bulk options' : 'Position bulk options')}
-          disabled={bulkDisabled}
-          accessibilityState={{ disabled: bulkDisabled }}
-          onPress={onBulkPress}
-          activateOnTouchStart={false}
-          unstable_pressDelay={0}
-          hitSlop={10}
-          style={[styles.bandMenuButton, bulkDisabled && styles.bandMenuButtonDisabled]}
-        >
-          <Ionicons name="ellipsis-horizontal" size={20} color={T.textMuted} />
-        </FastPressable>
-      </View>
+      <TradeIosPositionsBand
+        showSectionTabs={showSectionTabs}
+        isPendingSection={isPendingSection}
+        pendingOrdersCount={pendingOrdersCount}
+        onSelectSection={onSelectSection}
+        onBulkPress={onBulkPress}
+        bulkDisabled={bulkDisabled}
+        bandColor={bandColor}
+        T={T}
+        t={t}
+      />
     </>
   );
 });
@@ -394,8 +449,10 @@ const styles = StyleSheet.create({
   },
 
   bandMenuButton: {
-    width: 36,
-    height: 30,
+    minWidth: 36,
+    minHeight: 30,
+    paddingVertical: 4,
+    paddingHorizontal: 6,
     borderRadius: 8,
     overflow: 'hidden',
     alignItems: 'center',

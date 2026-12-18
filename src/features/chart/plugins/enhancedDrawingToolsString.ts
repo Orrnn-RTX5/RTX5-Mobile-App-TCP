@@ -612,6 +612,132 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
 
   var objectDescriptionsVisibleByDefault = true;
 
+  var TEXT_WIDTH_CACHE_MAX = 512;
+  var textWidthCache = typeof Map === 'function' ? new Map() : null;
+  var textWidthCacheObj = {};
+  var textWidthCacheObjCount = 0;
+
+  function measureTextWidthCached(ctx, text) {
+    var safeText = text === null || text === undefined ? '' : String(text);
+    if (!safeText) return 0;
+    var font = (ctx && typeof ctx.font === 'string') ? ctx.font : '';
+    var key = font + '|' + safeText;
+    if (textWidthCache) {
+      var cached = textWidthCache.get(key);
+      if (cached !== undefined) return cached;
+      var measured = ctx && typeof ctx.measureText === 'function' ? ctx.measureText(safeText).width : safeText.length * 7;
+      if (textWidthCache.size >= TEXT_WIDTH_CACHE_MAX) {
+        var firstKey = textWidthCache.keys().next().value;
+        if (firstKey !== undefined) textWidthCache.delete(firstKey);
+      }
+      textWidthCache.set(key, measured);
+      return measured;
+    }
+    if (Object.prototype.hasOwnProperty.call(textWidthCacheObj, key)) {
+      return textWidthCacheObj[key];
+    }
+    var fallbackMeasured = ctx && typeof ctx.measureText === 'function' ? ctx.measureText(safeText).width : safeText.length * 7;
+    if (textWidthCacheObjCount >= TEXT_WIDTH_CACHE_MAX) {
+      textWidthCacheObj = {};
+      textWidthCacheObjCount = 0;
+    }
+    textWidthCacheObj[key] = fallbackMeasured;
+    textWidthCacheObjCount += 1;
+    return fallbackMeasured;
+  }
+
+  function resolvePrimitivePaneSize(chart) {
+    var paneW = 0;
+    var paneH = 0;
+    try {
+      if (chart && typeof chart.paneSize === 'function') {
+        var ps = chart.paneSize(0);
+        if (ps) {
+          if (isFiniteNumber(ps.width) && ps.width > 0) paneW = ps.width;
+          if (isFiniteNumber(ps.height) && ps.height > 0) paneH = ps.height;
+        }
+      }
+    } catch (_psErr) {}
+    if (!(paneW > 0) || !(paneH > 0)) {
+      try {
+        if (typeof document !== 'undefined' && document && typeof document.getElementById === 'function') {
+          var hostEl = document.getElementById('chart');
+          if (hostEl) {
+            if (!(paneW > 0) && isFiniteNumber(hostEl.clientWidth) && hostEl.clientWidth > 0) paneW = hostEl.clientWidth;
+            if (!(paneH > 0) && isFiniteNumber(hostEl.clientHeight) && hostEl.clientHeight > 0) paneH = hostEl.clientHeight;
+          }
+        }
+      } catch (_hostSizeErr) {}
+    }
+    return { width: paneW, height: paneH };
+  }
+
+  function resolvePrimitiveViewportSignature(chart, series, precomputedPane) {
+    if (!chart || !series) return '';
+    var timeScale = typeof chart.timeScale === 'function' ? chart.timeScale() : null;
+    var barSpacing = '';
+    var firstLogical = '';
+    var lastLogical = '';
+    var pane = precomputedPane || resolvePrimitivePaneSize(chart);
+    var paneW = pane.width;
+    var paneH = pane.height;
+
+    if (timeScale) {
+      try {
+        if (typeof timeScale.options === 'function') {
+          var tsOpts = timeScale.options();
+          if (tsOpts && isFiniteNumber(tsOpts.barSpacing)) {
+            barSpacing = Math.round(tsOpts.barSpacing * 1000) / 1000;
+          }
+        }
+      } catch (_tsOptErr) {}
+      try {
+        if (typeof timeScale.getVisibleLogicalRange === 'function') {
+          var lr = timeScale.getVisibleLogicalRange();
+          if (lr && isFiniteNumber(lr.from) && isFiniteNumber(lr.to)) {
+            firstLogical = Math.round(lr.from * 1000) / 1000;
+            lastLogical = Math.round(lr.to * 1000) / 1000;
+          }
+        }
+      } catch (_lrErr) {}
+      if (firstLogical === '' && typeof timeScale.coordinateToLogical === 'function') {
+        try {
+          var f0 = timeScale.coordinateToLogical(0);
+          var f1 = timeScale.coordinateToLogical(paneW > 0 ? paneW : 360);
+          if (isFiniteNumber(f0)) firstLogical = Math.round(f0 * 1000) / 1000;
+          if (isFiniteNumber(f1)) lastLogical = Math.round(f1 * 1000) / 1000;
+        } catch (_c2lErr) {}
+      }
+      if (barSpacing === '' && typeof timeScale.logicalToCoordinate === 'function') {
+        try {
+          var x0 = timeScale.logicalToCoordinate(0);
+          var x1 = timeScale.logicalToCoordinate(1);
+          if (isFiniteNumber(x0) && isFiniteNumber(x1)) {
+            barSpacing = Math.round((x1 - x0) * 1000) / 1000;
+          }
+        } catch (_l2cErr) {}
+      }
+    }
+
+    var pTop = '';
+    var pBot = '';
+    try {
+      if (typeof series.coordinateToPrice === 'function') {
+        var topPrice = series.coordinateToPrice(0);
+        var botPrice = series.coordinateToPrice(paneH > 0 ? paneH : 320);
+        if (isFiniteNumber(topPrice)) pTop = topPrice;
+        if (isFiniteNumber(botPrice)) pBot = botPrice;
+      }
+    } catch (_pRangeErr) {}
+
+    return barSpacing + '|' + firstLogical + '|' + lastLogical + '|' + paneW + '|' + paneH + '|' + pTop + '|' + pBot;
+  }
+
+  function isBBoxOutsidePane(bbox, paneW, paneH) {
+    if (!bbox || !(paneW > 0) || !(paneH > 0)) return false;
+    return bbox.maxX < 0 || bbox.minX > paneW || bbox.maxY < 0 || bbox.minY > paneH;
+  }
+
   function shouldRenderObjectDescriptions(source) {
     return !source || source._objectDescriptionsVisible !== false;
   }
@@ -621,12 +747,31 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._series = null;
     this._requestUpdate = null;
     this._objectDescriptionsVisible = objectDescriptionsVisibleByDefault;
+    this._geometryCacheSig = '';
+    this._cachedScreenBBox = null;
+    this._geometryCacheVersion = 0;
   }
+
+  PrimitiveBase.prototype._invalidateGeometryCache = function () {
+    this._geometryCacheSig = '';
+    this._cachedScreenBBox = null;
+    this._geometryCacheVersion = (this._geometryCacheVersion || 0) + 1;
+  };
+
+  PrimitiveBase.prototype.getCachedScreenBBox = function () {
+    return this._cachedScreenBBox || null;
+  };
+
+  PrimitiveBase.prototype.isGeometryCacheValid = function () {
+    if (!this._geometryCacheSig || !this._chart || !this._series) return false;
+    return this._geometryCacheSig === resolvePrimitiveViewportSignature(this._chart, this._series);
+  };
 
   PrimitiveBase.prototype.attached = function (param) {
     this._chart = param.chart;
     this._series = param.series;
     this._requestUpdate = param.requestUpdate;
+    this._invalidateGeometryCache();
     if (typeof this.updateAllViews === 'function') {
       this.updateAllViews();
     }
@@ -636,6 +781,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._chart = null;
     this._series = null;
     this._requestUpdate = null;
+    this._invalidateGeometryCache();
   };
 
   PrimitiveBase.prototype.requestUpdate = function () {
@@ -808,7 +954,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
           var fontSize = Math.round(source._options.fontSize * horizontalRatio);
           ctx.font = '600 ' + fontSize + 'px Arial';
           var padding = 6 * horizontalRatio;
-          var textWidth = ctx.measureText(labelText).width;
+          var textWidth = measureTextWidthCached(ctx, labelText);
           var lx = x2 + padding;
           var ly = y2 - (source._options.fontSize + padding * 0.35);
           roundRectPath(ctx, lx - padding * 0.65, ly - padding * 0.85, textWidth + padding * 1.3, source._options.fontSize + padding * 1.2, 6 * horizontalRatio);
@@ -824,13 +970,26 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     function LinePaneView(source) {
       this._source = source;
       this._points = { p1: { x: null, y: null }, p2: { x: null, y: null } };
+      this._renderer = new LinePaneRenderer(source, this._points);
+      this._cacheSig = '';
+      this._cacheVersion = -1;
+      this._culled = false;
     }
 
     LinePaneView.prototype.update = function () {
-      var series = this._source.series;
-      var a = this._source._p1;
-      var b = this._source._p2;
-      var p1x = resolveCoordinateFromTime(this._source.chart, series, a.time);
+      var source = this._source;
+      var chart = source.chart;
+      var series = source.series;
+      if (!chart || !series) return;
+      var pane = resolvePrimitivePaneSize(chart);
+      var sig = resolvePrimitiveViewportSignature(chart, series, pane);
+      var ver = source._geometryCacheVersion || 0;
+      if (sig && sig === this._cacheSig && ver === this._cacheVersion) {
+        return;
+      }
+      var a = source._p1;
+      var b = source._p2;
+      var p1x = resolveCoordinateFromTime(chart, series, a.time);
       var p2x;
       var isHorizontalLevelPair =
         isFiniteNumber(a.price) && isFiniteNumber(b.price) && a.price === b.price &&
@@ -842,14 +1001,63 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         // anchor and let extendLineSegment's orientation fallback extend it.
         p2x = p1x;
       } else {
-        p2x = resolveCoordinateFromTime(this._source.chart, series, b.time);
+        p2x = resolveCoordinateFromTime(chart, series, b.time);
       }
-      this._points.p1 = { x: p1x, y: series.priceToCoordinate(a.price) };
-      this._points.p2 = { x: p2x, y: series.priceToCoordinate(b.price) };
+      var p1y = series.priceToCoordinate(a.price);
+      var p2y = series.priceToCoordinate(b.price);
+      this._points.p1.x = p1x;
+      this._points.p1.y = p1y;
+      this._points.p2.x = p2x;
+      this._points.p2.y = p2y;
+
+      var bbox = null;
+      if (isFiniteNumber(p1x) && isFiniteNumber(p1y) && isFiniteNumber(p2x) && isFiniteNumber(p2y)) {
+        var extendMode = source._options.extendMode || 'none';
+        var pad = source._options.label || source._options.labelIsPrice ? 140 : 36;
+        if (extendMode === 'none') {
+          bbox = {
+            minX: Math.min(p1x, p2x) - 36,
+            minY: Math.min(p1y, p2y) - 36,
+            maxX: Math.max(p1x, p2x) + pad,
+            maxY: Math.max(p1y, p2y) + 36
+          };
+        } else {
+          var degenerate = resolveDegenerateOrientation(a, b);
+          if (degenerate === 'horizontal') {
+            bbox = {
+              minX: (extendMode === 'left' || extendMode === 'both') ? Number.NEGATIVE_INFINITY : Math.min(p1x, p2x) - 36,
+              minY: Math.min(p1y, p2y) - 36,
+              maxX: (extendMode === 'right' || extendMode === 'both') ? Number.POSITIVE_INFINITY : Math.max(p1x, p2x) + pad,
+              maxY: Math.max(p1y, p2y) + 36
+            };
+          } else if (degenerate === 'vertical') {
+            bbox = {
+              minX: Math.min(p1x, p2x) - 36,
+              minY: (extendMode === 'left' || extendMode === 'both') ? Number.NEGATIVE_INFINITY : Math.min(p1y, p2y) - 36,
+              maxX: Math.max(p1x, p2x) + pad,
+              maxY: (extendMode === 'right' || extendMode === 'both') ? Number.POSITIVE_INFINITY : Math.max(p1y, p2y) + 36
+            };
+          } else if (pane.width > 0 && pane.height > 0) {
+            var ext = extendLineSegment(p1x, p1y, p2x, p2y, pane.width, pane.height, extendMode, degenerate);
+            bbox = {
+              minX: Math.min(p1x, p2x, ext.start.x, ext.end.x) - 36,
+              minY: Math.min(p1y, p2y, ext.start.y, ext.end.y) - 36,
+              maxX: Math.max(p1x, p2x, ext.start.x, ext.end.x) + pad,
+              maxY: Math.max(p1y, p2y, ext.start.y, ext.end.y) + 36
+            };
+          }
+        }
+      }
+      source._cachedScreenBBox = bbox;
+      source._geometryCacheSig = sig;
+      this._cacheSig = sig;
+      this._cacheVersion = ver;
+      this._culled = isBBoxOutsidePane(bbox, pane.width, pane.height);
     };
 
     LinePaneView.prototype.renderer = function () {
-      return new LinePaneRenderer(this._source, this._points);
+      if (this._culled) return null;
+      return this._renderer;
     };
 
     function LinePrimitive(pointA, pointB, opts) {
@@ -893,6 +1101,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     };
     LinePrimitive.prototype.setVisible = function (visible) {
       this._options.visible = !!visible;
+      this._invalidateGeometryCache();
       this.requestUpdate();
     };
     LinePrimitive.prototype.setSelected = function (selected) {
@@ -910,6 +1119,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     LinePrimitive.prototype.setOptions = function (options) {
       if (!options || typeof options !== 'object') return;
       this._options = Object.assign({}, this._options, options);
+      this._invalidateGeometryCache();
       this.requestUpdate();
     };
     LinePrimitive.prototype.updatePoints = function (pointA, pointB) {
@@ -918,13 +1128,16 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       if (!this._options.draft && typeof this._options.labelBuilder === 'function' && this._p1 && this._p2) {
         this._options.label = this._options.labelBuilder(this._p1, this._p2);
       }
+      this._invalidateGeometryCache();
       this.requestUpdate();
     };
     LinePrimitive.prototype.getPoints = function () {
       return clonePoints([this._p1, this._p2]);
     };
     LinePrimitive.prototype.getGeometry = function () {
-      this.updateAllViews();
+      if (!this.isGeometryCacheValid()) {
+        this.updateAllViews();
+      }
       var view = this._paneViews[0];
       return view && view._points
         ? {
@@ -1067,7 +1280,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
           var last = coords[coords.length - 1];
           ctx.font = '600 ' + Math.round(source._options.fontSize * horizontalRatio) + 'px Arial';
           var padding = 6 * horizontalRatio;
-          var textWidth = ctx.measureText(source._options.label).width;
+          var textWidth = measureTextWidthCached(ctx, source._options.label);
           var lx = last.x * horizontalRatio + padding;
           var ly = last.y * verticalRatio - (source._options.fontSize + padding * 0.35);
           roundRectPath(
@@ -1091,20 +1304,63 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     function PolylinePaneView(source) {
       this._source = source;
       this._coords = [];
+      this._renderer = new PolylinePaneRenderer(source, this._coords);
+      this._cacheSig = '';
+      this._cacheVersion = -1;
+      this._culled = false;
     }
 
     PolylinePaneView.prototype.update = function () {
-      var series = this._source.series;
-      this._coords = this._source._points.map(function (point) {
-        return {
-          x: resolveCoordinateFromTime(this._source.chart, series, point.time),
-          y: series.priceToCoordinate(point.price)
-        };
-      }, this);
+      var source = this._source;
+      var chart = source.chart;
+      var series = source.series;
+      if (!chart || !series) return;
+      var pane = resolvePrimitivePaneSize(chart);
+      var sig = resolvePrimitiveViewportSignature(chart, series, pane);
+      var ver = source._geometryCacheVersion || 0;
+      if (sig && sig === this._cacheSig && ver === this._cacheVersion) {
+        return;
+      }
+      var pts = source._points;
+      var coords = this._coords;
+      coords.length = pts.length;
+      var minX = Number.POSITIVE_INFINITY;
+      var minY = Number.POSITIVE_INFINITY;
+      var maxX = Number.NEGATIVE_INFINITY;
+      var maxY = Number.NEGATIVE_INFINITY;
+      var hasFinite = false;
+      for (var i = 0; i < pts.length; i += 1) {
+        var point = pts[i];
+        var cx = resolveCoordinateFromTime(chart, series, point.time);
+        var cy = series.priceToCoordinate(point.price);
+        if (coords[i]) {
+          coords[i].x = cx;
+          coords[i].y = cy;
+        } else {
+          coords[i] = { x: cx, y: cy };
+        }
+        if (isFiniteNumber(cx) && isFiniteNumber(cy)) {
+          hasFinite = true;
+          if (cx < minX) minX = cx;
+          if (cy < minY) minY = cy;
+          if (cx > maxX) maxX = cx;
+          if (cy > maxY) maxY = cy;
+        }
+      }
+      var padRight = source._options.label ? 140 : 36;
+      var bbox = hasFinite
+        ? { minX: minX - 36, minY: minY - 36, maxX: maxX + padRight, maxY: maxY + 36 }
+        : null;
+      source._cachedScreenBBox = bbox;
+      source._geometryCacheSig = sig;
+      this._cacheSig = sig;
+      this._cacheVersion = ver;
+      this._culled = isBBoxOutsidePane(bbox, pane.width, pane.height);
     };
 
     PolylinePaneView.prototype.renderer = function () {
-      return new PolylinePaneRenderer(this._source, this._coords);
+      if (this._culled) return null;
+      return this._renderer;
     };
 
     function PolylinePrimitive(pointList, opts) {
@@ -1134,6 +1390,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     };
     PolylinePrimitive.prototype.setVisible = function (visible) {
       this._options.visible = !!visible;
+      this._invalidateGeometryCache();
       this.requestUpdate();
     };
     PolylinePrimitive.prototype.setSelected = function (selected) {
@@ -1153,11 +1410,14 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       if (typeof this._options.labelBuilder === 'function') {
         this._options.label = this._options.labelBuilder(this._points);
       }
+      this._invalidateGeometryCache();
       this.requestUpdate();
     };
     PolylinePrimitive.prototype.hitTest = function (point, context) {
       if (!this._options.visible || !point) return null;
-      this.updateAllViews();
+      if (!this.isGeometryCacheValid()) {
+        this.updateAllViews();
+      }
       var coords = (this._paneViews[0] && this._paneViews[0]._coords) || [];
       if (!coords.length) return null;
       var isTouch = context && context.isTouch;
@@ -1239,7 +1499,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         if (shouldRenderObjectDescriptions(source) && source._options.label) {
           ctx.font = '600 ' + Math.round(source._options.fontSize * horizontalRatio) + 'px Arial';
           var padding = 6 * horizontalRatio;
-          var textWidth = ctx.measureText(source._options.label).width;
+          var textWidth = measureTextWidthCached(ctx, source._options.label);
           var labelWidth = textWidth + padding * 1.4;
           var labelHeight = source._options.fontSize + padding;
           var labelX = left + padding;
@@ -1269,22 +1529,51 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     function BoxPaneView(source) {
       this._source = source;
       this._points = { p1: { x: null, y: null }, p2: { x: null, y: null } };
+      this._renderer = new BoxPaneRenderer(source, this._points);
+      this._cacheSig = '';
+      this._cacheVersion = -1;
+      this._culled = false;
     }
 
     BoxPaneView.prototype.update = function () {
-      var series = this._source.series;
-      this._points.p1 = {
-        x: resolveCoordinateFromTime(this._source.chart, series, this._source._p1.time),
-        y: series.priceToCoordinate(this._source._p1.price)
-      };
-      this._points.p2 = {
-        x: resolveCoordinateFromTime(this._source.chart, series, this._source._p2.time),
-        y: series.priceToCoordinate(this._source._p2.price)
-      };
+      var source = this._source;
+      var chart = source.chart;
+      var series = source.series;
+      if (!chart || !series) return;
+      var pane = resolvePrimitivePaneSize(chart);
+      var sig = resolvePrimitiveViewportSignature(chart, series, pane);
+      var ver = source._geometryCacheVersion || 0;
+      if (sig && sig === this._cacheSig && ver === this._cacheVersion) {
+        return;
+      }
+      var x1 = resolveCoordinateFromTime(chart, series, source._p1.time);
+      var y1 = series.priceToCoordinate(source._p1.price);
+      var x2 = resolveCoordinateFromTime(chart, series, source._p2.time);
+      var y2 = series.priceToCoordinate(source._p2.price);
+      this._points.p1.x = x1;
+      this._points.p1.y = y1;
+      this._points.p2.x = x2;
+      this._points.p2.y = y2;
+      var bbox = null;
+      if (isFiniteNumber(x1) && isFiniteNumber(y1) && isFiniteNumber(x2) && isFiniteNumber(y2)) {
+        var padRight = source._options.label ? 140 : 36;
+        bbox = {
+          minX: Math.min(x1, x2) - 36,
+          minY: Math.min(y1, y2) - 36,
+          maxX: Math.max(x1, x2) + padRight,
+          maxY: Math.max(y1, y2) + 36
+        };
+      }
+      source._cachedScreenBBox = bbox;
+      source._geometryCacheSig = sig;
+      this._cacheSig = sig;
+      this._cacheVersion = ver;
+      this._culled = isBBoxOutsidePane(bbox, pane.width, pane.height);
     };
 
     BoxPaneView.prototype.renderer = function () {
-      return new BoxPaneRenderer(this._source, this._points);
+      if (this._culled) return null;
+      return this._renderer;
     };
 
     function BoxPrimitive(pointA, pointB, opts) {
@@ -1316,6 +1605,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     };
     BoxPrimitive.prototype.setVisible = function (visible) {
       this._options.visible = !!visible;
+      this._invalidateGeometryCache();
       this.requestUpdate();
     };
     BoxPrimitive.prototype.updatePoints = function (pointA, pointB) {
@@ -1324,6 +1614,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       if (typeof this._options.labelBuilder === 'function' && this._p1 && this._p2) {
         this._options.label = this._options.labelBuilder(this._p1, this._p2);
       }
+      this._invalidateGeometryCache();
       this.requestUpdate();
     };
     BoxPrimitive.prototype.setSelected = function (selected) {
@@ -1336,7 +1627,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     };
     BoxPrimitive.prototype.hitTest = function (point, context) {
       if (!this._options.visible || !point) return null;
-      this.updateAllViews();
+      if (!this.isGeometryCacheValid()) {
+        this.updateAllViews();
+      }
       var view = this._paneViews[0];
       var corners = view && view._points ? view._points : null;
       if (
@@ -1384,7 +1677,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         ctx.save();
         ctx.globalAlpha = source._options.opacity;
         ctx.font = '700 ' + fontSize + 'px Arial';
-        var textWidth = ctx.measureText(source._options.text).width;
+        var textWidth = measureTextWidthCached(ctx, source._options.text);
         var bubbleWidth = textWidth + padding * 1.8;
         var bubbleHeight = fontSize + padding * 1.4;
         var bubbleX = x + 10 * scope.horizontalPixelRatio;
@@ -1416,19 +1709,51 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     function LabelPaneView(source) {
       this._source = source;
       this._coords = { x: null, y: null };
+      this._renderer = new LabelPaneRenderer(source, this._coords);
+      this._cacheSig = '';
+      this._cacheVersion = -1;
+      this._culled = false;
     }
 
     LabelPaneView.prototype.update = function () {
-      var series = this._source.series;
-      this._coords = {
-        x: resolveCoordinateFromTime(this._source.chart, series, this._source._point.time),
-        y: series.priceToCoordinate(this._source._point.price)
-      };
-      this._source._coords = this._coords;
+      var source = this._source;
+      var chart = source.chart;
+      var series = source.series;
+      if (!chart || !series) return;
+      var pane = resolvePrimitivePaneSize(chart);
+      var sig = resolvePrimitiveViewportSignature(chart, series, pane);
+      var ver = source._geometryCacheVersion || 0;
+      if (sig && sig === this._cacheSig && ver === this._cacheVersion) {
+        return;
+      }
+      var cx = resolveCoordinateFromTime(chart, series, source._point.time);
+      var cy = series.priceToCoordinate(source._point.price);
+      this._coords.x = cx;
+      this._coords.y = cy;
+      source._coords = this._coords;
+      var bbox = null;
+      if (isFiniteNumber(cx) && isFiniteNumber(cy)) {
+        var fontSize = source._options.fontSize || 11;
+        var textLen = typeof source._options.text === 'string' ? source._options.text.length : 0;
+        var estBubbleW = Math.max(48, textLen * fontSize * 0.72 + 28);
+        var estBubbleH = Math.max(28, fontSize + 22);
+        bbox = {
+          minX: cx - 32,
+          minY: cy - estBubbleH - 24,
+          maxX: cx + estBubbleW + 24,
+          maxY: cy + 32
+        };
+      }
+      source._cachedScreenBBox = bbox;
+      source._geometryCacheSig = sig;
+      this._cacheSig = sig;
+      this._cacheVersion = ver;
+      this._culled = isBBoxOutsidePane(bbox, pane.width, pane.height);
     };
 
     LabelPaneView.prototype.renderer = function () {
-      return new LabelPaneRenderer(this._source, this._coords);
+      if (this._culled) return null;
+      return this._renderer;
     };
 
     function PointLabelPrimitive(pointValue, opts) {
@@ -1457,6 +1782,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     };
     PointLabelPrimitive.prototype.setVisible = function (visible) {
       this._options.visible = !!visible;
+      this._invalidateGeometryCache();
       this.requestUpdate();
     };
     PointLabelPrimitive.prototype.setSelected = function (selected) {
@@ -1470,12 +1796,14 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     PointLabelPrimitive.prototype.updatePoints = function (pointValue) {
       if (pointValue && typeof pointValue === 'object') {
         this._point = pointValue;
+        this._invalidateGeometryCache();
         this.requestUpdate();
       }
     };
     PointLabelPrimitive.prototype.updateText = function (text) {
       if (typeof text === 'string' && text.trim()) {
         this._options.text = text.trim();
+        this._invalidateGeometryCache();
         this.requestUpdate();
       }
     };
@@ -1520,7 +1848,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       };
     };
     PointLabelPrimitive.prototype.getTextEditGeometry = function () {
-      this.updateAllViews();
+      if (!this.isGeometryCacheValid()) {
+        this.updateAllViews();
+      }
       var labelBox = this._resolveBubbleBox();
       if (!labelBox) return null;
       return {
@@ -1543,7 +1873,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     };
     PointLabelPrimitive.prototype.hitTest = function (point, context) {
       if (!this._options.visible || !point) return null;
-      this.updateAllViews();
+      if (!this.isGeometryCacheValid()) {
+        this.updateAllViews();
+      }
       var coords = this._coords;
       if (!coords || !isFiniteNumber(coords.x) || !isFiniteNumber(coords.y)) return null;
       var isTouch = context && context.isTouch;
@@ -1701,17 +2033,72 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     function PitchforkPaneView(source) {
       this._source = source;
       this._coords = { p1: { x: null, y: null }, p2: { x: null, y: null }, p3: { x: null, y: null } };
+      this._renderer = new PitchforkPaneRenderer(source, this._coords);
+      this._cacheSig = '';
+      this._cacheVersion = -1;
+      this._culled = false;
     }
 
     PitchforkPaneView.prototype.update = function () {
-      var series = this._source.series;
-      this._coords.p1 = { x: resolveCoordinateFromTime(this._source.chart, series, this._source._p1.time), y: series.priceToCoordinate(this._source._p1.price) };
-      this._coords.p2 = { x: resolveCoordinateFromTime(this._source.chart, series, this._source._p2.time), y: series.priceToCoordinate(this._source._p2.price) };
-      this._coords.p3 = { x: resolveCoordinateFromTime(this._source.chart, series, this._source._p3.time), y: series.priceToCoordinate(this._source._p3.price) };
+      var source = this._source;
+      var chart = source.chart;
+      var series = source.series;
+      if (!chart || !series) return;
+      var pane = resolvePrimitivePaneSize(chart);
+      var sig = resolvePrimitiveViewportSignature(chart, series, pane);
+      var ver = source._geometryCacheVersion || 0;
+      if (sig && sig === this._cacheSig && ver === this._cacheVersion) {
+        return;
+      }
+      var x1 = resolveCoordinateFromTime(chart, series, source._p1.time);
+      var y1 = series.priceToCoordinate(source._p1.price);
+      var x2 = resolveCoordinateFromTime(chart, series, source._p2.time);
+      var y2 = series.priceToCoordinate(source._p2.price);
+      var x3 = resolveCoordinateFromTime(chart, series, source._p3.time);
+      var y3 = series.priceToCoordinate(source._p3.price);
+      this._coords.p1.x = x1;
+      this._coords.p1.y = y1;
+      this._coords.p2.x = x2;
+      this._coords.p2.y = y2;
+      this._coords.p3.x = x3;
+      this._coords.p3.y = y3;
+      var bbox = null;
+      if (
+        isFiniteNumber(x1) && isFiniteNumber(y1) &&
+        isFiniteNumber(x2) && isFiniteNumber(y2) &&
+        isFiniteNumber(x3) && isFiniteNumber(y3)
+      ) {
+        var minX = Math.min(x1, x2, x3);
+        var minY = Math.min(y1, y2, y3);
+        var maxX = Math.max(x1, x2, x3);
+        var maxY = Math.max(y1, y2, y3);
+        if (pane.width > 0 && pane.height > 0) {
+          var dir = resolvePitchforkDirection(this._coords.p1, this._coords.p2, this._coords.p3);
+          var rays = [
+            resolvePitchforkForwardSegment(this._coords.p1, dir, pane.width, pane.height),
+            resolvePitchforkForwardSegment(this._coords.p2, dir, pane.width, pane.height),
+            resolvePitchforkForwardSegment(this._coords.p3, dir, pane.width, pane.height)
+          ];
+          for (var r = 0; r < rays.length; r += 1) {
+            if (!rays[r]) continue;
+            minX = Math.min(minX, rays[r].start.x, rays[r].end.x);
+            minY = Math.min(minY, rays[r].start.y, rays[r].end.y);
+            maxX = Math.max(maxX, rays[r].start.x, rays[r].end.x);
+            maxY = Math.max(maxY, rays[r].start.y, rays[r].end.y);
+          }
+        }
+        bbox = { minX: minX - 36, minY: minY - 36, maxX: maxX + 36, maxY: maxY + 36 };
+      }
+      source._cachedScreenBBox = bbox;
+      source._geometryCacheSig = sig;
+      this._cacheSig = sig;
+      this._cacheVersion = ver;
+      this._culled = isBBoxOutsidePane(bbox, pane.width, pane.height);
     };
 
     PitchforkPaneView.prototype.renderer = function () {
-      return new PitchforkPaneRenderer(this._source, this._coords);
+      if (this._culled) return null;
+      return this._renderer;
     };
 
     function PitchforkPrimitive(pointA, pointB, pointC, opts) {
@@ -1733,6 +2120,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     };
     PitchforkPrimitive.prototype.setVisible = function (visible) {
       this._options.visible = !!visible;
+      this._invalidateGeometryCache();
       this.requestUpdate();
     };
     PitchforkPrimitive.prototype.setSelected = function (selected) {
@@ -1747,11 +2135,14 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       if (pointA) this._p1 = pointA;
       if (pointB) this._p2 = pointB;
       if (pointC) this._p3 = pointC;
+      this._invalidateGeometryCache();
       this.requestUpdate();
     };
     PitchforkPrimitive.prototype.hitTest = function (point, context) {
       if (!this._options.visible || !point) return null;
-      this.updateAllViews();
+      if (!this.isGeometryCacheValid()) {
+        this.updateAllViews();
+      }
       var view = this._paneViews[0];
       var coords = view && view._coords ? view._coords : null;
       if (!coords) return null;
@@ -2096,8 +2487,17 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._records = [];
     this._undoSnapshots = [];
     this._redoSnapshots = [];
+    this._undoSnapshotBytes = 0;
+    this._redoSnapshotBytes = 0;
     this._historyRestoreInProgress = false;
     this._chartHost = null;
+    this._cachedHostRect = null;
+    this._cachedHostRectHost = null;
+    this._cachedHostRectAt = 0;
+    this._seriesDataCache = null;
+    this._hoverHitTestRaf = 0;
+    this._hoverHitTestPoint = null;
+    this._lastDrawingBadgesSig = '';
     this._activeTouchId = null;
     this._activePointerTouches = {};
     this._activePointerTouchCount = 0;
@@ -2372,6 +2772,11 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     } catch (_error) {}
 
     this._chartHost = null;
+    this._cachedHostRect = null;
+    this._cachedHostRectHost = null;
+    this._cachedHostRectAt = 0;
+    this._seriesDataCache = null;
+    this._cancelHoverHitTest();
     this._activeTouchId = null;
     this._activePointerTouches = {};
     this._activePointerTouchCount = 0;
@@ -2624,6 +3029,18 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       center: center,
       centerArms: centerArms,
       tooltip: tooltip,
+      tooltipDom: null,
+      tooltipActiveMode: '',
+      lastTooltipSig: '',
+      cachedTooltipWidth: 0,
+      cachedTooltipHeight: 0,
+      lastTimeLabelSig: '',
+      cachedTimeLabelWidth: 0,
+      lastRulerTimeSig: '',
+      cachedRulerTimeWidth: 0,
+      lastRulerLabelText: '',
+      cachedRulerLabelWidth: 0,
+      cachedRulerLabelHeight: 0,
       lockBadge: lockBadge,
       rulerRectangle: rulerRectangle,
       rulerAnchor: rulerAnchor,
@@ -2653,6 +3070,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   AdvancedDrawingToolsManager.prototype._destroyCrosshairOverlay = function () {
+    this._cancelHoverHitTest();
     if (this._crosshairRaf) {
       try {
         var cancelRaf = (typeof window !== 'undefined' && window.cancelAnimationFrame) || (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null);
@@ -2674,13 +3092,58 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._notifyCrosshairCandle(null);
   };
 
+  AdvancedDrawingToolsManager.prototype._getHostBoundingClientRectCached = function () {
+    if (!this._chartHost || typeof this._chartHost.getBoundingClientRect !== 'function') {
+      return null;
+    }
+    var now = Date.now();
+    if (
+      this._cachedHostRect &&
+      this._cachedHostRectHost === this._chartHost &&
+      (now - this._cachedHostRectAt) < 250
+    ) {
+      return this._cachedHostRect;
+    }
+    try {
+      var rect = this._chartHost.getBoundingClientRect();
+      if (rect && isFiniteNumber(rect.width) && isFiniteNumber(rect.height)) {
+        this._cachedHostRect = rect;
+        this._cachedHostRectHost = this._chartHost;
+        this._cachedHostRectAt = now;
+        return rect;
+      }
+      return rect;
+    } catch (_rectError) {
+      return null;
+    }
+  };
+
+  AdvancedDrawingToolsManager.prototype._getCachedSeriesDataInfo = function () {
+    var now = Date.now();
+    var cached = this._seriesDataCache;
+    if (cached && cached.length > 0 && (now - cached.cachedAt) < 250) {
+      return cached;
+    }
+    var data = getSeriesData(this._series);
+    if (!Array.isArray(data) || data.length === 0) {
+      this._seriesDataCache = null;
+      return { data: [], length: 0, lastBar: null, cachedAt: now };
+    }
+    var next = {
+      data: data,
+      length: data.length,
+      lastBar: data[data.length - 1] || null,
+      cachedAt: now
+    };
+    this._seriesDataCache = next;
+    return next;
+  };
+
   AdvancedDrawingToolsManager.prototype._getCrosshairMetrics = function () {
     var width = 0;
     var height = 0;
     try {
-      var rect = this._chartHost && typeof this._chartHost.getBoundingClientRect === 'function'
-        ? this._chartHost.getBoundingClientRect()
-        : null;
+      var rect = this._getHostBoundingClientRectCached();
       width = rect && isFiniteNumber(rect.width) ? rect.width : 0;
       height = rect && isFiniteNumber(rect.height) ? rect.height : 0;
     } catch (_rectError) {}
@@ -2735,8 +3198,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   AdvancedDrawingToolsManager.prototype._resolveNearestCandle = function (time, x) {
-    var data = getSeriesData(this._series);
-    if (!Array.isArray(data) || data.length === 0) {
+    var seriesInfo = this._getCachedSeriesDataInfo();
+    var data = seriesInfo.data;
+    if (!Array.isArray(data) || seriesInfo.length === 0) {
       return { candle: null, index: null };
     }
 
@@ -2985,16 +3449,130 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     };
   };
 
-  AdvancedDrawingToolsManager.prototype._buildTooltipHtml = function (state) {
-    if (!state || !state.candle) {
-      return '';
+  AdvancedDrawingToolsManager.prototype._ensureTooltipDom = function (overlay) {
+    if (overlay.tooltipDom) {
+      return overlay.tooltipDom;
     }
+    if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') {
+      return null;
+    }
+    var areaBox = document.createElement('div');
+    var areaPrice = document.createElement('div');
+    this._applyElementStyles(areaPrice, {
+      fontSize: '13px',
+      fontWeight: '800',
+      fontVariantNumeric: 'tabular-nums',
+      whiteSpace: 'nowrap'
+    });
+    var areaTime = document.createElement('div');
+    this._applyElementStyles(areaTime, {
+      fontSize: '10px',
+      fontWeight: '600',
+      whiteSpace: 'nowrap'
+    });
+    areaBox.appendChild(areaPrice);
+    areaBox.appendChild(areaTime);
+
+    var ohlcBox = document.createElement('div');
+    var headerRow = document.createElement('div');
+    this._applyElementStyles(headerRow, {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: '5px'
+    });
+    var headerTime = document.createElement('span');
+    this._applyElementStyles(headerTime, { fontWeight: '700', marginRight: '10px' });
+    var headerPct = document.createElement('span');
+    this._applyElementStyles(headerPct, { fontWeight: '800' });
+    headerRow.appendChild(headerTime);
+    headerRow.appendChild(headerPct);
+    ohlcBox.appendChild(headerRow);
+
+    var rowDefs = ['O', 'H', 'L', 'C', 'Vol'];
+    var rows = [];
+    for (var i = 0; i < rowDefs.length; i += 1) {
+      var rowEl = document.createElement('div');
+      this._applyElementStyles(rowEl, { display: 'flex', justifyContent: 'space-between' });
+      var keySpan = document.createElement('span');
+      this._applyElementStyles(keySpan, { marginRight: '12px' });
+      keySpan.textContent = rowDefs[i];
+      var valSpan = document.createElement('span');
+      this._applyElementStyles(valSpan, { fontVariantNumeric: 'tabular-nums' });
+      rowEl.appendChild(keySpan);
+      rowEl.appendChild(valSpan);
+      ohlcBox.appendChild(rowEl);
+      rows.push({ row: rowEl, keyEl: keySpan, valEl: valSpan });
+    }
+
+    var chgRow = document.createElement('div');
+    this._applyElementStyles(chgRow, { display: 'flex', justifyContent: 'space-between', marginTop: '3px' });
+    var chgKey = document.createElement('span');
+    this._applyElementStyles(chgKey, { marginRight: '12px' });
+    chgKey.textContent = 'Chg';
+    var chgVal = document.createElement('span');
+    this._applyElementStyles(chgVal, { fontVariantNumeric: 'tabular-nums' });
+    chgRow.appendChild(chgKey);
+    chgRow.appendChild(chgVal);
+    ohlcBox.appendChild(chgRow);
+
+    overlay.tooltipDom = {
+      areaBox: areaBox,
+      areaPrice: areaPrice,
+      areaTime: areaTime,
+      ohlcBox: ohlcBox,
+      headerTime: headerTime,
+      headerPct: headerPct,
+      rows: rows,
+      chgKey: chgKey,
+      chgVal: chgVal
+    };
+    return overlay.tooltipDom;
+  };
+
+  AdvancedDrawingToolsManager.prototype._detachTooltipDom = function (overlay) {
+    if (!overlay || !overlay.tooltip || !overlay.tooltipDom) return;
+    var dom = overlay.tooltipDom;
+    if (dom.areaBox && dom.areaBox.parentNode === overlay.tooltip) {
+      try { overlay.tooltip.removeChild(dom.areaBox); } catch (_errA) {}
+    }
+    if (dom.ohlcBox && dom.ohlcBox.parentNode === overlay.tooltip) {
+      try { overlay.tooltip.removeChild(dom.ohlcBox); } catch (_errB) {}
+    }
+    overlay.tooltipActiveMode = '';
+  };
+
+  AdvancedDrawingToolsManager.prototype._syncTooltipContent = function (overlay, state, regularCrosshairInspector) {
+    if (!overlay || !overlay.tooltip) return false;
+    if (regularCrosshairInspector || !state || !state.candle) {
+      if (overlay.tooltipActiveMode !== '' || overlay.lastTooltipSig !== '') {
+        this._detachTooltipDom(overlay);
+        overlay.lastTooltipSig = '';
+      }
+      return false;
+    }
+
+    var dom = this._ensureTooltipDom(overlay);
+    if (!dom) return false;
     var candle = state.candle;
+    var mutedColor = this._crosshairConfig.tooltipMuted;
     if (state.areaSeriesInspector && isFiniteNumber(candle.value)) {
-      return ''
-        + '<div style="font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;">' + state.priceLabel + '</div>'
-        + '<div style="color:' + this._crosshairConfig.tooltipMuted + ';font-size:10px;font-weight:600;white-space:nowrap;">' + state.timeLabel + '</div>';
+      var areaSig = 'area|' + state.priceLabel + '|' + state.timeLabel + '|' + mutedColor;
+      if (areaSig === overlay.lastTooltipSig && overlay.tooltipActiveMode === 'area') {
+        return false;
+      }
+      if (overlay.tooltipActiveMode !== 'area') {
+        this._detachTooltipDom(overlay);
+        overlay.tooltip.appendChild(dom.areaBox);
+        overlay.tooltipActiveMode = 'area';
+      }
+      dom.areaPrice.textContent = state.priceLabel;
+      dom.areaTime.style.color = mutedColor;
+      dom.areaTime.textContent = state.timeLabel;
+      overlay.lastTooltipSig = areaSig;
+      return true;
     }
+
     var open = isFiniteNumber(candle.open) ? candle.open : (isFiniteNumber(candle.value) ? candle.value : state.price);
     var high = isFiniteNumber(candle.high) ? candle.high : open;
     var low = isFiniteNumber(candle.low) ? candle.low : open;
@@ -3002,34 +3580,40 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     var change = close - open;
     var changePct = open !== 0 ? (change / open) * 100 : 0;
     var changeColor = change >= 0 ? this._crosshairConfig.upColor : this._crosshairConfig.downColor;
-    var rows = [
-      ['O', formatCrosshairPrice(this._series, open)],
-      ['H', formatCrosshairPrice(this._series, high)],
-      ['L', formatCrosshairPrice(this._series, low)],
-      ['C', formatCrosshairPrice(this._series, close)]
-    ];
+    var openText = formatCrosshairPrice(this._series, open);
+    var highText = formatCrosshairPrice(this._series, high);
+    var lowText = formatCrosshairPrice(this._series, low);
+    var closeText = formatCrosshairPrice(this._series, close);
     var displayVolume = resolveCrosshairDisplayVolume(candle, this._crosshairConfig);
-    var volume = displayVolume !== null ? formatCrosshairVolume(displayVolume) : '';
-    if (volume) {
-      rows.push(['Vol', volume]);
+    var volumeText = displayVolume !== null ? formatCrosshairVolume(displayVolume) : '';
+    var pctText = formatCrosshairPercent(changePct);
+    var chgText = formatDelta(change);
+    var ohlcSig = 'ohlc|' + state.timeLabel + '|' + pctText + '|' + openText + '|' + highText + '|' + lowText + '|' + closeText + '|' + volumeText + '|' + chgText + '|' + changeColor + '|' + mutedColor;
+    if (ohlcSig === overlay.lastTooltipSig && overlay.tooltipActiveMode === 'ohlc') {
+      return false;
     }
-
-    var html = ''
-      + '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">'
-      + '<span style="color:' + this._crosshairConfig.tooltipMuted + ';font-weight:700;margin-right:10px;">' + state.timeLabel + '</span>'
-      + '<span style="color:' + changeColor + ';font-weight:800;">' + formatCrosshairPercent(changePct) + '</span>'
-      + '</div>';
-    rows.forEach(function (row) {
-      html += '<div style="display:flex;justify-content:space-between;">'
-        + '<span style="color:' + this._crosshairConfig.tooltipMuted + ';margin-right:12px;">' + row[0] + '</span>'
-        + '<span style="font-variant-numeric:tabular-nums;">' + row[1] + '</span>'
-        + '</div>';
-    }, this);
-    html += '<div style="display:flex;justify-content:space-between;margin-top:3px;">'
-      + '<span style="color:' + this._crosshairConfig.tooltipMuted + ';margin-right:12px;">Chg</span>'
-      + '<span style="color:' + changeColor + ';font-variant-numeric:tabular-nums;">' + formatDelta(change) + '</span>'
-      + '</div>';
-    return html;
+    if (overlay.tooltipActiveMode !== 'ohlc') {
+      this._detachTooltipDom(overlay);
+      overlay.tooltip.appendChild(dom.ohlcBox);
+      overlay.tooltipActiveMode = 'ohlc';
+    }
+    dom.headerTime.style.color = mutedColor;
+    dom.headerTime.textContent = state.timeLabel;
+    dom.headerPct.style.color = changeColor;
+    dom.headerPct.textContent = pctText;
+    var vals = [openText, highText, lowText, closeText, volumeText];
+    for (var r = 0; r < dom.rows.length; r += 1) {
+      dom.rows[r].keyEl.style.color = mutedColor;
+      if (r === 4) {
+        dom.rows[r].row.style.display = volumeText ? 'flex' : 'none';
+      }
+      dom.rows[r].valEl.textContent = vals[r];
+    }
+    dom.chgKey.style.color = mutedColor;
+    dom.chgVal.style.color = changeColor;
+    dom.chgVal.textContent = chgText;
+    overlay.lastTooltipSig = ohlcSig;
+    return true;
   };
 
   AdvancedDrawingToolsManager.prototype._notifyCrosshairCandle = function (state) {
@@ -3096,8 +3680,14 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   AdvancedDrawingToolsManager.prototype._styleCrosshairGuide = function (element, vertical, regularInspector, color, solid) {
     var ratio = 1;
     try {
-      if (typeof window !== 'undefined' && isFiniteNumber(window.devicePixelRatio) && window.devicePixelRatio > 0) {
-        ratio = window.devicePixelRatio;
+      if (typeof window !== 'undefined') {
+        var realRatio =
+          isFiniteNumber(window.__rtx5RealDpr) && window.__rtx5RealDpr > 0
+            ? window.__rtx5RealDpr
+            : window.devicePixelRatio;
+        if (isFiniteNumber(realRatio) && realRatio > 0) {
+          ratio = realRatio;
+        }
       }
     } catch (_guideRatioError) {}
     element.style.borderLeft = '0';
@@ -3187,35 +3777,50 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._styleCrosshairAxisLabel(overlay.priceLabel, regularCrosshairInspector, false);
     overlay.priceLabel.style.top = Math.round(Math.max(10, Math.min(metrics.paneHeight - 10, state.y))) + 'px';
 
-    overlay.timeLabel.textContent = state.timeLabel;
+    var timeLabelSig = (regularCrosshairInspector ? 'R|' : 'N|') + state.timeLabel;
+    if (overlay.lastTimeLabelSig !== timeLabelSig) {
+      overlay.timeLabel.textContent = state.timeLabel;
+    }
     overlay.timeLabel.style.display = areaSeriesInspector ? 'none' : 'block';
     this._styleCrosshairAxisLabel(overlay.timeLabel, regularCrosshairInspector, true);
     overlay.timeLabel.style.top = Math.round(metrics.paneHeight) + 'px';
-    var timeLabelWidth = overlay.timeLabel.offsetWidth || Math.max(68, state.timeLabel.length * 7 + 18);
+    if (overlay.lastTimeLabelSig !== timeLabelSig || !(overlay.cachedTimeLabelWidth > 0)) {
+      overlay.lastTimeLabelSig = timeLabelSig;
+      overlay.cachedTimeLabelWidth = overlay.timeLabel.offsetWidth || Math.max(68, state.timeLabel.length * 7 + 18);
+    }
+    var timeLabelWidth = overlay.cachedTimeLabelWidth;
     var clampedTimeX = Math.max(timeLabelWidth / 2 + 2, Math.min(metrics.paneWidth - timeLabelWidth / 2 - 2, state.x));
     overlay.timeLabel.style.left = Math.round(clampedTimeX) + 'px';
 
     overlay.tooltip.style.display = regularCrosshairInspector ? 'none' : 'block';
-    overlay.tooltip.innerHTML = regularCrosshairInspector ? '' : this._buildTooltipHtml(state);
+    var tooltipChanged = this._syncTooltipContent(overlay, state, regularCrosshairInspector);
     overlay.tooltip.style.background = this._crosshairConfig.tooltipBackground;
     overlay.tooltip.style.borderColor = this._crosshairConfig.tooltipBorder;
     overlay.tooltip.style.color = this._crosshairConfig.tooltipText;
     overlay.tooltip.style.minWidth = areaSeriesInspector ? '104px' : '148px';
     overlay.tooltip.style.maxWidth = areaSeriesInspector ? '156px' : '190px';
-    var tooltipWidth = overlay.tooltip.offsetWidth || (areaSeriesInspector ? 124 : 164);
-    var tooltipHeight = overlay.tooltip.offsetHeight || (areaSeriesInspector ? 48 : 112);
-    var tooltipLeft = state.x + 14;
-    if (tooltipLeft + tooltipWidth > metrics.paneWidth - 6) {
-      tooltipLeft = state.x - tooltipWidth - 14;
+    var tooltipWidth = overlay.cachedTooltipWidth;
+    var tooltipHeight = overlay.cachedTooltipHeight;
+    if (!regularCrosshairInspector) {
+      if (tooltipChanged || !(tooltipWidth > 0) || !(tooltipHeight > 0)) {
+        tooltipWidth = overlay.tooltip.offsetWidth || (areaSeriesInspector ? 124 : 164);
+        tooltipHeight = overlay.tooltip.offsetHeight || (areaSeriesInspector ? 48 : 112);
+        overlay.cachedTooltipWidth = tooltipWidth;
+        overlay.cachedTooltipHeight = tooltipHeight;
+      }
+      var tooltipLeft = state.x + 14;
+      if (tooltipLeft + tooltipWidth > metrics.paneWidth - 6) {
+        tooltipLeft = state.x - tooltipWidth - 14;
+      }
+      tooltipLeft = Math.max(6, Math.min(metrics.paneWidth - tooltipWidth - 6, tooltipLeft));
+      var tooltipTop = state.y + 14;
+      if (tooltipTop + tooltipHeight > metrics.paneHeight - 6) {
+        tooltipTop = state.y - tooltipHeight - 14;
+      }
+      tooltipTop = Math.max(6, Math.min(metrics.paneHeight - tooltipHeight - 6, tooltipTop));
+      overlay.tooltip.style.left = Math.round(tooltipLeft) + 'px';
+      overlay.tooltip.style.top = Math.round(tooltipTop) + 'px';
     }
-    tooltipLeft = Math.max(6, Math.min(metrics.paneWidth - tooltipWidth - 6, tooltipLeft));
-    var tooltipTop = state.y + 14;
-    if (tooltipTop + tooltipHeight > metrics.paneHeight - 6) {
-      tooltipTop = state.y - tooltipHeight - 14;
-    }
-    tooltipTop = Math.max(6, Math.min(metrics.paneHeight - tooltipHeight - 6, tooltipTop));
-    overlay.tooltip.style.left = Math.round(tooltipLeft) + 'px';
-    overlay.tooltip.style.top = Math.round(tooltipTop) + 'px';
 
     overlay.lockBadge.style.display = !regularCrosshairInspector && state.locked ? 'block' : 'none';
     overlay.lockBadge.textContent = regularCrosshairInspector ? '' : 'LOCK';
@@ -3297,16 +3902,28 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     overlay.rulerPriceLabel.textContent = anchor.priceLabel;
     this._styleCrosshairAxisLabel(overlay.rulerPriceLabel, true, false);
     overlay.rulerPriceLabel.style.top = Math.round(Math.max(10, Math.min(metrics.paneHeight - 10, anchor.y))) + 'px';
-    overlay.rulerTimeLabel.textContent = anchor.timeLabel;
+    if (overlay.lastRulerTimeSig !== anchor.timeLabel) {
+      overlay.rulerTimeLabel.textContent = anchor.timeLabel;
+    }
     this._styleCrosshairAxisLabel(overlay.rulerTimeLabel, true, true);
     overlay.rulerTimeLabel.style.top = Math.round(metrics.paneHeight) + 'px';
-    var timeWidth = overlay.rulerTimeLabel.offsetWidth || Math.max(68, anchor.timeLabel.length * 7 + 18);
+    if (overlay.lastRulerTimeSig !== anchor.timeLabel || !(overlay.cachedRulerTimeWidth > 0)) {
+      overlay.lastRulerTimeSig = anchor.timeLabel;
+      overlay.cachedRulerTimeWidth = overlay.rulerTimeLabel.offsetWidth || Math.max(68, anchor.timeLabel.length * 7 + 18);
+    }
+    var timeWidth = overlay.cachedRulerTimeWidth;
     overlay.rulerTimeLabel.style.left = Math.round(Math.max(timeWidth / 2 + 2, Math.min(metrics.paneWidth - timeWidth / 2 - 2, anchor.x))) + 'px';
 
-    overlay.rulerLabel.textContent = this._buildCrosshairRulerLabel(anchor, endpoint);
-    var lines = overlay.rulerLabel.textContent.split('\\n');
-    var labelWidth = overlay.rulerLabel.offsetWidth || Math.max.apply(Math, lines.map(function (line) { return line.length * 6.5 + 6; }));
-    var labelHeight = overlay.rulerLabel.offsetHeight || lines.length * 15 + 2;
+    var rulerText = this._buildCrosshairRulerLabel(anchor, endpoint);
+    if (overlay.lastRulerLabelText !== rulerText || !(overlay.cachedRulerLabelWidth > 0) || !(overlay.cachedRulerLabelHeight > 0)) {
+      overlay.rulerLabel.textContent = rulerText;
+      overlay.lastRulerLabelText = rulerText;
+      var lines = rulerText.split('\\n');
+      overlay.cachedRulerLabelWidth = overlay.rulerLabel.offsetWidth || Math.max.apply(Math, lines.map(function (line) { return line.length * 6.5 + 6; }));
+      overlay.cachedRulerLabelHeight = overlay.rulerLabel.offsetHeight || lines.length * 15 + 2;
+    }
+    var labelWidth = overlay.cachedRulerLabelWidth;
+    var labelHeight = overlay.cachedRulerLabelHeight;
     var gap = 4;
     var labelLeft = endpoint.x + gap;
     if (labelLeft + labelWidth > metrics.paneWidth - 4) labelLeft = endpoint.x - labelWidth - gap;
@@ -3410,6 +4027,52 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     return true;
   };
 
+  AdvancedDrawingToolsManager.prototype._cancelHoverHitTest = function () {
+    if (this._hoverHitTestRaf) {
+      try {
+        var cancelRaf = (typeof window !== 'undefined' && window.cancelAnimationFrame) || (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null);
+        if (cancelRaf) cancelRaf(this._hoverHitTestRaf);
+      } catch (_cancelHoverErr) {}
+      this._hoverHitTestRaf = 0;
+    }
+    this._hoverHitTestPoint = null;
+  };
+
+  AdvancedDrawingToolsManager.prototype._scheduleHoverHitTest = function (point) {
+    if (!point || this._locked || !this._records.length) {
+      this._cancelHoverHitTest();
+      this._setHoveredRecord(null);
+      return;
+    }
+    this._hoverHitTestPoint = { x: point.x, y: point.y };
+    if (this._hoverHitTestRaf) {
+      return;
+    }
+    var self = this;
+    var raf = null;
+    try {
+      raf = (typeof window !== 'undefined' && window.requestAnimationFrame) || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
+    } catch (_hoverRafErr) {
+      raf = null;
+    }
+    var run = function () {
+      self._hoverHitTestRaf = 0;
+      var pt = self._hoverHitTestPoint;
+      self._hoverHitTestPoint = null;
+      if (!pt || self._activeTool !== 'crosshair' || self._lineEditState || self._locked) {
+        self._setHoveredRecord(null);
+        return;
+      }
+      var hoverHit = self._hitTestEditableDrawingAtPoint(pt);
+      self._setHoveredRecord(hoverHit && hoverHit.record ? hoverHit.record.id : null);
+    };
+    if (raf) {
+      this._hoverHitTestRaf = raf(run);
+    } else {
+      run();
+    }
+  };
+
   AdvancedDrawingToolsManager.prototype._handleCrosshairMove = function (param) {
     // The direct bridge owns mobile relative movement. Library hover events
     // contain absolute finger coordinates and must not jump this cursor.
@@ -3417,12 +4080,14 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     if (this._isPinchActive()) {
       // Pinch/zoom: lightweight-charts still emits crosshairMove for the moving
       // fingers. Do not show the crosshair overlay from a zoom gesture.
+      this._cancelHoverHitTest();
       if (!this._crosshairLocked && !this._isRegularCrosshairInspector()) {
         this._hideCrosshairOverlay();
       }
       return;
     }
     if (!param || !param.point) {
+      this._cancelHoverHitTest();
       if (!this._crosshairLocked && !this._isRegularCrosshairInspector()) {
         this._hideCrosshairOverlay();
       }
@@ -3431,6 +4096,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
     var drawingMode = this._isDrawingToolActive();
     if (this._activeTool === 'none' || (this._activeTool !== 'crosshair' && !drawingMode)) {
+      this._cancelHoverHitTest();
       if (!this._crosshairLocked) {
         this._hideCrosshairOverlay();
       }
@@ -3438,9 +4104,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       return;
     }
     if (this._activeTool === 'crosshair' && !this._lineEditState) {
-      var hoverHit = this._hitTestEditableDrawingAtPoint(param.point);
-      this._setHoveredRecord(hoverHit && hoverHit.record ? hoverHit.record.id : null);
+      this._scheduleHoverHitTest(param.point);
     } else {
+      this._cancelHoverHitTest();
       this._setHoveredRecord(null);
     }
     this._updateCrosshairOverlay(param, drawingMode);
@@ -3558,9 +4224,43 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     } catch (_error) {}
   };
 
+  AdvancedDrawingToolsManager.prototype._hasBadgeCandidateRecords = function () {
+    if (this._hidden || !this._records.length) return false;
+    if (this._selectedRecordId || this._locked) {
+      for (var i = 0; i < this._records.length; i += 1) {
+        if (this._isRecordPresentationVisible(this._records[i])) return true;
+      }
+      return false;
+    }
+    for (var j = 0; j < this._records.length; j += 1) {
+      var rec = this._records[j];
+      if (rec && rec.locked && this._isRecordPresentationVisible(rec)) return true;
+    }
+    return false;
+  };
+
   AdvancedDrawingToolsManager.prototype.refreshCrosshairData = function () {
-    // Live data changed -> autoscale may have shifted price coordinates.
-    this._refreshDrawingBadges();
+    // Live data changed -> invalidate cached series data snapshot.
+    this._seriesDataCache = null;
+
+    var hasBadgeCandidates = this._hasBadgeCandidateRecords();
+    var pendingRegularCursor = this._isRegularCrosshairInspector() && !!this._pendingCrosshairState;
+    var needsSeed = this._regularCrosshairSeedPending || (
+      this._areaInspectorSeedPending === true &&
+      this._activeTool === 'crosshair' &&
+      this._crosshairConfig.areaSeriesInspector === true
+    );
+    var crosshairActive = !!this._lastCrosshairParam && (this._crosshairVisible || this._crosshairLocked || pendingRegularCursor);
+
+    // Fast path: when crosshair is hidden/inactive, no seed is pending, and no
+    // locked/selected chips exist, skip all DOM and coordinate work on ticks.
+    if (!hasBadgeCandidates && !this._drawingBadgesOverlay && !needsSeed && !crosshairActive) {
+      return;
+    }
+
+    if (hasBadgeCandidates || this._drawingBadgesOverlay) {
+      this._refreshDrawingBadges(true);
+    }
     if (this._regularCrosshairSeedPending && this._showCenteredCrosshair()) {
       return;
     }
@@ -3572,8 +4272,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     ) {
       return;
     }
-    var pendingRegularCursor = this._isRegularCrosshairInspector() && !!this._pendingCrosshairState;
-    if (!this._lastCrosshairParam || (!this._crosshairVisible && !this._crosshairLocked && !pendingRegularCursor)) {
+    if (!crosshairActive) {
       return;
     }
     if (this._isRegularCrosshairInspector()) {
@@ -3594,6 +4293,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   AdvancedDrawingToolsManager.prototype._showCenteredCrosshair = function () {
+    this._seriesDataCache = null;
     if (!this._isRegularCrosshairInspector()) {
       this._regularCrosshairSeedPending = false;
       return false;
@@ -3613,6 +4313,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   AdvancedDrawingToolsManager.prototype._showLatestAreaSeriesPoint = function () {
+    this._seriesDataCache = null;
     if (this._activeTool !== 'crosshair' || this._crosshairConfig.areaSeriesInspector !== true) {
       this._areaInspectorSeedPending = false;
       return false;
@@ -3658,6 +4359,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     if (!config || typeof config !== 'object') {
       return;
     }
+    this._seriesDataCache = null;
     var snap = config.snap && typeof config.snap === 'object' ? config.snap : null;
     var snapEnabled = snap && typeof snap.enabled === 'boolean'
       ? snap.enabled
@@ -4047,7 +4749,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       return null;
     }
 
-    var rect = this._chartHost.getBoundingClientRect();
+    var rect = this._getHostBoundingClientRectCached();
     if (!rect || !rect.width || !rect.height) {
       return null;
     }
@@ -4127,7 +4829,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     if (!event || !this._chartHost || typeof this._chartHost.getBoundingClientRect !== 'function') {
       return null;
     }
-    var rect = this._chartHost.getBoundingClientRect();
+    var rect = this._getHostBoundingClientRectCached();
     if (!rect) {
       return null;
     }
@@ -5355,14 +6057,22 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   AdvancedDrawingToolsManager.prototype._setHoveredRecord = function (id) {
-    if (this._hoveredRecordId === (id || null)) return;
-    this._hoveredRecordId = id || null;
-    this._records.forEach(function (record) {
-      var hovered = !!id && record.id === id && this._isRecordPresentationVisible(record);
-      if (record.primitive && typeof record.primitive.setHovered === 'function') {
-        record.primitive.setHovered(hovered);
+    var nextId = id || null;
+    if (this._hoveredRecordId === nextId) return;
+    var prevId = this._hoveredRecordId;
+    this._hoveredRecordId = nextId;
+    if (prevId) {
+      var prevRecord = this._findRecordById(prevId);
+      if (prevRecord && prevRecord.primitive && typeof prevRecord.primitive.setHovered === 'function') {
+        prevRecord.primitive.setHovered(false);
       }
-    }, this);
+    }
+    if (nextId) {
+      var nextRecord = this._findRecordById(nextId);
+      if (nextRecord && nextRecord.primitive && typeof nextRecord.primitive.setHovered === 'function') {
+        nextRecord.primitive.setHovered(this._isRecordPresentationVisible(nextRecord));
+      }
+    }
   };
 
   AdvancedDrawingToolsManager.prototype._emitSelectionChanged = function () {
@@ -5374,19 +6084,38 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   AdvancedDrawingToolsManager.prototype._selectRecord = function (id) {
-    var changed = false;
+    var prevId = this._selectedRecordId;
     var requested = id ? this._findRecordById(id) : null;
     var selectedId = requested && this._isRecordPresentationVisible(requested) ? id : null;
-    if (this._selectedRecordId !== selectedId) changed = true;
+    var changed = prevId !== selectedId;
     this._selectedRecordId = selectedId;
-    this._records.forEach(function (record) {
-      var selected = !!selectedId && record.id === selectedId;
-      if (!!record.selected !== selected) changed = true;
-      record.selected = selected;
-      if (record.primitive && typeof record.primitive.setSelected === 'function') {
-        record.primitive.setSelected(selected);
+    if (prevId && prevId !== selectedId) {
+      var prevRecord = this._findRecordById(prevId);
+      if (prevRecord) {
+        if (prevRecord.selected) changed = true;
+        prevRecord.selected = false;
+        if (prevRecord.primitive && typeof prevRecord.primitive.setSelected === 'function') {
+          prevRecord.primitive.setSelected(false);
+        }
       }
-    });
+    }
+    if (selectedId && requested) {
+      if (!requested.selected) changed = true;
+      requested.selected = true;
+      if (requested.primitive && typeof requested.primitive.setSelected === 'function') {
+        requested.primitive.setSelected(true);
+      }
+    }
+    for (var i = 0; i < this._records.length; i += 1) {
+      var rec = this._records[i];
+      if (rec.id !== selectedId && rec.selected) {
+        changed = true;
+        rec.selected = false;
+        if (rec.primitive && typeof rec.primitive.setSelected === 'function') {
+          rec.primitive.setSelected(false);
+        }
+      }
+    }
     if (changed) {
       this._emitDrawingsChanged();
       this._emitSelectionChanged();
@@ -5483,6 +6212,24 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   AdvancedDrawingToolsManager.prototype._hitTestRecordAtPoint = function (record, point, isTouch) {
     if (!record || !point || !this._isRecordPresentationVisible(record) || !record.primitive) {
       return null;
+    }
+    if (
+      typeof record.primitive.getCachedScreenBBox === 'function' &&
+      typeof record.primitive.isGeometryCacheValid === 'function' &&
+      record.primitive.isGeometryCacheValid()
+    ) {
+      var bbox = record.primitive.getCachedScreenBBox();
+      if (bbox) {
+        var pad = isTouch ? 32 : 16;
+        if (
+          point.x < bbox.minX - pad ||
+          point.x > bbox.maxX + pad ||
+          point.y < bbox.minY - pad ||
+          point.y > bbox.maxY + pad
+        ) {
+          return null;
+        }
+      }
     }
     if (record.primitive && typeof record.primitive.hitTest === 'function') {
       var primitiveHit = record.primitive.hitTest(point, { isTouch: isTouch, manager: this, record: record });
@@ -5865,31 +6612,119 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     };
   };
 
+  var MAX_UNDO_SNAPSHOT_BYTES = 262144;
+  var MAX_DRAWING_RECORDS = 200;
+
+  AdvancedDrawingToolsManager.prototype._compactRecordForSnapshot = function (record) {
+    var serialized = this._serializeRecordForHost(record);
+    if (!serialized) return null;
+    var compact = {};
+    var keys = Object.keys(serialized);
+    for (var i = 0; i < keys.length; i += 1) {
+      var key = keys[i];
+      var val = serialized[key];
+      if (val === undefined) continue;
+      if ((key === 'hidden' || key === 'locked' || key === 'selected' || key === 'followLastPrice' || key === 'reverse') && val === false) {
+        continue;
+      }
+      compact[key] = val;
+    }
+    return compact;
+  };
+
   AdvancedDrawingToolsManager.prototype._createRecordsSnapshot = function () {
-    return this._records
-      .map(function (record) { return this._serializeRecordForHost(record); }, this)
-      .filter(function (record) { return record !== null; });
+    var out = [];
+    for (var i = 0; i < this._records.length; i += 1) {
+      var compact = this._compactRecordForSnapshot(this._records[i]);
+      if (compact !== null) out.push(compact);
+    }
+    return out;
+  };
+
+  AdvancedDrawingToolsManager.prototype._encodeSnapshotEntry = function (snapshot) {
+    var raw = Array.isArray(snapshot) ? snapshot : this._createRecordsSnapshot();
+    try {
+      var json = JSON.stringify(raw);
+      return { json: json, bytes: json.length };
+    } catch (_encodeErr) {
+      return { json: '[]', bytes: 2 };
+    }
+  };
+
+  AdvancedDrawingToolsManager.prototype._decodeSnapshotEntry = function (entry) {
+    if (Array.isArray(entry)) return entry;
+    if (entry && typeof entry.json === 'string') {
+      try {
+        var parsed = JSON.parse(entry.json);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_decodeErr) {
+        return [];
+      }
+    }
+    return [];
+  };
+
+  AdvancedDrawingToolsManager.prototype._measureSnapshotStackBytes = function (stack) {
+    var total = 0;
+    if (!Array.isArray(stack)) return 0;
+    for (var i = 0; i < stack.length; i += 1) {
+      var item = stack[i];
+      if (item && typeof item.bytes === 'number') {
+        total += item.bytes;
+      }
+    }
+    return total;
+  };
+
+  AdvancedDrawingToolsManager.prototype._pushUndoEntry = function (entry) {
+    this._undoSnapshots.push(entry);
+    this._undoSnapshotBytes = this._measureSnapshotStackBytes(this._undoSnapshots);
+    while (
+      this._undoSnapshots.length > 1 &&
+      (this._undoSnapshots.length > 20 || this._undoSnapshotBytes > MAX_UNDO_SNAPSHOT_BYTES)
+    ) {
+      var evicted = this._undoSnapshots.shift();
+      this._undoSnapshotBytes = Math.max(0, this._undoSnapshotBytes - (evicted && evicted.bytes ? evicted.bytes : 0));
+    }
   };
 
   AdvancedDrawingToolsManager.prototype._pushUndoSnapshot = function (snapshot) {
     if (this._historyRestoreInProgress) return;
-    var nextSnapshot = Array.isArray(snapshot)
-      ? cloneSerializable(snapshot, [])
-      : this._createRecordsSnapshot();
-    this._undoSnapshots.push(nextSnapshot);
-    if (this._undoSnapshots.length > 20) {
-      this._undoSnapshots.shift();
-    }
+    var entry = this._encodeSnapshotEntry(snapshot);
+    this._pushUndoEntry(entry);
     this._redoSnapshots = [];
+    this._redoSnapshotBytes = 0;
   };
 
   AdvancedDrawingToolsManager.prototype._pushRedoSnapshot = function (snapshot) {
-    var nextSnapshot = Array.isArray(snapshot)
-      ? cloneSerializable(snapshot, [])
-      : this._createRecordsSnapshot();
-    this._redoSnapshots.push(nextSnapshot);
-    if (this._redoSnapshots.length > 20) {
-      this._redoSnapshots.shift();
+    var entry = this._encodeSnapshotEntry(snapshot);
+    this._redoSnapshots.push(entry);
+    this._redoSnapshotBytes = this._measureSnapshotStackBytes(this._redoSnapshots);
+    while (
+      this._redoSnapshots.length > 1 &&
+      (this._redoSnapshots.length > 20 || this._redoSnapshotBytes > MAX_UNDO_SNAPSHOT_BYTES)
+    ) {
+      var evicted = this._redoSnapshots.shift();
+      this._redoSnapshotBytes = Math.max(0, this._redoSnapshotBytes - (evicted && evicted.bytes ? evicted.bytes : 0));
+    }
+  };
+
+  AdvancedDrawingToolsManager.prototype._enforceRecordsSoftCap = function () {
+    while (this._records.length > MAX_DRAWING_RECORDS) {
+      var evictIndex = -1;
+      for (var i = 0; i < this._records.length; i += 1) {
+        if (!this._records[i].locked && this._records[i].id !== this._selectedRecordId) {
+          evictIndex = i;
+          break;
+        }
+      }
+      if (evictIndex < 0) evictIndex = 0;
+      var evicted = this._records.splice(evictIndex, 1)[0];
+      if (evicted) {
+        this._detachRecord(evicted);
+        if (this._selectedRecordId === evicted.id) this._selectedRecordId = null;
+        if (this._hoveredRecordId === evicted.id) this._hoveredRecordId = null;
+      }
     }
   };
 
@@ -5950,9 +6785,10 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       return false;
     }
     var currentSnapshot = this._createRecordsSnapshot();
-    var previousSnapshot = this._undoSnapshots.pop();
+    var previousEntry = this._undoSnapshots.pop();
+    this._undoSnapshotBytes = Math.max(0, this._undoSnapshotBytes - (previousEntry && previousEntry.bytes ? previousEntry.bytes : 0));
     this._pushRedoSnapshot(currentSnapshot);
-    this._restoreRecordsFromSnapshot(previousSnapshot);
+    this._restoreRecordsFromSnapshot(this._decodeSnapshotEntry(previousEntry));
     return true;
   };
 
@@ -5961,12 +6797,10 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       return false;
     }
     var currentSnapshot = this._createRecordsSnapshot();
-    var nextSnapshot = this._redoSnapshots.pop();
-    this._undoSnapshots.push(currentSnapshot);
-    if (this._undoSnapshots.length > 20) {
-      this._undoSnapshots.shift();
-    }
-    this._restoreRecordsFromSnapshot(nextSnapshot);
+    var nextEntry = this._redoSnapshots.pop();
+    this._redoSnapshotBytes = Math.max(0, this._redoSnapshotBytes - (nextEntry && nextEntry.bytes ? nextEntry.bytes : 0));
+    this._pushUndoEntry(this._encodeSnapshotEntry(currentSnapshot));
+    this._restoreRecordsFromSnapshot(this._decodeSnapshotEntry(nextEntry));
     return true;
   };
 
@@ -6037,6 +6871,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     var overlay = this._drawingBadgesOverlay;
     this._drawingBadgesOverlay = null;
     this._drawingBadgeElements = {};
+    this._lastDrawingBadgesSig = '';
     if (overlay && overlay.parentNode && typeof overlay.parentNode.removeChild === 'function') {
       try { overlay.parentNode.removeChild(overlay); } catch (_removeError) {}
     }
@@ -6102,6 +6937,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   // sees which drawing is selected and which ones are locked.
   AdvancedDrawingToolsManager.prototype._refreshDrawingBadges = function (avoidLayoutRead) {
     var badgeRecords = [];
+    var badgeKeyParts = [];
     for (var i = 0; i < this._records.length; i += 1) {
       var record = this._records[i];
       if (!this._isRecordPresentationVisible(record)) continue;
@@ -6109,16 +6945,21 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       var locked = !!record.locked || this._locked;
       if (selected || locked) {
         badgeRecords.push({ record: record, selected: selected, locked: locked });
+        var firstPt = Array.isArray(record.points) && record.points.length > 0 ? record.points[0] : null;
+        badgeKeyParts.push(
+          record.id + ':' + (selected ? '1' : '0') + (locked ? '1' : '0') + ':' +
+          (record.label || record.kind || '') + ':' +
+          (firstPt ? firstPt.time + ',' + firstPt.price : '')
+        );
       }
     }
     if (!badgeRecords.length) {
+      this._lastDrawingBadgesSig = '';
       if (this._drawingBadgesOverlay) {
         this._destroyDrawingBadgesOverlay();
       }
       return;
     }
-    var overlay = this._ensureDrawingBadgesOverlay();
-    if (!overlay) return;
     var hostWidth = 0;
     var hostHeight = 0;
     if (this._chartHost && isFiniteNumber(this._chartHost.clientWidth) && this._chartHost.clientWidth > 0) {
@@ -6129,17 +6970,23 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       hostWidth = this._cachedHostSize.width;
       hostHeight = this._cachedHostSize.height;
     } else {
-      try {
-        var hostRect = this._chartHost.getBoundingClientRect();
-        if (hostRect) {
-          hostWidth = isFiniteNumber(hostRect.width) ? hostRect.width : 0;
-          hostHeight = isFiniteNumber(hostRect.height) ? hostRect.height : 0;
-          if (hostWidth > 0 || hostHeight > 0) {
-            this._cachedHostSize = { width: hostWidth, height: hostHeight };
-          }
+      var hostRect = this._getHostBoundingClientRectCached();
+      if (hostRect) {
+        hostWidth = isFiniteNumber(hostRect.width) ? hostRect.width : 0;
+        hostHeight = isFiniteNumber(hostRect.height) ? hostRect.height : 0;
+        if (hostWidth > 0 || hostHeight > 0) {
+          this._cachedHostSize = { width: hostWidth, height: hostHeight };
         }
-      } catch (_rectError) {}
+      }
     }
+    var rangeSig = resolvePrimitiveViewportSignature(this._chart, this._series);
+    var fullBadgeSig = rangeSig + '#' + Math.round(hostWidth) + 'x' + Math.round(hostHeight) + '#' + badgeKeyParts.join(';');
+    if (this._drawingBadgesOverlay && fullBadgeSig === this._lastDrawingBadgesSig) {
+      return;
+    }
+    var overlay = this._ensureDrawingBadgesOverlay();
+    if (!overlay) return;
+    this._lastDrawingBadgesSig = fullBadgeSig;
     var seenIds = {};
     badgeRecords.forEach(function (entry) {
       var anchor = this._resolveDrawingBadgeAnchor(entry.record);
@@ -6426,6 +7273,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
 
     this._pushUndoSnapshot();
     this._records.forEach(function (existing) {
+      if (!existing.selected) return;
       existing.selected = false;
       if (existing.primitive && typeof existing.primitive.setSelected === 'function') {
         existing.primitive.setSelected(false);
@@ -6440,6 +7288,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._applyRecordPresentationVisibility(record);
     this._series.attachPrimitive(primitive);
     this._records.push(record);
+    this._enforceRecordsSoftCap();
     this._emitDrawingsChanged();
     this._emitSelectionChanged();
     return record.id;
@@ -6522,6 +7371,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
     this._applyRecordPresentationVisibility(record);
     this._series.attachPrimitive(primitive);
+    this._enforceRecordsSoftCap();
     this._emitDrawingsChanged();
     if (serializedData && serializedData.editAfterCreate && this._isTextRecordEditable(record)) {
       var manager = this;
@@ -6534,6 +7384,8 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   AdvancedDrawingToolsManager.prototype.setActiveTool = function (tool, silent, options) {
+    this._seriesDataCache = null;
+    this._cancelHoverHitTest();
     this._stopAllTools();
     var shouldStartDrawing = !(options && options.startDrawing === false);
     if (tool === 'none' || !tool) {
@@ -6644,11 +7496,14 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         .filter(function (record) { return record !== null; })
       : [];
 
+    this._seriesDataCache = null;
     this._stopAllTools();
     this._endLineEdit(false);
     this._endTextRecordEdit(false);
     this._undoSnapshots = [];
     this._redoSnapshots = [];
+    this._undoSnapshotBytes = 0;
+    this._redoSnapshotBytes = 0;
     this._lastEmptyChartTap = null;
     this._lastDrawingTap = null;
     this._crosshairLocked = false;
@@ -6738,6 +7593,8 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._drawingCounter = {};
     this._undoSnapshots = [];
     this._redoSnapshots = [];
+    this._undoSnapshotBytes = 0;
+    this._redoSnapshotBytes = 0;
     this._selectedRecordId = null;
     this._activeTool = 'none';
     this._unbindTouchBridge();

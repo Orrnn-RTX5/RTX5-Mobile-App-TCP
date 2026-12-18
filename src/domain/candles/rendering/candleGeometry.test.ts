@@ -328,7 +328,7 @@ test('MT5 max zoom-in (28dp) preserves centered wick parity and non-overlapping 
     const bodyWidth = normalizeCandlestickBodyWidth(rawBodyWidth, wickWidth);
     const spacingPx = Math.round(barSpacing * dpr);
 
-    assert.equal(wickWidth, Math.floor(dpr));
+    assert.equal(wickWidth, Math.max(1, Math.round(dpr)));
     assert.equal(bodyWidth % 2, wickWidth % 2);
     assert.ok(bodyWidth < spacingPx, `bodyWidth (${bodyWidth}) must leave a visible gap within ${spacingPx}px spacing`);
   }

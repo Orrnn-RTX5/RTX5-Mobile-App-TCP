@@ -27,10 +27,14 @@ export const CANDLE_SESSION_CACHE_STORAGE_PREFIX = 'rtx5:chart-candle-cache:v2';
 // AsyncStorage key prefix for session-scoped persisted open-position caches.
 export const OPEN_POSITIONS_SESSION_CACHE_STORAGE_PREFIX = 'rtx5-open-positions-v2';
 
+// AsyncStorage key prefix for session-scoped persisted price-alert parity metadata buckets.
+export const PRICE_ALERT_METADATA_SESSION_CACHE_STORAGE_PREFIX = 'rtx_price_alert_metadata:v1';
+
 // Tuple of all disposable session-scoped AsyncStorage key prefixes managed by the janitor.
 const SESSION_CACHE_STORAGE_PREFIXES = [
   CANDLE_SESSION_CACHE_STORAGE_PREFIX,
   OPEN_POSITIONS_SESSION_CACHE_STORAGE_PREFIX,
+  PRICE_ALERT_METADATA_SESSION_CACHE_STORAGE_PREFIX,
 ] as const;
 
 // Builds the exact AsyncStorage key for a given `prefix` and `cacheNamespace`.

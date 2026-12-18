@@ -132,7 +132,7 @@ test('AndroidKeyboardInsetHost uses Reanimated translucent Android IME animation
 
   assert.match(
     hostSource,
-    /paddingBottom:\s*Platform\.OS === 'android'\s*\?\s*\(chartFooterLotTranslateMode\.value === 1 \? 0 : lift\.value\)\s*:\s*0/,
+    /paddingBottom:\s*Platform\.OS === 'android'\s*\?\s*\(chartFooterLotTranslateMode\.value === 1 \? 0 : rootPaddingBottom\.value\)\s*:\s*0/,
     'Root host must skip Fabric shadow-tree paddingBottom re-layout in Chart GPU translate mode and stay 0 on iOS',
   );
 

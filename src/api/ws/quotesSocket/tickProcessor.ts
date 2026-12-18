@@ -180,6 +180,21 @@ export interface TickProcessorBridge {
 
   // Optional gate: true when a candle message belongs to the current session.
   acceptCandlePayload?(raw: unknown): boolean;
+
+  // Optional coalescer: stages a candle quote-tick extension into the 33ms
+  // flush pipeline instead of invoking the candle engine synchronously per tick.
+  // Returns `true` when staged so the socket schedules a flush.
+  stageCandleQuoteTick?(
+    symbol: string,
+    tick: {
+      price: number;
+      high: number;
+      low: number;
+      time: number;
+      volume?: number;
+      allowFlatNewBucket: boolean;
+    },
+  ): boolean;
 }
 
 // ----------------------------------------------------------------------------
@@ -343,6 +358,21 @@ const isExplicitCandlePayload = (payload: unknown): boolean => {
   // Not an object: it cannot be a candle message.
   if (!record) {
     // Not a candle.
+    return false;
+  }
+
+  // Fast-path plain live quote ticks without running pickString/regex scans.
+  if (
+    record.type === 'tick' &&
+    record.candle === undefined &&
+    record.bar === undefined &&
+    record.channel === undefined &&
+    record.topic === undefined &&
+    record.stream === undefined &&
+    record.data === undefined &&
+    record.payload === undefined &&
+    record.result === undefined
+  ) {
     return false;
   }
 
@@ -517,6 +547,34 @@ const QUOTE_ENVELOPE_CONTEXT_KEYS = [
   // may change it) and keep the exact text of each name as its type.
 ] as const;
 
+const EMPTY_ENVELOPE_CONTEXT_KEYS: readonly string[] = [];
+let cachedEnvelopeRef: Record<string, unknown> | null = null;
+let cachedEnvelopePresentKeys: readonly string[] = EMPTY_ENVELOPE_CONTEXT_KEYS;
+
+// Scans `QUOTE_ENVELOPE_CONTEXT_KEYS` once per outer envelope frame instead of
+// once per candidate tick inside batched/snapshot frames.
+const getPresentEnvelopeContextKeys = (envelope: Record<string, unknown>): readonly string[] => {
+  if (envelope === cachedEnvelopeRef) {
+    return cachedEnvelopePresentKeys;
+  }
+  let present: string[] | null = null;
+  for (let i = 0; i < QUOTE_ENVELOPE_CONTEXT_KEYS.length; i += 1) {
+    const key = QUOTE_ENVELOPE_CONTEXT_KEYS[i];
+    if (envelope[key] !== undefined) {
+      if (!present) present = [];
+      present.push(key);
+    }
+  }
+  cachedEnvelopeRef = envelope;
+  cachedEnvelopePresentKeys = present ?? EMPTY_ENVELOPE_CONTEXT_KEYS;
+  return cachedEnvelopePresentKeys;
+};
+
+const clearEnvelopeContextCache = (): void => {
+  cachedEnvelopeRef = null;
+  cachedEnvelopePresentKeys = EMPTY_ENVELOPE_CONTEXT_KEYS;
+};
+
 // Builds one price item that also carries the useful outer fields listed
 // above. A field the item already has is never replaced.
 const mergeQuoteEnvelopeContext = (
@@ -535,16 +593,19 @@ const mergeQuoteEnvelopeContext = (
     return candidateRecord ?? candidate;
   }
 
+  const presentKeys = getPresentEnvelopeContextKeys(envelope);
+  if (presentKeys.length === 0) {
+    return candidateRecord;
+  }
+
   // The outer fields we will copy in (allocated lazily only when needed).
   let context: Record<string, unknown> | null = null;
 
-  // Look at each useful field name.
-  for (let i = 0; i < QUOTE_ENVELOPE_CONTEXT_KEYS.length; i += 1) {
-    const key = QUOTE_ENVELOPE_CONTEXT_KEYS[i];
-    // The outer part has it AND the item does not have it.
-    if (envelope[key] !== undefined && candidateRecord[key] === undefined) {
+  // Look only at context keys actually present on this outer envelope.
+  for (let i = 0; i < presentKeys.length; i += 1) {
+    const key = presentKeys[i];
+    if (candidateRecord[key] === undefined) {
       if (!context) context = {};
-      // Copy the outer value.
       context[key] = envelope[key];
     }
   }
@@ -909,15 +970,11 @@ export const processTick = (
 
     // This price came over the live socket (not from a one-time web request).
     transport: 'websocket',
-    ...(fromFeedSnapshot ? { fromFeedSnapshot: true } : {}),
 
-    // Health of the price: stale, tradable, source mismatch/revision/reason, its age,
+    // Health of the price: stale, tradable, its age,
     // and if it is incomplete (and why).
     stale: normalizedUpdate.stale,
     tradable: normalizedUpdate.tradable,
-    ...(normalizedUpdate.sourceRevision !== undefined ? { sourceRevision: normalizedUpdate.sourceRevision } : {}),
-    ...(normalizedUpdate.sourceMismatch !== undefined ? { sourceMismatch: normalizedUpdate.sourceMismatch } : {}),
-    ...(normalizedUpdate.staleReason !== undefined ? { staleReason: normalizedUpdate.staleReason } : {}),
     ageMs: normalizedUpdate.ageMs,
     ageSec: normalizedUpdate.ageSec,
     degraded: normalizedUpdate.degraded,
@@ -931,6 +988,10 @@ export const processTick = (
     receivedAt,
     timestamp: liveListenerTimestamp,
   };
+  if (fromFeedSnapshot) tickEvent.fromFeedSnapshot = true;
+  if (normalizedUpdate.sourceRevision !== undefined) tickEvent.sourceRevision = normalizedUpdate.sourceRevision;
+  if (normalizedUpdate.sourceMismatch !== undefined) tickEvent.sourceMismatch = normalizedUpdate.sourceMismatch;
+  if (normalizedUpdate.staleReason !== undefined) tickEvent.staleReason = normalizedUpdate.staleReason;
   if (normalizedUpdate.bidHigh !== undefined) tickEvent.bidHigh = normalizedUpdate.bidHigh;
   if (normalizedUpdate.bidLow !== undefined) tickEvent.bidLow = normalizedUpdate.bidLow;
   if (normalizedUpdate.askHigh !== undefined) tickEvent.askHigh = normalizedUpdate.askHigh;
@@ -985,37 +1046,49 @@ export const processTick = (
   // stored a candle when its time slot ended, so every finished candle
   // vanished from the chart at the minute change.
   // Move the candle whenever there is a valid price and a time.
+  let candleStaged = false;
   if (
     // A real bid price,
     tickPriceForCandle !== null &&
     // and a time to place it in a candle.
     candleExtensionTimestamp !== null
   ) {
-    // Guard the call; see the note in the catch part below.
-    try {
-      // Update the forming candle of this symbol in every chart series that
-      // is open right now (one series for each timeframe in use).
-      liveCandleStream.extendActiveCandlesFromQuoteTick(normalizedUpdate.symbol, {
-        // The new close price of the candle.
+    if (typeof bridge.stageCandleQuoteTick === 'function') {
+      candleStaged = bridge.stageCandleQuoteTick(normalizedUpdate.symbol, {
         price: tickPriceForCandle,
-
-        // The new high and low to compare with: the same bid price.
         high: tickPriceForCandle,
         low: tickPriceForCandle,
-
-        // The time that decides which candle the price belongs to.
         time: candleExtensionTimestamp,
-
-        // The volume, when the server sent one.
         volume: normalizedUpdate.volume,
-
-        // May a flat new candle start? (see STEP C above)
         allowFlatNewBucket: allowFlatNewCandleBucket,
       });
-    } catch (_error) {
-      // Defensive: under hot-module-reload the singleton may pre-date this
-      // method on its prototype. Skip silently — the chart still receives
-      // backend candle snapshots via the dedicated candle WS.
+    } else {
+      // Guard the call; see the note in the catch part below.
+      try {
+        // Update the forming candle of this symbol in every chart series that
+        // is open right now (one series for each timeframe in use).
+        liveCandleStream.extendActiveCandlesFromQuoteTick(normalizedUpdate.symbol, {
+          // The new close price of the candle.
+          price: tickPriceForCandle,
+
+          // The new high and low to compare with: the same bid price.
+          high: tickPriceForCandle,
+          low: tickPriceForCandle,
+
+          // The time that decides which candle the price belongs to.
+          time: candleExtensionTimestamp,
+
+          // The volume, when the server sent one.
+          volume: normalizedUpdate.volume,
+
+          // May a flat new candle start? (see STEP C above)
+          allowFlatNewBucket: allowFlatNewCandleBucket,
+        });
+      } catch (_error) {
+        // Defensive: under hot-module-reload the singleton may pre-date this
+        // method on its prototype. Skip silently — the chart still receives
+        // backend candle snapshots via the dedicated candle WS.
+      }
     }
   }
 
@@ -1045,15 +1118,14 @@ export const processTick = (
   // No screen reads prices from the store right now (only row listeners,
   // which already got the tick above). Then skip the work below.
   if (!bridge.shouldStageQuoteUpdate()) {
-    // Nothing was added to the waiting list.
-    return false;
+    // Return true only when a candle tick was staged for the flush pipeline.
+    return candleStaged;
   }
 
-  // The record for the store: construct once and assign optional fields directly
-  // without 22 conditional object spreads or a second re-clone for bidHigh/bidLow.
+  // The record for the store: construct directly from normalized fields without
+  // cloning the raw wire envelope (`{ ...raw }`) on every staged tick.
   // Row-only subscribers receive their tick before any unused store payload is built.
   let data: any = {
-    ...(raw && typeof raw === 'object' ? raw : null),
     symbol: normalizedUpdate.symbol,
     rawSymbol: normalizedUpdate.rawSymbol,
     bid: shapedTickEvent.bid,
@@ -1302,42 +1374,46 @@ export const processIncomingPayload = (bridge: TickProcessorBridge, payload: any
   // Run the tick step for each possible price in the message, skipping batched
   // control/candle frames (e.g. inside `?batch=true` JSON arrays) so they are
   // never fed into `processTick` as bogus dropped quotes.
-  for (const candidate of getQuoteCandidateItems(parsedPayload)) {
-    const parsedCandidate = parseJsonStringPayload(candidate);
-    if (isFeedControlFrame(parsedCandidate) || isFeedCandleFrame(parsedCandidate)) {
-      continue;
-    }
-
-    const candidateRecord = asRecord(parsedCandidate);
-    if (candidateRecord && isFeedSnapshotFrame(candidateRecord)) {
-      for (const snapshotItem of getQuoteCandidateItems(candidateRecord)) {
-        if (processTick(bridge, snapshotItem, { fromFeedSnapshot: true })) {
-          hasUpdates = true;
-        }
+  try {
+    for (const candidate of getQuoteCandidateItems(parsedPayload)) {
+      const parsedCandidate = parseJsonStringPayload(candidate);
+      if (isFeedControlFrame(parsedCandidate) || isFeedCandleFrame(parsedCandidate)) {
+        continue;
       }
-      continue;
-    }
 
-    // Unwrap nested tick envelopes (e.g. `{"type":"ticks","ticks":[...]}`) inside
-    // `?batch=true` JSON arrays using the single `getQuoteCandidateItems` decoder
-    // so batched live quotes are never dropped as `missing_symbol`.
-    if (batchedArrayPayload && candidateRecord) {
-      const nestedCandidates = getQuoteCandidateItems(candidateRecord);
-      if (nestedCandidates.length !== 1 || nestedCandidates[0] !== candidateRecord) {
-        for (const nestedItem of nestedCandidates) {
-          if (processTick(bridge, nestedItem)) {
+      const candidateRecord = asRecord(parsedCandidate);
+      if (candidateRecord && isFeedSnapshotFrame(candidateRecord)) {
+        for (const snapshotItem of getQuoteCandidateItems(candidateRecord)) {
+          if (processTick(bridge, snapshotItem, { fromFeedSnapshot: true })) {
             hasUpdates = true;
           }
         }
         continue;
       }
-    }
 
-    // This price was put into the waiting list.
-    if (processTick(bridge, parsedCandidate, topLevelSnapshot ? { fromFeedSnapshot: true } : undefined)) {
-      // Remember that something new waits.
-      hasUpdates = true;
+      // Unwrap nested tick envelopes (e.g. `{"type":"ticks","ticks":[...]}`) inside
+      // `?batch=true` JSON arrays using the single `getQuoteCandidateItems` decoder
+      // so batched live quotes are never dropped as `missing_symbol`.
+      if (batchedArrayPayload && candidateRecord) {
+        const nestedCandidates = getQuoteCandidateItems(candidateRecord);
+        if (nestedCandidates.length !== 1 || nestedCandidates[0] !== candidateRecord) {
+          for (const nestedItem of nestedCandidates) {
+            if (processTick(bridge, nestedItem)) {
+              hasUpdates = true;
+            }
+          }
+          continue;
+        }
+      }
+
+      // This price was put into the waiting list.
+      if (processTick(bridge, parsedCandidate, topLevelSnapshot ? { fromFeedSnapshot: true } : undefined)) {
+        // Remember that something new waits.
+        hasUpdates = true;
+      }
     }
+  } finally {
+    clearEnvelopeContextCache();
   }
 
   // True when a candle or at least one price was handled.

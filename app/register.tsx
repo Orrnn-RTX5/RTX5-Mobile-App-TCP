@@ -1204,10 +1204,11 @@ function LegacyRegisterScreen() {
           <View style={styles.headerRightSpacer} />
         </View>
 
-        {/* Keyboard-avoiding wrapper that adjusts height/padding when the software keyboard opens. */}
+        {/* Keyboard-avoiding wrapper on iOS (Android root padding is owned by AndroidKeyboardInsetHost). */}
         <KeyboardAvoidingView
           style={styles.container}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          enabled={Platform.OS === 'ios'}
         >
           {/* Scrollable form container with extra bottom padding so lower inputs can scroll clear of the keyboard. */}
           <ScrollView
@@ -1782,7 +1783,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Compact retry button inside `inlineStatus`.
     inlineRetryBtn: {
       minWidth: 64,
-      height: 34,
+      minHeight: 34,
+      paddingVertical: 6,
       borderRadius: 10,
       alignItems: 'center',
       justifyContent: 'center',
@@ -1845,7 +1847,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     retryBtn: {
       backgroundColor: T.accent,
       minWidth: 120,
-      height: 44,
+      minHeight: 44,
+      paddingVertical: 10,
       borderRadius: 12,
       alignItems: 'center',
       justifyContent: 'center',
@@ -1931,7 +1934,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Pill badge displaying the count of available demo groups.
     groupSectionCount: {
       minWidth: 28,
-      height: 28,
+      minHeight: 28,
+      paddingVertical: 2,
       borderRadius: 14,
       overflow: 'hidden',
       textAlign: 'center',

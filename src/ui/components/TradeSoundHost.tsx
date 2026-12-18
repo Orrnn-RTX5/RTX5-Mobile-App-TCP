@@ -21,19 +21,23 @@ import WebView, { type WebViewMessageEvent, type WebViewProps } from 'react-nati
 
 import {
   flushPendingTradeSounds,
+  hasNativeTradeSoundPlayback,
   isDeviceSilent,
   registerTradeSoundNativeHost,
   setDeviceSilent,
   setDeviceSilentResolver,
+  setNativeTradeSoundPlayer,
   setTradeSoundsEnabled,
   subscribeTradeSoundWakeup,
   type TradeSoundKind,
 } from '../../services/tradeSoundEngine';
 import { TRADE_SOUND_WEBVIEW_HTML } from '../../services/tradeSoundWav';
 import { useUserPreferences } from '../../state/userPreferences';
+import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
 import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 
 const AUDIO_HOST_IDLE_PREWARM_MS = 2_500;
+const AUDIO_HOST_IDLE_UNMOUNT_MS = 60_000;
 
 const AUDIO_WEBVIEW_SOURCE = {
   html: TRADE_SOUND_WEBVIEW_HTML,
@@ -60,6 +64,7 @@ const IOS_ONLY_AUDIO_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
 interface Rtx5DeviceAudioNativeModule {
   isDeviceSilentSync?: () => boolean;
   getAudioState?: () => Promise<{ silent?: boolean; ringerMode?: string }>;
+  playTradeSound?: (kind: TradeSoundKind) => void;
 }
 
 function getOptionalDeviceAudioModule(): Rtx5DeviceAudioNativeModule | null {
@@ -67,6 +72,23 @@ function getOptionalDeviceAudioModule(): Rtx5DeviceAudioNativeModule | null {
   try {
     const mod = (NativeModules as Record<string, unknown> | undefined)?.Rtx5DeviceAudio;
     return mod && typeof mod === 'object' ? (mod as Rtx5DeviceAudioNativeModule) : null;
+  } catch {
+    return null;
+  }
+}
+
+function getOptionalNativeDirectTradeSoundPlayer(): ((kind: TradeSoundKind) => void) | null {
+  try {
+    const mod = (NativeModules as Record<string, unknown> | undefined)?.Rtx5DeviceAudio as
+      | Rtx5DeviceAudioNativeModule
+      | undefined;
+    if (mod && typeof mod.playTradeSound === 'function') {
+      return (kind: TradeSoundKind) => {
+        if (AppState.currentState !== 'active') return;
+        mod.playTradeSound?.(kind);
+      };
+    }
+    return null;
   } catch {
     return null;
   }
@@ -88,22 +110,22 @@ export const TradeSoundHost = memo(function TradeSoundHost() {
 function NativeTradeSoundHost() {
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
   const tradeSoundsEnabled = useUserPreferences((s) => s.tradeSoundsEnabled);
-  const [mounted, setMounted] = useState(false);
-  const [generation, setGeneration] = useState(0);
-  const webViewRef = useRef<WebView | null>(null);
-  const readyRef = useRef(false);
-  const pendingProcessRecoveryRef = useRef(false);
+  const nativeDirectPlayer = useMemo(() => getOptionalNativeDirectTradeSoundPlayer(), []);
+  const nativePlaybackAvailable = nativeDirectPlayer !== null || hasNativeTradeSoundPlayback();
 
-  // Keep the global pure-JS trade sound engine aligned with the persisted user toggle,
-  // and release the hidden audio WebView immediately when trade sounds are muted.
+  // Keep the global pure-JS trade sound engine aligned with the persisted user toggle.
   useEffect(() => {
     setTradeSoundsEnabled(tradeSoundsEnabled);
-    if (!tradeSoundsEnabled) {
-      readyRef.current = false;
-      pendingProcessRecoveryRef.current = false;
-      setMounted(false);
-    }
   }, [tradeSoundsEnabled]);
+
+  // Bind direct native AudioTrack / AVAudioPlayer playback when exposed by the binary.
+  useEffect(() => {
+    if (!nativeDirectPlayer) return undefined;
+    setNativeTradeSoundPlayer(nativeDirectPlayer);
+    return () => {
+      setNativeTradeSoundPlayer(null);
+    };
+  }, [nativeDirectPlayer]);
 
   // Connect optional native Android ringer/silent/DND bridge when present in the binary
   // (safe no-op on older Play Store binaries that do not ship `Rtx5DeviceAudio`).
@@ -154,19 +176,100 @@ function NativeTradeSoundHost() {
     };
   }, []);
 
+  // Native AudioTrack / AVAudioPlayer playback eliminates the 30-80 MB hidden
+  // WebView renderer process permanently on binaries shipping `playTradeSound`.
+  if (nativePlaybackAvailable) {
+    return null;
+  }
+
+  return (
+    <WebViewTradeSoundHost
+      isLoggedIn={isLoggedIn}
+      tradeSoundsEnabled={tradeSoundsEnabled}
+    />
+  );
+}
+
+function WebViewTradeSoundHost({
+  isLoggedIn,
+  tradeSoundsEnabled,
+}: {
+  isLoggedIn: boolean;
+  tradeSoundsEnabled: boolean;
+}) {
+  const [mounted, setMounted] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  const webViewRef = useRef<WebView | null>(null);
+  const readyRef = useRef(false);
+  const pendingProcessRecoveryRef = useRef(false);
+  const idleUnmountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingIdleUnmountRef = useRef(false);
+  const hasPrewarmedOnceRef = useRef(false);
+
+  const clearIdleUnmountTimer = useCallback(() => {
+    if (idleUnmountTimerRef.current) {
+      clearTimeout(idleUnmountTimerRef.current);
+      idleUnmountTimerRef.current = null;
+    }
+    pendingIdleUnmountRef.current = false;
+  }, []);
+
+  // Stop Chromium loading work right before Fabric drops the hidden WebView
+  // so no render/load callback can race the native teardown.
+  const stopAudioWebViewBeforeUnmount = useCallback(() => {
+    try { webViewRef.current?.stopLoading?.(); } catch {}
+  }, []);
+
+  const scheduleIdleUnmount = useCallback(() => {
+    clearIdleUnmountTimer();
+    idleUnmountTimerRef.current = setTimeout(() => {
+      idleUnmountTimerRef.current = null;
+      if (AppState.currentState !== 'active') {
+        // Defer WKWebView/Chromium teardown until foreground return so iOS never
+        // runs WebKit/JavaScriptCore finalization on Thread #0 while suspended.
+        pendingIdleUnmountRef.current = true;
+        return;
+      }
+      readyRef.current = false;
+      pendingProcessRecoveryRef.current = false;
+      stopAudioWebViewBeforeUnmount();
+      setMounted(false);
+    }, AUDIO_HOST_IDLE_UNMOUNT_MS);
+  }, [clearIdleUnmountTimer, stopAudioWebViewBeforeUnmount]);
+
+  // Clear the idle auto-unmount timer on unmount.
+  useEffect(() => () => clearIdleUnmountTimer(), [clearIdleUnmountTimer]);
+
+  // Release the hidden audio WebView immediately when trade sounds are muted.
+  useEffect(() => {
+    if (!tradeSoundsEnabled) {
+      clearIdleUnmountTimer();
+      readyRef.current = false;
+      pendingProcessRecoveryRef.current = false;
+      stopAudioWebViewBeforeUnmount();
+      setMounted(false);
+    }
+  }, [clearIdleUnmountTimer, stopAudioWebViewBeforeUnmount, tradeSoundsEnabled]);
+
   // Lazy pre-warm 2.5 s after login on iOS while foregrounded so the first trade plays in <5 ms.
-  // On Android, skip eager cold-start idle Chromium WebView creation (avoids spawning a
-  // sandboxed renderer process, 3 AAudio streams, and CameraService probes when viewing Quotes);
+  // On Android and memory-conserving devices (<= 4 GB RAM / low-end tier), skip eager cold-start
+  // idle WebView creation (avoids spawning a 30-80 MB hidden renderer process when viewing Quotes);
   // `subscribeTradeSoundWakeup` mounts on demand on first trade and flushes within the 2.5 s queue TTL.
   useEffect(() => {
+    if (!isLoggedIn) {
+      hasPrewarmedOnceRef.current = false;
+    }
     if (Platform.OS === 'android' || !isLoggedIn || !tradeSoundsEnabled || mounted) return undefined;
+    if (shouldConserveDeviceMemory()) return undefined;
+    if (hasPrewarmedOnceRef.current) return undefined;
 
     let timer: ReturnType<typeof setTimeout> | null = null;
     const scheduleWarm = () => {
-      if (timer || AppState.currentState !== 'active') return;
+      if (timer || AppState.currentState !== 'active' || shouldConserveDeviceMemory()) return;
       timer = setTimeout(() => {
         timer = null;
-        if (AppState.currentState === 'active') {
+        if (AppState.currentState === 'active' && !shouldConserveDeviceMemory()) {
+          hasPrewarmedOnceRef.current = true;
           setMounted(true);
         }
       }, AUDIO_HOST_IDLE_PREWARM_MS);
@@ -188,38 +291,62 @@ function NativeTradeSoundHost() {
     };
   }, [isLoggedIn, tradeSoundsEnabled, mounted]);
 
-  // Wake immediately if any Buy/Sell/Close executes before idle pre-warm or after memory eviction.
+  // Wake immediately if any Buy/Sell/Close executes before idle pre-warm or after memory/idle eviction,
+  // and reset the 60 s idle auto-unmount timer so the audio WebView stays warm during active bursts.
   useEffect(() => subscribeTradeSoundWakeup(() => {
     if (
       useUserPreferences.getState().tradeSoundsEnabled &&
       !isDeviceSilent() &&
       AppState.currentState === 'active'
     ) {
+      hasPrewarmedOnceRef.current = true;
+      scheduleIdleUnmount();
       setMounted(true);
     }
-  }), []);
+  }), [scheduleIdleUnmount]);
 
   // Release hidden WebView on severe memory pressure while foregrounded; if memoryWarning
   // arrives in OS background, defer teardown/rebuild until foreground return so iOS never
   // runs WKWebView/JavaScriptCore finalization on Thread #0 while suspended.
   useEffect(() => registerMemoryPressureListener((reason) => {
     if (reason === 'memoryWarning') {
+      clearIdleUnmountTimer();
       readyRef.current = false;
       if (AppState.currentState !== 'active') {
         pendingProcessRecoveryRef.current = true;
         return;
       }
       pendingProcessRecoveryRef.current = false;
+      stopAudioWebViewBeforeUnmount();
       setMounted(false);
     }
-  }), []);
+  }), [clearIdleUnmountTimer, stopAudioWebViewBeforeUnmount]);
+
+  // Start the 60 s idle auto-unmount countdown whenever the hidden WebView mounts so
+  // the ~30-80 MB audio renderer process is reclaimed cleanly after trading pauses.
+  useEffect(() => {
+    if (!mounted) {
+      clearIdleUnmountTimer();
+      return undefined;
+    }
+    scheduleIdleUnmount();
+    return () => clearIdleUnmountTimer();
+  }, [clearIdleUnmountTimer, mounted, scheduleIdleUnmount]);
 
   // Resume iOS/Android Web Audio context cleanly when returning from background,
-  // and apply any deferred WKWebView/Chromium process-termination recovery only in foreground.
+  // and apply any deferred idle-unmount or WKWebView/Chromium process-termination recovery only in foreground.
   useEffect(() => {
     if (!mounted) return undefined;
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active') {
+        return;
+      }
+      if (pendingIdleUnmountRef.current) {
+        pendingIdleUnmountRef.current = false;
+        pendingProcessRecoveryRef.current = false;
+        readyRef.current = false;
+        stopAudioWebViewBeforeUnmount();
+        setMounted(false);
         return;
       }
       if (pendingProcessRecoveryRef.current) {
@@ -239,7 +366,7 @@ function NativeTradeSoundHost() {
       }
     });
     return () => sub.remove();
-  }, [mounted]);
+  }, [mounted, stopAudioWebViewBeforeUnmount]);
 
   const playSound = useCallback((kind: TradeSoundKind) => {
     if (
@@ -249,6 +376,7 @@ function NativeTradeSoundHost() {
     ) {
       return;
     }
+    scheduleIdleUnmount();
     const safeKind = kind === 'sell' ? 'sell' : kind === 'close' ? 'close' : 'buy';
     try {
       webViewRef.current?.injectJavaScript(
@@ -257,7 +385,7 @@ function NativeTradeSoundHost() {
     } catch {
       // Best-effort audio injection; never disturb trade execution.
     }
-  }, []);
+  }, [scheduleIdleUnmount]);
 
   const hostController = useMemo(
     () => ({
@@ -351,8 +479,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: 1,
     height: 1,
-    top: -2,
-    left: -2,
+    top: 0,
+    left: 0,
     opacity: 0,
     overflow: 'hidden',
   },

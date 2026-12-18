@@ -117,6 +117,11 @@ let notifyAnimationFrame: number | null = null;
 // Handle for the pending short timer that tells listeners about changed prices.
 let notifyTimer: ReturnType<typeof setTimeout> | null = null;
 
+// Timestamp of the last batched flush so the first tick after an idle period
+// still paints immediately (leading edge) while burst ticks coalesce onto one
+// shared ~30Hz timer instead of N per-row timers.
+let lastBatchFlushAt = 0;
+
 // How many pauses are active right now. While above zero, listeners are not told about changes.
 let snapshotNotificationPauseDepth = 0;
 
@@ -157,8 +162,9 @@ type PendingBackendVolume = {
 
 const pendingBackendVolumeBySymbol = new Map<string, PendingBackendVolume>();
 
-// Wait about one screen frame (16 ms) before telling screens, so many ticks become one redraw.
-const WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS = 16;
+// Coalesce burst watchlist ticks onto one ~30Hz store flush (33 ms) so all
+// pending visible rows commit together instead of N per-row timers.
+const WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS = 33;
 
 // If no tick has arrived for 2 seconds, the price counts as old and REST may replace it.
 const QUOTE_REST_SNAPSHOT_STALE_MS = 2_000;
@@ -223,19 +229,35 @@ const getQuoteCacheNamespace = (): string =>
 // Returns two keys together:
 // - sessionKey: names the broker + account + login, and stays the same when only the token renews.
 // - credentialKey: the stricter key from above, which also changes when the token renews.
-const getQuoteDisplayScope = () => ({
+// Cached by (sessionKey, credentialKey) so hot-path tick/read paths avoid allocating a fresh object.
+let cachedDisplayScope: { sessionKey: string; credentialKey: string } = {
+  sessionKey: '',
+  credentialKey: '',
+};
+
+const getQuoteDisplayScope = () => {
   // Guest public market uses its fixed key; otherwise the active session's storage name (or
   // empty).
   // The active namespace is unique to an activation; rotating its token is the
   // only boundary allowed to retain display prices. Public configuration has
   // its own generation-scoped namespace and never shares authenticated data.
-  sessionKey: isOrrnnDemoPublicMarketSelection(useUserPreferences.getState())
+  const sessionKey = isOrrnnDemoPublicMarketSelection(useUserPreferences.getState())
     ? ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE
-    : captureActiveBrokerSession()?.session.cacheNamespace ?? '',
+    : captureActiveBrokerSession()?.session.cacheNamespace ?? '';
 
   // The stricter key that includes the login token.
-  credentialKey: getQuoteCacheNamespace(),
-});
+  const credentialKey = getQuoteCacheNamespace();
+
+  if (
+    cachedDisplayScope.sessionKey === sessionKey &&
+    cachedDisplayScope.credentialKey === credentialKey
+  ) {
+    return cachedDisplayScope;
+  }
+
+  cachedDisplayScope = { sessionKey, credentialKey };
+  return cachedDisplayScope;
+};
 
 // The scope the current contents of the price store belong to.
 let snapshotCacheScope = { sessionKey: '', credentialKey: '' };
@@ -289,6 +311,7 @@ const synchronizeQuoteSnapshotScope = (): string => {
     clearTimeout(notifyTimer);
     notifyTimer = null;
   }
+  lastBatchFlushAt = 0;
 
   // Give the caller the new credential key.
   return namespace;
@@ -439,6 +462,7 @@ const flushPendingNotifications = (): void => {
 
   // Take a copy of the list and empty it before telling anyone, so new changes during the calls
   // start a fresh list.
+  lastBatchFlushAt = Date.now();
   const symbols = Array.from(pendingNotifySymbols);
   pendingNotifySymbols.clear();
   symbols.forEach(notifySymbol);
@@ -551,8 +575,23 @@ const scheduleSymbolNotification = (symbol: string, immediate = false): void => 
     return;
   }
 
-  // The caller wants the screen updated right now.
+  // The caller wants the screen updated right now (e.g. single-symbol execution path).
   if (immediate) {
+    notifySymbolImmediately(symbol);
+    return;
+  }
+
+  // Leading-edge first tick after idle: commit immediately with zero extra latency
+  // so quiet markets still paint on Frame 0, while subsequent burst ticks coalesce
+  // onto one shared timer.
+  const nowMs = Date.now();
+  if (
+    notifyAnimationFrame === null &&
+    !notifyTimer &&
+    pendingNotifySymbols.size === 0 &&
+    (lastBatchFlushAt === 0 || nowMs - lastBatchFlushAt >= WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS)
+  ) {
+    lastBatchFlushAt = nowMs;
     notifySymbolImmediately(symbol);
     return;
   }
@@ -565,11 +604,10 @@ const scheduleSymbolNotification = (symbol: string, immediate = false): void => 
     return;
   }
 
-  // Start the short timer.
-  // Market feeds can deliver many ticks in one frame. Notify quote rows on a
-  // short timer so touch handling and navigation keep priority while the
-  // latest bid/ask still paints promptly.
-  notifyTimer = setTimeout(flushPendingNotifications, WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS);
+  // Start one shared trailing timer for all pending symbols.
+  const elapsedMs = lastBatchFlushAt > 0 && nowMs >= lastBatchFlushAt ? nowMs - lastBatchFlushAt : 0;
+  const delayMs = Math.max(1, WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS - elapsedMs);
+  notifyTimer = setTimeout(flushPendingNotifications, delayMs);
 };
 
 // Builds a starting snapshot from the quote already saved in the shared trading state (if any).
@@ -2133,7 +2171,7 @@ export function useWatchlistLiveQuotes(
         return;
       }
 
-      ingestLiveQuoteTick({ ...tick, transport: tick.transport ?? 'websocket' }, true);
+      ingestLiveQuoteTick({ ...tick, transport: tick.transport ?? 'websocket' }, false);
     };
 
     // Guest public market: its socket takes the whole list in one call.
@@ -2177,6 +2215,34 @@ export function useWatchlistLiveQuotes(
  * - renderIntervalMs: when above 0, redraws at most once per that many milliseconds, showing the
  *   newest price each time. 0 means redraw on every announced change.
  */
+// Compares only rendered display fields so timestamp-only heartbeat ticks
+// (same bid/ask/spread/volume/status) skip redundant React row re-renders.
+const hasQuoteDisplayChanged = (
+  prev: LiveQuoteSnapshot | undefined,
+  next: LiveQuoteSnapshot | undefined,
+): boolean => {
+  if (prev === next) return false;
+  if (!prev || !next) return true;
+  return (
+    prev.bid !== next.bid ||
+    prev.ask !== next.ask ||
+    prev.prevBid !== next.prevBid ||
+    prev.prevAsk !== next.prevAsk ||
+    prev.changePct !== next.changePct ||
+    prev.spread !== next.spread ||
+    prev.volume !== next.volume ||
+    prev.low !== next.low ||
+    prev.high !== next.high ||
+    prev.digits !== next.digits ||
+    prev.stale !== next.stale ||
+    prev.tradable !== next.tradable ||
+    prev.transport !== next.transport ||
+    prev.marketState !== next.marketState ||
+    prev.degraded !== next.degraded ||
+    prev.symbol !== next.symbol
+  );
+};
+
 export function useLiveQuoteSnapshot(
   symbol: string,
   active = true,
@@ -2193,10 +2259,19 @@ export function useLiveQuoteSnapshot(
   // Make sure the redraw interval is a whole, non-negative number.
   const safeRenderIntervalMs = Math.max(0, Math.floor(renderIntervalMs));
 
-  // A key for "this symbol for this user while active". Empty when there is nothing to show.
-  const renderScopeKey = active && cacheNamespace && normalizedSymbol
+  // Keep `active` and `renderScopeKey` in refs so visibility flips during scrolling
+  // do not tear down and resubscribe `useSyncExternalStore` listeners on every row.
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
+  const baseScopeKey = cacheNamespace && normalizedSymbol
     ? `${runtimeGeneration}|${cacheNamespace}|${normalizedSymbol}`
     : '';
+
+  // A key for "this symbol for this user while active". Empty when there is nothing to show.
+  const renderScopeKey = active && baseScopeKey ? baseScopeKey : '';
+  const renderScopeKeyRef = useRef(renderScopeKey);
+  renderScopeKeyRef.current = renderScopeKey;
 
   // The value last shown in slow-redraw mode, together with the key it belongs to. useRef = a box
   // that keeps a value between redraws without causing a redraw.
@@ -2214,28 +2289,32 @@ export function useLiveQuoteSnapshot(
     };
   }
 
-  // Tells React how to listen for changes. useCallback = keeps the same function between redraws
-  // so React does not resubscribe for nothing.
+  // Tells React how to listen for changes. Identity stays stable across `active` flips
+  // so scrolling rows into/out of view never churns `listenersBySymbol`.
   const subscribe = useCallback(
     (listener: SnapshotListener) => {
-      // Hidden screen, nobody logged in, or no symbol: do not listen.
-      if (!active || !cacheNamespace || !normalizedSymbol) {
+      // Nobody logged in or no symbol: do not listen.
+      if (!cacheNamespace || !normalizedSymbol) {
         return () => {};
       }
 
-      // Normal mode: listen directly; React redraws on every announced change.
+      // Normal mode: listen directly while `activeRef.current` is true.
       if (safeRenderIntervalMs === 0) {
-        return subscribeSnapshot(normalizedSymbol, listener);
+        return subscribeSnapshot(normalizedSymbol, () => {
+          if (activeRef.current) {
+            listener();
+          }
+        });
       }
 
-      // Slow-redraw mode starts here. First save the newest value, in case a tick arrived between
-      // drawing and subscribing.
-      // Catch a tick that landed between render and subscription. React's
-      // post-subscribe consistency check will observe this committed value.
-      renderSnapshotRef.current = {
-        scopeKey: renderScopeKey,
-        value: resolveSnapshot(normalizedSymbol),
-      };
+      // Slow-redraw mode starts here. First save the newest value when active, in case a tick
+      // arrived between drawing and subscribing.
+      if (activeRef.current) {
+        renderSnapshotRef.current = {
+          scopeKey: renderScopeKeyRef.current,
+          value: resolveSnapshot(normalizedSymbol),
+        };
+      }
 
       // The pending redraw timer, scroll pause listener, clean-up flag, and last commit timestamp.
       let renderTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2244,13 +2323,21 @@ export function useLiveQuoteSnapshot(
       let lastCommittedAt = 0;
 
       const commitRenderSnapshot = () => {
-        if (cancelled) {
+        if (cancelled || !activeRef.current) {
+          return;
+        }
+        const nextValue = resolveSnapshot(normalizedSymbol);
+        const currentScopeKey = renderScopeKeyRef.current;
+        if (
+          renderSnapshotRef.current.scopeKey === currentScopeKey &&
+          !hasQuoteDisplayChanged(renderSnapshotRef.current.value, nextValue)
+        ) {
           return;
         }
         lastCommittedAt = Date.now();
         renderSnapshotRef.current = {
-          scopeKey: renderScopeKey,
-          value: resolveSnapshot(normalizedSymbol),
+          scopeKey: currentScopeKey,
+          value: nextValue,
         };
         listener();
       };
@@ -2261,7 +2348,7 @@ export function useLiveQuoteSnapshot(
             if (!paused) {
               iosScrollUnsubscribe?.();
               iosScrollUnsubscribe = null;
-              if (cancelled) {
+              if (cancelled || !activeRef.current) {
                 return;
               }
               if (isMarketOrderBurstActive()) {
@@ -2293,7 +2380,7 @@ export function useLiveQuoteSnapshot(
       // quiet period, and arms one trailing timer for burst ticks inside the
       // cadence window so rapid updates coalesce into one trailing redraw.
       const notifyAtRenderCadence = () => {
-        if (renderTimer || iosScrollUnsubscribe) {
+        if (!activeRef.current || renderTimer || iosScrollUnsubscribe) {
           return;
         }
 
@@ -2326,7 +2413,7 @@ export function useLiveQuoteSnapshot(
         // trailing notification then commits the latest value to this screen.
         renderTimer = setTimeout(() => {
           renderTimer = null;
-          if (cancelled) {
+          if (cancelled || !activeRef.current) {
             return;
           }
 
@@ -2368,18 +2455,14 @@ export function useLiveQuoteSnapshot(
         unsubscribe();
       };
     },
-    [active, cacheNamespace, normalizedSymbol, renderScopeKey, safeRenderIntervalMs],
+    [baseScopeKey, cacheNamespace, normalizedSymbol, safeRenderIntervalMs],
   );
 
-  // Tells React what the current value is. Normal mode reads the store directly; slow-redraw mode
-  // returns the saved value, so React only sees a change when the timer fires.
+  // Tells React what the current value is. Reads `activeRef.current` so identity
+  // stays stable across visibility flips while still returning `undefined` when inactive.
   const getSnapshot = useCallback(
-    // Mirrors the subscribe gate (like useLiveQuoteFreshnessAnchor below). An
-    // inactive instance is not subscribed, so its snapshot must not track the
-    // live per-symbol object — that made every tick fail React's
-    // store-consistency check and sync-re-render hidden shells and screens.
     () => {
-      if (!active || !cacheNamespace || !normalizedSymbol) {
+      if (!activeRef.current || !cacheNamespace || !normalizedSymbol) {
         return undefined;
       }
 
@@ -2387,7 +2470,7 @@ export function useLiveQuoteSnapshot(
         ? resolveSnapshot(normalizedSymbol)
         : renderSnapshotRef.current.value;
     },
-    [active, cacheNamespace, normalizedSymbol, safeRenderIntervalMs],
+    [cacheNamespace, normalizedSymbol, safeRenderIntervalMs],
   );
 
   // Connect both functions to React (the same read function is used for server rendering).
@@ -2460,6 +2543,7 @@ export const resetLiveQuoteSnapshotRuntimeState = (): void => {
     clearTimeout(notifyTimer);
     notifyTimer = null;
   }
+  lastBatchFlushAt = 0;
 
   // Cancel all pause safety timers and deferred resume callbacks.
   snapshotPauseTimers.forEach((timer) => clearTimeout(timer));
@@ -2470,6 +2554,7 @@ export const resetLiveQuoteSnapshotRuntimeState = (): void => {
   // count and sequence counter back to zero.
   cachedOwnerStampForNamespace = null;
   cachedOwnerNamespaceString = '';
+  cachedDisplayScope = { sessionKey: '', credentialKey: '' };
   snapshotsBySymbol.clear();
   pendingBackendVolumeBySymbol.clear();
   snapshotCacheScope = { sessionKey: '', credentialKey: '' };

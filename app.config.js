@@ -34,15 +34,26 @@ const runGitCommand = (command) => {
   }
 };
 
-const resolveGitCommitSha = () =>
-  (
-    firstString(
-      process.env.EAS_BUILD_GIT_COMMIT_HASH,
-      process.env.GITHUB_SHA,
-      process.env.RTX5_GIT_COMMIT_SHA,
-      runGitCommand('git rev-parse --short=12 HEAD'),
-    ) ?? ''
-  ).slice(0, 12);
+// Memoize local git shell-outs per Node process so repeated Metro/Expo config
+// evaluations never pay subprocess latency more than once, and always read
+// CI/EAS commit env vars before invoking git.
+let cachedGitCommitSha = null;
+let cachedGitDirty = null;
+
+const resolveGitCommitSha = () => {
+  const envSha = firstString(
+    process.env.EAS_BUILD_GIT_COMMIT_HASH,
+    process.env.GITHUB_SHA,
+    process.env.RTX5_GIT_COMMIT_SHA,
+  );
+  if (envSha) {
+    return envSha.slice(0, 12);
+  }
+  if (cachedGitCommitSha === null) {
+    cachedGitCommitSha = runGitCommand('git rev-parse --short=12 HEAD').slice(0, 12);
+  }
+  return cachedGitCommitSha;
+};
 
 const resolveGitDirty = () => {
   const explicit = String(process.env.RTX5_GIT_DIRTY ?? '').trim();
@@ -52,7 +63,10 @@ const resolveGitDirty = () => {
   if (process.env.EAS_BUILD_GIT_COMMIT_HASH) {
     return 'false';
   }
-  return runGitCommand('git status --short') ? 'true' : 'false';
+  if (cachedGitDirty === null) {
+    cachedGitDirty = runGitCommand('git status --short') ? 'true' : 'false';
+  }
+  return cachedGitDirty;
 };
 
 module.exports = ({ config }) => {

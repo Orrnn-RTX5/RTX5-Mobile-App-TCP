@@ -370,6 +370,17 @@ const shouldPrintCandleSeriesTable = (): boolean =>
   typeof process !== 'undefined' &&
   process.env.EXPO_PUBLIC_DEBUG_CANDLE_TABLE === 'true';
 
+const EMPTY_VALIDATION_SUMMARY: CandleValidationSummary = Object.freeze({
+  total: 0,
+  invalidOhlc: 0,
+  duplicateTimes: 0,
+  unsorted: 0,
+  invalidNumbers: 0,
+  suspiciousGaps: 0,
+  firstTime: null,
+  lastTime: null,
+});
+
 // Validates `candles`, optionally logs any structural or gap issues in dev mode, and returns the `CandleValidationSummary`.
 export const logCandleSeriesDiagnosticsInDevelopment = (
   label: string,
@@ -378,14 +389,15 @@ export const logCandleSeriesDiagnosticsInDevelopment = (
   symbol?: string,
   timeframe?: string,
 ): CandleValidationSummary => {
+  // Gate BEFORE running O(N) validation + Set allocation so production builds
+  // pay zero validation overhead when candle debug logging is disabled.
+  if (!shouldLogCandleSeriesDebug()) {
+    return EMPTY_VALIDATION_SUMMARY;
+  }
+
   // Resolve context metadata and compute the validation summary.
   const { context, expectedGapSeconds } = resolveValidationContext(timeframeOrContext, symbol, timeframe);
   const summary = validateCandles(candles, context);
-
-  // Skip console output unless dev candle debugging is explicitly enabled.
-  if (!shouldLogCandleSeriesDebug()) {
-    return summary;
-  }
 
   // Log the summary and up to 20 specific issues when problems or suspicious gaps are present.
   if (hasCandleValidationProblems(summary) || summary.suspiciousGaps > 0) {

@@ -47,12 +47,13 @@ test('directory refresh preserves a pending different broker and never logs out 
   const run = (servers: any[]) => runInNewContext(`(() => {${directoryEffect}})()`, {
     directory: { data: { selectableServers: servers } }, brokerId: 'A', context: publicContext.getPublicBrokerContext(), isLoggedIn: true, visible: false, brokerPickerVisible: false,
     captureActiveBrokerSession: () => active, ...publicContext,
+    useUserPreferences: { getState: () => ({ isLoggedIn: true, brokerId: 'A', setBrokerConnection: () => {} }) },
     startupBrokerSelectionAttempted: { current: true },
     failedGuestBrokersRef: { current: new Set<string>() },
     getAuthFlowState: () => ({ screen: 'guest' }),
     resolveStartupGuestBroker: () => null,
     logoutBrokerSession: () => assert.fail('directory refresh must not sign out a private session'),
-    setLocalError: () => {},
+    setLocalError: (message: string) => assert.fail(`unexpected directory refresh error: ${message}`),
   });
 
   run([publicBrokerFixture('A'), publicBrokerFixture('B')]);

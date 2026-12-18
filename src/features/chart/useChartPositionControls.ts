@@ -80,6 +80,11 @@ function volumeError(volume: number, bounds: Inputs['volumeBounds']): string | u
   }
 }
 
+// Compact structural scope key avoiding per-render and per-callback JSON.stringify allocations.
+function buildPositionScopeKey(scope: ChartPositionScope): string {
+  return `${scope.sessionScope}|${scope.dataContextSig}|${scope.chartGeneration}|${scope.symbol}`;
+}
+
 // Handles position actions coming from the chart WebView. Returns two functions:
 // handle (for a tap on a position button) and validateDrag (for dragging an SL/TP line).
 /** Native services own every authenticated operation; the WebView sends intents only. */
@@ -100,8 +105,13 @@ export function useChartPositionControls(inputs: Inputs) {
   // The id of the SL/TP edit screen this hook opened, so it can close it later.
   const modifyHostRevision = useRef<number | null>(null);
 
+  // Retained per-ticket subscription map so opening/closing 1 ticket diffs add/remove instead of
+  // tearing down and rebuilding all 2N listeners for every open position.
+  const positionSubscriptionsRef = useRef<Map<string, () => void>>(new Map());
+  const positionSubscriptionsScopeKeyRef = useRef<string>('');
+
   // Compact structural keys avoiding per-render JSON.stringify allocations.
-  const scopeKey = `${inputs.scope.sessionScope}|${inputs.scope.dataContextSig}|${inputs.scope.chartGeneration}|${inputs.scope.symbol}`;
+  const scopeKey = buildPositionScopeKey(inputs.scope);
   const ticketSignature = useMemo(() => {
     const rows = inputs.positions;
     if (!rows || rows.length === 0) return '';
@@ -121,23 +131,68 @@ export function useChartPositionControls(inputs: Inputs) {
     modifyHostRevision.current = null;
   }, [scopeKey]);
 
+  // Clear all retained ticket subscriptions on unmount.
+  useEffect(() => () => {
+    const activeSubs = positionSubscriptionsRef.current;
+    activeSubs.forEach(unsubscribe => unsubscribe());
+    activeSubs.clear();
+    positionSubscriptionsScopeKeyRef.current = '';
+  }, []);
+
   // Keep the WebView told about each position's SL/TP edit state and running actions.
   useEffect(() => {
-    // The chart is hidden: no updates needed.
-    if (!inputs.active) return;
+    const activeSubs = positionSubscriptionsRef.current;
+
+    // The chart is hidden: detach any retained listeners.
+    if (!inputs.active) {
+      if (activeSubs.size > 0) {
+        activeSubs.forEach(unsubscribe => unsubscribe());
+        activeSubs.clear();
+      }
+      positionSubscriptionsScopeKeyRef.current = '';
+      return;
+    }
+
+    // Scope changed (account/symbol/timeframe/generation): reset all retained listeners for the new scope.
+    if (positionSubscriptionsScopeKeyRef.current !== scopeKey) {
+      if (activeSubs.size > 0) {
+        activeSubs.forEach(unsubscribe => unsubscribe());
+        activeSubs.clear();
+      }
+      positionSubscriptionsScopeKeyRef.current = scopeKey;
+    }
+
+    const normalizedScopeSymbol = normalizeChartOverlaySymbol(inputs.scope.symbol);
     const matchingPositions = (inputs.positions ?? []).filter(
-      row => normalizeChartOverlaySymbol(row.symbol) === normalizeChartOverlaySymbol(inputs.scope.symbol),
+      row => normalizeChartOverlaySymbol(row.symbol) === normalizedScopeSymbol,
     );
+
+    const nextSubKeys = new Set<string>();
+    for (let i = 0; i < matchingPositions.length; i += 1) {
+      nextSubKeys.add(`${matchingPositions[i].id}|${matchingPositions[i].symbol}`);
+    }
+
+    // Unsubscribe only tickets that closed or left this chart symbol.
+    activeSubs.forEach((unsubscribe, key) => {
+      if (!nextSubKeys.has(key)) {
+        unsubscribe();
+        activeSubs.delete(key);
+      }
+    });
 
     const initialScripts: string[] = [];
 
-    // For each open position of this chart's symbol, set up two listeners.
-    const subscriptions = matchingPositions.map(position => {
+    // Subscribe only newly added positions for this scope and batch their initial state updates.
+    for (let i = 0; i < matchingPositions.length; i += 1) {
+      const position = matchingPositions[i];
+      const subKey = `${position.id}|${position.symbol}`;
+      if (activeSubs.has(subKey)) continue;
+
       const buildModificationScript = (): string | null => {
         const owner = latest.current;
 
         // Skip when the chart changed, is hidden, or another account is now logged in.
-        if (JSON.stringify(owner.scope) !== scopeKey || !owner.active
+        if (buildPositionScopeKey(owner.scope) !== scopeKey || !owner.active
           || captureActiveBrokerSession()?.session.cacheNamespace !== owner.scope.sessionScope) return null;
 
         // Read the SL/TP edit state: still running, or finished with an error.
@@ -169,7 +224,7 @@ export function useChartPositionControls(inputs: Inputs) {
         const owner = latest.current;
 
         // Skip when the chart is hidden, changed, or another account is now logged in.
-        if (!owner.active || JSON.stringify(owner.scope) !== scopeKey
+        if (!owner.active || buildPositionScopeKey(owner.scope) !== scopeKey
           || captureActiveBrokerSession()?.session.cacheNamespace !== owner.scope.sessionScope) return null;
 
         const key = positionControlKey(owner.scope.sessionScope, position.id, position.symbol);
@@ -195,17 +250,13 @@ export function useChartPositionControls(inputs: Inputs) {
       const initialTrade = buildTradeStateScript();
       if (initialTrade) initialScripts.push(initialTrade);
 
-      // Stop both listeners for this position on cleanup.
-      return () => { unsubscribe(); unsubscribeGate(); };
-    });
+      activeSubs.set(subKey, () => { unsubscribe(); unsubscribeGate(); });
+    }
 
     if (initialScripts.length > 0) {
       latest.current.inject(`${initialScripts.join('\n')}\ntrue;`);
     }
-
-    // Clean up all listeners when the chart, the position list or "active" changes.
-    return () => subscriptions.forEach(unsubscribe => unsubscribe());
-  }, [scopeKey, ticketSignature, inputs.active]);
+  }, [gate, scopeKey, ticketSignature, inputs.active]);
 
   // Processes one action request from the WebView. useCallback keeps the same function between
   // redraws.
@@ -237,8 +288,9 @@ export function useChartPositionControls(inputs: Inputs) {
 
     // True while the chart is still on screen, still the same chart, and the same account is
     // logged in.
+    const ownerScopeKey = buildPositionScopeKey(owner.scope);
     const current = () => latest.current.active
-      && JSON.stringify(latest.current.scope) === JSON.stringify(owner.scope)
+      && buildPositionScopeKey(latest.current.scope) === ownerScopeKey
       && captureActiveBrokerSession()?.session.cacheNamespace === owner.scope.sessionScope;
 
     // Finds the selected position in the latest position list, or throws an error when the chart
@@ -511,6 +563,6 @@ export function useChartPositionControls(inputs: Inputs) {
     return intent.phase === 'end' ? gate.claim({ ...intent, type: 'CHART_POSITION_ACTION', action: intent.levelRole }) : true;
   }, [gate]);
 
-  // Give both functions to the chart screen.
-  return { handle, validateDrag };
+  // Give both functions to the chart screen in a stable memoized object.
+  return useMemo(() => ({ handle, validateDrag }), [handle, validateDrag]);
 }

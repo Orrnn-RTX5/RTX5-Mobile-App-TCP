@@ -12,8 +12,11 @@
 // Import React and `useState` / `useEffect` hooks to drive the 1-second clock tick.
 import React, { useState, useEffect } from 'react';
 
-// Import React Native `Text` primitive and its style type.
-import { Text, TextStyle } from 'react-native';
+// Import React Native `StyleSheet`, `Text` primitive, and its style type.
+import { StyleSheet, Text, TextStyle } from 'react-native';
+
+// Import shared tabular-numerals preset so second ticks never jitter horizontally.
+import { TABULAR_NUMS } from '../theme/typography';
 
 // Import the broker server clock helper that computes the current offset-adjusted `Date`.
 import { getBrokerTimeDate } from '../../utils/brokerTime';
@@ -51,7 +54,7 @@ export function LiveClock({ style, suffix = '' }: LiveClockProps) {
 
   // Render the formatted 24-hour time string (`HH:MM:SS`) followed by the optional suffix.
   return (
-    <Text style={style}>
+    <Text style={[styles.tabular, style]}>
       {/* Format time as 24-hour `HH:MM:SS` */}
       {time.toLocaleTimeString('en-US', { hour12: false })}
 
@@ -60,3 +63,9 @@ export function LiveClock({ style, suffix = '' }: LiveClockProps) {
     </Text>
   );
 }
+
+const styles = StyleSheet.create({
+  tabular: {
+    fontVariant: TABULAR_NUMS,
+  },
+});

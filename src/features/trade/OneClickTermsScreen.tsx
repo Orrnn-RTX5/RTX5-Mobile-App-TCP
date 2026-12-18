@@ -267,7 +267,9 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
   },
 
   button: {
-    height: 46,
+    minHeight: 46,
+    paddingVertical: 11,
+    paddingHorizontal: 16,
     backgroundColor: '#2563EB',
     borderRadius: 12,
     flexDirection: 'row',

@@ -213,32 +213,59 @@ export function coerceTimestampToMs(raw: unknown): number | null {
   return Math.floor(numeric * 1000);
 }
 
+const closedRecordTimeMsCache = new WeakMap<object, number | null>();
+const orderRecordTimeMsCache = new WeakMap<object, number | null>();
+
 // Finds the best time for one history record, in milliseconds. It tries the "closed" times first,
-// then "updated", then "opened/created" times, and uses the first one that can be read ("??" means
-// "if the left side is null, try the right side").
-function resolveClosedRecordTimeMs(record: ClosedHistoryTimeRecord): number | null {
-  return (
-    coerceTimestampToMs(record.time_close) ??
-    coerceTimestampToMs(record.timeClose) ??
-    coerceTimestampToMs(record.close_time) ??
-    coerceTimestampToMs(record.closeTime) ??
-    coerceTimestampToMs(record.time_done) ??
-    coerceTimestampToMs(record.timeDone) ??
-    coerceTimestampToMs(record.closed_at) ??
-    coerceTimestampToMs(record.time) ??
-    coerceTimestampToMs(record.time_update) ??
-    coerceTimestampToMs(record.timeUpdate) ??
-    coerceTimestampToMs(record.updated_at) ??
-    coerceTimestampToMs(record.time_setup) ??
-    coerceTimestampToMs(record.timeSetup) ??
-    coerceTimestampToMs(record.time_create) ??
-    coerceTimestampToMs(record.timeCreate) ??
-    coerceTimestampToMs(record.open_time) ??
-    coerceTimestampToMs(record.openTime) ??
-    coerceTimestampToMs(record.time_open) ??
-    coerceTimestampToMs(record.timeOpen) ??
-    coerceTimestampToMs(record.created_at)
-  );
+// then "updated", then "opened/created" times, and caches the result per immutable record object.
+export function resolveClosedRecordTimeMs(record: ClosedHistoryTimeRecord): number | null {
+  if (record && typeof record === 'object') {
+    const cached = closedRecordTimeMsCache.get(record);
+    if (cached !== undefined) return cached;
+  }
+
+  let resolved: number | null = null;
+  if (record.time_close !== undefined) resolved = coerceTimestampToMs(record.time_close);
+  if (resolved === null && record.timeClose !== undefined) resolved = coerceTimestampToMs(record.timeClose);
+  if (resolved === null && record.close_time !== undefined) resolved = coerceTimestampToMs(record.close_time);
+  if (resolved === null && record.closeTime !== undefined) resolved = coerceTimestampToMs(record.closeTime);
+  if (resolved === null && record.time_done !== undefined) resolved = coerceTimestampToMs(record.time_done);
+  if (resolved === null && record.timeDone !== undefined) resolved = coerceTimestampToMs(record.timeDone);
+  if (resolved === null && record.closed_at !== undefined) resolved = coerceTimestampToMs(record.closed_at);
+  if (resolved === null && record.time !== undefined) resolved = coerceTimestampToMs(record.time);
+  if (resolved === null && record.time_update !== undefined) resolved = coerceTimestampToMs(record.time_update);
+  if (resolved === null && record.timeUpdate !== undefined) resolved = coerceTimestampToMs(record.timeUpdate);
+  if (resolved === null && record.updated_at !== undefined) resolved = coerceTimestampToMs(record.updated_at);
+  if (resolved === null && record.time_setup !== undefined) resolved = coerceTimestampToMs(record.time_setup);
+  if (resolved === null && record.timeSetup !== undefined) resolved = coerceTimestampToMs(record.timeSetup);
+  if (resolved === null && record.time_create !== undefined) resolved = coerceTimestampToMs(record.time_create);
+  if (resolved === null && record.timeCreate !== undefined) resolved = coerceTimestampToMs(record.timeCreate);
+  if (resolved === null && record.open_time !== undefined) resolved = coerceTimestampToMs(record.open_time);
+  if (resolved === null && record.openTime !== undefined) resolved = coerceTimestampToMs(record.openTime);
+  if (resolved === null && record.time_open !== undefined) resolved = coerceTimestampToMs(record.time_open);
+  if (resolved === null && record.timeOpen !== undefined) resolved = coerceTimestampToMs(record.timeOpen);
+  if (resolved === null && record.created_at !== undefined) resolved = coerceTimestampToMs(record.created_at);
+
+  if (record && typeof record === 'object') {
+    closedRecordTimeMsCache.set(record, resolved);
+  }
+  return resolved;
+}
+
+export function resolveOrderRecordTimeMs(record: ClosedHistoryTimeRecord & { status?: string }): number | null {
+  if (record && typeof record === 'object') {
+    const cached = orderRecordTimeMsCache.get(record);
+    if (cached !== undefined) return cached;
+  }
+
+  const completed = record.status === 'closed' || record.status === 'canceled';
+  const primary = completed ? coerceTimestampToMs(record.time_done) : coerceTimestampToMs(record.time_setup);
+  const resolved = primary ?? resolveClosedRecordTimeMs(record);
+
+  if (record && typeof record === 'object') {
+    orderRecordTimeMsCache.set(record, resolved);
+  }
+  return resolved;
 }
 
 // Keeps only the orders whose time is inside the range. For orders that are finished (closed or
@@ -254,14 +281,7 @@ export function filterOrderRecordsByDateRange<T extends ClosedHistoryTimeRecord 
   if (fromMs == null && toMs == null) return records;
 
   return records.filter((record) => {
-    // Is this order finished?
-    const completed = record.status === 'closed' || record.status === 'canceled';
-
-    // Pick the done time or the setup time; if that is missing, fall back to any other time field.
-    const timeMs = (completed ? coerceTimestampToMs(record.time_done) : coerceTimestampToMs(record.time_setup))
-      ?? resolveClosedRecordTimeMs(record);
-
-    // Keep the order only if it has a time and that time is not before the start or after the end.
+    const timeMs = resolveOrderRecordTimeMs(record);
     return timeMs != null && (fromMs == null || timeMs >= fromMs) && (toMs == null || timeMs <= toMs);
   });
 }

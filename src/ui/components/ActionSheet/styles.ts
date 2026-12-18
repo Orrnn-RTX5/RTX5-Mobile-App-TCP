@@ -136,8 +136,10 @@ function createActionSheetStyles(T: ThemeColors, isDark: boolean) {
 
     // Main visible bottom-sheet card surface in `default` presentation mode.
     sheet: {
-      // Span 100% of the screen width.
+      // Span 100% of the screen width on phones and center cleanly on tablets/foldables.
       width: '100%',
+      maxWidth: 540,
+      alignSelf: 'center',
 
       // Round the top-left corner of the bottom sheet by 16px.
       borderTopLeftRadius: 16,
@@ -608,8 +610,8 @@ function createActionSheetStyles(T: ThemeColors, isDark: boolean) {
       // Wrap pills onto new rows after every 4 buttons.
       flexWrap: 'wrap',
 
-      // 8px horizontal and vertical gap between adjacent timeframe buttons.
-      gap: 8,
+      // 6px horizontal and vertical gap between adjacent timeframe buttons so 4 columns fit symmetrically across narrow viewports.
+      gap: 6,
 
       // 16px left and right outer padding inside the sheet.
       paddingHorizontal: 16,
@@ -623,8 +625,8 @@ function createActionSheetStyles(T: ThemeColors, isDark: boolean) {
 
     // Individual pill button style inside the 4-column `mt5TimeframeGrid` presentation.
     timeframeGridAction: {
-      // Each button takes ~22.7% width so 4 buttons + three 8px gaps fit evenly across 100% width.
-      flexBasis: '22.7%',
+      // Each button takes 22% width so 4 buttons + three 6px gaps stay symmetric across narrow viewports.
+      flexBasis: '22%',
 
       // 40px button height matching ACTION_SHEET_TIMEFRAME_GRID_ROW_HEIGHT.
       minHeight: 40,

@@ -51,7 +51,6 @@ test('BUG-0149 ModifyPositionIosLayout disables submit button unless modifyReady
     useState: (v: any) => [typeof v === 'function' ? v() : v, () => {}],
   };
 
-  const noop = () => null;
   const modules: Record<string, any> = {
     react: fakeReact,
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
@@ -69,15 +68,15 @@ test('BUG-0149 ModifyPositionIosLayout disables submit button unless modifyReady
     '../../ui/components/IosGlassSurface': { IosGlassSurface: 'IosGlassSurface' },
     '../../ui/components/IosOptionSelector': { IosOptionSelector: 'IosOptionSelector' },
     '../../ui/theme/typography': {
-      FONT_SIZE: { micro: 10, xs: 11, sm: 12, md: 13, base: 14, lg: 16, xl: 18 },
+      FONT_SIZE: { nano: 9, micro: 10, xs: 11, sm: 12, md: 13, base: 14, lg: 15, xl: 16, titleSm: 17, title: 18, heading: 20, hero: 24, displaySm: 28, display: 32, displayLg: 36 },
       FONT_WEIGHT: { regular: '400', medium: '500', semibold: '600', uiSemibold: '600', bold: '700' },
+      TABULAR_NUMS: ['tabular-nums'],
     },
     '../../utils/actionLatency': { CRITICAL_TRADE_ACTION_MAX_LATENCY_MS: 200 },
     '../../utils/backendPrice': { formatBackendPrice: (v: number) => String(v) },
     '../../utils/brokerPrice': { formatBrokerPrice: (v: number) => String(v) },
     '../chart/chartSymbolMetadata': { resolveChartSymbolFullName: () => 'Euro / US Dollar' },
     '../chart/chartTradeOrderUtils': { CHART_ORDER_TYPES: [] },
-    './OrderTickExecutionGraph': { LiveOrderTickExecutionGraph: noop },
     './OrderTicketIosLayout': { splitIosTicketPrice: (s: string) => ({ lead: s, big: '', raised: '' }) },
     './tradeBackendCapabilities': { isPendingOrderTypeBackendLocked: () => false },
   };
@@ -152,6 +151,7 @@ test('BUG-0149 ModifyPositionIosLayout disables submit button unless modifyReady
   assert.equal(renderWith({ canModify: true, hasValidationError: false, hasChanges: false }).props.disabled, true);
   assert.equal(renderWith({ canModify: true, hasValidationError: true, hasChanges: true }).props.disabled, true);
   assert.equal(renderWith({ canModify: false, hasValidationError: false, hasChanges: true }).props.disabled, true);
+  assert.doesNotMatch(iosLayoutSource, /LiveOrderTickExecutionGraph|graphSection|graphTelemetryBar/);
 });
 
 test('BUG-0149 ModifyPositionScreen gates Android on modifyReady, allows zero-clearing without live quote, and preserves contract', () => {

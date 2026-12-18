@@ -41,7 +41,7 @@
 // =============================================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -67,6 +67,10 @@ import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../hook
 import { classifyTradingError } from '../../api/tradingErrors';
 import { safeRouterBack } from '../../utils/navigation';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+
+// Defer mounting the below-fold live SVG execution graph by 350 ms after first frame so
+// opening PendingOrderScreen paints controls immediately without synchronous SVG path layout.
+const PENDING_ORDER_EXECUTION_GRAPH_MOUNT_DELAY_MS = 350;
 
 // All six supported pending order types shown in the horizontal pill bar at the top of the screen.
 const PENDING_ORDER_TABS: ReadonlyArray<{ key: string; label: string; isBuy: boolean }> = [
@@ -139,6 +143,25 @@ export function PendingOrderScreen() {
 
   // Track screen focus visits so an in-flight Save/Delete that finishes after leaving this screen never pops the next route.
   const insets = useSafeAreaInsets();
+  const rawDims = typeof useWindowDimensions === 'function' ? useWindowDimensions() : undefined;
+  const measuredWindowWidth =
+    typeof rawDims?.width === 'number' && Number.isFinite(rawDims.width) && rawDims.width > 0
+      ? rawDims.width
+      : 0;
+  const fontScale =
+    typeof rawDims?.fontScale === 'number' && Number.isFinite(rawDims.fontScale) && rawDims.fontScale > 0
+      ? Math.max(1, rawDims.fontScale)
+      : 1;
+  const [volumeCardWidth, setVolumeCardWidth] = useState(0);
+  const horizontalInsetPadding = Math.max(14, insets.left + 8) + Math.max(14, insets.right + 8);
+  const availableWidth =
+    volumeCardWidth > 0
+      ? volumeCardWidth
+      : measuredWindowWidth > 0
+        ? Math.max(0, measuredWindowWidth - horizontalInsetPadding)
+        : 0;
+  const isNarrow = availableWidth > 0 && availableWidth < Math.round(310 * fontScale);
+  const compactVolume = availableWidth > 0 && availableWidth < Math.round(270 * fontScale);
   const focused = useIsFocused();
   const navigation = useNavigation();
   const focusVisit = useRef(0);
@@ -190,11 +213,12 @@ export function PendingOrderScreen() {
   const { data: meta } = useInstrumentMeta(order?.symbol ?? '', focused && scopeCurrent);
   const iosScrollPauseHandlers = useIosScrollPauseHandlers();
   // Use a single throttled live quote subscription (`useExecutableQuote` already reads the live symbol stream)
-  // instead of double-subscribing via `useLiveSymbolQuote` + `useExecutableQuote`.
+  // at 100ms (10Hz, matching LiveOrderTickExecutionGraph's capped commit cadence) while the Bid/Ask card leaf
+  // self-subscribes inside PendingOrderFields at 66ms and submit always re-checks getCurrentAvailability().
   const { quote, getCurrentAvailability } = useExecutableQuote(
     order?.symbol ?? '',
     focused && scopeCurrent,
-    33,
+    100,
   );
   const displayBid = quote?.bid;
   const displayAsk = quote?.ask;
@@ -256,6 +280,49 @@ export function PendingOrderScreen() {
   const [error, setError] = useState('');
   const seeded = useRef(false);
 
+  // Gate below-fold LiveOrderTickExecutionGraph behind a post-first-frame + 350 ms settle flag
+  // (matching ModifyPositionScreen's deferred graph pattern) so Frame 1 paints immediately.
+  const [executionGraphReady, setExecutionGraphReady] = useState(false);
+  useEffect(() => {
+    if (!focused || !scopeCurrent) {
+      setExecutionGraphReady(false);
+      return;
+    }
+    if (typeof setTimeout !== 'function') {
+      setExecutionGraphReady(true);
+      return;
+    }
+    let cancelled = false;
+    let frameId: number | null = null;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const armTimer = () => {
+      if (cancelled) return;
+      timerId = setTimeout(() => {
+        timerId = null;
+        if (!cancelled) {
+          setExecutionGraphReady(true);
+        }
+      }, PENDING_ORDER_EXECUTION_GRAPH_MOUNT_DELAY_MS);
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      frameId = requestAnimationFrame(() => {
+        frameId = null;
+        armTimer();
+      });
+    } else {
+      armTimer();
+    }
+    return () => {
+      cancelled = true;
+      if (frameId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(frameId);
+      }
+      if (timerId !== null && typeof clearTimeout === 'function') {
+        clearTimeout(timerId);
+      }
+    };
+  }, [focused, scopeCurrent]);
+
   // Seed form fields exactly once from the broker's order record so subsequent background refreshes never erase user edits.
   useEffect(() => {
     if (!order || seeded.current) return;
@@ -301,41 +368,107 @@ export function PendingOrderScreen() {
     ),
   );
 
-  const formValidationError = useMemo((): string | null => {
-    if (!order || !isDirty) return null;
+  // Split input-cadence structural/rounding/expiration validation from live-quote trigger checks
+  // so editing SL, TP, or Expiration skips quote-driven re-validation on every Bid/Ask tick.
+  const structuralValidation = useMemo(() => {
+    if (!order || !isDirty) {
+      return {
+        skip: true as const,
+        earlyError: null as string | null,
+        changesTrigger: false,
+        roundedPrice: 0,
+        roundedLimit: 0,
+        roundedSl: null as number | null,
+        roundedTp: null as number | null,
+        expirationError: null as string | null,
+      };
+    }
     if (!pendingPriceRulesReady(rules)) {
-      return 'Wait for the symbol price precision and stop distance to load.';
+      return {
+        skip: true as const,
+        earlyError: 'Wait for the symbol price precision and stop distance to load.',
+        changesTrigger: false,
+        roundedPrice: 0,
+        roundedLimit: 0,
+        roundedSl: null as number | null,
+        roundedTp: null as number | null,
+        expirationError: null as string | null,
+      };
     }
     const roundedPrice = roundPendingPrice(price, rules);
     const roundedLimit = priceLimit > 0 ? roundPendingPrice(priceLimit, rules) : 0;
     const roundedSl = sl > 0 ? roundPendingPrice(sl, rules) : null;
     const roundedTp = tp > 0 ? roundPendingPrice(tp, rules) : null;
     const changesTrigger = roundedPrice !== Number(order.price);
+    let expirationError: string | null = null;
+    if (expirationDirty) {
+      try {
+        pendingExpiry(timeInForce, expiry);
+      } catch (err) {
+        expirationError = (err as Error).message;
+      }
+    }
+    // When trigger price is unchanged, validatePendingOrder does not depend on live Bid/Ask.
+    if (!changesTrigger) {
+      const staticPriceError = validatePendingOrder({
+        ...rules,
+        type: order.type,
+        price: roundedPrice,
+        priceLimit: roundedLimit,
+        sl: roundedSl,
+        tp: roundedTp,
+        bid: undefined,
+        ask: undefined,
+        validateTrigger: false,
+      });
+      return {
+        skip: true as const,
+        earlyError: staticPriceError ?? expirationError,
+        changesTrigger: false,
+        roundedPrice,
+        roundedLimit,
+        roundedSl,
+        roundedTp,
+        expirationError,
+      };
+    }
+    return {
+      skip: false as const,
+      earlyError: null as string | null,
+      changesTrigger: true,
+      roundedPrice,
+      roundedLimit,
+      roundedSl,
+      roundedTp,
+      expirationError,
+    };
+  }, [order, isDirty, rules, price, priceLimit, sl, tp, expirationDirty, timeInForce, expiry]);
+
+  const liveTriggerBid = structuralValidation.changesTrigger ? displayBid : undefined;
+  const liveTriggerAsk = structuralValidation.changesTrigger ? displayAsk : undefined;
+
+  const formValidationError = useMemo((): string | null => {
+    if (structuralValidation.skip || !order) {
+      return structuralValidation.earlyError;
+    }
     const quoteState = getCurrentAvailability();
-    if (changesTrigger && !quoteState.allowed) {
+    if (!quoteState.allowed) {
       return 'Wait for a fresh live Bid/Ask quote before changing the trigger price.';
     }
     const priceError = validatePendingOrder({
       ...rules,
       type: order.type,
-      price: roundedPrice,
-      priceLimit: roundedLimit,
-      sl: roundedSl,
-      tp: roundedTp,
-      bid: quoteState.allowed ? quoteState.bid : undefined,
-      ask: quoteState.allowed ? quoteState.ask : undefined,
-      validateTrigger: changesTrigger,
+      price: structuralValidation.roundedPrice,
+      priceLimit: structuralValidation.roundedLimit,
+      sl: structuralValidation.roundedSl,
+      tp: structuralValidation.roundedTp,
+      bid: quoteState.bid,
+      ask: quoteState.ask,
+      validateTrigger: true,
     });
     if (priceError) return priceError;
-    if (expirationDirty) {
-      try {
-        pendingExpiry(timeInForce, expiry);
-      } catch (err) {
-        return (err as Error).message;
-      }
-    }
-    return null;
-  }, [order, isDirty, rules, price, priceLimit, sl, tp, getCurrentAvailability, displayBid, displayAsk, expirationDirty, timeInForce, expiry]);
+    return structuralValidation.expirationError;
+  }, [structuralValidation, order, rules, getCurrentAvailability, liveTriggerBid, liveTriggerAsk]);
 
   const submit = async (cancel: boolean) => {
     // Guard 1: Ensure screen is still active, no duplicate submission is running, account matches, and login is not read-only.
@@ -400,36 +533,69 @@ export function PendingOrderScreen() {
   const activeOrderType = selectedType || order?.type || 'buy_limit';
   const slEnabled = sl > 0;
   const tpEnabled = tp > 0;
-  const orderedTabs = getOrderedPendingTabs(order?.type);
-  const symbolFullName = order ? resolveSymbolSubtitle(order.symbol) : '';
-  const accountCurrency = (accountSummary as { currency?: string } | undefined)?.currency || 'USD';
-  const accountBalance = Number((accountSummary as { balance?: number } | undefined)?.balance ?? 0);
-  const accountFreeMargin = Number(
-    (accountSummary as { freeMargin?: number; free_margin?: number } | undefined)?.freeMargin
-    ?? (accountSummary as { free_margin?: number } | undefined)?.free_margin
-    ?? 0,
+  const orderedTabs = useMemo(() => getOrderedPendingTabs(order?.type), [order?.type]);
+  const symbolFullName = useMemo(
+    () => (order ? resolveSymbolSubtitle(order.symbol) : ''),
+    [order?.symbol],
   );
-
-  const leverage = Number((accountSummary as { leverage?: number } | undefined)?.leverage || 100);
-  const contractSize = order ? resolveContractSize(order.symbol, (meta as { contractSize?: number } | undefined)?.contractSize) : 100;
-  const refPrice = price > 0 ? price : Number(displayAsk || displayBid || order?.price || 0);
-  const effectiveVolume = tradeVolume > 0 ? tradeVolume : Number(order?.volume ?? 0.01);
-  const marginPerLot = refPrice > 0 && leverage > 0 ? (contractSize * refPrice) / leverage : 0;
-  const marginEstimate = order && marginPerLot > 0 ? effectiveVolume * marginPerLot : 0;
-  const maxLotsEstimate = marginPerLot > 0 && accountFreeMargin > 0
-    ? Math.max(0.01, Math.floor((accountFreeMargin / marginPerLot) * 100) / 100)
-    : 100;
-
-  const isMarginMode = volumeDisplayMode === 'margin';
-  const primaryVolumeDisplay = isMarginMode ? marginEstimate.toFixed(2) : effectiveVolume.toFixed(2);
+  const telemetryRefPrice = price > 0 ? price : Number(displayAsk || displayBid || order?.price || 0);
+  const metaContractSize = (meta as { contractSize?: number } | undefined)?.contractSize;
+  const {
+    accountCurrency,
+    accountBalance,
+    accountFreeMargin,
+    effectiveVolume,
+    marginEstimate,
+    maxLotsEstimate,
+    isMarginMode,
+    primaryVolumeDisplay,
+    volumeSliderRatio,
+  } = useMemo(() => {
+    const currency = (accountSummary as { currency?: string } | undefined)?.currency || 'USD';
+    const balance = Number((accountSummary as { balance?: number } | undefined)?.balance ?? 0);
+    const freeMargin = Number(
+      (accountSummary as { freeMargin?: number; free_margin?: number } | undefined)?.freeMargin
+      ?? (accountSummary as { free_margin?: number } | undefined)?.free_margin
+      ?? 0,
+    );
+    const lev = Number((accountSummary as { leverage?: number } | undefined)?.leverage || 100);
+    const cSize = order ? resolveContractSize(order.symbol, metaContractSize) : 100;
+    const effVol = tradeVolume > 0 ? tradeVolume : Number(order?.volume ?? 0.01);
+    const mPerLot = telemetryRefPrice > 0 && lev > 0 ? (cSize * telemetryRefPrice) / lev : 0;
+    const mEst = order && mPerLot > 0 ? effVol * mPerLot : 0;
+    const maxLots = mPerLot > 0 && freeMargin > 0
+      ? Math.max(0.01, Math.floor((freeMargin / mPerLot) * 100) / 100)
+      : 100;
+    const marginMode = volumeDisplayMode === 'margin';
+    const primaryDisplay = marginMode ? mEst.toFixed(2) : effVol.toFixed(2);
+    const sliderMin = 0.01;
+    const sliderMax = 1.0;
+    const computedRatio = Math.min(
+      1,
+      Math.max(0, (effVol - sliderMin) / Math.max(0.01, sliderMax - sliderMin)),
+    );
+    return {
+      accountCurrency: currency,
+      accountBalance: balance,
+      accountFreeMargin: freeMargin,
+      effectiveVolume: effVol,
+      marginEstimate: mEst,
+      maxLotsEstimate: maxLots,
+      isMarginMode: marginMode,
+      primaryVolumeDisplay: primaryDisplay,
+      volumeSliderRatio: sliderDragRatio !== null ? sliderDragRatio : computedRatio,
+    };
+  }, [
+    accountSummary,
+    order,
+    metaContractSize,
+    telemetryRefPrice,
+    tradeVolume,
+    volumeDisplayMode,
+    sliderDragRatio,
+  ]);
   const sliderMinVolume = 0.01;
   const sliderMaxVolume = 1.0;
-  const computedSliderRatio = Math.min(
-    1,
-    Math.max(0, (effectiveVolume - sliderMinVolume) / Math.max(0.01, sliderMaxVolume - sliderMinVolume)),
-  );
-
-  const volumeSliderRatio = sliderDragRatio !== null ? sliderDragRatio : computedSliderRatio;
 
   // Stops any active long-press auto-repeat timer on the volume - / + buttons.
   const stopVolumeHold = useCallback(() => {
@@ -619,7 +785,7 @@ export function PendingOrderScreen() {
                 backgroundColor: slEnabled ? '#EF4444' : panelColor,
               },
             ]}>
-              <Text style={[styles.quickChipText, { color: slEnabled ? '#FFFFFF' : textSub }]}>SL</Text>
+              <Text maxFontSizeMultiplier={1.25} style={[styles.quickChipText, { color: slEnabled ? '#FFFFFF' : textSub }]}>SL</Text>
             </View>
             <View style={[
               styles.quickChip,
@@ -628,7 +794,7 @@ export function PendingOrderScreen() {
                 backgroundColor: tpEnabled ? buyColor : panelColor,
               },
             ]}>
-              <Text style={[styles.quickChipText, { color: tpEnabled ? '#FFFFFF' : textSub }]}>TP</Text>
+              <Text maxFontSizeMultiplier={1.25} style={[styles.quickChipText, { color: tpEnabled ? '#FFFFFF' : textSub }]}>TP</Text>
             </View>
           </View>
         </View>
@@ -683,22 +849,36 @@ export function PendingOrderScreen() {
 
         {/* Spaced Volume, Slider & Account Telemetry Cards (type & volume are immutable on PUT /orders/pending/{ticket}). */}
         <View style={{ gap: 8 }}>
-          <View style={[styles.volumeContainer, { backgroundColor: panelColor, borderColor: borderColor, minHeight: 46 }]}>
-            <View style={[styles.volumeTopRow, { minHeight: 46 }]}>
-              <View style={styles.volumeLeftSide}>
-                <Text style={[styles.volumeLabel, { color: textMuted }]}>Volume</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <View style={[styles.volumeStepperCapsule, { backgroundColor: softColor, borderColor: borderColor, opacity: 0.7 }]}>
+          <View
+            onLayout={(event) => {
+              const nextWidth = Math.round(event.nativeEvent.layout.width);
+              if (nextWidth > 0) {
+                setVolumeCardWidth((current) => (current === nextWidth ? current : nextWidth));
+              }
+            }}
+            style={[styles.volumeContainer, { backgroundColor: panelColor, borderColor: borderColor, minHeight: 46 }]}
+          >
+            <View style={[styles.volumeTopRow, compactVolume && styles.volumeTopRowCompact, { minHeight: 46 }]}>
+              <View style={[styles.volumeLeftSide, isNarrow && styles.volumeLeftSideNarrow]}>
+                <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={[styles.volumeLabel, { color: textMuted }]}>Volume</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
+                  <View style={[styles.volumeStepperCapsule, compactVolume && styles.volumeStepperCapsuleCompact, { backgroundColor: softColor, borderColor: borderColor, opacity: 0.7 }]}>
                     <FastPressable
                       disabled={true}
                       accessibilityState={{ disabled: true }}
                       accessibilityLabel="Decrease Volume"
-                      style={[styles.volumeStepBtn, { borderRightWidth: 1, borderRightColor: borderColor, opacity: 0.45 }]}
+                      style={[styles.volumeStepBtn, compactVolume && styles.volumeStepBtnCompact, { borderRightWidth: 1, borderRightColor: borderColor, opacity: 0.45 }]}
                     >
-                      <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>−</Text>
+                      <Text maxFontSizeMultiplier={1.25} style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>−</Text>
                     </FastPressable>
-                    <View style={styles.volumeValueCenter}>
-                      <Text style={[styles.volumeValueText, { color: textColor }]} numberOfLines={1}>
+                    <View style={[styles.volumeValueCenter, compactVolume && styles.volumeValueCenterCompact]}>
+                      <Text
+                        style={[styles.volumeValueText, { color: textColor }]}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.75}
+                        maxFontSizeMultiplier={1.25}
+                      >
                         {primaryVolumeDisplay}
                       </Text>
                     </View>
@@ -706,9 +886,9 @@ export function PendingOrderScreen() {
                       disabled={true}
                       accessibilityState={{ disabled: true }}
                       accessibilityLabel="Increase Volume"
-                      style={[styles.volumeStepBtn, { borderLeftWidth: 1, borderLeftColor: borderColor, opacity: 0.45 }]}
+                      style={[styles.volumeStepBtn, compactVolume && styles.volumeStepBtnCompact, { borderLeftWidth: 1, borderLeftColor: borderColor, opacity: 0.45 }]}
                     >
-                      <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>+</Text>
+                      <Text maxFontSizeMultiplier={1.25} style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>+</Text>
                     </FastPressable>
                   </View>
                 </View>
@@ -717,9 +897,15 @@ export function PendingOrderScreen() {
               <FastPressable
                 disabled={busy || investorReadOnly}
                 onPress={() => setVolumeDisplayMode(prev => (prev === 'lots' ? 'margin' : 'lots'))}
-                style={styles.volumeRightSide}
+                style={[styles.volumeRightSide, isNarrow && styles.volumeRightSideNarrow]}
               >
-                <Text style={[styles.volumeUnitText, { color: textColor }]}>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                  maxFontSizeMultiplier={1.25}
+                  style={[styles.volumeUnitText, { color: textColor }]}
+                >
                   {isMarginMode ? 'Margin' : 'Lots'}
                 </Text>
                 <View style={[styles.chevronBox, { backgroundColor: softColor, borderColor: borderColor }]}>
@@ -791,19 +977,19 @@ export function PendingOrderScreen() {
             }}
           >
             <View style={styles.telemetryCell}>
-              <Text style={[styles.metricLabel, { color: textMuted }]} numberOfLines={1}>
+              <Text style={[styles.metricLabel, { color: textMuted }]} numberOfLines={1} maxFontSizeMultiplier={1.25}>
                 {isMarginMode ? 'Lots' : 'Margin'}
               </Text>
-              <Text style={[styles.metricValue, { color: textColor }]} numberOfLines={1} adjustsFontSizeToFit>
+              <Text style={[styles.metricValue, { color: textColor }]} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.25}>
                 {isMarginMode ? effectiveVolume.toFixed(2) : `${marginEstimate.toFixed(2)} ${accountCurrency}`}
               </Text>
             </View>
             <View style={[styles.telemetryDivider, { backgroundColor: borderColor }]} />
             <View style={styles.telemetryCell}>
-              <Text style={[styles.metricLabel, { color: textMuted }]} numberOfLines={1}>
+              <Text style={[styles.metricLabel, { color: textMuted }]} numberOfLines={1} maxFontSizeMultiplier={1.25}>
                 {isMarginMode ? 'Max' : 'Balance'}
               </Text>
-              <Text style={[styles.metricValue, { color: textColor }]} numberOfLines={1} adjustsFontSizeToFit>
+              <Text style={[styles.metricValue, { color: textColor }]} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.25}>
                 {isMarginMode
                   ? `${maxLotsEstimate.toFixed(2)} Lots`
                   : (accountBalance > 0 ? `${accountBalance.toFixed(2)} ${accountCurrency}` : `— ${accountCurrency}`)}
@@ -811,8 +997,8 @@ export function PendingOrderScreen() {
             </View>
             <View style={[styles.telemetryDivider, { backgroundColor: borderColor }]} />
             <View style={styles.telemetryCell}>
-              <Text style={[styles.metricLabel, { color: textMuted }]} numberOfLines={1}>Free Margin</Text>
-              <Text style={[styles.metricValue, { color: textColor }]} numberOfLines={1} adjustsFontSizeToFit>
+              <Text style={[styles.metricLabel, { color: textMuted }]} numberOfLines={1} maxFontSizeMultiplier={1.25}>Free Margin</Text>
+              <Text style={[styles.metricValue, { color: textColor }]} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.25}>
                 {accountFreeMargin > 0 ? `${accountFreeMargin.toFixed(2)} ${accountCurrency}` : `— ${accountCurrency}`}
               </Text>
             </View>
@@ -821,6 +1007,8 @@ export function PendingOrderScreen() {
 
         {/* Grouped Order Parameters Card (Bid/Ask, Trigger Price, SL, TP, Expiration, Comment) */}
         <PendingOrderFields
+          symbol={order.symbol}
+          active={focused && scopeCurrent}
           type={activeOrderType}
           price={price}
           priceLimit={priceLimit}
@@ -928,19 +1116,23 @@ export function PendingOrderScreen() {
               </View>
             </View>
           </View>
-          <LiveOrderTickExecutionGraph
-            symbol={order.symbol}
-            bid={displayBid}
-            ask={displayAsk}
-            timestamp={displayTickTimestamp}
-            enabled={focused && scopeCurrent}
-            priceDecimals={typeof meta?.digits === 'number' ? meta.digits : 2}
-            bidColor="#2563EB"
-            askColor="#EF4444"
-            height={176}
-            isDark={isDark}
-            backgroundColor={panelColor}
-          />
+          {executionGraphReady ? (
+            <LiveOrderTickExecutionGraph
+              symbol={order.symbol}
+              bid={displayBid}
+              ask={displayAsk}
+              timestamp={displayTickTimestamp}
+              enabled={focused && scopeCurrent}
+              priceDecimals={typeof meta?.digits === 'number' ? meta.digits : 2}
+              bidColor="#2563EB"
+              askColor="#EF4444"
+              height={176}
+              isDark={isDark}
+              backgroundColor={panelColor}
+            />
+          ) : (
+            <View style={{ height: 176, backgroundColor: panelColor }} />
+          )}
         </View>
       </>}
     </ScrollView>
@@ -1046,8 +1238,9 @@ const styles = StyleSheet.create({
 
   quickChip: {
     minWidth: 38,
-    height: 28,
+    minHeight: 28,
     paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: 6,
     borderWidth: 1,
     alignItems: 'center',
@@ -1081,11 +1274,17 @@ const styles = StyleSheet.create({
   volumeTopRow: {
     minHeight: 42,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
+  },
+
+  volumeTopRowCompact: {
+    flexWrap: 'wrap',
   },
 
   volumeLeftSide: {
     flex: 1,
+    minWidth: 0,
     paddingHorizontal: 12,
     paddingVertical: 5,
     flexDirection: 'row',
@@ -1094,34 +1293,56 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 
+  volumeLeftSideNarrow: {
+    paddingHorizontal: 8,
+    gap: 6,
+  },
+
   volumeLabel: {
     fontSize: FONT_SIZE.sm,
     fontWeight: FONT_WEIGHT.medium,
+    flexShrink: 1,
   },
 
   volumeStepperCapsule: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 30,
+    flexShrink: 1,
+    minHeight: 30,
     borderRadius: 6,
     borderWidth: 1,
     overflow: 'hidden',
   },
 
+  volumeStepperCapsuleCompact: {
+    flexShrink: 1,
+  },
+
   volumeStepBtn: {
     width: 28,
-    height: 30,
+    minHeight: 30,
+    alignSelf: 'stretch',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+
+  volumeStepBtnCompact: {
+    width: 24,
   },
 
   // Centered volume readout box and unit-switch chevron button.
   volumeValueCenter: {
     minWidth: 58,
-    height: 30,
+    minHeight: 30,
     paddingHorizontal: 6,
+    paddingVertical: 3,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+
+  volumeValueCenterCompact: {
+    minWidth: 44,
+    paddingHorizontal: 4,
   },
 
   volumeValueBox: {
@@ -1156,17 +1377,26 @@ const styles = StyleSheet.create({
   },
 
   volumeRightSide: {
-    width: 96,
+    minWidth: 74,
+    flexShrink: 1,
     paddingHorizontal: 10,
     paddingVertical: 5,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
+  },
+
+  volumeRightSideNarrow: {
+    minWidth: 74,
+    paddingHorizontal: 8,
+    gap: 4,
   },
 
   volumeUnitText: {
     fontSize: FONT_SIZE.md,
     fontWeight: FONT_WEIGHT.medium,
+    flexShrink: 1,
   },
 
   sliderSection: {

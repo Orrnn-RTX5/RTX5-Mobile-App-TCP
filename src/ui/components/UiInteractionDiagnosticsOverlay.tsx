@@ -21,8 +21,8 @@ import { FastPressable as Pressable } from './FastPressable';
 // Import React and state/memo/effect hooks.
 import React, { useEffect, useMemo, useState } from 'react';
 
-// Import React Native layout, text, and stylesheet primitives.
-import { StyleSheet, Text, View } from 'react-native';
+// Import React Native layout, text, viewport dimension, and stylesheet primitives.
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 // Import safe-area inset hook so the top-right HUD badge sits cleanly below the device status bar / notch.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -63,10 +63,12 @@ export function UiInteractionDiagnosticsOverlay() {
   // Track which sample row is currently selected for detailed trace inspection.
   const [selectedSampleId, setSelectedSampleId] = useState<string | null>(null);
 
-  // Read active theme palette, dark-mode flag, and hardware safe-area insets.
+  // Read active theme palette, dark-mode flag, viewport width, and hardware safe-area insets.
   const T = useTheme();
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const panelWidth = Math.min(300, Math.max(200, windowWidth - insets.left - insets.right - 24));
 
   // Grab the newest recorded sample (index 0) for the collapsed badge readout.
   const latest = samples[0] ?? null;
@@ -111,8 +113,10 @@ export function UiInteractionDiagnosticsOverlay() {
         style={[
           styles.anchor,
           {
-            // Position 8px below the top safe-area inset (or at least 20px from the top edge).
+            // Position 8px below the top safe-area inset (or at least 20px from the top edge),
+            // clearing right-side cutouts in landscape.
             top: Math.max(insets.top, 12) + 8,
+            right: insets.right + 12,
           },
         ]}
       >
@@ -143,12 +147,13 @@ export function UiInteractionDiagnosticsOverlay() {
           </Text>
         </Pressable>
 
-        {/* Expanded 300px inspector panel listing recent samples and the selected sample's trace */}
+        {/* Expanded responsive inspector panel listing recent samples and the selected sample's trace */}
         {expanded ? (
           <View
             style={[
               styles.panel,
               {
+                width: panelWidth,
                 backgroundColor: isDark ? 'rgba(14,20,31,0.98)' : 'rgba(255,255,255,0.98)',
                 borderColor: isDark ? 'rgba(255,255,255,0.08)' : T.border,
               },
@@ -317,9 +322,8 @@ const styles = StyleSheet.create({
     fontWeight: FONT_WEIGHT.regular,
   },
 
-  // Expanded 300px-wide diagnostics inspector card.
+  // Expanded responsive diagnostics inspector card (width clamped dynamically to viewport + insets).
   panel: {
-    width: 300,
     marginTop: 10,
     borderWidth: 1,
     borderRadius: 16,

@@ -83,6 +83,7 @@ const createRuntime = () => {
     applyOpenPositionLabelBadgeChrome: () => { },
     isChartCanvasDarkTheme: () => true,
     formatChartBrokerPrice: (price: number) => price.toFixed(5),
+    renderTradeLineDragPill() { },
     postError: (_label: string, error: Error) => { throw error; },
     scheduleTradeLineDragDomRefresh: () => context.refreshOverlayDomLabels(context._overlayPayload),
   };
@@ -107,7 +108,8 @@ const createRuntime = () => {
     const body = extractFunctionBody(source, name);
     const start = source.indexOf(`function ${name}(`);
     const open = source.indexOf('{', start);
-    vm.runInContext(source.slice(start, open + 1) + body + '}', context);
+    const rawFnSource = (source.slice(start, open + 1) + body + '}').replace(/\\\\u([0-9A-Fa-f]{4})/g, '\\u$1');
+    vm.runInContext(rawFnSource, context);
   }
 
   return {

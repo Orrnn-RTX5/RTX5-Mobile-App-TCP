@@ -866,13 +866,13 @@ test('webview bridge: chart data identity is scoped to broker account symbol and
 test('webview bridge: quote-first and candle-first cold loads both replay the exact retained Bid', () => {
   assertSourceContains(
     source,
-    /const replacementExactQuote = readExactChartQuoteForScope\(\s*chartTradeDisplayQuoteScopeKey,\s*retainedChartTradeDisplayQuoteRef\.current,\s*\);[\s\S]*accumulateCurrentChartBid\(replacementExactQuote, baseRenderableCandles\)[\s\S]*const replacementProjection = projectChartLiveTickCandles\([\s\S]*const renderableCandles = replacementProjection\.candles[\s\S]*const replacementLastCandle = renderableCandles\[renderableCandles\.length - 1\] \?\? null[\s\S]*const replacementLivePrice =[\s\S]*replacementLastCandle\.close[\s\S]*updateChartData\([\s\S]*setLivePriceLineForContext\(\s*\$\{replacementLivePrice \?\? 'null'\},\s*\$\{JSON\.stringify\(chartDataContextSig\)\}/,
+    /const replacementExactQuote =\s*readExactChartQuoteForScope\(\s*chartTradeDisplayQuoteScopeKey,\s*retainedChartTradeDisplayQuoteRef\.current,\s*\)\s*\?\?\s*readFreshScopedChartQuote\(\);[\s\S]*accumulateCurrentChartBid\(replacementExactQuote, baseRenderableCandles\)[\s\S]*const replacementProjection = projectChartLiveTickCandles\([\s\S]*const renderableCandles = replacementProjection\.candles[\s\S]*const replacementLastCandle = renderableCandles\[renderableCandles\.length - 1\] \?\? null[\s\S]*const replacementLivePrice =[\s\S]*replacementLastCandle\.close[\s\S]*updateChartData\([\s\S]*setLivePriceLineForContext\(\s*\$\{replacementLivePrice \?\? 'null'\},\s*\$\{JSON\.stringify\(chartDataContextSig\)\}/,
     'when the exact quote arrives first, candle replacement must project that Bid into the candle and restore the accepted close atomically',
   );
 
   assertSourceContains(
     source,
-    /useEffect\(\(\) => \{\s*if \(!observedExactChartQuote\) return;[\s\S]*selectNewestExactChartQuote\(current, observedExactChartQuote\)[\s\S]*if \(selected === current\) return;[\s\S]*paintCanonicalLiveTickRef\.current\(true\);[\s\S]*\}, \[observedExactChartQuote\]\)/,
+    /useEffect\(\(\) => \{\s*if \(!observedExactChartQuote \|\| replayBridge\.isReplayDataFrozen\) return;[\s\S]*selectNewestExactChartQuote\(current, observedExactChartQuote\)[\s\S]*if \(selected === current\) return;[\s\S]*paintCanonicalLiveTickRef\.current\(true\);[\s\S]*\}, \[observedExactChartQuote\]\)/,
     'when candles arrive first, only a newer retained quote may schedule the atomic repaint',
   );
 
@@ -2046,7 +2046,7 @@ test('native chart tap radial menu opens with a native-driven smooth entrance', 
   );
 
   const hiddenResetEffectEnd = chartTapRadialMenuSource.indexOf(
-    'const panResponder = React.useMemo',
+    'const androidDragGesture = React.useMemo',
     hiddenResetEffectStart,
   );
 
@@ -2058,10 +2058,10 @@ test('native chart tap radial menu opens with a native-driven smooth entrance', 
   const openingLayoutBranch = chartTapRadialMenuSource.slice(visibleReopenStart, hiddenResetEffectStart);
   const hiddenResetEffect = chartTapRadialMenuSource.slice(hiddenResetEffectStart, hiddenResetEffectEnd);
 
-  // Hiding only marks the menu hidden (and clears any stale native showNow layer). Opening resets the animation once and starts it once.
+  // Hiding only marks the menu hidden (and resets drag offset / any stale native showNow layer). Opening resets the animation once and starts it once.
   assertSourceContains(
     hiddenLayoutBranch,
-    /if \(!visible\) \{\s*wasVisibleRef\.current = false;\s*lastAnchorKeyRef\.current = 'hidden';(?:\s*if \(nativeOpenedAnchorRef\.current !== null\) \{[\s\S]*?pointerEvents:\s*'none'[\s\S]*?\})?\s*return;\s*\}/,
+    /if \(!visible\) \{\s*wasVisibleRef\.current = false;\s*lastAnchorKeyRef\.current = 'hidden';\s*resetDragOffset\(\);(?:\s*if \(nativeOpenedAnchorRef\.current !== null\) \{[\s\S]*?pointerEvents:\s*'none'[\s\S]*?\})?\s*return;\s*\}/,
     'the layout-critical close branch must only mark the retained radial hidden',
   );
 
@@ -2146,10 +2146,23 @@ test('native chart tap radial menu opens with a native-driven smooth entrance', 
     'the entire radial menu must scale and rotate together on one Android hardware layer',
   );
 
+  // Reanimated shared values are reserved for UI-thread Android drag repositioning;
+  // the recorded MT5 entrance animation itself must never use Reanimated timing/worklets,
+  // gradual content fade, or extra alpha composition.
+  const entranceStart = chartTapRadialMenuSource.indexOf('const startEntranceAnimation = React.useCallback');
+  const entranceEnd = chartTapRadialMenuSource.indexOf('const cancelHiddenResetFrame =', entranceStart);
+  assert.notEqual(entranceStart, -1);
+  assert.notEqual(entranceEnd, -1);
+  assert.doesNotMatch(
+    chartTapRadialMenuSource.slice(entranceStart, entranceEnd),
+    /Reanimated|useSharedValue|worklet/,
+    'the MT5 entrance animation must stay on React Native Animated with useNativeDriver',
+  );
+
   assert.doesNotMatch(
     chartTapRadialMenuSource,
-    /Reanimated|useSharedValue|executeOnUIRuntimeSync|withDelay|withTiming|CHART_TAP_MENU_OPEN_OPACITY_FROM|needsOffscreenAlphaCompositing|Animated\.parallel/,
-    'the recorded MT5 entrance must not use a Reanimated worklet, gradual content fade, or extra alpha composition',
+    /executeOnUIRuntimeSync|withDelay|withTiming|CHART_TAP_MENU_OPEN_OPACITY_FROM|needsOffscreenAlphaCompositing|Animated\.parallel/,
+    'the recorded MT5 entrance must not use a Reanimated timing worklet, gradual content fade, or extra alpha composition',
   );
 });
 
@@ -2187,10 +2200,10 @@ test('native chart supplies stable named callbacks for every radial destination'
     'the stable Scale callback must invoke the latest scale-menu action through its ref',
   );
 
-  // The menu gets all these named handlers as props.
+  // The menu gets all active radial destination handlers as props (Objects was removed from the 5-icon left arc).
   assertSourceContains(
     source,
-    /<ChartTapRadialMenu[\s\S]*onSelectTimeframe=\{handleTimeframeSelect\}[\s\S]*onOpenChartWindows=\{handleOpenChartWindows\}[\s\S]*onOpenObjects=\{handleRadialOpenObjects\}[\s\S]*onOpenDrawingTools=\{handleRadialOpenDrawingTools\}[\s\S]*onOpenIndicators=\{handleRadialOpenIndicators\}[\s\S]*onOpenSymbolPicker=\{handleRadialOpenSymbolPicker\}[\s\S]*onOpenScaleControls=\{handleRadialOpenChartScaleMenu\}/,
+    /<ChartTapRadialMenu[\s\S]*onSelectTimeframe=\{handleTimeframeSelect\}[\s\S]*onOpenChartWindows=\{handleOpenChartWindows\}[\s\S]*onOpenDrawingTools=\{handleRadialOpenDrawingTools\}[\s\S]*onOpenIndicators=\{handleRadialOpenIndicators\}[\s\S]*onOpenSymbolPicker=\{handleRadialOpenSymbolPicker\}[\s\S]*onOpenScaleControls=\{handleRadialOpenChartScaleMenu\}/,
     'the retained radial must receive named handlers for all existing destinations',
   );
 });

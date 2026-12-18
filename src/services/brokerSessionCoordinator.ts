@@ -86,6 +86,7 @@ import { resetAcceptedPendingOrderSymbolCache } from '../api/orders/placePending
 import { resetOrderCommandRealtimeCache } from '../api/orders/orderCommands';
 import { clearSuperAdminBrokerLogoCache } from '../api/superAdminBrokerLogos';
 import { clearTradeHistoryPrewarmState } from './tradeHistoryPrewarm';
+import { clearSyncedPushSessions } from './pushNativeAdapter';
 import { clearEconomicCalendarCache } from '../api/economicCalendar';
 import { clearAllReplayLiveTradingBlocks } from '../features/bar-replay/liveOrderGuard';
 import { useReplayStore } from '../features/bar-replay/useReplayStore';
@@ -286,16 +287,53 @@ const pickRestoreDirectoryMatch = (
 };
 
 // Revalidates a fast-path restored session against the live broker directory in the background
-// after the first visual frame paints (migrating SecureStore or bridge targets if infra changed).
+// after the first visual frame paints (aligning the local loopback bridge if it had not yet bound
+// during the 450 ms cold-start gate probe, and migrating SecureStore or bridge targets if infra changed).
 const reconcileRestoredBrokerSessionInBackground = async (
   manifest: ActiveBrokerSessionManifest,
   credentials: Awaited<ReturnType<typeof getStoredAuthSessionCredentials>>,
   capture: ActiveBrokerSessionCapture,
+  options?: { bridgeAlreadyLocked?: boolean },
 ): Promise<void> => {
   if (!credentials || !isCommittedBrokerSessionCurrent(capture)) {
     return;
   }
   try {
+    const isDirectCloudSession = !isLoopbackBrokerApiBase(manifest.apiBase);
+    let bridgeLocked = isDirectCloudSession || options?.bridgeAlreadyLocked === true;
+    if (!bridgeLocked && isCommittedBrokerSessionCurrent(capture)) {
+      const pollStartedAt = Date.now();
+      while (Date.now() - pollStartedAt < LOCAL_BRIDGE_READY_BUDGET_MS) {
+        if (!isCommittedBrokerSessionCurrent(capture)) return;
+        const attemptStartedAt = Date.now();
+        const remainingMs = LOCAL_BRIDGE_READY_BUDGET_MS - (attemptStartedAt - pollStartedAt);
+        if (remainingMs <= 0) break;
+        bridgeLocked = await isTcpBridgeOnBroker(manifest.brokerId, '', undefined, {
+          timeoutMs: Math.min(LOCAL_BRIDGE_POLL_TIMEOUT_MS, remainingMs),
+          caseInsensitive: true,
+          useStartupCache: false,
+        });
+        if (bridgeLocked) break;
+        const elapsedInAttempt = Date.now() - attemptStartedAt;
+        const remainingAfter = LOCAL_BRIDGE_READY_BUDGET_MS - (Date.now() - pollStartedAt);
+        if (elapsedInAttempt < 80 && remainingAfter > 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, Math.min(100, remainingAfter)));
+        }
+      }
+      if (!bridgeLocked && isCommittedBrokerSessionCurrent(capture)) {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 1500) : null;
+        try {
+          await switchTcpBroker({ broker_id: manifest.brokerId }, controller?.signal).catch(() => undefined);
+        } finally {
+          if (timer !== null) clearTimeout(timer);
+        }
+      }
+    }
+
+    if (!isCommittedBrokerSessionCurrent(capture)) {
+      return;
+    }
     const directory = await getBrokerDirectoryForBroker(manifest.brokerId, {
       skipAdditionalLogos: true,
     });
@@ -529,6 +567,7 @@ export const teardownBrokerSessionRuntime = async (): Promise<void> => {
   resetPendingOrdersSessionState();
   clearSuperAdminBrokerLogoCache();
   clearTradeHistoryPrewarmState();
+  clearSyncedPushSessions();
   clearOrderLatencyTelemetry();
   clearEconomicCalendarCache();
 
@@ -933,18 +972,14 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
       return failClosed('Stored broker credentials are missing or belong to another identity.');
     }
 
-    // Step 3: Fast-path verified local session activation vs. full directory revalidation.
-    // On deployed Play Store (#102) and App Store (#43) cold starts, the embedded Go TCP bridge
-    // already loads `client-config.json` with the active broker before JS boots. Probing local
-    // loopback `/api/tcp-client/status` (~2ms, zero internet I/O) confirms the bridge is already
-    // locked to `manifest.brokerId`, avoiding a 4,000ms cold SuperAdmin `:9100` network block
-    // before the Quotes screen paints. Directory revalidation & migration still run right after
-    // first paint in the background; if the bridge is NOT on `manifest.brokerId`, we fall back
-    // to full synchronous directory + `switchTcpBroker` validation below.
+    // Step 3: Cold-start S-F1 fast-path — cap the splash-gate probe strictly to the single
+    // 450 ms startup-cache read. If the bridge is already locked OR we hold a previously
+    // directory-validated SecureStore manifest, activate immediately and run any bridge bind
+    // polling, `switchTcpBroker`, and directory migration in `reconcileRestoredBrokerSessionInBackground`
+    // after the first visual frame paints.
     let deferredDirectoryReconcile = false;
     const isDirectCloudSession = !isLoopbackBrokerApiBase(manifest.apiBase);
-    const localProbeStartedAt = Date.now();
-    let bridgeAlreadyLockedToBroker = isDirectCloudSession
+    const bridgeAlreadyLockedToBroker = isDirectCloudSession
       ? true
       : await isTcpBridgeOnBroker(manifest.brokerId, '', undefined, {
         timeoutMs: 450,
@@ -952,30 +987,7 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
         useStartupCache: true,
       });
 
-    // Give slow Android `System.loadLibrary("rtx5tcp")` initialization up to 1,200ms total
-    // using short 300ms local loopback probes so a late native bind does not fall into the
-    // remote directory path unnecessarily.
-    if (!bridgeAlreadyLockedToBroker && !isDirectCloudSession) {
-      while (Date.now() - localProbeStartedAt < LOCAL_BRIDGE_READY_BUDGET_MS) {
-        const attemptStartedAt = Date.now();
-        const remainingMs = LOCAL_BRIDGE_READY_BUDGET_MS - (attemptStartedAt - localProbeStartedAt);
-        if (remainingMs <= 0) break;
-        bridgeAlreadyLockedToBroker = await isTcpBridgeOnBroker(manifest.brokerId, '', undefined, {
-          timeoutMs: Math.min(LOCAL_BRIDGE_POLL_TIMEOUT_MS, remainingMs),
-          caseInsensitive: true,
-          useStartupCache: false,
-        });
-        if (bridgeAlreadyLockedToBroker) break;
-        const elapsedInAttempt = Date.now() - attemptStartedAt;
-        const remainingAfter = LOCAL_BRIDGE_READY_BUDGET_MS - (Date.now() - localProbeStartedAt);
-        if (elapsedInAttempt < 80 && remainingAfter > 0) {
-          await new Promise<void>((resolve) => setTimeout(resolve, Math.min(100, remainingAfter)));
-        }
-      }
-    }
-
     const hasValidPersistedManifest = Boolean(manifest.brokerId && manifest.apiBase);
-    const offlineAtRestore = isOfflineSessionNetwork();
 
     // Helper for bounded local loopback switch on fallback paths so we never hang the splash screen
     // while still awaiting loopback alignment before activating session state.
@@ -990,11 +1002,8 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
       }
     };
 
-    if (bridgeAlreadyLockedToBroker || (offlineAtRestore && hasValidPersistedManifest)) {
+    if (bridgeAlreadyLockedToBroker || hasValidPersistedManifest) {
       deferredDirectoryReconcile = true;
-      if (!bridgeAlreadyLockedToBroker && !isDirectCloudSession) {
-        await switchTcpBrokerBounded(manifest.brokerId);
-      }
     } else {
       try {
         const DIRECTORY_RESTORE_RETRY_DELAYS_MS = [80, 250, 800, 1500] as const;
@@ -1141,6 +1150,7 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
             restoredManifestSnapshot,
             restoredCredentialsSnapshot,
             capture,
+            { bridgeAlreadyLocked: bridgeAlreadyLockedToBroker },
           );
         }
       });
@@ -1250,3 +1260,8 @@ brokerApi.setSessionInvalidationHandler((identity) =>
     identity.sessionEpoch,
   ),
 );
+
+// Register synchronous rotated-credential persister and feed-health rebind hook
+// so token rotation never awaits dynamic imports on the hot path.
+brokerApi.setCredentialReplacerHandler(replaceAuthSessionCredentials);
+brokerApi.setFeedHealthRebindHandler(rebindActiveBrokerFeedHealthSession);

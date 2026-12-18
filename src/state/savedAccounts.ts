@@ -35,8 +35,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 // Import `create` from Zustand to construct the saved-accounts store.
 import { create } from 'zustand';
 
-// Import Zustand persistence middleware to hydrate and save metadata to AsyncStorage.
-import { createJSONStorage, persist } from 'zustand/middleware';
+// Import Zustand persistence middleware types and helpers.
+import { persist, type PersistStorage, type StorageValue } from 'zustand/middleware';
+import { scheduleAfterVisualFrame } from '../utils/afterVisualFrame';
 
 // Import platform-safe SecureStore wrappers for reading, writing, and deleting account passwords.
 import {
@@ -250,15 +251,29 @@ const normalizeSavedAccount = (value: unknown): SavedAccount | null => {
   };
 };
 
+// Cap persisted saved accounts at 50 (LRU by `lastUsedAt`) so the AsyncStorage blob stays bounded.
+const MAX_SAVED_ACCOUNTS = 50;
+
+const capSavedAccountsLru = (accounts: readonly SavedAccount[]): SavedAccount[] => {
+  if (accounts.length <= MAX_SAVED_ACCOUNTS) {
+    return Array.isArray(accounts) ? [...accounts] : [];
+  }
+  return [...accounts]
+    .sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0))
+    .slice(0, MAX_SAVED_ACCOUNTS);
+};
+
 // Normalizes the persisted Zustand state payload during hydration so corrupt entries are dropped safely.
 const normalizeSavedAccountsPersistedState = (state: unknown): Pick<SavedAccountsState, 'accounts'> => {
   const accounts = asRecord(state).accounts;
 
   return {
     accounts: Array.isArray(accounts)
-      ? accounts
-          .map(normalizeSavedAccount)
-          .filter((account): account is SavedAccount => account !== null)
+      ? capSavedAccountsLru(
+          accounts
+            .map(normalizeSavedAccount)
+            .filter((account): account is SavedAccount => account !== null),
+        )
       : [],
   };
 };
@@ -273,12 +288,18 @@ const sleepSavedAccountsRetry = (ms: number): Promise<void> =>
 
 // Guards against a pre-hydration write (e.g. from an eager screen or login racing cold-start
 // hydration) overwriting persisted `savedAccounts` on disk with a partial subset, and serializes
-// AsyncStorage writes so `flushSavedAccountsPersistence()` can drain them before OTA reload.
+// AsyncStorage writes with latest-only post-frame coalescing so `JSON.stringify` stays off the tap turn
+// and `flushSavedAccountsPersistence()` can drain everything before OTA reload.
+type PersistedSavedAccountsState = Pick<SavedAccountsState, 'accounts'>;
+const SAVED_ACCOUNTS_WRITE_DEBOUNCE_MS = 120;
 let hasCompletedSavedAccountsHydration = false;
 let hasDeferredPreHydrationWrite = false;
 let hasTransientHydrationReadFailure = false;
 let savedAccountsWriteQueue: Promise<void> = Promise.resolve();
 const pendingSavedAccountsStorageWrites = new Set<Promise<unknown>>();
+const pendingSavedAccountsSnapshots = new Map<string, StorageValue<PersistedSavedAccountsState>>();
+let savedAccountsWriteDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let cancelSavedAccountsFrameFlush: (() => void) | null = null;
 
 const trackSavedAccountsStorageWrite = <T>(promise: Promise<T>): Promise<T> => {
   pendingSavedAccountsStorageWrites.add(promise);
@@ -298,9 +319,12 @@ const enqueueSavedAccountsStorageWrite = (operation: () => Promise<void>): Promi
 
 // If the initial AsyncStorage read failed transiently during OTA boot, re-read and merge
 // before writing so a subsequent upsert can never clobber existing accounts on disk.
-const persistSavedAccountsSafely = (name: string, serializedValue: string): Promise<void> =>
+const persistSavedAccountsSafely = (
+  name: string,
+  snapshot: StorageValue<PersistedSavedAccountsState>,
+): Promise<void> =>
   enqueueSavedAccountsStorageWrite(async () => {
-    let payloadToWrite = serializedValue;
+    let snapshotToWrite = snapshot;
     if (hasTransientHydrationReadFailure) {
       try {
         const diskRaw = await AsyncStorage.getItem(name);
@@ -308,13 +332,12 @@ const persistSavedAccountsSafely = (name: string, serializedValue: string): Prom
         if (diskRaw != null) {
           const parsedDisk = JSON.parse(diskRaw);
           const diskAccounts = normalizeSavedAccountsPersistedState(parsedDisk?.state ?? parsedDisk).accounts;
-          const parsedIncoming = JSON.parse(serializedValue);
-          const incomingAccounts = normalizeSavedAccountsPersistedState(parsedIncoming?.state ?? parsedIncoming).accounts;
+          const incomingAccounts = normalizeSavedAccountsPersistedState(snapshot?.state ?? snapshot).accounts;
           const merged = mergeHydratedSavedAccounts(diskAccounts, incomingAccounts);
-          payloadToWrite = JSON.stringify({
+          snapshotToWrite = {
             state: { accounts: merged },
-            version: typeof parsedIncoming?.version === 'number' ? parsedIncoming.version : 0,
-          });
+            version: typeof snapshot?.version === 'number' ? snapshot.version : 0,
+          };
           if (merged.length > incomingAccounts.length) {
             useSavedAccounts.setState({ accounts: merged });
           }
@@ -328,8 +351,46 @@ const persistSavedAccountsSafely = (name: string, serializedValue: string): Prom
         }
       }
     }
-    await AsyncStorage.setItem(name, payloadToWrite);
+    await AsyncStorage.setItem(name, JSON.stringify(snapshotToWrite));
   });
+
+const flushPendingSavedAccountsSnapshots = (): Promise<void> => {
+  if (savedAccountsWriteDebounceTimer !== null) {
+    clearTimeout(savedAccountsWriteDebounceTimer);
+    savedAccountsWriteDebounceTimer = null;
+  }
+  cancelSavedAccountsFrameFlush?.();
+  cancelSavedAccountsFrameFlush = null;
+
+  if (pendingSavedAccountsSnapshots.size === 0) {
+    return savedAccountsWriteQueue;
+  }
+
+  const batch = Array.from(pendingSavedAccountsSnapshots.entries());
+  pendingSavedAccountsSnapshots.clear();
+  let lastPromise: Promise<void> = savedAccountsWriteQueue;
+  for (const [name, snapshot] of batch) {
+    lastPromise = persistSavedAccountsSafely(name, snapshot);
+  }
+  return lastPromise;
+};
+
+const scheduleSavedAccountsWriteFlush = (): void => {
+  if (savedAccountsWriteDebounceTimer !== null) {
+    clearTimeout(savedAccountsWriteDebounceTimer);
+  }
+  cancelSavedAccountsFrameFlush?.();
+  cancelSavedAccountsFrameFlush = null;
+
+  savedAccountsWriteDebounceTimer = setTimeout(() => {
+    savedAccountsWriteDebounceTimer = null;
+    cancelSavedAccountsFrameFlush = scheduleAfterVisualFrame(() => {
+      cancelSavedAccountsFrameFlush = null;
+      void flushPendingSavedAccountsSnapshots().catch(() => undefined);
+    });
+  }, SAVED_ACCOUNTS_WRITE_DEBOUNCE_MS);
+  (savedAccountsWriteDebounceTimer as { unref?: () => void }).unref?.();
+};
 
 // Merges persisted `savedAccounts` with any in-memory entries written before hydration finished,
 // so neither persisted accounts nor newly saved passwords/accounts are ever dropped on OTA reload.
@@ -393,7 +454,7 @@ export const mergeHydratedSavedAccounts = (
     });
   }
 
-  return Array.from(mergedByKey.values());
+  return capSavedAccountsLru(Array.from(mergedByKey.values()));
 };
 
 // Create the persisted `useSavedAccounts` Zustand store.
@@ -453,7 +514,7 @@ export const useSavedAccounts = create<SavedAccountsState>()(
               || (existing ? existing.hasCredentials : savedCredentialKeys.has(accountKey)),
           };
 
-          return { accounts: [merged, ...others] };
+          return { accounts: capSavedAccountsLru([merged, ...others]) };
         });
 
         // Record an informational or success entry in the local terminal journal.
@@ -527,8 +588,9 @@ export const useSavedAccounts = create<SavedAccountsState>()(
 
       // Corrupt-data tolerant without wiping valid accounts on transient SQLite/OTA lock errors:
       // retries transient native `AsyncStorage.getItem` failures and only clears storage on genuine
-      // JSON `SyntaxError`. Pre-hydration writes are buffered until merged hydration completes.
-      storage: createJSONStorage(() => ({
+      // JSON `SyntaxError`. Pre-hydration writes are buffered until merged hydration completes, and
+      // post-hydration writes coalesce off the caller stack via a debounced, latest-only queue.
+      storage: {
         getItem: async (name) => {
           let value: string | null = null;
           let readSucceeded = false;
@@ -555,8 +617,7 @@ export const useSavedAccounts = create<SavedAccountsState>()(
           if (value == null) return null;
 
           try {
-            JSON.parse(value);
-            return value;
+            return JSON.parse(value) as StorageValue<PersistedSavedAccountsState>;
           } catch (error) {
             console.error('[SavedAccounts] Ignoring unreadable persisted accounts', error);
             if (error instanceof SyntaxError) {
@@ -568,12 +629,16 @@ export const useSavedAccounts = create<SavedAccountsState>()(
         setItem: (name, value) => {
           if (!hasCompletedSavedAccountsHydration) {
             hasDeferredPreHydrationWrite = true;
-            return Promise.resolve();
+            return;
           }
-          return persistSavedAccountsSafely(name, value);
+          pendingSavedAccountsSnapshots.set(name, value);
+          scheduleSavedAccountsWriteFlush();
         },
-        removeItem: (name) => enqueueSavedAccountsStorageWrite(() => AsyncStorage.removeItem(name)),
-      })),
+        removeItem: (name) => {
+          pendingSavedAccountsSnapshots.delete(name);
+          return enqueueSavedAccountsStorageWrite(() => AsyncStorage.removeItem(name));
+        },
+      } satisfies PersistStorage<PersistedSavedAccountsState>,
 
       // Persist only the `accounts` array (excluding transient flags like `hasHydrated`).
       partialize: (state) => ({ accounts: state.accounts }),
@@ -597,10 +662,11 @@ export const useSavedAccounts = create<SavedAccountsState>()(
         if (hasDeferredPreHydrationWrite) {
           hasDeferredPreHydrationWrite = false;
           const mergedAccounts = useSavedAccounts.getState().accounts;
-          void persistSavedAccountsSafely(
-            STORAGE_KEY,
-            JSON.stringify({ state: { accounts: mergedAccounts }, version: 0 }),
-          ).catch(() => undefined);
+          pendingSavedAccountsSnapshots.set(STORAGE_KEY, {
+            state: { accounts: mergedAccounts },
+            version: 0,
+          });
+          scheduleSavedAccountsWriteFlush();
         }
       },
     },
@@ -613,10 +679,19 @@ export const useSavedAccounts = create<SavedAccountsState>()(
  */
 export const awaitSavedAccountsHydrated = async (timeoutMs = 1500): Promise<void> => {
   if (hasTransientHydrationReadFailure && typeof useSavedAccounts.persist?.rehydrate === 'function') {
-    await Promise.race([
-      Promise.resolve(useSavedAccounts.persist.rehydrate()).catch(() => undefined),
-      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
-    ]);
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        Promise.resolve(useSavedAccounts.persist.rehydrate()).catch(() => undefined),
+        new Promise<void>((resolve) => {
+          retryTimer = setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+      }
+    }
     return;
   }
   if (useSavedAccounts.getState().hasHydrated || useSavedAccounts.persist?.hasHydrated?.()) {
@@ -649,11 +724,12 @@ export async function flushSavedAccountsPersistence(): Promise<void> {
   if (hasDeferredPreHydrationWrite && hasCompletedSavedAccountsHydration) {
     hasDeferredPreHydrationWrite = false;
     const mergedAccounts = useSavedAccounts.getState().accounts;
-    await persistSavedAccountsSafely(
-      STORAGE_KEY,
-      JSON.stringify({ state: { accounts: mergedAccounts }, version: 0 }),
-    ).catch(() => undefined);
+    pendingSavedAccountsSnapshots.set(STORAGE_KEY, {
+      state: { accounts: mergedAccounts },
+      version: 0,
+    });
   }
+  await flushPendingSavedAccountsSnapshots().catch(() => undefined);
   if (pendingSavedAccountsStorageWrites.size === 0) return;
   await Promise.allSettled(Array.from(pendingSavedAccountsStorageWrites));
 }

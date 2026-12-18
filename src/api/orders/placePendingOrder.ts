@@ -344,12 +344,6 @@ export const placePendingOrder = async (
       // The final body: request ID + order fields.
       const body = { client_order_id: clientOrderId, ...fields };
 
-      // The body as JSON text.
-      const serializedBody = JSON.stringify(body);
-
-      // Log the body (only when diagnostics are on).
-      logOrderDiagnostic('[RTX5 Pending Order] POST /orders/pending body:', serializedBody);
-
       // Start the timer.
       const startedAtMs = getApiLatencyNow();
 
@@ -395,46 +389,54 @@ export const placePendingOrder = async (
             : undefined;
 
         // STEP 3: try the fast binary TCP connection first...
-        response =
-          (!hasBinaryUnsupportedExtras
-            ? await executeBinaryOrderAsHttpResponse(
-                {
-                  action: BIN_ACTION_PLACE_PENDING,
-                  side: binSide,
-                  subType: binSubType,
-                  login: fieldsRecord.account_login as number | string,
-                  volume: fieldsRecord.volume as number | string,
-                  price: fieldsRecord.price as number | string,
-                  stopLimitPrice: fieldsRecord.price_limit as number | string | undefined,
-                  sl: fieldsRecord.sl as number | string | null | undefined,
-                  tp: fieldsRecord.tp as number | string | null | undefined,
-                  expiration: (fieldsRecord.expiry as number | null | undefined) ?? 0,
-                  symbol: canonicalSymbol,
-                  clientOrderId,
-                  ...(binaryComment !== undefined ? { comment: binaryComment } : {}),
-                  ...(binaryTrailingStop !== undefined ? { trailingStop: binaryTrailingStop } : {}),
-                  ...(binaryTrailingStep !== undefined ? { trailingStep: binaryTrailingStep } : {}),
-                  timeType: pendingTimeTypeCode(fieldsRecord.time_in_force as PendingTimeInForce | undefined),
-                  ...(typeof fieldsRecord.execution_policy === 'string' && fieldsRecord.execution_policy in ORDER_FILL_POLICY_CODES
-                    ? { fillPolicyCode: ORDER_FILL_POLICY_CODES[fieldsRecord.execution_policy as OrderFillPolicy] }
-                    : {}),
-                },
-                {
-                  timeoutMs: 35_000,
-                  allowAmbiguousFallback: false,
-                },
-              )
-            : null) ??
-          // ...when it is not available (null), send the normal HTTPS request. The
-          // "Idempotency-Key" header holds the same request ID. The request is not sent again
+        response = !hasBinaryUnsupportedExtras
+          ? await executeBinaryOrderAsHttpResponse(
+              {
+                action: BIN_ACTION_PLACE_PENDING,
+                side: binSide,
+                subType: binSubType,
+                login: fieldsRecord.account_login as number | string,
+                volume: fieldsRecord.volume as number | string,
+                price: fieldsRecord.price as number | string,
+                stopLimitPrice: fieldsRecord.price_limit as number | string | undefined,
+                sl: fieldsRecord.sl as number | string | null | undefined,
+                tp: fieldsRecord.tp as number | string | null | undefined,
+                expiration: (fieldsRecord.expiry as number | null | undefined) ?? 0,
+                symbol: canonicalSymbol,
+                clientOrderId,
+                ...(binaryComment !== undefined ? { comment: binaryComment } : {}),
+                ...(binaryTrailingStop !== undefined ? { trailingStop: binaryTrailingStop } : {}),
+                ...(binaryTrailingStep !== undefined ? { trailingStep: binaryTrailingStep } : {}),
+                timeType: pendingTimeTypeCode(fieldsRecord.time_in_force as PendingTimeInForce | undefined),
+                ...(typeof fieldsRecord.execution_policy === 'string' && fieldsRecord.execution_policy in ORDER_FILL_POLICY_CODES
+                  ? { fillPolicyCode: ORDER_FILL_POLICY_CODES[fieldsRecord.execution_policy as OrderFillPolicy] }
+                  : {}),
+              },
+              {
+                timeoutMs: 35_000,
+                allowAmbiguousFallback: false,
+              },
+            )
+          : null;
+
+        if (!response) {
+          // ...when the binary fast lane is not available, serialize the JSON body and send HTTPS.
+          // The "Idempotency-Key" header holds the same request ID. The request is not sent again
           // automatically after a token refresh, because the order may already have been placed.
-          (await apiClient('/orders/pending', {
+          const serializedBody = JSON.stringify(body);
+          if (ORDER_DIAGNOSTICS_ENABLED) {
+            logOrderDiagnostic('[RTX5 Pending Order] POST /orders/pending body:', serializedBody);
+          }
+          response = await apiClient('/orders/pending', {
             method: 'POST',
             headers: { 'Idempotency-Key': clientOrderId },
             body: serializedBody,
             timeoutMs: 35_000,
             replayAfterAuthRefresh: false,
-          }));
+          });
+        } else if (ORDER_DIAGNOSTICS_ENABLED) {
+          logOrderDiagnostic('[RTX5 Pending Order] binary TCP pending order body:', JSON.stringify(body));
+        }
 
         // Read the answer body (an empty object when it is not JSON).
         const raw = await response.json().catch(() => ({}));

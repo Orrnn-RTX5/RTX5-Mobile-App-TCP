@@ -50,7 +50,7 @@ import { Screen } from '../../ui/components/Screen';
 import { useTheme } from '../../ui/theme/useTheme';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useTranslation } from '../../i18n/useTranslation';
-import { makeLoginAccountStyles } from './loginAccountStyles';
+import { makeChoiceSheetStyles, makeLoginAccountStyles } from './loginAccountStyles';
 import { makeBrokerAccountStyles } from './brokerAccountStyles';
 import {
   LOGIN_KEYBOARD_SCROLL_EPSILON_PX,
@@ -58,8 +58,8 @@ import {
   resolveLoginIosVisibleKeyboardHeight,
   resolveLoginKeyboardScrollOffset,
 } from './loginKeyboardAvoidance';
-import { useAutofillHighlightReset } from './autofillHighlightReset';
-import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+import { FALLBACK_CARET_BLINK_MS, useAutofillHighlightReset } from './autofillHighlightReset';
+import { useAppForeground } from '../../hooks/useAppForeground';
 
 // Inputs, visual mode flags, and action callbacks supplied by GuestFlowHost
 // (or by LoginAccountLaunchCover when rendered in display-only preview mode).
@@ -68,7 +68,7 @@ type Props = {
   brokerId: string; brokerName: string; serverName: string; logoUrl?: string;
   identity: string; password: string; remember: boolean;
   onIdentityChange: (value: string) => void; onPasswordChange: (value: string) => void; onRememberChange: (value: boolean) => void;
-  explanation?: string; error?: string; retryMessage?: string; recoveryUrl?: unknown;
+  explanation?: string; error?: string; retryMessage?: React.ReactNode; recoveryUrl?: unknown;
   busy: boolean; hydrating: boolean; disabled: boolean; demoAllowed: boolean;
   onSubmit: () => void; onDemo: () => void; onBack: () => void; onChangeBroker: () => void;
 
@@ -207,6 +207,27 @@ const runChoiceSheetCloseOnUI = (
   );
 };
 
+// Isolated blinking caret leaf so the 530 ms Android empty-shield blink never
+// re-renders the surrounding LoginAccountScreen form.
+const FallbackBlinkingCaret = React.memo(function FallbackBlinkingCaret({ style }: { style: any }) {
+  const appForeground = useAppForeground();
+  const [visible, setVisible] = useState(true);
+
+  useEffect(() => {
+    if (!appForeground) {
+      setVisible(true);
+      return;
+    }
+    setVisible(true);
+    const interval = setInterval(() => {
+      setVisible((prev) => !prev);
+    }, FALLBACK_CARET_BLINK_MS);
+    return () => clearInterval(interval);
+  }, [appForeground]);
+
+  return visible ? <View pointerEvents="none" style={style} /> : null;
+});
+
 /**
  * Animated bottom choice sheet ("Trading Account Required") shown when a
  * logged-out guest taps Buy/Sell. Waits for Android's translucent `<Modal>`
@@ -225,15 +246,18 @@ function TradeAccountChoiceSheet({
   onChooseLogin,
   onBack,
 }: TradeAccountChoiceSheetProps) {
-  const sheetSurface = isDark ? T.glass2 : '#FFFFFF';
-  const rowTileBg = isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC';
-  const rowPressedBg = isDark ? 'rgba(255,255,255,0.08)' : '#EEF2F6';
-  const backdropTint = isDark ? 'rgba(0,0,0,0.42)' : 'rgba(0,0,0,0.20)';
+  const choiceStyles = makeChoiceSheetStyles(T, isDark);
 
   // Keep bottom/top safe-area insets stable from Frame 0 so a freshly mounted
   // Modal SafeAreaProvider never transiently collapses paddingBottom to 0.
   const stableInsets = resolveStableChoiceSheetInsets(insets, initialWindowMetrics?.insets);
   const defaultEntryTranslateY = resolveChoiceSheetEntryTranslateY(0, height);
+  const cardInsetStyle = useMemo(() => ({
+    maxHeight: Math.max(220, height - stableInsets.top - 16),
+    paddingBottom: Math.max(stableInsets.bottom + 10, 18),
+    paddingLeft: stableInsets.left,
+    paddingRight: stableInsets.right,
+  }), [height, stableInsets.bottom, stableInsets.left, stableInsets.right, stableInsets.top]);
 
   const backdropOpacity = useSharedValue(0);
   const sheetVisibility = useSharedValue(0);
@@ -378,13 +402,12 @@ function TradeAccountChoiceSheet({
   return (
     <View
       onLayout={handleRootLayout}
-      style={{ flex: 1, justifyContent: 'flex-end', overflow: 'hidden' }}
+      style={choiceStyles.root}
     >
       <Reanimated.View
         pointerEvents="none"
         style={[
-          StyleSheet.absoluteFillObject,
-          { backgroundColor: backdropTint },
+          choiceStyles.backdrop,
           backdropAnimatedStyle,
         ]}
       />
@@ -397,46 +420,30 @@ function TradeAccountChoiceSheet({
       <Reanimated.View
         onLayout={handleCardLayout}
         style={[
-          {
-            width: '100%',
-            maxHeight: Math.max(220, height - stableInsets.top - 16),
-            backgroundColor: sheetSurface,
-            borderTopLeftRadius: 18,
-            borderTopRightRadius: 18,
-            borderTopWidth: 1,
-            borderColor: T.border,
-            paddingTop: 10,
-            paddingBottom: Math.max(stableInsets.bottom + 10, 18),
-            paddingLeft: stableInsets.left,
-            paddingRight: stableInsets.right,
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: -8 },
-            shadowOpacity: isDark ? 0.36 : 0.12,
-            shadowRadius: 20,
-            elevation: 18,
-          },
+          choiceStyles.card,
+          cardInsetStyle,
           sheetAnimatedStyle,
         ]}
       >
-        <View style={{ alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: T.border, marginBottom: 14 }} />
+        <View style={choiceStyles.handle} />
         <ScrollView bounces={false} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'}>
-          <View style={{ paddingHorizontal: 18, paddingBottom: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: T.border }}>
-            <Text style={{ color: T.text, fontSize: FONT_SIZE.titleSm, fontWeight: FONT_WEIGHT.semibold }} numberOfLines={2}>{t('Trading Account Required')}</Text>
-            <Text style={{ color: T.textSub, fontSize: FONT_SIZE.md, lineHeight: 18, marginTop: 6 }}>{t('Select how you want to continue with')} {visibleServerName}.</Text>
+          <View style={choiceStyles.header}>
+            <Text style={choiceStyles.title} numberOfLines={2}>{t('Trading Account Required')}</Text>
+            <Text style={choiceStyles.subtitle}>{t('Select how you want to continue with')} {visibleServerName}.</Text>
           </View>
-          <View style={{ paddingHorizontal: 14, paddingTop: 12, gap: 8 }}>
-            <Pressable activateOnPressIn={Platform.OS !== 'ios'} accessibilityRole="button" disabled={busy} onPress={onDemo} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', minHeight: 58, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: pressed ? rowPressedBg : rowTileBg, borderWidth: 1, borderColor: T.border }]}>
-              <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: isDark ? 'rgba(59,130,246,0.16)' : 'rgba(37,99,235,0.10)', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}><Ionicons name="school-outline" size={20} color={T.trading.buy.primary} /></View>
-              <View style={{ flex: 1 }}><Text style={{ color: T.text, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold }}>{t('Create Demo Account')}</Text><Text style={{ color: T.textSub, fontSize: FONT_SIZE.sm, marginTop: 2 }} numberOfLines={1}>{t('Instant virtual funds for risk-free trading')}</Text></View>
+          <View style={choiceStyles.actions}>
+            <Pressable activateOnPressIn={Platform.OS !== 'ios'} accessibilityRole="button" disabled={busy} onPress={onDemo} style={({ pressed }) => [choiceStyles.rowBase, pressed && choiceStyles.rowPressed]}>
+              <View style={choiceStyles.rowDemoIcon}><Ionicons name="school-outline" size={20} color={T.trading.buy.primary} /></View>
+              <View style={choiceStyles.rowTextCol}><Text style={choiceStyles.rowTitle}>{t('Create Demo Account')}</Text><Text style={choiceStyles.rowSub} numberOfLines={1}>{t('Instant virtual funds for risk-free trading')}</Text></View>
               <Ionicons name="chevron-forward" size={18} color={T.textSub} />
             </Pressable>
-            <Pressable activateOnPressIn={Platform.OS !== 'ios'} accessibilityRole="button" disabled={busy} onPress={onChooseLogin} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', minHeight: 58, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: pressed ? rowPressedBg : rowTileBg, borderWidth: 1, borderColor: T.border }]}>
-              <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : '#E2E8F0', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}><Ionicons name="log-in-outline" size={20} color={T.text} /></View>
-              <View style={{ flex: 1 }}><Text style={{ color: T.text, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold }}>{t('Login')}</Text><Text style={{ color: T.textSub, fontSize: FONT_SIZE.sm, marginTop: 2 }} numberOfLines={1}>{t('Sign in to an existing trading account')}</Text></View>
+            <Pressable activateOnPressIn={Platform.OS !== 'ios'} accessibilityRole="button" disabled={busy} onPress={onChooseLogin} style={({ pressed }) => [choiceStyles.rowBase, pressed && choiceStyles.rowPressed]}>
+              <View style={choiceStyles.rowLoginIcon}><Ionicons name="log-in-outline" size={20} color={T.text} /></View>
+              <View style={choiceStyles.rowTextCol}><Text style={choiceStyles.rowTitle}>{t('Login')}</Text><Text style={choiceStyles.rowSub} numberOfLines={1}>{t('Sign in to an existing trading account')}</Text></View>
               <Ionicons name="chevron-forward" size={18} color={T.textSub} />
             </Pressable>
-            <Pressable activateOnPressIn={Platform.OS !== 'ios'} accessibilityRole="button" disabled={busy} onPress={handleDismiss} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 48, paddingHorizontal: 14, borderRadius: 12, marginTop: 2, backgroundColor: pressed ? rowPressedBg : 'transparent', borderWidth: 1, borderColor: T.border }]}>
-              <Text style={{ color: T.textSub, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.medium }}>{t('Keep without login')}</Text>
+            <Pressable activateOnPressIn={Platform.OS !== 'ios'} accessibilityRole="button" disabled={busy} onPress={handleDismiss} style={({ pressed }) => [choiceStyles.dismissRow, pressed && choiceStyles.rowPressed]}>
+              <Text style={choiceStyles.dismissText}>{t('Keep without login')}</Text>
             </Pressable>
           </View>
         </ScrollView>
@@ -447,6 +454,10 @@ function TradeAccountChoiceSheet({
 
 /** Previous login and broker-account layouts; transport belongs to GuestFlowHost. */
 export function LoginAccountScreen(props: Props) {
+  return <MemoLoginAccountScreen {...props} />;
+}
+
+const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props: Props) {
   const T = useTheme(); const isDark = useIsDarkTheme(); const insets = useSafeAreaInsets();
   const stableInsets = resolveStableChoiceSheetInsets(insets, initialWindowMetrics?.insets);
   const { width, height, fontScale } = useWindowDimensions(); const { t } = useTranslation();
@@ -763,8 +774,17 @@ export function LoginAccountScreen(props: Props) {
   };
 
   // Compute 2-letter monogram fallback initials and strip raw IP:port addresses from server labels.
-  const initials = props.brokerName.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
+  const initials = useMemo(
+    () => props.brokerName.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase(),
+    [props.brokerName],
+  );
   const hasLogo = Boolean(props.logoUrl && !logoFailed);
+  const brokerLogoSource = useMemo(() => (props.logoUrl ? { uri: props.logoUrl } : undefined), [props.logoUrl]);
+  const handleLogoError = useCallback(() => setLogoFailed(true), []);
+  const handleTogglePassword = useCallback(() => setShowPassword(value => !value), []);
+  const handleRememberPress = useCallback(() => props.onRememberChange(!props.remember), [props.onRememberChange, props.remember]);
+  const handleChooseLogin = useCallback(() => (props.onChooseLogin ?? props.onSubmit)(), [props.onChooseLogin, props.onSubmit]);
+  const handleFocusPassword = useCallback(() => passwordInput.current?.focus(), []);
   const visibleServerName = useMemo(() => {
     const cleaned = String(props.serverName || '')
       .replace(/\s*\((?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\)\s*/g, '')
@@ -779,23 +799,23 @@ export function LoginAccountScreen(props: Props) {
   }, [props.brokerId, props.brokerName, props.serverName]);
 
   // Open the broker's HTTPS password recovery webpage, or show a helpful fallback alert.
-  const recovery = () => {
+  const recovery = useCallback(() => {
     if (typeof props.recoveryUrl === 'string' && /^https:\/\//.test(props.recoveryUrl)) void Linking.openURL(props.recoveryUrl);
     else Alert.alert(t('Forgot password?'), t('Contact your broker for account recovery.'));
-  };
+  }, [props.recoveryUrl, t]);
 
   // Shared inline feedback banners (pending order draft explanation, errors, rate-limit countdown).
   const feedback = <>
-    {props.explanation ? <Text style={{ color: T.textSub, fontSize: FONT_SIZE.base, lineHeight: 20, marginBottom: 16 }}>{props.explanation}</Text> : null}
-    {props.error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: T.trading.sell.primary, marginBottom: 12 }}>{props.error}</Text> : null}
-    {props.retryMessage ? <Text accessibilityLiveRegion="polite" style={{ color: T.textSub, marginBottom: 12 }}>{props.retryMessage}</Text> : null}
+    {props.explanation ? <Text style={loginStyles.feedbackExplanation}>{props.explanation}</Text> : null}
+    {props.error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={loginStyles.feedbackError}>{props.error}</Text> : null}
+    {props.retryMessage ? <Text accessibilityLiveRegion="polite" style={loginStyles.feedbackRetry}>{props.retryMessage}</Text> : null}
   </>;
 
   // Reusable pieces shared between the broker-branded and standard login screens:
   // loading spinner, password eye button, remember-password checkbox, and credential input box.
   const submitContent = props.busy ? <ActivityIndicator accessibilityLabel={t(props.hydrating ? 'Loading account and trading policy' : 'Submitting authentication')} color="#fff" /> : null;
-  const eye = (style: any) => <Pressable accessibilityRole="button" accessibilityLabel={t(showPassword ? 'Hide password' : 'Show password')} style={style} onPress={() => setShowPassword(value => !value)} hitSlop={15}><Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={21} color={T.textSub} /></Pressable>;
-  const remember = (styles: typeof loginStyles | typeof brokerStyles, label: string) => <Pressable style={styles.checkboxRow} accessibilityRole="checkbox" accessibilityLabel={t(label)} accessibilityState={{ checked: props.remember, disabled: props.busy }} disabled={props.busy} onPress={() => props.onRememberChange(!props.remember)} hitSlop={10}>
+  const eye = (style: any) => <Pressable accessibilityRole="button" accessibilityLabel={t(showPassword ? 'Hide password' : 'Show password')} style={style} onPress={handleTogglePassword} hitSlop={15}><Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={21} color={T.textSub} /></Pressable>;
+  const remember = (styles: typeof loginStyles | typeof brokerStyles, label: string) => <Pressable style={styles.checkboxRow} accessibilityRole="checkbox" accessibilityLabel={t(label)} accessibilityState={{ checked: props.remember, disabled: props.busy }} disabled={props.busy} onPress={handleRememberPress} hitSlop={10}>
     <Ionicons name={props.remember ? 'checkbox' : 'square-outline'} size={24} color={props.remember ? T.trading.buy.primary : T.textSub} /><Text style={styles.checkboxText}>{t(label)}</Text>
   </Pressable>;
 
@@ -804,15 +824,15 @@ export function LoginAccountScreen(props: Props) {
     const shieldStyle = autofillReset.getFieldShieldStyle(key);
     const showFallbackCaret = autofillReset.showFieldFallbackCaret(key);
 
-    return <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
-      {showFallbackCaret ? <View pointerEvents="none" style={{ position: 'absolute', left: 1, width: 2, height: 22, borderRadius: 1, backgroundColor: T.accent }} /> : null}
+    return <View style={loginStyles.inputFlexWrap}>
+      {showFallbackCaret ? <FallbackBlinkingCaret style={loginStyles.fallbackCaret} /> : null}
       <TextInput key={autofillReset.getFieldKey(key)} ref={key === 'password' ? passwordInput : identityInput} style={shieldStyle ? [style, shieldStyle] : style} value={fieldValue} onChangeText={next => {
         if (key === 'identity') props.onIdentityChange(next); else props.onPasswordChange(next);
         autofillReset.handleFieldChange(key, next);
       }}
         accessibilityLabel={t(key === 'identity' ? 'Account login or username' : 'Password')} editable={!props.busy && !props.preview} importantForAutofill="no" autoCapitalize="none" autoCorrect={false} spellCheck={false} disableFullscreenUI
         secureTextEntry={key === 'password' && !showPassword} textContentType="none" autoComplete="off"
-        onFocus={() => { autofillReset.handleFieldFocus(key); focus(key); }} onBlur={() => { blur(key); autofillReset.handleFieldBlur(key); }} returnKeyType={key === 'identity' ? 'next' : 'done'} onSubmitEditing={key === 'identity' ? () => passwordInput.current?.focus() : props.onSubmit} selectionColor={T.accent} cursorColor={T.accent} underlineColorAndroid="transparent" />
+        onFocus={() => { autofillReset.handleFieldFocus(key); focus(key); }} onBlur={() => { blur(key); autofillReset.handleFieldBlur(key); }} returnKeyType={key === 'identity' ? 'next' : 'done'} onSubmitEditing={key === 'identity' ? handleFocusPassword : props.onSubmit} selectionColor={T.accent} cursorColor={T.accent} underlineColorAndroid="transparent" />
     </View>;
   };
 
@@ -844,7 +864,7 @@ export function LoginAccountScreen(props: Props) {
         visibleServerName={visibleServerName}
         busy={props.busy}
         onDemo={props.onDemo}
-        onChooseLogin={() => (props.onChooseLogin ?? props.onSubmit)()}
+        onChooseLogin={handleChooseLogin}
         onBack={props.onBack}
       />
     );
@@ -858,10 +878,10 @@ export function LoginAccountScreen(props: Props) {
     return <Screen><View style={styles.page}>
       {webAutofillStyle}
       <View style={styles.header}><Pressable activateOnPressIn activateOnTouchStart accessibilityRole="button" accessibilityLabel={t('Back')} style={styles.iconBtn} onPress={props.onBack} hitSlop={15}><Ionicons name="arrow-back" size={26} color={T.text} /></Pressable><Text accessibilityRole="header" style={styles.headerTitle} numberOfLines={1}>{props.brokerName}</Text></View>
-      <KeyboardAvoidingView style={[styles.container, iosBrokerKeyboardBottomPadding > 0 ? { paddingBottom: iosBrokerKeyboardBottomPadding } : null]} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
+      <KeyboardAvoidingView style={[styles.container, iosBrokerKeyboardBottomPadding > 0 ? { paddingBottom: iosBrokerKeyboardBottomPadding } : null]} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'padding'}>
         <ScrollView ref={scroll} style={styles.scrollViewport} onLayout={handleScrollViewportLayout} onContentSizeChange={handleScrollContentSizeChange} onScroll={handleScroll} scrollEventThrottle={16} contentContainerStyle={[styles.scrollContent, iosKeyboardHeight > 0 ? { paddingBottom: 60 } : null]} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
           <View style={styles.brokerSummaryCard}><View style={styles.brokerSummaryTop}>
-            <View style={[styles.brokerLogoMark, hasLogo && { backgroundColor: 'transparent', borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)' }]}>{hasLogo ? <Image key={props.logoUrl} source={{ uri: props.logoUrl }} style={styles.brokerLogoImage} resizeMode="contain" resizeMethod={Platform.OS === 'android' ? 'resize' : undefined} onError={() => setLogoFailed(true)} /> : <Text style={styles.brokerLogoText}>{initials}</Text>}</View>
+            <View style={[styles.brokerLogoMark, hasLogo && loginStyles.brokerLogoHasImage]}>{hasLogo && brokerLogoSource ? <Image key={props.logoUrl} source={brokerLogoSource} style={styles.brokerLogoImage} resizeMode="contain" resizeMethod={Platform.OS === 'android' ? 'resize' : undefined} onError={handleLogoError} /> : <Text style={styles.brokerLogoText}>{initials}</Text>}</View>
             <View style={styles.brokerSummaryBody}><View style={styles.brokerKickerRow}><Text style={styles.brokerEyebrow}>{t('Selected broker')}</Text></View>
               <Text style={styles.brokerName} numberOfLines={1}>{props.brokerName}</Text>
             </View>
@@ -888,7 +908,7 @@ export function LoginAccountScreen(props: Props) {
   // Login ID & Password inputs, Remember me toggle, and register-demo link.
   const styles = loginStyles;
 
-  return <KeyboardAvoidingView style={[styles.bg, iosLoginKeyboardBottomPadding > 0 ? { paddingBottom: iosLoginKeyboardBottomPadding } : null]} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
+  return <KeyboardAvoidingView style={[styles.bg, iosLoginKeyboardBottomPadding > 0 ? { paddingBottom: iosLoginKeyboardBottomPadding } : null]} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'padding'}>
     {webAutofillStyle}
     <View style={styles.headerRow}><Pressable activateOnPressIn activateOnTouchStart accessibilityRole="button" accessibilityLabel={t('Back')} style={styles.backBtn} onPress={props.onBack}><Ionicons name="arrow-back" size={24} color={T.text} /></Pressable><Text accessibilityRole="header" style={styles.headerTitle}>{t('Login Account')}</Text></View>
     <ScrollView ref={scroll} style={styles.container} onLayout={handleScrollViewportLayout} onContentSizeChange={handleScrollContentSizeChange} onScroll={handleScroll} scrollEventThrottle={16} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
@@ -896,7 +916,7 @@ export function LoginAccountScreen(props: Props) {
       <View style={styles.formContainer} onLayout={event => { positions.current.form = event.nativeEvent.layout.y; heights.current.form = event.nativeEvent.layout.height; }}>
         {feedback}
         <View style={styles.fieldBlock}><Text style={styles.inputLabel}>{t('Broker Server')}</Text><View style={[styles.inputRow, styles.brokerInputRow]}>
-          <View style={[styles.brokerAvatar, hasLogo ? { backgroundColor: 'transparent', borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)' } : styles.brokerAvatarFallback]}>{hasLogo ? <Image key={props.logoUrl} source={{ uri: props.logoUrl }} style={styles.brokerAvatarImage} resizeMode="contain" resizeMethod={Platform.OS === 'android' ? 'resize' : undefined} onError={() => setLogoFailed(true)} /> : <Text style={styles.brokerAvatarInitials}>{initials}</Text>}</View>
+          <View style={[styles.brokerAvatar, hasLogo ? styles.brokerLogoHasImage : styles.brokerAvatarFallback]}>{hasLogo && brokerLogoSource ? <Image key={props.logoUrl} source={brokerLogoSource} style={styles.brokerAvatarImage} resizeMode="contain" resizeMethod={Platform.OS === 'android' ? 'resize' : undefined} onError={handleLogoError} /> : <Text style={styles.brokerAvatarInitials}>{initials}</Text>}</View>
           <View style={styles.fieldValueColumn}><Text style={[styles.input, styles.brokerInput]}>{props.brokerId}</Text><Text style={styles.brokerInlineHint} numberOfLines={1}>{visibleServerName}</Text><View style={styles.brokerHealthStatusSlot} /></View>
           <Pressable style={styles.brokerPickerBtn} accessibilityRole="button" accessibilityLabel={t('Select broker')} onPress={props.onChangeBroker}><Ionicons name="chevron-down" size={19} color={T.accent} /></Pressable>
         </View></View><View style={styles.fieldDivider} />
@@ -907,4 +927,4 @@ export function LoginAccountScreen(props: Props) {
       </View>
     </ScrollView>
   </KeyboardAvoidingView>;
-}
+});

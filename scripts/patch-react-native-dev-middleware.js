@@ -997,7 +997,8 @@ if (fs.existsSync(asyncWsTunnelJsPath)) {
   }
 }
 
-// Patch `@expo/cli/build/src/utils/errors.js` so transient tunnel DNS/network blips log a warning instead of killing Metro.
+// Patch `@expo/cli/build/src/utils/errors.js` so transient tunnel DNS/network blips and
+// Node 24 undici WebStream double-close races log a warning instead of killing Metro.
 const expoCliErrorsJsPath = path.join(
   nodeModulesDir,
   '@expo',
@@ -1009,17 +1010,30 @@ const expoCliErrorsJsPath = path.join(
 );
 if (fs.existsSync(expoCliErrorsJsPath)) {
   const errorsSrc = fs.readFileSync(expoCliErrorsJsPath, 'utf8');
-  const beforeErrors = `function handleTooManyOpenFileErrors(error) {
-    // Only enable special logging when running on macOS and are running into the \`EMFILE\` error`;
-  const afterErrors = `function handleTooManyOpenFileErrors(error) {
-    if (error && typeof error === 'object' && ('code' in error) && ['ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'ETIMEDOUT'].includes(error.code) && typeof error.hostname === 'string' && (error.hostname.endsWith('.on.expo.app') || error.hostname.endsWith('.boltexpo.dev') || error.hostname.endsWith('.exp.direct'))) {
-        (0, _log.warn)(\`[tunnel] Transient network error for \${error.hostname} (\${error.code}); keeping dev server alive.\`);
-        return;
-    }
-    // Only enable special logging when running on macOS and are running into the \`EMFILE\` error`;
+  const eol = errorsSrc.includes('\r\n') ? '\r\n' : '\n';
+  const tunnelGuard = [
+    `    if (error && typeof error === 'object' && ('code' in error) && ['ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'ETIMEDOUT'].includes(error.code) && typeof error.hostname === 'string' && (error.hostname.endsWith('.on.expo.app') || error.hostname.endsWith('.boltexpo.dev') || error.hostname.endsWith('.exp.direct'))) {`,
+    `        (0, _log.warn)(\`[tunnel] Transient network error for \${error.hostname} (\${error.code}); keeping dev server alive.\`);`,
+    `        return;`,
+    `    }`,
+  ].join(eol);
+  const webStreamGuard = [
+    `    if (error && typeof error === 'object' && ('code' in error) && error.code === 'ERR_INVALID_STATE' && typeof error.message === 'string' && /ReadableStream|Controller is already closed/i.test(error.message) && typeof error.stack === 'string' && /webstreams\\/readablestream|deps\\/undici/i.test(error.stack)) {`,
+    `        (0, _log.warn)('[dev-server] Ignored transient Node WebStream close race (ERR_INVALID_STATE); keeping Metro alive.');`,
+    `        return;`,
+    `    }`,
+  ].join(eol);
+  const emfileComment = "    // Only enable special logging when running on macOS and are running into the `EMFILE` error";
+  const beforeErrors = `function handleTooManyOpenFileErrors(error) {${eol}${emfileComment}`;
+  const afterTunnelOnly = `function handleTooManyOpenFileErrors(error) {${eol}${tunnelGuard}${eol}${emfileComment}`;
+  const afterBothErrors = `function handleTooManyOpenFileErrors(error) {${eol}${tunnelGuard}${eol}${webStreamGuard}${eol}${emfileComment}`;
+
   if (!errorsSrc.includes('.on.expo.app') && errorsSrc.includes(beforeErrors)) {
-    fs.writeFileSync(expoCliErrorsJsPath, errorsSrc.replace(beforeErrors, afterErrors));
-    console.log('[postinstall] Patched @expo/cli uncaughtException handler for transient tunnel DNS errors.');
+    fs.writeFileSync(expoCliErrorsJsPath, errorsSrc.replace(beforeErrors, afterBothErrors));
+    console.log('[postinstall] Patched @expo/cli uncaughtException handler for transient tunnel DNS & Node WebStream errors.');
+  } else if (errorsSrc.includes('.on.expo.app') && !errorsSrc.includes('ERR_INVALID_STATE') && errorsSrc.includes(afterTunnelOnly)) {
+    fs.writeFileSync(expoCliErrorsJsPath, errorsSrc.replace(afterTunnelOnly, afterBothErrors));
+    console.log('[postinstall] Patched @expo/cli uncaughtException handler for transient Node WebStream close races (ERR_INVALID_STATE).');
   }
 }
 

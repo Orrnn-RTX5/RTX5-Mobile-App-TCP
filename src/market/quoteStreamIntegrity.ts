@@ -62,41 +62,143 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
     ? value as Record<string, unknown>
     : null;
 
-// Collects the root object plus any nested `data`, `payload`, `quote`, `tick`, and `session` records.
-const collectRecords = (value: unknown): Record<string, unknown>[] => {
-  const root = asRecord(value);
-  if (!root) return [];
+// Hoisted identity field key constants (no per-tick array literals).
+const BROKER_ID_KEYS = ['broker_id', 'brokerId'] as const;
+const ACCOUNT_LOGIN_KEYS = ['account_login', 'accountLogin'] as const;
+const SESSION_EPOCH_KEYS = ['session_epoch', 'sessionEpoch'] as const;
+const NESTED_RECORD_KEYS = ['data', 'payload', 'quote', 'tick', 'session'] as const;
 
-  // Extract first-level nested candidate containers.
-  const first = [root.data, root.payload, root.quote, root.tick, root.session]
-    .map(asRecord)
-    .filter((record): record is Record<string, unknown> => Boolean(record));
-
-  // Extract second-level `session` objects inside any first-level container.
-  const nestedSessions = first
-    .map((record) => asRecord(record.session))
-    .filter((record): record is Record<string, unknown> => Boolean(record));
-
-  return [root, ...first, ...nestedSessions];
+// 1-slot cache for lowercased active brokerId so steady-state ticks skip repeated `.toLowerCase()`.
+let cachedExpectedBrokerRaw = '';
+let cachedExpectedBrokerLower = '';
+const getExpectedBrokerLower = (brokerId: string): string => {
+  if (brokerId === cachedExpectedBrokerRaw) {
+    return cachedExpectedBrokerLower;
+  }
+  cachedExpectedBrokerRaw = brokerId;
+  cachedExpectedBrokerLower = brokerId.toLowerCase();
+  return cachedExpectedBrokerLower;
 };
 
-// Collects all unique non-empty string/number values found under `keys` across `records`.
-const collectIdentityValues = (
-  records: readonly Record<string, unknown>[],
-  keys: readonly string[],
-): string[] => {
-  const values = new Set<string>();
-  for (const record of records) {
-    for (const key of keys) {
-      const raw = record[key];
-      if (typeof raw === 'string' || typeof raw === 'number') {
-        const value = String(raw).trim();
-        if (value) values.add(value);
+const hasBrokerMismatchOnRecord = (
+  record: Record<string, unknown>,
+  expectedBrokerLower: string,
+): boolean => {
+  for (let i = 0; i < BROKER_ID_KEYS.length; i += 1) {
+    const raw = record[BROKER_ID_KEYS[i]];
+    if (typeof raw === 'string' || typeof raw === 'number') {
+      const value = String(raw).trim();
+      if (value && value.toLowerCase() !== expectedBrokerLower) {
+        return true;
       }
     }
   }
+  return false;
+};
 
-  return [...values];
+const hasAccountMismatchOnRecord = (
+  record: Record<string, unknown>,
+  expectedAccountLogin: string,
+): boolean => {
+  for (let i = 0; i < ACCOUNT_LOGIN_KEYS.length; i += 1) {
+    const raw = record[ACCOUNT_LOGIN_KEYS[i]];
+    if (typeof raw === 'string' || typeof raw === 'number') {
+      const value = String(raw).trim();
+      if (value && value !== expectedAccountLogin) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+const hasEpochMismatchOnRecord = (
+  record: Record<string, unknown>,
+  expectedSessionEpoch: number,
+): boolean => {
+  for (let i = 0; i < SESSION_EPOCH_KEYS.length; i += 1) {
+    const raw = record[SESSION_EPOCH_KEYS[i]];
+    if (typeof raw === 'string' || typeof raw === 'number') {
+      const value = String(raw).trim();
+      if (value && Number(value) !== expectedSessionEpoch) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+// Zero-allocation identity mismatch check across root, first-level nested
+// containers (`data`, `payload`, `quote`, `tick`, `session`), and second-level
+// `session` records. Preserves exact precedence: broker -> account -> epoch.
+const findIdentityMismatch = (
+  raw: unknown,
+  identity: ActiveBrokerSessionIdentity,
+): 'wrong_broker' | 'wrong_account' | 'wrong_epoch' | null => {
+  const root = asRecord(raw);
+  if (!root) return null;
+
+  const expectedBrokerLower = getExpectedBrokerLower(identity.brokerId);
+
+  // Fast path: probe direct fields on `root` and check whether any nested container exists.
+  const nestedData = asRecord(root.data);
+  const nestedPayload = asRecord(root.payload);
+  const nestedQuote = asRecord(root.quote);
+  const nestedTick = asRecord(root.tick);
+  const nestedSession = asRecord(root.session);
+
+  // 1. Check broker_id / brokerId across root first; if flat (common case), skip nested probes.
+  if (hasBrokerMismatchOnRecord(root, expectedBrokerLower)) {
+    return 'wrong_broker';
+  }
+
+  if (!nestedData && !nestedPayload && !nestedQuote && !nestedTick && !nestedSession) {
+    if (hasAccountMismatchOnRecord(root, identity.accountLogin)) {
+      return 'wrong_account';
+    }
+    if (hasEpochMismatchOnRecord(root, identity.sessionEpoch)) {
+      return 'wrong_epoch';
+    }
+    return null;
+  }
+
+  // Nested container path (still zero array / Set allocations):
+  // Pass 1: broker mismatch across all first-level containers + their nested `.session`.
+  for (let i = 0; i < NESTED_RECORD_KEYS.length; i += 1) {
+    const child = asRecord(root[NESTED_RECORD_KEYS[i]]);
+    if (!child) continue;
+    if (hasBrokerMismatchOnRecord(child, expectedBrokerLower)) return 'wrong_broker';
+    const childSession = asRecord(child.session);
+    if (childSession && hasBrokerMismatchOnRecord(childSession, expectedBrokerLower)) {
+      return 'wrong_broker';
+    }
+  }
+
+  // Pass 2: account mismatch across root + first-level containers + their nested `.session`.
+  if (hasAccountMismatchOnRecord(root, identity.accountLogin)) return 'wrong_account';
+  for (let i = 0; i < NESTED_RECORD_KEYS.length; i += 1) {
+    const child = asRecord(root[NESTED_RECORD_KEYS[i]]);
+    if (!child) continue;
+    if (hasAccountMismatchOnRecord(child, identity.accountLogin)) return 'wrong_account';
+    const childSession = asRecord(child.session);
+    if (childSession && hasAccountMismatchOnRecord(childSession, identity.accountLogin)) {
+      return 'wrong_account';
+    }
+  }
+
+  // Pass 3: session epoch mismatch across root + first-level containers + their nested `.session`.
+  if (hasEpochMismatchOnRecord(root, identity.sessionEpoch)) return 'wrong_epoch';
+  for (let i = 0; i < NESTED_RECORD_KEYS.length; i += 1) {
+    const child = asRecord(root[NESTED_RECORD_KEYS[i]]);
+    if (!child) continue;
+    if (hasEpochMismatchOnRecord(child, identity.sessionEpoch)) return 'wrong_epoch';
+    const childSession = asRecord(child.session);
+    if (childSession && hasEpochMismatchOnRecord(childSession, identity.sessionEpoch)) {
+      return 'wrong_epoch';
+    }
+  }
+
+  return null;
 };
 
 // Parses `value` into a non-negative safe integer sequence number, or `undefined` if absent/invalid.
@@ -128,25 +230,10 @@ export const evaluateQuoteStreamTick = (
   // Fallback client receipt timestamp (`Date.now()`) when `update.timestamp` is absent.
   receivedAt: number = Date.now(),
 ): QuoteStreamAcceptance => {
-  // Gather all nested envelope objects from `raw`.
-  const records = collectRecords(raw);
-
-  // Reject if any explicit `broker_id` / `brokerId` disagrees with `identity.brokerId` (case-insensitive).
-  const brokers = collectIdentityValues(records, ['broker_id', 'brokerId']);
-  if (brokers.some((value) => value.toLowerCase() !== identity.brokerId.toLowerCase())) {
-    return { accepted: false, reason: 'wrong_broker' };
-  }
-
-  // Reject if any explicit `account_login` / `accountLogin` disagrees with `identity.accountLogin`.
-  const accounts = collectIdentityValues(records, ['account_login', 'accountLogin']);
-  if (accounts.some((value) => value !== identity.accountLogin)) {
-    return { accepted: false, reason: 'wrong_account' };
-  }
-
-  // Reject if any explicit `session_epoch` / `sessionEpoch` disagrees with `identity.sessionEpoch`.
-  const epochs = collectIdentityValues(records, ['session_epoch', 'sessionEpoch']);
-  if (epochs.some((value) => Number(value) !== identity.sessionEpoch)) {
-    return { accepted: false, reason: 'wrong_epoch' };
+  // Zero-allocation fast-path session identity verification.
+  const mismatch = findIdentityMismatch(raw, identity);
+  if (mismatch !== null) {
+    return { accepted: false, reason: mismatch };
   }
 
   // Normalize tick timestamp to milliseconds (falling back to `receivedAt`), source revision,
@@ -233,17 +320,27 @@ export const evaluateQuoteStreamTick = (
     }
   }
 
-  // Tick is valid and fresh: return `accepted: true` with the new frozen `QuoteOrderCursor`.
+  // Tick is valid and fresh: build frozen `QuoteOrderCursor` directly (no conditional spreads).
+  const cursor: {
+    sourceRevision?: number;
+    timestampMs: number;
+    sequence?: number;
+    tickId?: string;
+    bid: number;
+    ask: number;
+    executable?: boolean;
+  } = {
+    timestampMs,
+    bid: update.bid,
+    ask: update.ask,
+    executable,
+  };
+  if (sourceRevision !== undefined) cursor.sourceRevision = sourceRevision;
+  if (sequence !== undefined) cursor.sequence = sequence;
+  if (tickId) cursor.tickId = tickId;
+
   return {
     accepted: true,
-    cursor: Object.freeze({
-      ...(sourceRevision === undefined ? {} : { sourceRevision }),
-      timestampMs,
-      ...(sequence === undefined ? {} : { sequence }),
-      ...(tickId ? { tickId } : {}),
-      bid: update.bid,
-      ask: update.ask,
-      executable,
-    }),
+    cursor: Object.freeze(cursor),
   };
 };

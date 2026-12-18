@@ -341,6 +341,15 @@ export const POSITION_HISTORY_WINDOW_SECONDS = 90 * 24 * 60 * 60;
 // Maximum number of 90-day windows to walk back when the caller did not specify a `from` timestamp.
 export const POSITION_HISTORY_MAX_WINDOWS = 8;
 
+// Hard cap on outer time windows even when the caller specifies an explicit `from` bound.
+export const POSITION_HISTORY_BOUNDED_MAX_WINDOWS = 50;
+
+// Explicit per-window HTTP timeout budget (ms) for `/positions/{login}/history`.
+export const POSITION_HISTORY_WINDOW_TIMEOUT_MS = 30_000;
+
+// Default wall-clock budget (ms) for a multi-window closed-position history walk.
+export const POSITION_HISTORY_DEFAULT_WALL_CLOCK_BUDGET_MS = 60_000;
+
 // Hard cap on collected closed-position rows kept in memory (newest 5,000 rows).
 export const POSITION_HISTORY_MAX_RECORDS = 5_000;
 
@@ -387,7 +396,21 @@ export type PositionHistoryOptions = Readonly<{
    * (Simple words: tests pass in a fake loader here, so no server is needed.)
    */
   // Optional custom window-fetching function injected by tests instead of calling the live network.
-  fetchWindow?: (login: number, from: number, to: number) => Promise<ClosedPosition[]>;
+  fetchWindow?: (
+    login: number,
+    from: number,
+    to: number,
+    requestOptions?: Readonly<{ signal?: AbortSignal; timeoutMs?: number }>,
+  ) => Promise<ClosedPosition[]>;
+
+  // Optional abort signal threaded into window fetches and checked between splits/windows.
+  signal?: AbortSignal;
+
+  // Optional per-window HTTP timeout budget in milliseconds.
+  timeoutMs?: number;
+
+  // Optional wall-clock budget in milliseconds for the entire multi-window walk.
+  maxWallClockMs?: number;
 
   /**
    * Optional progressive callback invoked as each non-empty window resolves.
@@ -457,6 +480,9 @@ async function fetchClosedHistoryWindow(
   // Window end timestamp in Unix seconds (inclusive).
   to: number,
 
+  // Optional abort signal and per-window timeout budget.
+  requestOptions?: Readonly<{ signal?: AbortSignal; timeoutMs?: number }>,
+
 // Returns a promise resolving to an array of normalized `ClosedPosition` objects.
 ): Promise<ClosedPosition[]> {
   // Build the query part of the address from three values: from, to, and the
@@ -470,7 +496,10 @@ async function fetchClosedHistoryWindow(
 
   // Send the request, for example:
   // GET /positions/200074/history?from=1782000000&to=1790000000&limit=1000
-  const response = await apiClient(`/positions/${login}/history?${params.toString()}`);
+  const response = await apiClient(`/positions/${login}/history?${params.toString()}`, {
+    ...(requestOptions?.signal ? { signal: requestOptions.signal } : {}),
+    timeoutMs: requestOptions?.timeoutMs ?? POSITION_HISTORY_WINDOW_TIMEOUT_MS,
+  });
 
   // The server answered with an error status (not 200-299).
   if (!response.ok) {
@@ -618,9 +647,9 @@ export async function getPositionHistory(
       Number.isFinite(options.maxWindows)
         ? (options.maxWindows as number)
 
-        // Otherwise, if a `from` date (`lowerBound`) was given, walk as many windows as needed to reach `from`.
+        // Otherwise, if a `from` date (`lowerBound`) was given, cap the walk at a bounded window budget.
         : lowerBound !== null
-          ? Number.MAX_SAFE_INTEGER
+          ? POSITION_HISTORY_BOUNDED_MAX_WINDOWS
 
           // Otherwise, cap an unbounded walk at 8 windows (~2 years).
           : POSITION_HISTORY_MAX_WINDOWS,
@@ -649,11 +678,36 @@ export async function getPositionHistory(
   // Becomes true once we notice that the server ignores the from/to times.
   let serverIgnoresRange = false;
 
+  // Enforce a wall-clock budget for live gateway walks (or whenever explicitly configured).
+  const walkStartedAtMs = Date.now();
+  const wallClockBudgetMs = Number.isFinite(options.maxWallClockMs)
+    ? Math.max(0, options.maxWallClockMs as number)
+    : options.fetchWindow
+      ? null
+      : POSITION_HISTORY_DEFAULT_WALL_CLOCK_BUDGET_MS;
+  const hasExceededWallClockBudget = (): boolean =>
+    wallClockBudgetMs !== null && Date.now() - walkStartedAtMs >= wallClockBudgetMs;
+
+  const windowRequestOptions =
+    options.signal || Number.isFinite(options.timeoutMs)
+      ? {
+          ...(options.signal ? { signal: options.signal } : {}),
+          ...(Number.isFinite(options.timeoutMs)
+            ? { timeoutMs: Math.max(1_000, Math.floor(options.timeoutMs as number)) }
+            : {}),
+        }
+      : undefined;
+
   // Stops the walk with PositionHistorySupersededError when a newer load has
-  // replaced this one. (`?.()` calls the function only when one was given.)
+  // replaced this one, or an AbortError when the caller's signal aborted.
   const stopIfSuperseded = () => {
     // Check `isSuperseded()` if provided, and throw immediately if this load was replaced.
     if (options.isSuperseded?.()) throw new PositionHistorySupersededError();
+    if (options.signal?.aborted) {
+      const abortError = new Error('Closed-position history request aborted.');
+      abortError.name = 'AbortError';
+      throw abortError;
+    }
 
   // End of `stopIfSuperseded`.
   };
@@ -667,14 +721,16 @@ export async function getPositionHistory(
    */
   // Recursively fetches `[from, to]`, splitting the time range in half whenever a page may be truncated.
   const collect = async (from: number, to: number, depth: number): Promise<ClosedPosition[]> => {
-    // Do not send a request for a load that was already replaced.
+    // Do not send a request for a load that was already replaced or aborted.
     stopIfSuperseded();
 
-    // Stop fetching further splits once the in-memory record cap is reached.
-    if (records.length >= POSITION_HISTORY_MAX_RECORDS) return [];
+    // Stop fetching further splits once the in-memory record cap or wall-clock budget is reached.
+    if (records.length >= POSITION_HISTORY_MAX_RECORDS || hasExceededWallClockBudget()) return [];
 
     // Load the window from the server (or test fake).
-    const rows = await fetchWindow(login, from, to);
+    const rows = windowRequestOptions
+      ? await fetchWindow(login, from, to, windowRequestOptions)
+      : await fetchWindow(login, from, to);
 
     // Keep the rows as they are when ANY of these is true:
     if (
@@ -682,8 +738,10 @@ export async function getPositionHistory(
       !positionHistoryPageMayBeTruncated(rows.length) ||
       // 2) The time window is already 60 seconds or narrower;
       to - from <= MIN_SPLIT_WINDOW_SECONDS ||
-      // 3) We have already split 8 levels deep (`MAX_SPLIT_DEPTH`).
-      depth >= MAX_SPLIT_DEPTH
+      // 3) We have already split 8 levels deep (`MAX_SPLIT_DEPTH`);
+      depth >= MAX_SPLIT_DEPTH ||
+      // 4) Wall-clock budget has been exhausted.
+      hasExceededWallClockBudget()
     ) {
       // Return the rows directly without splitting further.
       return rows;
@@ -707,18 +765,21 @@ export async function getPositionHistory(
     // The page may be cut short: find the middle timestamp of `[from, to]` ...
     const mid = from + Math.floor((to - from) / 2);
 
-    // ... and load the NEWER half first: `[mid + 1, to]` at `depth + 1`.
-    const newer = await collect(mid + 1, to, depth + 1);
+    // Launch both disjoint split halves concurrently (newer half initiated first so
+    // synchronous supersession checks short-circuit before scheduling the older half).
+    const newerPromise = collect(mid + 1, to, depth + 1);
+    const olderPromise = serverIgnoresRange
+      ? Promise.resolve<ClosedPosition[]>([])
+      : collect(from, mid, depth + 1);
+    // Prevent unhandled rejection noise when one sibling throws while the other settles.
+    newerPromise.catch(() => undefined);
+    olderPromise.catch(() => undefined);
 
-    // While loading that half we found out that the server ignores from/to:
+    const [newer, older] = await Promise.all([newerPromise, olderPromise]);
+
+    // While loading those halves we found out that the server ignores from/to:
     // splitting cannot help, so keep the rows we already have.
     if (serverIgnoresRange) return rows;
-
-    // Stop fetching the older split once the newer rows already fill the record cap.
-    if (records.length + newer.length >= POSITION_HISTORY_MAX_RECORDS) return newer;
-
-    // Load the OLDER half: `[from, mid]` at `depth + 1`.
-    const older = await collect(from, mid, depth + 1);
 
     // Compute the fingerprint of the parent page that was split.
     const parentSignature = pageSignature(rows);
@@ -742,6 +803,9 @@ export async function getPositionHistory(
     // End of server-ignores-range check.
     }
 
+    // Stop retaining the older split once the newer rows already fill the record cap.
+    if (records.length + newer.length >= POSITION_HISTORY_MAX_RECORDS) return newer;
+
     // Normal case: return the rows of both halves combined, newer half first.
     return [...newer, ...older];
 
@@ -754,8 +818,8 @@ export async function getPositionHistory(
 
   // Walk backward for up to `maxWindows` windows.
   for (let windowIndex = 0; windowIndex < maxWindows; windowIndex += 1) {
-    // Stop fetching further windows once the in-memory record cap is reached.
-    if (records.length >= POSITION_HISTORY_MAX_RECORDS) break;
+    // Stop fetching further windows once the in-memory record cap or wall-clock budget is reached.
+    if (records.length >= POSITION_HISTORY_MAX_RECORDS || hasExceededWallClockBudget()) break;
 
     // With a `from` date: stop once the windows have moved past it.
     if (lowerBound !== null && end < lowerBound) break;

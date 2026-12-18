@@ -13,6 +13,7 @@
 
 import React, { useEffect, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
   Platform,
   StyleSheet,
@@ -20,6 +21,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS } from '../../../ui/theme/typography';
@@ -80,18 +82,23 @@ function formatSignedMoney(value: number, currency: string): string {
 }
 
 function snapTimeToChartCandle(timeSec: number, candles: readonly ReplayCandle[]): number | null {
-  if (candles.length === 0) return null;
+  const len = candles.length;
+  if (len === 0) return null;
   const safe = Math.floor(timeSec);
   if (safe < candles[0].time) return null;
-  let chosen = candles[0].time;
-  for (let i = 0; i < candles.length; i += 1) {
-    if (candles[i].time <= safe) {
-      chosen = candles[i].time;
+  if (safe >= candles[len - 1].time) return candles[len - 1].time;
+
+  let lo = 0;
+  let hi = len - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1;
+    if (candles[mid].time <= safe) {
+      lo = mid;
     } else {
-      break;
+      hi = mid - 1;
     }
   }
-  return chosen;
+  return candles[lo].time;
 }
 
 export interface BuildReplayChartOverlayInput {
@@ -325,6 +332,7 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
 }) => {
   const isDark = useIsDarkTheme();
   const palette = getReplayPalette(isDark);
+  const insets = useSafeAreaInsets();
   const quote = useReplayStore((s) => (visible ? s.simQuote : null));
 
   const [slText, setSlText] = useState('');
@@ -386,9 +394,27 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
 
   return (
     <Modal {...OVERLAY_MODAL_PROPS} visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.modalRoot}>
+      <View style={styles.modalHost}>
         <Pressable style={[styles.backdrop, { backgroundColor: palette.backdrop }]} onPress={onClose} />
-        <View style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }]}>
+        <KeyboardAvoidingView
+          behavior="padding"
+          enabled
+          pointerEvents="box-none"
+          style={styles.kavRoot}
+        >
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.modalRoot,
+              {
+                paddingTop: Math.max(IS_IOS ? 22 : 18, insets.top + 12),
+                paddingBottom: Math.max(IS_IOS ? 22 : 18, insets.bottom + 12),
+                paddingLeft: Math.max(IS_IOS ? 22 : 18, insets.left + 12),
+                paddingRight: Math.max(IS_IOS ? 22 : 18, insets.right + 12),
+              },
+            ]}
+          >
+            <View style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }]}>
           <View style={styles.header}>
             <Text style={[styles.title, { color: textPrimary }]}>
               Edit SL / TP · {position.side} {position.volume.toFixed(2)}
@@ -429,7 +455,7 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
               />
               {slText !== '' ? (
                 <Pressable onPress={() => setSlText('')} style={styles.clearBtn}>
-                  <Text style={{ color: textMuted, fontSize: 12, fontWeight: '600' }}>Clear</Text>
+                  <Text style={{ color: textMuted, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.semibold }}>Clear</Text>
                 </Pressable>
               ) : null}
             </View>
@@ -457,7 +483,7 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
               />
               {tpText !== '' ? (
                 <Pressable onPress={() => setTpText('')} style={styles.clearBtn}>
-                  <Text style={{ color: textMuted, fontSize: 12, fontWeight: '600' }}>Clear</Text>
+                  <Text style={{ color: textMuted, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.semibold }}>Clear</Text>
                 </Pressable>
               ) : null}
             </View>
@@ -476,7 +502,9 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
               <Text style={[styles.btnText, { color: '#FFFFFF' }]}>Save Levels</Text>
             </Pressable>
           </View>
-        </View>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
@@ -485,6 +513,12 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
 const IS_IOS = Platform.OS === 'ios';
 
 const styles = StyleSheet.create({
+  modalHost: {
+    flex: 1,
+  },
+  kavRoot: {
+    flex: 1,
+  },
   modalRoot: {
     flex: 1,
     justifyContent: 'center',
@@ -543,19 +577,20 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
-    height: IS_IOS ? 40 : 36,
+    minHeight: IS_IOS ? 40 : 36,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: IS_IOS ? 9 : 7,
     paddingHorizontal: IS_IOS ? 12 : 10,
-    paddingVertical: 0,
+    paddingVertical: 6,
     fontSize: FONT_SIZE.md,
     fontWeight: FONT_WEIGHT.medium,
     fontVariant: TABULAR_NUMS,
     ...TEXT_METRICS,
   },
   clearBtn: {
-    height: IS_IOS ? 40 : 36,
+    minHeight: IS_IOS ? 40 : 36,
     paddingHorizontal: IS_IOS ? 10 : 8,
+    paddingVertical: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -572,7 +607,8 @@ const styles = StyleSheet.create({
   },
   btn: {
     flex: 1,
-    height: IS_IOS ? 42 : 38,
+    minHeight: IS_IOS ? 42 : 38,
+    paddingVertical: 8,
     borderRadius: IS_IOS ? 10 : 8,
     alignItems: 'center',
     justifyContent: 'center',

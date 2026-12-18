@@ -379,5 +379,37 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       lineHeight: 15,
       marginTop: 2,
     },
+
+    inputFlexWrap: {
+      flex: 1,
+      minWidth: 0,
+      justifyContent: 'center',
+    },
+
+    shieldPlaceholder: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      color: T.textMuted,
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.medium,
+    },
+
+    fallbackCaret: {
+      position: 'absolute',
+      left: 1,
+      width: 2,
+      height: 22,
+      borderRadius: 1,
+      backgroundColor: primaryBlue,
+    },
+
+    explanationText: {
+      marginBottom: 14,
+    },
+
+    retryText: {
+      marginBottom: 12,
+    },
   });
 }

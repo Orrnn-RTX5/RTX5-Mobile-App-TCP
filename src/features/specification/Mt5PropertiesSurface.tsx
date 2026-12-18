@@ -27,7 +27,10 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import { type ThemeColors, useTheme } from '../../ui/theme/useTheme';
 import { FONT_SIZE, FONT_WEIGHT, TEXT_METRICS } from '../../ui/theme/typography';
 import { buildMt5PropertiesModel } from './mt5PropertiesModel';
-import { buildSymbolSpecificationSnapshot } from './symbolSpecificationModel';
+import {
+  buildSymbolSpecificationSnapshot,
+  EMPTY_SPECIFICATION_SNAPSHOT,
+} from './symbolSpecificationModel';
 import type { SpecificationRequestStatus } from './useSymbolSpecification';
 
 export interface Mt5PropertiesSurfaceProps {
@@ -89,11 +92,31 @@ export const Mt5PropertiesSurface: React.FC<Mt5PropertiesSurfaceProps> = React.m
   const { t } = useTranslation();
   const T = useTheme();
   const isDark = useIsDarkTheme();
-  const styles = useMemo(() => makeMt5Styles(T, isDark), [T, isDark]);
+  const styles = useMemo(() => getCachedMt5Styles(T, isDark), [T, isDark]);
+
+  const isRequestPending = requestStatus === 'loading' || requestStatus === 'idle';
+  const [belowFoldReady, setBelowFoldReady] = useState(false);
+
+  useEffect(() => {
+    setBelowFoldReady(false);
+    let cancelled = false;
+    const rafId = requestAnimationFrame(() => {
+      if (!cancelled) {
+        setBelowFoldReady(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [symbol]);
 
   const snapshot = useMemo(
-    () => buildSymbolSpecificationSnapshot(instrument, fallbackInstrument),
-    [fallbackInstrument, instrument],
+    () =>
+      isRequestPending && !instrument
+        ? EMPTY_SPECIFICATION_SNAPSHOT
+        : buildSymbolSpecificationSnapshot(instrument, fallbackInstrument),
+    [fallbackInstrument, instrument, isRequestPending],
   );
 
   const model = useMemo(() => buildMt5PropertiesModel(snapshot), [snapshot]);
@@ -153,115 +176,131 @@ export const Mt5PropertiesSurface: React.FC<Mt5PropertiesSurfaceProps> = React.m
         ))}
       </View>
 
-      {/* 2. SWAP RATES */}
-      <View accessibilityLabel="Swap rates">
-        <Mt5SectionHeader title={t('SWAP RATES')} styles={styles} />
-        {model.swapRateRows.map(row => (
-          <Mt5Row
-            key={row.key}
-            label={t(row.label)}
-            value={row.value}
-            styles={styles}
-          />
-        ))}
-      </View>
-
-      {/* 3. COMMISSIONS */}
-      <View accessibilityLabel="Commissions">
-        <Mt5SectionHeader title={t('COMMISSIONS')} styles={styles} />
-        {model.commissionGroups.map(group => (
-          <View key={group.key}>
-            {group.banner ? (
-              <View style={styles.commissionBanner}>
-                <Text style={styles.commissionBannerText} numberOfLines={2}>
-                  {group.banner}
-                </Text>
-              </View>
-            ) : null}
-            {group.rows.map(row => (
+      {belowFoldReady ? (
+        <>
+          {/* 2. SWAP RATES */}
+          <View accessibilityLabel="Swap rates">
+            <Mt5SectionHeader title={t('SWAP RATES')} styles={styles} />
+            {model.swapRateRows.map(row => (
               <Mt5Row
                 key={row.key}
-                label={row.left ? t(row.left) : ''}
-                value={row.right}
+                label={t(row.label)}
+                value={row.value}
                 styles={styles}
               />
             ))}
           </View>
-        ))}
-      </View>
 
-      {/* 4. MARGIN RATE: INITIAL / MAINTENANCE */}
-      <View accessibilityLabel="Margin rates">
-        <Mt5SectionHeader title={t('MARGIN RATE: INITIAL / MAINTENANCE')} styles={styles} />
-
-        <View style={styles.toggleRow}>
-          <Text style={styles.toggleLabel} numberOfLines={1}>
-            {resolvedPerLotToggleLabel}
-          </Text>
-          <Switch
-            value={showPerLot}
-            onValueChange={setShowPerLot}
-            trackColor={{ false: switchTrackFalse, true: switchTrackTrue }}
-            thumbColor={switchThumbColor}
-            ios_backgroundColor={switchTrackFalse}
-            accessibilityLabel={resolvedPerLotToggleLabel}
-          />
-        </View>
-
-        <Mt5Row
-          label={t('Type')}
-          value={model.marginRates.typeValue ? t(model.marginRates.typeValue) : ''}
-          styles={styles}
-        />
-
-        <View style={styles.marginIndentedGroup}>
-          {model.marginRates.rows.map(row => {
-            const displayValue = showPerLot ? row.perLotDisplay : row.rawDisplay;
-            const rowLabel = row.range ? `${t(row.label)} (${row.range})` : t(row.label);
-            return (
-              <View key={row.key} style={styles.marginIndentedRow}>
-                <Text style={styles.rowLabel} numberOfLines={1}>
-                  {rowLabel}
-                </Text>
-                <Text style={styles.rowValue} numberOfLines={1}>
-                  {displayValue}
-                </Text>
+          {/* 3. COMMISSIONS */}
+          <View accessibilityLabel="Commissions">
+            <Mt5SectionHeader title={t('COMMISSIONS')} styles={styles} />
+            {model.commissionGroups.map(group => (
+              <View key={group.key}>
+                {group.banner ? (
+                  <View style={styles.commissionBanner}>
+                    <Text style={styles.commissionBannerText} numberOfLines={2}>
+                      {group.banner}
+                    </Text>
+                  </View>
+                ) : null}
+                {group.rows.map(row => (
+                  <Mt5Row
+                    key={row.key}
+                    label={row.left ? t(row.left) : ''}
+                    value={row.right}
+                    styles={styles}
+                  />
+                ))}
               </View>
-            );
-          })}
-        </View>
-      </View>
+            ))}
+          </View>
 
-      {/* 5. QUOTES SESSIONS */}
-      <View accessibilityLabel="Quotes sessions">
-        <Mt5SectionHeader title={t('QUOTES SESSIONS')} styles={styles} />
-        {model.quotesSessionRows.map(row => (
-          <Mt5Row
-            key={row.key}
-            label={t(row.label)}
-            value={row.value}
-            multiline={row.multiline}
-            styles={styles}
-          />
-        ))}
-      </View>
+          {/* 4. MARGIN RATE: INITIAL / MAINTENANCE */}
+          <View accessibilityLabel="Margin rates">
+            <Mt5SectionHeader title={t('MARGIN RATE: INITIAL / MAINTENANCE')} styles={styles} />
 
-      {/* 6. TRADES SESSIONS */}
-      <View accessibilityLabel="Trades sessions">
-        <Mt5SectionHeader title={t('TRADES SESSIONS')} styles={styles} />
-        {model.tradesSessionRows.map(row => (
-          <Mt5Row
-            key={row.key}
-            label={t(row.label)}
-            value={row.value}
-            multiline={row.multiline}
-            styles={styles}
-          />
-        ))}
-      </View>
+            <View style={styles.toggleRow}>
+              <Text style={styles.toggleLabel} numberOfLines={1}>
+                {resolvedPerLotToggleLabel}
+              </Text>
+              <Switch
+                value={showPerLot}
+                onValueChange={setShowPerLot}
+                trackColor={{ false: switchTrackFalse, true: switchTrackTrue }}
+                thumbColor={switchThumbColor}
+                ios_backgroundColor={switchTrackFalse}
+                accessibilityLabel={resolvedPerLotToggleLabel}
+              />
+            </View>
+
+            <Mt5Row
+              label={t('Type')}
+              value={model.marginRates.typeValue ? t(model.marginRates.typeValue) : ''}
+              styles={styles}
+            />
+
+            <View style={styles.marginIndentedGroup}>
+              {model.marginRates.rows.map(row => {
+                const displayValue = showPerLot ? row.perLotDisplay : row.rawDisplay;
+                const rowLabel = row.range ? `${t(row.label)} (${row.range})` : t(row.label);
+                return (
+                  <View key={row.key} style={styles.marginIndentedRow}>
+                    <Text style={styles.rowLabel} numberOfLines={1}>
+                      {rowLabel}
+                    </Text>
+                    <Text style={styles.rowValue} numberOfLines={1}>
+                      {displayValue}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* 5. QUOTES SESSIONS */}
+          <View accessibilityLabel="Quotes sessions">
+            <Mt5SectionHeader title={t('QUOTES SESSIONS')} styles={styles} />
+            {model.quotesSessionRows.map(row => (
+              <Mt5Row
+                key={row.key}
+                label={t(row.label)}
+                value={row.value}
+                multiline={row.multiline}
+                styles={styles}
+              />
+            ))}
+          </View>
+
+          {/* 6. TRADES SESSIONS */}
+          <View accessibilityLabel="Trades sessions">
+            <Mt5SectionHeader title={t('TRADES SESSIONS')} styles={styles} />
+            {model.tradesSessionRows.map(row => (
+              <Mt5Row
+                key={row.key}
+                label={t(row.label)}
+                value={row.value}
+                multiline={row.multiline}
+                styles={styles}
+              />
+            ))}
+          </View>
+        </>
+      ) : null}
     </View>
   );
 });
+
+const cachedMt5DarkStyles = new WeakMap<ThemeColors, ReturnType<typeof makeMt5Styles>>();
+const cachedMt5LightStyles = new WeakMap<ThemeColors, ReturnType<typeof makeMt5Styles>>();
+
+function getCachedMt5Styles(T: ThemeColors, isDark: boolean) {
+  const cache = isDark ? cachedMt5DarkStyles : cachedMt5LightStyles;
+  const hit = cache.get(T);
+  if (hit) return hit;
+  const created = makeMt5Styles(T, isDark);
+  cache.set(T, created);
+  return created;
+}
 
 function makeMt5Styles(T: ThemeColors, isDark: boolean) {
   const dividerColor = isDark ? 'rgba(255,255,255,0.18)' : T.borderMedium;

@@ -14,10 +14,10 @@
 //    Left column stacks `#ticketId`, `SYMBOL + buy/sell badge + volume`, and
 //    `openPrice -> livePrice` along one shared left edge; right column stacks
 //    live tabular P/L and open timestamp; bottom pill row shows active SL/TP.
-// 3. Expanded 2x2 Details Grid (`expandedSection`, `detailGrid`, `detailGridLast`,
-//    `detailCell`, `detailLabel`, `detailValue`, `limitsValue`, `modBadge`, `modBadgeIcon`):
-//    Revealed on tap; lays out two 2-column rows for `Limits`, `OPEN`, `Swap`,
-//    and `Ticket`.
+// 3. Expanded Details Grid (`expandedSection`, `detailGrid`, `detailGridLast`,
+//    `detailCell`, `modifyActionCell`, `detailLabel`, `detailValue`, `limitsPill`):
+//    Revealed on tap; lays out two rows for `Modify Position`, `OPEN`, `Swap`,
+//    `Commission`, and `Ticket`.
 // 4. Swipe-to-Reveal Action Drawer (`overlayMenu`, `actionBtnContainer`,
 //    `actionBtnPressable`, `actionBtn`, `actionBtnPressed`, `actionBtnDisabled`):
 //    270px right-anchored overlay holding up to six 44x44px touch targets with
@@ -281,8 +281,9 @@ export const tradePositionRowStyles = StyleSheet.create({
 
   // Optional inline row below the header showing active `SL` and `TP` badges when set.
   slTpRow: {
-    // Place SL and TP pills side by side horizontally.
+    // Place SL and TP pills side by side horizontally, wrapping cleanly on narrow screens or large fontScale.
     flexDirection: 'row',
+    flexWrap: 'wrap',
 
     // Vertically center the pills.
     alignItems: 'center',
@@ -290,8 +291,9 @@ export const tradePositionRowStyles = StyleSheet.create({
     // Pack pills starting from the left edge.
     justifyContent: 'flex-start',
 
-    // 16px horizontal separation between the SL badge and TP badge.
-    gap: 16,
+    // 16px horizontal and 6px vertical separation between the SL badge and TP badge.
+    columnGap: 16,
+    rowGap: 6,
 
     // 8px space below the main header row.
     marginTop: 8,
@@ -369,7 +371,13 @@ export const tradePositionRowStyles = StyleSheet.create({
     minWidth: 0,
   },
 
-  // Uppercase muted caption above each expanded metric (e.g., "LIMITS", "OPEN", "SWAP", "TICKET").
+  // Cell 1 wrapper hosting the Modify Position action pill aligned cleanly against Cell 2 (OPEN).
+  modifyActionCell: {
+    flex: 1.25,
+    justifyContent: 'center',
+  },
+
+  // Uppercase muted caption above each expanded metric (e.g., "OPEN", "SWAP", "COMMISSION", "TICKET").
   detailLabel: {
     fontSize: FONT_SIZE.micro,
     fontWeight: FONT_WEIGHT.medium,
@@ -384,53 +392,68 @@ export const tradePositionRowStyles = StyleSheet.create({
     ...TYPE.dataValue,
   },
 
-  // Line-height override for the tappable `Limits` (`SL ... / TP ...`) value in the expanded grid so 2-line wrapping stays legible.
-  limitsValue: {
-    lineHeight: 18,
-  },
-
-  // Sleek tappable pill wrapping the expanded `Limits` value so it reads as one premium control.
+  // Institutional Modify Position action pill inside the expanded details row.
   limitsPill: {
-    // Lay out the limits text and its chevron icon side by side.
+    // Lay out edit icon, action label, and chevron icon side by side.
     flexDirection: 'row',
 
-    // Vertically center the text against the small chevron icon.
+    // Vertically center icons and text inside the pill.
     alignItems: 'center',
 
-    // Let the pill shrink inside its half-width detail cell instead of overflowing.
+    // Comfortable tap target height while staying crisp inside the expanded row.
+    minHeight: 34,
+
+    // Let the pill shrink inside its cell on narrow phones or large fontScale.
     flexShrink: 1,
 
     // Never let the pill grow wider than its detail cell.
     maxWidth: '100%',
 
-    // Hug the text width on the left edge of the cell.
+    // Hug content width on the left edge of the cell.
     alignSelf: 'flex-start',
 
-    // 5px gap between the limits text and the chevron icon.
+    // 5px gap between icon, label, and trailing chevron.
     gap: 5,
 
-    // 8px left/right padding inside the pill.
-    paddingHorizontal: 8,
+    // Generous institutional horizontal and vertical padding.
+    paddingHorizontal: 10,
+    paddingVertical: 6,
 
-    // 4px top/bottom padding inside the pill.
-    paddingVertical: 4,
-
-    // Soft 8px rounded corners on the pill.
-    borderRadius: 8,
+    // Crisp 9px rounded corners on the action pill.
+    borderRadius: 9,
 
     // 1px perimeter border tinted from the accent color at render time.
     borderWidth: 1,
   },
 
-  // Limits text inside `limitsPill`: shrink and wrap to two lines inside the pill.
-  limitsPillText: {
-    // Allow long SL/TP text to shrink and wrap cleanly instead of pushing the icon out.
-    flexShrink: 1,
+  // iPhone plain-mode refinements for the Modify Position action pill.
+  limitsPillPlain: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
   },
 
-  // Chevron icon at the right edge of `limitsPill` inviting the tap.
+  // Action label inside `limitsPill`: bold institutional legibility with safe single-line shrink.
+  limitsPillText: {
+    flexShrink: 1,
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.normal,
+    ...TEXT_METRICS,
+  },
+
+  // Plain-mode typography for the Modify Position pill label on iOS.
+  limitsPillTextPlain: {
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.subtle,
+  },
+
+  // Leading edit and trailing chevron icons inside `limitsPill`.
   limitsPillIcon: {
-    // Never shrink or clip the chevron icon.
+    // Never shrink or clip pill icons.
     flexShrink: 0,
   },
 
@@ -490,8 +513,8 @@ export const tradePositionRowStyles = StyleSheet.create({
     // Anchor to the right edge of the card (`translateX` slides it in and out).
     right: 0,
 
-    // Fixed 270px drawer width clamped to card width on narrow/split screens (fits up to six 44px button containers + 4px left padding).
-    width: 270,
+    // Measured drawer width supplied dynamically via `overlayStyle` (clamped safely to card width on narrow/split screens).
+    minWidth: 160,
     maxWidth: '100%',
 
     // Lay out circular action buttons in a horizontal row.

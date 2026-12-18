@@ -7,7 +7,7 @@
  * candle stream per symbol/timeframe.
  */
 
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import {
   EMPTY_CANDLES,
   liveCandleStream as liveCandlesEngine,
@@ -36,15 +36,70 @@ import { useOrrnnDemoPublicCandles } from './useOrrnnDemoPublicCandles';
 const emptyCandles = EMPTY_CANDLES as CandleParams[];
 const EMPTY_STREAM_SNAPSHOT_KEY = 'empty';
 const getEmptyStreamSnapshotKey = () => EMPTY_STREAM_SNAPSHOT_KEY;
+const NOOP_PUBLIC_BROKER_SUBSCRIBE = () => () => { };
 const LIVE_TICK_STALE_MS = MARKET_QUOTE_STALE_AFTER_MS;
 
-const getCandleStreamSnapshotKey = (symbol: string, timeframe: string): string => {
+export type UseLiveCandlesOptions = {
+  /**
+   * When true, keep the stream subscription 100% live in `liveCandlesEngine`
+   * while skipping React re-renders for forming-bar price/volume-only ticks.
+   * React still commits on loading/error/connectivity/cache/history-provenance
+   * changes, candle-count changes (first load, bar rollover, pagination), and
+   * first/last candle timestamp changes.
+   */
+  skipTailPriceOnlyRenders?: boolean;
+};
+
+const LiveCandlesOptionsContext =
+  typeof createContext === 'function'
+    ? createContext<UseLiveCandlesOptions | undefined>(undefined)
+    : null;
+
+/**
+ * Optional scoped provider allowing a host screen (such as native ChartScreen,
+ * whose live forming candle is painted directly into WebView via imperative
+ * `paintCanonicalLiveTick`) to opt its subtree's `useLiveCandles` calls into
+ * structural-only React commits without altering other callers.
+ */
+export function LiveCandlesOptionsProvider({
+  value,
+  children,
+}: {
+  value: UseLiveCandlesOptions | undefined;
+  children: React.ReactNode;
+}) {
+  if (!LiveCandlesOptionsContext) {
+    return children as React.ReactElement;
+  }
+  return React.createElement(LiveCandlesOptionsContext.Provider, { value }, children);
+}
+
+const getCandleStreamSnapshotKey = (
+  symbol: string,
+  timeframe: string,
+  skipTailPriceOnlyRenders = false,
+): string => {
   const state = liveCandlesEngine.getState(symbol, timeframe);
   if (!state) {
     return EMPTY_STREAM_SNAPSHOT_KEY;
   }
 
+  const first = state.candles[0];
   const last = state.candles[state.candles.length - 1];
+
+  if (skipTailPriceOnlyRenders) {
+    return [
+      state.requestId,
+      state.loading ? 1 : 0,
+      state.error ?? '',
+      state.isLiveConnected ? 1 : 0,
+      state.seededFromCache ? 1 : 0,
+      hasCommittedHistoryCandles(state.candles) ? 1 : 0,
+      state.candles.length,
+      first?.time ?? '',
+      last?.time ?? '',
+    ].join('|');
+  }
 
   return [
     state.requestId,
@@ -134,13 +189,17 @@ export function useLiveCandles(
   timeframe: string,
   active = true,
   commitIntervalMs = 0,
+  options?: UseLiveCandlesOptions,
 ) {
+  const contextOptions = LiveCandlesOptionsContext ? useContext(LiveCandlesOptionsContext) : undefined;
+  const skipTailPriceOnlyRenders =
+    options?.skipTailPriceOnlyRenders ?? contextOptions?.skipTailPriceOnlyRenders ?? false;
   const normalizedSymbol = useMemo(() => normalizeSymbol(symbol), [symbol]);
   const normalizedTimeframe = useMemo(() => normalizeTimeframeStrict(timeframe), [timeframe]);
   const isLoggedIn = useUserPreferences((state) => state.isLoggedIn);
   const selectedBrokerId = useUserPreferences((state) => state.brokerId);
   useSyncExternalStore(
-    subscribePublicBrokerContext,
+    isLoggedIn ? NOOP_PUBLIC_BROKER_SUBSCRIBE : subscribePublicBrokerContext,
     getPublicBrokerContext,
     getPublicBrokerContext,
   );
@@ -184,6 +243,9 @@ export function useLiveCandles(
       };
 
       let lastNotifiedLoadStateKey = readLoadStateKey();
+      let lastNotifiedStructuralKey = skipTailPriceOnlyRenders
+        ? getCandleStreamSnapshotKey(normalizedSymbol, normalizedTimeframe, true)
+        : '';
       const notifyReact = () => {
         if (disposed) {
           return;
@@ -193,6 +255,17 @@ export function useLiveCandles(
         }
 
         notificationTimer = null;
+        let currentStructuralKey = '';
+        if (skipTailPriceOnlyRenders) {
+          currentStructuralKey = getCandleStreamSnapshotKey(
+            normalizedSymbol,
+            normalizedTimeframe,
+            true,
+          );
+          if (currentStructuralKey === lastNotifiedStructuralKey) {
+            return;
+          }
+        }
         if (safeCommitIntervalMs > 0 && readLoadStateKey() === lastNotifiedLoadStateKey) {
           if (isMarketOrderBurstActive()) {
             notificationTimer = setTimeout(notifyReact, Math.max(40, getMarketOrderBurstRemainingMs() + 16));
@@ -206,10 +279,24 @@ export function useLiveCandles(
 
         lastNotificationAt = Date.now();
         lastNotifiedLoadStateKey = readLoadStateKey();
+        if (skipTailPriceOnlyRenders) {
+          lastNotifiedStructuralKey = currentStructuralKey;
+        }
         listener();
       };
 
       const scheduleReactNotification = () => {
+        if (skipTailPriceOnlyRenders) {
+          const currentStructuralKey = getCandleStreamSnapshotKey(
+            normalizedSymbol,
+            normalizedTimeframe,
+            true,
+          );
+          if (currentStructuralKey === lastNotifiedStructuralKey) {
+            return;
+          }
+        }
+
         if (safeCommitIntervalMs === 0) {
           notifyReact();
           return;
@@ -265,6 +352,7 @@ export function useLiveCandles(
       normalizedSymbol,
       normalizedTimeframe,
       safeCommitIntervalMs,
+      skipTailPriceOnlyRenders,
       symbol,
     ],
   );
@@ -279,8 +367,12 @@ export function useLiveCandles(
       return EMPTY_STREAM_SNAPSHOT_KEY;
     }
 
-    return getCandleStreamSnapshotKey(normalizedSymbol, normalizedTimeframe);
-  }, [isLiveActive, normalizedSymbol, normalizedTimeframe]);
+    return getCandleStreamSnapshotKey(
+      normalizedSymbol,
+      normalizedTimeframe,
+      skipTailPriceOnlyRenders,
+    );
+  }, [isLiveActive, normalizedSymbol, normalizedTimeframe, skipTailPriceOnlyRenders]);
 
   const streamSnapshotKey = useSyncExternalStore(subscribe, getSnapshot, getEmptyStreamSnapshotKey);
 

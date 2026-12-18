@@ -29,9 +29,10 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 // Icons, React, React Native parts, safe area insets (space for system bars), dark mode and theme.
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
-import { Image, ScrollView, StyleSheet, Text, View, Platform } from 'react-native';
+import { Image, Modal, ScrollView, StyleSheet, Text, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsDarkTheme } from '../../state/themeMode';
+import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
 import { useTheme } from '../../ui/theme/useTheme';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
@@ -58,24 +59,31 @@ export function TradingSignalDetailsModal({ visible, onClose, symbol }: Props) {
   if (!visible) return null;
 
   return (
-    // A dark see-through layer over the whole screen.
-    <View style={styles.modalOverlay} pointerEvents="box-none">
-      {/* An invisible full-screen button behind the panel; tapping outside the panel closes it. */}
-      {/* Tap-outside-to-dismiss */}
-      <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
-      
-      {/* The white (or dark) panel with rounded top corners. The bottom padding keeps content above
-          the phone's bottom bar. */}
-      <View
-        style={[
-          styles.modalContainer,
-          { paddingBottom: Math.max(insets.bottom, 16) },
-          Platform.OS === 'ios' && {
-            paddingLeft: insets.left,
-            paddingRight: insets.right,
-          },
-        ]}
-      >
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      {...OVERLAY_MODAL_PROPS}
+      onRequestClose={onClose}
+    >
+      {/* A dark see-through layer over the whole screen. */}
+      <View style={[styles.modalOverlay, { paddingTop: insets.top }]} pointerEvents="box-none">
+        {/* An invisible full-screen button behind the panel; tapping outside the panel closes it. */}
+        {/* Tap-outside-to-dismiss */}
+        <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
+        
+        {/* The white (or dark) panel with rounded top corners. The bottom padding keeps content above
+            the phone's bottom bar. */}
+        <View
+          style={[
+            styles.modalContainer,
+            {
+              paddingBottom: Math.max(insets.bottom, 16),
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+            },
+          ]}
+        >
           {/* Top row with the close (X) button on the right. */}
           <View style={styles.modalHeader}>
             <Pressable onPress={onClose} style={styles.closeBtn}>
@@ -168,8 +176,9 @@ export function TradingSignalDetailsModal({ visible, onClose, symbol }: Props) {
         {/* Empty space at the end of the list. */}
         <View style={{ height: 40 }} />
       </ScrollView>
+        </View>
       </View>
-    </View>
+    </Modal>
   );
 }
 

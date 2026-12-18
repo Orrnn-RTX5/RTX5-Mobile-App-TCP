@@ -1,7 +1,14 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { memo, useCallback, useState } from 'react';
-import { Platform, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import React, { memo, useCallback, useMemo, useState } from 'react';
+import {
+  Platform,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type LayoutChangeEvent,
+} from 'react-native';
 import Svg, {
   Circle,
   Defs,
@@ -79,64 +86,86 @@ interface ChartTheme {
   areaMidOpacity: number;
 }
 
+const GRADIENT_START = { x: 0, y: 0 } as const;
+const GRADIENT_END = { x: 0, y: 1 } as const;
+
+const CHART_THEME_DARK_POS: ChartTheme = Object.freeze({
+  surfaceColors: ['#1A1E26', '#14171E'] as const,
+  cardShadowBg: '#1A1E26',
+  strokeColor: '#34D399',
+  pillBg: 'rgba(52, 211, 153, 0.14)',
+  pillText: '#6EE7B7',
+  lastTagBg: '#059669',
+  lastTagText: '#FFFFFF',
+  candleUpBody: 'rgba(52, 211, 153, 0.25)',
+  candleUpWick: 'rgba(52, 211, 153, 0.36)',
+  candleDownBody: 'rgba(248, 113, 113, 0.23)',
+  candleDownWick: 'rgba(248, 113, 113, 0.34)',
+  volUpColor: 'rgba(52, 211, 153, 0.20)',
+  volDownColor: 'rgba(248, 113, 113, 0.18)',
+  tickerColor: '#F1F5F9',
+  secondaryColor: '#94A3B8',
+  axisTextColor: '#64748B',
+  gridColor: 'rgba(255, 255, 255, 0.055)',
+  dividerColor: 'rgba(255, 255, 255, 0.07)',
+  baselineColor: 'rgba(255, 255, 255, 0.22)',
+  borderColor: 'rgba(255, 255, 255, 0.09)',
+  chipBg: 'rgba(255, 255, 255, 0.08)',
+  chipText: '#CBD5E1',
+  dotCoreColor: '#14171E',
+  areaTopOpacity: 0.24,
+  areaMidOpacity: 0.06,
+});
+
+const CHART_THEME_DARK_NEG: ChartTheme = Object.freeze({
+  ...CHART_THEME_DARK_POS,
+  strokeColor: '#F87171',
+  pillBg: 'rgba(248, 113, 113, 0.14)',
+  pillText: '#FCA5A5',
+  lastTagBg: '#DC2626',
+});
+
+const CHART_THEME_LIGHT_POS: ChartTheme = Object.freeze({
+  surfaceColors: ['#FFFFFF', '#F8FAFC'] as const,
+  cardShadowBg: '#FFFFFF',
+  strokeColor: '#059669',
+  pillBg: 'rgba(5, 150, 105, 0.10)',
+  pillText: '#047857',
+  lastTagBg: '#059669',
+  lastTagText: '#FFFFFF',
+  candleUpBody: 'rgba(5, 150, 105, 0.23)',
+  candleUpWick: 'rgba(5, 150, 105, 0.34)',
+  candleDownBody: 'rgba(220, 38, 38, 0.21)',
+  candleDownWick: 'rgba(220, 38, 38, 0.32)',
+  volUpColor: 'rgba(5, 150, 105, 0.16)',
+  volDownColor: 'rgba(220, 38, 38, 0.14)',
+  tickerColor: '#0F172A',
+  secondaryColor: '#64748B',
+  axisTextColor: '#94A3B8',
+  gridColor: 'rgba(15, 23, 42, 0.055)',
+  dividerColor: 'rgba(15, 23, 42, 0.07)',
+  baselineColor: 'rgba(15, 23, 42, 0.20)',
+  borderColor: 'rgba(15, 23, 42, 0.09)',
+  chipBg: '#F1F5F9',
+  chipText: '#475569',
+  dotCoreColor: '#FFFFFF',
+  areaTopOpacity: 0.18,
+  areaMidOpacity: 0.05,
+});
+
+const CHART_THEME_LIGHT_NEG: ChartTheme = Object.freeze({
+  ...CHART_THEME_LIGHT_POS,
+  strokeColor: '#DC2626',
+  pillBg: 'rgba(220, 38, 38, 0.09)',
+  pillText: '#B91C1C',
+  lastTagBg: '#DC2626',
+});
+
 function getChartTheme(isDark: boolean, isPositive: boolean): ChartTheme {
   if (isDark) {
-    return {
-      surfaceColors: ['#1A1E26', '#14171E'],
-      cardShadowBg: '#1A1E26',
-      strokeColor: isPositive ? '#34D399' : '#F87171',
-      pillBg: isPositive ? 'rgba(52, 211, 153, 0.14)' : 'rgba(248, 113, 113, 0.14)',
-      pillText: isPositive ? '#6EE7B7' : '#FCA5A5',
-      lastTagBg: isPositive ? '#059669' : '#DC2626',
-      lastTagText: '#FFFFFF',
-      candleUpBody: 'rgba(52, 211, 153, 0.25)',
-      candleUpWick: 'rgba(52, 211, 153, 0.36)',
-      candleDownBody: 'rgba(248, 113, 113, 0.23)',
-      candleDownWick: 'rgba(248, 113, 113, 0.34)',
-      volUpColor: 'rgba(52, 211, 153, 0.20)',
-      volDownColor: 'rgba(248, 113, 113, 0.18)',
-      tickerColor: '#F1F5F9',
-      secondaryColor: '#94A3B8',
-      axisTextColor: '#64748B',
-      gridColor: 'rgba(255, 255, 255, 0.055)',
-      dividerColor: 'rgba(255, 255, 255, 0.07)',
-      baselineColor: 'rgba(255, 255, 255, 0.22)',
-      borderColor: 'rgba(255, 255, 255, 0.09)',
-      chipBg: 'rgba(255, 255, 255, 0.08)',
-      chipText: '#CBD5E1',
-      dotCoreColor: '#14171E',
-      areaTopOpacity: 0.24,
-      areaMidOpacity: 0.06,
-    };
+    return isPositive ? CHART_THEME_DARK_POS : CHART_THEME_DARK_NEG;
   }
-
-  return {
-    surfaceColors: ['#FFFFFF', '#F8FAFC'],
-    cardShadowBg: '#FFFFFF',
-    strokeColor: isPositive ? '#059669' : '#DC2626',
-    pillBg: isPositive ? 'rgba(5, 150, 105, 0.10)' : 'rgba(220, 38, 38, 0.09)',
-    pillText: isPositive ? '#047857' : '#B91C1C',
-    lastTagBg: isPositive ? '#059669' : '#DC2626',
-    lastTagText: '#FFFFFF',
-    candleUpBody: 'rgba(5, 150, 105, 0.23)',
-    candleUpWick: 'rgba(5, 150, 105, 0.34)',
-    candleDownBody: 'rgba(220, 38, 38, 0.21)',
-    candleDownWick: 'rgba(220, 38, 38, 0.32)',
-    volUpColor: 'rgba(5, 150, 105, 0.16)',
-    volDownColor: 'rgba(220, 38, 38, 0.14)',
-    tickerColor: '#0F172A',
-    secondaryColor: '#64748B',
-    axisTextColor: '#94A3B8',
-    gridColor: 'rgba(15, 23, 42, 0.055)',
-    dividerColor: 'rgba(15, 23, 42, 0.07)',
-    baselineColor: 'rgba(15, 23, 42, 0.20)',
-    borderColor: 'rgba(15, 23, 42, 0.09)',
-    chipBg: '#F1F5F9',
-    chipText: '#475569',
-    dotCoreColor: '#FFFFFF',
-    areaTopOpacity: 0.18,
-    areaMidOpacity: 0.05,
-  };
+  return isPositive ? CHART_THEME_LIGHT_POS : CHART_THEME_LIGHT_NEG;
 }
 
 interface WideMarketChartCardProps {
@@ -164,7 +193,12 @@ const WideMarketChartCard: React.FC<WideMarketChartCardProps> = memo(
     isHero,
     theme,
   }) {
-    const [plotWidth, setPlotWidth] = useState(DEFAULT_WIDE_PLOT_WIDTH);
+    const { width: windowWidth } = useWindowDimensions();
+    const estimatedPlotWidth = Math.max(
+      120,
+      Math.round((windowWidth || DEFAULT_WIDE_PLOT_WIDTH + AXIS_RAIL_WIDTH + 32) - 34 - AXIS_RAIL_WIDTH),
+    );
+    const [plotWidth, setPlotWidth] = useState(estimatedPlotWidth);
 
     const handlePlotLayout = useCallback((event: LayoutChangeEvent) => {
       const measured = Math.round(event.nativeEvent.layout.width);
@@ -174,33 +208,56 @@ const WideMarketChartCard: React.FC<WideMarketChartCardProps> = memo(
     }, []);
 
     const plotHeight = isHero ? HERO_PLOT_HEIGHT : READER_PLOT_HEIGHT;
-    const chart = buildNewsChartGeometry(series.candles, {
-      width: plotWidth,
-      height: plotHeight,
-      padLeft: 10,
-      padRight: 10,
-      padTop: isHero ? 12 : 10,
-      padBottom: isHero ? 12 : 10,
-      volumeBandHeight: isHero ? 13 : 9,
-      volumeGap: isHero ? 6 : 4,
-      splineTension: 0.78,
-    });
+    const computed = useMemo(() => {
+      const chart = buildNewsChartGeometry(series.candles, {
+        width: plotWidth,
+        height: plotHeight,
+        padLeft: 10,
+        padRight: 10,
+        padTop: isHero ? 12 : 10,
+        padBottom: isHero ? 12 : 10,
+        volumeBandHeight: isHero ? 13 : 9,
+        volumeGap: isHero ? 6 : 4,
+        splineTension: 0.78,
+      });
+      const decimals = inferNewsChartDecimals(series.candles);
+      const lastPriceLabel = formatNewsChartPrice(chart.lastClose, decimals);
+      const highPriceLabel = formatNewsChartPrice(chart.maxPrice, decimals);
+      const midPriceLabel = formatNewsChartPrice(chart.midPrice, decimals);
+      const lowPriceLabel = formatNewsChartPrice(chart.minPrice, decimals);
+      const windowLabel = inferNewsChartWindowLabel(series.candles);
+      const timeTicks = isHero ? buildNewsChartTimeTicks(series.candles, 4) : [];
+      const candleBodyW = Number(
+        Math.max(2.2, Math.min(isHero ? 5.2 : 4.2, chart.slotWidth * 0.42)).toFixed(2),
+      );
+      const volBarW = Number(
+        Math.max(2.2, Math.min(isHero ? 5.8 : 4.6, chart.slotWidth * 0.48)).toFixed(2),
+      );
+      return {
+        chart,
+        lastPriceLabel,
+        highPriceLabel,
+        midPriceLabel,
+        lowPriceLabel,
+        windowLabel,
+        timeTicks,
+        candleBodyW,
+        volBarW,
+      };
+    }, [series.candles, plotWidth, plotHeight, isHero]);
 
-    const decimals = inferNewsChartDecimals(series.candles);
-    const lastPriceLabel = formatNewsChartPrice(chart.lastClose, decimals);
-    const highPriceLabel = formatNewsChartPrice(chart.maxPrice, decimals);
-    const midPriceLabel = formatNewsChartPrice(chart.midPrice, decimals);
-    const lowPriceLabel = formatNewsChartPrice(chart.minPrice, decimals);
+    const {
+      chart,
+      lastPriceLabel,
+      highPriceLabel,
+      midPriceLabel,
+      lowPriceLabel,
+      windowLabel,
+      timeTicks,
+      candleBodyW,
+      volBarW,
+    } = computed;
     const changeLabel = formatNewsChartChangePct(series.changePct);
-    const windowLabel = inferNewsChartWindowLabel(series.candles);
-    const timeTicks = isHero ? buildNewsChartTimeTicks(series.candles, 4) : [];
-
-    const candleBodyW = Number(
-      Math.max(2.2, Math.min(isHero ? 5.2 : 4.2, chart.slotWidth * 0.42)).toFixed(2),
-    );
-    const volBarW = Number(
-      Math.max(2.2, Math.min(isHero ? 5.8 : 4.6, chart.slotWidth * 0.48)).toFixed(2),
-    );
 
     const roundedPct =
       series.changePct !== null && Number.isFinite(series.changePct)
@@ -262,9 +319,9 @@ const WideMarketChartCard: React.FC<WideMarketChartCardProps> = memo(
           ]}
         >
           <LinearGradient
-            colors={[theme.surfaceColors[0], theme.surfaceColors[1]]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 0, y: 1 }}
+            colors={theme.surfaceColors}
+            start={GRADIENT_START}
+            end={GRADIENT_END}
             style={StyleSheet.absoluteFill}
           />
 
@@ -667,6 +724,188 @@ const WideMarketChartCard: React.FC<WideMarketChartCardProps> = memo(
   },
 );
 
+const ThumbMarketChartCard: React.FC<{
+  areaGradId: string;
+  series: NewsChartSeries;
+  isDark: boolean;
+  theme: ChartTheme;
+}> = memo(function ThumbMarketChartCard({ areaGradId, series, isDark, theme }) {
+  const { chart, lastPriceLabel } = useMemo(() => {
+    const built = buildNewsChartGeometry(series.candles, {
+      width: THUMB_WIDTH,
+      height: THUMB_PLOT_HEIGHT,
+      padLeft: 3,
+      padRight: 8,
+      padTop: 5,
+      padBottom: 7,
+      splineTension: 0.78,
+      scaleByCloseOnly: true,
+    });
+    const decimals = inferNewsChartDecimals(series.candles);
+    return {
+      chart: built,
+      lastPriceLabel: formatNewsChartPrice(built.lastClose, decimals),
+    };
+  }, [series.candles]);
+
+  const changeLabel = formatNewsChartChangePct(series.changePct);
+
+  return (
+    <View
+      accessible={false}
+      pointerEvents="none"
+      style={[
+        styles.thumbShadowWrap,
+        !isDark && styles.lightThumbShadow,
+        { backgroundColor: theme.cardShadowBg },
+      ]}
+    >
+      <View
+        style={[
+          styles.thumbCardInner,
+          { borderColor: theme.borderColor },
+        ]}
+      >
+        <LinearGradient
+          colors={theme.surfaceColors}
+          start={GRADIENT_START}
+          end={GRADIENT_END}
+          style={StyleSheet.absoluteFill}
+        />
+
+        <View style={styles.thumbHeader}>
+          <View style={styles.thumbTopRow}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+              maxFontSizeMultiplier={1.15}
+              style={[styles.thumbTicker, { color: theme.tickerColor }]}
+            >
+              {series.symbol}
+            </Text>
+            {changeLabel ? (
+              <View
+                style={[
+                  styles.thumbChangePill,
+                  { backgroundColor: theme.pillBg },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.15}
+                  style={[
+                    styles.thumbChangeText,
+                    { color: theme.pillText },
+                  ]}
+                >
+                  {changeLabel}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.82}
+            maxFontSizeMultiplier={1.15}
+            style={[styles.thumbPrice, { color: theme.secondaryColor }]}
+          >
+            {lastPriceLabel}
+          </Text>
+        </View>
+
+        <View style={styles.thumbSparkWrap}>
+          <Svg
+            width="100%"
+            height="100%"
+            viewBox={`0 0 ${THUMB_WIDTH} ${THUMB_PLOT_HEIGHT}`}
+          >
+            <Defs>
+              <SvgLinearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
+                <Stop
+                  offset="0%"
+                  stopColor={theme.strokeColor}
+                  stopOpacity={isDark ? 0.28 : 0.22}
+                />
+                <Stop
+                  offset="68%"
+                  stopColor={theme.strokeColor}
+                  stopOpacity={isDark ? 0.07 : 0.05}
+                />
+                <Stop
+                  offset="100%"
+                  stopColor={theme.strokeColor}
+                  stopOpacity={0}
+                />
+              </SvgLinearGradient>
+            </Defs>
+
+            {/* Open-level reference baseline */}
+            <Line
+              x1={2}
+              y1={chart.baselineY}
+              x2={THUMB_WIDTH - 2}
+              y2={chart.baselineY}
+              stroke={theme.baselineColor}
+              strokeWidth="0.7"
+              strokeDasharray="2 2.5"
+            />
+
+            {/* Smooth directional gradient fill */}
+            <Path d={chart.areaPath} fill={`url(#${areaGradId})`} />
+
+            {/* Subtle dark-mode glow */}
+            {isDark ? (
+              <Path
+                d={chart.linePath}
+                fill="none"
+                stroke={theme.strokeColor}
+                strokeOpacity={0.18}
+                strokeWidth="3.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            ) : null}
+
+            {/* Clean monotone sparkline curve */}
+            <Path
+              d={chart.linePath}
+              fill="none"
+              stroke={theme.strokeColor}
+              strokeWidth="1.55"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+
+            {/* Exact circular endpoint dot */}
+            <Circle
+              cx={chart.endX}
+              cy={chart.endY}
+              r="4.2"
+              fill={theme.strokeColor}
+              fillOpacity={0.2}
+            />
+            <Circle
+              cx={chart.endX}
+              cy={chart.endY}
+              r="2.0"
+              fill={theme.strokeColor}
+            />
+            <Circle
+              cx={chart.endX}
+              cy={chart.endY}
+              r="0.8"
+              fill={theme.dotCoreColor}
+            />
+          </Svg>
+        </View>
+      </View>
+    </View>
+  );
+});
+
 /**
  * Pure vector live OHLCV market chart for Market News items backed strictly by
  * real broker candles (`GET /api/v2/candles/{symbol}` or live store candles).
@@ -691,175 +930,13 @@ export const NewsEditorialArtwork: React.FC<NewsEditorialArtworkProps> = memo(
     const areaGradId = `news-live-${variant}-${safeSymKey}-${safeId}-${isDark ? 'd' : 'l'}`;
 
     if (variant === 'thumb') {
-      // Plots the full candle series at exact 1:1 logical pixels so sparkline
-      // slope and open baseline always match `series.changePct`.
-      const chart = buildNewsChartGeometry(series.candles, {
-        width: THUMB_WIDTH,
-        height: THUMB_PLOT_HEIGHT,
-        padLeft: 3,
-        padRight: 8,
-        padTop: 5,
-        padBottom: 7,
-        splineTension: 0.78,
-        scaleByCloseOnly: true,
-      });
-      const decimals = inferNewsChartDecimals(series.candles);
-      const lastPriceLabel = formatNewsChartPrice(chart.lastClose, decimals);
-      const changeLabel = formatNewsChartChangePct(series.changePct);
-
       return (
-        <View
-          accessible={false}
-          pointerEvents="none"
-          style={[
-            styles.thumbShadowWrap,
-            !isDark && styles.lightThumbShadow,
-            { backgroundColor: theme.cardShadowBg },
-          ]}
-        >
-          <View
-            style={[
-              styles.thumbCardInner,
-              { borderColor: theme.borderColor },
-            ]}
-          >
-            <LinearGradient
-              colors={[theme.surfaceColors[0], theme.surfaceColors[1]]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 0, y: 1 }}
-              style={StyleSheet.absoluteFill}
-            />
-
-            <View style={styles.thumbHeader}>
-              <View style={styles.thumbTopRow}>
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.75}
-                  maxFontSizeMultiplier={1.15}
-                  style={[styles.thumbTicker, { color: theme.tickerColor }]}
-                >
-                  {series.symbol}
-                </Text>
-                {changeLabel ? (
-                  <View
-                    style={[
-                      styles.thumbChangePill,
-                      { backgroundColor: theme.pillBg },
-                    ]}
-                  >
-                    <Text
-                      numberOfLines={1}
-                      maxFontSizeMultiplier={1.15}
-                      style={[
-                        styles.thumbChangeText,
-                        { color: theme.pillText },
-                      ]}
-                    >
-                      {changeLabel}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.82}
-                maxFontSizeMultiplier={1.15}
-                style={[styles.thumbPrice, { color: theme.secondaryColor }]}
-              >
-                {lastPriceLabel}
-              </Text>
-            </View>
-
-            <View style={styles.thumbSparkWrap}>
-              <Svg
-                width="100%"
-                height="100%"
-                viewBox={`0 0 ${THUMB_WIDTH} ${THUMB_PLOT_HEIGHT}`}
-              >
-                <Defs>
-                  <SvgLinearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
-                    <Stop
-                      offset="0%"
-                      stopColor={theme.strokeColor}
-                      stopOpacity={isDark ? 0.28 : 0.22}
-                    />
-                    <Stop
-                      offset="68%"
-                      stopColor={theme.strokeColor}
-                      stopOpacity={isDark ? 0.07 : 0.05}
-                    />
-                    <Stop
-                      offset="100%"
-                      stopColor={theme.strokeColor}
-                      stopOpacity={0}
-                    />
-                  </SvgLinearGradient>
-                </Defs>
-
-                {/* Open-level reference baseline */}
-                <Line
-                  x1={2}
-                  y1={chart.baselineY}
-                  x2={THUMB_WIDTH - 2}
-                  y2={chart.baselineY}
-                  stroke={theme.baselineColor}
-                  strokeWidth="0.7"
-                  strokeDasharray="2 2.5"
-                />
-
-                {/* Smooth directional gradient fill */}
-                <Path d={chart.areaPath} fill={`url(#${areaGradId})`} />
-
-                {/* Subtle dark-mode glow */}
-                {isDark ? (
-                  <Path
-                    d={chart.linePath}
-                    fill="none"
-                    stroke={theme.strokeColor}
-                    strokeOpacity={0.18}
-                    strokeWidth="3.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                ) : null}
-
-                {/* Clean monotone sparkline curve */}
-                <Path
-                  d={chart.linePath}
-                  fill="none"
-                  stroke={theme.strokeColor}
-                  strokeWidth="1.55"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-
-                {/* Exact circular endpoint dot */}
-                <Circle
-                  cx={chart.endX}
-                  cy={chart.endY}
-                  r="4.2"
-                  fill={theme.strokeColor}
-                  fillOpacity={0.2}
-                />
-                <Circle
-                  cx={chart.endX}
-                  cy={chart.endY}
-                  r="2.0"
-                  fill={theme.strokeColor}
-                />
-                <Circle
-                  cx={chart.endX}
-                  cy={chart.endY}
-                  r="0.8"
-                  fill={theme.dotCoreColor}
-                />
-              </Svg>
-            </View>
-          </View>
-        </View>
+        <ThumbMarketChartCard
+          areaGradId={areaGradId}
+          series={series}
+          isDark={isDark}
+          theme={theme}
+        />
       );
     }
 
@@ -1106,7 +1183,8 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
   timeAxisRow: {
-    height: 20,
+    minHeight: 20,
+    paddingVertical: 2,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

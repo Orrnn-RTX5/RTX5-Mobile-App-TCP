@@ -54,7 +54,7 @@ import {
 import { logCandleSeriesDiagnosticsInDevelopment } from '../../core/candleValidator';
 import { sanitizeCandlesForChart } from '../../normalization/chartAdapter';
 import type { Candle, CandleStreamState, MutableCandle, Timeframe } from '../../core/candleTypes';
-import { candleMemoryCache, markCandlesPreSanitized } from '../candleMemoryCache';
+import { candleMemoryCache, markCandlesDeepFrozen, markCandlesPreSanitized } from '../candleMemoryCache';
 import {
   DEFAULT_HISTORY_LIMIT,
   EMPTY_CANDLES,
@@ -113,6 +113,88 @@ const isAndroidRuntime: boolean = (() => {
 // churn Hermes/WebView candle array allocations on every 8-11ms vsync.
 const ANDROID_FLUSH_INTERVAL_MS = 33;
 
+// Global LRU cap on live stream entries; evicts idle (`consumers === 0`) entries oldest-first.
+const MAX_LIVE_STREAM_ENTRIES = 16;
+
+// Slack above `MAX_BUFFERED_LIVE_EVENTS` before batch-splicing so stalled history
+// loading trims in amortized chunks instead of copying 4,096 refs on every tick.
+const LIVE_BUFFER_TRIM_SLACK = 512;
+
+/**
+ * `Map<string, StreamEntry>` subclass maintaining a secondary symbol index so
+ * `extendActiveCandlesFromQuoteTick` and `hasActiveEntriesForSymbol` stay
+ * O(matching entries) / O(1) even when tests mutate `manager.entries` directly.
+ */
+class IndexedStreamEntryMap extends Map<string, StreamEntry> {
+  private readonly bySymbol = new Map<string, Set<StreamEntry>>();
+
+  public override set(key: string, entry: StreamEntry): this {
+    const previous = super.get(key);
+    if (previous && previous !== entry) {
+      this.removeFromSymbolIndex(previous);
+    }
+
+    super.set(key, entry);
+    const normalizedSymbol = normalizeSymbol(entry.symbol);
+    if (normalizedSymbol) {
+      let bucket = this.bySymbol.get(normalizedSymbol);
+      if (!bucket) {
+        bucket = new Set();
+        this.bySymbol.set(normalizedSymbol, bucket);
+      }
+      bucket.add(entry);
+    }
+
+    return this;
+  }
+
+  public override delete(key: string): boolean {
+    const previous = super.get(key);
+    if (previous) {
+      this.removeFromSymbolIndex(previous);
+    }
+    return super.delete(key);
+  }
+
+  public override clear(): void {
+    this.bySymbol.clear();
+    super.clear();
+  }
+
+  public touch(key: string): void {
+    const existing = super.get(key);
+    if (!existing) {
+      return;
+    }
+    super.delete(key);
+    super.set(key, existing);
+  }
+
+  public getBySymbol(normalizedSymbol: string): ReadonlySet<StreamEntry> | undefined {
+    return this.bySymbol.get(normalizedSymbol);
+  }
+
+  public hasSymbol(normalizedSymbol: string): boolean {
+    const bucket = this.bySymbol.get(normalizedSymbol);
+    return bucket !== undefined && bucket.size > 0;
+  }
+
+  private removeFromSymbolIndex(entry: StreamEntry): void {
+    const normalizedSymbol = normalizeSymbol(entry.symbol);
+    if (!normalizedSymbol) {
+      return;
+    }
+    const bucket = this.bySymbol.get(normalizedSymbol);
+    if (!bucket) {
+      return;
+    }
+    bucket.delete(entry);
+    if (bucket.size === 0) {
+      this.bySymbol.delete(normalizedSymbol);
+    }
+  }
+}
+
 type LastCommittedSeriesMeta = {
   historyCandles: unknown;
   historyLastTime: number | null;
@@ -121,6 +203,7 @@ type LastCommittedSeriesMeta = {
   liveMapRef: Map<number, MutableCandle>;
   liveMapSize: number;
   lastLiveBucketTime: number | null;
+  pendingMaxLiveBucketTime: number | null;
   dirtyNonTailLive: boolean;
 };
 
@@ -215,7 +298,7 @@ export type LiveCandleStreamManagerOptions = Readonly<{
 
 export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
   /** @internal Exposed only for sibling modules in this folder. */
-  public readonly entries = new Map<string, StreamEntry>();
+  public readonly entries = new IndexedStreamEntryMap();
 
   /** @internal Exposed only for sibling modules in this folder. */
   public readonly historyPrefetches = new Map<string, HistoryPrefetchRecord>();
@@ -248,15 +331,34 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     }
 
     const entry = this.ensureEntry(normalizedSymbol, normalizedTimeframe);
+    const wasAlreadySubscribed = entry.listeners.has(listener);
     entry.listeners.add(listener);
-    entry.consumers += 1;
+    if (!wasAlreadySubscribed) {
+      entry.consumers += 1;
+    }
     this.reloadEmptyIdleHistory(entry);
 
     if (entry.candles.length > 0 || entry.error) {
       listener();
     }
 
-    return () => this.unsubscribeListener(entry.key, listener);
+    let unsubscribed = false;
+    return () => {
+      if (unsubscribed) {
+        return;
+      }
+      unsubscribed = true;
+      this.unsubscribeListener(entry.key, listener);
+    };
+  }
+
+  /** O(1) check whether any active chart stream is currently open for `symbol`. */
+  public hasActiveEntriesForSymbol(symbol: string): boolean {
+    const normalizedSymbol = normalizeSymbol(symbol);
+    if (!normalizedSymbol) {
+      return false;
+    }
+    return this.entries.hasSymbol(normalizedSymbol);
   }
 
   /** Synchronously returns the currently materialized, UI-ready candle array. */
@@ -564,6 +666,11 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       return;
     }
 
+    const matchingEntries = this.entries.getBySymbol(normalizedSymbol);
+    if (!matchingEntries || matchingEntries.size === 0) {
+      return;
+    }
+
     const high = Number.isFinite(options.high) && (options.high as number) > 0
       ? Math.max(options.price, options.high as number)
       : options.price;
@@ -572,11 +679,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       ? Math.min(options.price, options.low as number)
       : options.price;
 
-    for (const entry of this.entries.values()) {
-      if (entry.symbol !== normalizedSymbol) {
-        continue;
-      }
-
+    for (const entry of matchingEntries) {
       this.enqueueLiveEvent(
         entry,
         this.makeLiveEvent(entry, {
@@ -649,6 +752,13 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
               (prevMeta.lastLiveBucketTime !== null && mutatedTime < prevMeta.lastLiveBucketTime)
             ) {
               prevMeta.dirtyNonTailLive = true;
+            } else if (entry.historyLastTime === null || mutatedTime > entry.historyLastTime) {
+              if (
+                prevMeta.pendingMaxLiveBucketTime === null ||
+                mutatedTime > prevMeta.pendingMaxLiveBucketTime
+              ) {
+                prevMeta.pendingMaxLiveBucketTime = mutatedTime;
+              }
             }
           }
         }
@@ -663,6 +773,13 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
               (prevMeta.lastLiveBucketTime !== null && mutatedTime < prevMeta.lastLiveBucketTime)
             ) {
               prevMeta.dirtyNonTailLive = true;
+            } else if (entry.historyLastTime === null || mutatedTime > entry.historyLastTime) {
+              if (
+                prevMeta.pendingMaxLiveBucketTime === null ||
+                mutatedTime > prevMeta.pendingMaxLiveBucketTime
+              ) {
+                prevMeta.pendingMaxLiveBucketTime = mutatedTime;
+              }
             }
           }
         }
@@ -728,7 +845,11 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
         previousCandles.length < renderHistoryLimit;
 
       if (isSameSizeUpdate || isSingleNewBarAppend) {
-        const maxLiveTime = findNewestLiveBucketTime(entry.liveCandleMap, entry.historyLastTime);
+        // Use incrementally tracked `lastLiveBucketTime` / `pendingMaxLiveBucketTime`
+        // instead of scanning all `liveCandleMap.keys()` (up to 2,628 keys) on every tick.
+        const maxLiveTime = isSameSizeUpdate
+          ? prevMeta.lastLiveBucketTime
+          : (prevMeta.pendingMaxLiveBucketTime ?? findNewestLiveBucketTime(entry.liveCandleMap, entry.historyLastTime));
         const prevTail = previousCandles[previousCandles.length - 1];
 
         if (isSameSizeUpdate && maxLiveTime !== null && maxLiveTime === prevTail.time && prevMeta.lastLiveBucketTime === maxLiveTime) {
@@ -744,6 +865,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
               entry.loading = entry.historyLoading || entry.historyPageLoading;
               entry.isLiveConnected = true;
               entry.lastUpdateTime = Date.now();
+              prevMeta.pendingMaxLiveBucketTime = null;
 
               if (isTailBarValuesEqual(prevTail, nextTailParam)) {
                 if (entry.loading !== previousLoading || entry.isLiveConnected !== previousLiveConnected) {
@@ -756,7 +878,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
               nextFrozen[nextFrozen.length - 1] = Object.freeze({ ...nextTailParam });
               const frozenSeries = Object.freeze(nextFrozen) as unknown as CandleParams[];
               entry.candles = frozenSeries;
-              markCandlesPreSanitized(frozenSeries as unknown as typeof safeTailArr);
+              markCandlesDeepFrozen(frozenSeries as unknown as typeof safeTailArr);
               candleMemoryCache.setSanitized(
                 entry.symbol,
                 entry.timeframe,
@@ -805,7 +927,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
               }
               const frozenSeries = Object.freeze(nextFrozen) as unknown as CandleParams[];
               entry.candles = frozenSeries;
-              markCandlesPreSanitized(frozenSeries as unknown as typeof safeTailArr);
+              markCandlesDeepFrozen(frozenSeries as unknown as typeof safeTailArr);
               candleMemoryCache.setSanitized(
                 entry.symbol,
                 entry.timeframe,
@@ -814,6 +936,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
               );
               prevMeta.liveMapSize = currentLiveSize;
               prevMeta.lastLiveBucketTime = maxLiveTime;
+              prevMeta.pendingMaxLiveBucketTime = null;
               prevMeta.dirtyNonTailLive = false;
               this.notify(entry);
               return;
@@ -827,15 +950,52 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       preserveProvenance: true,
     });
 
-    const nextCandles = buildFreshHistoryLiveCandleSeries(
-      entry.historyCandles,
-      liveCandles,
-      entry.timeframe,
-      renderHistoryLimit,
-      { closedHistoryLastTime: entry.historyLastTime, preserveProvenance: true },
-    );
+    // Incremental tail merge when history is unchanged and every live bucket sits
+    // strictly after `prevMeta.historyMaxTime`: reuse the already-sanitized history
+    // prefix from `previousCandles` instead of rebuilding/sorting a 6,000-entry Map.
+    let safeNextCandles: Candle[] | null = null;
+    if (
+      prevMeta &&
+      prevMeta.historyCandles === entry.historyCandles &&
+      prevMeta.historyLastTime === entry.historyLastTime &&
+      prevMeta.renderHistoryLimit === renderHistoryLimit &&
+      prevMeta.historyMaxTime !== null &&
+      previousCandles.length > 0 &&
+      liveCandles.length > 0 &&
+      liveCandles[0].time > prevMeta.historyMaxTime
+    ) {
+      let histEnd = previousCandles.length;
+      while (histEnd > 0 && previousCandles[histEnd - 1].time > prevMeta.historyMaxTime) {
+        histEnd -= 1;
+      }
+      const safeLiveTail = sanitizeCandlesForChart(liveCandles, { timeframe: entry.timeframe });
+      const maxHistoryNeeded = Math.max(0, renderHistoryLimit - safeLiveTail.length);
+      const expectedHistoryCount = Math.min(entry.historyCandles.length, maxHistoryNeeded);
+      if (histEnd >= expectedHistoryCount) {
+        const histStart = histEnd - expectedHistoryCount;
+        const mergedTailSeries = new Array<Candle>(expectedHistoryCount + safeLiveTail.length);
+        for (let i = 0; i < expectedHistoryCount; i += 1) {
+          mergedTailSeries[i] = previousCandles[histStart + i];
+        }
+        for (let i = 0; i < safeLiveTail.length; i += 1) {
+          mergedTailSeries[expectedHistoryCount + i] = safeLiveTail[i];
+        }
+        safeNextCandles = mergedTailSeries;
+      }
+    }
 
-    const safeNextCandles = sanitizeCandlesForChart(nextCandles, { timeframe: entry.timeframe });
+    if (safeNextCandles === null) {
+      const nextCandles = buildFreshHistoryLiveCandleSeries(
+        entry.historyCandles,
+        liveCandles,
+        entry.timeframe,
+        renderHistoryLimit,
+        { closedHistoryLastTime: entry.historyLastTime, preserveProvenance: true },
+      );
+
+      safeNextCandles = sanitizeCandlesForChart(nextCandles, { timeframe: entry.timeframe });
+    }
+
     logCandleSeriesDiagnosticsInDevelopment(
       'live_stream_commit',
       safeNextCandles,
@@ -857,18 +1017,16 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     entry.isLiveConnected = true;
     entry.lastUpdateTime = Date.now();
 
-    // `safeNextCandles` is already sanitized for `entry.timeframe`; mark it pre-sanitized
-    // so `candleMemoryCache.set` skips a redundant O(N) sanitization pass on every 16ms tick.
-    markCandlesPreSanitized(safeNextCandles);
-    candleMemoryCache.set(entry.symbol, entry.timeframe, safeNextCandles, {
-      hasCommittedHistory: entry.historyCandles.length > 0,
-    });
-
-    let historyMaxTime: number | null = null;
-    for (let i = 0; i < entry.historyCandles.length; i += 1) {
-      const t = entry.historyCandles[i].time;
-      if (historyMaxTime === null || t > historyMaxTime) {
-        historyMaxTime = t;
+    let historyMaxTime: number | null =
+      prevMeta && prevMeta.historyCandles === entry.historyCandles
+        ? prevMeta.historyMaxTime
+        : null;
+    if (historyMaxTime === null && entry.historyCandles.length > 0) {
+      for (let i = 0; i < entry.historyCandles.length; i += 1) {
+        const t = entry.historyCandles[i].time;
+        if (historyMaxTime === null || t > historyMaxTime) {
+          historyMaxTime = t;
+        }
       }
     }
 
@@ -880,10 +1038,15 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       liveMapRef: entry.liveCandleMap,
       liveMapSize: entry.liveCandleMap.size,
       lastLiveBucketTime: liveCandles.length > 0 ? liveCandles[liveCandles.length - 1].time : null,
+      pendingMaxLiveBucketTime: null,
       dirtyNonTailLive: false,
     });
 
     if (isSameSeries(entry.candles, nextParams)) {
+      markCandlesPreSanitized(safeNextCandles);
+      candleMemoryCache.set(entry.symbol, entry.timeframe, safeNextCandles, {
+        hasCommittedHistory: entry.historyCandles.length > 0,
+      });
       if (
         entry.loading !== previousLoading
         || entry.isLiveConnected !== previousLiveConnected
@@ -903,23 +1066,33 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       const prevBar = i < previousCandles.length ? previousCandles[i] : undefined;
       if (
         prevBar &&
-        prevBar.time === nextBar.time &&
-        prevBar.open === nextBar.open &&
-        prevBar.high === nextBar.high &&
-        prevBar.low === nextBar.low &&
-        prevBar.close === nextBar.close &&
-        prevBar.volume === nextBar.volume &&
-        prevBar.tickVolume === nextBar.tickVolume &&
-        prevBar.realVolume === nextBar.realVolume &&
-        prevBar.source === nextBar.source &&
-        prevBar.closed === nextBar.closed
+        (prevBar === nextBar || (
+          prevBar.time === nextBar.time &&
+          prevBar.open === nextBar.open &&
+          prevBar.high === nextBar.high &&
+          prevBar.low === nextBar.low &&
+          prevBar.close === nextBar.close &&
+          prevBar.volume === nextBar.volume &&
+          prevBar.tickVolume === nextBar.tickVolume &&
+          prevBar.realVolume === nextBar.realVolume &&
+          prevBar.source === nextBar.source &&
+          prevBar.closed === nextBar.closed
+        ))
       ) {
         frozen[i] = prevBar;
       } else {
         frozen[i] = Object.freeze({ ...nextBar });
       }
     }
-    entry.candles = Object.freeze(frozen) as unknown as CandleParams[];
+    const frozenSeries = Object.freeze(frozen) as unknown as CandleParams[];
+    entry.candles = frozenSeries;
+
+    // Store the deep-frozen immutable series directly in `candleMemoryCache` so
+    // reads avoid cloning up to 2,500 candle objects and writes skip re-sanitizing.
+    markCandlesDeepFrozen(frozenSeries as unknown as Candle[]);
+    candleMemoryCache.setSanitized(entry.symbol, entry.timeframe, frozenSeries as unknown as Candle[], {
+      hasCommittedHistory: entry.historyCandles.length > 0,
+    });
 
     this.notify(entry);
   }
@@ -930,7 +1103,22 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     const key = this.getKey(symbol, timeframe);
     const existing = this.entries.get(key);
     if (existing) {
+      // Refresh LRU insertion order so active streams stay at the newest tail.
+      this.entries.touch(key);
       return existing;
+    }
+
+    // Enforce global LRU cap on live stream entries by evicting oldest idle
+    // (`consumers === 0`) entries first before allocating a new stream.
+    if (this.entries.size >= MAX_LIVE_STREAM_ENTRIES) {
+      for (const [candidateKey, candidate] of this.entries) {
+        if (this.entries.size < MAX_LIVE_STREAM_ENTRIES) {
+          break;
+        }
+        if (candidate.consumers <= 0 && candidate.listeners.size === 0) {
+          this.disposeEntry(candidateKey);
+        }
+      }
     }
 
     const entry: StreamEntry = {
@@ -1126,9 +1314,10 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       return;
     }
 
-    entry.listeners.delete(listener);
-    entry.consumers = Math.max(0, entry.consumers - 1);
-    if (entry.consumers === 0) {
+    if (entry.listeners.delete(listener)) {
+      entry.consumers = Math.max(0, entry.consumers - 1);
+    }
+    if (entry.consumers === 0 && entry.listeners.size === 0) {
       this.disposeEntry(key);
     }
   }
@@ -1184,21 +1373,23 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       return;
     }
 
+    // Amortized chunked trim avoids copying 4,096 refs on every tick when
+    // `historyLoading` stalls or a burst exceeds `MAX_BUFFERED_LIVE_EVENTS`.
     if (entry.historyLoading) {
       entry.bufferedEvents.push(event);
-      if (entry.bufferedEvents.length > MAX_BUFFERED_LIVE_EVENTS) {
-        entry.bufferedEvents = entry.bufferedEvents.slice(-MAX_BUFFERED_LIVE_EVENTS);
+      if (entry.bufferedEvents.length > MAX_BUFFERED_LIVE_EVENTS + LIVE_BUFFER_TRIM_SLACK) {
+        entry.bufferedEvents.splice(0, entry.bufferedEvents.length - MAX_BUFFERED_LIVE_EVENTS);
       }
 
       return;
     }
 
     entry.pendingEvents.push(event);
-    if (entry.pendingEvents.length > MAX_BUFFERED_LIVE_EVENTS) {
+    if (entry.pendingEvents.length > MAX_BUFFERED_LIVE_EVENTS + LIVE_BUFFER_TRIM_SLACK) {
       // Burst of live events: keep only the most recent ones and flush them. We
       // intentionally do NOT re-pull history here — history loads only on a fresh
       // open / symbol / timeframe change, never as an automatic resync.
-      entry.pendingEvents = entry.pendingEvents.slice(-MAX_BUFFERED_LIVE_EVENTS);
+      entry.pendingEvents.splice(0, entry.pendingEvents.length - MAX_BUFFERED_LIVE_EVENTS);
     }
 
     this.scheduleFlush(entry);
@@ -1235,9 +1426,10 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
 
       lastFlushAtByEntry.set(live, Date.now());
 
-      const events = live.pendingEvents
-        .splice(0)
-        .sort((left, right) => getEventTime(left) - getEventTime(right) || left.order - right.order);
+      const events = live.pendingEvents.splice(0);
+      if (events.length > 1) {
+        events.sort((left, right) => getEventTime(left) - getEventTime(right) || left.order - right.order);
+      }
 
       const changed = this.applyLiveEvents(live, events);
       if (changed) {
@@ -1389,9 +1581,10 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
         }
         if (Array.isArray(entry.pendingEvents) && entry.pendingEvents.length > 0) {
           lastFlushAtByEntry.set(entry, Date.now());
-          const pendingToFlush = entry.pendingEvents
-            .splice(0)
-            .sort((left, right) => getEventTime(left) - getEventTime(right) || left.order - right.order);
+          const pendingToFlush = entry.pendingEvents.splice(0);
+          if (pendingToFlush.length > 1) {
+            pendingToFlush.sort((left, right) => getEventTime(left) - getEventTime(right) || left.order - right.order);
+          }
           const changed = this.applyLiveEvents(entry, pendingToFlush);
           if (changed) {
             this.commit(entry);

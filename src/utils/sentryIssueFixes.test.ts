@@ -31,10 +31,15 @@
 //        - `useOrdersByLoginQuery`, `usePositionHistoryQuery`, `useAccountDealsQuery`,
 //          and `useInstrumentMeta` stabilize `placeholderData` via `useCallback`
 //          and set `refetchIntervalInBackground: false`.
+//     5. RTX5-MOBILE-1 (iOS Invariant Violation: `new NativeEventEmitter()` null via
+//        `PushNotificationIOS` / `metroImportAll`):
+//        - Production sources under `app/` and `src/` contain zero executable
+//          `PushNotificationIOS` references, zero `new NativeEventEmitter(` call
+//          sites, and zero dynamic/namespace `react-native` imports.
 // =============================================================================
 
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -73,6 +78,7 @@ import {
   resolveRenderableSuperAdminLogoUri,
 } from '../api/superAdminBrokerLogos';
 import { BinaryTradeEventSubscriber } from '../api/ws/binaryTradeEvents';
+import { isBinaryOrderLifecycleSuspended } from '../api/binaryTcpOrderClient';
 
 const readSource = (relativePath: string) =>
   readFileSync(resolve(process.cwd(), relativePath), 'utf8').replace(/\r\n/g, '\n');
@@ -1034,8 +1040,8 @@ test('RTX5-MOBILE-P/N/H/C: loopback readiness probe coalesces concurrent callers
   const guardBlockParams = [...guardSection.matchAll(/imp_implementationWithBlock\(\^([^)]*)\)/g)].map((m) => m[1]);
   assert.equal(
     guardBlockParams.length,
-    3,
-    'installSentrySigpipeGuard must wrap exactly three methods via imp_implementationWithBlock',
+    9,
+    'installSentrySigpipeGuard must wrap exactly nine methods via imp_implementationWithBlock',
   );
   for (const params of guardBlockParams) {
     assert.doesNotMatch(
@@ -1359,6 +1365,285 @@ test('iOS background SIGPIPE (#7903040211, #7903032228, #7902117937): guest/dept
     assert.doesNotMatch(
       src,
       /moto\s*g54|MT6855|V1TDS35H|iPhone\s*15\s*Pro|iPhone\s*11|iPhone\s*XR|D83AP|D431AP|N841AP|26\.2\.1|26\.5\.2|26\.6|18\.7\.12/i,
+      `${relPath} must apply universally and never hardcode a specific device model, chipset, or OS build`,
+    );
+  }
+});
+
+test('RTX5-MOBILE-1: production sources forbid PushNotificationIOS, new NativeEventEmitter(), and dynamic/namespace react-native imports', () => {
+  const stripCodeComments = (source: string): string =>
+    source
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+
+  const walkProdFiles = (dir: string, acc: string[] = []): string[] => {
+    for (const entry of readdirSync(dir)) {
+      const fullPath = join(dir, entry);
+      const stat = statSync(fullPath);
+      if (stat.isDirectory()) {
+        walkProdFiles(fullPath, acc);
+      } else if (/\.(?:ts|tsx|js|jsx)$/.test(entry) && !/\.(?:test|spec)\./.test(entry)) {
+        acc.push(fullPath);
+      }
+    }
+    return acc;
+  };
+
+  const prodFiles = [
+    ...walkProdFiles(resolve(process.cwd(), 'app')),
+    ...walkProdFiles(resolve(process.cwd(), 'src')),
+  ];
+  assert.ok(prodFiles.length > 0, 'Expected production files under app/ and src/');
+
+  const violations: string[] = [];
+  for (const filePath of prodFiles) {
+    const code = stripCodeComments(readFileSync(filePath, 'utf8'));
+    if (/\bPushNotificationIOS\b/.test(code)) {
+      violations.push(`${filePath}: references PushNotificationIOS`);
+    }
+    if (/\bnew\s+NativeEventEmitter\s*\(/.test(code)) {
+      violations.push(`${filePath}: invokes new NativeEventEmitter(`);
+    }
+    if (/\bimport\s*\(\s*['"]react-native['"]\s*\)/.test(code)) {
+      violations.push(`${filePath}: uses dynamic import('react-native') (triggers metroImportAll -> PushNotificationIOS crash)`);
+    }
+    if (/\bimport\s+\*\s+as\s+\w+\s+from\s+['"]react-native['"]/.test(code)) {
+      violations.push(`${filePath}: uses namespace import from 'react-native'`);
+    }
+  }
+
+  assert.deepEqual(
+    violations,
+    [],
+    'Production sources must remain free of PushNotificationIOS / new NativeEventEmitter() / dynamic react-native imports (RTX5-MOBILE-1)',
+  );
+
+  // Manifest reader must stay decoupled from `react-native` and route through `../utils/secureStorage`.
+  const manifestStorageCode = stripCodeComments(readSource('src/state/activeBrokerSessionStorage.ts'));
+  assert.match(manifestStorageCode, /export const readActiveBrokerSessionManifest =/);
+  assert.match(manifestStorageCode, /await import\('\.\.\/utils\/secureStorage'\)/);
+  assert.doesNotMatch(manifestStorageCode, /['"]react-native['"]/);
+});
+
+test('Android 12 ScrollCaptureSearchResults.getTopResult NPE (#7905924084): MainActivity/MainApplication/decor views and every WebView exclude ScrollCapture on API 31-32, hidden audio host stays at origin', () => {
+  // 1. Expo plugin defines the v2 lifecycle marker, upgrades legacy generated
+  //    MainActivity files by stripping the old lifecycle block, and injects
+  //    the ScrollCapture exclusion in both onCreate and onWindowFocusChanged.
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  assert.match(bridgePlugin, /const WEBVIEW_LIFECYCLE_V2_MARKER = 'rtx5-webview-lifecycle-v2';/);
+  assert.match(bridgePlugin, /const BRIDGE_ANDROID_V6_MARKER = 'rtx5-binary-tcp-bridge-v6';/);
+  assert.match(bridgePlugin, /if \(contents\.includes\(WEBVIEW_LIFECYCLE_V2_MARKER\)\)/);
+  assert.match(bridgePlugin, /if \(contents\.includes\(WEBVIEW_LIFECYCLE_MARKER\)\) \{[\s\S]{0,260}contents\.slice\(0, legacyMarkerIdx\)/);
+  assert.match(bridgePlugin, /contents\.indexOf\('\/\/ ' \+ WEBVIEW_LIFECYCLE_MARKER\)/);
+  assert.match(bridgePlugin, /super\.onCreate\(null\)[\s\S]{0,160}applyAndroid12ScrollCaptureExclusion\(window\?\.decorView\)/);
+  assert.match(bridgePlugin, /override fun onWindowFocusChanged\(hasFocus: Boolean\) \{[\s\S]{0,260}applyAndroid12ScrollCaptureExclusion\(window\?\.decorView\)/);
+  assert.match(bridgePlugin, /private fun applyAndroid12ScrollCaptureExclusion\(view: android\.view\.View\?\) \{/);
+  assert.match(bridgePlugin, /Build\.VERSION_CODES\.S_V2/);
+
+  // 2. MainApplication excludes ScrollCapture for every created activity
+  //    decor view on Android 12 (API 31) and Android 12L (API 32).
+  assert.match(
+    bridgePlugin,
+    /override fun onActivityCreated\(activity: android\.app\.Activity, savedInstanceState: android\.os\.Bundle\?\) \{[\s\S]{0,700}Build\.VERSION_CODES\.S_V2\) \{[\s\S]{0,300}SCROLL_CAPTURE_HINT_EXCLUDE or android\.view\.View\.SCROLL_CAPTURE_HINT_EXCLUDE_DESCENDANTS/,
+  );
+
+  // 3. React Native Modal Dialog windows are extra windows: Rtx5DeviceAudioModule
+  //    registers an ExtraWindowEventListener that excludes ScrollCapture on any
+  //    API 31-32 extra window decor view.
+  assert.match(bridgePlugin, /import com\.facebook\.react\.interfaces\.ExtraWindowEventListener/);
+  assert.match(bridgePlugin, /private val extraWindowListener = object : ExtraWindowEventListener \{/);
+  assert.match(
+    bridgePlugin,
+    /override fun onExtraWindowCreate\(window: Window\) \{[\s\S]{0,420}Build\.VERSION\.SDK_INT == Build\.VERSION_CODES\.S \|\| Build\.VERSION\.SDK_INT == Build\.VERSION_CODES\.S_V2[\s\S]{0,300}SCROLL_CAPTURE_HINT_EXCLUDE/,
+  );
+  assert.match(bridgePlugin, /reactContext\.addExtraWindowEventListener\(extraWindowListener\)/);
+  assert.match(bridgePlugin, /reactContext\.removeExtraWindowEventListener\(extraWindowListener\)/);
+
+  // 4. When the generated local MainActivity.kt is present on disk, it must be
+  //    synced to the same v2 lifecycle (no stale legacy generated file).
+  const mainActivityPath = 'android/app/src/main/java/com/rtx5/app/MainActivity.kt';
+  if (existsSync(resolve(process.cwd(), mainActivityPath))) {
+    const mainActivity = readSource(mainActivityPath);
+    assert.match(mainActivity, /rtx5-webview-lifecycle-v2/);
+    assert.match(mainActivity, /if \(!root\.isAttachedToWindow\) return/);
+    assert.match(mainActivity, /applyAndroid12ScrollCaptureExclusion\(window\?\.decorView\)/);
+  }
+
+  // 5. The zero-visual audio host sits at the origin (top/left 0), never at a
+  //    negative offset that could place it partially off-window on Android 12+.
+  const tradeSoundHost = readSource('src/ui/components/TradeSoundHost.tsx');
+  const hiddenHostIdx = tradeSoundHost.indexOf('hiddenHost:');
+  const hiddenWebViewIdx = tradeSoundHost.indexOf('hiddenWebView:', hiddenHostIdx);
+  assert.ok(hiddenHostIdx >= 0 && hiddenWebViewIdx > hiddenHostIdx, 'hiddenHost style must exist');
+  const hiddenHostStyle = tradeSoundHost.slice(hiddenHostIdx, hiddenWebViewIdx);
+  assert.match(hiddenHostStyle, /top:\s*0,/);
+  assert.match(hiddenHostStyle, /left:\s*0,/);
+  assert.doesNotMatch(hiddenHostStyle, /top:\s*-2\b/);
+  assert.doesNotMatch(hiddenHostStyle, /left:\s*-2\b/);
+
+  // 6. postinstall chains the WebView stability patch, which excludes
+  //    ScrollCapture on both RNCWebView and RNCWebViewWrapper.
+  const packageJson = readSource('package.json');
+  assert.match(packageJson, /"postinstall":[\s\S]{0,500}scripts\/patch-webview-android-stability\.js/);
+  const webViewPatch = readSource('scripts/patch-webview-android-stability.js');
+  assert.match(webViewPatch, /function patchRncWebViewJava\(source\)/);
+  assert.match(webViewPatch, /setScrollCaptureHint\(View\.SCROLL_CAPTURE_HINT_EXCLUDE \| View\.SCROLL_CAPTURE_HINT_EXCLUDE_DESCENDANTS\)/);
+  assert.match(webViewPatch, /function patchRncWebViewWrapperKt\(source\)/);
+  assert.match(webViewPatch, /webView\.scrollCaptureHint = View\.SCROLL_CAPTURE_HINT_EXCLUDE or View\.SCROLL_CAPTURE_HINT_EXCLUDE_DESCENDANTS/);
+  assert.match(webViewPatch, /scrollCaptureHint = View\.SCROLL_CAPTURE_HINT_EXCLUDE or View\.SCROLL_CAPTURE_HINT_EXCLUDE_DESCENDANTS/);
+});
+
+test('Android 15 libhwui RenderThread SIGABRT (#7906011804) & glDeleteTextures SIGSEGV (#7905666263): radial hardware texture permanently off, hidden chart work gated, preview canvas collapsed in background, audio WebView stopped before unmount', () => {
+  // 1. ChartTapRadialMenu never toggles a hardware texture with visibility
+  //    (toggling allocated/freed an FBO on every tap), and drops elevation
+  //    while hidden so no shadow pass stays alive on the RenderThread.
+  const radialMenu = readSource('src/features/chart/components/ChartTapRadialMenu.tsx');
+  assert.match(radialMenu, /renderToHardwareTextureAndroid=\{false\}/);
+  assert.doesNotMatch(radialMenu, /renderToHardwareTextureAndroid=\{visible\}/);
+  assert.match(radialMenu, /layerHidden: \{[\s\S]{0,200}elevation: 0,/);
+  assert.match(radialMenu, /\{ elevation: visible \? 121 : 0 \}/);
+
+  // 2. Chart WebView HTML gates tick scheduling/flushing, the candle
+  //    countdown, and overlay resync on !chartRuntimeActive || document.hidden.
+  const chartHtml = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
+  assert.match(chartHtml, /function schedulePendingTickFlush\(\) \{[\s\S]{0,500}if \(!chartRuntimeActive \|\| document\.hidden\) return;/);
+  assert.match(chartHtml, /function flushPendingTick\(\) \{[\s\S]{0,700}if \(!chartRuntimeActive \|\| document\.hidden\) return;/);
+  assert.match(chartHtml, /function scheduleNextCandleCountdownTick\(\) \{[\s\S]{0,420}!chartRuntimeActive \|\|\s*document\.hidden/);
+  assert.match(chartHtml, /function scheduleNextCandleCountdownTick\(\) \{[\s\S]{0,800}if \(!chartRuntimeActive \|\| document\.hidden\) \{/);
+  assert.match(chartHtml, /function startOverlayResync\(\) \{[\s\S]{0,260}if \(!chartRuntimeActive \|\| document\.hidden \|\| _overlayResyncTimer !== null\) return;/);
+  assert.match(chartHtml, /function startOverlayResync\(\) \{[\s\S]{0,420}if \(!chartRuntimeActive \|\| document\.hidden\) return;/);
+
+  // 3. LiveChartPreview collapses its Android canvas to 1x1 while hidden and
+  //    restores it on visibility return; process recovery stops loading before
+  //    the generation-bump remount.
+  const preview = readSource('src/features/chart/preview/LiveChartPreview.native.tsx');
+  assert.match(preview, /var _previewCollapsedForHiddenAndroid = false;/);
+  assert.match(preview, /_previewCollapsedForHiddenAndroid = true;\s*try \{ chart\.resize\(1, 1\);/);
+  assert.match(preview, /window\.restoreHiddenAndroidPreviewCanvas = function\(\) \{/);
+  assert.match(preview, /window\.restoreHiddenAndroidPreviewCanvas\(\);/);
+  const recoverIdx = preview.indexOf('const recoverWebViewProcess');
+  assert.ok(recoverIdx >= 0, 'recoverWebViewProcess must exist');
+  const stopIdx = preview.indexOf('webViewRef.current?.stopLoading?.()', recoverIdx);
+  const bumpIdx = preview.indexOf(
+    'setWebViewGeneration((generation) => generation + 1)',
+    stopIdx >= 0 ? stopIdx : recoverIdx,
+  );
+  assert.ok(
+    stopIdx > recoverIdx && bumpIdx > stopIdx,
+    'stopLoading must run before the generation-bump recovery remount',
+  );
+
+  // 4. TradeSoundHost stops Chromium loading before Fabric unmounts the
+  //    hidden audio WebView (setMounted(false)).
+  const tradeSoundHost = readSource('src/ui/components/TradeSoundHost.tsx');
+  assert.match(tradeSoundHost, /try \{ webViewRef\.current\?\.stopLoading\?\.\(\); \} catch \{\}/);
+  assert.match(tradeSoundHost, /stopAudioWebViewBeforeUnmount\(\);\s*setMounted\(false\);/);
+});
+
+test('iOS SIGPIPE (#7902117937, #7903032228, #7883933837): every Sentry start entry point wrapped with deferred SIG_IGN re-asserts, and binary order fast-lane self-suspends on lifecycle suspension', () => {
+  // 1. RNSentry initNativeSdk is wrapped in BOTH selector spellings
+  //    (reject: and the newer rejecter: variant).
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  assert.match(bridgePlugin, /NSSelectorFromString\(@"initNativeSdk:resolve:reject:"\)/);
+  assert.match(bridgePlugin, /NSSelectorFromString\(@"initNativeSdk:resolve:rejecter:"\)/);
+  assert.match(bridgePlugin, /class_getInstanceMethod\(rnSentryCls, initNativeSdkRejecterSel\)/);
+  assert.match(bridgePlugin, /gOrigRNSentryInitNativeSdkRejecterIMP\(selfObj, initNativeSdkRejecterSel, arg1, arg2, arg3\);/);
+
+  // 2. RNSentryStart startWithOptions:error: keeps the NSError ** out-param
+  //    type in both the IMP typedef and the block signature, and the
+  //    jsSdkVersion: variant is wrapped too.
+  assert.match(bridgePlugin, /NSClassFromString\(@"RNSentryStart"\)/);
+  assert.match(bridgePlugin, /NSSelectorFromString\(@"startWithOptions:error:"\)/);
+  assert.match(bridgePlugin, /typedef void \(\*Rtx5RNSentryStartWithErrorIMP\)\(id, SEL, id, NSError \* __autoreleasing \*\);/);
+  assert.match(bridgePlugin, /imp_implementationWithBlock\(\^\(id selfObj, id arg1, NSError \* __autoreleasing \*arg2\)/);
+  assert.match(bridgePlugin, /NSSelectorFromString\(@"startWithOptions:jsSdkVersion:"\)/);
+  assert.match(bridgePlugin, /gOrigRNSentryStartWithVersionIMP\(selfObj, startWithOptionsJsVersionSel, arg1, arg2\);/);
+
+  // 3. RNSentrySDK start and startWithConfigureOptions: are both wrapped.
+  assert.match(bridgePlugin, /NSClassFromString\(@"RNSentrySDK"\)/);
+  assert.match(bridgePlugin, /NSSelectorFromString\(@"start"\)/);
+  assert.match(bridgePlugin, /class_getClassMethod\(rnSentrySDKCls, rnSentrySDKStartSel\)/);
+  assert.match(bridgePlugin, /NSSelectorFromString\(@"startWithConfigureOptions:"\)/);
+  assert.match(bridgePlugin, /gOrigRNSentrySDKStartIMP\(selfObj, rnSentrySDKStartSel\);/);
+  assert.match(bridgePlugin, /gOrigRNSentrySDKStartWithConfigureIMP\(selfObj, rnSentrySDKStartWithConfigureSel, arg\);/);
+
+  // 4. SentrySDK startWithOptionsObject: is wrapped as well (in addition to
+  //    the startWithOptions:/startWithConfigureOptions: wraps already covered).
+  assert.match(bridgePlugin, /NSSelectorFromString\(@"startWithOptionsObject:"\)/);
+  assert.match(bridgePlugin, /gOrigSentryStartWithOptionsObjectIMP\(selfObj, startWithOptionsObjectSel, arg\);/);
+
+  // 5. scheduleDeferredSigpipeReassert re-asserts SIG_IGN at 250ms, 1000ms,
+  //    and 2500ms after a wrapped Sentry start returns.
+  const schedIdx = bridgePlugin.indexOf('+ (void)scheduleDeferredSigpipeReassert {');
+  const installIdx = bridgePlugin.indexOf('+ (void)installSentrySigpipeGuard {', schedIdx);
+  assert.ok(schedIdx >= 0 && installIdx > schedIdx, 'scheduleDeferredSigpipeReassert must exist before the guard');
+  const schedSection = bridgePlugin.slice(schedIdx, installIdx);
+  assert.match(schedSection, /\(250 \* NSEC_PER_MSEC\)/);
+  assert.match(schedSection, /\(1000 \* NSEC_PER_MSEC\)/);
+  assert.match(schedSection, /\(2500 \* NSEC_PER_MSEC\)/);
+  assert.equal(
+    [...schedSection.matchAll(/signal\(SIGPIPE, SIG_IGN\);/g)].length,
+    3,
+    'scheduleDeferredSigpipeReassert must schedule exactly the 250ms, 1000ms, and 2500ms re-asserts',
+  );
+
+  // 6. Source contract: binary order lifecycle subscribes once and auto-resets
+  //    the fast-lane socket on suspension; WS open, frame flush, and prewarm
+  //    all refuse to run while suspended.
+  const binaryOrderClient = readSource('src/api/binaryTcpOrderClient.ts');
+  assert.match(
+    binaryOrderClient,
+    /export function isBinaryOrderLifecycleSuspended\(\): boolean \{\s*if \(isTimedFetchBackgroundSuspended\(\) \|\| isTimedFetchOtaReloadQuiesced\(\)\) \{\s*return true;\s*\}/,
+  );
+  assert.match(
+    binaryOrderClient,
+    /subscribeTimedFetchLifecycle\(\(\) => \{\s*if \(isBinaryOrderLifecycleSuspended\(\)\) \{\s*resetBinaryOrderFastLaneSocket\(\);\s*\}\s*\}\);/,
+  );
+  assert.match(
+    binaryOrderClient,
+    /const openBinaryOrderWebSocket = \(wsUrl: string\): WebSocket => \{[\s\S]{0,420}if \(isBinaryOrderLifecycleSuspended\(\)\) \{\s*throw new Error\('binary order fast lane suspended'\);/,
+  );
+  assert.match(
+    binaryOrderClient,
+    /const flushPendingBinaryOrderFrames = \(state: PersistentBinaryOrderSocketState\) => \{[\s\S]{0,420}if \(isBinaryOrderLifecycleSuspended\(\)\) return;/,
+  );
+  assert.match(
+    binaryOrderClient,
+    /export function prewarmBinaryOrderFastLane\(\): void \{[\s\S]{0,460}if \(isBinaryOrderLifecycleSuspended\(\)\) \{\s*return;\s*\}/,
+  );
+
+  // 7. Runtime behavior: isBinaryOrderLifecycleSuspended() reacts to both the
+  //    background-suspension and OTA-quiesce lifecycle flags.
+  try {
+    setTimedFetchBackgroundSuspended(false);
+    setTimedFetchOtaReloadQuiesced(false);
+    assert.equal(isBinaryOrderLifecycleSuspended(), false, 'foreground baseline must not be suspended');
+    setTimedFetchBackgroundSuspended(true);
+    assert.equal(isBinaryOrderLifecycleSuspended(), true, 'background suspension must suspend the binary order lifecycle');
+    setTimedFetchBackgroundSuspended(false);
+    assert.equal(isBinaryOrderLifecycleSuspended(), false, 'clearing background suspension must resume the binary order lifecycle');
+    setTimedFetchOtaReloadQuiesced(true);
+    assert.equal(isBinaryOrderLifecycleSuspended(), true, 'OTA reload quiesce must suspend the binary order lifecycle');
+  } finally {
+    setTimedFetchBackgroundSuspended(false);
+    setTimedFetchOtaReloadQuiesced(false);
+  }
+});
+
+test('Universal fix guarantee (#7905924084, #7906011804, #7905666263, #7902117937, #7903032228, #7883933837): newly touched production files hardcode no device model, chipset, or OS build', () => {
+  for (const relPath of [
+    'withRtx5BinaryTcpBridge.js',
+    'scripts/patch-webview-android-stability.js',
+    'src/features/chart/components/ChartTapRadialMenu.tsx',
+    'src/features/chart/rendering/ChartWebViewHtml.ts',
+    'src/features/chart/preview/LiveChartPreview.native.tsx',
+    'src/ui/components/TradeSoundHost.tsx',
+    'src/api/binaryTcpOrderClient.ts',
+  ]) {
+    const src = readSource(relPath);
+    assert.doesNotMatch(
+      src,
+      /TECNO|LG8n|POVA|moto\s*g64|moto\s*g54|MT6855|MT6789|V1TDS35H|SP1A\.210812|iPhone\s*1[134]/i,
       `${relPath} must apply universally and never hardcode a specific device model, chipset, or OS build`,
     );
   }

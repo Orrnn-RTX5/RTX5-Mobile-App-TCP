@@ -1401,59 +1401,80 @@ export function parseBrokerConfigPayload(payload: unknown, statusCode = 200): Br
  *         - 503: Service unavailable / maintenance mode
  *         - Other non-200: Generic error with HTTP status
  */
+// Single-flight coalescing maps for `/broker/config` so concurrent callers share one HTTP fetch.
+const inFlightAuthBrokerConfigs = new Map<string, Promise<BrokerConfigResponse>>();
+const inFlightPublicBrokerConfigs = new Map<string, Promise<PublicBrokerSignUpConfig>>();
+const inFlightSignInConfigProbes = new Map<string, Promise<Response>>();
+
 export async function getBrokerConfig(brokerId?: string): Promise<BrokerConfigResponse> {
   // Build endpoint with optional broker_id query parameter
   const endpoint = brokerId
     ? `/broker/config?broker_id=${encodeURIComponent(brokerId)}`
     : '/broker/config';
 
-  let response: Response;
-
-  try {
-    // Keep the directory schema parser importable in a plain Node test/runtime;
-    // the React Native auth client is loaded only when this authenticated API
-    // function actually runs.
-    const { apiClient } = await import('./apiClient');
-    response = await apiClient(endpoint);
-  } catch (networkError) {
-    // Network-level failures (DNS, timeout, connection refused)
-    throw new BrokerConfigError(
-      0,
-      'Network error — unable to connect to the trading server. Please check your connection.'
-    );
+  const existing = inFlightAuthBrokerConfigs.get(endpoint);
+  if (existing) {
+    return existing;
   }
 
-  // ─── Handle non-200 HTTP responses with status-specific messages ────────
-  if (!response.ok) {
-    let serverMessage = '';
+  const requestPromise = (async (): Promise<BrokerConfigResponse> => {
+    let response: Response;
+
     try {
-      const errorData = await response.json();
-      serverMessage = errorData.detail || errorData.message || errorData.error || '';
-    } catch (_e) {
-      // Response body not parseable — use status-based message
+      // Keep the directory schema parser importable in a plain Node test/runtime;
+      // the React Native auth client is loaded only when this authenticated API
+      // function actually runs.
+      const { apiClient } = await import('./apiClient');
+      response = await apiClient(endpoint);
+    } catch (networkError) {
+      // Network-level failures (DNS, timeout, connection refused)
+      throw new BrokerConfigError(
+        0,
+        'Network error — unable to connect to the trading server. Please check your connection.'
+      );
     }
 
-    const statusMessage = HTTP_ERROR_MESSAGES[response.status]
-      || `Unexpected error (HTTP ${response.status})`;
+    // ─── Handle non-200 HTTP responses with status-specific messages ────────
+    if (!response.ok) {
+      let serverMessage = '';
+      try {
+        const errorData = await response.json();
+        serverMessage = errorData.detail || errorData.message || errorData.error || '';
+      } catch (_e) {
+        // Response body not parseable — use status-based message
+      }
 
-    // Combine status-specific message with server detail when available
-    const fullMessage = serverMessage
-      ? `${statusMessage}: ${serverMessage}`
-      : statusMessage;
+      const statusMessage = HTTP_ERROR_MESSAGES[response.status]
+        || `Unexpected error (HTTP ${response.status})`;
 
-    throw new BrokerConfigError(response.status, fullMessage);
-  }
+      // Combine status-specific message with server detail when available
+      const fullMessage = serverMessage
+        ? `${statusMessage}: ${serverMessage}`
+        : statusMessage;
 
-  // Parse the JSON body; a non-JSON body is an invalid-response error, never a crash.
-  let payload: unknown;
+      throw new BrokerConfigError(response.status, fullMessage);
+    }
+
+    // Parse the JSON body; a non-JSON body is an invalid-response error, never a crash.
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new BrokerConfigError(response.status, 'Broker config returned an invalid response.');
+    }
+
+    // Normalize the payload (envelope unwrap + safe `broker_id` handling) before returning it.
+    return parseBrokerConfigPayload(payload, response.status);
+  })();
+
+  inFlightAuthBrokerConfigs.set(endpoint, requestPromise);
   try {
-    payload = await response.json();
-  } catch {
-    throw new BrokerConfigError(response.status, 'Broker config returned an invalid response.');
+    return await requestPromise;
+  } finally {
+    if (inFlightAuthBrokerConfigs.get(endpoint) === requestPromise) {
+      inFlightAuthBrokerConfigs.delete(endpoint);
+    }
   }
-
-  // Normalize the payload (envelope unwrap + safe `broker_id` handling) before returning it.
-  return parseBrokerConfigPayload(payload, response.status);
 }
 
 /** Retain returned names even when a row's endpoints cannot authorize a connection. */
@@ -2148,10 +2169,12 @@ export async function getBrokerServers(): Promise<ValidatedBrokerServer[]> {
   return [...directory.selectableServers];
 }
 
-// Internal helper: sends a GET request to the broker's `/health` endpoint with bounded timeout
+// Internal helper: sends a GET request to the broker's `/health` endpoint with bounded timeout.
+// `timedFetch` enforces `BROKER_HEALTH_TIMEOUT_MS` directly; the outer AbortController acts only
+// as a secondary failsafe (+1s) so it never races `timedFetch`'s `TimeoutError` at the same tick.
 const requestBrokerHealthUrl = (healthUrl: string): Promise<Response> => {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), BROKER_HEALTH_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), BROKER_HEALTH_TIMEOUT_MS + 1_000);
 
   return timedFetch(healthUrl, {
     signal: controller.signal,
@@ -2334,12 +2357,29 @@ export async function checkBrokerServerHealth(serverUrl: string): Promise<void> 
   }
 
   // Confirm sign-in availability (allowing 503 degraded if `/broker/config` confirms active status)
-  if (!await confirmBrokerSignInAvailability(serverUrl, response, (configUrl) => timedFetch(configUrl, {
-    headers: { accept: 'application/json' },
-  }, {
-    label: 'broker.signInConfig', method: 'GET', endpoint: '/broker/config', source: 'broker',
-    timeoutMs: BROKER_HEALTH_TIMEOUT_MS,
-  }))) {
+  if (!await confirmBrokerSignInAvailability(serverUrl, response, async (configUrl) => {
+    const existing = inFlightSignInConfigProbes.get(configUrl);
+    if (existing) {
+      const sharedResponse = await existing;
+      return typeof sharedResponse.clone === 'function' ? sharedResponse.clone() : sharedResponse;
+    }
+
+    const requestPromise = timedFetch(configUrl, {
+      headers: { accept: 'application/json' },
+    }, {
+      label: 'broker.signInConfig', method: 'GET', endpoint: '/broker/config', source: 'broker',
+      timeoutMs: BROKER_HEALTH_TIMEOUT_MS,
+    });
+    inFlightSignInConfigProbes.set(configUrl, requestPromise);
+    try {
+      const freshResponse = await requestPromise;
+      return typeof freshResponse.clone === 'function' ? freshResponse.clone() : freshResponse;
+    } finally {
+      if (inFlightSignInConfigProbes.get(configUrl) === requestPromise) {
+        inFlightSignInConfigProbes.delete(configUrl);
+      }
+    }
+  })) {
     throw new BrokerConfigError(
       response.status,
       'Selected broker is unavailable',
@@ -2382,27 +2422,43 @@ export async function getPublicBrokerConfig(serverUrl: string): Promise<PublicBr
     throw new BrokerConfigError(0, 'Selected broker is unavailable');
   }
 
-  // Fetch `/broker/config` without authentication headers
-  const response = await timedFetch(`${apiBase}/broker/config`, {
-    headers: { accept: 'application/json' },
-  }, {
-    label: 'broker.config.public',
-    method: 'GET',
-    endpoint: '/broker/config',
-    source: 'broker',
-    timeoutMs: PUBLIC_BROKER_CONFIG_TIMEOUT_MS,
-  });
-
-  if (!response.ok) {
-    throw new BrokerConfigError(response.status, `Broker config unavailable (HTTP ${response.status})`);
+  const existing = inFlightPublicBrokerConfigs.get(apiBase);
+  if (existing) {
+    return existing;
   }
 
-  const data: unknown = await response.json();
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    throw new BrokerConfigError(0, 'Broker config returned an invalid response');
-  }
+  const requestPromise = (async (): Promise<PublicBrokerSignUpConfig> => {
+    // Fetch `/broker/config` without authentication headers
+    const response = await timedFetch(`${apiBase}/broker/config`, {
+      headers: { accept: 'application/json' },
+    }, {
+      label: 'broker.config.public',
+      method: 'GET',
+      endpoint: '/broker/config',
+      source: 'broker',
+      timeoutMs: PUBLIC_BROKER_CONFIG_TIMEOUT_MS,
+    });
 
-  return data as PublicBrokerSignUpConfig;
+    if (!response.ok) {
+      throw new BrokerConfigError(response.status, `Broker config unavailable (HTTP ${response.status})`);
+    }
+
+    const data: unknown = await response.json();
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new BrokerConfigError(0, 'Broker config returned an invalid response');
+    }
+
+    return data as PublicBrokerSignUpConfig;
+  })();
+
+  inFlightPublicBrokerConfigs.set(apiBase, requestPromise);
+  try {
+    return await requestPromise;
+  } finally {
+    if (inFlightPublicBrokerConfigs.get(apiBase) === requestPromise) {
+      inFlightPublicBrokerConfigs.delete(apiBase);
+    }
+  }
 }
 
 /**

@@ -17,39 +17,70 @@
 // =============================================================================
 
 import { BlurView } from 'expo-blur';
-import React, { useEffect, useState } from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
 
 import { loadNativeIosGlassRuntime } from '../navigation/iosLiquidGlassRuntime';
+
+// Single app-wide subscription for iOS "Reduce Transparency" so N mounted glass
+// buttons share 1 native AccessibilityInfo listener instead of N per-instance listeners.
+let iosReduceTransparencySnapshot = false;
+let iosReduceTransparencyInitialized = false;
+let iosReduceTransparencySubscription: { remove?: () => void } | null = null;
+const iosReduceTransparencyListeners = new Set<() => void>();
+
+function notifyIosReduceTransparency(nextValue: boolean): void {
+  if (iosReduceTransparencySnapshot === nextValue) {
+    return;
+  }
+  iosReduceTransparencySnapshot = nextValue;
+  iosReduceTransparencyListeners.forEach((listener) => listener());
+}
+
+function subscribeIosReduceTransparency(listener: () => void): () => void {
+  if (Platform.OS !== 'ios') {
+    return () => {};
+  }
+
+  iosReduceTransparencyListeners.add(listener);
+
+  if (!iosReduceTransparencySubscription) {
+    if (!iosReduceTransparencyInitialized) {
+      iosReduceTransparencyInitialized = true;
+      AccessibilityInfo.isReduceTransparencyEnabled?.()
+        .then((enabled) => {
+          notifyIosReduceTransparency(Boolean(enabled));
+        })
+        .catch(() => {});
+    }
+    iosReduceTransparencySubscription = AccessibilityInfo.addEventListener(
+      'reduceTransparencyChanged',
+      (enabled) => notifyIosReduceTransparency(Boolean(enabled)),
+    );
+  }
+
+  return () => {
+    iosReduceTransparencyListeners.delete(listener);
+    if (iosReduceTransparencyListeners.size === 0 && iosReduceTransparencySubscription) {
+      iosReduceTransparencySubscription.remove?.();
+      iosReduceTransparencySubscription = null;
+    }
+  };
+}
+
+function getIosReduceTransparencySnapshot(): boolean {
+  return Platform.OS === 'ios' ? iosReduceTransparencySnapshot : false;
+}
 
 /**
  * The iOS "Reduce Transparency" accessibility setting. Always false on Android.
  */
 export function useIosReduceTransparency(): boolean {
-  const [reduceTransparency, setReduceTransparency] = useState(false);
-
-  useEffect(() => {
-    if (Platform.OS !== 'ios') return undefined;
-
-    let mounted = true;
-    AccessibilityInfo.isReduceTransparencyEnabled?.()
-      .then((enabled) => {
-        if (mounted) setReduceTransparency(Boolean(enabled));
-      })
-      .catch(() => {});
-
-    const subscription = AccessibilityInfo.addEventListener(
-      'reduceTransparencyChanged',
-      (enabled) => setReduceTransparency(Boolean(enabled)),
-    );
-
-    return () => {
-      mounted = false;
-      subscription.remove();
-    };
-  }, []);
-
-  return reduceTransparency;
+  return useSyncExternalStore(
+    subscribeIosReduceTransparency,
+    getIosReduceTransparencySnapshot,
+    getIosReduceTransparencySnapshot,
+  );
 }
 
 // What the surface needs.

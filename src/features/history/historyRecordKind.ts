@@ -42,28 +42,50 @@ function isPositivePrice(value: unknown): boolean {
 
 // True when this row is one executed buy or sell (a deal), including balance deals.
 function isDealRecord(row: UnknownRecord): boolean {
-  const entry = recordText(row.entry);
-  const action = recordText(row.action);
-
+  const rawEntry = row.entry;
   if (
-    entry === 'entry_in' ||
-    entry === 'entry_out' ||
-    entry === 'entry_inout' ||
-    entry === 'in' ||
-    entry === 'out' ||
-    entry === 'inout'
+    rawEntry === 'entry_in' ||
+    rawEntry === 'entry_out' ||
+    rawEntry === 'entry_inout' ||
+    rawEntry === 'in' ||
+    rawEntry === 'out' ||
+    rawEntry === 'inout'
   ) {
     return true;
   }
 
-  return action.startsWith('deal_');
+  const rawAction = row.action;
+  if (typeof rawAction === 'string' && rawAction.startsWith('deal_')) {
+    return true;
+  }
+
+  if (rawEntry !== undefined && rawEntry !== null) {
+    const entry = recordText(rawEntry);
+    if (
+      entry === 'entry_in' ||
+      entry === 'entry_out' ||
+      entry === 'entry_inout' ||
+      entry === 'in' ||
+      entry === 'out' ||
+      entry === 'inout'
+    ) {
+      return true;
+    }
+  }
+
+  if (rawAction !== undefined && rawAction !== null) {
+    return recordText(rawAction).startsWith('deal_');
+  }
+
+  return false;
 }
 
-// True when `type` names an order (market, limit, stop, or MT5 pending type 2–7).
-function isOrderType(type: string): boolean {
-  const normalized = type.replace(/[\s-]+/g, '_');
-  return ORDER_TYPE_PATTERN.test(normalized) || PENDING_ORDER_TYPE_NUMBERS.has(normalized);
-}
+// Per-fallback WeakMaps so immutable DTOs are classified once across tab switches and remaps.
+const classificationCacheByFallback: Record<HistoryRecordKind, WeakMap<object, HistoryRecordKind>> = {
+  order: new WeakMap(),
+  'closed-position': new WeakMap(),
+  deal: new WeakMap(),
+};
 
 // The close price under any of the names the servers use.
 function closePrice(row: UnknownRecord): unknown {
@@ -79,39 +101,53 @@ function closePrice(row: UnknownRecord): unknown {
  * Any other row with a close price, or a buy/sell row marked closed, is a closed position.
  */
 export function classifyHistoryRecord(record: object, fallback: HistoryRecordKind): HistoryRecordKind {
+  const cache = classificationCacheByFallback[fallback];
+  const cached = cache.get(record);
+  if (cached !== undefined) return cached;
+
   const row = record as UnknownRecord;
+  let result: HistoryRecordKind;
 
-  if (isDealRecord(row)) return 'deal';
+  if (isDealRecord(row)) {
+    result = 'deal';
+  } else {
+    const type = recordText(row.type);
+    const status = recordText(row.status);
+    const hasClosePrice = isPositivePrice(closePrice(row));
+    const hasCloseTime = row.time_close != null || row.timeClose != null || row.close_time != null || row.closeTime != null;
+    const normalizedType = type ? type.replace(/[\s-]+/g, '_') : '';
+    const matchesOrderType = normalizedType !== '' && (
+      ORDER_TYPE_PATTERN.test(normalizedType) || PENDING_ORDER_TYPE_NUMBERS.has(normalizedType)
+    );
+    const isPendingOrder = matchesOrderType && normalizedType !== 'market' && normalizedType !== 'pending';
 
-  const type = recordText(row.type);
-  const status = recordText(row.status);
-  const hasClosePrice = isPositivePrice(closePrice(row));
-  const hasCloseTime = row.time_close != null || row.timeClose != null || row.close_time != null || row.closeTime != null;
-  const normalizedType = type.replace(/[\s-]+/g, '_');
-  const isPendingOrder = isOrderType(type) && normalizedType !== 'market' && normalizedType !== 'pending';
+    // Limit and stop orders stay orders. A market row that also has a close price is the closed
+    // trade (a position), not the order instruction.
+    if (isPendingOrder) {
+      result = 'order';
+    } else if (matchesOrderType && !(hasClosePrice && (row.profit != null || status === 'closed' || hasCloseTime))) {
+      result = 'order';
+    } else if (hasClosePrice || hasCloseTime) {
+      // Closed trades carry a close price or a close time. Plain orders do not.
+      result = 'closed-position';
+    } else {
+      const side = recordText(row.side);
+      const typeIsSide = type === 'buy' || type === 'sell' || type === '0' || type === '1';
 
-  // Limit and stop orders stay orders. A market row that also has a close price is the closed
-  // trade (a position), not the order instruction.
-  if (isPendingOrder) return 'order';
-  if (isOrderType(type) && !(hasClosePrice && (row.profit != null || status === 'closed' || hasCloseTime))) {
-    return 'order';
+      // A buy/sell row marked closed, with no order type, is a position.
+      if (
+        (side === 'buy' || side === 'sell' || typeIsSide) &&
+        (status === 'closed' || status === 'position')
+      ) {
+        result = 'closed-position';
+      } else {
+        result = fallback;
+      }
+    }
   }
 
-  const side = recordText(row.side);
-  const typeIsSide = type === 'buy' || type === 'sell' || type === '0' || type === '1';
-
-  // Closed trades carry a close price or a close time. Plain orders do not.
-  if (hasClosePrice || hasCloseTime) return 'closed-position';
-
-  // A buy/sell row marked closed, with no order type, is a position.
-  if (
-    (side === 'buy' || side === 'sell' || typeIsSide) &&
-    (status === 'closed' || status === 'position')
-  ) {
-    return 'closed-position';
-  }
-
-  return fallback;
+  cache.set(record, result);
+  return result;
 }
 
 /**

@@ -204,8 +204,8 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
       <View
         style={[
           styles.header,
-          { paddingTop: insets.top },
-          Platform.OS === 'ios' && {
+          {
+            paddingTop: insets.top,
             paddingLeft: 10 + insets.left,
             paddingRight: 10 + insets.right,
           },
@@ -252,15 +252,11 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
       {active ? (
         <View style={[styles.body, isProperties && styles.propertiesBody]}>
         <View
-          style={
-            Platform.OS === 'ios'
-              ? {
-                  paddingLeft: insets.left,
-                  paddingRight: insets.right,
-                  paddingBottom: Math.max(16, insets.bottom),
-                }
-              : undefined
-          }
+          style={{
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+            paddingBottom: Math.max(16, insets.bottom),
+          }}
         >
         {isProperties ? (
           <>
@@ -309,7 +305,7 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
               <Text style={[styles.quoteLabel, { color: T.down }]}>
                 {t('BID')}
               </Text>
-              <Text style={styles.quoteValue} numberOfLines={1} adjustsFontSizeToFit>{readout.bidText}</Text>
+              <Text style={styles.quoteValue} numberOfLines={1} adjustsFontSizeToFit={Platform.OS === 'ios'}>{readout.bidText}</Text>
             </View>
 
             <View style={styles.quoteDivider} />
@@ -318,7 +314,7 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
               <Text style={[styles.quoteLabel, { color: T.up }]}>
                 {t('ASK')}
               </Text>
-              <Text style={styles.quoteValue} numberOfLines={1} adjustsFontSizeToFit>{readout.askText}</Text>
+              <Text style={styles.quoteValue} numberOfLines={1} adjustsFontSizeToFit={Platform.OS === 'ios'}>{readout.askText}</Text>
             </View>
           </View>
         </View>

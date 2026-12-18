@@ -115,11 +115,29 @@ export const NewsScreenInner = memo(function NewsScreenInner({
     selectedSymbol: feed.selectedSymbol,
   });
 
+  const {
+    refresh: refreshFeed,
+    setScope: setFeedScope,
+    setCategory: setFeedCategory,
+    selectViewTab: selectFeedViewTab,
+    openItem: openFeedItem,
+    closeReader: closeFeedReader,
+  } = feed;
+
   const selectedIdRef = useRef<number | null>(feed.selectedId);
   selectedIdRef.current = feed.selectedId;
 
-  const closeReaderRef = useRef(feed.closeReader);
-  closeReaderRef.current = feed.closeReader;
+  const readIdsRef = useRef(feed.readIds);
+  readIdsRef.current = feed.readIds;
+
+  const seriesByItemIdRef = useRef(marketCharts.seriesByItemId);
+  seriesByItemIdRef.current = marketCharts.seriesByItemId;
+
+  const viewFilterRef = useRef(feed.viewFilter);
+  viewFilterRef.current = feed.viewFilter;
+
+  const closeReaderRef = useRef(closeFeedReader);
+  closeReaderRef.current = closeFeedReader;
 
   // Smooth masthead refresh icon rotation (paused whenever screen blurs or AppState !== 'active'
   // so native CADisplayLink / Choreographer loops never tick while inactive or backgrounded)
@@ -156,10 +174,14 @@ export const NewsScreenInner = memo(function NewsScreenInner({
     };
   }, [feed.loading, isScreenFocused, headerSpinAnim]);
 
-  const headerSpinRotate = headerSpinAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
-  });
+  const headerSpinRotate = useMemo(
+    () =>
+      headerSpinAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: ['0deg', '360deg'],
+      }),
+    [headerSpinAnim],
+  );
 
   // Allow hardware Back / swipe Back to dismiss an open article reader before exiting News.
   useEffect(() => {
@@ -208,25 +230,45 @@ export const NewsScreenInner = memo(function NewsScreenInner({
   }, []);
 
   const handlePullRefresh = useCallback(() => {
-    void feed.refresh(true);
-  }, [feed]);
+    void refreshFeed(true);
+  }, [refreshFeed]);
 
   const handleToolbarRefresh = useCallback(() => {
-    void feed.refresh(false);
-  }, [feed]);
+    void refreshFeed(false);
+  }, [refreshFeed]);
 
   const handleResetFilters = useCallback(() => {
-    feed.setScope('all');
-    feed.setCategory('all');
-    if (feed.viewFilter !== 'all') {
-      feed.selectViewTab('all');
+    setFeedScope('all');
+    setFeedCategory('all');
+    if (viewFilterRef.current !== 'all') {
+      selectFeedViewTab('all');
     }
-  }, [feed]);
+  }, [selectFeedViewTab, setFeedCategory, setFeedScope]);
 
   const hasActiveFilters =
     feed.scope !== 'all' || feed.category !== 'all' || feed.viewFilter !== 'all';
 
   const keyExtractor = useCallback((item: NewsItem) => String(item.id), []);
+
+  const readIdsVersionRef = useRef(0);
+  const lastReadIdsRef = useRef(feed.readIds);
+  if (lastReadIdsRef.current !== feed.readIds) {
+    lastReadIdsRef.current = feed.readIds;
+    readIdsVersionRef.current += 1;
+  }
+
+  const seriesVersionRef = useRef(0);
+  const lastSeriesMapRef = useRef(marketCharts.seriesByItemId);
+  if (lastSeriesMapRef.current !== marketCharts.seriesByItemId) {
+    lastSeriesMapRef.current = marketCharts.seriesByItemId;
+    seriesVersionRef.current += 1;
+  }
+
+  const listExtraData = useMemo(
+    () =>
+      `${feed.selectedId ?? 'none'}|${readIdsVersionRef.current}|${seriesVersionRef.current}|${isTablet ? 1 : 0}|${palette.isDark ? 1 : 0}`,
+    [feed.readIds, feed.selectedId, isTablet, marketCharts.seriesByItemId, palette.isDark],
+  );
 
   const renderNewsRow = useCallback(
     ({ item, index }: ListRenderItemInfo<NewsItem>) => (
@@ -234,14 +276,14 @@ export const NewsScreenInner = memo(function NewsScreenInner({
         item={item}
         index={index}
         isTablet={isTablet}
-        isUnread={!feed.readIds.has(String(item.id))}
-        isSelected={feed.selectedId === item.id}
+        isUnread={!readIdsRef.current.has(String(item.id))}
+        isSelected={selectedIdRef.current === item.id}
         palette={palette}
-        chartSeries={marketCharts.seriesByItemId.get(item.id) ?? null}
-        onPress={feed.openItem}
+        chartSeries={seriesByItemIdRef.current.get(item.id) ?? null}
+        onPress={openFeedItem}
       />
     ),
-    [feed.openItem, feed.readIds, feed.selectedId, isTablet, marketCharts.seriesByItemId, palette],
+    [isTablet, openFeedItem, palette],
   );
 
   const editionDate = useMemo(() => formatNewsEditionDate(), []);
@@ -661,6 +703,7 @@ export const NewsScreenInner = memo(function NewsScreenInner({
           ) : (
             <FlatList
               data={feed.visibleItems}
+              extraData={listExtraData}
               keyExtractor={keyExtractor}
               renderItem={renderNewsRow}
               ListHeaderComponent={renderPhoneSectionHeader}
@@ -823,7 +866,8 @@ const styles = StyleSheet.create({
   tabletHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 32,
+    minHeight: 32,
+    paddingVertical: 6,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   tabletSubjectHeaderCell: {

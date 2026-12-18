@@ -271,9 +271,35 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
         if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
       }
 
+      var previewCountdownAxisMetricsCache = null;
+      var previewCountdownAxisMetricsChart = null;
+      var previewCountdownAxisMetricsHost = null;
+      var previewCountdownAxisMetricsAt = 0;
+      var PREVIEW_COUNTDOWN_AXIS_METRICS_TTL_MS = 250;
+
+      function invalidatePreviewCountdownAxisMetricsCache() {
+        previewCountdownAxisMetricsCache = null;
+        previewCountdownAxisMetricsChart = null;
+        previewCountdownAxisMetricsHost = null;
+        previewCountdownAxisMetricsAt = 0;
+      }
+
       function resolvePreviewRightPriceScaleAxisMetrics() {
+        var now = Date.now();
+        if (
+          previewCountdownAxisMetricsCache &&
+          previewCountdownAxisMetricsChart === chart &&
+          previewCountdownAxisMetricsHost === chartHost &&
+          (now - previewCountdownAxisMetricsAt) < PREVIEW_COUNTDOWN_AXIS_METRICS_TTL_MS
+        ) {
+          return previewCountdownAxisMetricsCache;
+        }
         var hostWidth = Math.max(0, Math.floor(chartHost && chartHost.clientWidth || 0));
-        if (hostWidth <= 0) return null;
+        if (hostWidth <= 0) {
+          invalidatePreviewCountdownAxisMetricsCache();
+          return null;
+        }
+        var hostHeight = Math.max(0, Math.floor(chartHost && chartHost.clientHeight || 0));
         var measuredAxisWidth = 0;
         try {
           var rightPriceScale = chart && typeof chart.priceScale === 'function'
@@ -288,10 +314,16 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
         var axisWidth = typeof measuredAxisWidth === 'number' && isFinite(measuredAxisWidth) && measuredAxisWidth > 0
           ? Math.min(hostWidth, Math.max(1, Math.ceil(measuredAxisWidth)))
           : Math.min(hostWidth, PREVIEW_PRICE_BADGE_MIN_WIDTH);
-        return {
+        var metrics = {
           axisLeft: Math.max(0, hostWidth - axisWidth),
-          axisWidth: axisWidth
+          axisWidth: axisWidth,
+          hostHeight: hostHeight
         };
+        previewCountdownAxisMetricsCache = metrics;
+        previewCountdownAxisMetricsChart = chart;
+        previewCountdownAxisMetricsHost = chartHost;
+        previewCountdownAxisMetricsAt = now;
+        return metrics;
       }
 
       function renderPreviewLivePriceBadge() {
@@ -345,7 +377,9 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
           clearPreviewLivePriceBadge();
           return;
         }
-        var hostHeight = Math.max(0, Math.floor(chartHost.clientHeight || 0));
+        var hostHeight = typeof axisMetrics.hostHeight === 'number' && isFinite(axisMetrics.hostHeight) && axisMetrics.hostHeight > 0
+          ? axisMetrics.hostHeight
+          : Math.max(0, Math.floor(chartHost.clientHeight || 0));
         var maxTop = Math.max(0, hostHeight - PREVIEW_PRICE_BADGE_HEIGHT);
         var top = Math.max(
           0,

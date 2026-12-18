@@ -218,6 +218,9 @@ const readPositiveEnvInt = (name: string, fallback: number): number => {
 // Shared watchdog interval (3s) and policy/env-driven ordering-cursor heal thresholds
 // (aligned with authenticated `QuotesWebSocketService`, no ad-hoc magic literals).
 const PUBLIC_FEED_WATCHDOG_INTERVAL_MS = 3_000;
+const PUBLIC_FEED_SILENCE_TIMEOUT_MS = 30_000;
+const PUBLIC_FEED_PING_UNSUPPORTED_SILENCE_TIMEOUT_MS = 120_000;
+const PUBLIC_CANDLE_SILENCE_TIMEOUT_MS = 60_000;
 const PUBLIC_ORDER_HEAL_MIN_REJECTS = readPositiveEnvInt(
   'EXPO_PUBLIC_QUOTE_WS_CURSOR_HEAL_MIN_REJECTS',
   3,
@@ -226,6 +229,18 @@ const PUBLIC_ORDER_HEAL_WINDOW_MS = readPositiveEnvInt(
   'EXPO_PUBLIC_QUOTE_WS_CURSOR_HEAL_WINDOW_MS',
   PUBLIC_FEED_WATCHDOG_INTERVAL_MS,
 );
+
+// Resolve runtime OS once at module load instead of calling `require('react-native')`
+// on every incoming quote tick (keeps pure-Node unit tests safe when RN is absent).
+const RUNTIME_PLATFORM_OS: string | undefined = (() => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as { Platform?: { OS?: string } };
+    return typeof rn?.Platform?.OS === 'string' ? rn.Platform.OS : undefined;
+  } catch {
+    return undefined;
+  }
+})();
 
 // ----------------------------------------------------------------------------
 // SECTION 3: TYPES USED INSIDE THIS FILE
@@ -296,6 +311,22 @@ export class PublicMarketSocketService {
   // Server symbols that the price socket confirmed (acknowledged).
   private acknowledged = new Set<string>();
 
+  // Server symbols actually sent via `subscribe` on the currently open price socket,
+  // tracked separately from `demandedWireSymbols` so deltas survive transient suspension.
+  private sentFeedSymbols = new Set<string>();
+
+  // Server symbols explicitly rejected in a subscribe ACK on the current price socket
+  // so the 8s watch timer does not spam subscribe requests for rejected symbols.
+  private rejectedFeedSymbols = new Set<string>();
+
+  // Candle channels actually sent via `subscribe` on the currently open candle socket.
+  private sentCandleChannels = new Set<string>();
+
+  // Set when socket `onopen` or `updateDemand` was gated by transient lifecycle
+  // suspension so subscriptions/unsubscriptions flush immediately when suspension lifts.
+  private feedSubscribePending = false;
+  private candleSubscribePending = false;
+
   // True while the app is on screen.
   private active = true;
 
@@ -304,6 +335,8 @@ export class PublicMarketSocketService {
 
   // The planned reconnect timer, or null when no reconnect is planned.
   private reconnect: ReturnType<typeof setTimeout> | null = null;
+  private feedReconnect: ReturnType<typeof setTimeout> | null = null;
+  private candleReconnect: ReturnType<typeof setTimeout> | null = null;
 
   // True while the catalog is being downloaded.
   private connecting = false;
@@ -317,6 +350,8 @@ export class PublicMarketSocketService {
 
   // How many reconnects in a row were planned. It makes the wait longer.
   private retries = 0;
+  private feedRetries = 0;
+  private candleRetries = 0;
 
   // True after the first good price arrived (for the status text).
   private hasReceivedQuote = false;
@@ -332,6 +367,12 @@ export class PublicMarketSocketService {
   // `{"type":"error","code":"unsupported_request","request":"ping"}` (e.g.
   // Broker `/ws/feed` and SuperAdmin `PublicFeedHub`) so we stop spamming pings.
   private feedPingUnsupported = false;
+
+  // Tracks whether the current feed socket received a non-snapshot live tick and
+  // how many consecutive silence restarts occurred without live ticks, so closed/weekend
+  // markets relax to 120s instead of thrashing every 30s while open-market stalls recover in 30s.
+  private receivedLiveFeedTick = false;
+  private consecutiveSilentFeedRestarts = 0;
 
   // When the last candle socket message arrived (ms).
   private lastCandleMessage = 0;
@@ -398,7 +439,7 @@ export class PublicMarketSocketService {
     // Listen to broker changes. Stop all old work, forget old retries and the
     // "first price arrived" flag, remove every old price from the store
     // (they belong to the old broker), then connect for the new broker.
-    this.disposers.push(subscribePublicBrokerContext(() => { this.stop(); this.nonExecutableSnapshotSymbols.clear(); this.orderingRejectionsBySymbol.clear(); this.lastSourceRevisionBySymbol.clear(); this.retries = 0; this.hasReceivedQuote = false; resetQuoteMarketData(); void this.connect(); }));
+    this.disposers.push(subscribePublicBrokerContext(() => { this.stop(); this.nonExecutableSnapshotSymbols.clear(); this.orderingRejectionsBySymbol.clear(); this.lastSourceRevisionBySymbol.clear(); this.retries = 0; this.feedRetries = 0; this.candleRetries = 0; this.hasReceivedQuote = false; resetQuoteMarketData(); void this.connect(); }));
 
     // Listen to login or broker choice changes. Then check the demand again:
     // a user who logged in is no longer a guest, so the work must stop.
@@ -413,6 +454,16 @@ export class PublicMarketSocketService {
           this.reconnect = null;
           this.waitingForOnline = true;
         }
+        if (this.feedReconnect) {
+          clearTimeout(this.feedReconnect);
+          this.feedReconnect = null;
+          this.waitingForOnline = true;
+        }
+        if (this.candleReconnect) {
+          clearTimeout(this.candleReconnect);
+          this.candleReconnect = null;
+          this.waitingForOnline = true;
+        }
         return;
       }
 
@@ -420,27 +471,77 @@ export class PublicMarketSocketService {
         this.waitingForOnline &&
         this.eligible() &&
         !this.isLifecycleSuspended() &&
-        !this.feed &&
-        !this.candles &&
         !this.connecting &&
         !this.reconnect
       ) {
         this.waitingForOnline = false;
         this.retries = 0;
-        void this.connect();
+        this.feedRetries = 0;
+        this.candleRetries = 0;
+        if (this.context && this.catalog && isPublicBrokerContextCurrent(this.context)) {
+          if (!this.awaitLoopbackReadyThenReconcile(this.context)) {
+            this.reconcileDemand();
+          }
+        } else if (!this.feed && !this.candles) {
+          void this.connect();
+        }
       }
     }));
 
-    // Resume deferred demand when a transient iOS `inactive` / OTA quiesce gate
-    // lifts without a full `background` visibility transition.
+    // Resume deferred demand & flush pending subscriptions when a transient iOS
+    // `inactive` / OTA quiesce gate lifts without a full `background` visibility transition.
     this.disposers.push(subscribeTimedFetchLifecycle(() => {
+      if (this.isLifecycleSuspended() || !this.eligible()) return;
+
+      const needsFeed = this.quoteListeners.size > 0 && !this.feed && !this.feedReconnect;
+      const needsCandles = this.candleListeners.size > 0 && !this.candles && !this.candleReconnect;
+
+      // When waking from OS background on a loopback bridge broker (`127.0.0.1:18404`),
+      // NEVER dial or flush directly before awaiting `waitForLoopbackBridgeReady(...)`.
       if (
-        !this.isLifecycleSuspended() &&
-        this.eligible() &&
-        !this.feed &&
-        !this.candles &&
+        this.needsLoopbackReadyCheckOnWake &&
         !this.connecting &&
-        !this.reconnect
+        !this.reconnect &&
+        (needsFeed || needsCandles || this.feedSubscribePending || this.candleSubscribePending)
+      ) {
+        const wakeContext =
+          this.context && isPublicBrokerContextCurrent(this.context)
+            ? this.context
+            : getPublicBrokerContext();
+        if (wakeContext && this.awaitLoopbackReadyThenReconcile(wakeContext)) {
+          return;
+        }
+      }
+
+      if (this.feedSubscribePending && this.feed?.readyState === 1) {
+        this.feedSubscribePending = false;
+        this.lastFeedMessage = Date.now();
+        this.flushOpenFeedDelta();
+      }
+
+      if (this.candleSubscribePending && this.candles?.readyState === 1) {
+        this.candleSubscribePending = false;
+        this.lastCandleMessage = Date.now();
+        for (const channel of [...this.sentCandleChannels]) {
+          if (!this.candleChannels.has(channel)) {
+            if (this.safeSend(this.candles, JSON.stringify({ action: 'unsubscribe', channel, channels: [channel] }))) {
+              this.sentCandleChannels.delete(channel);
+            } else {
+              this.candleSubscribePending = true;
+            }
+          }
+        }
+        for (const demand of this.candleListeners.values()) {
+          if (demand.valid && !demand.ack) {
+            this.sendCandle('subscribe', demand);
+          }
+        }
+      }
+
+      if (
+        !this.connecting &&
+        !this.reconnect &&
+        (needsFeed || needsCandles)
       ) {
         this.reconcileDemand();
       }
@@ -480,13 +581,126 @@ export class PublicMarketSocketService {
   // Stop everything, then start a fresh connect.
   private restart() { this.stop(); void this.connect(); }
 
-  // Silence restart: reuse the cached catalog when non-empty for the same broker
-  // instead of forcing a full `/instruments` + `/quotes` re-download.
-  private restartForSilence() {
-    this.restartReusingCatalog();
+  // Isolated silence restart for the price feed socket ONLY (leaves candle socket untouched).
+  private restartFeedForSilence() {
+    const telemetry = useConnectionTelemetryStore.getState();
+    telemetry.resetWsLatency();
+    telemetry.setConnectionState('reconnecting');
+    if (this.feedReconnect) { clearTimeout(this.feedReconnect); this.feedReconnect = null; }
+    this.closeSocket(this.feed);
+    this.feed = null;
+    this.acknowledged.clear();
+    this.sentFeedSymbols.clear();
+    this.rejectedFeedSymbols.clear();
+    this.feedSubscribePending = false;
+    this.feedPingUnsupported = false;
+    this.receivedLiveFeedTick = false;
+    this.consecutiveSilentFeedRestarts += 1;
+    this.lastFeedPingSentAt = 0;
+    this.lastFeedPingStartedAt = 0;
+    this.subscribedAt = 0;
+
+    if (this.context && isPublicBrokerContextCurrent(this.context) && this.runtime.isGuest()) {
+      for (const wire of this.wireSymbols.values()) this.markUnavailable(wire);
+    }
+
+    if (!this.candles && this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+
+    if (isLinkDownNetwork()) {
+      this.waitingForOnline = true;
+      setPublicMarketStatus('offline');
+      return;
+    }
+
+    if (!this.eligible()) return;
+    if (this.context && this.catalog && isPublicBrokerContextCurrent(this.context)) {
+      this.reconcileDemand();
+    } else {
+      void this.connect();
+    }
+  }
+
+  // Isolated silence restart for the candle socket ONLY (never tears down a healthy
+  // price feed or invalidates watchlist quotes).
+  private restartCandlesForSilence() {
+    if (this.candleReconnect) { clearTimeout(this.candleReconnect); this.candleReconnect = null; }
+    this.closeSocket(this.candles);
+    this.candles = null;
+    this.candleSubscribePending = false;
+    this.sentCandleChannels.clear();
+    for (const demand of this.candleListeners.values()) {
+      demand.ack = false;
+    }
+
+    if (!this.feed && this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+
+    if (isLinkDownNetwork()) {
+      this.waitingForOnline = true;
+      return;
+    }
+
+    if (!this.eligible()) return;
+    if (this.context && this.catalog && isPublicBrokerContextCurrent(this.context)) {
+      this.reconcileDemand();
+    } else {
+      void this.connect();
+    }
+  }
+
+  // Shared foreground wake barrier for embedded loopback (`127.0.0.1:18404`) brokers:
+  // consumes `needsLoopbackReadyCheckOnWake` strictly while unsuspended, awaits native
+  // bridge readiness, re-validates suspension/lifecycle/broker state after await, and
+  // restores the wake barrier if the app is re-suspended mid-wait.
+  private awaitLoopbackReadyThenReconcile(targetContext: PublicBrokerContext): boolean {
+    if (this.isLifecycleSuspended() || !this.needsLoopbackReadyCheckOnWake) {
+      return false;
+    }
+    const loopbackTargetUrl = findLoopbackTargetUrl(targetContext);
+    this.needsLoopbackReadyCheckOnWake = false;
+    if (!loopbackTargetUrl) {
+      return false;
+    }
+
+    const lifecycle = this.lifecycle;
+    this.connecting = true;
+    const shouldContinue = () =>
+      !this.isLifecycleSuspended() &&
+      this.eligible() &&
+      isPublicBrokerContextCurrent(targetContext) &&
+      (this.context === null || this.context === targetContext) &&
+      lifecycle === this.lifecycle;
+    const waitPromise = this.runtime.waitForBridgeReady
+      ? this.runtime.waitForBridgeReady(loopbackTargetUrl, shouldContinue)
+      : waitForLoopbackBridgeReady(loopbackTargetUrl, { shouldContinue });
+    void waitPromise
+      .catch(() => undefined)
+      .finally(() => {
+        if (lifecycle !== this.lifecycle) return;
+        this.connecting = false;
+        if (this.isLifecycleSuspended()) {
+          this.needsLoopbackReadyCheckOnWake = true;
+          return;
+        }
+        if (!shouldContinue()) return;
+        this.reconcileDemand();
+      });
+    return true;
   }
 
   private restartReusingCatalog() {
+    // Never tear down reusable state or consume `needsLoopbackReadyCheckOnWake` while
+    // lifecycle-suspended (e.g. iOS wake before AppProviders lifts the background gate);
+    // `subscribeTimedFetchLifecycle` will honor the loopback wake barrier once unsuspended.
+    if (this.isLifecycleSuspended()) {
+      return;
+    }
+
     const reusableContext = this.context;
     const reusableCatalog =
       this.catalog &&
@@ -514,32 +728,12 @@ export class PublicMarketSocketService {
       this.eligible() &&
       isPublicBrokerContextCurrent(reusableContext)
     ) {
-      const loopbackTargetUrl = this.needsLoopbackReadyCheckOnWake
-        ? findLoopbackTargetUrl(reusableContext)
-        : '';
-      this.needsLoopbackReadyCheckOnWake = false;
       this.context = reusableContext;
       this.catalog = reusableCatalog;
       this.instrumentMetadata = reusableInstrumentMetadata;
       this.snapshotQuotesBySymbol = reusableSnapshotQuotes;
 
-      if (loopbackTargetUrl) {
-        const lifecycle = this.lifecycle;
-        this.connecting = true;
-        const shouldContinue = () =>
-          this.eligible() &&
-          isPublicBrokerContextCurrent(reusableContext) &&
-          this.context === reusableContext &&
-          lifecycle === this.lifecycle;
-        const waitPromise = this.runtime.waitForBridgeReady
-          ? this.runtime.waitForBridgeReady(loopbackTargetUrl, shouldContinue)
-          : waitForLoopbackBridgeReady(loopbackTargetUrl, { shouldContinue });
-        void waitPromise.finally(() => {
-          if (lifecycle !== this.lifecycle) return;
-          this.connecting = false;
-          if (!shouldContinue()) return;
-          this.reconcileDemand();
-        });
+      if (this.awaitLoopbackReadyThenReconcile(reusableContext)) {
         return;
       }
 
@@ -554,7 +748,50 @@ export class PublicMarketSocketService {
   public rescan(): void {
     if (!this.eligible()) return;
     this.retries = 0;
+    this.feedRetries = 0;
+    this.candleRetries = 0;
+    this.consecutiveSilentFeedRestarts = 0;
     this.restartReusingCatalog();
+  }
+
+  // Reconciles wire subscribe/unsubscribe delta on an already-open feed socket
+  // against `this.sentFeedSymbols` (what was actually sent over the wire).
+  private flushOpenFeedDelta() {
+    if (!this.feed || this.feed.readyState !== 1) return;
+
+    const toUnsubscribe = [...this.sentFeedSymbols].filter(
+      symbol => !this.demandedWireSymbols.has(symbol),
+    );
+    const toSubscribe = [...this.demandedWireSymbols].filter(
+      symbol => !this.sentFeedSymbols.has(symbol) && !this.rejectedFeedSymbols.has(symbol),
+    );
+
+    if (this.isLifecycleSuspended()) {
+      if (toUnsubscribe.length > 0 || toSubscribe.length > 0) {
+        this.feedSubscribePending = true;
+      }
+      return;
+    }
+
+    let pending = false;
+    if (toUnsubscribe.length > 0) {
+      if (this.safeSend(this.feed, JSON.stringify({ type: 'unsubscribe', symbols: toUnsubscribe }))) {
+        for (const symbol of toUnsubscribe) this.sentFeedSymbols.delete(symbol);
+      } else {
+        pending = true;
+      }
+    }
+
+    if (toSubscribe.length > 0) {
+      this.subscribedAt = Date.now();
+      if (this.safeSend(this.feed, JSON.stringify({ type: 'subscribe', symbols: toSubscribe }))) {
+        for (const symbol of toSubscribe) this.sentFeedSymbols.add(symbol);
+      } else {
+        pending = true;
+      }
+    }
+
+    this.feedSubscribePending = pending;
   }
 
   // -------------------------------------------------------------------------
@@ -625,15 +862,28 @@ export class PublicMarketSocketService {
     // Server symbols that are newly wanted.
     const added = [...next].filter(symbol => !previous.has(symbol));
 
-    // For each removed symbol: forget its confirmation and mark its price as
+    // For each removed symbol: forget its confirmation/rejection and mark its price as
     // not usable, because no new prices will arrive for it.
-    for (const symbol of removed) { this.acknowledged.delete(symbol); this.markUnavailable(symbol); }
+    for (const symbol of removed) {
+      this.acknowledged.delete(symbol);
+      this.rejectedFeedSymbols.delete(symbol);
+      this.markUnavailable(symbol);
+    }
 
     // No price is wanted at all: close the price socket and forget it.
-    if (!next.size) { this.closeSocket(this.feed); this.feed = null; }
+    if (!next.size) {
+      if (this.feedReconnect) { clearTimeout(this.feedReconnect); this.feedReconnect = null; }
+      this.closeSocket(this.feed);
+      this.feed = null;
+      this.sentFeedSymbols.clear();
+      this.rejectedFeedSymbols.clear();
+      this.feedSubscribePending = false;
+      this.subscribedAt = 0;
+    }
 
-    // Prices are wanted but there is no price socket yet: open one (skip while lifecycle-suspended).
-    else if (!this.feed) {
+    // Prices are wanted but there is no price socket yet: open one (skip while lifecycle-suspended
+    // or while a feed-only reconnect backoff timer is waiting).
+    else if (!this.feed && !this.feedReconnect) {
       if (!this.isLifecycleSuspended()) {
         // Build the price socket address and add the feed broker id to it.
         const url = new URL(context.feedWsBase); url.searchParams.set('broker_id', context.feedBrokerId);
@@ -647,13 +897,10 @@ export class PublicMarketSocketService {
         this.feed = this.open(url.toString(), context, 'feed');
       }
 
-      // The price socket is already open (state 1): only send the changes when active.
-    } else if (this.feed.readyState === 1 && !this.isLifecycleSuspended()) {
-      // Tell the server to stop sending the removed symbols.
-      if (removed.length) this.safeSend(this.feed, JSON.stringify({ type: 'unsubscribe', symbols: removed }));
-
-      // Ask the server for the added symbols, and note when we asked.
-      if (added.length) { this.subscribedAt = Date.now(); this.safeSend(this.feed, JSON.stringify({ type: 'subscribe', symbols: added })); }
+      // The price socket is already open (state 1): diff against `sentFeedSymbols` so
+      // demand changes during transient suspension never drop subscribes or unsubscribes.
+    } else if (this.feed && this.feed.readyState === 1) {
+      this.flushOpenFeedDelta();
     }
 
     // Candle streams that became valid in this update (they must be
@@ -684,20 +931,31 @@ export class PublicMarketSocketService {
     }
 
     // No candles are wanted: close the candle socket and forget it.
-    if (!this.candleChannels.size) { this.closeSocket(this.candles); this.candles = null; }
+    if (!this.candleChannels.size) {
+      if (this.candleReconnect) { clearTimeout(this.candleReconnect); this.candleReconnect = null; }
+      this.closeSocket(this.candles);
+      this.candles = null;
+      this.sentCandleChannels.clear();
+      this.candleSubscribePending = false;
+    }
 
     // Candles are wanted but there is no candle socket: start its silence
-    // clock now and open it (skip while lifecycle-suspended). Its open handler
-    // subscribes to every channel.
-    else if (!this.candles) {
+    // clock now and open it (skip while lifecycle-suspended or waiting for candle backoff).
+    else if (!this.candles && !this.candleReconnect) {
       if (!this.isLifecycleSuspended()) {
         this.lastCandleMessage = Date.now();
         this.candles = this.open(context.candleWsBase, context, 'candles');
       }
     }
 
-    // The candle socket exists: subscribe only the newly valid channels.
-    else for (const demand of addedCandles) this.sendCandle('subscribe', demand);
+    // The candle socket exists: subscribe only the newly valid channels (or defer if suspended).
+    else if (this.candles) {
+      if (addedCandles.length > 0 && this.candles.readyState === 1 && this.isLifecycleSuspended()) {
+        this.candleSubscribePending = true;
+      } else {
+        for (const demand of addedCandles) this.sendCandle('subscribe', demand);
+      }
+    }
 
     // Seed newly demanded symbols only. Adding a second listener must not scan
     // the broker's entire catalog or replay snapshots over live prices.
@@ -753,6 +1011,7 @@ export class PublicMarketSocketService {
       this.needsLoopbackReadyCheckOnWake = false;
       if (loopbackTargetUrl) {
         const shouldContinue = () =>
+          !this.isLifecycleSuspended() &&
           this.eligible() &&
           isPublicBrokerContextCurrent(context) &&
           this.context === context &&
@@ -761,6 +1020,10 @@ export class PublicMarketSocketService {
           await this.runtime.waitForBridgeReady(loopbackTargetUrl, shouldContinue);
         } else {
           await waitForLoopbackBridgeReady(loopbackTargetUrl, { shouldContinue });
+        }
+        if (this.isLifecycleSuspended()) {
+          this.needsLoopbackReadyCheckOnWake = true;
+          return;
         }
         if (!shouldContinue()) return;
       }
@@ -819,6 +1082,10 @@ export class PublicMarketSocketService {
     // Ask the app to open the socket.
     const socket = this.runtime.openSocket(url);
 
+    // Retry backoff resets only after THIS socket receives its first valid data frame
+    // (never on bare TCP open, preventing 750ms open-then-drop spin loops).
+    let receivedDataFrame = false;
+
     // A check used by every event below: is this socket still the one we
     // use? It must be the same broker, the work must still be allowed, and
     // the stored socket of this kind must be this very socket. Events of an
@@ -829,25 +1096,49 @@ export class PublicMarketSocketService {
     socket.onopen = () => {
       // It is an old socket: close it and do nothing else.
       if (!current()) { try { socket.close(); } catch { } return; }
-      if (this.isLifecycleSuspended()) return;
+      if (this.isLifecycleSuspended()) {
+        if (kind === 'feed') {
+          this.feedSubscribePending = true;
+        } else {
+          this.candleSubscribePending = true;
+        }
+        return;
+      }
 
-      // The connection works, so heal any stale offline state and reset retries.
+      // The connection opened, so heal any stale offline state (backoff reset
+      // stays gated until this socket receives its first valid data frame).
       reportNetworkSuccess();
-      this.retries = 0;
 
       // Price socket: subscribe to all wanted server symbols at once and stamp
       // `subscribedAt` now that the handshake has actually completed.
       if (kind === 'feed') {
+        this.feedSubscribePending = false;
+        this.sentFeedSymbols.clear();
+        this.rejectedFeedSymbols.clear();
         useConnectionTelemetryStore.getState().setConnectionState('connected');
         this.feedPingUnsupported = false;
+        this.receivedLiveFeedTick = false;
         this.lastFeedPingSentAt = 0;
         this.lastFeedPingStartedAt = 0;
-        this.subscribedAt = Date.now();
-        this.safeSend(socket, JSON.stringify({ type: 'subscribe', symbols: [...this.wireSymbols.values()] }));
+        const symbols = [...this.demandedWireSymbols];
+        if (symbols.length > 0) {
+          this.subscribedAt = Date.now();
+          if (this.safeSend(socket, JSON.stringify({ type: 'subscribe', symbols }))) {
+            for (const sym of symbols) this.sentFeedSymbols.add(sym);
+          } else {
+            this.feedSubscribePending = true;
+          }
+        } else {
+          this.subscribedAt = 0;
+        }
       }
 
       // Candle socket: subscribe to every wanted candle channel.
-      else for (const demand of this.candleListeners.values()) this.sendCandle('subscribe', demand);
+      else {
+        this.candleSubscribePending = false;
+        this.sentCandleChannels.clear();
+        for (const demand of this.candleListeners.values()) this.sendCandle('subscribe', demand);
+      }
     };
 
     // When a message arrives:
@@ -902,8 +1193,18 @@ export class PublicMarketSocketService {
         const ack = quoteAcknowledgment(payload);
 
         // Yes: remember the accepted symbols as confirmed. For rejected ones,
-        // forget the confirmation and mark their price as not usable.
-        if (ack) { for (const symbol of ack.accepted) this.acknowledged.add(symbol); for (const symbol of ack.rejected) { this.acknowledged.delete(symbol); this.markUnavailable(symbol); } }
+        // forget the confirmation, stop resubscribe spam, and mark their price unavailable.
+        if (ack) {
+          for (const symbol of ack.accepted) {
+            this.acknowledged.add(symbol);
+            this.rejectedFeedSymbols.delete(symbol);
+          }
+          for (const symbol of ack.rejected) {
+            this.acknowledged.delete(symbol);
+            this.rejectedFeedSymbols.add(symbol);
+            this.markUnavailable(symbol);
+          }
+        }
 
         // The server reports an error: ignore benign `unsupported_request` replies
         // (bridge `/ws/feed` and SuperAdmin `PublicFeedHub` reject JSON
@@ -925,7 +1226,17 @@ export class PublicMarketSocketService {
           // each one as a live socket price.
         } else {
           const isSnapshotFrame = payload?.type === 'snapshot';
-          for (const row of getOrrnnDemoPublicQuotePayloads(payload)) this.publish(row, 'websocket', isSnapshotFrame);
+          const quoteRows = getOrrnnDemoPublicQuotePayloads(payload);
+          if (!receivedDataFrame && quoteRows.length > 0) {
+            receivedDataFrame = true;
+            this.feedRetries = 0;
+            this.retries = 0;
+          }
+          if (!isSnapshotFrame && quoteRows.length > 0) {
+            this.receivedLiveFeedTick = true;
+            this.consecutiveSilentFeedRestarts = 0;
+          }
+          for (const row of quoteRows) this.publish(row, 'websocket', isSnapshotFrame);
         }
 
         // ---- Candle socket messages ----
@@ -963,6 +1274,12 @@ export class PublicMarketSocketService {
         // be the data itself, or be one single candle (then wrap it in a list).
         const rows = Array.isArray(data?.candles) ? data.candles : Array.isArray(payload.candles) ? payload.candles : Array.isArray(data) ? data : [data];
 
+        if (!receivedDataFrame && rows.length > 0) {
+          receivedDataFrame = true;
+          this.candleRetries = 0;
+          this.retries = 0;
+        }
+
         // Clean and send each candle to the listeners.
         for (const row of rows) this.publishCandle(demand, row);
       }
@@ -971,17 +1288,46 @@ export class PublicMarketSocketService {
     // Errors need no work here: a close event always follows an error.
     socket.onerror = () => { };
 
-    // When the socket closes and it is still our socket: stop everything and
-    // plan a reconnect.
+    // When the socket closes and it is still our socket: tear down and reopen
+    // ONLY this socket kind (feed vs candles), leaving the sibling socket undisturbed.
     socket.onclose = () => {
-      if (current()) {
-        if (kind === 'feed') {
-          const telemetry = useConnectionTelemetryStore.getState();
-          telemetry.resetWsLatency();
-          telemetry.setConnectionState('reconnecting');
+      if (!current()) return;
+      if (kind === 'feed') {
+        const telemetry = useConnectionTelemetryStore.getState();
+        telemetry.resetWsLatency();
+        telemetry.setConnectionState('reconnecting');
+        this.closeSocket(this.feed);
+        this.feed = null;
+        this.acknowledged.clear();
+        this.sentFeedSymbols.clear();
+        this.rejectedFeedSymbols.clear();
+        this.feedSubscribePending = false;
+        this.feedPingUnsupported = false;
+        this.receivedLiveFeedTick = false;
+        this.lastFeedPingSentAt = 0;
+        this.lastFeedPingStartedAt = 0;
+        this.subscribedAt = 0;
+        if (this.context && isPublicBrokerContextCurrent(this.context) && this.runtime.isGuest()) {
+          for (const wire of this.wireSymbols.values()) this.markUnavailable(wire);
         }
-        this.stop();
-        this.scheduleReconnect();
+        if (!this.candles && this.timer) {
+          clearInterval(this.timer);
+          this.timer = null;
+        }
+        this.scheduleKindReconnect('feed');
+      } else {
+        this.closeSocket(this.candles);
+        this.candles = null;
+        this.sentCandleChannels.clear();
+        this.candleSubscribePending = false;
+        for (const demand of this.candleListeners.values()) {
+          demand.ack = false;
+        }
+        if (!this.feed && this.timer) {
+          clearInterval(this.timer);
+          this.timer = null;
+        }
+        this.scheduleKindReconnect('candles');
       }
     };
 
@@ -996,6 +1342,12 @@ export class PublicMarketSocketService {
   // Marks one symbol's price as not usable for trading. The price stays on
   // screen, and listening screens are told the symbol has no live price.
   private markUnavailable(symbol: string) {
+    // Drop any staged coalesced quote patch so a queued pre-drop tick cannot overwrite unavailable state.
+    const pendingKey = normalizeSymbol(symbol);
+    if (pendingKey) {
+      this.pendingIosStoreQuotes.delete(pendingKey);
+    }
+
     // Mark the price in the trading store (shown, but not tradable).
     markQuoteMarketDataUnavailable(symbol);
 
@@ -1028,8 +1380,14 @@ export class PublicMarketSocketService {
     // Ignore symbols that no screen wants right now.
     if (!raw) return;
 
-    // The price the store already holds for this symbol (if any).
-    const retained = useTradingState.getState().quotes[normalizeSymbol(raw)];
+    // The price the store already holds for this symbol (if any), overlaid with any
+    // staged coalesced tick not yet flushed to Zustand so ordering & partial-field checks stay accurate.
+    const normalizedRetainedKey = normalizeSymbol(raw);
+    const storeRetained = useTradingState.getState().quotes[normalizedRetainedKey];
+    const pendingPatch = this.pendingIosStoreQuotes.get(normalizedRetainedKey);
+    const retained = pendingPatch
+      ? (storeRetained ? { ...storeRetained, ...pendingPatch } : pendingPatch)
+      : storeRetained;
 
     // A catalog price must never replace a price we already have, because
     // the catalog price is older. However, if the live quote lacks backend
@@ -1292,20 +1650,15 @@ export class PublicMarketSocketService {
   private pendingIosStoreFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
   private stageTradingStateQuote(symbol: string, patch: any) {
-    let platformOs: string | undefined;
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const rn = require('react-native') as { Platform?: { OS?: string } };
-      platformOs = rn?.Platform?.OS;
-    } catch {
-      platformOs = undefined;
-    }
-    if (platformOs !== 'ios' && platformOs !== 'android') {
+    if (RUNTIME_PLATFORM_OS !== 'ios' && RUNTIME_PLATFORM_OS !== 'android') {
       useTradingState.getState().setQuote(symbol, patch);
       return;
     }
-    const flushDelayMs = platformOs === 'ios' ? 33 : 32;
-    this.pendingIosStoreQuotes.set(symbol, patch);
+    const key = normalizeSymbol(symbol);
+    if (!key) return;
+    const flushDelayMs = RUNTIME_PLATFORM_OS === 'ios' ? 33 : 32;
+    const prevPending = this.pendingIosStoreQuotes.get(key);
+    this.pendingIosStoreQuotes.set(key, prevPending ? { ...prevPending, ...patch } : patch);
     if (this.pendingIosStoreFlushTimer !== null) return;
     this.pendingIosStoreFlushTimer = setTimeout(() => {
       this.pendingIosStoreFlushTimer = null;
@@ -1315,11 +1668,9 @@ export class PublicMarketSocketService {
       useTradingState.setState((state) => {
         const nextQuotes = { ...state.quotes };
         let count = 0;
-        batch.forEach((data, sym) => {
-          const key = normalizeSymbol(sym);
-          if (!key) return;
-          const existing = nextQuotes[key];
-          nextQuotes[key] = existing ? { ...existing, ...data, symbol: key } : { symbol: key, ...data };
+        batch.forEach((data, symKey) => {
+          const existing = nextQuotes[symKey];
+          nextQuotes[symKey] = existing ? { ...existing, ...data, symbol: symKey } : { symbol: symKey, ...data };
           count += 1;
         });
         if (count === 0) return state;
@@ -1343,15 +1694,29 @@ export class PublicMarketSocketService {
 
   // Sends a subscribe or unsubscribe message for one candle channel.
   private sendCandle(action: 'subscribe' | 'unsubscribe', demand: CandleDemand) {
-    // Only for a valid demand, and only when the candle socket is open and active.
-    if (!demand.valid || this.candles?.readyState !== 1 || this.isLifecycleSuspended()) return;
+    // Only for a valid demand, and only when the candle socket is open.
+    if (!demand.valid || this.candles?.readyState !== 1) return;
+
+    // Defer when transiently lifecycle-suspended so subscribe/unsubscribe flushes on wake.
+    if (this.isLifecycleSuspended()) {
+      this.candleSubscribePending = true;
+      return;
+    }
 
     // The channel name for this symbol and timeframe.
     const channel = candleChannel(demand.symbol, demand.tf);
 
     // Send it. The channel is given both alone and in a list, because servers
     // read one or the other.
-    this.safeSend(this.candles, JSON.stringify({ action, channel, channels: [channel] }));
+    if (this.safeSend(this.candles, JSON.stringify({ action, channel, channels: [channel] }))) {
+      if (action === 'subscribe') {
+        this.sentCandleChannels.add(channel);
+      } else {
+        this.sentCandleChannels.delete(channel);
+      }
+    } else {
+      this.candleSubscribePending = true;
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1385,23 +1750,42 @@ export class PublicMarketSocketService {
         this.safeSend(this.feed, JSON.stringify({ type: 'ping', timestamp: now }));
       }
 
-      // The wanted symbols that the server has not confirmed yet.
-      const missing = [...this.wireSymbols.values()].filter(symbol => !this.acknowledged.has(symbol));
+      // The wanted symbols that the server has neither confirmed nor explicitly rejected.
+      const missing = [...this.demandedWireSymbols].filter(
+        symbol => !this.acknowledged.has(symbol) && !this.rejectedFeedSymbols.has(symbol),
+      );
 
-      // If some are missing after the cooldown (8s normal, 15s low bandwidth),
+      // If some are missing (either initial subscribe was deferred during suspension so
+      // `subscribedAt === 0`, or after the cooldown: 8s normal, 15s low bandwidth),
       // ask for those symbols again and advance `subscribedAt` to avoid spamming.
       const resubscribeCooldownMs = isLowBandwidthNetwork() ? 15_000 : 8_000;
-      if (missing.length && this.subscribedAt > 0 && now - this.subscribedAt > resubscribeCooldownMs) {
+      if (missing.length && (this.subscribedAt === 0 || now - this.subscribedAt > resubscribeCooldownMs)) {
         this.subscribedAt = now;
-        this.safeSend(this.feed, JSON.stringify({ type: 'subscribe', symbols: missing }));
+        this.feedSubscribePending = false;
+        if (this.safeSend(this.feed, JSON.stringify({ type: 'subscribe', symbols: missing }))) {
+          for (const sym of missing) this.sentFeedSymbols.add(sym);
+        }
       }
 
-      // No message for 30 seconds: the socket is probably dead. Restart reusing cached catalog.
-      if (now - this.lastFeedMessage > 30000) { this.restartForSilence(); return; }
+      // Silence timeout: when the server rejects JSON pings and no live ticks have arrived
+      // (or after a prior silent restart, e.g. weekend/closed market), relax to 120s to avoid
+      // 30s reconnect thrash while keeping 30s recovery for active mid-session stalls.
+      const feedSilenceTimeoutMs =
+        this.feedPingUnsupported && (!this.receivedLiveFeedTick || this.consecutiveSilentFeedRestarts > 0)
+          ? PUBLIC_FEED_PING_UNSUPPORTED_SILENCE_TIMEOUT_MS
+          : PUBLIC_FEED_SILENCE_TIMEOUT_MS;
+      if (now - this.lastFeedMessage > feedSilenceTimeoutMs) {
+        this.restartFeedForSilence();
+        return;
+      }
     }
 
-    // The candle socket sent nothing for 60 seconds: restart reusing cached catalog.
-    if (this.candles && now - this.lastCandleMessage > 60000) { this.restartForSilence(); return; }
+    // The candle socket sent nothing for 60 seconds: restart ONLY the candle socket
+    // so a quiet chart feed never tears down healthy watchlist price streaming.
+    if (this.candles && now - this.lastCandleMessage > PUBLIC_CANDLE_SILENCE_TIMEOUT_MS) {
+      this.restartCandlesForSilence();
+      return;
+    }
 
     // For every candle stream the server has not confirmed, load the latest
     // candles by web request at a bounded cadence (10s normal, 15s low bandwidth).
@@ -1455,6 +1839,44 @@ export class PublicMarketSocketService {
   // -------------------------------------------------------------------------
   // SECTION 4.9: PLAN A RECONNECT
   // -------------------------------------------------------------------------
+
+  private scheduleKindReconnect(kind: 'feed' | 'candles') {
+    const existingTimer = kind === 'feed' ? this.feedReconnect : this.candleReconnect;
+    if (existingTimer || this.reconnect || !this.eligible() || this.isLifecycleSuspended()) return;
+
+    if (kind === 'feed') {
+      setPublicMarketStatus('reconnecting');
+    }
+
+    if (isLinkDownNetwork()) {
+      this.waitingForOnline = true;
+      return;
+    }
+    this.waitingForOnline = false;
+
+    const attempt = kind === 'feed' ? this.feedRetries++ : this.candleRetries++;
+    const baseDelayMs = Math.min(30000, 750 * 2 ** attempt);
+    const jitteredDelayMs = Math.round(baseDelayMs * (0.75 + Math.random() * 0.5));
+    const timer = setTimeout(() => {
+      if (kind === 'feed') {
+        this.feedReconnect = null;
+      } else {
+        this.candleReconnect = null;
+      }
+      if (!this.eligible() || this.isLifecycleSuspended()) return;
+      if (this.context && this.catalog && isPublicBrokerContextCurrent(this.context)) {
+        this.reconcileDemand();
+      } else {
+        void this.connect();
+      }
+    }, jitteredDelayMs);
+
+    if (kind === 'feed') {
+      this.feedReconnect = timer;
+    } else {
+      this.candleReconnect = timer;
+    }
+  }
 
   private scheduleReconnect() {
     // A reconnect is already planned, work is not allowed, or lifecycle-suspended: do nothing.
@@ -1585,6 +2007,8 @@ export class PublicMarketSocketService {
 
     // Cancel a planned reconnect (if any) and forget it.
     if (this.reconnect) clearTimeout(this.reconnect); this.reconnect = null;
+    if (this.feedReconnect) clearTimeout(this.feedReconnect); this.feedReconnect = null;
+    if (this.candleReconnect) clearTimeout(this.candleReconnect); this.candleReconnect = null;
 
     // Discard any pending coalesced quote batch and timer so stopped sockets cannot fire late writes.
     if (this.pendingIosStoreFlushTimer !== null) {
@@ -1593,8 +2017,15 @@ export class PublicMarketSocketService {
     }
     this.pendingIosStoreQuotes.clear();
 
-    // Forget all confirmations, the wanted server symbols and the channels.
+    // Forget all confirmations, sent/rejected tracking, wanted server symbols and channels.
+    this.waitingForOnline = false;
     this.acknowledged.clear();
+    this.sentFeedSymbols.clear();
+    this.rejectedFeedSymbols.clear();
+    this.sentCandleChannels.clear();
+    this.feedSubscribePending = false;
+    this.candleSubscribePending = false;
+    this.subscribedAt = 0;
     this.demandedWireSymbols.clear();
     this.demandedWireByNormalized.clear();
     this.orderingRejectionsBySymbol.clear();
@@ -1608,8 +2039,10 @@ export class PublicMarketSocketService {
       demand.controller = undefined; demand.polling = false; demand.lastPollAt = undefined;
     }
 
-    // Reset ping state for the next socket connection.
+    // Reset ping and silence-tracking state for the next socket connection.
     this.feedPingUnsupported = false;
+    this.receivedLiveFeedTick = false;
+    this.consecutiveSilentFeedRestarts = 0;
     this.lastFeedPingSentAt = 0;
     this.lastFeedPingStartedAt = 0;
 

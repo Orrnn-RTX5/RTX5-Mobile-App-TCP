@@ -95,7 +95,7 @@ test('symbol picker stays fixed when the search keyboard opens (no focus-time ju
 
   assert.match(
     actionSheetSource,
-    /keepFullHeightSheet\s*\?\s*\{\s*position:\s*'absolute'\s*as\s*const,\s*top:\s*0,\s*left:\s*0,\s*right:\s*0,\s*height:\s*(?:Platform\.OS === 'android'\s*\?\s*screenHeight\s*:\s*\(windowHeight \|\| currentOverlayHeight \|\| screenHeight\)|screenHeight),?\s*\}/,
+    /keepFullHeightSheet\s*\?\s*\{\s*position:\s*'absolute'\s*as\s*const,\s*top:\s*0,\s*left:\s*0,\s*right:\s*0,\s*height:\s*(?:Platform\.OS === 'android'\s*\?\s*(?:screenHeight|\(measuredHeight \|\| windowHeight\))\s*:\s*\(windowHeight \|\| currentOverlayHeight \|\| (?:screenHeight|measuredHeight)\)|screenHeight),?\s*\}/,
   );
 
   // iOS: the keyboard-avoiding wrapper is used only for searchable sheets that need it.

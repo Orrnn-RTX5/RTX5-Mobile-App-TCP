@@ -1,5 +1,6 @@
 import React from 'react';
 import { Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS } from '../../../ui/theme/typography';
@@ -21,6 +22,7 @@ function formatSigned(v: number, suffix = ''): string {
 export const ReplaySessionSummaryModal: React.FC = () => {
   const isDark = useIsDarkTheme();
   const palette = getReplayPalette(isDark);
+  const insets = useSafeAreaInsets();
 
   const summary = useReplayStore((s) => s.summaryModal);
   const dismissSummaryModal = useReplayStore((s) => s.dismissSummaryModal);
@@ -118,7 +120,18 @@ export const ReplaySessionSummaryModal: React.FC = () => {
       animationType="fade"
       onRequestClose={dismissSummaryModal}
     >
-      <View style={[styles.backdrop, { backgroundColor: palette.backdrop }]}>
+      <View
+        style={[
+          styles.backdrop,
+          {
+            backgroundColor: palette.backdrop,
+            paddingTop: Math.max(IS_IOS ? 20 : 16, insets.top + 12),
+            paddingBottom: Math.max(IS_IOS ? 20 : 16, insets.bottom + 12),
+            paddingLeft: Math.max(IS_IOS ? 20 : 16, insets.left + 12),
+            paddingRight: Math.max(IS_IOS ? 20 : 16, insets.right + 12),
+          },
+        ]}
+      >
         <View style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }]}>
           <ScrollView
             showsVerticalScrollIndicator={false}
@@ -272,7 +285,8 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
   doneBtn: {
-    height: IS_IOS ? 42 : 38,
+    minHeight: IS_IOS ? 42 : 38,
+    paddingVertical: 8,
     borderRadius: IS_IOS ? 10 : 8,
     alignItems: 'center',
     justifyContent: 'center',

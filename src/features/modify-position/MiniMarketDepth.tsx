@@ -1,8 +1,8 @@
 // Compact market depth ladder for the modify position sheet.
 // It subscribes to the live quote itself so ticks never redraw the parent.
 
-import React, { memo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { memo, useMemo } from 'react';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import { useLiveQuoteSnapshot } from '../quotes/useLiveQuotes';
 import { FastPressable } from '../../ui/components/FastPressable';
@@ -39,8 +39,8 @@ export const MiniMarketDepth = memo(function MiniMarketDepth({
   compact = false,
   borderless = false,
 }: MiniMarketDepthProps) {
-  // Read the newest quote snapshot on every tick.
-  const snapshot = useLiveQuoteSnapshot(symbol, active, 0);
+  // Throttle quote commits to 80ms (~12.5 Hz) to match LiveQuoteStrip.
+  const snapshot = useLiveQuoteSnapshot(symbol, active, 80);
 
   // Fall back to the opening price until the first live tick arrives.
   const liveBid = snapshot?.bid;
@@ -49,13 +49,17 @@ export const MiniMarketDepth = memo(function MiniMarketDepth({
   const ask = typeof liveAsk === 'number' && liveAsk > 0 ? liveAsk : openPrice;
 
   // Build the four ask and four bid ladder levels around the live quote.
-  const ladder = buildDomLadder({
-    bid,
-    ask,
-    digits,
-    levelsCount: 4,
-    contractSize,
-  });
+  const ladder = useMemo(
+    () =>
+      buildDomLadder({
+        bid,
+        ask,
+        digits,
+        levelsCount: 4,
+        contractSize,
+      }),
+    [bid, ask, digits, contractSize],
+  );
   const { asks, bids, spreadPoints } = ladder;
 
   const numericSize = compact ? FONT_SIZE.micro : FONT_SIZE.xs;
@@ -113,7 +117,7 @@ export const MiniMarketDepth = memo(function MiniMarketDepth({
             },
           ]}
           numberOfLines={1}
-          adjustsFontSizeToFit
+          adjustsFontSizeToFit={Platform.OS === 'ios'}
           minimumFontScale={0.82}
         >
           {level ? level.formattedPrice : '—'}
@@ -322,7 +326,8 @@ const styles = StyleSheet.create({
   },
   tradeButton: {
     width: 34,
-    height: 22,
+    minHeight: 22,
+    paddingVertical: 2,
     borderWidth: 1,
     borderRadius: 5,
     alignItems: 'center',

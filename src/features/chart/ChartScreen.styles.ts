@@ -37,9 +37,12 @@ import { spacing, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_METRICS } from "../.
 import { StyleSheet, Platform } from "react-native";
 import { MENU_BTN_GUTTER, MENU_BUTTON_VISUAL_LEFT } from "../../ui/components/AppHeader";
 
-// The style sheets already built for the normal dark and light colour sets.
+// The style sheets already built for the normal dark and light colour sets, plus a WeakMap
+// cache for any cloned/custom ThemeColors objects so they never leak native style registrations.
 let cachedDarkChartStyles: ReturnType<typeof createChartStyles> | null = null;
 let cachedLightChartStyles: ReturnType<typeof createChartStyles> | null = null;
+const cachedDarkChartStylesByTheme = new WeakMap<ThemeColors, ReturnType<typeof createChartStyles>>();
+const cachedLightChartStylesByTheme = new WeakMap<ThemeColors, ReturnType<typeof createChartStyles>>();
 
 /**
  * Returns the chart style sheet for the given colours. The two normal themes are built only once
@@ -56,8 +59,14 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
         return (cachedLightChartStyles ??= createChartStyles(T, false));
     }
 
-    // Any other colour set: build a fresh sheet.
-    return createChartStyles(T, isDark);
+    // Any other colour set: cache by ThemeColors object identity in a WeakMap.
+    const cache = isDark ? cachedDarkChartStylesByTheme : cachedLightChartStylesByTheme;
+    let styles = cache.get(T);
+    if (!styles) {
+        styles = createChartStyles(T, isDark);
+        cache.set(T, styles);
+    }
+    return styles;
 }
 
 // Builds the whole chart style sheet for one colour set.
@@ -676,14 +685,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       color: 'transparent',
       backgroundColor: 'transparent',
       zIndex: 180,
-      elevation: 180,
+      elevation: 0,
     },
 
     // Full-screen layer for the chart type menu (candles, bars, line...).
     chartTypeMenuLayer: {
       ...StyleSheet.absoluteFillObject,
       zIndex: 48,
-      elevation: 140,
+      elevation: 0,
     },
 
     // The menu card: rounded, centred, with a shadow.
@@ -928,7 +937,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       ...StyleSheet.absoluteFillObject,
       justifyContent: 'flex-end',
       zIndex: 120,
-      elevation: 120,
+      elevation: 0,
 
       // Collapsed and hidden modes keep the full-height sheet mounted and
       // translate it below this host. The normal Chart host is portaled above
@@ -2652,7 +2661,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     footerTradeDockLayer: {
       ...StyleSheet.absoluteFillObject,
       zIndex: 140,
-      elevation: 140,
+      elevation: 0,
     },
 
     // The dock at the bottom with the Sell button, lot size and Buy button, with a top line and a
@@ -2682,7 +2691,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     footerLotPickerLayer: {
       ...StyleSheet.absoluteFillObject,
       zIndex: 72,
-      elevation: 72,
+      elevation: 0,
     },
 
     // The lot picker card with a shadow; the vertical version has rounded corners.

@@ -62,7 +62,9 @@ export const POSITION_CONTROLS_WEBVIEW_JS = String.raw`
   var positionControlModifyPending = Object.create(null);
   var positionControlMutationPending = Object.create(null);
   var positionControlScopedStates = Object.create(null);
+  var positionControlActiveKeys = Object.create(null);
   var positionControlDocumentScope = '';
+  var MAX_POSITION_CONTROL_SCOPED_STATES = 64;
   var positionControlTouchPointers = new Set();
   var positionControlMultitouchUntil = 0;
   function clearPositionControlTouchPointers() {
@@ -115,10 +117,48 @@ export const POSITION_CONTROLS_WEBVIEW_JS = String.raw`
       node.style.opacity = busy ? '0.65' : '1';
     }
   }
+  function pruneClosedPositionControlStates(priceLines) {
+    var nextActiveKeys = Object.create(null);
+    if (Array.isArray(priceLines)) {
+      for (var i = 0; i < priceLines.length; i++) {
+        var ln = priceLines[i];
+        var ctrl = ln && ln.positionControl;
+        if (ctrl && typeof ctrl.positionKey === 'string' && ctrl.positionKey) {
+          nextActiveKeys[ctrl.positionKey] = true;
+        }
+      }
+    }
+    for (var statusKey in positionControlScopedStates) {
+      var cached = positionControlScopedStates[statusKey];
+      var posKey = cached && cached.positionKey;
+      if (!posKey) {
+        delete positionControlScopedStates[statusKey];
+        continue;
+      }
+      if (!nextActiveKeys[posKey] && (positionControlActiveKeys[posKey] || cached.state !== 'pending')) {
+        delete positionControlScopedStates[statusKey];
+      }
+    }
+    for (var prevKey in positionControlActiveKeys) {
+      if (!nextActiveKeys[prevKey]) {
+        delete positionControlPending[prevKey];
+        delete positionControlModifyPending[prevKey];
+        delete positionControlMutationPending[prevKey];
+      }
+    }
+    positionControlActiveKeys = nextActiveKeys;
+  }
   function updatePositionControlState(result) {
     if (!result || result.dataContextSig !== lastInitDataContextSig) return false;
     if (result.source === 'modification' || result.source === 'position-mutation') {
-      positionControlScopedStates[JSON.stringify([result.sessionScope,result.dataContextSig,result.chartGeneration,result.positionKey,result.source])] = result;
+      var scopedStateKey = JSON.stringify([result.sessionScope,result.dataContextSig,result.chartGeneration,result.positionKey,result.source]);
+      positionControlScopedStates[scopedStateKey] = result;
+      var scopedKeys = Object.keys(positionControlScopedStates);
+      if (scopedKeys.length > MAX_POSITION_CONTROL_SCOPED_STATES) {
+        for (var k = 0; k < scopedKeys.length - MAX_POSITION_CONTROL_SCOPED_STATES; k++) {
+          if (scopedKeys[k] !== scopedStateKey) delete positionControlScopedStates[scopedKeys[k]];
+        }
+      }
     }
     for (var nodeKey in _overlayDomNodesByKey) {
       var node = _overlayDomNodesByKey[nodeKey];
@@ -217,11 +257,15 @@ export const POSITION_CONTROLS_WEBVIEW_JS = String.raw`
       positionControlPending = Object.create(null);
       positionControlModifyPending = Object.create(null);
       positionControlMutationPending = Object.create(null);
+      positionControlActiveKeys = Object.create(null);
       for (var statusKey in positionControlScopedStates) {
         var cached = positionControlScopedStates[statusKey];
         if (cached.sessionScope !== control.sessionScope || cached.dataContextSig !== control.dataContextSig || cached.chartGeneration !== control.chartGeneration) delete positionControlScopedStates[statusKey];
       }
       positionControlDocumentScope = documentScope;
+    }
+    if (typeof control.positionKey === 'string' && control.positionKey) {
+      positionControlActiveKeys[control.positionKey] = true;
     }
     ['modification','position-mutation'].forEach(function(source) {
       var cached = positionControlScopedStates[JSON.stringify([control.sessionScope,control.dataContextSig,control.chartGeneration,control.positionKey,source])];

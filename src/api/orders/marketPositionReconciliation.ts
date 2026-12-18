@@ -160,13 +160,11 @@ const requiresStableLedgerEvidence = (
  * rapid netting burst has stopped changing before it replaces visible state.
  */
 const createPositionLedgerStabilityKey = (positions: Position[]): string =>
-  // Serialize the sorted list of position tuples into a deterministic JSON string.
+  // Precompute each row's serialized tuple once in O(N) before sorting so the comparator
+  // never calls `JSON.stringify` or `localeCompare` O(N log N) times.
   JSON.stringify(
     positions
-
-      // For every position keep only the stable facts: ticket, account, symbol, side, volume, open
-      // price, Stop Loss, Take Profit and open time.
-      .map((position) => [
+      .map((position) => JSON.stringify([
         // Canonical position ticket key.
         getPositionRecordTicket(position),
 
@@ -193,10 +191,8 @@ const createPositionLedgerStabilityKey = (positions: Position[]): string =>
 
         // Position creation timestamp.
         position.time_create,
-      ] as const)
-
-      // Sort the rows, so the order of the list does not matter.
-      .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
+      ]))
+      .sort(),
   );
 
 // Shrinks many answers to what really must be checked: only the newest answer per ticket, plus one
@@ -364,6 +360,13 @@ export async function reconcileMarketOrderPositions(
     0,
     dependencies.retryDelayMs ?? MARKET_POSITION_RECONCILIATION_DELAY_MS,
   );
+  const useAdaptiveBackoff =
+    dependencies.retryDelayMs === undefined && !dependencies.wait;
+  const computeAttemptDelayMs = (attempt: number): number => {
+    if (!useAdaptiveBackoff) return retryDelayMs;
+    const base = Math.min(2_000, 250 * (2 ** Math.min(attempt, 4)));
+    return Math.max(250, Math.min(2_000, Math.round(base * (0.75 + Math.random() * 0.5))));
+  };
 
   // Is the evidence unclear, so that two equal reads in a row are needed?
   const requiresStableLedger = requiresStableLedgerEvidence(evidence);
@@ -415,7 +418,7 @@ export async function reconcileMarketOrderPositions(
 
     // Wait before the next read, but not after the last one.
     if (attempt + 1 < maxAttempts) {
-      await wait(retryDelayMs);
+      await wait(computeAttemptDelayMs(attempt));
     }
   }
 

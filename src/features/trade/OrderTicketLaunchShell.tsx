@@ -118,8 +118,8 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
       <View
         style={[
           styles.header,
-          { paddingTop: insets.top + 2 },
-          Platform.OS === 'ios' && {
+          {
+            paddingTop: insets.top + 2,
             paddingLeft: 14 + insets.left,
             paddingRight: 14 + insets.right,
           },
@@ -152,7 +152,7 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
       <View
         style={[
           styles.body,
-          Platform.OS === 'ios' && {
+          {
             paddingLeft: 16 + insets.left,
             paddingRight: 16 + insets.right,
           },

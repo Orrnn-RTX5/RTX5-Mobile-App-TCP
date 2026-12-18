@@ -64,10 +64,16 @@ test('closeBulkPositionsImmediately enforces auth, investor, live-quote, and ses
   assert.notEqual(bulkStart, -1);
   const bulkBody = flowSource.slice(bulkStart);
 
+  assert.match(
+    flowSource,
+    /const evaluateCloseQuoteAvailability =[\s\S]*resolveClosePositionQuoteAvailability\(quote, now\)[\s\S]*resolveSessionQuoteActionAvailability\(quote, now\)/,
+    'bulk close quote validation helper must delegate to close quote availability checks',
+  );
+
   const authIndex = bulkBody.indexOf('requestOrrnnDemoTradeAuth(');
   const investorIndex = bulkBody.indexOf('blockInvestorTradeAction(');
   const filterIndex = bulkBody.indexOf('filterPositionsForBulk(');
-  const quoteIndex = bulkBody.indexOf('resolveSessionQuoteActionAvailability(');
+  const quoteIndex = bulkBody.indexOf('evaluateCloseQuoteAvailability(');
   const optimisticIndex = bulkBody.indexOf('beginOptimisticCloseBatch(');
   const runBulkIndex = bulkBody.indexOf('runBulkClose(');
   const closeApiIndex = bulkBody.indexOf('positionsApi.closePosition(');

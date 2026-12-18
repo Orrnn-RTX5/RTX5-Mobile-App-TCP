@@ -405,6 +405,144 @@ const SidebarMenuRow = memo(function SidebarMenuRow({
   );
 });
 
+type SidebarProfileHeaderProps = {
+  interactive: boolean;
+  themeMode: ThemeMode;
+  ds: ReturnType<typeof makeStyles>;
+  navigateSidebarRoute: (route: string) => void;
+  brokerConfigRef: React.MutableRefObject<CompanyBrokerConfigLike | null | undefined>;
+};
+
+/**
+ * Isolated memoized profile header owning account/broker user-preference selectors
+ * and deferred broker-branding queries so account/broker updates never re-render
+ * `SidebarDrawer`, rebuild `drawerSwipeGesture`, or reconcile the 10 menu rows.
+ */
+const SidebarProfileHeader = memo(function SidebarProfileHeader({
+  interactive,
+  themeMode,
+  ds,
+  navigateSidebarRoute,
+  brokerConfigRef,
+}: SidebarProfileHeaderProps) {
+  // Read authentication state and active account/broker metadata from `useUserPreferences`.
+  const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
+  const accountDetails = useUserPreferences((s) => s.accountDetails);
+  const brokerId = useUserPreferences((s) => s.brokerId);
+  const brokerLogoUrl = useUserPreferences((s) => s.brokerLogoUrl);
+  const brokerServerUrl = useUserPreferences((s) => s.brokerServerUrl);
+
+  // Defer enabling the live `useBrokerConfig` query until the drawer has been open for 1200ms while logged in.
+  const sidebarProfileDataActive = useDeferredActiveFlag(interactive && isLoggedIn, SIDEBAR_PROFILE_DATA_DELAY_MS);
+
+  // Read (or lazily fetch after `SIDEBAR_PROFILE_DATA_DELAY_MS`) the active broker's branding config.
+  const { data: brokerConfig } = useBrokerConfig(brokerId, sidebarProfileDataActive && !!brokerId);
+  brokerConfigRef.current = brokerConfig as CompanyBrokerConfigLike | null | undefined;
+
+  // Read branding already cached by the login/broker picker without starting
+  // another directory request on the drawer's first frame.
+  const { data: brokerServers } = useBrokerServers(false);
+
+  // Resolve the display name for the active trading account ("Account <id>" fallback when `name` is blank).
+  const displayAccountName = accountDetails?.name?.trim() || (accountDetails?.id ? `Account ${accountDetails.id}` : '---');
+
+  // One stable server and broker label for the profile header. Keeping both
+  // names on a single line stops the menu from jumping when the broker
+  // config arrives after the drawer has opened.
+  const serverName = brokerConfig?.server_name?.trim() || accountDetails?.server?.trim() || '';
+  const brokerName = brokerConfig?.broker_name?.trim() || '';
+  const accountServerLabel = brokerName && serverName && brokerName.toLowerCase() !== serverName.toLowerCase()
+    ? `${serverName} · ${brokerName}`
+    : (serverName || brokerName);
+
+  // Compute the prioritized list of valid broker logo URLs for the profile avatar.
+  const brokerLogoCandidates = useMemo(
+    () => resolveSidebarBrokerLogoCandidates({
+      isLoggedIn, brokerId, persistedLogoUrl: brokerLogoUrl,
+      brokerApiBase: brokerServerUrl, directoryApiBase: PUBLIC_BROKER_DIRECTORY_BASE_URL,
+      brokerConfig, brokerServers,
+    }),
+    [brokerLogoUrl, brokerServerUrl, brokerId, isLoggedIn, brokerConfig, brokerServers],
+  );
+
+  // Track any broker logo URLs that failed to load so we automatically fall back to the next candidate or `AppLogo`.
+  const [failedBrokerLogoUrls, setFailedBrokerLogoUrls] = useState<string[]>([]);
+
+  // Pick the first candidate broker logo URL that has not failed to load.
+  const activeBrokerLogoUrl = brokerLogoCandidates.find((uri) => !failedBrokerLogoUrls.includes(uri)) || '';
+
+  // Reset failed broker logo URLs whenever the drawer becomes interactive or the active broker/account changes.
+  useEffect(() => {
+    if (interactive) setFailedBrokerLogoUrls([]);
+  }, [brokerId, accountDetails?.id, isLoggedIn, interactive]);
+
+  return (
+    <View style={ds.profileHeader}>
+      <View style={ds.profileRow}>
+        <View
+          style={[
+            ds.avatarWrap,
+            activeBrokerLogoUrl
+              ? {
+                backgroundColor: 'transparent',
+                borderWidth: 1,
+                borderColor: themeMode === 'light' ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.16)',
+              }
+              : null,
+          ]}
+        >
+          {activeBrokerLogoUrl ? (
+            <Image
+              key={activeBrokerLogoUrl}
+              accessibilityLabel="Broker logo"
+              resizeMode="contain"
+              resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
+              source={{ uri: activeBrokerLogoUrl }}
+              style={ds.brokerAvatarImage}
+              onError={() => setFailedBrokerLogoUrls((failed) => (
+                failed.includes(activeBrokerLogoUrl) ? failed : [...failed, activeBrokerLogoUrl]
+              ))}
+            />
+          ) : (
+            <AppLogo style={ds.avatarImage} />
+          )}
+        </View>
+        {isLoggedIn && accountDetails ? (
+          <View style={ds.profileText}>
+            <Text style={ds.userName} numberOfLines={1}>{displayAccountName}</Text>
+            <Text style={ds.accountDetails} numberOfLines={1}>{accountDetails.id}{accountServerLabel ? ` — ${accountServerLabel}` : ''}</Text>
+            <Pressable
+              style={ds.manageBtn}
+              onPress={() => navigateSidebarRoute('/settings/accounts')}
+              activateOnPressIn={Platform.OS !== 'ios'}
+              hitSlop={SIDEBAR_PROFILE_ACTION_HIT_SLOP}
+              latencyLabel="sidebar.manageAccounts"
+              unstable_pressDelay={0}
+            >
+              <Text style={ds.manageText}>Manage accounts</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable
+            style={ds.profileText}
+            onPress={() => navigateSidebarRoute('/login')}
+            activateOnPressIn={Platform.OS !== 'ios'}
+            hitSlop={SIDEBAR_PROFILE_ACTION_HIT_SLOP}
+            latencyLabel="sidebar.getStarted"
+            unstable_pressDelay={0}
+            accessibilityRole="button"
+          >
+            <Text style={ds.loginText}>Login to an existing account</Text>
+            <View style={ds.getStartedBtn}>
+              <Text style={ds.getStartedText}>Get started</Text>
+            </View>
+          </Pressable>
+        )}
+      </View>
+    </View>
+  );
+});
+
 // ─── Component ───────────────────────────────────────────────────────────────
 /**
  * Main global navigation drawer component. It houses the user's active account context, global navigation links (Trade, Quotes, History, Settings), and the theme toggle.
@@ -472,56 +610,18 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   // Access the localization function `t`.
   const { t } = useTranslation();
 
-  // Read authentication state and active account/broker metadata from `useUserPreferences`.
+  // Read login flag only for logged-out route prefetching (profile/broker metadata lives in `SidebarProfileHeader`).
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
-  const accountDetails = useUserPreferences((s) => s.accountDetails);
-  const brokerId = useUserPreferences((s) => s.brokerId);
-  const brokerLogoUrl = useUserPreferences((s) => s.brokerLogoUrl);
-  const brokerServerUrl = useUserPreferences((s) => s.brokerServerUrl);
 
-  // Defer enabling the live `useBrokerConfig` query until the drawer has been open for 1200ms while logged in.
-  const sidebarProfileDataActive = useDeferredActiveFlag(interactive && isLoggedIn, SIDEBAR_PROFILE_DATA_DELAY_MS);
-
-  // Read (or lazily fetch after `SIDEBAR_PROFILE_DATA_DELAY_MS`) the active broker's branding config.
-  const { data: brokerConfig } = useBrokerConfig(brokerId, sidebarProfileDataActive && !!brokerId);
-
-  // Read branding already cached by the login/broker picker without starting
-  // another directory request on the drawer's first frame.
-  const { data: brokerServers } = useBrokerServers(false);
-
-  // Resolve the display name for the active trading account ("Account <id>" fallback when `name` is blank).
-  const displayAccountName = accountDetails?.name?.trim() || (accountDetails?.id ? `Account ${accountDetails.id}` : '---');
-
-  // One stable server and broker label for the profile header. Keeping both
-  // names on a single line stops the menu from jumping when the broker
-  // config arrives after the drawer has opened.
-  const serverName = brokerConfig?.server_name?.trim() || accountDetails?.server?.trim() || '';
-  const brokerName = brokerConfig?.broker_name?.trim() || '';
-  const accountServerLabel = brokerName && serverName && brokerName.toLowerCase() !== serverName.toLowerCase()
-    ? `${serverName} · ${brokerName}`
-    : (serverName || brokerName);
+  // Latest brokerConfig mirrored imperatively from `SidebarProfileHeader` for the
+  // "Company" website button without subscribing `SidebarDrawer` to broker query updates.
+  const brokerConfigRef = useRef<CompanyBrokerConfigLike | null | undefined>(null);
 
   // Read configured support email and app version metadata for the "Support" mailto action.
   const supportEmail = getConfiguredSupportEmail();
   const appName = Constants.expoConfig?.name ?? 'RTX5';
   const nativeAppVersion = Constants.expoConfig?.version ?? 'Local';
   const appVersion = resolveAppDisplayVersion(nativeAppVersion);
-
-  // Compute the prioritized list of valid broker logo URLs for the profile avatar.
-  const brokerLogoCandidates = useMemo(
-    () => resolveSidebarBrokerLogoCandidates({
-      isLoggedIn, brokerId, persistedLogoUrl: brokerLogoUrl,
-      brokerApiBase: brokerServerUrl, directoryApiBase: PUBLIC_BROKER_DIRECTORY_BASE_URL,
-      brokerConfig, brokerServers,
-    }),
-    [brokerLogoUrl, brokerServerUrl, brokerId, isLoggedIn, brokerConfig, brokerServers],
-  );
-
-  // Track any broker logo URLs that failed to load so we automatically fall back to the next candidate or `AppLogo`.
-  const [failedBrokerLogoUrls, setFailedBrokerLogoUrls] = useState<string[]>([]);
-
-  // Pick the first candidate broker logo URL that has not failed to load.
-  const activeBrokerLogoUrl = brokerLogoCandidates.find((uri) => !failedBrokerLogoUrls.includes(uri)) || '';
 
   // UI-thread Reanimated SharedValues driving horizontal drawer translation, backdrop opacity, and pan gestures.
   const translateX = useSharedValue(initialSidebarOpenRef.current ? 0 : closedTranslateX);
@@ -706,11 +806,6 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
       navigationUnlockTimerRef.current = null;
     }
   }, []);
-
-  // Reset failed broker logo URLs whenever the drawer becomes interactive or the active broker/account changes.
-  useEffect(() => {
-    if (interactive) setFailedBrokerLogoUrls([]);
-  }, [brokerId, accountDetails?.id, isLoggedIn, interactive]);
 
   /* Keep the drawer warm offscreen and reveal its final position on touch-down. */
   const revealDrawerImmediately = useCallback(() => {
@@ -1260,14 +1355,14 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   // Open the sanitized broker/default Company website (`https://orrnn.com/`) in the device browser.
   const openCompanyWebsite = useCallback(async () => {
     const result = await openCompanyInBrowser({
-      brokerConfig: brokerConfig as CompanyBrokerConfigLike | null | undefined,
+      brokerConfig: brokerConfigRef.current,
       openUrl: (targetUrl) => Linking.openURL(targetUrl),
     });
 
     if (!result.ok) {
       Alert.alert('Company', result.message);
     }
-  }, [brokerConfig]);
+  }, []);
 
   // Glide the drawer closed smoothly and redirect directly to the system browser when the "Company" row is tapped.
   const openCompanyWebsiteFromSidebar = useCallback(() => {
@@ -1376,70 +1471,14 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
             canCancelContentTouches={Platform.OS === 'ios'}
             contentContainerStyle={{ paddingBottom: Math.max(16, insets.bottom) }}
           >
-            {/* ── Profile Header ── */}
-            <View style={ds.profileHeader}>
-              <View style={ds.profileRow}>
-                <View
-                  style={[
-                    ds.avatarWrap,
-                    activeBrokerLogoUrl
-                      ? {
-                        backgroundColor: 'transparent',
-                        borderWidth: 1,
-                        borderColor: themeMode === 'light' ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.16)',
-                      }
-                      : null,
-                  ]}
-                >
-                  {activeBrokerLogoUrl ? (
-                    <Image
-                      key={activeBrokerLogoUrl}
-                      accessibilityLabel="Broker logo"
-                      resizeMode="contain"
-                      resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
-                      source={{ uri: activeBrokerLogoUrl }}
-                      style={ds.brokerAvatarImage}
-                      onError={() => setFailedBrokerLogoUrls((failed) => (
-                        failed.includes(activeBrokerLogoUrl) ? failed : [...failed, activeBrokerLogoUrl]
-                      ))}
-                    />
-                  ) : (
-                    <AppLogo style={ds.avatarImage} />
-                  )}
-                </View>
-                {isLoggedIn && accountDetails ? (
-                  <View style={ds.profileText}>
-                    <Text style={ds.userName} numberOfLines={1}>{displayAccountName}</Text>
-                    <Text style={ds.accountDetails} numberOfLines={1}>{accountDetails.id}{accountServerLabel ? ` — ${accountServerLabel}` : ''}</Text>
-                    <Pressable
-                      style={ds.manageBtn}
-                      onPress={() => navigateSidebarRoute('/settings/accounts')}
-                      activateOnPressIn={Platform.OS !== 'ios'}
-                      hitSlop={SIDEBAR_PROFILE_ACTION_HIT_SLOP}
-                      latencyLabel="sidebar.manageAccounts"
-                      unstable_pressDelay={0}
-                    >
-                      <Text style={ds.manageText}>Manage accounts</Text>
-                    </Pressable>
-                  </View>
-                ) : (
-                  <Pressable
-                    style={ds.profileText}
-                    onPress={() => navigateSidebarRoute('/login')}
-                    activateOnPressIn={Platform.OS !== 'ios'}
-                    hitSlop={SIDEBAR_PROFILE_ACTION_HIT_SLOP}
-                    latencyLabel="sidebar.getStarted"
-                    unstable_pressDelay={0}
-                    accessibilityRole="button"
-                  >
-                    <Text style={ds.loginText}>Login to an existing account</Text>
-                    <View style={ds.getStartedBtn}>
-                      <Text style={ds.getStartedText}>Get started</Text>
-                    </View>
-                  </Pressable>
-                )}
-              </View>
-            </View>
+            {/* ── Profile Header (isolated memoized subtree) ── */}
+            <SidebarProfileHeader
+              interactive={interactive}
+              themeMode={themeMode}
+              ds={ds}
+              navigateSidebarRoute={navigateSidebarRoute}
+              brokerConfigRef={brokerConfigRef}
+            />
 
             {/* ── Theme Toggle ── */}
             <SidebarThemeSelector

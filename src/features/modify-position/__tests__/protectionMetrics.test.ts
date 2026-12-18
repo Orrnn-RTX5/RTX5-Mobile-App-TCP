@@ -1289,26 +1289,34 @@ test('palette spot values match the app GDark and GLight design tokens', () => {
   assert.equal(light.primaryCtaGradientStart, '#2563EB');
 });
 
-test('plane Modify Position layout omits PositionContextStrip, symbol dot, card boxes, and drop shadows', () => {
+test('enterprise Modify Position layout removes graph, renders PositionContextStrip hero, and uses zero drop shadows or elevation', () => {
   const modalSource = readFileSync(path.join(featureDir, 'ModifyPositionModal.tsx'), 'utf8');
   const formSource = readFileSync(path.join(featureDir, 'ModifyPositionForm.tsx'), 'utf8');
   const quoteStripSource = readFileSync(path.join(featureDir, 'LiveQuoteStrip.tsx'), 'utf8');
-  const chartSource = readFileSync(path.join(featureDir, 'MiniTickChart.tsx'), 'utf8');
+  const heroSource = readFileSync(path.join(featureDir, 'PositionContextStrip.tsx'), 'utf8');
 
-  assert.doesNotMatch(modalSource, /PositionContextStrip/);
-  assert.doesNotMatch(modalSource, /liveDot/);
+  // Graph is completely removed from ModifyPositionModal.tsx.
+  assert.doesNotMatch(modalSource, /MiniTickChart/);
+  assert.doesNotMatch(modalSource, /fitChartButton/);
+  assert.doesNotMatch(modalSource, /showMiniChart/);
+
+  // Executive PositionContextStrip hero card is actively rendered.
+  assert.match(modalSource, /<PositionContextStrip/);
+  assert.doesNotMatch(heroSource, /\bSL\s*\/\s*TP\b/);
+
+  // Institutional flat-hairline surfaces: zero drop shadows and zero Android card elevation.
   for (const [name, src] of [
     ['ModifyPositionModal.tsx', modalSource],
     ['ModifyPositionForm.tsx', formSource],
     ['LiveQuoteStrip.tsx', quoteStripSource],
-    ['MiniTickChart.tsx', chartSource],
+    ['PositionContextStrip.tsx', heroSource],
   ] as const) {
     assert.doesNotMatch(src, /shadowColor|shadowOpacity|shadowRadius|shadowOffset/, `${name} must not render drop shadows`);
     assert.doesNotMatch(src, /elevation:\s*[1-9]/, `${name} must not render Android card elevation`);
   }
 });
 
-test('SL/TP section renders bidirectional Price + Points inputs without preset chips or live badges', () => {
+test('Risk Protection section wires bidirectional Price + Points inputs, active financial impact telemetry, and omits PROTECTION LIMITS', () => {
   const formSource = readFileSync(path.join(featureDir, 'ModifyPositionForm.tsx'), 'utf8');
 
   // Bidirectional Points inputs + unit labels are actively wired (never voided).
@@ -1319,10 +1327,19 @@ test('SL/TP section renders bidirectional Price + Points inputs without preset c
   assert.ok(formSource.includes('onSlPointsChange('), 'SL points input must invoke onSlPointsChange');
   assert.ok(formSource.includes('onTpPointsChange('), 'TP points input must invoke onTpPointsChange');
   assert.ok(formSource.includes('editable={pointsEditable}'), 'points inputs respect pointsDisabled and isSubmitting');
-  assert.equal(formSource.split('\n                  points\n').length - 1, 2, 'both SL and TP columns show the points unit label');
+  assert.equal(formSource.split('\n                    points\n').length - 1, 2, 'both SL and TP columns show the points unit label');
 
-  // Preset pip chips, LIVE badges, semantic dots, and telemetry rows are omitted.
-  assert.doesNotMatch(formSource, /PROTECTION_PRESET_PIPS|presetRow|telemetryRow|LIVE PREVIEW|livePillText|semanticDot/);
+  // Financial impact telemetry (`slImpact` / `tpImpact`) is actively wired and rendered (never voided).
+  assert.doesNotMatch(formSource, /void\s+(slImpact|tpImpact)\b/);
+  assert.ok(formSource.includes('formatProtectionImpactSummary(slImpact,'), 'SL impact telemetry must be formatted');
+  assert.ok(formSource.includes('formatProtectionImpactSummary(tpImpact,'), 'TP impact telemetry must be formatted');
+  assert.ok(formSource.includes('slImpactSummary'), 'SL impact readout must be rendered');
+  assert.ok(formSource.includes('tpImpactSummary'), 'TP impact readout must be rendered');
+
+  // Replaces old "PROTECTION LIMITS" heading with institutional "RISK PROTECTION" and guards adjustsFontSizeToFit to iOS.
+  assert.doesNotMatch(formSource, /PROTECTION LIMITS/);
+  assert.ok(formSource.includes('RISK PROTECTION'), 'Risk Protection card header must be rendered');
+  assert.doesNotMatch(formSource, /adjustsFontSizeToFit(?!=\{Platform\.OS === 'ios'\})/);
 });
 
 test('buy and sell surfaces differ inside each palette mode', () => {

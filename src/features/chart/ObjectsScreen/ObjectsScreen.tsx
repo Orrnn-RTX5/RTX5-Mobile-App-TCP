@@ -40,7 +40,7 @@
 
 // The app's quick-response tappable area, used in place of the normal one.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
-import { MODAL_SUPPORTED_ORIENTATIONS } from '../../../ui/overlayModalProps';
+import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 
 // Icons, navigation, React, React Native parts, app state stores, theme, translation, navigation
 // helpers, the launch controller, and the drawing helpers and editors from this folder.
@@ -68,6 +68,7 @@ import { runImmediateAction } from '../../../utils/actionLatency';
 import { scheduleChartActionLaunchCovered } from '../chartActionLaunchController';
 import {
   type ChartDrawingKind,
+  type PersistedChartDrawing,
   getChartDrawingBucketKey,
 } from '../drawingPersistence';
 import {
@@ -150,6 +151,9 @@ import {
 // Each tap on the opacity stepper changes opacity by 10%.
 const STYLE_OPACITY_STEP = 0.1;
 
+// Stable module-level empty drawings list so empty buckets never allocate a fresh `[]` per render.
+const EMPTY_DRAWINGS: PersistedChartDrawing[] = [];
+
 // Opacity as a percent, for example 0.8 becomes "80%".
 function formatOpacity(value: number) {
   return `${Math.round(value * 100)}%`;
@@ -157,7 +161,7 @@ function formatOpacity(value: number) {
 
 // A row of joined buttons where exactly one is chosen (for example Solid / Dashed / Dotted).
 // Tapping a button reports its value.
-function StyleSegmentedControl<T extends string>({
+function StyleSegmentedControlInner<T extends string>({
   options,
   value,
   onChange,
@@ -193,8 +197,10 @@ function StyleSegmentedControl<T extends string>({
   );
 }
 
+const StyleSegmentedControl = React.memo(StyleSegmentedControlInner) as typeof StyleSegmentedControlInner;
+
 // A row with a label and a "minus / value / plus" control, for example for line width.
-function StyleStepper({
+const StyleStepper = React.memo(function StyleStepper({
   label,
   value,
   onDecrease,
@@ -227,7 +233,7 @@ function StyleStepper({
       </View>
     </View>
   );
-}
+});
 
 // The Objects screen component (see the file header).
 /**
@@ -246,15 +252,14 @@ export function ObjectsScreen() {
     chartWindowSplit?: string;
   }>();
 
-  // Saved user settings and their change functions: the chart symbol, "lock all" and "hide all",
-  // the old name-only drawing list, saved drawings per symbol, and functions to add, remove or
-  // replace drawings. The shallow compare means the screen redraws only when one of these changes.
+  // Saved user settings and their change functions: select ONLY the active symbol's drawing
+  // bucket (never the entire map) so edits to unrelated symbols never re-render ObjectsScreen.
   const {
     chartSymbol,
     chartLockAll,
     chartHideAll,
     chartDrawings: legacyChartDrawings,
-    chartDrawingRecordsBySymbol,
+    symbolChartDrawings,
     setChartLockAll,
     setChartHideAll,
     addChartDrawing,
@@ -267,7 +272,7 @@ export function ObjectsScreen() {
       chartLockAll: state.chartLockAll,
       chartHideAll: state.chartHideAll,
       chartDrawings: state.chartDrawings,
-      chartDrawingRecordsBySymbol: state.chartDrawingRecordsBySymbol,
+      symbolChartDrawings: state.chartDrawingRecordsBySymbol[getChartDrawingBucketKey(state.chartSymbol)] ?? EMPTY_DRAWINGS,
       setChartLockAll: state.setChartLockAll,
       setChartHideAll: state.setChartHideAll,
       addChartDrawing: state.addChartDrawing,
@@ -377,8 +382,8 @@ export function ObjectsScreen() {
   const [renameDrawingId, setRenameDrawingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
 
-  // All saved drawings for this chart's symbol.
-  const allChartDrawings = chartDrawingRecordsBySymbol[getChartDrawingBucketKey(chartSymbol)] ?? [];
+  // All saved drawings for this chart's symbol (stable module-level EMPTY_DRAWINGS when empty).
+  const allChartDrawings = symbolChartDrawings;
 
   // True when the chart is split into panes and Objects belongs to one pane.
   const chartWindowScoped = chartWindowSplit === 'true' && Boolean(chartWindowPaneId);
@@ -1559,12 +1564,29 @@ export function ObjectsScreen() {
         onAction={editorOpen ? closeOpenEditor : handleOpenAddObjectSheet}
       />
 
-      {/* Scrolling body. Taps work even while the keyboard is open. It shows exactly one of: the
-          Fibonacci editor, the Elliott wave editor, the XABCD editor, the risk/reward editor, the
-          style editor, or the home view. */}
+      {/* Scrolling body: home view renders a virtualized FlatList with fixed getItemLayout;
+          sub-editors render inside a ScrollView. */}
+      {!editorOpen ? (
+        <ObjectsHomeSections
+          displayDrawings={displayDrawings}
+          chartLockAll={chartLockAll}
+          chartHideAll={chartHideAll}
+          isDark={isDark}
+          styles={styles}
+          t={t}
+          onOpenAddObject={handleOpenAddObjectSheet}
+          onSelectTool={handleSelectTool}
+          onSetLockAll={setChartLockAll}
+          onSetHideAll={setChartHideAll}
+          onSelectDrawing={setSelectedDrawingId}
+          virtualized
+          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 24 }}
+        />
+      ) : (
       <ScrollView
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 24 }}
         showsVerticalScrollIndicator={false}
       >
@@ -2280,24 +2302,9 @@ export function ObjectsScreen() {
               </>
             ) : null}
           </>
-        ) : (
-          // No editor open: the home view (Actions, Controls, drawing list). Tapping a drawing row
-          // opens its action sheet.
-          <ObjectsHomeSections
-            displayDrawings={displayDrawings}
-            chartLockAll={chartLockAll}
-            chartHideAll={chartHideAll}
-            isDark={isDark}
-            styles={styles}
-            t={t}
-            onOpenAddObject={handleOpenAddObjectSheet}
-            onSelectTool={handleSelectTool}
-            onSetLockAll={setChartLockAll}
-            onSetHideAll={setChartHideAll}
-            onSelectDrawing={setSelectedDrawingId}
-          />
-        )}
+        ) : null}
       </ScrollView>
+      )}
 
       {/* "Add object" sheet: all drawing tools with icons. It opens at once, without animation
           delay. */}
@@ -2332,18 +2339,31 @@ export function ObjectsScreen() {
         visible
         transparent
         animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
+        {...OVERLAY_MODAL_PROPS}
         onRequestClose={handleCloseRenameDialog}
-        statusBarTranslucent
-        supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
       >
-        {/* On iPhone the card moves up so the keyboard does not cover it. */}
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.renameModalOverlay}
-        >
+        {/* Keep the rename card above the keyboard and clear of system insets on both iOS and Android. */}
+        <View style={[styles.renameModalOverlay, { paddingHorizontal: 0 }]}>
           {/* Tapping outside the card closes the pop-up. */}
           <Pressable style={styles.renameModalBackdrop} onPress={handleCloseRenameDialog} />
-          <View style={styles.renameModalSheet}>
+          <KeyboardAvoidingView
+            behavior="padding"
+            enabled
+            pointerEvents="box-none"
+            style={{ flex: 1 }}
+          >
+            <View
+              pointerEvents="box-none"
+              style={{
+                flex: 1,
+                justifyContent: 'center',
+                paddingTop: Math.max(insets.top, 16),
+                paddingBottom: Math.max(insets.bottom, 16),
+                paddingLeft: Math.max(insets.left, 24),
+                paddingRight: Math.max(insets.right, 24),
+              }}
+            >
+              <View style={styles.renameModalSheet}>
             {/* Title and the current name. */}
             <Text style={styles.renameModalTitle}>{t('Rename object')}</Text>
             <Text style={styles.renameModalSubtitle} numberOfLines={1}>
@@ -2383,8 +2403,10 @@ export function ObjectsScreen() {
                 </Text>
               </Pressable>
             </View>
-          </View>
-        </KeyboardAvoidingView>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
+        </View>
       </Modal>
       ) : null}
     </Screen>

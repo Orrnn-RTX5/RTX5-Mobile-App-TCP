@@ -105,8 +105,10 @@ export const resolveNicePriceStep = (rawStep: number, minStep: number): number =
 // Computes clean, vertically centered Y-axis bounds across the full visual grid
 // (`bottomGuidePriceLevel` up to `chartMax`) so the live trace fills the canvas
 // cleanly without leaving dead empty bands at the bottom.
-export const resolveTickPriceBounds = (
-  ticks: TickPoint[],
+export const resolveTickPriceBoundsFromRange = (
+  minPrice: number,
+  maxPrice: number,
+  hasTicks: boolean,
   priceDecimals: number,
   labelCount: number,
   fallbackTickSize: number,
@@ -118,19 +120,11 @@ export const resolveTickPriceBounds = (
   const totalVisualIntervals = Math.max(labelCount, 1);
   const pointSize = Math.pow(10, -safeDecimals);
 
-  if (ticks.length === 0) {
+  if (!hasTicks) {
     return {
       chartMin: 0,
       chartMax: roundToDecimals(fallbackTickSize * priceIntervals, safeDecimals),
     };
-  }
-
-  let minPrice = Number.POSITIVE_INFINITY;
-  let maxPrice = Number.NEGATIVE_INFINITY;
-  for (let i = 0; i < ticks.length; i += 1) {
-    const tick = ticks[i];
-    if (tick.bid < minPrice) minPrice = tick.bid;
-    if (tick.ask > maxPrice) maxPrice = tick.ask;
   }
 
   const rawSpan = Math.max(0, maxPrice - minPrice);
@@ -185,4 +179,23 @@ export const resolveTickPriceBounds = (
       ? fallbackMax
       : roundToDecimals(fallbackMin + Math.max(pointSize, fallbackTickSize) * priceIntervals, safeDecimals),
   };
+};
+
+export const resolveTickPriceBounds = (
+  ticks: TickPoint[],
+  priceDecimals: number,
+  labelCount: number,
+  fallbackTickSize: number,
+): { chartMin: number; chartMax: number } => {
+  if (ticks.length === 0) {
+    return resolveTickPriceBoundsFromRange(0, 0, false, priceDecimals, labelCount, fallbackTickSize);
+  }
+  let minPrice = Number.POSITIVE_INFINITY;
+  let maxPrice = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < ticks.length; i += 1) {
+    const tick = ticks[i];
+    if (tick.bid < minPrice) minPrice = tick.bid;
+    if (tick.ask > maxPrice) maxPrice = tick.ask;
+  }
+  return resolveTickPriceBoundsFromRange(minPrice, maxPrice, true, priceDecimals, labelCount, fallbackTickSize);
 };

@@ -29,8 +29,9 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from 'react';
-import { Dimensions, Keyboard, Platform, StyleSheet, View } from 'react-native';
+import { Dimensions, Keyboard, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -53,6 +54,12 @@ import {
   clearAndroidKeyboardGlidePaused,
   markAndroidKeyboardGlidePaused,
 } from './androidKeyboardGlideState';
+
+// Quantization step (in dp) for Android root `paddingBottom` during active IME
+// OPENING/CLOSING glides on non-Chart screens. Eliminates sub-pixel and cubic-out
+// deceleration-tail Fabric full-tree Yoga relayouts while settled OPEN/CLOSED snaps
+// to exact integer dp and Chart GPU-translate mode stays continuous 1:1.
+const ANDROID_KEYBOARD_PADDING_QUANTIZE_STEP_DP = 8;
 
 let activeAndroidAnimatedKeyboardInsetHosts = 0;
 
@@ -143,7 +150,8 @@ const AndroidKeyboardAnimationContext =
   createContext<AndroidChartFooterLotKeyboardSync | null>(null);
 
 /**
- * Pure helper computing the lift needed to keep bottom chrome flush with the
+ * Pure helper computing the Chart GPU-translate lift needed to keep bottom
+ * chrome (which already rests above `bottomSafeInset`) flush with the
  * rising/falling Android IME top edge when edge-to-edge system bars are
  * translucent.
  */
@@ -162,6 +170,21 @@ export function resolveAndroidKeyboardPaddingBottom(
     Number.isFinite(bottomSafeInset) && bottomSafeInset > 0 ? bottomSafeInset : 0;
 
   return Math.max(0, normalizedKeyboardHeight - normalizedBottomInset);
+}
+
+/**
+ * Pure helper computing the root container's `paddingBottom` on edge-to-edge
+ * Android screens (whose root host extends to the physical screen bottom).
+ * Uses the full IME height without subtracting `bottomSafeInset` so 3-button
+ * navigation bars (48–56 dp) do not cause a shortfall under the keyboard.
+ */
+export function resolveAndroidRootKeyboardPaddingBottom(
+  keyboardHeight: number,
+): number {
+  const normalizedKeyboardHeight =
+    Number.isFinite(keyboardHeight) && keyboardHeight > 0 ? keyboardHeight : 0;
+
+  return normalizedKeyboardHeight > 0 ? Math.max(0, Math.round(normalizedKeyboardHeight)) : 0;
 }
 
 /**
@@ -210,6 +233,8 @@ function AndroidKeyboardInsetHostNative({ children }: PropsWithChildren) {
     isNavigationBarTranslucentAndroid: true,
   });
 
+  // Continuous 1:1 Chart translate lift: Chart's bottom dock already sits above
+  // `safeBottomInset`, so subtract the bottom system bar inset from the IME height.
   const lift = useDerivedValue(() => {
     const rawKeyboardHeight = keyboard.height.value;
     if (!Number.isFinite(rawKeyboardHeight) || rawKeyboardHeight <= 0) {
@@ -219,6 +244,29 @@ function AndroidKeyboardInsetHostNative({ children }: PropsWithChildren) {
     const safeBottomInset =
       Number.isFinite(rawBottomInset) && rawBottomInset > 0 ? rawBottomInset : 0;
     return Math.max(0, rawKeyboardHeight - safeBottomInset);
+  });
+
+  // Root container `paddingBottom` for non-Chart screens under Android edge-to-edge:
+  // the root host sits at the physical screen bottom (y = screenHeight), so use the
+  // full IME height (eliminating the 48–56 dp shortfall on 3-button navigation bars).
+  // Quantizes to 8 dp steps during OPENING/CLOSING glides and snaps to exact 0 / full
+  // integer dp once settled.
+  const rootPaddingBottom = useDerivedValue(() => {
+    if (Platform.OS !== 'android' || chartFooterLotTranslateMode.value === 1) {
+      return 0;
+    }
+    const rawKeyboardHeight = keyboard.height.value;
+    if (!Number.isFinite(rawKeyboardHeight) || rawKeyboardHeight <= 0) {
+      return 0;
+    }
+    const kbState = keyboard.state.value;
+    if (kbState === KeyboardState.OPENING || kbState === KeyboardState.CLOSING) {
+      return (
+        Math.round(rawKeyboardHeight / ANDROID_KEYBOARD_PADDING_QUANTIZE_STEP_DP) *
+        ANDROID_KEYBOARD_PADDING_QUANTIZE_STEP_DP
+      );
+    }
+    return Math.max(0, Math.round(rawKeyboardHeight));
   });
 
   const handleKeyboardGlideStart = useCallback(() => {
@@ -234,16 +282,22 @@ function AndroidKeyboardInsetHostNative({ children }: PropsWithChildren) {
 
   // Coordinate live-quote pausing, post-glide React commits, and releasing
   // Chart GPU-translate mode back to root padding mode once Gboard finishes
-  // opening or closing.
+  // opening or closing. Short-circuits with `null` when translate mode is off
+  // so non-Chart Android keyboard glides allocate zero UI-thread objects.
   useAnimatedReaction(
-    () => ({
-      mode: chartFooterLotTranslateMode.value,
-      active: chartFooterLotEditorActive.value,
-      height: keyboard.height.value,
-      state: keyboard.state.value,
-    }),
+    () => {
+      if (chartFooterLotTranslateMode.value !== 1) {
+        return null;
+      }
+      return {
+        mode: 1 as const,
+        active: chartFooterLotEditorActive.value,
+        height: keyboard.height.value,
+        state: keyboard.state.value,
+      };
+    },
     (current, previous) => {
-      if (current.mode !== 1) {
+      if (!current) {
         return;
       }
 
@@ -291,7 +345,7 @@ function AndroidKeyboardInsetHostNative({ children }: PropsWithChildren) {
   const animatedStyle = useAnimatedStyle(() => ({
     paddingBottom:
       Platform.OS === 'android'
-        ? (chartFooterLotTranslateMode.value === 1 ? 0 : lift.value)
+        ? (chartFooterLotTranslateMode.value === 1 ? 0 : rootPaddingBottom.value)
         : 0,
   }));
 
@@ -349,9 +403,10 @@ export function resolveIosKeyboardGlideDurationMs(event?: {
  * - During `keyboardWillChangeFrame` right before hide, UIKit keeps `height`
  *   non-zero while placing `screenY` at or below `windowHeight`, so intersecting
  *   with `windowHeight - screenY` accurately yields 0 on close.
- * - On iPad (`windowWidth >= 600`), floating keyboards (`width < windowWidth * 0.72`)
- *   and undocked/split keyboards (`screenY + height < windowHeight - 32`) do not
- *   anchor to the bottom edge and return 0 so bottom chrome never jumps into thin air.
+ * - On any screen size (phones, foldables, split-view windows, or tablets),
+ *   floating keyboards (`width < windowWidth * 0.85`) and undocked/split keyboards
+ *   (`screenY > 0 && screenY + height < windowHeight - 32`) do not anchor to the
+ *   bottom edge and return 0 purely from geometry.
  */
 export function resolveIosVisibleKeyboardHeight(
   endCoordinates?: { height?: number; width?: number; screenY?: number } | null,
@@ -369,10 +424,9 @@ export function resolveIosVisibleKeyboardHeight(
   const screenY = endCoordinates?.screenY;
   const hasWindowWidth =
     typeof windowWidth === 'number' && Number.isFinite(windowWidth) && windowWidth > 0;
-  const isTabletWindow = hasWindowWidth && windowWidth >= 600;
 
-  // iPad Floating Keyboard sits detached over the middle of the screen (typically ~320pt wide).
-  if (isTabletWindow && rawWidth > 0 && rawWidth < windowWidth * 0.72) {
+  // Floating keyboards are narrower than the full window width on any screen size.
+  if (hasWindowWidth && rawWidth > 0 && rawWidth < windowWidth * 0.85) {
     return 0;
   }
 
@@ -383,8 +437,8 @@ export function resolveIosVisibleKeyboardHeight(
     Number.isFinite(windowHeight) &&
     windowHeight > 0
   ) {
-    // iPad Undocked / Split Keyboard hovers well above the bottom edge of the window.
-    if (isTabletWindow && rawHeight > 0 && screenY + rawHeight < windowHeight - 32) {
+    // Undocked / split keyboards hover above the bottom edge of the window regardless of width.
+    if (screenY > 0 && rawHeight > 0 && screenY + rawHeight < windowHeight - 32) {
       return 0;
     }
 
@@ -580,30 +634,50 @@ export function AndroidKeyboardInsetHost({ children }: PropsWithChildren) {
   );
 }
 
+const AndroidTabBarKeyboardSkirt = memo(function AndroidTabBarKeyboardSkirt() {
+  const themeMode = useThemeMode();
+  const { height: windowHeight } = useWindowDimensions();
+  const skirtBackgroundColor = themeMode === 'dark' ? GDark.bg : '#ffffff';
+  const skirtHeight = Math.max(Number.isFinite(windowHeight) ? windowHeight : 0, 480);
+
+  return (
+    <View
+      pointerEvents="none"
+      style={[
+        styles.androidTabBarKeyboardSkirt,
+        { backgroundColor: skirtBackgroundColor, height: skirtHeight },
+      ]}
+    />
+  );
+});
+
 const AndroidAnimatedTabBarLiftInner = memo(function AndroidAnimatedTabBarLiftInner({
   keyboardSync,
   children,
 }: PropsWithChildren<{ keyboardSync: AndroidChartFooterLotKeyboardSync }>) {
-  const themeMode = useThemeMode();
   const lift = keyboardSync.lift;
   const translateMode = keyboardSync.chartFooterLotTranslateMode;
+  const [skirtMounted, setSkirtMounted] = useState(false);
+
+  // Mount the dynamic opaque keyboard skirt ONLY while Chart footer GPU-translate mode is active,
+  // avoiding a permanent offscreen HWUI surface and theme subscription at rest.
+  useAnimatedReaction(
+    () => translateMode.value === 1,
+    (active, previous) => {
+      if (active !== Boolean(previous)) {
+        runOnJS(setSkirtMounted)(active);
+      }
+    },
+  );
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateMode.value === 1 ? -lift.value : 0 }],
   }));
 
-  const skirtBackgroundColor = themeMode === 'dark' ? GDark.bg : '#ffffff';
-
   return (
     <Animated.View style={[styles.androidTabBarLiftHost, animatedStyle]}>
       {children}
-      <View
-        pointerEvents="none"
-        style={[
-          styles.androidTabBarKeyboardSkirt,
-          { backgroundColor: skirtBackgroundColor },
-        ]}
-      />
+      {skirtMounted ? <AndroidTabBarKeyboardSkirt /> : null}
     </Animated.View>
   );
 });
@@ -646,13 +720,12 @@ const styles = StyleSheet.create({
     overflow: 'visible',
   },
 
-  // Opaque curtain directly beneath the tab bar (off-screen at rest, covering the
-  // IME area when lifted so chart candles/axes can never peek through below the tab bar).
+  // Opaque curtain directly beneath the tab bar (off-screen at rest, dynamically sized
+  // to the viewport height when lifted so chart candles/axes never peek through below).
   androidTabBarKeyboardSkirt: {
     position: 'absolute',
     left: 0,
     right: 0,
     top: '100%',
-    height: 640,
   },
 });

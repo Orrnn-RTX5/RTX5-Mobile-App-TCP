@@ -4,7 +4,7 @@
 // a navigation first paint. Both auto-dismiss when the open ticket has
 // disappeared from its live store for an external reason.
 
-import { memo, useEffect, useRef, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 
 import { usePositionsState } from '../../state/positionsState';
 import { usePendingOrdersState } from '../../state/pendingOrdersState';
@@ -12,6 +12,7 @@ import { ModifyPositionModal } from './ModifyPositionModal';
 import {
   closeModifyPositionModal,
   modifyPositionModalController,
+  type ModifyPositionModalHostSnapshot,
 } from './modifyPositionModalController';
 import {
   pendingOrderToModifyTarget,
@@ -32,23 +33,23 @@ export interface HostedModifyPositionModalProps {
   onClose: () => void;
 }
 
-// Hosts the modal for one position looked up by ticket id. A primed
-// snapshot covers the first frame before the positions list arrives.
-export const HostedModifyPositionModal = memo(function HostedModifyPositionModal(
-  props: HostedModifyPositionModalProps,
+interface ActiveHostedModifyPositionModalProps {
+  initialMode: 'modify' | 'close';
+  positionId: string;
+  protectionLevel?: 'sl' | 'tp' | null;
+  onClose: () => void;
+}
+
+const ActiveHostedModifyPositionModal = memo(function ActiveHostedModifyPositionModal(
+  props: ActiveHostedModifyPositionModalProps,
 ) {
   const { initialMode, positionId, protectionLevel, onClose } = props;
   const positions = usePositionsState((state) => state.positions);
   const positionSnapshots = usePositionsState((state) => state.positionSnapshots);
   const seenInPositionsRef = useRef(false);
 
-  const liveItem = positionId
-    ? positions.find((item) => String(item.id) === String(positionId))
-    : undefined;
-  const snapshotItem = positionId
-    ? (positionSnapshots[String(positionId)] ??
-      positionSnapshots[positionId])
-    : undefined;
+  const liveItem = positions.find((item) => String(item.id) === String(positionId));
+  const snapshotItem = positionSnapshots[String(positionId)] ?? positionSnapshots[positionId];
   const targetItem = liveItem ?? snapshotItem;
   const target: ModifyPositionTarget | null = targetItem
     ? positionItemToModifyTarget(targetItem)
@@ -56,10 +57,6 @@ export const HostedModifyPositionModal = memo(function HostedModifyPositionModal
 
   // Once the ticket was live in the list, its disappearance closes the sheet.
   useEffect(() => {
-    if (!positionId) {
-      seenInPositionsRef.current = false;
-      return;
-    }
     const inPositions = positions.some((item) => String(item.id) === String(positionId));
     if (inPositions) {
       seenInPositionsRef.current = true;
@@ -71,82 +68,124 @@ export const HostedModifyPositionModal = memo(function HostedModifyPositionModal
     }
   }, [positions, positionId, onClose]);
 
+  const handleClose = useCallback(() => {
+    onClose();
+  }, [onClose]);
+
+  if (!target) {
+    return null;
+  }
+
   return (
     <ModifyPositionModal
-      isOpen={Boolean(target)}
+      isOpen
       kind="position"
       initialMode={initialMode}
       position={target}
       initialFocusProtection={protectionLevel}
-      onClose={() => onClose()}
+      onClose={handleClose}
     />
   );
 });
 
-// Shared controller host. Renders through the retained sheet whenever the
-// controller snapshot is visible and resolves to a live store ticket.
-export const ModifyPositionModalHost = memo(function ModifyPositionModalHost() {
-  const snapshot = useSyncExternalStore(
-    modifyPositionModalController.subscribe,
-    modifyPositionModalController.getSnapshot,
-    modifyPositionModalController.getSnapshot,
+// Hosts the modal for one position looked up by ticket id. A primed
+// snapshot covers the first frame before the positions list arrives.
+export const HostedModifyPositionModal = memo(function HostedModifyPositionModal(
+  props: HostedModifyPositionModalProps,
+) {
+  if (!props.positionId) {
+    return null;
+  }
+
+  return (
+    <ActiveHostedModifyPositionModal
+      initialMode={props.initialMode}
+      positionId={props.positionId}
+      protectionLevel={props.protectionLevel}
+      onClose={props.onClose}
+    />
   );
+});
+
+interface ActiveModifyPositionModalHostProps {
+  snapshot: ModifyPositionModalHostSnapshot;
+  target: ModifyPositionTarget;
+}
+
+// Active inner host mounted only while the modal is open, keeping live store
+// subscriptions and the native Modal completely unmounted while closed.
+const ActiveModifyPositionModalHost = memo(function ActiveModifyPositionModalHost({
+  snapshot,
+  target,
+}: ActiveModifyPositionModalHostProps) {
   const positions = usePositionsState((state) => state.positions);
   const pendingOrders = usePendingOrdersState((state) => state.orders);
   const seenLiveTicketKeyRef = useRef<string | null>(null);
 
-  const visible = snapshot.visible && Boolean(snapshot.target);
-  const expectedKey =
-    visible && snapshot.target ? ticketKey(snapshot.kind, snapshot.target.id) : null;
+  const expectedKey = ticketKey(snapshot.kind, target.id);
 
   // Resolve the controller target against its live store, falling back to
   // the open-request target on the very first frame.
   let storeTarget: ModifyPositionTarget | null = null;
-  if (visible && snapshot.target) {
-    if (snapshot.kind === 'position') {
-      const item = positions.find(
-        (position) => String(position.id) === String(snapshot.target?.id),
-      );
-      storeTarget = item ? positionItemToModifyTarget(item) : null;
-    } else {
-      const order = pendingOrders.find(
-        (pending) => pending.ticket === snapshot.target?.id,
-      );
-      storeTarget = order ? pendingOrderToModifyTarget(order) : null;
-    }
+  if (snapshot.kind === 'position') {
+    const item = positions.find((position) => String(position.id) === String(target.id));
+    storeTarget = item ? positionItemToModifyTarget(item) : null;
+  } else {
+    const order = pendingOrders.find((pending) => pending.ticket === target.id);
+    storeTarget = order ? pendingOrderToModifyTarget(order) : null;
   }
-  const liveTarget: ModifyPositionTarget | null = storeTarget ?? snapshot.target;
+  const liveTarget: ModifyPositionTarget = storeTarget ?? target;
 
   // A ticket that was live in its store and then vanishes externally
   // dismisses the sheet right away, scoped to the current revision.
   useEffect(() => {
-    if (!visible) {
-      seenLiveTicketKeyRef.current = null;
-      return;
-    }
     if (storeTarget) {
       seenLiveTicketKeyRef.current = ticketKey(snapshot.kind, storeTarget.id);
       return;
     }
     if (
       seenLiveTicketKeyRef.current &&
-      expectedKey &&
       seenLiveTicketKeyRef.current === expectedKey
     ) {
       seenLiveTicketKeyRef.current = null;
       closeModifyPositionModal(snapshot.revision);
     }
-  }, [visible, storeTarget, expectedKey, snapshot.kind, snapshot.revision]);
+  }, [storeTarget, expectedKey, snapshot.kind, snapshot.revision]);
+
+  const handleClose = useCallback(() => {
+    closeModifyPositionModal(snapshot.revision);
+  }, [snapshot.revision]);
 
   return (
     <ModifyPositionModal
-      isOpen={snapshot.visible && Boolean(liveTarget)}
+      isOpen
       kind={snapshot.kind}
       initialMode={snapshot.initialMode}
       position={liveTarget}
       sessionScope={snapshot.sessionScope ?? undefined}
       initialFocusProtection={snapshot.initialFocusProtection}
-      onClose={() => closeModifyPositionModal(snapshot.revision)}
+      onClose={handleClose}
+    />
+  );
+});
+
+// Lightweight root controller listener. Subscribes only to modal-open state
+// while closed and mounts the live-store host + Modal solely when open.
+export const ModifyPositionModalHost = memo(function ModifyPositionModalHost() {
+  const snapshot = useSyncExternalStore(
+    modifyPositionModalController.subscribe,
+    modifyPositionModalController.getSnapshot,
+    modifyPositionModalController.getSnapshot,
+  );
+
+  if (!snapshot.visible || !snapshot.target) {
+    return null;
+  }
+
+  return (
+    <ActiveModifyPositionModalHost
+      snapshot={snapshot}
+      target={snapshot.target}
     />
   );
 });

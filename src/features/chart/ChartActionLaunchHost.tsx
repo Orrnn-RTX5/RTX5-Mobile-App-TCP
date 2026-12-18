@@ -44,6 +44,7 @@ import {
 } from './chartActionLaunchController';
 import { ChartActionLaunchShell } from './ChartActionLaunchShell';
 import { scheduleAfterVisualFrame } from '../../utils/afterVisualFrame';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import {
   safeRouterBack,
   scheduleBackNavigationAfterVisualFrame,
@@ -233,8 +234,18 @@ export function ChartActionLaunchHost() {
   // Keep the latest route path in the ref on every redraw.
   pathnameRef.current = pathname;
 
+  // Clears any in-flight back guard state and pending timeout cleanly.
+  const resetBackGuard = useCallback(() => {
+    pendingBackRef.current = null;
+    backInFlightRef.current = false;
+    if (backGuardTimerRef.current) {
+      clearTimeout(backGuardTimerRef.current);
+      backGuardTimerRef.current = null;
+    }
+  }, []);
+
   // Starts (or restarts) the timer that allows back presses again after the given delay.
-  const armBackGuard = useCallback((delayMs: number) => {
+  const armBackGuard = useCallback((delayMs: number, onExpire?: () => void) => {
     if (backGuardTimerRef.current) {
       clearTimeout(backGuardTimerRef.current);
     }
@@ -242,6 +253,7 @@ export function ChartActionLaunchHost() {
     backGuardTimerRef.current = setTimeout(() => {
       backInFlightRef.current = false;
       backGuardTimerRef.current = null;
+      onExpire?.();
     }, delayMs);
   }, []);
 
@@ -276,19 +288,27 @@ export function ChartActionLaunchHost() {
   }, [armBackGuard, router]);
 
   // useEffect = runs after the screen is drawn and again when the listed values change. Here: when
-  // the route path changes, finish a waiting back press once its real page is open.
+  // the route path changes, finish a waiting back press once its real page is open, or release any
+  // stale cover if navigation moved to a different route altogether.
   useEffect(() => {
     const pendingBack = pendingBackRef.current;
-    if (
-      // No back press is waiting, or the real page's route is not open yet.
-      !pendingBack
-      || pathname !== CHART_ACTION_LAUNCH_PATHS[pendingBack.destination]
-    ) {
+    if (pendingBack && pathname === CHART_ACTION_LAUNCH_PATHS[pendingBack.destination]) {
+      finishCommittedBack(pendingBack.destination, pendingBack.revision);
       return;
     }
 
-    finishCommittedBack(pendingBack.destination, pendingBack.revision);
-  }, [finishCommittedBack, pathname]);
+    const current = chartActionLaunchController.getSnapshot();
+    if (
+      current.visible
+      && current.navigationStarted
+      && current.destination
+      && pathname !== '/chart'
+      && pathname !== CHART_ACTION_LAUNCH_PATHS[current.destination]
+    ) {
+      resetBackGuard();
+      chartActionLaunchController.hide(current.revision);
+    }
+  }, [finishCommittedBack, pathname, resetBackGuard]);
 
   // Back action while a cover is shown (back arrow or Android back button).
   const closeLaunch = useCallback(() => {
@@ -310,15 +330,20 @@ export function ChartActionLaunchHost() {
     }
 
     // The real page was asked to open but its route is not current yet: remember the back press
-    // and finish it when the route arrives.
-    // canGoBack() may refer to Chart before this scheduled push commits. Keep
-    // the opaque shell visible until the exact destination path is current,
-    // then perform one owned pop.
+    // and finish it when the route arrives, guarded by a bounded timeout so backInFlightRef can
+    // never deadlock Android Back if the route push fails or is superseded.
     if (pathnameRef.current !== CHART_ACTION_LAUNCH_PATHS[currentSnapshot.destination]) {
+      const targetRevision = currentSnapshot.revision;
       pendingBackRef.current = {
         destination: currentSnapshot.destination,
-        revision: currentSnapshot.revision,
+        revision: targetRevision,
       };
+      armBackGuard(1200, () => {
+        if (pendingBackRef.current?.revision === targetRevision) {
+          pendingBackRef.current = null;
+          chartActionLaunchController.hide(targetRevision);
+        }
+      });
 
       return;
     }
@@ -340,34 +365,53 @@ export function ChartActionLaunchHost() {
         return;
       }
 
-      // A new cover is being shown: forget any old back press and allow back again.
-      if (destination) {
+      // A new cover is being shown, or the controller fully hid the cover: clear any stale back
+      // guard state so back presses cannot stay locked after a hide/fallback.
+      if (destination || chartActionLaunchController.getSnapshot().phase === 'hidden') {
         pendingBackRef.current = null;
-        backInFlightRef.current = false;
+        if (destination) {
+          backInFlightRef.current = false;
+        }
       }
 
       applyVisualDestinationNow(destination);
     });
   }, [applyVisualDestinationNow, sweepVisualDestinationNow]);
 
+  // Lifecycle safety (iOS Fabric pointerEvents + app suspend/resume): dismiss any active launch
+  // cover on suspend and re-sync native pointerEvents on resume so the zIndex:49 host cannot stay
+  // stuck intercepting touches after Face ID / Control Center / app switcher transitions.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'suspend') {
+      resetBackGuard();
+      const current = chartActionLaunchController.getSnapshot();
+      if (current.visible) {
+        chartActionLaunchController.hide(current.revision);
+      }
+      sweepVisualDestinationNow(null);
+      return;
+    }
+    if (phase === 'resume') {
+      const current = chartActionLaunchController.getSnapshot();
+      sweepVisualDestinationNow(current.visible ? current.destination : null);
+    }
+  }), [resetBackGuard, sweepVisualDestinationNow]);
+
   // When the host is removed, forget a waiting back press and stop the timer.
   useEffect(() => () => {
-    pendingBackRef.current = null;
-    if (backGuardTimerRef.current) {
-      clearTimeout(backGuardTimerRef.current);
-    }
-  }, []);
+    resetBackGuard();
+  }, [resetBackGuard]);
 
-  // Android back button: while a back action runs, swallow the press. While a cover is shown,
-  // close it. Otherwise let the app handle the press normally.
+  // Android back button: if no cover is visible, never swallow the press. While a cover is shown,
+  // close it (or ignore rapid double-press while close is in flight).
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (backInFlightRef.current) {
-        return true;
-      }
-
       if (!chartActionLaunchController.isVisible()) {
         return false;
+      }
+
+      if (backInFlightRef.current) {
+        return true;
       }
 
       closeLaunch();

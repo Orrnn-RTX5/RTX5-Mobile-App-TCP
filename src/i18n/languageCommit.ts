@@ -13,7 +13,10 @@
 // =============================================================================
 
 import type { LanguageCode } from '../state/userPreferences/types';
-import { normalizeLanguageCode } from './translations';
+import {
+  evictUnusedTranslationDictionaries,
+  normalizeLanguageCode,
+} from './translations';
 
 type LanguageCommit = (language: LanguageCode) => void;
 
@@ -53,6 +56,9 @@ export function scheduleLanguagePreferenceCommit(
       return;
     }
 
+    // Drop any previous non-English locale dictionary before committing the
+    // new language so switching locales does not stack multiple tables in RAM.
+    evictUnusedTranslationDictionaries(next);
     apply(next);
   };
 
@@ -99,6 +105,7 @@ export function flushPendingLanguagePreferenceCommit(): void {
   const apply = pendingCommit;
   cancelPendingLanguagePreferenceCommit();
   if (next && apply) {
+    evictUnusedTranslationDictionaries(next);
     apply(next);
   }
 }

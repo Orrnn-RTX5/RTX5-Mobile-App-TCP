@@ -14,7 +14,7 @@
 // =============================================================================
 
 // Import React Native `Text` and `View` primitives for the floating toast stack.
-import { Platform, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 
 // Import safe-area inset hook so the floating banner stack clears the status bar / notch.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -70,8 +70,8 @@ function PendingOrderEventBannerContent({
     style={{
       position: 'absolute',
       top: insets.top + 8,
-      left: Platform.OS === 'ios' ? 12 + insets.left : 12,
-      right: Platform.OS === 'ios' ? 12 + insets.right : 12,
+      left: 12 + insets.left,
+      right: 12 + insets.right,
       zIndex: 10000,
       elevation: 30,
       gap: 8,

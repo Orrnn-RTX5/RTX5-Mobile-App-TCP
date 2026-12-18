@@ -45,6 +45,11 @@ export function useDataAnalyzer() {
       return;
     }
 
+    let cancelled = false;
+    let stopWsTimer: ReturnType<typeof setTimeout> | null = null;
+    let activeWsService: { removeStreamListener: (listener: (event: CandleStreamEvent) => void) => void } | null = null;
+    let activeWsListener: ((event: CandleStreamEvent) => void) | null = null;
+
     // The whole check: download, analyse and print, then listen to live candles.
     const runAnalysis = async () => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -60,8 +65,10 @@ export function useDataAnalyzer() {
       const token = getStoredAccessToken();
 
       // The user is not logged in yet: print a note and stop (it does not try again).
-      if (!token) {
-        console.log('[DataAnalyzer] Waiting for user to log in...');
+      if (!token || cancelled) {
+        if (!token) {
+          console.log('[DataAnalyzer] Waiting for user to log in...');
+        }
         return;
       }
 
@@ -72,7 +79,9 @@ export function useDataAnalyzer() {
 
       // Test every symbol with every timeframe the history API supports.
       for (const symbol of TEST_SYMBOLS) {
+        if (cancelled) return;
         for (const tf of CANDLE_HISTORY_TIMEFRAMES) {
+          if (cancelled) return;
           // Skip weekly and monthly candles.
           if (tf === 'W1' || tf === 'MN') continue;
 
@@ -84,6 +93,7 @@ export function useDataAnalyzer() {
             // Download the last 1000 candles for this symbol and timeframe.
             console.log(`Fetching REST History for ${symbol} ${timeframe}...`);
             const history = await getCandleHistory(symbol, timeframe, 1000);
+            if (cancelled) return;
             const candles = history.candles;
 
             // The server sent no candles: print that and go to the next timeframe.
@@ -142,6 +152,8 @@ export function useDataAnalyzer() {
         }
       }
 
+      if (cancelled) return;
+
       // Print an end banner.
       console.log('\n======================================================');
       console.log('[DataAnalyzer] Backend candle API analysis complete');
@@ -158,18 +170,37 @@ export function useDataAnalyzer() {
         }
       };
 
+      activeWsService = wsService;
+      activeWsListener = wsListener;
       wsService.addStreamListener(wsListener);
 
       // Stop listening after 30 seconds.
-      setTimeout(() => {
-        wsService.removeStreamListener(wsListener);
+      stopWsTimer = setTimeout(() => {
+        stopWsTimer = null;
+        if (activeWsService && activeWsListener) {
+          activeWsService.removeStreamListener(activeWsListener);
+          activeWsService = null;
+          activeWsListener = null;
+        }
         console.log('\n[DataAnalyzer] Stopped WebSocket logging');
       }, 30_000);
     };
 
-    // Start the check 5 seconds after mount. If the screen closes first, cancel it.
+    // Start the check 5 seconds after mount. If the screen closes first, cancel everything.
     const timer = setTimeout(runAnalysis, 5000);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      if (stopWsTimer !== null) {
+        clearTimeout(stopWsTimer);
+        stopWsTimer = null;
+      }
+      if (activeWsService && activeWsListener) {
+        activeWsService.removeStreamListener(activeWsListener);
+        activeWsService = null;
+        activeWsListener = null;
+      }
+    };
   }, []);
 }

@@ -127,6 +127,40 @@ let cachedDefaultNewsItems: NewsItem[] = [];
 let cachedDefaultNewsFetchedAt = 0;
 let cachedDefaultNewsScopeKey: string | null = null;
 
+function mergeNewsItemsWithStructuralSharing(
+  previous: NewsItem[],
+  sortedNext: NewsItem[],
+): NewsItem[] {
+  if (previous.length === 0) return sortedNext;
+  const prevById = new Map<number, NewsItem>();
+  for (let i = 0; i < previous.length; i += 1) {
+    prevById.set(previous[i].id, previous[i]);
+  }
+
+  let allSame = previous.length === sortedNext.length;
+  const merged = new Array<NewsItem>(sortedNext.length);
+  for (let i = 0; i < sortedNext.length; i += 1) {
+    const incoming = sortedNext[i];
+    const prev = prevById.get(incoming.id);
+    const reused =
+      prev !== undefined &&
+      prev.publishedAt === incoming.publishedAt &&
+      prev.title === incoming.title &&
+      prev.body === incoming.body &&
+      prev.source === incoming.source &&
+      prev.category === incoming.category &&
+      prev.currency === incoming.currency &&
+      prev.priority === incoming.priority
+        ? prev
+        : incoming;
+    merged[i] = reused;
+    if (allSame && reused !== previous[i]) {
+      allSame = false;
+    }
+  }
+  return allSame ? previous : merged;
+}
+
 export function clearCachedNewsFeed(): void {
   cachedDefaultNewsItems = [];
   cachedDefaultNewsFetchedAt = 0;
@@ -198,6 +232,12 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
   const controllerRef = useRef<AbortController | null>(null);
   const lastSuccessRef = useRef<number>(hasDefaultCache ? cachedDefaultNewsFetchedAt : 0);
   const readHydratedRef = useRef(false);
+  const loadedRef = useRef(loaded);
+  loadedRef.current = loaded;
+  const itemsCountRef = useRef(items.length);
+  itemsCountRef.current = items.length;
+  const errorKindRef = useRef(errorKind);
+  errorKindRef.current = errorKind;
 
   // Hydrate persisted read IDs once on mount (merges safely with any IDs read before hydration finishes).
   useEffect(() => {
@@ -244,7 +284,12 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
         if (controller.signal.aborted) return;
 
         lastSuccessRef.current = Date.now();
-        const sorted = sortNewsNewestFirst(next);
+        let sorted = sortNewsNewestFirst(next);
+        setItems((prev) => {
+          const merged = mergeNewsItemsWithStructuralSharing(prev, sorted);
+          sorted = merged;
+          return merged;
+        });
         if (fetcher === fetchNews) {
           const currentScopeKey = resolveActiveNewsEndpointContext()?.scopeKey ?? null;
           if (requestScopeKey && currentScopeKey === requestScopeKey) {
@@ -253,7 +298,6 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
             cachedDefaultNewsScopeKey = requestScopeKey;
           }
         }
-        setItems(sorted);
         setErrorKind(null);
         setLoaded(true);
       } catch (error) {
@@ -313,7 +357,14 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
     };
 
     if (isForegroundState(AppState.currentState)) {
-      void load(false);
+      const isFreshOnFocus =
+        loadedRef.current &&
+        itemsCountRef.current > 0 &&
+        errorKindRef.current === null &&
+        Date.now() - lastSuccessRef.current < NEWS_REFRESH_INTERVAL_MS;
+      if (!isFreshOnFocus) {
+        void load(false);
+      }
       startPolling();
     }
 

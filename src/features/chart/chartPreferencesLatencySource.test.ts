@@ -228,9 +228,10 @@ test('Schema & Colors primes Bid immediately while deferring candles and WebView
 test('Schema & Colors reuses the retained Chart timeframe picker without reconciling the preview', () => {
   const source = readSource('src/features/settings/ChartPropertiesScreen.tsx');
 
-  // Cut out the ticker area, the picker host component, the screen, and both open handlers.
-  const metaStart = source.indexOf('{chartDisplay.showTicker && (');
-  const metaEnd = source.indexOf('{chartDisplay.showOHLC', metaStart);
+  // Cut out the ticker area (extracted into the memoized live-meta header), the picker host
+  // component, the screen, and both open handlers.
+  const metaStart = source.indexOf('{showTicker && (');
+  const metaEnd = source.indexOf('{showOhlcRow && (', metaStart);
   const metaSource = source.slice(metaStart, metaEnd);
   const hostStart = source.indexOf('const ChartPropertiesTimeframePickerHost =');
   const screenStart = source.indexOf('export function ChartPropertiesScreen');
@@ -285,6 +286,7 @@ test('Schema & Colors reuses the retained Chart timeframe picker without reconci
   // symbol, timeframe and a down arrow.
   assert.notEqual(metaStart, -1);
   assert.notEqual(metaEnd, -1);
+  assert.match(screenSource, /showTicker=\{Boolean\(chartDisplay\.showTicker\)\}/);
   assert.match(metaSource, /<Pressable[\s\S]*accessibilityRole="button"[\s\S]*accessibilityLabel=\{t\('Select Timeframe'\)\}[\s\S]*accessibilityValue=\{\{ text: chartTimeframe \}\}[\s\S]*onPress=\{handleOpenTimeframePicker\}/);
   assert.match(metaSource, /activateOnPressIn[\s\S]*unstable_pressDelay=\{0\}[\s\S]*latencyLabel="chartProperties\.timeframePicker\.open"/);
   assert.match(metaSource, /chartSymbol\.replace[\s\S]*chartTimeframe[\s\S]*name="chevron-down"/);

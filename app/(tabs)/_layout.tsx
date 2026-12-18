@@ -282,6 +282,10 @@ type FastTabBarButtonProps = BottomTabBarButtonProps & {
 
   // Whether the icon and label should sit side-by-side (true in wide landscape) instead of stacked vertically.
   inlineLabels: boolean;
+
+  // Hoisted window width and fontScale from ThemedTabsChrome so each tab button avoids its own useWindowDimensions listener.
+  tabWindowWidth: number;
+  tabFontScale: number;
 };
 
 // Define the props accepted by `FastTabVisualItem`, which renders the dual-layer active/inactive icon and label.
@@ -303,6 +307,10 @@ type FastTabVisualItemProps = {
 
   // Whether React Navigation considers this tab selected on the current React render.
   initiallyActive: boolean;
+
+  // Hoisted window dimensions from ThemedTabsChrome.
+  tabWindowWidth: number;
+  tabFontScale: number;
 };
 
 // Helper function that renders the appropriate vector icon for a given tab route, tint color, and iOS active state.
@@ -418,6 +426,10 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
 
   // Initial active state coming from React Navigation's `aria-selected` prop.
   initiallyActive,
+
+  // Hoisted window width & font scale from ThemedTabsChrome.
+  tabWindowWidth,
+  tabFontScale,
 }: FastTabVisualItemProps) {
   // When mounted inside the iOS Liquid Glass tab bar, drive active/inactive opacities natively
   // on the 120Hz UI thread via `highlightedIndexShared` instead of `setNativeProps` arrays.
@@ -434,7 +446,6 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
 
   // Platform-aware icon renderer bound to this tab's active tint so iOS switches
   // cleanly between outline (inactive) and filled (active) glyphs while Android stays unchanged.
-  const { width: tabWindowWidth, fontScale: tabFontScale } = useWindowDimensions();
   const renderTabIcon = (name: FastTabRouteName, color: string) =>
     renderPlatformTabIcon(name, color, Platform.OS === 'ios' && color === activeColor);
 
@@ -608,6 +619,10 @@ const FastTabBarButton = memo(function FastTabBarButton({
   // Whether to use horizontal inline labels (wide landscape) or stacked vertical labels.
   inlineLabels,
 
+  // Hoisted window width & font scale from ThemedTabsChrome.
+  tabWindowWidth,
+  tabFontScale,
+
   // Ignore React Navigation's default children because we render `FastTabVisualItem` instead.
   children: _children,
 
@@ -770,6 +785,8 @@ const FastTabBarButton = memo(function FastTabBarButton({
         inactiveColor={inactiveColor}
         inlineLabels={inlineLabels}
         initiallyActive={props['aria-selected'] === true}
+        tabWindowWidth={tabWindowWidth}
+        tabFontScale={tabFontScale}
       />
     </PlatformPressable>
   );
@@ -979,22 +996,43 @@ const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHi
       return undefined;
     }
 
-    return scheduleIdleWork(
-      () => {
-        if (Platform.OS !== 'android' && !warmedModuleRef.current && !shouldConserveDeviceMemory()) {
-          warmedModuleRef.current = true;
-          preloadChartScreenModule();
-        }
-        if (authPrefetchKey && dispatchedAuthPrefetchKeyRef.current !== authPrefetchKey) {
-          dispatchedAuthPrefetchKeyRef.current = authPrefetchKey;
-          void prefetchChartSelectionHistory(normalizedSymbol, normalizedTimeframe);
-        }
-      },
-      {
-        delayMs: 300,
-        timeoutMs: 1100,
-      },
-    );
+    // Keep lightweight history network prefetch at 300ms while deferring heavy iOS
+    // Chart module + WebView HTML evaluation to ~1500ms idle so it never collides
+    // with post-reveal retained host mounting.
+    const cancelHistoryWarm = needsAuthHistoryWarm
+      ? scheduleIdleWork(
+          () => {
+            if (authPrefetchKey && dispatchedAuthPrefetchKeyRef.current !== authPrefetchKey) {
+              dispatchedAuthPrefetchKeyRef.current = authPrefetchKey;
+              void prefetchChartSelectionHistory(normalizedSymbol, normalizedTimeframe);
+            }
+          },
+          {
+            delayMs: 300,
+            timeoutMs: 1100,
+          },
+        )
+      : undefined;
+
+    const cancelModuleWarm = needsModuleWarm
+      ? scheduleIdleWork(
+          () => {
+            if (Platform.OS !== 'android' && !warmedModuleRef.current && !shouldConserveDeviceMemory()) {
+              warmedModuleRef.current = true;
+              preloadChartScreenModule();
+            }
+          },
+          {
+            delayMs: 1500,
+            timeoutMs: 2800,
+          },
+        )
+      : undefined;
+
+    return () => {
+      cancelHistoryWarm?.();
+      cancelModuleWarm?.();
+    };
   }, [
     activeSessionNamespace,
     backgroundWorkAllowed,
@@ -1357,6 +1395,102 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
   // keep iOS eager (`lazy: false`) so first tab switches stay instantaneous.
   const shouldLazyMountTab = Platform.OS === 'android';
 
+  const navigatorSafeAreaInsets = useMemo(
+    () => ({ left: insets.left, right: insets.right, top: insets.top, bottom: insets.bottom }),
+    [insets.bottom, insets.left, insets.right, insets.top],
+  );
+
+  const resolvedTabBarStyle = useMemo(
+    () =>
+      shouldHideMenu
+        ? ({ display: 'none' } as const)
+        : [
+          tabBarStyle,
+          shouldConcealMenuForTradeAction && {
+            opacity: 0,
+            transform: [{ translateY: tabBarHeight }],
+          },
+          shouldLiftChartTabBar && {
+            position: 'absolute' as const,
+            left: 0,
+            right: 0,
+            bottom: chartTabBarKeyboardLift + Math.max(insets.bottom, 0),
+          },
+        ],
+    [
+      chartTabBarKeyboardLift,
+      insets.bottom,
+      shouldConcealMenuForTradeAction,
+      shouldHideMenu,
+      shouldLiftChartTabBar,
+      tabBarHeight,
+      tabBarStyle,
+    ],
+  );
+
+  // Keep latest chrome display values in a ref so each route's `tabBarButton` callback stays stable across chrome updates.
+  const tabBarButtonChromeRef = useRef({
+    tabWindowWidth: width,
+    tabFontScale: fontScale,
+    t,
+  });
+  tabBarButtonChromeRef.current = {
+    tabWindowWidth: width,
+    tabFontScale: fontScale,
+    t,
+  };
+
+  const screenOptions = useCallback(({ route }: { route: { key: string; name: string } }) => ({
+    // Each tab screen renders its own custom top header, so hide React Navigation's default header.
+    headerShown: false,
+
+    // Compute the dynamic style array for the bottom tab bar based on fullscreen, trade action, and keyboard lift states.
+    tabBarStyle: resolvedTabBarStyle,
+
+    // Pass active and inactive tint colors.
+    tabBarActiveTintColor: bottomTabActiveColor,
+    tabBarInactiveTintColor: inactiveTabColor,
+
+    // Disable React Navigation's built-in icon and label rendering because `FastTabBarButton` renders `FastTabVisualItem` directly.
+    tabBarIcon: () => null,
+    tabBarLabel: () => null,
+
+    // Keep tab item backgrounds transparent.
+    tabBarActiveBackgroundColor: 'transparent',
+    tabBarItemStyle: TAB_BAR_ITEM_TRANSPARENT_STYLE,
+
+    // Automatically hide the tab bar when the keyboard opens on non-Chart tabs (Chart manages its own keyboard lift).
+    tabBarHideOnKeyboard: !isChartTab,
+
+    // Render our custom zero-latency `FastTabBarButton` for every tab item.
+    tabBarButton: (props: BottomTabBarButtonProps) => {
+      const chrome = tabBarButtonChromeRef.current;
+      return (
+        <FastTabBarButton
+          {...props}
+          routeName={route.name as FastTabRouteName}
+          routeKey={route.key}
+          label={chrome.t(tabLabelKeys[route.name as FastTabRouteName])}
+          activeColor={bottomTabActiveColor}
+          inactiveColor={inactiveTabColor}
+          inlineLabels={useInlineLabels}
+          tabWindowWidth={chrome.tabWindowWidth}
+          tabFontScale={chrome.tabFontScale}
+        />
+      );
+    },
+
+    // Mount tabs lazily on Android (loaded on first visit, then retained); keep iOS eager (`lazy: false`).
+    lazy: shouldLazyMountTab,
+  }), [
+    bottomTabActiveColor,
+    inactiveTabColor,
+    isChartTab,
+    resolvedTabBarStyle,
+    shouldLazyMountTab,
+    useInlineLabels,
+  ]);
+
   // Render the custom `FastTabs` (`Tabs`) navigator and its 5 tab screens.
   return (
     <Tabs
@@ -1371,61 +1505,10 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
       detachInactiveScreens={false}
 
       // Pass explicit safe-area insets down to the navigator.
-      safeAreaInsets={{ left: insets.left, right: insets.right, top: insets.top, bottom: insets.bottom }}
+      safeAreaInsets={navigatorSafeAreaInsets}
 
       // Configure per-screen options for the bottom tab bar.
-      screenOptions={({ route }) => ({
-        // Each tab screen renders its own custom top header, so hide React Navigation's default header.
-        headerShown: false,
-
-        // Compute the dynamic style array for the bottom tab bar based on fullscreen, trade action, and keyboard lift states.
-        tabBarStyle: shouldHideMenu
-          ? { display: 'none' }
-          : [
-            tabBarStyle,
-            shouldConcealMenuForTradeAction && {
-              opacity: 0,
-              transform: [{ translateY: tabBarHeight }],
-            },
-            shouldLiftChartTabBar && {
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              bottom: chartTabBarKeyboardLift + Math.max(insets.bottom, 0),
-            },
-          ],
-
-        // Pass active and inactive tint colors.
-        tabBarActiveTintColor: bottomTabActiveColor,
-        tabBarInactiveTintColor: inactiveTabColor,
-
-        // Disable React Navigation's built-in icon and label rendering because `FastTabBarButton` renders `FastTabVisualItem` directly.
-        tabBarIcon: () => null,
-        tabBarLabel: () => null,
-
-        // Keep tab item backgrounds transparent.
-        tabBarActiveBackgroundColor: 'transparent',
-        tabBarItemStyle: { backgroundColor: 'transparent' },
-
-        // Automatically hide the tab bar when the keyboard opens on non-Chart tabs (Chart manages its own keyboard lift).
-        tabBarHideOnKeyboard: !isChartTab,
-
-        // Render our custom zero-latency `FastTabBarButton` for every tab item.
-        tabBarButton: (props) => (
-          <FastTabBarButton
-            {...props}
-            routeName={route.name as FastTabRouteName}
-            routeKey={route.key}
-            label={t(tabLabelKeys[route.name as FastTabRouteName])}
-            activeColor={bottomTabActiveColor}
-            inactiveColor={inactiveTabColor}
-            inlineLabels={useInlineLabels}
-          />
-        ),
-
-        // Mount tabs lazily on Android (loaded on first visit, then retained); keep iOS eager (`lazy: false`).
-        lazy: shouldLazyMountTab,
-      })}
+      screenOptions={screenOptions}
     >
       {/* Tab 1: Quotes watchlist screen (`/quotes`), initial tab mounted immediately. */}
       <Tabs.Screen name='quotes' options={{ title: t('Quotes'), lazy: false }} />
@@ -1492,12 +1575,26 @@ const TabsLayoutInner = memo(function TabsLayoutInner({
  */
 const DeferredTabRetainedHosts = memo(function DeferredTabRetainedHosts() {
   const [mounted, setMounted] = useState(false);
+  const [mountStage, setMountStage] = useState(1);
 
   useEffect(() => {
     return scheduleAfterVisualFrame(() => {
       setMounted(true);
     });
   }, []);
+
+  useEffect(() => {
+    if (!mounted || mountStage >= 2) {
+      return undefined;
+    }
+
+    return scheduleIdleWork(
+      () => {
+        setMountStage(2);
+      },
+      { delayMs: 80, timeoutMs: 600 },
+    );
+  }, [mountStage, mounted]);
 
   if (!mounted) {
     return null;
@@ -1506,25 +1603,33 @@ const DeferredTabRetainedHosts = memo(function DeferredTabRetainedHosts() {
   return (
     // Give background retained overlay hosts deferred ('retained') theme priority so they don't block theme switches.
     <ThemeModeRenderPriorityContext.Provider value="retained">
-      {/* Portal host that renders the Chart quick-trade bottom sheet above the tab bar. */}
-      <ChartTradeSheetPortalHost />
+      {/* Stage 2: Chart trade sheet & feedback portal (staggered one idle turn later, positioned below GlobalActionSheetHost in z-order). */}
+      {mountStage >= 2 ? (
+        <>
+          {/* Portal host that renders the Chart quick-trade bottom sheet above the tab bar. */}
+          <ChartTradeSheetPortalHost />
 
-      {/* Trade receipts / result dialogs stack above the sheet entry. */}
-      <ChartTradeFeedbackPortalHost />
+          {/* Trade receipts / result dialogs stack above the sheet entry. */}
+          <ChartTradeFeedbackPortalHost />
+        </>
+      ) : null}
 
+      {/* Stage 1: Global & Quotes action sheets needed immediately on the initial Quotes tab. */}
       {/* Pre-mounted host for global and scoped bottom ActionSheets. */}
       <GlobalActionSheetHost />
 
       {/* Pre-mounted host for the Quotes screen symbol action sheet (New Order, Chart, Properties, etc.). */}
       <QuotesSymbolActionSheetHost />
 
-      {/* Keep the chart picker pre-mounted beside global hosts. Its dedicated
+      {/* Stage 2: Keep the chart picker pre-mounted beside global hosts. Its dedicated
           layer can reveal on the first native frame without competing with
           a shared ActionSheet already used by another destination. */}
-      <ChartSymbolPickerSheetHost />
+      {mountStage >= 2 ? <ChartSymbolPickerSheetHost /> : null}
     </ThemeModeRenderPriorityContext.Provider>
   );
 });
+
+const TAB_BAR_ITEM_TRANSPARENT_STYLE = { backgroundColor: 'transparent' } as const;
 
 // Stylesheet defining layout rules for the tabs root container and custom dual-layer tab buttons.
 const styles = StyleSheet.create({

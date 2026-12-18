@@ -76,6 +76,14 @@ const removedFor = (namespace: string): Set<number> => {
 const comparePendingOrdersNewestFirst = (a: PendingOrderReadModel, b: PendingOrderReadModel): number =>
   (b.timeSetup - a.timeSetup) || (a.ticket - b.ticket);
 
+// Parses a finite numeric `stateVersion` when present; returns null for missing, blank, or non-finite values.
+const parseFiniteStateVersion = (value: unknown): number | null => {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
 // Commits a full pending-orders snapshot if `owner` is current and `startedRevision` has not been superseded.
 export function publishPendingOrdersSnapshot(
   owner: ActiveBrokerSessionOwnerStamp, orders: PendingOrderReadModel[], startedRevision?: number,
@@ -86,13 +94,33 @@ export function publishPendingOrdersSnapshot(
   // A delayed REST response cannot overwrite a newer order event or mutation.
   if (startedRevision !== undefined && state.revision !== startedRevision) return;
   const removed = removedFor(owner.cacheNamespace);
+
+  // Deduplicate by ticket before sorting so list consumers never receive duplicate React keys.
+  // Prefer the higher finite `stateVersion`, breaking ties or missing versions in favor of the later row.
+  const dedupedByTicket = new Map<number, PendingOrderReadModel>();
+  for (const order of orders) {
+    if (removed.has(order.ticket) || order.status.toLowerCase() !== 'pending') continue;
+    const existing = dedupedByTicket.get(order.ticket);
+    if (!existing) {
+      dedupedByTicket.set(order.ticket, order);
+      continue;
+    }
+    const existingVersion = parseFiniteStateVersion(existing.stateVersion);
+    const nextVersion = parseFiniteStateVersion(order.stateVersion);
+    if (existingVersion !== null && nextVersion !== null) {
+      if (nextVersion >= existingVersion) {
+        dedupedByTicket.set(order.ticket, order);
+      }
+    } else if (existingVersion === null) {
+      dedupedByTicket.set(order.ticket, order);
+    }
+  }
+
   usePendingOrdersState.setState({
     cacheNamespace: owner.cacheNamespace,
 
-    // Keep only `'pending'` orders that have not been tombstoned in `removed`, deterministically sorted.
-    orders: orders
-      .filter(order => !removed.has(order.ticket) && order.status.toLowerCase() === 'pending')
-      .sort(comparePendingOrdersNewestFirst),
+    // Keep only unique `'pending'` orders that have not been tombstoned in `removed`, deterministically sorted.
+    orders: Array.from(dedupedByTicket.values()).sort(comparePendingOrdersNewestFirst),
     revision: state.revision + 1,
   });
 }

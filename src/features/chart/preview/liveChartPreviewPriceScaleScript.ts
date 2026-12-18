@@ -118,7 +118,9 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
       var PREVIEW_PRICE_SCALE_GLIDE_MAX_VELOCITY_PX_MS = 6;
       var PREVIEW_PRICE_SCALE_GLIDE_DECAY_PER_FRAME = 0.968;
       var PREVIEW_PRICE_SCALE_GLIDE_STOP_VELOCITY_PX_MS = 0.015;
-      var PREVIEW_PRICE_SCALE_VEL_BUFFER_SIZE = 8;
+      var PREVIEW_PRICE_SCALE_EMA_TAU_MS = 20.87;
+      var PREVIEW_PRICE_SCALE_GLIDE_REF_MS = 1000 / 60;
+      var PREVIEW_PRICE_SCALE_VEL_BUFFER_SIZE = 32;
 
       function nowPreviewHiResMs() {
         return (typeof performance !== 'undefined' && typeof performance.now === 'function')
@@ -144,6 +146,16 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
       var previewPriceScaleActivePointerCoords = Object.create(null);
       var previewPriceScalePinchActive = false;
       var previewPriceScaleMultiTouchState = null;
+      var previewPriceScaleHostRectCache = null;
+      var previewPriceScaleHostRectCacheHost = null;
+      var previewPriceScaleHostRectCacheAt = 0;
+      var PREVIEW_PRICE_SCALE_HOST_RECT_TTL_MS = 250;
+
+      function invalidatePreviewPriceScaleHostRectCache() {
+        previewPriceScaleHostRectCache = null;
+        previewPriceScaleHostRectCacheHost = null;
+        previewPriceScaleHostRectCacheAt = 0;
+      }
 
       function normalizePreviewPriceScaleRange(range) {
         if (!range) return null;
@@ -165,9 +177,24 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
 
       function resolvePreviewPriceScaleHostMetrics() {
         if (!chartHost) return null;
-        var rect = typeof chartHost.getBoundingClientRect === 'function'
-          ? chartHost.getBoundingClientRect()
-          : null;
+        var now = Date.now();
+        var rect = null;
+        if (
+          previewPriceScaleHostRectCache &&
+          previewPriceScaleHostRectCacheHost === chartHost &&
+          (now - previewPriceScaleHostRectCacheAt) < PREVIEW_PRICE_SCALE_HOST_RECT_TTL_MS
+        ) {
+          rect = previewPriceScaleHostRectCache;
+        } else {
+          rect = typeof chartHost.getBoundingClientRect === 'function'
+            ? chartHost.getBoundingClientRect()
+            : null;
+          if (rect) {
+            previewPriceScaleHostRectCache = rect;
+            previewPriceScaleHostRectCacheHost = chartHost;
+            previewPriceScaleHostRectCacheAt = now;
+          }
+        }
         var width = Math.max(
           0,
           Number(rect && rect.width) || Number(chartHost.clientWidth) || 0
@@ -751,7 +778,8 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
           var elapsed = now - state.lastMoveAt;
           if (elapsed > 0 && elapsed < 120) {
             var instantVelocity = (y - state.lastMoveY) / elapsed;
-            state.velocityPxMs = 0.55 * instantVelocity + 0.45 * state.velocityPxMs;
+            var emaAlpha = 1 - Math.exp(-Math.max(1, elapsed) / PREVIEW_PRICE_SCALE_EMA_TAU_MS);
+            state.velocityPxMs = emaAlpha * instantVelocity + (1 - emaAlpha) * state.velocityPxMs;
           } else if (elapsed >= 120) {
             state.velocityPxMs = 0;
           }
@@ -836,7 +864,7 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
           velocityX = 0;
         }
         var glide = {
-          lastAt: 0,
+          lastAt: nowPreviewHiResMs(),
           logicalPerPixel: logicalPerPixel > 0 ? logicalPerPixel : 0,
           logicalRange: velocityX !== 0
             ? { from: startLogicalRange.from, to: startLogicalRange.to }
@@ -856,12 +884,14 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
             previewPriceScaleGlide = null;
             return;
           }
-          var now = (typeof frameTs === 'number' && isFinite(frameTs) && frameTs > 0)
-            ? frameTs
-            : nowPreviewHiResMs();
-          var elapsed = glide.lastAt > 0
-            ? Math.max(1, Math.min(34, now - glide.lastAt))
-            : 16.6667;
+          var hasValidFrameTs =
+            typeof frameTs === 'number' &&
+            isFinite(frameTs) &&
+            frameTs > 0 &&
+            frameTs > glide.lastAt &&
+            (frameTs - glide.lastAt) < 1000;
+          var now = hasValidFrameTs ? frameTs : nowPreviewHiResMs();
+          var elapsed = Math.max(1, Math.min(34, now - glide.lastAt));
           glide.lastAt = now;
           if (
             glide.velocityX !== 0 &&
@@ -891,7 +921,7 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
           applyPreviewManualPriceScaleRange(glide.range, glide.referenceSpan);
           var decay = Math.pow(
             PREVIEW_PRICE_SCALE_GLIDE_DECAY_PER_FRAME,
-            elapsed / 16.6667
+            elapsed / PREVIEW_PRICE_SCALE_GLIDE_REF_MS
           );
           glide.velocity *= decay;
           glide.velocityX *= decay;
@@ -1405,6 +1435,7 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
       }
 
       function notifyPreviewPriceScaleResized() {
+        invalidatePreviewPriceScaleHostRectCache();
         applyPreviewPriceScaleInteractionOptions();
         reapplyPreviewManualPriceScale();
         refreshPreviewPriceScaleBadge();

@@ -1389,37 +1389,23 @@ test('11: buildDomLadder renders 4 asks + 4 bids + spread, and collapses when di
   });
 });
 
-test('11: top controls keep back button on the left, Fit/Reset on the right, and no cross or extra toolbar space', () => {
-  const fitStart = modalSource.indexOf('const fitChartButton');
-  const fitEnd = modalSource.indexOf('const chartNode');
-  assert.ok(fitStart >= 0 && fitEnd > fitStart, 'fitChartButton section must be locatable');
-  const fitSection = modalSource.slice(fitStart, fitEnd);
-
-  const buttonCount = fitSection.split('renderToolbarButton(').length - 1;
-  assert.equal(buttonCount, 1, 'only the compact Fit/Reset button renders');
-  assert.ok(fitSection.includes("'refresh-outline'"), 'includes refresh-outline');
-  assert.ok(fitSection.includes("'Fit chart'"), 'includes Fit chart label');
-  for (const removedIcon of ['layers-outline', 'pulse-outline', 'grid-outline', 'locate-outline']) {
-    assert.ok(!modalSource.includes(`'${removedIcon}'`), `omits removed left-side icon ${removedIcon}`);
+test('11: executive header keeps press-in back button on left, ticket pill on right, and omits mini chart/toolbar chrome', () => {
+  // Graph and chart toolbar controls are completely removed from ModifyPositionModal.tsx.
+  assert.ok(!modalSource.includes('MiniTickChart'), 'modal must not import or render MiniTickChart');
+  assert.ok(!modalSource.includes('fitChartButton'), 'modal must not render chart refresh button');
+  for (const removedIcon of ['refresh-outline', 'layers-outline', 'pulse-outline', 'grid-outline', 'locate-outline']) {
+    assert.ok(!modalSource.includes(`'${removedIcon}'`), `omits removed chart toolbar icon ${removedIcon}`);
   }
 
-  // Header keeps a left-side back button instead of a right-side cross button.
+  // Header keeps a left-side back button, balanced ticket pill on right, and no cross icon.
   const headerStart = modalSource.indexOf('const headerNode');
   const headerEnd = modalSource.indexOf('return (', headerStart);
   assert.ok(headerStart >= 0 && headerEnd > headerStart, 'headerNode must be locatable');
   const headerSection = modalSource.slice(headerStart, headerEnd);
   assert.ok(headerSection.includes('name="arrow-back"'), 'header uses left-side arrow-back icon');
   assert.ok(headerSection.includes('accessibilityLabel="Back"'), 'header back button has Back accessibility label');
+  assert.ok(headerSection.includes('`#${position.id}`'), 'header displays balanced ticket pill on right');
   assert.ok(!headerSection.includes('name="close"'), 'header omits right-side cross icon');
-
-  // Fit/Reset restores chart + grid + price lines and leaves market depth alone.
-  const fitAt = fitSection.indexOf("'Fit chart'");
-  assert.ok(fitAt >= 0);
-  const fitHandler = fitSection.slice(fitAt, fitAt + 400);
-  assert.ok(fitHandler.includes('setShowMiniChart(true)'));
-  assert.ok(fitHandler.includes('setShowGrid(true)'));
-  assert.ok(fitHandler.includes('setShowPriceLines(true)'));
-  assert.ok(!fitHandler.includes('setShowDom'), 'Fit must not toggle market depth');
 });
 
 test('11: Dark and Light palettes match the app GDark/GLight design tokens', () => {

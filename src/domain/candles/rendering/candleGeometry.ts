@@ -86,7 +86,7 @@ export const getOptimalCandlestickBodyWidth = (barSpacing: number, pixelRatio: n
   const scaledBarSpacing = Math.floor(barSpacing * pixelRatio);
   const optimalWidth = Math.min(requestedWidth, scaledBarSpacing);
 
-  return Math.max(Math.floor(pixelRatio), optimalWidth);
+  return Math.max(1, Math.round(pixelRatio), optimalWidth);
 };
 
 /** Calculates the best pixel width for the wick, ensuring it doesn't exceed the body width. */
@@ -95,7 +95,7 @@ export const getOptimalCandlestickWickWidth = (
   pixelRatio: number,
   bodyWidth: number,
 ) => {
-  const pixelAlignedWidth = Math.max(1, Math.floor(pixelRatio));
+  const pixelAlignedWidth = Math.max(1, Math.round(pixelRatio));
   const bitmapSpacing = barSpacing * pixelRatio;
   if (bitmapSpacing < pixelAlignedWidth * 2) {
     // Ultra-dense zoom-out (down to MT5's 0.875dp minBarSpacing): allow 1px physical
@@ -120,14 +120,15 @@ export const normalizeCandlestickBodyWidth = (bodyWidth: number, wickWidth: numb
 };
 
 export const getCandlestickBorderWidth = (bodyWidth: number, pixelRatio: number) => {
-  let borderWidth = Math.floor(pixelRatio);
+  const oneCssPixel = Math.max(1, Math.round(pixelRatio));
+  let borderWidth = oneCssPixel;
   if (bodyWidth <= 2 * borderWidth) {
     borderWidth = Math.floor((bodyWidth - 1) * 0.5);
   }
 
-  const normalizedBorderWidth = Math.max(Math.floor(pixelRatio), borderWidth);
+  const normalizedBorderWidth = Math.max(oneCssPixel, borderWidth);
   if (bodyWidth <= normalizedBorderWidth * 2) {
-    return Math.max(Math.floor(pixelRatio), Math.floor(pixelRatio));
+    return oneCssPixel;
   }
 
   return normalizedBorderWidth;

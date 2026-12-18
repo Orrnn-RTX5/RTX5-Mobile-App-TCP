@@ -34,8 +34,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 // Zustand store factory.
 import { create } from 'zustand';
 
-// Zustand persistence middleware and JSON storage adapter helper.
-import { createJSONStorage, persist } from 'zustand/middleware';
+// Zustand persistence middleware and deferred coalescing JSON storage adapter.
+import { persist } from 'zustand/middleware';
+import { createDeferredJsonStorage } from './deferredJsonStorage';
 
 // Retention filter that prunes journal entries older than the retention window.
 import { filterJournalEntriesByRetention } from '../features/settings/JournalScreen/journalRetention';
@@ -61,6 +62,14 @@ type JournalState = {
 // Cap persisted manual journal notes so AsyncStorage never grows unbounded over months of trading.
 const MAX_MANUAL_JOURNAL_ENTRIES = 300;
 
+// Deferred, coalescing, corrupt-data tolerant AsyncStorage adapter (never stringifies synchronously on caller stack).
+const journalPersistence = createDeferredJsonStorage<Pick<JournalState, 'manualEntries'>>(
+  AsyncStorage,
+  (error) => {
+    console.error('[Journal] Persisted journal storage error', error);
+  },
+);
+
 // Persisted Zustand store for manual trading journal entries.
 export const useJournalState = create<JournalState>()(
   persist(
@@ -76,42 +85,24 @@ export const useJournalState = create<JournalState>()(
 
       // Filter out the entry matching `id`.
       removeEntry: (id) =>
-        set((state) => ({
-          manualEntries: state.manualEntries.filter((entry) => entry.id !== id),
-        })),
+        set((state) => {
+          const next = state.manualEntries.filter((entry) => entry.id !== id);
+          return next.length === state.manualEntries.length ? state : { manualEntries: next };
+        }),
 
       // Prune entries older than the retention window relative to `nowMs`.
       pruneExpiredEntries: (nowMs = Date.now()) =>
-        set((state) => ({
-          manualEntries: filterJournalEntriesByRetention(state.manualEntries, nowMs),
-        })),
+        set((state) => {
+          const next = filterJournalEntriesByRetention(state.manualEntries, nowMs);
+          return next.length === state.manualEntries.length ? state : { manualEntries: next };
+        }),
     }),
     {
       // AsyncStorage key under which manual journal entries are stored.
       name: 'tradeJournalEntries',
 
-      // Corrupt-data tolerant: malformed persisted blobs are dropped instead
-      // of throwing during rehydrate (mirrors savedAccounts).
-      storage: createJSONStorage(() => ({
-        getItem: async (name) => {
-          try {
-            const value = await AsyncStorage.getItem(name);
-            if (value == null) return null;
-
-            // Verify the stored string is valid JSON before returning it to Zustand's `persist` middleware.
-            JSON.parse(value);
-
-            return value;
-          } catch (error) {
-            // Log and scrub corrupt JSON blobs so hydration falls back cleanly to `manualEntries: []`.
-            console.error('[Journal] Ignoring unreadable persisted journal', error);
-            void AsyncStorage.removeItem(name).catch(() => {});
-            return null;
-          }
-        },
-        setItem: (name, value) => AsyncStorage.setItem(name, value),
-        removeItem: (name) => AsyncStorage.removeItem(name),
-      })),
+      // Deferred, coalescing, corrupt-data tolerant storage adapter.
+      storage: journalPersistence.storage,
 
       // Persist only the `manualEntries` data array, excluding action functions.
       partialize: (state) => ({ manualEntries: state.manualEntries }),

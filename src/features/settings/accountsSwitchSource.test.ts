@@ -95,8 +95,8 @@ test('saved account switch promotes the selected account and refreshes account-s
   // The text of the switch function.
   const switchBody = source.slice(switchStart, switchEnd);
 
-  // The saved password is requested first (it is not waited for yet).
-  assert.match(switchBody, /const passwordPromise = getSavedAccountPassword\(row\.brokerId, row\.login\)/);
+  // The saved password is requested first (reusing recovered password if already read, without awaiting yet).
+  assert.match(switchBody, /const passwordPromise = [\s\S]*?getSavedAccountPassword\(row\.brokerId, row\.login\)/);
 
   // The health check is started (it is also not waited for yet).
   assert.match(switchBody, /const brokerHealthResultPromise = ensureSavedAccountBrokerHealth\(exactServerUrl\)\.then/);

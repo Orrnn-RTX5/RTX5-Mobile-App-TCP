@@ -302,8 +302,12 @@ const OPTIMIZE_SETTLE_DELAY_MS = 350;
 const MIB = 1024 * 1024;
 const HIGH_APP_MEMORY_BYTES = 650 * MIB;
 const MODERATE_APP_MEMORY_BYTES = 350 * MIB;
+const MIN_DYNAMIC_MODERATE_APP_MEMORY_BYTES = 160 * MIB;
+const MIN_DYNAMIC_HIGH_APP_MEMORY_BYTES = 260 * MIB;
 const HIGH_HERMES_ALLOC_BYTES = 160 * MIB;
 const MODERATE_HERMES_ALLOC_BYTES = 85 * MIB;
+const MIN_DYNAMIC_MODERATE_HERMES_BYTES = 50 * MIB;
+const MIN_DYNAMIC_HIGH_HERMES_BYTES = 95 * MIB;
 
 // =============================================================================
 // PURE FORMATTERS
@@ -755,6 +759,62 @@ export function parseNativeDeviceContextsToMemorySnapshot(
 // =============================================================================
 
 /**
+ * Computes continuous app-process RAM and Hermes JS heap health thresholds from
+ * real observed device memory (`deviceUsableRamBytes` when reported, falling back
+ * to `deviceTotalRamBytes`), clamped smoothly with zero step-cliffs across all RAM tiers.
+ */
+export function resolveAppMemoryHealthThresholds(
+  deviceTotalRamBytes: number | null,
+  deviceUsableRamBytes?: number | null,
+): {
+  moderateBytes: number;
+  highBytes: number;
+  hermesModerateBytes: number;
+  hermesHighBytes: number;
+} {
+  const usableRam =
+    typeof deviceUsableRamBytes === 'number' &&
+    Number.isFinite(deviceUsableRamBytes) &&
+    deviceUsableRamBytes > 0
+      ? deviceUsableRamBytes
+      : null;
+  const totalRam =
+    typeof deviceTotalRamBytes === 'number' &&
+    Number.isFinite(deviceTotalRamBytes) &&
+    deviceTotalRamBytes > 0
+      ? deviceTotalRamBytes
+      : null;
+  const effectiveRamBytes = usableRam ?? totalRam;
+
+  if (effectiveRamBytes === null) {
+    return {
+      moderateBytes: MODERATE_APP_MEMORY_BYTES,
+      highBytes: HIGH_APP_MEMORY_BYTES,
+      hermesModerateBytes: MODERATE_HERMES_ALLOC_BYTES,
+      hermesHighBytes: HIGH_HERMES_ALLOC_BYTES,
+    };
+  }
+
+  const moderateBytes = Math.min(
+    MODERATE_APP_MEMORY_BYTES,
+    Math.max(MIN_DYNAMIC_MODERATE_APP_MEMORY_BYTES, Math.round(effectiveRamBytes * 0.085)),
+  );
+  const highBytes = Math.min(
+    HIGH_APP_MEMORY_BYTES,
+    Math.max(MIN_DYNAMIC_HIGH_APP_MEMORY_BYTES, Math.round(effectiveRamBytes * 0.145)),
+  );
+  const hermesModerateBytes = Math.min(
+    MODERATE_HERMES_ALLOC_BYTES,
+    Math.max(MIN_DYNAMIC_MODERATE_HERMES_BYTES, Math.round(effectiveRamBytes * 0.021)),
+  );
+  const hermesHighBytes = Math.min(
+    HIGH_HERMES_ALLOC_BYTES,
+    Math.max(MIN_DYNAMIC_HIGH_HERMES_BYTES, Math.round(effectiveRamBytes * 0.039)),
+  );
+  return { moderateBytes, highBytes, hermesModerateBytes, hermesHighBytes };
+}
+
+/**
  * Classifies memory pressure into `'optimal' | 'moderate' | 'high'` strictly from
  * actual app process RAM, Hermes JS heap usage, and real OS low-memory signals.
  *
@@ -767,6 +827,8 @@ export function resolveMemoryHealthStatus(input: {
   memoryWarningObserved: boolean;
 }): { health: MemoryHealthLevel; healthSummary: string } {
   const { native, hermes, memoryWarningObserved } = input;
+  const { moderateBytes, highBytes, hermesModerateBytes, hermesHighBytes } =
+    resolveAppMemoryHealthThresholds(native.deviceTotalRamBytes, native.deviceUsableRamBytes);
 
   if (memoryWarningObserved || native.lowMemory === true) {
     return {
@@ -776,8 +838,8 @@ export function resolveMemoryHealthStatus(input: {
   }
 
   if (
-    (native.appMemoryBytes !== null && native.appMemoryBytes >= HIGH_APP_MEMORY_BYTES) ||
-    (hermes.allocatedBytes !== null && hermes.allocatedBytes >= HIGH_HERMES_ALLOC_BYTES)
+    (native.appMemoryBytes !== null && native.appMemoryBytes >= highBytes) ||
+    (hermes.allocatedBytes !== null && hermes.allocatedBytes >= hermesHighBytes)
   ) {
     return {
       health: 'high',
@@ -786,8 +848,8 @@ export function resolveMemoryHealthStatus(input: {
   }
 
   if (
-    (native.appMemoryBytes !== null && native.appMemoryBytes >= MODERATE_APP_MEMORY_BYTES) ||
-    (hermes.allocatedBytes !== null && hermes.allocatedBytes >= MODERATE_HERMES_ALLOC_BYTES)
+    (native.appMemoryBytes !== null && native.appMemoryBytes >= moderateBytes) ||
+    (hermes.allocatedBytes !== null && hermes.allocatedBytes >= hermesModerateBytes)
   ) {
     return {
       health: 'moderate',
@@ -968,13 +1030,201 @@ export function parseAndroidProcStatusVmRssBytes(
   return rss !== null && rss > 0 ? rss : null;
 }
 
+const DEFAULT_PAGE_SIZE_BYTES = 4096;
+const SUPPORTED_KERNEL_PAGE_SIZES_BYTES = [4096, 16384, 65536] as const;
+let observedAndroidKernelPageSizeBytes: number | null = null;
+let androidKernelPageSizeSyncAttempted = false;
+let androidKernelPageSizeMeasured = false;
+let androidKernelPageSizeProbePromise: Promise<number> | null = null;
+
+/**
+ * Computes the actual OS kernel page size in bytes by comparing `/proc/self/status`
+ * (`VmRSS: <kb> kB`) with `/proc/self/statm` (`<size> <resident> ...` in pages)
+ * and snapping to the nearest supported power-of-two kernel page size in `[4096, 65536]`
+ * (`4096`, `16384`, `65536`). Works accurately on 4 KB, 16 KB, and 64 KB kernels across
+ * every Android/Linux version without API-level heuristics.
+ */
+export function parseKernelPageSizeFromStatusAndStatm(
+  statusText: string | null | undefined,
+  statmText: string | null | undefined,
+): number | null {
+  const vmRssBytes = parseAndroidProcStatusVmRssBytes(statusText);
+  if (vmRssBytes === null || vmRssBytes <= 0) {
+    return null;
+  }
+  if (typeof statmText !== 'string' || statmText.length === 0) {
+    return null;
+  }
+  const parts = statmText.trim().split(/\s+/);
+  if (parts.length < 2) {
+    return null;
+  }
+  const residentPages = Number(parts[1]);
+  if (!Number.isFinite(residentPages) || residentPages <= 0) {
+    return null;
+  }
+
+  const rawPage = vmRssBytes / residentPages;
+  if (!Number.isFinite(rawPage) || rawPage < 2048 || rawPage > 131072) {
+    return null;
+  }
+
+  const rawLog2 = Math.log2(rawPage);
+  let bestCandidate: number = SUPPORTED_KERNEL_PAGE_SIZES_BYTES[0];
+  let bestDistance = Math.abs(rawLog2 - Math.log2(bestCandidate));
+  for (let i = 1; i < SUPPORTED_KERNEL_PAGE_SIZES_BYTES.length; i += 1) {
+    const candidate = SUPPORTED_KERNEL_PAGE_SIZES_BYTES[i];
+    const distance = Math.abs(rawLog2 - Math.log2(candidate));
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestCandidate = candidate;
+    }
+  }
+  return bestCandidate;
+}
+
+/**
+ * Parses `KernelPageSize: N kB` from Linux `/proc/self/smaps` text when present.
+ */
+export function parseAndroidProcSmapsKernelPageSizeBytes(
+  smapsText: string | null | undefined,
+): number | null {
+  if (typeof smapsText !== 'string' || smapsText.length === 0) {
+    return null;
+  }
+  const bytes = parseProcKbLine(smapsText, 'KernelPageSize');
+  return bytes !== null && bytes >= DEFAULT_PAGE_SIZE_BYTES ? bytes : null;
+}
+
+function tryMeasureAndroidKernelPageSizeBytesSync(): number | null {
+  if (observedAndroidKernelPageSizeBytes !== null && observedAndroidKernelPageSizeBytes > 0) {
+    return observedAndroidKernelPageSizeBytes;
+  }
+  if (androidKernelPageSizeSyncAttempted) {
+    return null;
+  }
+  const rn = loadReactNative();
+  if (rn?.Platform?.OS?.toLowerCase() !== 'android') {
+    return null;
+  }
+  androidKernelPageSizeSyncAttempted = true;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fsModern = require('expo-file-system') as {
+      File?: new (uri: string) => { textSync?: () => string };
+    };
+    if (typeof fsModern?.File === 'function') {
+      const statusFile = new fsModern.File('file:///proc/self/status');
+      const statmFile = new fsModern.File('file:///proc/self/statm');
+      if (typeof statusFile?.textSync === 'function' && typeof statmFile?.textSync === 'function') {
+        const measured = parseKernelPageSizeFromStatusAndStatm(
+          statusFile.textSync(),
+          statmFile.textSync(),
+        );
+        if (measured !== null) {
+          observedAndroidKernelPageSizeBytes = measured;
+          androidKernelPageSizeMeasured = true;
+          return measured;
+        }
+      }
+    }
+  } catch {
+    // Fall back cleanly to async measurement or 4096 B default when sync procfs is unavailable.
+  }
+  return null;
+}
+
+/**
+ * Lazily measures the actual Android kernel page size once per session by reading
+ * `/proc/self/status` + `/proc/self/statm` (falling back to `KernelPageSize:` from
+ * `/proc/self/smaps`, or `4096` if procfs measurement is unavailable).
+ */
+export async function measureAndroidKernelPageSizeBytes(): Promise<number> {
+  if (observedAndroidKernelPageSizeBytes !== null && observedAndroidKernelPageSizeBytes > 0) {
+    return observedAndroidKernelPageSizeBytes;
+  }
+  const syncMeasured = tryMeasureAndroidKernelPageSizeBytesSync();
+  if (syncMeasured !== null) {
+    return syncMeasured;
+  }
+  if (androidKernelPageSizeMeasured) {
+    return DEFAULT_PAGE_SIZE_BYTES;
+  }
+  if (androidKernelPageSizeProbePromise) {
+    return androidKernelPageSizeProbePromise;
+  }
+  const rn = loadReactNative();
+  if (rn?.Platform?.OS?.toLowerCase() !== 'android') {
+    return DEFAULT_PAGE_SIZE_BYTES;
+  }
+
+  androidKernelPageSizeProbePromise = (async () => {
+    try {
+      const [statusText, statmText] = await Promise.all([
+        readAndroidProcFileText('file:///proc/self/status'),
+        readAndroidProcFileText('file:///proc/self/statm'),
+      ]);
+      const measured = parseKernelPageSizeFromStatusAndStatm(statusText, statmText);
+      if (measured !== null) {
+        observedAndroidKernelPageSizeBytes = measured;
+        return measured;
+      }
+
+      const smapsText = await readAndroidProcFileText('file:///proc/self/smaps', 900);
+      const smapsPageSize = parseAndroidProcSmapsKernelPageSizeBytes(smapsText);
+      if (smapsPageSize !== null) {
+        observedAndroidKernelPageSizeBytes = smapsPageSize;
+        return smapsPageSize;
+      }
+    } catch {
+      // Ignore procfs access errors and fall back safely to 4096 B.
+    } finally {
+      androidKernelPageSizeMeasured = true;
+      androidKernelPageSizeProbePromise = null;
+    }
+    return observedAndroidKernelPageSizeBytes ?? DEFAULT_PAGE_SIZE_BYTES;
+  })();
+
+  return androidKernelPageSizeProbePromise;
+}
+
+/**
+ * Resolves the kernel page size in bytes for `/proc/self/statm` page-count conversion
+ * strictly from measured kernel telemetry (`observedAndroidKernelPageSizeBytes` or explicit
+ * override), falling back to `4096` only when kernel measurement is unavailable.
+ */
+export function resolveDefaultPageSizeBytes(runtimeOverride?: {
+  os?: string;
+  apiLevel?: number | null;
+  kernelPageSizeBytes?: number | null;
+}): number {
+  const explicitKernel = runtimeOverride?.kernelPageSizeBytes;
+  if (typeof explicitKernel === 'number' && Number.isFinite(explicitKernel) && explicitKernel > 0) {
+    return explicitKernel;
+  }
+  if (
+    runtimeOverride === undefined &&
+    observedAndroidKernelPageSizeBytes !== null &&
+    observedAndroidKernelPageSizeBytes > 0
+  ) {
+    return observedAndroidKernelPageSizeBytes;
+  }
+  if (runtimeOverride === undefined) {
+    const measured = tryMeasureAndroidKernelPageSizeBytesSync();
+    if (measured !== null) {
+      return measured;
+    }
+  }
+  return DEFAULT_PAGE_SIZE_BYTES;
+}
+
 /**
  * Parses Linux `/proc/self/statm` (`<size> <resident> <shared> ...` in pages) and
  * returns resident physical memory in bytes, or `null` if unparseable.
  */
 export function parseAndroidProcStatmRssBytes(
   procStatmText: string | null | undefined,
-  pageSizeBytes = 4096,
+  pageSizeBytes?: number,
 ): number | null {
   if (typeof procStatmText !== 'string' || procStatmText.length === 0) {
     return null;
@@ -983,9 +1233,11 @@ export function parseAndroidProcStatmRssBytes(
   if (parts.length < 2) {
     return null;
   }
+  const resolvedPageSizeBytes =
+    pageSizeBytes !== undefined ? pageSizeBytes : resolveDefaultPageSizeBytes();
   const residentPages = Number(parts[1]);
-  return Number.isFinite(residentPages) && residentPages > 0 && pageSizeBytes > 0
-    ? residentPages * pageSizeBytes
+  return Number.isFinite(residentPages) && residentPages > 0 && resolvedPageSizeBytes > 0
+    ? residentPages * resolvedPageSizeBytes
     : null;
 }
 
@@ -1065,7 +1317,7 @@ export function applyAndroidProcessMemoryFallback(
 // =============================================================================
 
 type MinimalRN = {
-  Platform?: { OS?: string };
+  Platform?: { OS?: string; Version?: string | number };
   TurboModuleRegistry?: { get?: (name: string) => unknown };
   NativeModules?: Record<string, unknown>;
 };
@@ -1405,6 +1657,10 @@ async function readAndroidProcMemoryReading(
     // Priority 2 (Android 7-9 / Linux 2.6.14-4.13 where `smaps_rollup` does not exist):
     // sum exact `Pss + SwapPss` and `Private_Dirty + Private_Clean` directly from `/proc/self/smaps`.
     const smapsFullText = await readAndroidProcFileText('file:///proc/self/smaps', 900);
+    const kernelPageSize = parseAndroidProcSmapsKernelPageSizeBytes(smapsFullText);
+    if (kernelPageSize !== null) {
+      observedAndroidKernelPageSizeBytes = kernelPageSize;
+    }
     const smapsFull = parseAndroidProcSmapsFull(smapsFullText);
     if (smapsFull !== null) {
       appMemoryBytes = smapsFull.pssBytes;
@@ -1596,15 +1852,6 @@ async function probeNativeOsMemory(
     }
   }
 
-  // Ensure the native Sentry scope is initialized before reading `fetchNativeDeviceContexts()`.
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const sentrySvc = require('./sentry') as { ensureSentryInitialized?: () => void };
-    sentrySvc?.ensureSentryInitialized?.();
-  } catch {
-    // Safe fallback in environments without Sentry DSN or native bindings.
-  }
-
   const rnSentry = getRNSentryNativeModule(rn);
   const contextsPromise = fetchNativeDeviceContextsSingleFlight(rnSentry);
   const framesPromise =
@@ -1661,38 +1908,57 @@ async function probeNativeOsMemory(
 
   // Feed real physical RAM back into the runtime tier detector at most once per session
   // so <= 4 GB devices automatically enable conservative memory limits.
-  if (
-    getObservedTotalDeviceRamBytes() === null &&
-    parsed.deviceTotalRamBytes !== null &&
-    parsed.deviceTotalRamBytes > 0
-  ) {
-    reportObservedTotalDeviceRamBytes(parsed.deviceTotalRamBytes);
+  if (parsed.deviceTotalRamBytes !== null && parsed.deviceTotalRamBytes > 0) {
+    deviceTotalRamProbeCompleted = true;
+    if (getObservedTotalDeviceRamBytes() === null) {
+      reportObservedTotalDeviceRamBytes(parsed.deviceTotalRamBytes);
+    }
   }
 
   return parsed;
 }
 
-let deviceTotalRamProbeAttempted = false;
+const MAX_DEVICE_TOTAL_RAM_PROBE_ATTEMPTS = 3;
+const DEVICE_TOTAL_RAM_PROBE_RETRY_COOLDOWN_MS = 1_000;
+let deviceTotalRamProbeCompleted = false;
+let deviceTotalRamProbeAttempts = 0;
+let lastDeviceTotalRamProbeFailureAtMs = 0;
 let deviceTotalRamProbePromise: Promise<number | null> | null = null;
 
 /**
- * Safely probes `RNSentry.fetchNativeDeviceContexts()` at most once per session
- * (without native frames, disk storage, or subsystem probes) to report physical
- * device RAM into `devicePerformanceTier` early on startup.
+ * Safely probes physical device RAM (via `/proc/meminfo` on Android or
+ * `RNSentry.fetchNativeDeviceContexts()` on iOS/fallback, without native frames,
+ * disk storage, or subsystem probes) to report device RAM into `devicePerformanceTier`
+ * early on startup. Retries up to 3 bounded attempts with a short cooldown if an early
+ * probe returns `null` (e.g. before native Sentry finishes initializing on iOS).
  */
-export async function probeDeviceTotalRamOnce(): Promise<number | null> {
+export async function probeDeviceTotalRamOnce(options?: {
+  bypassCooldown?: boolean;
+}): Promise<number | null> {
   const existing = getObservedTotalDeviceRamBytes();
   if (existing !== null) {
+    deviceTotalRamProbeCompleted = true;
     return existing;
   }
   if (deviceTotalRamProbePromise) {
     return deviceTotalRamProbePromise;
   }
-  if (deviceTotalRamProbeAttempted) {
+  if (deviceTotalRamProbeCompleted) {
+    return getObservedTotalDeviceRamBytes();
+  }
+  if (deviceTotalRamProbeAttempts >= MAX_DEVICE_TOTAL_RAM_PROBE_ATTEMPTS) {
+    return getObservedTotalDeviceRamBytes();
+  }
+  if (
+    options?.bypassCooldown !== true &&
+    deviceTotalRamProbeAttempts > 0 &&
+    lastDeviceTotalRamProbeFailureAtMs > 0 &&
+    Date.now() - lastDeviceTotalRamProbeFailureAtMs < DEVICE_TOTAL_RAM_PROBE_RETRY_COOLDOWN_MS
+  ) {
     return getObservedTotalDeviceRamBytes();
   }
 
-  deviceTotalRamProbeAttempted = true;
+  deviceTotalRamProbeAttempts += 1;
   deviceTotalRamProbePromise = (async (): Promise<number | null> => {
     try {
       const rn = loadReactNative();
@@ -1704,6 +1970,7 @@ export async function probeDeviceTotalRamOnce(): Promise<number | null> {
         const memInfoText = await readAndroidProcFileText('file:///proc/meminfo');
         const totalRamBytes = parseAndroidProcMemInfoTotalBytes(memInfoText);
         if (totalRamBytes !== null && totalRamBytes > 0) {
+          deviceTotalRamProbeCompleted = true;
           if (getObservedTotalDeviceRamBytes() === null) {
             reportObservedTotalDeviceRamBytes(totalRamBytes);
           }
@@ -1725,8 +1992,14 @@ export async function probeDeviceTotalRamOnce(): Promise<number | null> {
         includeFrames: false,
         includeStorage: false,
       });
-      return native.deviceTotalRamBytes;
+      if (native.deviceTotalRamBytes !== null && native.deviceTotalRamBytes > 0) {
+        deviceTotalRamProbeCompleted = true;
+        return native.deviceTotalRamBytes;
+      }
+      lastDeviceTotalRamProbeFailureAtMs = Date.now();
+      return null;
     } catch {
+      lastDeviceTotalRamProbeFailureAtMs = Date.now();
       return null;
     } finally {
       deviceTotalRamProbePromise = null;
@@ -1738,6 +2011,31 @@ export async function probeDeviceTotalRamOnce(): Promise<number | null> {
 
 /** Most recently collected diagnostics snapshot, used to avoid Frame-0 layout jumps on revisit. */
 let lastCollectedDiagnosticsSnapshot: MemoryDiagnosticsSnapshot | null = null;
+
+let sessionTeardownCleanupBound = false;
+
+/** Releases cached diagnostics snapshot retention on session teardown/logout. */
+export function clearMemoryDiagnosticsSessionSnapshot(): void {
+  lastCollectedDiagnosticsSnapshot = null;
+}
+
+function ensureSessionTeardownCleanupBound(): void {
+  if (sessionTeardownCleanupBound) return;
+  sessionTeardownCleanupBound = true;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const sessionMod = require('../state/activeBrokerSession') as {
+      subscribeActiveBrokerSession?: (listener: (event: { type?: string }) => void) => () => void;
+    };
+    sessionMod?.subscribeActiveBrokerSession?.((event) => {
+      if (event?.type === 'transitioning' || event?.type === 'cleared') {
+        lastCollectedDiagnosticsSnapshot = null;
+      }
+    });
+  } catch {
+    // Safe fallback in isolated Node tests where activeBrokerSession is not loaded.
+  }
+}
 
 /** Scalar-only live running RAM session metrics across the current app run. */
 let liveRamSessionStats: LiveRamSessionStats = {
@@ -1823,8 +2121,14 @@ export function getLastMemoryDiagnosticsSnapshot(): MemoryDiagnosticsSnapshot | 
 
 /** Test-only reset helper for `probeDeviceTotalRamOnce()` session latch and cached snapshot. */
 export function __resetMemoryDiagnosticsProbeForTests(): void {
-  deviceTotalRamProbeAttempted = false;
+  deviceTotalRamProbeCompleted = false;
+  deviceTotalRamProbeAttempts = 0;
+  lastDeviceTotalRamProbeFailureAtMs = 0;
   deviceTotalRamProbePromise = null;
+  observedAndroidKernelPageSizeBytes = null;
+  androidKernelPageSizeSyncAttempted = false;
+  androidKernelPageSizeMeasured = false;
+  androidKernelPageSizeProbePromise = null;
   inFlightNativeDeviceContextsPromise = null;
   inFlightLiveRamSamplePromise = null;
   lastCollectedDiagnosticsSnapshot = null;
@@ -2008,7 +2312,9 @@ function collectSubsystemMemoryStats(): SubsystemsMemoryStats {
     const sbStats = sidebarMod?.getSidebarDestinationHostDiagnostics?.();
     if (sbStats) {
       stats.sidebarMountedCount = sbStats.mountedCount;
-      stats.sidebarMountedDestinations = sbStats.mountedDestinations;
+      stats.sidebarMountedDestinations = Array.isArray(sbStats.mountedDestinations)
+        ? [...sbStats.mountedDestinations]
+        : [];
       stats.sidebarActiveDestination = sbStats.activeDestination;
     }
   } catch {
@@ -2214,6 +2520,7 @@ export async function collectMemoryDiagnosticsSnapshot(
     },
   };
 
+  ensureSessionTeardownCleanupBound();
   recordLiveRamObservation(snapshot.native.appMemoryBytes, capturedAtMs);
   lastCollectedDiagnosticsSnapshot = snapshot;
   for (const listener of snapshotSubscribers) {

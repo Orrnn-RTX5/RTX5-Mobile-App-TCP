@@ -80,8 +80,8 @@
 // key the whole app uses to find a symbol.
 import { normalizeQuoteSymbolKey, normalizeSymbol } from '../../domain/symbols';
 
-// Picks the best time field of a message (see quoteTimestamp.ts).
-import { coerceQuoteTimestampCandidate, resolveQuoteTickTimestamp } from './quoteTimestamp';
+// Coerces a raw timestamp value (see quoteTimestamp.ts).
+import { coerceQuoteTimestampCandidate } from './quoteTimestamp';
 
 // ----------------------------------------------------------------------------
 // SECTION 2: RESULT TYPES
@@ -605,27 +605,50 @@ const EMPTY_RAW_KEYS: string[] = [];
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 
+const EMPTY_RECORD: Record<string, unknown> = Object.freeze({});
+const SINGLE_CANDIDATE_RECORDS: Record<string, unknown>[] = [EMPTY_RECORD];
+const EMPTY_VOLUME_FIELDS: ExtractedBackendQuoteVolumeFields = Object.freeze({});
+
+const releaseSingleCandidateRecord = (): void => {
+  SINGLE_CANDIDATE_RECORDS[0] = EMPTY_RECORD;
+};
+
 // Makes the list of all objects inside a message where price fields may be.
 // Servers wrap the price in different ways, for example the price can be at
 // the top, inside a quote object, or inside a data object that holds a tick
 // object. The order of the list is the order of search: the top first.
+// Fast path: flat ticks (the common `/ws/feed` shape) reuse a preallocated
+// 1-element view with zero array allocation.
 const getCandidateRecords = (input: Record<string, unknown>): Record<string, unknown>[] => {
-  const records: Record<string, unknown>[] = [input];
-
   // One level deep: objects under the common wrapper names.
   const nestedQuote = asRecord(input.quote);
-  if (nestedQuote) records.push(nestedQuote);
   const nestedData = asRecord(input.data);
-  if (nestedData) records.push(nestedData);
   const nestedPayload = asRecord(input.payload);
-  if (nestedPayload) records.push(nestedPayload);
   const nestedTick = asRecord(input.tick);
-  if (nestedTick) records.push(nestedTick);
   const nestedPrice = asRecord(input.price);
-  if (nestedPrice) records.push(nestedPrice);
   const nestedMessage = asRecord(input.message);
-  if (nestedMessage) records.push(nestedMessage);
   const nestedEvent = asRecord(input.event);
+
+  if (
+    !nestedQuote &&
+    !nestedData &&
+    !nestedPayload &&
+    !nestedTick &&
+    !nestedPrice &&
+    !nestedMessage &&
+    !nestedEvent
+  ) {
+    SINGLE_CANDIDATE_RECORDS[0] = input;
+    return SINGLE_CANDIDATE_RECORDS;
+  }
+
+  const records: Record<string, unknown>[] = [input];
+  if (nestedQuote) records.push(nestedQuote);
+  if (nestedData) records.push(nestedData);
+  if (nestedPayload) records.push(nestedPayload);
+  if (nestedTick) records.push(nestedTick);
+  if (nestedPrice) records.push(nestedPrice);
+  if (nestedMessage) records.push(nestedMessage);
   if (nestedEvent) records.push(nestedEvent);
 
   // Two levels deep: a quote, tick or price object inside the data object.
@@ -662,12 +685,25 @@ const pickFirstValue = (
   records: Record<string, unknown>[],
   keys: readonly string[],
 ): unknown => {
+  const keyLen = keys.length;
+  if (records.length === 1) {
+    const record = records[0];
+    for (let k = 0; k < keyLen; k += 1) {
+      const value = record[keys[k]];
+      if (value !== undefined && value !== null && value !== '') {
+        return value;
+      }
+    }
+    return undefined;
+  }
+
   // For each place to look, from the top of the message down...
-  for (const record of records) {
+  for (let r = 0; r < records.length; r += 1) {
+    const record = records[r];
     // ...try each field name, most common name first.
-    for (const key of keys) {
+    for (let k = 0; k < keyLen; k += 1) {
       // Read the field.
-      const value = record[key];
+      const value = record[keys[k]];
 
       // A real value: stop the search and return it.
       if (value !== undefined && value !== null && value !== '') {
@@ -688,9 +724,30 @@ const pickFirstTimestampValue = (
   records: Record<string, unknown>[],
   keys: readonly string[],
 ): number | undefined => {
-  for (const key of keys) {
-    for (const record of records) {
-      const coerced = coerceQuoteTimestampCandidate(record[key]);
+  const keyLen = keys.length;
+  if (records.length === 1) {
+    const record = records[0];
+    for (let k = 0; k < keyLen; k += 1) {
+      const raw = record[keys[k]];
+      if (raw === undefined || raw === null || raw === 0 || raw === '') {
+        continue;
+      }
+      const coerced = coerceQuoteTimestampCandidate(raw);
+      if (coerced !== null) {
+        return coerced;
+      }
+    }
+    return undefined;
+  }
+
+  for (let k = 0; k < keyLen; k += 1) {
+    const key = keys[k];
+    for (let r = 0; r < records.length; r += 1) {
+      const raw = records[r][key];
+      if (raw === undefined || raw === null || raw === 0 || raw === '') {
+        continue;
+      }
+      const coerced = coerceQuoteTimestampCandidate(raw);
       if (coerced !== null) {
         return coerced;
       }
@@ -959,6 +1016,10 @@ const pickPreferredVolumeFields = (
     volume = tickVolume ?? legacyVolume ?? realVolume;
   }
 
+  if (volume === undefined && tickVolume === undefined && realVolume === undefined) {
+    return EMPTY_VOLUME_FIELDS;
+  }
+
   const out: ExtractedBackendQuoteVolumeFields = {};
   if (volume !== undefined) out.volume = volume;
   if (tickVolume !== undefined) out.tickVolume = tickVolume;
@@ -981,8 +1042,15 @@ export const extractBackendQuoteVolumeFields = (
     return {};
   }
 
-  const metricRecords = withSessionRecords(getCandidateRecords(input));
-  return pickPreferredVolumeFields(metricRecords);
+  const records = getCandidateRecords(input);
+  try {
+    const metricRecords = withSessionRecords(records);
+    return pickPreferredVolumeFields(metricRecords);
+  } finally {
+    if (records === SINGLE_CANDIDATE_RECORDS) {
+      releaseSingleCandidateRecord();
+    }
+  }
 };
 
 /**
@@ -1009,54 +1077,33 @@ const resolveTimestamp = (
 
 // The answer: the time (or null) and where it came from.
 ): { timestamp: number | null; timestampSource: NormalizedQuoteFeedUpdate['timestampSource'] } => {
-  // Try to find a time inside the message itself. Using `pickFirstTimestampValue`
-  // guarantees that zeroed/false fields (such as SuperAdmin `lp_timestamp: 0`)
-  // never short-circuit valid timestamps in subsequent keys.
-  const fromFeed = resolveQuoteTickTimestamp({
-    // A general time field (unit not known for sure).
-    timestamp: pickFirstTimestampValue(records, TIMESTAMP_KEYS),
-
-    // LP / provider / explicit quote millisecond timestamps.
-    timestampMs: pickFirstTimestampValue(records, TIMESTAMP_MS_KEYS),
-
-    // /ws/feed `time` is Unix seconds (scaled later by
-    // normalizeQuoteTickTimestampToMs); millisecond quote fields above win.
-    time: pickFirstTimestampValue(records, TIME_KEYS),
-
-    // Tick time fields that are clearly in milliseconds.
-    timeMs: pickFirstTimestampValue(records, TIME_MS_KEYS),
-
-    // Very short names some servers use for the time.
-    t: pickFirstTimestampValue(records, SHORT_TIME_KEYS),
-
-    // Immutable bridge/hub ingest receipt timestamps (SuperAdmin `receive_timestamp`
-    // and `source_timestamp`, Broker `hub_ingest_timestamp`).
-    ingestTimeMs: pickFirstTimestampValue(records, INGEST_TIME_MS_KEYS),
-    ingestTime: pickFirstTimestampValue(records, INGEST_TIME_KEYS),
-
-    // The time of the last price the server saw for this symbol.
-    lastTickAt: pickFirstTimestampValue(records, LAST_TICK_AT_KEYS),
-
-    // Server/publish clock fields: observability only, never allowed to
-    // override a real quote or ingest timestamp on snapshots/replays.
-    serverTime: pickFirstTimestampValue(records, SERVER_TIME_KEYS),
-    serverTimeMs: pickFirstTimestampValue(records, SERVER_TIME_MS_KEYS),
-  });
+  // Short-circuit in the exact priority order of `resolveQuoteTickTimestamp`:
+  //   1. Explicit ms quote/LP timestamps (`TIMESTAMP_MS_KEYS`, `TIME_MS_KEYS`)
+  //   2. General quote timestamps (`TIMESTAMP_KEYS`, `TIME_KEYS`, `SHORT_TIME_KEYS`)
+  //   3. Immutable bridge/hub ingest timestamps (`INGEST_TIME_MS_KEYS`, `INGEST_TIME_KEYS`)
+  //   4. Last-tick metadata and server/publish clocks (`LAST_TICK_AT_KEYS`, `SERVER_TIME_MS_KEYS`, `SERVER_TIME_KEYS`)
+  // Avoids evaluating remaining key lists and allocating an intermediate payload object/array.
+  const fromFeed =
+    pickFirstTimestampValue(records, TIMESTAMP_MS_KEYS) ??
+    pickFirstTimestampValue(records, TIME_MS_KEYS) ??
+    pickFirstTimestampValue(records, TIMESTAMP_KEYS) ??
+    pickFirstTimestampValue(records, TIME_KEYS) ??
+    pickFirstTimestampValue(records, SHORT_TIME_KEYS) ??
+    pickFirstTimestampValue(records, INGEST_TIME_MS_KEYS) ??
+    pickFirstTimestampValue(records, INGEST_TIME_KEYS) ??
+    pickFirstTimestampValue(records, LAST_TICK_AT_KEYS) ??
+    pickFirstTimestampValue(records, SERVER_TIME_MS_KEYS) ??
+    pickFirstTimestampValue(records, SERVER_TIME_KEYS);
 
   // The message had a usable time: use it and say it came from the feed.
-  if (fromFeed !== null) {
+  if (fromFeed !== undefined) {
     return { timestamp: fromFeed, timestampSource: 'feed' };
   }
 
-  // No time in the message. Ask the same helper with no fields at all, so
-  // it simply gives back the fallback time (or null).
-  const fallback = resolveQuoteTickTimestamp({}, fallbackMs);
-
-  // No fallback either: the time is unknown. Otherwise use the fallback and
-  // say it is the receive time, not the real price time.
-  return fallback === null
+  // No time in the message: use fallbackMs directly (matching resolveQuoteTickTimestamp({}, fallbackMs)).
+  return fallbackMs === null
     ? { timestamp: null, timestampSource: 'missing' }
-    : { timestamp: fallback, timestampSource: 'received_at' };
+    : { timestamp: fallbackMs, timestampSource: 'received_at' };
 };
 
 // ----------------------------------------------------------------------------
@@ -1081,191 +1128,196 @@ export const normalizeQuoteTickPayload = (
 
   // Step 2: all the places inside the message where fields may be.
   const records = getCandidateRecords(input);
+  try {
+    // Step 3: find the symbol. First from a symbol field...
+    const explicitSymbol = pickFirstValue(records, SYMBOL_KEYS);
 
-  // Step 3: find the symbol. First from a symbol field...
-  const explicitSymbol = pickFirstValue(records, SYMBOL_KEYS);
+    // ...and only fall back to a channel name when no symbol field is present.
+    const channelSymbol = explicitSymbol !== undefined
+      ? ''
+      : extractSymbolFromChannel(pickFirstValue(records, CHANNEL_KEYS));
 
-  // ...and only fall back to a channel name when no symbol field is present.
-  const channelSymbol = explicitSymbol !== undefined
-    ? ''
-    : extractSymbolFromChannel(pickFirstValue(records, CHANNEL_KEYS));
+    // Use the symbol field when it exists, else the channel symbol. Turn it
+    // into text and clean it (trim, upper case, no slash or space).
+    const rawSymbol = normalizeQuoteSymbolKey(String(explicitSymbol ?? channelSymbol ?? ''));
 
-  // Use the symbol field when it exists, else the channel symbol. Turn it
-  // into text and clean it (trim, upper case, no slash or space).
-  const rawSymbol = normalizeQuoteSymbolKey(String(explicitSymbol ?? channelSymbol ?? ''));
+    // The app's standard key for this symbol.
+    const symbol = normalizeSymbol(rawSymbol);
 
-  // The app's standard key for this symbol.
-  const symbol = normalizeSymbol(rawSymbol);
+    // No symbol at all: we cannot know whose price this is. Fail.
+    if (!symbol) {
+      return { ok: false, reason: 'missing_symbol', rawKeys: Object.keys(input) };
+    }
 
-  // No symbol at all: we cannot know whose price this is. Fail.
-  if (!symbol) {
-    return { ok: false, reason: 'missing_symbol', rawKeys: Object.keys(input) };
+    // Step 4: the server says it has no price for this symbol (in either
+    // spelling of that field). This is a normal case, not a broken message.
+    // Snapshot entries for unknown/unquoted symbols carry has_quote:false and no
+    // bid/ask. They are expected, so report them apart from malformed ticks.
+    if (input.has_quote === false || input.hasQuote === false) {
+      return { ok: false, reason: 'no_quote', rawKeys: Object.keys(input) };
+    }
+
+    // Step 5: read the sell price (a positive number, or null).
+    const bid = toFinitePrice(pickFirstValue(records, BID_KEYS));
+
+    // Read the raw buy price value...
+    const rawAsk = pickFirstValue(records, ASK_KEYS);
+
+    // ...and turn it into a positive number (or null).
+    const ask = toFinitePrice(rawAsk);
+
+    // Both prices are needed, and the buy price can never be below the sell
+    // price. A price like that would be wrong on screen and in trading. Fail.
+    if (bid === null || ask === null || ask < bid) {
+      return { ok: false, reason: 'missing_bid_ask', rawKeys: Object.keys(input) };
+    }
+
+    // Step 6: the optional facts.
+    // The last traded price (a positive number), or undefined.
+    const last = toFinitePrice(pickFirstValue(records, LAST_KEYS)) ?? undefined;
+
+    // For the daily facts also look inside the session objects.
+    const metricRecords = withSessionRecords(records);
+
+    // Today's first price (any real number).
+    const dailyOpen = toFiniteOptionalNumber(pickFirstValue(metricRecords, OPEN_KEYS));
+
+    // Yesterday's last price (only when known, so zero is dropped).
+    const previousClose = toKnownPreviousClose(pickFirstValue(metricRecords, PREVIOUS_CLOSE_KEYS));
+
+    // /ws/feed has no top-level high/low: daily extremes come from
+    // session.high_bid / session.low_bid, reached through metricRecords.
+    // Today's highest and lowest price (above zero only), plus side-specific extremes and 24h range.
+    const bidHigh = toPositiveOptionalNumber(pickFirstValue(metricRecords, BID_HIGH_KEYS));
+    const bidLow = toPositiveOptionalNumber(pickFirstValue(metricRecords, BID_LOW_KEYS));
+    const askHigh = toPositiveOptionalNumber(pickFirstValue(metricRecords, ASK_HIGH_KEYS));
+    const askLow = toPositiveOptionalNumber(pickFirstValue(metricRecords, ASK_LOW_KEYS));
+    const high24h = toPositiveOptionalNumber(pickFirstValue(metricRecords, HIGH_24H_KEYS));
+    const low24h = toPositiveOptionalNumber(pickFirstValue(metricRecords, LOW_24H_KEYS));
+    const high = toPositiveOptionalNumber(pickFirstValue(metricRecords, HIGH_KEYS)) ?? high24h;
+    const low = toPositiveOptionalNumber(pickFirstValue(metricRecords, LOW_KEYS)) ?? low24h;
+
+    // Today's change in percent and absolute change (may be negative).
+    const changePct = toFiniteOptionalNumber(pickFirstValue(metricRecords, CHANGE_KEYS));
+    const dailyChange = toFiniteOptionalNumber(pickFirstValue(metricRecords, DAILY_CHANGE_KEYS));
+
+    // Top-of-book bid/ask volume (zero or more).
+    const bidVolume = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, BID_VOLUME_KEYS));
+    const askVolume = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, ASK_VOLUME_KEYS));
+
+    // The spread as sent by the server.
+    const spread = toFiniteOptionalNumber(pickFirstValue(metricRecords, SPREAD_KEYS));
+
+    // The volume fields (zero or more).
+    // Backend volume/tick_volume/real_volume may be absent, but should never be negative.
+    const volumeFields = pickPreferredVolumeFields(metricRecords);
+    const volume = volumeFields.volume;
+
+    // The number of decimals of a price.
+    const digits = toFiniteOptionalNumber(pickFirstValue(metricRecords, DIGITS_KEYS));
+
+    // The smallest price step and the smallest allowed price move (above zero).
+    const point = toPositiveOptionalNumber(pickFirstValue(metricRecords, POINT_KEYS));
+    const tickSize = toPositiveOptionalNumber(pickFirstValue(metricRecords, TICK_SIZE_KEYS));
+
+    // The tick counter (a number when safe, else text).
+    const sequence = parseQuoteSequence(pickFirstValue(metricRecords, SEQUENCE_KEYS));
+
+    // Text facts: market state, tick id, price provider, trusted owner, and backend stale/state reason.
+    const marketState = toCleanString(pickFirstValue(metricRecords, MARKET_STATE_KEYS));
+    const tickId = toCleanString(pickFirstValue(metricRecords, TICK_ID_KEYS));
+    const source = toCleanString(pickFirstValue(metricRecords, SOURCE_KEYS));
+    const authority = toCleanString(pickFirstValue(metricRecords, AUTHORITY_KEYS));
+    const staleReason = toCleanString(pickFirstValue(metricRecords, STALE_REASON_KEYS));
+
+    // Monotonic backend source revision (positive safe integer; 0 means unset/unmanaged in Go omitempty).
+    const rawSourceRevision = toPositiveOptionalNumber(pickFirstValue(metricRecords, SOURCE_REVISION_KEYS));
+    const sourceRevision =
+      rawSourceRevision !== undefined && Number.isSafeInteger(rawSourceRevision)
+        ? rawSourceRevision
+        : undefined;
+
+    // Yes/no facts from the backend response:
+    // - `stale` falls back to `!fresh` when the backend sends `fresh` without `stale`.
+    // - `source_mismatch: true` always forces `tradable: false` (matching `feed_hub.go` & `feed_snapshot.go`).
+    const explicitStale = toOptionalBoolean(pickFirstValue(metricRecords, STALE_KEYS));
+    const fresh = toOptionalBoolean(pickFirstValue(metricRecords, FRESH_KEYS));
+    const stale = explicitStale !== undefined ? explicitStale : fresh !== undefined ? !fresh : undefined;
+
+    // Is the price incomplete?
+    const degraded = toOptionalBoolean(pickFirstValue(metricRecords, DEGRADED_KEYS));
+
+    // Did the backend report a source authority mismatch?
+    const sourceMismatch = toOptionalBoolean(pickFirstValue(metricRecords, SOURCE_MISMATCH_KEYS));
+
+    // May the price be used to trade?
+    const explicitTradable = toOptionalBoolean(pickFirstValue(metricRecords, TRADABLE_KEYS));
+    const tradable = sourceMismatch === true ? false : explicitTradable;
+
+    // How old the server says the price is, in ms and in seconds (zero or more).
+    const ageMs = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, AGE_MS_KEYS));
+    const ageSec = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, AGE_SEC_KEYS));
+
+    // Step 7: the price time and where it came from. Only the normal places
+    // are searched here, not the session objects (a session time is not the
+    // time of this price).
+    const resolvedTimestamp = resolveTimestamp(records, fallbackTimestampMs);
+
+    // Step 8: return the clean update using direct property writes (no conditional spreads).
+    const update: NormalizedQuoteFeedUpdate = {
+      symbol,
+      rawSymbol,
+      bid,
+      ask,
+      last,
+      open: dailyOpen,
+      dailyOpen,
+      previousClose,
+      high,
+      low,
+      changePct,
+      spread,
+      volume,
+      digits,
+      point,
+      tickSize,
+      sequence,
+      tickId,
+      source,
+      authority,
+      stale,
+      degraded,
+      tradable,
+      ageMs,
+      ageSec,
+      timestamp: resolvedTimestamp.timestamp,
+      timestampSource: resolvedTimestamp.timestampSource,
+      rawKeys: EMPTY_RAW_KEYS,
+    };
+
+    if (bidHigh !== undefined) update.bidHigh = bidHigh;
+    if (bidLow !== undefined) update.bidLow = bidLow;
+    if (askHigh !== undefined) update.askHigh = askHigh;
+    if (askLow !== undefined) update.askLow = askLow;
+    if (high24h !== undefined) update.high24h = high24h;
+    if (low24h !== undefined) update.low24h = low24h;
+    if (dailyChange !== undefined) update.dailyChange = dailyChange;
+    if (volumeFields.tickVolume !== undefined) update.tickVolume = volumeFields.tickVolume;
+    if (volumeFields.realVolume !== undefined) update.realVolume = volumeFields.realVolume;
+    if (bidVolume !== undefined) update.bidVolume = bidVolume;
+    if (askVolume !== undefined) update.askVolume = askVolume;
+    if (marketState !== undefined) update.marketState = marketState;
+    if (sourceRevision !== undefined) update.sourceRevision = sourceRevision;
+    if (sourceMismatch !== undefined) update.sourceMismatch = sourceMismatch;
+    if (staleReason !== undefined) update.staleReason = staleReason;
+
+    return {
+      ok: true,
+      update,
+    };
+  } finally {
+    if (records === SINGLE_CANDIDATE_RECORDS) {
+      releaseSingleCandidateRecord();
+    }
   }
-
-  // Step 4: the server says it has no price for this symbol (in either
-  // spelling of that field). This is a normal case, not a broken message.
-  // Snapshot entries for unknown/unquoted symbols carry has_quote:false and no
-  // bid/ask. They are expected, so report them apart from malformed ticks.
-  if (input.has_quote === false || input.hasQuote === false) {
-    return { ok: false, reason: 'no_quote', rawKeys: Object.keys(input) };
-  }
-
-  // Step 5: read the sell price (a positive number, or null).
-  const bid = toFinitePrice(pickFirstValue(records, BID_KEYS));
-
-  // Read the raw buy price value...
-  const rawAsk = pickFirstValue(records, ASK_KEYS);
-
-  // ...and turn it into a positive number (or null).
-  const ask = toFinitePrice(rawAsk);
-
-  // Both prices are needed, and the buy price can never be below the sell
-  // price. A price like that would be wrong on screen and in trading. Fail.
-  if (bid === null || ask === null || ask < bid) {
-    return { ok: false, reason: 'missing_bid_ask', rawKeys: Object.keys(input) };
-  }
-
-  // Step 6: the optional facts.
-  // The last traded price (a positive number), or undefined.
-  const last = toFinitePrice(pickFirstValue(records, LAST_KEYS)) ?? undefined;
-
-  // For the daily facts also look inside the session objects.
-  const metricRecords = withSessionRecords(records);
-
-  // Today's first price (any real number).
-  const dailyOpen = toFiniteOptionalNumber(pickFirstValue(metricRecords, OPEN_KEYS));
-
-  // Yesterday's last price (only when known, so zero is dropped).
-  const previousClose = toKnownPreviousClose(pickFirstValue(metricRecords, PREVIOUS_CLOSE_KEYS));
-
-  // /ws/feed has no top-level high/low: daily extremes come from
-  // session.high_bid / session.low_bid, reached through metricRecords.
-  // Today's highest and lowest price (above zero only), plus side-specific extremes and 24h range.
-  const bidHigh = toPositiveOptionalNumber(pickFirstValue(metricRecords, BID_HIGH_KEYS));
-  const bidLow = toPositiveOptionalNumber(pickFirstValue(metricRecords, BID_LOW_KEYS));
-  const askHigh = toPositiveOptionalNumber(pickFirstValue(metricRecords, ASK_HIGH_KEYS));
-  const askLow = toPositiveOptionalNumber(pickFirstValue(metricRecords, ASK_LOW_KEYS));
-  const high24h = toPositiveOptionalNumber(pickFirstValue(metricRecords, HIGH_24H_KEYS));
-  const low24h = toPositiveOptionalNumber(pickFirstValue(metricRecords, LOW_24H_KEYS));
-  const high = toPositiveOptionalNumber(pickFirstValue(metricRecords, HIGH_KEYS)) ?? high24h;
-  const low = toPositiveOptionalNumber(pickFirstValue(metricRecords, LOW_KEYS)) ?? low24h;
-
-  // Today's change in percent and absolute change (may be negative).
-  const changePct = toFiniteOptionalNumber(pickFirstValue(metricRecords, CHANGE_KEYS));
-  const dailyChange = toFiniteOptionalNumber(pickFirstValue(metricRecords, DAILY_CHANGE_KEYS));
-
-  // Top-of-book bid/ask volume (zero or more).
-  const bidVolume = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, BID_VOLUME_KEYS));
-  const askVolume = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, ASK_VOLUME_KEYS));
-
-  // The spread as sent by the server.
-  const spread = toFiniteOptionalNumber(pickFirstValue(metricRecords, SPREAD_KEYS));
-
-  // The volume fields (zero or more).
-  // Backend volume/tick_volume/real_volume may be absent, but should never be negative.
-  const volumeFields = pickPreferredVolumeFields(metricRecords);
-  const volume = volumeFields.volume;
-
-  // The number of decimals of a price.
-  const digits = toFiniteOptionalNumber(pickFirstValue(metricRecords, DIGITS_KEYS));
-
-  // The smallest price step and the smallest allowed price move (above zero).
-  const point = toPositiveOptionalNumber(pickFirstValue(metricRecords, POINT_KEYS));
-  const tickSize = toPositiveOptionalNumber(pickFirstValue(metricRecords, TICK_SIZE_KEYS));
-
-  // The tick counter (a number when safe, else text).
-  const sequence = parseQuoteSequence(pickFirstValue(metricRecords, SEQUENCE_KEYS));
-
-  // Text facts: market state, tick id, price provider, trusted owner, and backend stale/state reason.
-  const marketState = toCleanString(pickFirstValue(metricRecords, MARKET_STATE_KEYS));
-  const tickId = toCleanString(pickFirstValue(metricRecords, TICK_ID_KEYS));
-  const source = toCleanString(pickFirstValue(metricRecords, SOURCE_KEYS));
-  const authority = toCleanString(pickFirstValue(metricRecords, AUTHORITY_KEYS));
-  const staleReason = toCleanString(pickFirstValue(metricRecords, STALE_REASON_KEYS));
-
-  // Monotonic backend source revision (positive safe integer; 0 means unset/unmanaged in Go omitempty).
-  const rawSourceRevision = toPositiveOptionalNumber(pickFirstValue(metricRecords, SOURCE_REVISION_KEYS));
-  const sourceRevision =
-    rawSourceRevision !== undefined && Number.isSafeInteger(rawSourceRevision)
-      ? rawSourceRevision
-      : undefined;
-
-  // Yes/no facts from the backend response:
-  // - `stale` falls back to `!fresh` when the backend sends `fresh` without `stale`.
-  // - `source_mismatch: true` always forces `tradable: false` (matching `feed_hub.go` & `feed_snapshot.go`).
-  const explicitStale = toOptionalBoolean(pickFirstValue(metricRecords, STALE_KEYS));
-  const fresh = toOptionalBoolean(pickFirstValue(metricRecords, FRESH_KEYS));
-  const stale = explicitStale !== undefined ? explicitStale : fresh !== undefined ? !fresh : undefined;
-
-  // Is the price incomplete?
-  const degraded = toOptionalBoolean(pickFirstValue(metricRecords, DEGRADED_KEYS));
-
-  // Did the backend report a source authority mismatch?
-  const sourceMismatch = toOptionalBoolean(pickFirstValue(metricRecords, SOURCE_MISMATCH_KEYS));
-
-  // May the price be used to trade?
-  const explicitTradable = toOptionalBoolean(pickFirstValue(metricRecords, TRADABLE_KEYS));
-  const tradable = sourceMismatch === true ? false : explicitTradable;
-
-  // How old the server says the price is, in ms and in seconds (zero or more).
-  const ageMs = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, AGE_MS_KEYS));
-  const ageSec = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, AGE_SEC_KEYS));
-
-  // Step 7: the price time and where it came from. Only the normal places
-  // are searched here, not the session objects (a session time is not the
-  // time of this price).
-  const resolvedTimestamp = resolveTimestamp(records, fallbackTimestampMs);
-
-  // Step 8: return the clean update using direct property writes (no conditional spreads).
-  const update: NormalizedQuoteFeedUpdate = {
-    symbol,
-    rawSymbol,
-    bid,
-    ask,
-    last,
-    open: dailyOpen,
-    dailyOpen,
-    previousClose,
-    high,
-    low,
-    changePct,
-    spread,
-    volume,
-    digits,
-    point,
-    tickSize,
-    sequence,
-    tickId,
-    source,
-    authority,
-    stale,
-    degraded,
-    tradable,
-    ageMs,
-    ageSec,
-    timestamp: resolvedTimestamp.timestamp,
-    timestampSource: resolvedTimestamp.timestampSource,
-    rawKeys: EMPTY_RAW_KEYS,
-  };
-
-  if (bidHigh !== undefined) update.bidHigh = bidHigh;
-  if (bidLow !== undefined) update.bidLow = bidLow;
-  if (askHigh !== undefined) update.askHigh = askHigh;
-  if (askLow !== undefined) update.askLow = askLow;
-  if (high24h !== undefined) update.high24h = high24h;
-  if (low24h !== undefined) update.low24h = low24h;
-  if (dailyChange !== undefined) update.dailyChange = dailyChange;
-  if (volumeFields.tickVolume !== undefined) update.tickVolume = volumeFields.tickVolume;
-  if (volumeFields.realVolume !== undefined) update.realVolume = volumeFields.realVolume;
-  if (bidVolume !== undefined) update.bidVolume = bidVolume;
-  if (askVolume !== undefined) update.askVolume = askVolume;
-  if (marketState !== undefined) update.marketState = marketState;
-  if (sourceRevision !== undefined) update.sourceRevision = sourceRevision;
-  if (sourceMismatch !== undefined) update.sourceMismatch = sourceMismatch;
-  if (staleReason !== undefined) update.staleReason = staleReason;
-
-  return {
-    ok: true,
-    update,
-  };
 };

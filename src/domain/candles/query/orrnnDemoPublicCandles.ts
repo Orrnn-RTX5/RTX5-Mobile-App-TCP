@@ -4,13 +4,14 @@
 // WHAT THIS FILE DOES (in simple words):
 // Defines the TanStack Query configuration (cache keys, REST fetcher, retry
 // schedule, and staleness/retention rules) for fetching public (guest) chart
-// candle histories. Keeps previously visited symbol charts in memory for the
-// whole app session (`gcTime: Infinity`) so switching back to a chart is fast.
+// candle histories. Keeps recently visited symbol charts warm for 60 seconds
+// (`gcTime: 60_000`) so rapid back-navigation is instant without pinning
+// unbounded guest histories in RAM for the whole session.
 //
 // WORDS USED:
 // - `staleTime` (30s): How long cached candles are considered fresh before a
 //   background refresh runs.
-// - `gcTime` (Infinity): How long unused cached queries stay in memory before
+// - `gcTime` (60s): How long unused cached queries stay in memory before
 //   garbage collection removes them.
 // =============================================================================
 
@@ -34,10 +35,9 @@ export const ORRNN_DEMO_PUBLIC_CANDLE_INITIAL_LIMIT = 120;
 export const ORRNN_DEMO_PUBLIC_CANDLE_LIMIT = 500;
 export const ORRNN_DEMO_PUBLIC_CANDLE_STALE_MS = 30_000;
 
-// Preserve visited public-chart histories for the lifetime of this QueryClient
-// (the app session). Staleness still triggers background refreshes, while an
-// inactive symbol is no longer discarded and forced through a cold load.
-export const ORRNN_DEMO_PUBLIC_CANDLE_GC_MS = Number.POSITIVE_INFINITY;
+// Retain inactive public-chart histories briefly (60 s) so fast tab/symbol
+// switches avoid cold loads without leaking unbounded guest series in RAM.
+export const ORRNN_DEMO_PUBLIC_CANDLE_GC_MS = 60_000;
 const PUBLIC_CANDLE_RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 10_000] as const;
 
 export type OrrnnDemoPublicCandleSelection = Readonly<{

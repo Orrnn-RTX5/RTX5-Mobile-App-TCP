@@ -4,6 +4,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
@@ -14,6 +15,7 @@ import Animated, {
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import { useTheme } from '../../../ui/theme/useTheme';
+import { FONT_SIZE, FONT_WEIGHT, TABULAR_NUMS } from '../../../ui/theme/typography';
 import { triggerReplayHapticImpact, triggerReplayHapticSelection } from '../haptics';
 import { useReplayStore } from '../useReplayStore';
 
@@ -56,7 +58,7 @@ export function formatReplayAxisDateUtc(timeSec: number | null): string {
 const PILL_WIDTH = 172;
 const QUERY_THROTTLE_MS = 40;
 
-export const ReplayBarSelectorOverlay: React.FC<ReplayBarSelectorOverlayProps> = React.memo(({
+const ReplayBarSelectorOverlayInner: React.FC<ReplayBarSelectorOverlayProps> = React.memo(({
   panelId,
   chartWidth,
   chartHeight,
@@ -67,14 +69,18 @@ export const ReplayBarSelectorOverlay: React.FC<ReplayBarSelectorOverlayProps> =
 }) => {
   const isDark = useIsDarkTheme();
   const T = useTheme();
+  const insets = useSafeAreaInsets();
 
-  const activePanelId = useReplayStore((s) => s.activePanelId);
-  const status = useReplayStore((s) => s.status);
   const previewTimeSec = useReplayStore((s) => s.previewTimeSec);
 
-  const isVisible = activePanelId === panelId && status === 'selecting';
   const safeWidth = Math.max(120, chartWidth);
   const safeHeight = Math.max(160, chartHeight);
+  const effectiveTopOffset = Math.max(topOffset, insets.top);
+  const effectiveBottomOffset = Math.max(bottomOffset, insets.bottom);
+  const minCutX = Math.max(24, insets.left + 16);
+  const maxCutX = Math.max(minCutX, safeWidth - Math.max(56, insets.right + 48));
+  const minPillX = Math.max(8, insets.left + 8);
+  const maxPillX = Math.max(minPillX, safeWidth - PILL_WIDTH - Math.max(8, insets.right + 8));
 
   const initialCutX = Math.round(safeWidth * 0.55);
   const cutXShared = useSharedValue<number>(initialCutX);
@@ -96,13 +102,12 @@ export const ReplayBarSelectorOverlay: React.FC<ReplayBarSelectorOverlayProps> =
 
   // Initialize scissors X when entering selection mode or when chart width changes
   useEffect(() => {
-    if (!isVisible) return;
     const initialX = Math.round(safeWidth * 0.55);
     cutXShared.value = initialX;
     dragStartXShared.value = initialX;
     isDraggingShared.value = false;
     onQueryTimeAtX(initialX, false);
-  }, [cutXShared, dragStartXShared, isDraggingShared, isVisible, onQueryTimeAtX, safeWidth]);
+  }, [cutXShared, dragStartXShared, isDraggingShared, onQueryTimeAtX, safeWidth]);
 
   const queryTimeAtXThrottledJs = useCallback((x: number) => {
     const now = Date.now();
@@ -144,7 +149,7 @@ export const ReplayBarSelectorOverlay: React.FC<ReplayBarSelectorOverlayProps> =
         })
         .onUpdate((event) => {
           'worklet';
-          const clampedX = Math.max(24, Math.min(safeWidth - 56, dragStartXShared.value + event.translationX));
+          const clampedX = Math.max(minCutX, Math.min(maxCutX, dragStartXShared.value + event.translationX));
           cutXShared.value = clampedX;
           const now = Date.now();
           if (now - lastQueryAtShared.value >= QUERY_THROTTLE_MS) {
@@ -161,7 +166,7 @@ export const ReplayBarSelectorOverlay: React.FC<ReplayBarSelectorOverlayProps> =
           'worklet';
           isDraggingShared.value = false;
         }),
-    [commitCutAtXJs, cutXShared, dragStartXShared, isDraggingShared, lastQueryAtShared, queryTimeAtXThrottledJs, safeWidth],
+    [commitCutAtXJs, cutXShared, dragStartXShared, isDraggingShared, lastQueryAtShared, maxCutX, minCutX, queryTimeAtXThrottledJs],
   );
 
   const shroudAnimatedStyle = useAnimatedStyle(() => ({
@@ -191,16 +196,14 @@ export const ReplayBarSelectorOverlay: React.FC<ReplayBarSelectorOverlayProps> =
     transform: [
       {
         translateX: Math.max(
-          8,
-          Math.min(safeWidth - PILL_WIDTH - 8, cutXShared.value - PILL_WIDTH / 2),
+          minPillX,
+          Math.min(maxPillX, cutXShared.value - PILL_WIDTH / 2),
         ),
       },
     ],
-  }), [safeWidth]);
+  }), [maxPillX, minPillX]);
 
-  if (!isVisible) return null;
-
-  const handleTop = topOffset + Math.max(48, Math.round(safeHeight * 0.42));
+  const handleTop = effectiveTopOffset + Math.max(48, Math.round(safeHeight * 0.42));
 
   return (
     <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.rootClip]}>
@@ -210,8 +213,8 @@ export const ReplayBarSelectorOverlay: React.FC<ReplayBarSelectorOverlayProps> =
         style={[
           styles.futureShroud,
           {
-            top: topOffset,
-            bottom: bottomOffset,
+            top: effectiveTopOffset,
+            bottom: effectiveBottomOffset,
             width: safeWidth,
             backgroundColor: isDark ? 'rgba(0, 0, 0, 0.42)' : 'rgba(15, 23, 42, 0.14)',
           },
@@ -225,8 +228,8 @@ export const ReplayBarSelectorOverlay: React.FC<ReplayBarSelectorOverlayProps> =
         style={[
           styles.cutLine,
           {
-            top: topOffset,
-            bottom: bottomOffset,
+            top: effectiveTopOffset,
+            bottom: effectiveBottomOffset,
             backgroundColor: T.accent,
           },
           cutLineAnimatedStyle,
@@ -266,7 +269,7 @@ export const ReplayBarSelectorOverlay: React.FC<ReplayBarSelectorOverlayProps> =
         style={[
           styles.timeAxisPill,
           {
-            bottom: bottomOffset + 6,
+            bottom: effectiveBottomOffset + 6,
             width: PILL_WIDTH,
             backgroundColor: T.accent,
           },
@@ -279,6 +282,14 @@ export const ReplayBarSelectorOverlay: React.FC<ReplayBarSelectorOverlayProps> =
       </Animated.View>
     </View>
   );
+});
+
+export const ReplayBarSelectorOverlay: React.FC<ReplayBarSelectorOverlayProps> = React.memo((props) => {
+  const isVisible = useReplayStore(
+    (s) => s.activePanelId === props.panelId && s.status === 'selecting',
+  );
+  if (!isVisible) return null;
+  return <ReplayBarSelectorOverlayInner {...props} />;
 });
 
 const styles = StyleSheet.create({
@@ -320,7 +331,8 @@ const styles = StyleSheet.create({
   timeAxisPill: {
     position: 'absolute',
     left: 0,
-    height: 24,
+    minHeight: 24,
+    paddingVertical: 3,
     borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
@@ -329,8 +341,8 @@ const styles = StyleSheet.create({
   },
   timeAxisPillText: {
     color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.bold,
+    fontVariant: TABULAR_NUMS,
   },
 });

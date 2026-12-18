@@ -139,22 +139,45 @@ export async function invalidateSessionQueryRoots(
   queryClient: QueryClient,
   cacheNamespace: string,
   roots: readonly string[],
+  options?: Readonly<{ refetchType?: 'active' | 'inactive' | 'all' | 'none' }>,
 ): Promise<void> {
   // Do nothing if the session that triggered the invalidation is no longer active.
   if (!isSessionQueryCacheNamespaceCurrent(cacheNamespace)) return;
 
+  const refetchType = options?.refetchType ?? 'active';
+
   // Deduplicate the root names and invalidate `[root, cacheNamespace]` in parallel.
   await Promise.all(
     [...new Set(roots)].map((root) =>
-      queryClient.invalidateQueries({ queryKey: [root, cacheNamespace] }),
+      queryClient.invalidateQueries({
+        queryKey: [root, cacheNamespace],
+        refetchType,
+      }),
     ),
   );
+}
+
+/**
+ * Removes cached queries belonging to a specific broker session namespace
+ * (used on account/broker switch so stale session caches are released immediately
+ * without wiping unrelated public/global queries).
+ */
+export function removeSessionQueries(
+  queryClient: QueryClient,
+  cacheNamespace: string,
+): void {
+  if (!cacheNamespace) return;
+  queryClient.removeQueries({
+    predicate: (query) =>
+      Array.isArray(query.queryKey) && query.queryKey[1] === cacheNamespace,
+  });
 }
 
 /** Invalidates roots for the active session without ever using a global prefix. */
 export async function invalidateCurrentSessionQueryRoots(
   queryClient: QueryClient,
   roots: readonly string[],
+  options?: Readonly<{ refetchType?: 'active' | 'inactive' | 'all' | 'none' }>,
 ): Promise<void> {
   // Look up the current session's cache namespace.
   const cacheNamespace = getCurrentSessionQueryCacheNamespace();
@@ -163,5 +186,5 @@ export async function invalidateCurrentSessionQueryRoots(
   if (!cacheNamespace) return;
 
   // Delegate to `invalidateSessionQueryRoots` with the active namespace.
-  await invalidateSessionQueryRoots(queryClient, cacheNamespace, roots);
+  await invalidateSessionQueryRoots(queryClient, cacheNamespace, roots, options);
 }

@@ -117,10 +117,10 @@ import {
   DEFAULT_CHART_DISPLAY_SETTINGS,
 } from './chartColors';
 
-// Auth persistence helpers that strip secrets, inject runtime credentials, or fail closed on restore error.
+// Auth persistence helpers that strip secrets, tag partialized snapshots, or fail closed on restore error.
 import {
   failClosedPersistedAuthState,
-  injectRuntimeCredentials,
+  markCleanPersistedPreferencesState,
   sanitizePreferenceAuthStorageValue,
 } from './authPersistence';
 
@@ -203,7 +203,12 @@ type PersistedUserPreferencesState = Omit<
 >;
 
 // Buffer of latest un-flushed preference snapshots keyed by storage name (`'rtx5-user-preferences-v2'`).
-const pendingPreferenceWrites = new Map<string, StorageValue<PersistedUserPreferencesState>>();
+const pendingPreferenceWrites = new Map<string, StorageValue<PersistedUserPreferencesState>>(),
+  preferenceWriteDebounceState: { timer: ReturnType<typeof setTimeout> | null } = { timer: null };
+
+// Tracks objects already returned by `normalizePersistedUserPreferencesState` so Zustand `merge`
+// does not run a duplicate full normalization pass when `migrate` already normalized the payload.
+const normalizedPersistedPreferenceStates = new WeakSet<object>();
 
 // In-flight queue entries per storage key so rapid updates overwrite `value` in place while an earlier write is still running.
 const queuedPreferenceWrites = new Map<string, {
@@ -795,7 +800,7 @@ export function normalizePersistedUserPreferencesState(
   }
 
   // Return the fully normalized persisted state ready to merge into `useUserPreferences`.
-  return {
+  const normalized: PersistedUserPreferencesState = {
     themeMode: nextThemeMode,
     quoteSymbols: asStringArray(state.quoteSymbols),
     quoteViewMode: isQuoteViewMode(state.quoteViewMode) ? state.quoteViewMode : 'list',
@@ -857,11 +862,17 @@ export function normalizePersistedUserPreferencesState(
     enableNews: asBoolean(state.enableNews, true),
     tradeSoundsEnabled: asBoolean(state.tradeSoundsEnabled, true),
   };
+  normalizedPersistedPreferenceStates.add(normalized);
+  return normalized;
 }
 
 // Drains `pendingPreferenceWrites`, coalesces rapid updates per storage key, strips auth secrets, and writes to AsyncStorage.
 function flushPendingPreferenceWrites() {
-  // Clear scheduled flags and cancel the 100 ms fallback timer since we are flushing now.
+  // Clear scheduled flags and cancel both the 200 ms debounce timer and 100 ms fallback timer since we are flushing now.
+  if (preferenceWriteDebounceState.timer !== null) {
+    clearTimeout(preferenceWriteDebounceState.timer);
+    preferenceWriteDebounceState.timer = null;
+  }
   preferenceWriteFlushScheduled = false;
   if (preferenceWriteFlushFallbackTimer !== null) {
     clearTimeout(preferenceWriteFlushFallbackTimer);
@@ -939,33 +950,53 @@ function flushPendingPreferenceWrites() {
 export const flushUserPreferencesPersistence = (): Promise<void> =>
   Promise.all([flushPendingPreferenceWrites(), flushPendingChartDrawingPersist()]).then(() => undefined);
 
-// Schedules `flushPendingPreferenceWrites` to run after the current UI animation frame (plus a 100 ms background timer).
+// Schedules `flushPendingPreferenceWrites` with a 200 ms trailing debounce (so continuous
+// drags/steppers do not serialize & write SQLite 60x/s) followed by post-frame scheduling
+// and a 100 ms background fallback timer.
 function schedulePreferenceWriteFlush() {
-  // No-op if a flush is already scheduled for the current frame.
-  if (preferenceWriteFlushScheduled) return;
-  preferenceWriteFlushScheduled = true;
+  if (preferenceWriteDebounceState.timer !== null) {
+    clearTimeout(preferenceWriteDebounceState.timer);
+    preferenceWriteDebounceState.timer = null;
+  }
 
-  // Prefer `requestAnimationFrame` so disk I/O runs after the UI frame paints; fall back to a 16 ms timeout in headless tests.
-  const scheduleAfterFrame =
-    typeof globalThis.requestAnimationFrame === 'function'
-      ? globalThis.requestAnimationFrame
-      : (callback: FrameRequestCallback) => setTimeout(() => callback(Date.now()), 16);
-
-  // Yield one macrotask after the animation frame so React commit & layout finish first.
-  scheduleAfterFrame(() => {
-    if (preferenceWriteFlushScheduled) {
-      setTimeout(flushPendingPreferenceWrites, 0);
+  if (preferenceWriteFlushScheduled) {
+    preferenceWriteFlushScheduled = false;
+    if (preferenceWriteFlushFallbackTimer !== null) {
+      clearTimeout(preferenceWriteFlushFallbackTimer);
+      preferenceWriteFlushFallbackTimer = null;
     }
-  });
+  }
 
-  // requestAnimationFrame can pause as soon as the app backgrounds. Keep a
-  // short timer fallback so a just-selected theme is not stranded in memory.
-  preferenceWriteFlushFallbackTimer = setTimeout(flushPendingPreferenceWrites, 100);
+  preferenceWriteDebounceState.timer = setTimeout(() => {
+    preferenceWriteDebounceState.timer = null;
+    // No-op if a flush is already scheduled for the current frame.
+    if (preferenceWriteFlushScheduled) return;
+    preferenceWriteFlushScheduled = true;
+
+    // Prefer `requestAnimationFrame` so disk I/O runs after the UI frame paints; fall back to a 16 ms timeout in headless tests.
+    const scheduleAfterFrame =
+      typeof globalThis.requestAnimationFrame === 'function'
+        ? globalThis.requestAnimationFrame
+        : (callback: FrameRequestCallback) => setTimeout(() => callback(Date.now()), 16);
+
+    // Yield one macrotask after the animation frame so React commit & layout finish first.
+    scheduleAfterFrame(() => {
+      if (preferenceWriteFlushScheduled) {
+        setTimeout(flushPendingPreferenceWrites, 0);
+      }
+    });
+
+    // requestAnimationFrame can pause as soon as the app backgrounds. Keep a
+    // short timer fallback so a just-selected theme is not stranded in memory.
+    preferenceWriteFlushFallbackTimer = setTimeout(flushPendingPreferenceWrites, 100);
+  }, 200);
+  (preferenceWriteDebounceState.timer as { unref?: () => void }).unref?.();
 }
 
 // Custom Zustand `PersistStorage` adapter that sanitizes auth tokens, migrates legacy credentials, and coalesces writes.
 const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void> = {
-  // Reads persisted preferences on cold start, migrates legacy tokens to SecureStore, and re-attaches runtime credentials.
+  // Reads persisted preferences on cold start, returns a sanitized logged-out projection immediately,
+  // and runs any legacy credential migration or secret-scrubbing rewrite in the background.
   getItem: async (name) => {
     try {
       // Reuse the pre-warmed AsyncStorage read started in `entry-classic.js` before
@@ -982,48 +1013,32 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
       const parsed = JSON.parse(value) as StorageValue<PersistedUserPreferencesState>;
       const authSnapshot = sanitizePreferenceAuthStorageValue(parsed);
       let persistedStorageValue = authSnapshot.sanitizedStorageValue;
-      let runtimeStorageValue = persistedStorageValue;
       let didFailClosedRewrite = false;
 
-      // If the persisted state was logged in with a valid account identity and broker ID, restore or migrate SecureStore credentials.
+      // Cold-start S-F2: `restoreBrokerSession()` is the sole cold-start session authority and
+      // reads SecureStore in parallel. Never block preference hydration on a sequential Keychain /
+      // Keystore XPC call; kick off legacy plain-text credential migration in the background.
       if (
         authSnapshot.shouldRestoreAuthenticatedSession &&
         authSnapshot.accountIdentity &&
         authSnapshot.brokerId
       ) {
-        let secureReadFailedTransiently = false;
-        const bundle = await migrateLegacyAuthSessionCredentials({
-          brokerId: authSnapshot.brokerId,
-          accountLogin: authSnapshot.accountIdentity.id,
-          credentials: authSnapshot.legacyCredentials,
-        }).catch(async (error) => {
-          secureReadFailedTransiently = true;
-          console.error('[UserPreferences] Secure auth restore failed transiently', error);
-          return null;
-        });
-
-        if (bundle) {
-          // Inject verified credentials into the in-memory hydration envelope only.
-          runtimeStorageValue = injectRuntimeCredentials(
-            persistedStorageValue,
-            bundle,
-            authSnapshot.accountIdentity,
-          );
-        } else if (secureReadFailedTransiently) {
-          // Keep persisted non-secret profile metadata intact on transient Keychain/Keystore
-          // errors during rapid OTA reload; `restoreBrokerSession()` remains the sole session authority.
-          runtimeStorageValue = failClosedPersistedAuthState(persistedStorageValue);
-        } else {
-          // Secure credential restore found no bundle: reset persisted and runtime auth/environment fields to logged-out defaults.
-          persistedStorageValue = failClosedPersistedAuthState(persistedStorageValue);
-          runtimeStorageValue = persistedStorageValue;
-          didFailClosedRewrite = true;
+        if (authSnapshot.legacyCredentials) {
+          const legacyBrokerId = authSnapshot.brokerId;
+          const legacyAccountLogin = authSnapshot.accountIdentity.id;
+          const legacyCredentials = authSnapshot.legacyCredentials;
+          void migrateLegacyAuthSessionCredentials({
+            brokerId: legacyBrokerId,
+            accountLogin: legacyAccountLogin,
+            credentials: legacyCredentials,
+          }).catch((error) => {
+            console.error('[UserPreferences] Background legacy auth migration failed', error);
+          });
         }
       } else {
         // Incomplete session metadata or orphaned legacy tokens: fail closed so partial auth state never hydrates.
         if (authSnapshot.shouldRestoreAuthenticatedSession || authSnapshot.legacyCredentials) {
           persistedStorageValue = failClosedPersistedAuthState(persistedStorageValue);
-          runtimeStorageValue = persistedStorageValue;
           didFailClosedRewrite = true;
         }
 
@@ -1032,17 +1047,33 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
         // broker session coordinator validates that secure pair after hydration.
       }
 
-      // If legacy secrets were stripped or fail-closed state altered the envelope, overwrite the plain AsyncStorage blob immediately.
+      // If legacy secrets were stripped or fail-closed state altered the envelope, overwrite the plain AsyncStorage blob in the background.
       if (authSnapshot.containedAuthSecrets || didFailClosedRewrite) {
-        try {
-          await AsyncStorage.setItem(name, JSON.stringify(persistedStorageValue));
-        } catch (rewriteError) {
-          // If a token-bearing legacy blob cannot be rewritten safely, remove
-          // the whole preference blob rather than leave credentials in place.
-          await AsyncStorage.removeItem(name).catch(() => undefined);
-          throw rewriteError;
-        }
+        void (async () => {
+          try {
+            await AsyncStorage.setItem(name, JSON.stringify(persistedStorageValue));
+          } catch (rewriteError) {
+            // If a token-bearing legacy blob cannot be rewritten safely, remove
+            // the whole preference blob rather than leave credentials in place.
+            await AsyncStorage.removeItem(name).catch(() => undefined);
+            console.error('[UserPreferences] Failed to rewrite sanitized preferences', rewriteError);
+          }
+        })();
       }
+
+      // Return the sanitized logged-out projection immediately without injecting runtime credentials
+      // (`restoreBrokerSession()` activates the verified session right after hydration).
+      const runtimeStorageValue = authSnapshot.shouldRestoreAuthenticatedSession
+        ? {
+            ...persistedStorageValue,
+            state: {
+              ...(persistedStorageValue.state && typeof persistedStorageValue.state === 'object'
+                ? (persistedStorageValue.state as Record<string, unknown>)
+                : {}),
+              isLoggedIn: false,
+            },
+          }
+        : persistedStorageValue;
 
       return runtimeStorageValue as StorageValue<PersistedUserPreferencesState>;
     } catch (error) {
@@ -1078,7 +1109,7 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
 
 // Projects `UserPreferencesState` down to the serializable `PersistedUserPreferencesState` fields (omitting runtime auth tokens).
 function partializeUserPreferences(state: UserPreferencesState): PersistedUserPreferencesState {
-  return {
+  return markCleanPersistedPreferencesState({
     themeMode: state.themeMode,
     quoteSymbols: state.quoteSymbols,
     quoteViewMode: state.quoteViewMode,
@@ -1139,7 +1170,7 @@ function partializeUserPreferences(state: UserPreferencesState): PersistedUserPr
     biometricLockEnabled: state.biometricLockEnabled,
     enableNews: state.enableNews,
     tradeSoundsEnabled: state.tradeSoundsEnabled,
-  };
+  });
 }
 
 export const useUserPreferences = create<UserPreferencesState>()(
@@ -1655,7 +1686,15 @@ export const useUserPreferences = create<UserPreferencesState>()(
         }),
 
       // UI Action: Selects a preset History date filter and clears custom `historyFromMs`/`historyToMs` bounds.
-      setHistoryRange: (range) => set({ historyRange: range, historyFromMs: null, historyToMs: null }),
+      setHistoryRange: (range) => {
+        if (typeof get === 'function') {
+          const current = get();
+          if (current.historyRange === range && current.historyFromMs === null && current.historyToMs === null) {
+            return;
+          }
+        }
+        set({ historyRange: range, historyFromMs: null, historyToMs: null });
+      },
 
       // UI Action: Saves custom History start/end millisecond bounds (and optional range label) in one update.
       setHistoryDateRange: (fromMs, toMs, range) => set({
@@ -1733,15 +1772,22 @@ export const useUserPreferences = create<UserPreferencesState>()(
 
       // UI Action: Updates a single chart color property and switches `chartColorScheme` to `'custom'`.
       setChartColor: (key, color) =>
-        set((state) => ({
-          chartColorScheme: 'custom',
-          chartColors: { ...state.chartColors, [key]: color },
-        })),
+        set((state) => (
+          state.chartColorScheme === 'custom' && state.chartColors[key] === color
+            ? state
+            : {
+              chartColorScheme: 'custom',
+              chartColors: { ...state.chartColors, [key]: color },
+            }
+        )),
 
       // UI Action: Updates a single boolean property inside `chartDisplay`, keeping
       // `chartViewportShowVolumePane` synchronized with tick/real volume toggles.
       setChartDisplaySetting: (key, value) =>
         set((state) => {
+          if (state.chartDisplay[key] === value) {
+            return state;
+          }
           const nextChartDisplay = { ...state.chartDisplay, [key]: value };
           return {
             chartDisplay: nextChartDisplay,
@@ -1756,7 +1802,8 @@ export const useUserPreferences = create<UserPreferencesState>()(
         }),
 
       // Action: Updates the `hasHydrated` readiness flag.
-      setHasHydrated: (hydrated) => set({ hasHydrated: hydrated }),
+      setHasHydrated: (hydrated) =>
+        set((state) => (state.hasHydrated === hydrated ? state : { hasHydrated: hydrated })),
 
       // UI Action: Partially updates `accountDetails` while preserving existing runtime credentials if `updates.credentials` is omitted.
       updateAccountDetails: (updates) =>
@@ -1788,10 +1835,12 @@ export const useUserPreferences = create<UserPreferencesState>()(
       // Upgrade persisted state from older schema versions via `normalizePersistedUserPreferencesState`.
       migrate: (persistedState, version) => normalizePersistedUserPreferencesState(persistedState, version),
 
-      // Normalize persisted state again during merge so same-version malformed payloads are also sanitized.
+      // Normalize persisted state during merge unless `migrate` already produced a normalized snapshot.
       merge: (persistedState, currentState) => ({
         ...currentState,
-        ...normalizePersistedUserPreferencesState(persistedState),
+        ...(persistedState && typeof persistedState === 'object' && normalizedPersistedPreferenceStates.has(persistedState as object)
+          ? (persistedState as Partial<PersistedUserPreferencesState>)
+          : normalizePersistedUserPreferencesState(persistedState)),
       }),
 
       // Lifecycle hook invoked when AsyncStorage hydration finishes: syncs theme mode and completes chart drawing restoration.

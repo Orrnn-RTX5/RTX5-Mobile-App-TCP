@@ -83,12 +83,13 @@ export function decodeHtmlEntities(input: string): string {
 }
 
 const TABLE_CELL_SEP_TOKEN = '\uE000';
+const TABLE_CELL_SEP_RE = /\uE000/g;
 
 function cleanRenderedText(value: string, singleLine: boolean): string {
   const normalized = value.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
   if (singleLine) {
     return normalized
-      .replace(new RegExp(TABLE_CELL_SEP_TOKEN, 'g'), ' ')
+      .replace(TABLE_CELL_SEP_RE, ' ')
       .replace(/\s+/g, ' ')
       .trim();
   }
@@ -98,7 +99,7 @@ function cleanRenderedText(value: string, singleLine: boolean): string {
       line
         .replace(/[ \t]+/g, ' ')
         .trim()
-        .replace(new RegExp(TABLE_CELL_SEP_TOKEN, 'g'), '  '),
+        .replace(TABLE_CELL_SEP_RE, '  '),
     )
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')

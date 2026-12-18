@@ -106,12 +106,23 @@ export function scheduleActionLatencyCheck(
   timeoutHandle = setTimeout(settle, Math.min(16, Math.max(0, budgetMs)));
 }
 
+// Dynamic gate so production builds skip `performance.now()` on every tap while tests
+// toggling `__DEV__` / `EXPO_PUBLIC_ENABLE_ACTION_LATENCY_LOGS` continue working seamlessly.
+const isActionLatencyProfilingEnabled = (): boolean =>
+  typeof __DEV__ !== 'undefined' &&
+  __DEV__ &&
+  typeof process !== 'undefined' &&
+  process.env.EXPO_PUBLIC_ENABLE_ACTION_LATENCY_LOGS === 'true';
+
 // Runs a UI action synchronously and schedules a first-frame latency check afterwards.
 export function runImmediateAction<T>(
   label: string,
   action: () => T,
   budgetMs = APP_ACTION_MAX_LATENCY_MS,
 ): T {
+  if (!isActionLatencyProfilingEnabled()) {
+    return action();
+  }
   const startedAtMs = getInteractionNow();
   try {
     return action();

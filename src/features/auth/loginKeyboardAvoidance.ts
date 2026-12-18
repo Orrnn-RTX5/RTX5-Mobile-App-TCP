@@ -46,10 +46,11 @@ export const LOGIN_KEYBOARD_SCROLL_EPSILON_PX = 3;
 
 /**
  * Computes the visible bottom-docked iOS keyboard height from UIKit
- * `endCoordinates`. Matches the battle-tested rules in `AndroidKeyboardInsetHost`:
+ * `endCoordinates`. Matches the pure geometric rules in `AndroidKeyboardInsetHost`:
  * - When UIKit reports `screenY >= windowHeight` (closing/hidden), returns 0.
- * - On iPad (`windowWidth >= 600`), floating (`width < 72%`) and undocked/split
- *   keyboards return 0 so forms never reserve empty space at the bottom.
+ * - On any window size, floating (`width < 85%`) and undocked/split
+ *   (`screenY > 0 && screenY + height < windowHeight - 32`) keyboards return 0
+ *   so forms never reserve empty space at the bottom.
  */
 export function resolveLoginIosVisibleKeyboardHeight(
   endCoordinates?: KeyboardEndCoordinates | null,
@@ -67,10 +68,9 @@ export function resolveLoginIosVisibleKeyboardHeight(
   const screenY = endCoordinates?.screenY;
   const hasWindowWidth =
     typeof windowWidth === 'number' && Number.isFinite(windowWidth) && windowWidth > 0;
-  const isTabletWindow = hasWindowWidth && windowWidth >= 600;
 
-  // Floating iPad keyboards hover mid-screen rather than docking to the bottom edge.
-  if (isTabletWindow && rawWidth > 0 && rawWidth < windowWidth * 0.72) {
+  // Floating keyboards are narrower than the window width and do not dock to the bottom edge.
+  if (hasWindowWidth && rawWidth > 0 && rawWidth < windowWidth * 0.85) {
     return 0;
   }
 
@@ -81,8 +81,8 @@ export function resolveLoginIosVisibleKeyboardHeight(
     Number.isFinite(windowHeight) &&
     windowHeight > 0
   ) {
-    // Undocked / split iPad keyboards sit detached above the bottom of the screen.
-    if (isTabletWindow && rawHeight > 0 && screenY + rawHeight < windowHeight - 32) {
+    // Undocked / split keyboards sit detached above the bottom edge regardless of screen width.
+    if (screenY > 0 && rawHeight > 0 && screenY + rawHeight < windowHeight - 32) {
       return 0;
     }
 

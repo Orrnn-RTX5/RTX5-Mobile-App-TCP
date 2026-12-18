@@ -24,7 +24,10 @@ import { scheduleIdleWork } from '../../utils/startupScheduler';
 
 // Import the global startup background work gate subscription and snapshot reader.
 import { isStartupBackgroundWorkAllowed, subscribeStartupBackgroundWork } from '../../utils/startupWorkGate';
-import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../utils/devicePerformanceTier';
 
 // Import the prewarm gate React context and external store factory.
 import {
@@ -62,9 +65,17 @@ export function RetainedRoutePrewarmProvider({ children }: PropsWithChildren) {
   // are already built ignore every later flip.
   const [prewarmGateStore] = useState(createRetainedRoutePrewarmGateStore);
 
+  // Subscribe reactively to device memory conservation changes (e.g., async RAM probes or
+  // `onTrimMemory` / `memoryWarning` flips after mount) so hidden prewarming halts immediately.
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+
   // Hidden retained routes may only start prewarming when startup work is allowed, first paint is complete,
   // and the device is not in 2 GB-class / memory-pressure conservation mode.
-  const prewarmAllowed = allowed && firstPaintComplete && !shouldConserveDeviceMemory();
+  const prewarmAllowed = allowed && firstPaintComplete && !conserveMemory;
 
   // Push changes in `prewarmAllowed` into the imperative gate store so only unbuilt subscribers wake up.
   useEffect(() => {

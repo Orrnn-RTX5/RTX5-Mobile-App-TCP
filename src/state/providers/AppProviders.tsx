@@ -98,13 +98,37 @@ import { isIosScrollPaused, subscribeIosScrollPause } from '../../utils/iosScrol
 // mid-glide Fabric ShadowTree commits.
 const MAX_PENDING_IOS_SCROLL_QUERY_CALLBACKS = 128;
 const IOS_SCROLL_QUERY_FLUSH_BATCH_SIZE = 12;
+const ROOT_FLEX_STYLE = { flex: 1 } as const;
 let resetPendingIosScrollQueryCallbacks = () => { };
 
 if (Platform.OS === 'android' || Platform.OS === 'ios') {
   const pendingIosScrollQueryCallbacks = new Set<() => void>();
+  const pendingImmediateQueryCallbacks = new Set<() => void>();
   let iosScrollQueryUnsubscribe: (() => void) | null = null;
   let flushBatchTimer: ReturnType<typeof setTimeout> | null = null;
   let flushBatchRaf: number | null = null;
+  let immediateFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const drainImmediateQueryCallbacks = () => {
+    immediateFlushTimer = null;
+    if (pendingImmediateQueryCallbacks.size === 0) return;
+    const batch = Array.from(pendingImmediateQueryCallbacks);
+    pendingImmediateQueryCallbacks.clear();
+    for (let i = 0; i < batch.length; i += 1) {
+      try {
+        batch[i]();
+      } catch {
+        // Isolate observer callback errors so remaining notifications still flush.
+      }
+    }
+  };
+
+  const scheduleImmediateQueryCallback = (callback: () => void) => {
+    pendingImmediateQueryCallbacks.add(callback);
+    if (immediateFlushTimer === null) {
+      immediateFlushTimer = setTimeout(drainImmediateQueryCallbacks, 0);
+    }
+  };
 
   const ensureIosScrollQueryFlushSubscription = () => {
     if (iosScrollQueryUnsubscribe || pendingIosScrollQueryCallbacks.size === 0) {
@@ -210,6 +234,11 @@ if (Platform.OS === 'android' || Platform.OS === 'ios') {
   resetPendingIosScrollQueryCallbacks = () => {
     clearFlushBatchTimer();
     pendingIosScrollQueryCallbacks.clear();
+    if (immediateFlushTimer !== null) {
+      clearTimeout(immediateFlushTimer);
+      immediateFlushTimer = null;
+    }
+    pendingImmediateQueryCallbacks.clear();
     if (iosScrollQueryUnsubscribe) {
       iosScrollQueryUnsubscribe();
       iosScrollQueryUnsubscribe = null;
@@ -248,7 +277,7 @@ if (Platform.OS === 'android' || Platform.OS === 'ios') {
       ensureIosScrollQueryFlushSubscription();
       return;
     }
-    setTimeout(callback, 0);
+    scheduleImmediateQueryCallback(callback);
   });
 }
 
@@ -745,7 +774,7 @@ export function AppProviders({ children }: PropsWithChildren) {
 
   return (
     // Full-screen UI container that enables native gesture recognition across all child screens and sheets.
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <GestureHandlerRootView style={ROOT_FLEX_STYLE}>
       {/* Provides notch/status-bar/home-indicator safe-area insets immediately from frame 0 to prevent UI layout jumps. */}
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         {/* Smoothly syncs Android root bottom padding with IME open/close animations on the UI thread. */}

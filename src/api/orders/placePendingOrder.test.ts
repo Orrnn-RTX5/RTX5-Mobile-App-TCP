@@ -106,6 +106,7 @@ test('disabled pending placement rejects all six types before any session or net
       exports,
       PENDING_ORDER_PLACEMENT_AVAILABLE: false,
       PENDING_ORDER_PREVIEW_MESSAGE,
+      assertLiveOrdersAllowed: () => {},
       createTradingApiError: (status: number, data: { message: string }) =>
         Object.assign(new Error(data.message), { response: { status, data } }),
       captureActiveBrokerSessionOwnerStamp: unexpectedEffect('session capture'),

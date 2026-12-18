@@ -1035,10 +1035,10 @@ export function PriceAlertsScreen({
       <View
         style={[
           styles.header,
-          { backgroundColor: screenBg },
-          Platform.OS === 'ios' && {
-            paddingLeft: 12 + insets.left,
-            paddingRight: 12 + insets.right,
+          {
+            backgroundColor: screenBg,
+            paddingLeft: 12 + (insets.left ?? 0),
+            paddingRight: 12 + (insets.right ?? 0),
           },
         ]}
       >
@@ -1074,10 +1074,10 @@ export function PriceAlertsScreen({
           style={styles.flex1}
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: Math.max(insets.bottom, 16) + 32 },
-            Platform.OS === 'ios' && {
-              paddingLeft: insets.left,
-              paddingRight: insets.right,
+            {
+              paddingBottom: Math.max(insets.bottom, 16) + 32,
+              paddingLeft: insets.left ?? 0,
+              paddingRight: insets.right ?? 0,
             },
           ]}
           showsVerticalScrollIndicator={false}

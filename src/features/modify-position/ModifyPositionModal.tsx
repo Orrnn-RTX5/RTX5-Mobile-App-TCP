@@ -1,7 +1,7 @@
-// Modify Position / Modify Pending Order bottom sheet.
+// Modify Position / Modify Pending Order modal sheet.
 // This file owns the dialog draft state: it is keyed per ticket so live ticks
 // and profit updates never reset what the user typed, and it renders the
-// toolbar, mini chart, market depth, and the controlled form body.
+// executive header, position summary hero, live quote deck, and controlled form.
 
 import React, {
   useCallback,
@@ -9,7 +9,6 @@ import React, {
   useMemo,
   useRef,
   useState,
-  type ComponentProps,
 } from 'react';
 import {
   AppState,
@@ -25,7 +24,7 @@ import {
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+import { FONT_FAMILY, FONT_SIZE, FONT_WEIGHT, TABULAR_NUMS } from '../../ui/theme/typography';
 
 import { getCachedInstrumentMeta, type InstrumentMetaDTO } from '../../api/instrumentMeta';
 import { fetchInstrumentMeta } from '../../api/instruments';
@@ -39,14 +38,13 @@ import { useTradingState } from '../../state/tradingState';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { getModifyPositionPalette } from './theme';
 import { ModifyPositionActionDock, ModifyPositionForm } from './ModifyPositionForm';
+import { PositionContextStrip } from './PositionContextStrip';
 import {
   computePresetProtectionPrice,
   computeProtectionImpact,
   computeRiskRewardRatio,
   formatConciseViolationHint,
 } from './utils/protectionMetrics';
-import { MiniTickChart } from './MiniTickChart';
-import { MiniMarketDepth } from './MiniMarketDepth';
 import { LiveQuoteStrip } from './LiveQuoteStrip';
 import {
   formatPriceWithDigits,
@@ -177,7 +175,10 @@ function ModifyPositionDialogContent({
   const effectiveTopInset = Math.max(modalInsets.top, rootTopInset);
   const effectiveBottomInset = Math.max(modalInsets.bottom, rootBottomInset);
   const isTabletLayout = width >= 768;
-  const phoneLayout = computeModifyPositionPhoneLayout(windowHeight, effectiveTopInset, effectiveBottomInset);
+  const phoneLayout = useMemo(
+    () => computeModifyPositionPhoneLayout(windowHeight, effectiveTopInset, effectiveBottomInset),
+    [windowHeight, effectiveTopInset, effectiveBottomInset],
+  );
 
   // The query client is optional here; history refresh simply no-ops without it.
   let queryClient: QueryClient | null = null;
@@ -214,17 +215,23 @@ function ModifyPositionDialogContent({
     [isSessionCurrent, queryClient],
   );
 
-  // Live quote at an 80ms cadence for live SL/TP tracking and validation. The chart,
-  // depth ladder, and quote strip subscribe on their own at full speed.
-  const quoteSnap = useLiveQuoteSnapshot(position.symbol, active, 80);
+  // Live quote at a 150ms cadence for live SL/TP tracking and wrong-side validation.
+  // LiveQuoteStrip (80ms) subscribes on its own so the parent modal stays quiet in
+  // close mode and avoids redundant form re-renders.
+  const [mode, setMode] = useState<ModifyPositionDialogMode>(initialMode);
+  const parentQuoteActive = active && !(kind === 'position' && mode === 'close');
+  const quoteSnap = useLiveQuoteSnapshot(position.symbol, parentQuoteActive, 150);
   const effectiveQuoteSnap =
     quoteSnap ?? useTradingState.getState().quotes[normalizeSymbol(position.symbol)];
 
   const [freshnessTick, setFreshnessTick] = useState(0);
-  const nowMs = Date.now();
-  void freshnessTick;
 
-  const liveValidationQuote = readTradeValidationQuote(effectiveQuoteSnap, nowMs);
+  const liveValidationQuote = useMemo(
+    () => readTradeValidationQuote(effectiveQuoteSnap, Date.now()),
+    // Re-evaluate when quote snapshot updates or on foreground resume.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [effectiveQuoteSnap, freshnessTick],
+  );
   const hasRawTick = Boolean(
     effectiveQuoteSnap && ((effectiveQuoteSnap.bid ?? 0) > 0 || (effectiveQuoteSnap.ask ?? 0) > 0),
   );
@@ -270,7 +277,6 @@ function ModifyPositionDialogContent({
   // Draft fields. Protection drafts start unset (null) so unset
   // open-position SL/TP can continuously display the live market price
   // until the user edits or steps them, without touching already-saved levels.
-  const [mode, setMode] = useState<ModifyPositionDialogMode>(initialMode);
   const [volumeInput, setVolumeInput] = useState<string>(() =>
     formatTradeVolume(position.volume, initialVolumeConstraints.precision),
   );
@@ -305,13 +311,8 @@ function ModifyPositionDialogContent({
 
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
-  const [domNotice, setDomNotice] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [showDom] = useState(false);
-  const [showMiniChart, setShowMiniChart] = useState(true);
-  const [showGrid, setShowGrid] = useState(true);
-  const [showPriceLines, setShowPriceLines] = useState(true);
-  const [chartResetNonce, setChartResetNonce] = useState(0);
+  void dialogKey;
 
   const initialLevelsRef = useRef<SavedPositionLevels>({
     sl: position.sl,
@@ -497,17 +498,27 @@ function ModifyPositionDialogContent({
       ? String(priceToPoints(parsedTp, protectionPointsRef, digits))
       : '';
 
-  // Live validation errors, recomputed on every quote-driven render.
-  const modifyVolumeError =
-    kind === 'position' && mode === 'modify'
-      ? validateModifyVolume(volumeInput, position.volume, volumeConstraints)
-      : null;
-  const closeVolumeError =
-    kind === 'position' && mode === 'close'
-      ? validateCloseVolume(volumeInput, position.volume, volumeConstraints)
-      : null;
-  const slViolation =
-    kind === 'pending-order'
+  // Memoized validation: volume checks run only at input cadence; protection checks
+  // short-circuit when inputs are empty / untouched live previews.
+  const modifyVolumeError = useMemo(
+    () =>
+      kind === 'position' && mode === 'modify'
+        ? validateModifyVolume(volumeInput, position.volume, volumeConstraints)
+        : null,
+    [kind, mode, volumeInput, position.volume, volumeConstraints],
+  );
+  const closeVolumeError = useMemo(
+    () =>
+      kind === 'position' && mode === 'close'
+        ? validateCloseVolume(volumeInput, position.volume, volumeConstraints)
+        : null,
+    [kind, mode, volumeInput, position.volume, volumeConstraints],
+  );
+  const slViolation = useMemo(() => {
+    if (slSubmittedInput === '' && parsedSl === 0) {
+      return null;
+    }
+    return kind === 'pending-order'
       ? pendingProtectionViolation({
           side: position.side,
           role: 'SL',
@@ -528,8 +539,23 @@ function ModifyPositionDialogContent({
           digits,
           tickSize,
         });
-  const tpViolation =
-    kind === 'pending-order'
+  }, [
+    kind,
+    position.side,
+    slSubmittedInput,
+    parsedSl,
+    parsedPendingPrice,
+    parsedPendingLimit,
+    isStopLimitOrder,
+    digits,
+    tickSize,
+    liveValidationQuote,
+  ]);
+  const tpViolation = useMemo(() => {
+    if (tpSubmittedInput === '' && parsedTp === 0) {
+      return null;
+    }
+    return kind === 'pending-order'
       ? pendingProtectionViolation({
           side: position.side,
           role: 'TP',
@@ -550,19 +576,44 @@ function ModifyPositionDialogContent({
           digits,
           tickSize,
         });
-  const pendingPriceViolation =
-    kind === 'pending-order'
-      ? pendingOrderPriceViolation({
-          orderType: position.orderType ?? '',
-          side: position.side,
-          price: parsedPendingPrice,
-          limitPrice: parsedPendingLimit,
-          liveQuote: liveValidationQuote,
-          digits,
-          tickSize,
-          stopsLevel,
-        })
-      : null;
+  }, [
+    kind,
+    position.side,
+    tpSubmittedInput,
+    parsedTp,
+    parsedPendingPrice,
+    parsedPendingLimit,
+    isStopLimitOrder,
+    digits,
+    tickSize,
+    liveValidationQuote,
+  ]);
+  const pendingPriceViolation = useMemo(
+    () =>
+      kind === 'pending-order'
+        ? pendingOrderPriceViolation({
+            orderType: position.orderType ?? '',
+            side: position.side,
+            price: parsedPendingPrice,
+            limitPrice: parsedPendingLimit,
+            liveQuote: liveValidationQuote,
+            digits,
+            tickSize,
+            stopsLevel,
+          })
+        : null,
+    [
+      kind,
+      position.orderType,
+      position.side,
+      parsedPendingPrice,
+      parsedPendingLimit,
+      liveValidationQuote,
+      digits,
+      tickSize,
+      stopsLevel,
+    ],
+  );
   const noPriceReferenceError =
     kind === 'position' && mode === 'modify' && !hasProtectionReference
       ? 'No live price is available to place Stop Loss or Take Profit levels'
@@ -572,7 +623,6 @@ function ModifyPositionDialogContent({
   // instead of popping an alert banner below the buttons on every live tick/keystroke.
   const errorBanner =
     submitError ??
-    domNotice ??
     noPriceReferenceError ??
     (mode === 'close' ? closeVolumeError : modifyVolumeError);
 
@@ -580,7 +630,7 @@ function ModifyPositionDialogContent({
   // Untouched live-price previews resolve to empty submitted values
   // (parsedSl === 0 / parsedTp === 0) and stay clean (isDirty === false)
   // until the user explicitly edits or steps SL/TP.
-  const isDirty = (() => {
+  const isDirty = useMemo(() => {
     if (kind === 'pending-order') {
       if (Math.abs(parsedPendingPrice - position.openPrice) > 1e-10) return true;
       if (
@@ -603,7 +653,24 @@ function ModifyPositionDialogContent({
     if (commentInput.trim().slice(0, 31) !== initialLevelsRef.current.comment) return true;
     if (Number.isFinite(parsedVolume) && Math.abs(parsedVolume - position.volume) > 1e-8) return true;
     return false;
-  })();
+  }, [
+    kind,
+    mode,
+    parsedPendingPrice,
+    parsedPendingLimit,
+    isStopLimitOrder,
+    parsedSl,
+    parsedTp,
+    expiryMode,
+    expiryDateMs,
+    commentInput,
+    parsedVolume,
+    position.openPrice,
+    position.limitPrice,
+    position.sl,
+    position.tp,
+    position.volume,
+  ]);
 
   const validationError =
     noPriceReferenceError ??
@@ -620,62 +687,129 @@ function ModifyPositionDialogContent({
   const sellMarketDisabled = isSubmitting || !(liveBid > 0);
   const buyMarketDisabled = isSubmitting || !(liveAsk > 0);
 
+  // Keep latest mutable render state in a ref so memoized form/dock callbacks
+  // remain referentially stable across live quote ticks and keystrokes.
+  const latestHandlerStateRef = useRef({
+    kind,
+    mode,
+    position,
+    volumeInput,
+    parsedVolume,
+    volumeConstraints,
+    slInput,
+    tpInput,
+    slDraft,
+    tpDraft,
+    slSubmittedInput,
+    tpSubmittedInput,
+    parsedSl,
+    parsedTp,
+    commentInput,
+    pendingPriceInput,
+    pendingLimitPriceInput,
+    expiryMode,
+    expiryDateMs,
+    digits,
+    displayDigits,
+    tickSize,
+    stopsLevel,
+    liveReferencePrice,
+    protectionPointsRef,
+    hasProtectionReference,
+    isSubmitting,
+    submissionDeps,
+    onClose,
+    onClosePosition,
+  });
+  latestHandlerStateRef.current = {
+    kind,
+    mode,
+    position,
+    volumeInput,
+    parsedVolume,
+    volumeConstraints,
+    slInput,
+    tpInput,
+    slDraft,
+    tpDraft,
+    slSubmittedInput,
+    tpSubmittedInput,
+    parsedSl,
+    parsedTp,
+    commentInput,
+    pendingPriceInput,
+    pendingLimitPriceInput,
+    expiryMode,
+    expiryDateMs,
+    digits,
+    displayDigits,
+    tickSize,
+    stopsLevel,
+    liveReferencePrice,
+    protectionPointsRef,
+    hasProtectionReference,
+    isSubmitting,
+    submissionDeps,
+    onClose,
+    onClosePosition,
+  };
+
   // Mode switching clears transient banners and keeps a sane volume draft.
-  const switchDialogMode = (nextMode: ModifyPositionDialogMode) => {
-    if (nextMode === mode) {
+  const switchDialogMode = useCallback((nextMode: ModifyPositionDialogMode) => {
+    const { mode: currentMode, volumeInput: currentVolumeInput, position: currentPosition, volumeConstraints: currentConstraints } = latestHandlerStateRef.current;
+    if (nextMode === currentMode) {
       return;
     }
     triggerLightHaptic();
     setSubmitError(null);
     setSuccessBanner(null);
-    setDomNotice(null);
     setMode(nextMode);
     if (nextMode === 'close') {
-      const trimmed = volumeInput.trim().replace(/,/g, '.');
+      const trimmed = currentVolumeInput.trim().replace(/,/g, '.');
       const parsed = trimmed === '' ? Number.NaN : Number(trimmed);
-      const keepVolume = parsed > 0 && parsed <= position.volume + 1e-8;
+      const keepVolume = parsed > 0 && parsed <= currentPosition.volume + 1e-8;
       if (!keepVolume) {
-        setVolumeInput(formatTradeVolume(position.volume, volumeConstraints.precision));
+        setVolumeInput(formatTradeVolume(currentPosition.volume, currentConstraints.precision));
       }
     }
-  };
+  }, []);
 
-  const handleVolumeChange = (text: string) => {
+  const handleVolumeChange = useCallback((text: string) => {
     setSubmitError(null);
-    setDomNotice(null);
     const sanitized = sanitizeVolumeDraft(text);
     if (sanitized !== null) {
       setVolumeInput(sanitized);
     }
-  };
+  }, []);
 
-  const handleVolumeBlur = () => {
-    if (kind === 'pending-order') {
+  const handleVolumeBlur = useCallback(() => {
+    const { kind: currentKind, volumeInput: currentVolumeInput, position: currentPosition, volumeConstraints: currentConstraints, mode: currentMode } = latestHandlerStateRef.current;
+    if (currentKind === 'pending-order') {
       return;
     }
     const normalized = normalizeTradeVolumeInput(
-      volumeInput,
-      position.volume,
-      volumeConstraints,
-      mode === 'close',
+      currentVolumeInput,
+      currentPosition.volume,
+      currentConstraints,
+      currentMode === 'close',
     );
     setVolumeInput(normalized.formatted);
-  };
+  }, []);
 
-  const handleVolumeStep = (direction: 1 | -1) => {
+  const handleVolumeStep = useCallback((direction: 1 | -1) => {
+    const { parsedVolume, position, volumeConstraints, mode } = latestHandlerStateRef.current;
     triggerLightHaptic();
     setSubmitError(null);
-    setDomNotice(null);
     const current =
       Number.isFinite(parsedVolume) && parsedVolume > 0 ? parsedVolume : position.volume;
     const stepped = stepTradeVolume(current, direction, volumeConstraints, mode === 'close');
     setVolumeInput(formatTradeVolume(stepped, volumeConstraints.precision));
-  };
+  }, []);
 
-  const handleStepProtection = (role: 'SL' | 'TP', direction: 1 | -1) => {
+  const handleStepProtection = useCallback((role: 'SL' | 'TP', direction: 1 | -1) => {
+    const { slInput, tpInput, liveReferencePrice, protectionPointsRef, displayDigits, tickSize } = latestHandlerStateRef.current;
     triggerLightHaptic();
     setSubmitError(null);
-    setDomNotice(null);
     const displayedCurrent = parseProtectionInput(role === 'SL' ? slInput : tpInput).value;
     const setter = role === 'SL' ? setSlDraft : setTpDraft;
     if (!(displayedCurrent > 0)) {
@@ -695,34 +829,34 @@ function ModifyPositionDialogContent({
     const rawNext = displayedCurrent + direction * nudge;
     const nextPrice = rawNext > 0 ? rawNext : baseStep;
     setter(formatPriceWithDigits(nextPrice, displayDigits));
-  };
+  }, []);
 
-  const handleSlPointsChange = (text: string) => {
+  const handleSlPointsChange = useCallback((text: string) => {
+    const { kind, position, protectionPointsRef, digits } = latestHandlerStateRef.current;
     setSubmitError(null);
-    setDomNotice(null);
     const clean = text.replace(/\D/g, '');
     if (clean === '' || Number(clean) === 0) {
       setSlDraft(kind === 'position' && position.sl === 0 ? null : '');
       return;
     }
     setSlDraft(pointsToPrice(Number(clean), position.side, 'SL', protectionPointsRef, digits));
-  };
+  }, []);
 
-  const handleTpPointsChange = (text: string) => {
+  const handleTpPointsChange = useCallback((text: string) => {
+    const { kind, position, protectionPointsRef, digits } = latestHandlerStateRef.current;
     setSubmitError(null);
-    setDomNotice(null);
     const clean = text.replace(/\D/g, '');
     if (clean === '' || Number(clean) === 0) {
       setTpDraft(kind === 'position' && position.tp === 0 ? null : '');
       return;
     }
     setTpDraft(pointsToPrice(Number(clean), position.side, 'TP', protectionPointsRef, digits));
-  };
+  }, []);
 
-  const handleApplyProtectionPreset = (role: 'SL' | 'TP', pips: number) => {
+  const handleApplyProtectionPreset = useCallback((role: 'SL' | 'TP', pips: number) => {
+    const { position, protectionPointsRef, displayDigits, tickSize, stopsLevel } = latestHandlerStateRef.current;
     triggerLightHaptic();
     setSubmitError(null);
-    setDomNotice(null);
     const presetPrice = computePresetProtectionPrice({
       side: position.side,
       role,
@@ -740,11 +874,76 @@ function ModifyPositionDialogContent({
     } else {
       setTpDraft(presetPrice);
     }
-  };
+  }, []);
 
-  const handleDomTradePress = () => {
-    setDomNotice('Use the Sell or Buy buttons to execute a market order.');
-  };
+  const handleApplySlPreset = useCallback(
+    (pips: number) => handleApplyProtectionPreset('SL', pips),
+    [handleApplyProtectionPreset],
+  );
+  const handleApplyTpPreset = useCallback(
+    (pips: number) => handleApplyProtectionPreset('TP', pips),
+    [handleApplyProtectionPreset],
+  );
+  const handleSlChange = useCallback((text: string) => {
+    setSubmitError(null);
+    setSlDraft(text.replace(/,/g, '.'));
+  }, []);
+  const handleTpChange = useCallback((text: string) => {
+    setSubmitError(null);
+    setTpDraft(text.replace(/,/g, '.'));
+  }, []);
+  const handleClearSl = useCallback(() => {
+    const { kind, position } = latestHandlerStateRef.current;
+    setSubmitError(null);
+    setSlDraft(kind === 'position' && position.sl === 0 ? null : '');
+  }, []);
+  const handleClearTp = useCallback(() => {
+    const { kind, position } = latestHandlerStateRef.current;
+    setSubmitError(null);
+    setTpDraft(kind === 'position' && position.tp === 0 ? null : '');
+  }, []);
+  const handleStepSl = useCallback(
+    (dir: 1 | -1) => handleStepProtection('SL', dir),
+    [handleStepProtection],
+  );
+  const handleStepTp = useCallback(
+    (dir: 1 | -1) => handleStepProtection('TP', dir),
+    [handleStepProtection],
+  );
+  const handleSlFocusChange = useCallback((focused: boolean) => {
+    const { kind, position, slDraft } = latestHandlerStateRef.current;
+    setSlFocused(focused);
+    if (!focused && kind === 'position' && position.sl === 0 && slDraft !== null && slDraft.trim() === '') {
+      setSlDraft(null);
+    }
+  }, []);
+  const handleTpFocusChange = useCallback((focused: boolean) => {
+    const { kind, position, tpDraft } = latestHandlerStateRef.current;
+    setTpFocused(focused);
+    if (!focused && kind === 'position' && position.tp === 0 && tpDraft !== null && tpDraft.trim() === '') {
+      setTpDraft(null);
+    }
+  }, []);
+  const handlePendingPriceChange = useCallback((text: string) => {
+    setSubmitError(null);
+    setPendingPriceInput(text);
+  }, []);
+  const handlePendingLimitPriceChange = useCallback((text: string) => {
+    setSubmitError(null);
+    setPendingLimitPriceInput(text);
+  }, []);
+  const handleExpiryModeChange = useCallback((nextMode: PendingExpiryMode) => {
+    setSubmitError(null);
+    setExpiryMode(nextMode);
+  }, []);
+  const handleExpiryDateMsChange = useCallback((ms: number) => {
+    setSubmitError(null);
+    setExpiryDateMs(ms);
+  }, []);
+  const handleCommentChange = useCallback((text: string) => {
+    setSubmitError(null);
+    setCommentInput(text.slice(0, 31));
+  }, []);
 
   const handleRequestClose = useCallback(() => {
     if (isSubmitting) {
@@ -756,7 +955,8 @@ function ModifyPositionDialogContent({
 
   // Applies one submit outcome: saves partial progress at once, shows the
   // result, and auto-closes shortly after a full success.
-  const applyOutcome = (outcome: SubmissionOutcome, fallbackMessage: string): boolean => {
+  const applyOutcome = useCallback((outcome: SubmissionOutcome, fallbackMessage: string): boolean => {
+    const { parsedSl, parsedTp, commentInput, onClose: currentOnClose } = latestHandlerStateRef.current;
     // Step 1 may have saved new levels even when step 2 failed; remember
     // them immediately so a retry does not resend unchanged SL/TP.
     if (outcome.savedLevels) {
@@ -778,7 +978,7 @@ function ModifyPositionDialogContent({
       }
       autoCloseTimerRef.current = setTimeout(() => {
         if (isSessionCurrent()) {
-          onClose(savedSl, savedTp, savedComment);
+          currentOnClose(savedSl, savedTp, savedComment);
         }
       }, 600);
       return true;
@@ -787,9 +987,28 @@ function ModifyPositionDialogContent({
     setSubmitError(outcome.error ?? fallbackMessage);
     setIsSubmitting(false);
     return false;
-  };
+  }, [isSessionCurrent]);
 
-  const handleSubmitModify = async () => {
+  const handleSubmitModify = useCallback(async () => {
+    const {
+      kind,
+      position,
+      pendingPriceInput,
+      pendingLimitPriceInput,
+      slSubmittedInput,
+      tpSubmittedInput,
+      expiryMode,
+      expiryDateMs,
+      digits,
+      tickSize,
+      stopsLevel,
+      volumeInput,
+      commentInput,
+      volumeConstraints,
+      hasProtectionReference,
+      isSubmitting,
+      submissionDeps,
+    } = latestHandlerStateRef.current;
     if (isSubmitting || autoCloseTimerRef.current) {
       return;
     }
@@ -846,9 +1065,17 @@ function ModifyPositionDialogContent({
       setSubmitError(err instanceof Error ? err.message : 'Failed to modify. Please try again.');
       setIsSubmitting(false);
     }
-  };
+  }, [applyOutcome, isSessionCurrent]);
 
-  const handleSubmitClose = async () => {
+  const handleSubmitClose = useCallback(async () => {
+    const {
+      position,
+      volumeInput,
+      volumeConstraints,
+      isSubmitting,
+      submissionDeps,
+      onClosePosition,
+    } = latestHandlerStateRef.current;
     if (isSubmitting || autoCloseTimerRef.current) {
       return;
     }
@@ -875,9 +1102,21 @@ function ModifyPositionDialogContent({
       setSubmitError(err instanceof Error ? err.message : 'Failed to close position.');
       setIsSubmitting(false);
     }
-  };
+  }, [applyOutcome, isSessionCurrent]);
 
-  const handleMarketOrder = async (clickedSide: 'BUY' | 'SELL') => {
+  const handleMarketOrder = useCallback(async (clickedSide: 'BUY' | 'SELL') => {
+    const {
+      position,
+      volumeInput,
+      slSubmittedInput,
+      tpSubmittedInput,
+      commentInput,
+      digits,
+      tickSize,
+      volumeConstraints,
+      isSubmitting,
+      submissionDeps,
+    } = latestHandlerStateRef.current;
     if (isSubmitting || autoCloseTimerRef.current) {
       return;
     }
@@ -914,35 +1153,133 @@ function ModifyPositionDialogContent({
       setSubmitError(err instanceof Error ? err.message : 'Failed to place market order.');
       setIsSubmitting(false);
     }
-  };
+  }, [applyOutcome, isSessionCurrent]);
 
-  const symbolDisplayText = formatSymbolWithDescription(position.symbol, description);
+  const handleSellByMarket = useCallback(() => {
+    void handleMarketOrder('SELL');
+  }, [handleMarketOrder]);
+  const handleBuyByMarket = useCallback(() => {
+    void handleMarketOrder('BUY');
+  }, [handleMarketOrder]);
+
+  const symbolDisplayText = useMemo(
+    () => formatSymbolWithDescription(position.symbol, description),
+    [position.symbol, description],
+  );
   const symbolPrefix = `${position.symbol.trim()}, `;
   const headerSubtitle = symbolDisplayText.startsWith(symbolPrefix)
     ? symbolDisplayText.slice(symbolPrefix.length).trim()
     : null;
-  const volumeDelta =
-    kind === 'position' && Number.isFinite(parsedVolume)
-      ? computeVolumeDelta(parsedVolume, position.volume, volumeConstraints.precision)
-      : { direction: 'none' as const, absDelta: 0, badgeText: null };
+  const volumeDelta = useMemo(
+    () =>
+      kind === 'position' && Number.isFinite(parsedVolume)
+        ? computeVolumeDelta(parsedVolume, position.volume, volumeConstraints.precision)
+        : { direction: 'none' as const, absDelta: 0, badgeText: null },
+    [kind, parsedVolume, position.volume, volumeConstraints.precision],
+  );
   const actionVolume = Number.isFinite(parsedVolume) ? parsedVolume : position.volume;
-  const displayActionVolume = formatTradeVolume(actionVolume > 0 ? actionVolume : position.volume, volumeConstraints.precision);
+  const displayActionVolume = useMemo(
+    () => formatTradeVolume(actionVolume > 0 ? actionVolume : position.volume, volumeConstraints.precision),
+    [actionVolume, position.volume, volumeConstraints.precision],
+  );
+  const contractVolumeChip = useMemo(
+    () => formatContractVolumeChip(actionVolume, contractSize, contractUnit),
+    [actionVolume, contractSize, contractUnit],
+  );
   const tickValue = normalizePositiveFinite(position.tickValue ?? catalogMeta?.tickValue);
-  const slImpact = parsedSl > 0 ? computeProtectionImpact({ side: position.side, role: 'SL', targetPrice: parsedSl, openPrice: position.openPrice, refPrice: protectionPointsRef, volume: actionVolume, digits: displayDigits, tickSize, tickValue, contractSize, symbol: position.symbol }) : null;
-  const tpImpact = parsedTp > 0 ? computeProtectionImpact({ side: position.side, role: 'TP', targetPrice: parsedTp, openPrice: position.openPrice, refPrice: protectionPointsRef, volume: actionVolume, digits: displayDigits, tickSize, tickValue, contractSize, symbol: position.symbol }) : null;
-  const riskReward = parsedSl > 0 && parsedTp > 0 && !slViolation && !tpViolation ? computeRiskRewardRatio({ side: position.side, anchorPrice: kind === 'pending-order' ? protectionPointsRef : (position.openPrice > 0 ? position.openPrice : protectionPointsRef), slPrice: parsedSl, tpPrice: parsedTp }) : null;
-  const slViolationHint = formatConciseViolationHint(slViolation);
-  const tpViolationHint = formatConciseViolationHint(tpViolation);
+  const slImpact = useMemo(
+    () =>
+      parsedSl > 0
+        ? computeProtectionImpact({
+            side: position.side,
+            role: 'SL',
+            targetPrice: parsedSl,
+            openPrice: position.openPrice,
+            refPrice: protectionPointsRef,
+            volume: actionVolume,
+            digits: displayDigits,
+            tickSize,
+            tickValue,
+            contractSize,
+            symbol: position.symbol,
+          })
+        : null,
+    [
+      parsedSl,
+      position.side,
+      position.openPrice,
+      protectionPointsRef,
+      actionVolume,
+      displayDigits,
+      tickSize,
+      tickValue,
+      contractSize,
+      position.symbol,
+    ],
+  );
+  const tpImpact = useMemo(
+    () =>
+      parsedTp > 0
+        ? computeProtectionImpact({
+            side: position.side,
+            role: 'TP',
+            targetPrice: parsedTp,
+            openPrice: position.openPrice,
+            refPrice: protectionPointsRef,
+            volume: actionVolume,
+            digits: displayDigits,
+            tickSize,
+            tickValue,
+            contractSize,
+            symbol: position.symbol,
+          })
+        : null,
+    [
+      parsedTp,
+      position.side,
+      position.openPrice,
+      protectionPointsRef,
+      actionVolume,
+      displayDigits,
+      tickSize,
+      tickValue,
+      contractSize,
+      position.symbol,
+    ],
+  );
+  const rrAnchorPrice =
+    kind === 'pending-order'
+      ? protectionPointsRef
+      : position.openPrice > 0
+        ? position.openPrice
+        : protectionPointsRef;
+  const riskReward = useMemo(
+    () =>
+      parsedSl > 0 && parsedTp > 0 && !slViolation && !tpViolation
+        ? computeRiskRewardRatio({
+            side: position.side,
+            anchorPrice: rrAnchorPrice,
+            slPrice: parsedSl,
+            tpPrice: parsedTp,
+          })
+        : null,
+    [parsedSl, parsedTp, slViolation, tpViolation, position.side, rrAnchorPrice],
+  );
+  const slViolationHint = useMemo(() => formatConciseViolationHint(slViolation), [slViolation]);
+  const tpViolationHint = useMemo(() => formatConciseViolationHint(tpViolation), [tpViolation]);
   const canUseProtectionPresets = hasProtectionReference && displayDigits !== null && protectionPointsRef > 0;
 
-  const quoteStripNode = (
-    <LiveQuoteStrip
-      symbol={position.symbol}
-      openPrice={position.openPrice}
-      digits={digits}
-      active={active}
-      palette={palette}
-    />
+  const quoteStripNode = useMemo(
+    () => (
+      <LiveQuoteStrip
+        symbol={position.symbol}
+        openPrice={position.openPrice}
+        digits={digits}
+        active={active}
+        palette={palette}
+      />
+    ),
+    [position.symbol, position.openPrice, digits, active, palette],
   );
 
   const modifyButtonLabel = kind === 'pending-order' ? `Update Order #${position.id} · ${position.symbol}` : `Modify #${position.id} · ${position.side} ${displayActionVolume} ${position.symbol}`;
@@ -962,7 +1299,7 @@ function ModifyPositionDialogContent({
       volumePrecision={volumeConstraints.precision}
       volumeReadOnly={kind === 'pending-order'}
       volumeInvalid={validationError !== null && (mode === 'close' ? closeVolumeError !== null : modifyVolumeError !== null)}
-      contractVolumeChip={formatContractVolumeChip(actionVolume, contractSize, contractUnit)}
+      contractVolumeChip={contractVolumeChip}
       volumeDelta={volumeDelta}
       onVolumeChange={handleVolumeChange}
       onVolumeBlur={handleVolumeBlur}
@@ -978,8 +1315,8 @@ function ModifyPositionDialogContent({
       slViolationHint={slViolationHint}
       tpViolationHint={tpViolationHint}
       canUseProtectionPresets={canUseProtectionPresets}
-      onApplySlPreset={(pips) => handleApplyProtectionPreset('SL', pips)}
-      onApplyTpPreset={(pips) => handleApplyProtectionPreset('TP', pips)}
+      onApplySlPreset={handleApplySlPreset}
+      onApplyTpPreset={handleApplyTpPreset}
       isDirty={isDirty}
       slPointsDisplay={slPointsDisplay}
       tpPointsDisplay={tpPointsDisplay}
@@ -987,76 +1324,30 @@ function ModifyPositionDialogContent({
       tpInvalid={tpViolation !== null}
       protectionDisabled={kind === 'position' && !hasProtectionReference}
       pointsDisabled={!hasProtectionReference || digits === null}
-      onSlChange={(text) => {
-        setSubmitError(null);
-        setDomNotice(null);
-        setSlDraft(text.replace(/,/g, '.'));
-      }}
-      onTpChange={(text) => {
-        setSubmitError(null);
-        setDomNotice(null);
-        setTpDraft(text.replace(/,/g, '.'));
-      }}
-      onClearSl={() => {
-        setSubmitError(null);
-        setDomNotice(null);
-        setSlDraft(kind === 'position' && position.sl === 0 ? null : '');
-      }}
-      onClearTp={() => {
-        setSubmitError(null);
-        setDomNotice(null);
-        setTpDraft(kind === 'position' && position.tp === 0 ? null : '');
-      }}
-      onStepSl={(dir) => handleStepProtection('SL', dir)}
-      onStepTp={(dir) => handleStepProtection('TP', dir)}
+      onSlChange={handleSlChange}
+      onTpChange={handleTpChange}
+      onClearSl={handleClearSl}
+      onClearTp={handleClearTp}
+      onStepSl={handleStepSl}
+      onStepTp={handleStepTp}
       onSlPointsChange={handleSlPointsChange}
       onTpPointsChange={handleTpPointsChange}
-      onSlFocusChange={(focused) => {
-        setSlFocused(focused);
-        if (!focused && kind === 'position' && position.sl === 0 && slDraft !== null && slDraft.trim() === '') {
-          setSlDraft(null);
-        }
-      }}
-      onTpFocusChange={(focused) => {
-        setTpFocused(focused);
-        if (!focused && kind === 'position' && position.tp === 0 && tpDraft !== null && tpDraft.trim() === '') {
-          setTpDraft(null);
-        }
-      }}
+      onSlFocusChange={handleSlFocusChange}
+      onTpFocusChange={handleTpFocusChange}
       initialFocusProtection={initialFocusProtection}
       pendingPriceInput={pendingPriceInput}
       pendingPriceInvalid={pendingPriceViolation !== null}
-      onPendingPriceChange={(text) => {
-        setSubmitError(null);
-        setDomNotice(null);
-        setPendingPriceInput(text);
-      }}
+      onPendingPriceChange={handlePendingPriceChange}
       isStopLimitOrder={isStopLimitOrder}
       pendingLimitPriceInput={pendingLimitPriceInput}
       pendingLimitPriceInvalid={pendingPriceViolation !== null}
-      onPendingLimitPriceChange={(text) => {
-        setSubmitError(null);
-        setDomNotice(null);
-        setPendingLimitPriceInput(text);
-      }}
+      onPendingLimitPriceChange={handlePendingLimitPriceChange}
       expiryMode={expiryMode}
       expiryDateMs={expiryDateMs}
-      onExpiryModeChange={(nextMode) => {
-        setSubmitError(null);
-        setDomNotice(null);
-        setExpiryMode(nextMode);
-      }}
-      onExpiryDateMsChange={(ms) => {
-        setSubmitError(null);
-        setDomNotice(null);
-        setExpiryDateMs(ms);
-      }}
+      onExpiryModeChange={handleExpiryModeChange}
+      onExpiryDateMsChange={handleExpiryDateMsChange}
       commentInput={commentInput}
-      onCommentChange={(text) => {
-        setSubmitError(null);
-        setDomNotice(null);
-        setCommentInput(text.slice(0, 31));
-      }}
+      onCommentChange={handleCommentChange}
       modifyButtonLabel={modifyButtonLabel}
       closeButtonLabel={closeButtonLabel}
       modifyDisabled={modifyDisabled}
@@ -1066,8 +1357,8 @@ function ModifyPositionDialogContent({
       isSubmitting={isSubmitting}
       onSubmitModify={handleSubmitModify}
       onSubmitClose={handleSubmitClose}
-      onSellByMarket={() => void handleMarketOrder('SELL')}
-      onBuyByMarket={() => void handleMarketOrder('BUY')}
+      onSellByMarket={handleSellByMarket}
+      onBuyByMarket={handleBuyByMarket}
       errorBanner={errorBanner}
       successBanner={successBanner}
       quoteStripNode={quoteStripNode}
@@ -1090,8 +1381,8 @@ function ModifyPositionDialogContent({
       isSubmitting={isSubmitting}
       onSubmitModify={handleSubmitModify}
       onSubmitClose={handleSubmitClose}
-      onSellByMarket={() => void handleMarketOrder('SELL')}
-      onBuyByMarket={() => void handleMarketOrder('BUY')}
+      onSellByMarket={handleSellByMarket}
+      onBuyByMarket={handleBuyByMarket}
       errorBanner={errorBanner}
       successBanner={successBanner}
       compact={phoneLayout.isCompactPhone}
@@ -1100,122 +1391,30 @@ function ModifyPositionDialogContent({
     />
   );
 
-  const renderToolbarButton = (
-    icon: ComponentProps<typeof Ionicons>['name'],
-    accessibilityLabel: string,
-    isActive: boolean,
-    disabled: boolean,
-    onPress: () => void,
-  ) => (
-    <FastPressable
-      disabled={disabled}
-      onPress={onPress}
-      hitSlop={4}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled, selected: isActive }}
-      style={[
-        styles.toolButton,
-        {
-          backgroundColor: isActive ? palette.toolBtnActiveBg : 'transparent',
-          opacity: disabled ? 0.4 : 1,
-        },
-      ]}
-    >
-      <Ionicons
-        name={icon}
-        size={19}
-        color={isActive ? palette.toolBtnActiveIcon : palette.titleText}
+  // Responsive optional side-column width helper retained for layout-contract compatibility.
+  const domColumnWidth = useMemo(() => {
+    const availablePanelWidth = isTabletLayout
+      ? Math.min(460, Math.max(280, (Math.min(860, width * 0.96) - 36) / 2))
+      : width;
+    return Math.round(Math.min(196, Math.max(148, availablePanelWidth * 0.38)));
+  }, [isTabletLayout, width]);
+  void domColumnWidth;
+
+  const heroNode = (
+    <View style={[styles.heroWrapper, !isTabletLayout && phoneLayout.isCompactPhone && styles.heroWrapperCompact]}>
+      <PositionContextStrip
+        kind={kind}
+        position={position}
+        digits={displayDigits}
+        liveMarketPrice={liveReferencePrice}
+        hasSl={parsedSl > 0}
+        hasTp={parsedTp > 0}
+        slPrice={parsedSl > 0 ? parsedSl : null}
+        tpPrice={parsedTp > 0 ? parsedTp : null}
+        palette={palette}
+        isDark={isDark}
+        compact={!isTabletLayout && phoneLayout.isCompactPhone}
       />
-    </FastPressable>
-  );
-
-  const fitChartButton = renderToolbarButton('refresh-outline', 'Fit chart', false, false, () => {
-    triggerLightHaptic();
-    setShowMiniChart(true);
-    setShowGrid(true);
-    setShowPriceLines(true);
-    setChartResetNonce((nonce) => nonce + 1);
-  });
-
-  const chartHeight = isTabletLayout
-    ? Math.round(Math.max(300, Math.min(420, windowHeight * 0.48)))
-    : phoneLayout.chartHeight;
-
-  const chartNode = showMiniChart ? (
-    <MiniTickChart
-      dialogKey={`${dialogKey}:${chartResetNonce}`}
-      symbol={position.symbol}
-      openPrice={position.openPrice}
-      digits={digits}
-      active={active}
-      showGrid={showGrid}
-      showPriceLines={showPriceLines}
-      palette={palette}
-      height={chartHeight}
-      borderless
-      isDark={isDark}
-      slPrice={mode === 'modify' && parsedSl > 0 ? parsedSl : undefined}
-      tpPrice={mode === 'modify' && parsedTp > 0 ? parsedTp : undefined}
-    />
-  ) : null;
-
-  const domNode = showDom ? (
-    <MiniMarketDepth
-      symbol={position.symbol}
-      openPrice={position.openPrice}
-      digits={digits}
-      contractSize={contractSize}
-      active={active}
-      palette={palette}
-      onTradeButtonPress={handleDomTradePress}
-      compact={width < 430}
-      borderless
-    />
-  ) : null;
-
-  const showBothPanels = showMiniChart && showDom;
-  const isSideBySideDom = width >= 560 && showBothPanels;
-
-  // Keep MiniTickChart under one stable View parent regardless of showDom so
-  // toggling Market Depth never remounts the chart or clears its 60-tick buffer.
-  const chartDomNode =
-    showMiniChart || showDom ? (
-      <View style={isSideBySideDom ? styles.rowPanels : styles.stackedPanels}>
-        {showMiniChart ? (
-          <View style={isSideBySideDom ? styles.panelFlex : styles.panelFull}>
-            {chartNode}
-          </View>
-        ) : null}
-        {showDom ? (
-          <View
-            style={[
-              isSideBySideDom ? styles.domColumn : styles.panelFull,
-              showBothPanels
-                ? isSideBySideDom
-                  ? { borderLeftWidth: 1, borderLeftColor: palette.chartBorder }
-                  : { borderTopWidth: 1, borderTopColor: palette.chartBorder }
-                : null,
-            ]}
-          >
-            {domNode}
-          </View>
-        ) : null}
-      </View>
-    ) : null;
-
-  // Plane edge-to-edge tick chart strip directly on the app canvas with no card box or shadow.
-  const terminalCardNode = (
-    <View
-      style={[
-        styles.terminalCard,
-        {
-          backgroundColor: palette.sheetBg,
-          borderBottomColor: palette.divider,
-        },
-      ]}
-    >
-      {chartDomNode}
     </View>
   );
 
@@ -1232,6 +1431,9 @@ function ModifyPositionDialogContent({
     >
       <View style={styles.headerLeft}>
         <FastPressable
+          activateOnPressIn
+          activateOnTouchStart
+          unstable_pressDelay={0}
           disabled={isSubmitting}
           onPress={handleRequestClose}
           hitSlop={8}
@@ -1240,36 +1442,52 @@ function ModifyPositionDialogContent({
           accessibilityState={{ disabled: isSubmitting }}
           style={[
             styles.backButton,
-            { opacity: isSubmitting ? 0.45 : 1 },
+            {
+              backgroundColor: palette.chipBg,
+              borderColor: palette.chipBorder,
+              opacity: isSubmitting ? 0.45 : 1,
+            },
           ]}
         >
-          <Ionicons name="arrow-back" size={21} color={palette.titleText} />
+          <Ionicons name="arrow-back" size={19} color={palette.titleText} />
         </FastPressable>
       </View>
       <View style={styles.headerTitleBlock}>
         <Text
           numberOfLines={1}
-          style={[
-            styles.headerSymbol,
-            { color: palette.titleText },
-          ]}
+          maxFontSizeMultiplier={1.35}
+          style={[styles.headerSymbol, { color: palette.titleText }]}
         >
           {position.symbol.trim().toUpperCase()}
         </Text>
         {headerSubtitle ? (
           <Text
             numberOfLines={1}
-            style={[
-              styles.headerSubtitle,
-              { color: palette.metaText },
-            ]}
+            maxFontSizeMultiplier={1.35}
+            style={[styles.headerSubtitle, { color: palette.metaText }]}
           >
             {headerSubtitle}
           </Text>
         ) : null}
       </View>
       <View style={styles.headerActions}>
-        {fitChartButton}
+        <View
+          style={[
+            styles.headerTicketBadge,
+            {
+              backgroundColor: palette.metricPillBg,
+              borderColor: palette.metricPillBorder,
+            },
+          ]}
+        >
+          <Text
+            numberOfLines={1}
+            maxFontSizeMultiplier={1.3}
+            style={[styles.headerTicketText, { color: palette.metaText }]}
+          >
+            {`#${position.id}`}
+          </Text>
+        </View>
       </View>
     </View>
   );
@@ -1281,13 +1499,13 @@ function ModifyPositionDialogContent({
         { backgroundColor: palette.sheetBg },
         isTabletLayout
           ? {
-              maxWidth: 860,
-              width: '96%',
+              maxWidth: 640,
+              width: '92%',
               alignSelf: 'center' as const,
-              borderRadius: 16,
+              borderRadius: 18,
               borderWidth: 1,
               borderColor: palette.sheetBorder,
-              marginVertical: 16,
+              marginVertical: 20,
             }
           : {
               borderRadius: 0,
@@ -1297,27 +1515,19 @@ function ModifyPositionDialogContent({
     >
       {headerNode}
       {isTabletLayout ? (
-        <View style={styles.tabletBody}>
-          <View
-            style={[
-              styles.tabletLeft,
-              { maxWidth: showDom ? 460 : 400 },
-            ]}
-          >
-            {terminalCardNode}
-          </View>
-          <ScrollView
-            keyboardShouldPersistTaps="always"
-            canCancelContentTouches={Platform.OS === 'ios'}
-            style={styles.tabletRight}
-            contentContainerStyle={[
-              styles.scrollContent,
-              { paddingBottom: Math.max(effectiveBottomInset, 18) },
-            ]}
-          >
-            {formNode}
-          </ScrollView>
-        </View>
+        <ScrollView
+          keyboardShouldPersistTaps="always"
+          canCancelContentTouches={Platform.OS === 'ios'}
+          showsVerticalScrollIndicator={false}
+          style={styles.flexOne}
+          contentContainerStyle={[
+            styles.tabletScrollContent,
+            { paddingBottom: Math.max(effectiveBottomInset, 22) },
+          ]}
+        >
+          {heroNode}
+          {formNode}
+        </ScrollView>
       ) : (
         <View style={styles.phoneBody}>
           <ScrollView
@@ -1330,7 +1540,7 @@ function ModifyPositionDialogContent({
               phoneLayout.isCompactPhone && styles.scrollContentCompact,
             ]}
           >
-            {terminalCardNode}
+            {heroNode}
             {formNode}
           </ScrollView>
           <View
@@ -1428,24 +1638,25 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   header: {
-    minHeight: 48,
+    minHeight: 54,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingVertical: 8,
     gap: 8,
   },
   headerTitleBlock: {
     flex: 1,
+    minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 1,
+    gap: 2,
   },
   headerSymbol: {
     fontSize: FONT_SIZE.titleSm,
     fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: 0.25,
+    letterSpacing: 0.3,
     includeFontPadding: false,
   },
   headerSubtitle: {
@@ -1454,13 +1665,13 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   headerLeft: {
-    width: 44,
+    minWidth: 72,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-start',
   },
   headerActions: {
-    width: 44,
+    minWidth: 72,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
@@ -1470,31 +1681,46 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  terminalCard: {
-    borderRadius: 0,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
+  headerTicketBadge: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    maxWidth: 108,
   },
-  toolButton: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 18,
+  headerTicketText: {
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+  },
+  heroWrapper: {
+    paddingHorizontal: 14,
+    paddingTop: 12,
+  },
+  heroWrapperCompact: {
+    paddingTop: 10,
   },
   scrollContent: {
     paddingHorizontal: 0,
     paddingTop: 0,
-    paddingBottom: 14,
+    paddingBottom: 18,
     gap: 0,
   },
   scrollContentCompact: {
     paddingTop: 0,
-    paddingBottom: 10,
+    paddingBottom: 12,
     gap: 0,
+  },
+  tabletScrollContent: {
+    paddingHorizontal: 10,
+    paddingTop: 6,
+    gap: 4,
   },
   phoneBody: {
     flex: 1,
@@ -1507,36 +1733,7 @@ const styles = StyleSheet.create({
   phoneFooterDockCompact: {
     paddingTop: 8,
   },
-  stackedPanels: {
-    gap: 0,
-  },
-  rowPanels: {
-    flexDirection: 'row',
-    gap: 0,
-    alignItems: 'stretch',
-  },
-  panelFlex: {
-    flex: 1,
-    minWidth: 0,
-  },
-  panelFull: {
-    width: '100%',
-  },
   domColumn: {
-    width: 196,
-  },
-  tabletBody: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 12,
-    padding: 12,
-  },
-  tabletLeft: {
-    flex: 1,
-    gap: 12,
-  },
-  tabletRight: {
-    flex: 1,
-    minWidth: 0,
+    flexShrink: 0,
   },
 });

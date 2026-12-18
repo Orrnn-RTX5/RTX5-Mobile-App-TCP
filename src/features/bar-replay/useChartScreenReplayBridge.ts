@@ -63,7 +63,6 @@ function buildOverlayGeometrySig(state: ReplayStoreState): string {
   return [
     state.simPositions.map((p) => `${p.id}:${p.volume}:${p.sl ?? ''}:${p.tp ?? ''}`).join('|'),
     state.simPendingOrders.map((o) => `${o.id}:${o.price}:${o.sl ?? ''}:${o.tp ?? ''}`).join('|'),
-    state.simClosedTrades.length,
   ].join('::');
 }
 
@@ -123,9 +122,13 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
   const onUpdateReplayOhlcRef = useRef(onUpdateReplayOhlc);
   onUpdateReplayOhlcRef.current = onUpdateReplayOhlc;
 
+  const panelIdRef = useRef(panelId);
+  panelIdRef.current = panelId;
   const visibleRangeRef = useRef<ReplayVisibleRange | null>(null);
   const lastTappedBarTimeRef = useRef<number | null>(null);
   const queryReqIdRef = useRef(1);
+  const restoreRangeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const needsFullSeriesSyncRef = useRef(false);
 
   const adapter = useMemo(
     () =>
@@ -139,7 +142,12 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
           }
           if (snapshot.visibleRange) {
             const { from, to } = snapshot.visibleRange;
-            setTimeout(() => {
+            if (restoreRangeTimerRef.current !== null) {
+              clearTimeout(restoreRangeTimerRef.current);
+              restoreRangeTimerRef.current = null;
+            }
+            restoreRangeTimerRef.current = setTimeout(() => {
+              restoreRangeTimerRef.current = null;
               injectJavaScript(`
                 if (typeof window.restoreChartVisibleRange === 'function') {
                   window.restoreChartVisibleRange(${Math.floor(from)}, ${Math.floor(to)});
@@ -171,8 +179,11 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
   // 1 rAF-coalesced WebView `updateReplayBatch` IPC call per frame even at 30x speed!
   useEffect(() => {
     let lastAppliedDataRevision = -1;
+    let lastQueuedDataRevision = -1;
+    let pendingBatchRevision = -1;
     let lastAppliedSimRevision = -1;
     let lastAppliedDrawingsRevision = -1;
+    let pendingDrawingsRevision = -1;
     let lastOverlayGeomSig = '';
     let lastPickMode: boolean | null = null;
     let lastFrozen = false;
@@ -182,6 +193,8 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
     const pendingBatchByTime = new Map<number, ReplayCandle>();
     let rafHandle: number | null = null;
     let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    let drawingsRafHandle: number | null = null;
+    let drawingsFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
     const cancelPendingFrame = () => {
       if (rafHandle !== null) {
@@ -200,7 +213,58 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
       }
     };
 
+    const cancelPendingDrawingsFrame = () => {
+      if (drawingsRafHandle !== null) {
+        try {
+          if (typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(drawingsRafHandle);
+          }
+        } catch {
+          // Ignore already fired frame.
+        }
+        drawingsRafHandle = null;
+      }
+      if (drawingsFallbackTimer !== null) {
+        clearTimeout(drawingsFallbackTimer);
+        drawingsFallbackTimer = null;
+      }
+    };
+
     const isSurfaceReady = () => webViewReadyRef.current && chartCanvasReadyRef.current;
+
+    const flushPendingDrawingsFrame = () => {
+      cancelPendingDrawingsFrame();
+      if (!isSurfaceReady()) {
+        pendingDrawingsRevision = -1;
+        return;
+      }
+      const state = useReplayStore.getState();
+      const owned = state.activePanelId === panelId && state.status !== 'idle';
+      if (!owned) {
+        pendingDrawingsRevision = -1;
+        return;
+      }
+      if (state.drawingsRevision === lastAppliedDrawingsRevision) {
+        pendingDrawingsRevision = -1;
+        return;
+      }
+      injectJavaScript(`
+        if (typeof window.setSerializedDrawings === 'function') {
+          window.setSerializedDrawings(${JSON.stringify(state.visibleDrawings)});
+        }
+        true;
+      `);
+      lastAppliedDrawingsRevision = state.drawingsRevision;
+      pendingDrawingsRevision = -1;
+    };
+
+    const scheduleDrawingsFlush = () => {
+      if (drawingsRafHandle !== null || drawingsFallbackTimer !== null) return;
+      drawingsFallbackTimer = setTimeout(flushPendingDrawingsFrame, 24);
+      if (typeof requestAnimationFrame === 'function') {
+        drawingsRafHandle = requestAnimationFrame(flushPendingDrawingsFrame);
+      }
+    };
 
     const syncStandaloneOverlays = (state: ReplayStoreState, forceFullRebuild = false) => {
       if (!isSurfaceReady()) return;
@@ -240,8 +304,15 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
 
     const flushPendingBatchFrame = () => {
       cancelPendingFrame();
-      if (pendingBatchByTime.size === 0 || !isSurfaceReady()) {
+      if (pendingBatchByTime.size === 0) {
+        pendingBatchRevision = -1;
+        return;
+      }
+      if (!isSurfaceReady()) {
         pendingBatchByTime.clear();
+        pendingBatchRevision = -1;
+        lastQueuedDataRevision = lastAppliedDataRevision;
+        needsFullSeriesSyncRef.current = true;
         return;
       }
 
@@ -250,11 +321,15 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
       const frozen = owned && state.status !== 'selecting';
       if (!frozen) {
         pendingBatchByTime.clear();
+        pendingBatchRevision = -1;
+        lastQueuedDataRevision = lastAppliedDataRevision;
         return;
       }
 
       const batchCandles = Array.from(pendingBatchByTime.values()).sort((a, b) => a.time - b.time);
+      const flushedRevision = pendingBatchRevision;
       pendingBatchByTime.clear();
+      pendingBatchRevision = -1;
       if (batchCandles.length === 0) return;
 
       const latest = batchCandles[batchCandles.length - 1];
@@ -296,6 +371,9 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
         adapter.updateLatestCandle(latest, state.simQuote);
       }
 
+      if (flushedRevision >= 0) {
+        lastAppliedDataRevision = Math.max(lastAppliedDataRevision, flushedRevision);
+      }
       onUpdateReplayOhlcRef.current?.(latest);
       indicatorSchedulerRef.current?.applyIncremental(latest, {
         isPlaying: state.status === 'playing',
@@ -324,11 +402,16 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
       // Exit transition: restore live chart, live drawings, and clear simulated overlays
       if (wasOwned && !owned) {
         cancelPendingFrame();
+        cancelPendingDrawingsFrame();
         pendingBatchByTime.clear();
+        pendingBatchRevision = -1;
+        pendingDrawingsRevision = -1;
+        needsFullSeriesSyncRef.current = false;
         lastOverlayGeomSig = '';
         lastPickMode = null;
         lastFrozen = false;
         lastAppliedDataRevision = state.dataRevision;
+        lastQueuedDataRevision = state.dataRevision;
         lastAppliedSimRevision = state.simRevision;
         lastAppliedDrawingsRevision = state.drawingsRevision;
         wasOwned = false;
@@ -383,58 +466,70 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
       }
 
       // 4. Stream replay candles (coalesced batch incremental vs immediate full series rebuild)
-      if (ready && frozen && state.dataRevision !== lastAppliedDataRevision && state.candles.length > 0) {
-        lastAppliedDataRevision = state.dataRevision;
-        if (state.lastUpdateIncremental) {
-          const changed =
-            state.lastChangedBars.length > 0
-              ? state.lastChangedBars
-              : state.latestCandle
-                ? [state.latestCandle]
-                : [];
-          for (let i = 0; i < changed.length; i += 1) {
-            const c = changed[i];
-            pendingBatchByTime.set(c.time, c);
+      if (frozen && state.candles.length > 0) {
+        if (!ready) {
+          if (state.dataRevision !== lastAppliedDataRevision) {
+            needsFullSeriesSyncRef.current = true;
           }
-          if (state.status !== 'playing') {
-            // Single stepForward while paused -> flush synchronously on this turn for instant tap feel.
-            flushPendingBatchFrame();
+        } else if (
+          needsFullSeriesSyncRef.current ||
+          (state.dataRevision !== lastAppliedDataRevision &&
+            state.dataRevision !== lastQueuedDataRevision)
+        ) {
+          if (state.lastUpdateIncremental && !needsFullSeriesSyncRef.current) {
+            const changed =
+              state.lastChangedBars.length > 0
+                ? state.lastChangedBars
+                : state.latestCandle
+                  ? [state.latestCandle]
+                  : [];
+            for (let i = 0; i < changed.length; i += 1) {
+              const c = changed[i];
+              pendingBatchByTime.set(c.time, c);
+            }
+            lastQueuedDataRevision = state.dataRevision;
+            pendingBatchRevision = state.dataRevision;
+            if (state.status !== 'playing') {
+              // Single stepForward while paused -> flush synchronously on this turn for instant tap feel.
+              flushPendingBatchFrame();
+            } else {
+              scheduleBatchFlush();
+            }
           } else {
-            scheduleBatchFlush();
+            // Non-incremental full rebuild (initial cut, step back, timeframe switch, earlier history, or post-unready recovery)
+            cancelPendingFrame();
+            pendingBatchByTime.clear();
+            pendingBatchRevision = -1;
+            needsFullSeriesSyncRef.current = false;
+            adapter.setSeriesData(state.candles, { resetVisibleRange: false });
+            lastAppliedDataRevision = state.dataRevision;
+            lastQueuedDataRevision = state.dataRevision;
+            onUpdateReplayOhlcRef.current?.(state.latestCandle);
+            indicatorSchedulerRef.current?.replaceAll(state.candles, {
+              isPlaying: state.status === 'playing',
+              speed: state.speed,
+            });
+            lastAppliedSimRevision = state.simRevision;
+            syncStandaloneOverlays(state, true);
           }
-        } else {
-          // Non-incremental full rebuild (initial cut, step back, timeframe switch, earlier history)
-          cancelPendingFrame();
-          pendingBatchByTime.clear();
-          adapter.setSeriesData(state.candles, { resetVisibleRange: false });
-          onUpdateReplayOhlcRef.current?.(state.latestCandle);
-          indicatorSchedulerRef.current?.replaceAll(state.candles, {
-            isPlaying: state.status === 'playing',
-            speed: state.speed,
-          });
+        } else if (
+          state.simRevision !== lastAppliedSimRevision &&
+          pendingBatchByTime.size === 0
+        ) {
+          // Standalone simulated trading action (place/close/modify/cancel order while paused or between ticks)
           lastAppliedSimRevision = state.simRevision;
-          syncStandaloneOverlays(state, true);
+          syncStandaloneOverlays(state, false);
         }
-      } else if (
-        ready &&
-        frozen &&
-        state.simRevision !== lastAppliedSimRevision &&
-        pendingBatchByTime.size === 0
-      ) {
-        // Standalone simulated trading action (place/close/modify/cancel order while paused or between ticks)
-        lastAppliedSimRevision = state.simRevision;
-        syncStandaloneOverlays(state, false);
       }
 
-      // 5. Sync cursor-filtered & ephemeral drawings ONLY when drawingsRevision actually changed
-      if (ready && state.drawingsRevision !== lastAppliedDrawingsRevision) {
-        lastAppliedDrawingsRevision = state.drawingsRevision;
-        injectJavaScript(`
-          if (typeof window.setSerializedDrawings === 'function') {
-            window.setSerializedDrawings(${JSON.stringify(state.visibleDrawings)});
-          }
-          true;
-        `);
+      // 5. Sync cursor-filtered & ephemeral drawings ONLY when drawingsRevision actually changed (rAF-coalesced)
+      if (
+        ready &&
+        state.drawingsRevision !== lastAppliedDrawingsRevision &&
+        state.drawingsRevision !== pendingDrawingsRevision
+      ) {
+        pendingDrawingsRevision = state.drawingsRevision;
+        scheduleDrawingsFlush();
       }
     };
 
@@ -444,8 +539,14 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
     const unsubscribe = useReplayStore.subscribe(handleStoreUpdate);
     return () => {
       unsubscribe();
+      if (pendingBatchByTime.size > 0) {
+        needsFullSeriesSyncRef.current = true;
+      }
       cancelPendingFrame();
+      cancelPendingDrawingsFrame();
       pendingBatchByTime.clear();
+      pendingBatchRevision = -1;
+      pendingDrawingsRevision = -1;
     };
   }, [panelId, webViewReady, chartCanvasReady, adapter, injectJavaScript, onRefreshLiveHistory]);
 
@@ -465,15 +566,20 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
   }, [isAuthenticated, panelId]);
 
   // Unmount safety: always disengage Tier-1 live order kill-switch if ChartScreen unmounts
+  // (decoupled from panelId switches via ref so split-screen switching preserves active sessions).
   useEffect(() => {
     return () => {
+      if (restoreRangeTimerRef.current !== null) {
+        clearTimeout(restoreRangeTimerRef.current);
+        restoreRangeTimerRef.current = null;
+      }
       const cur = useReplayStore.getState();
-      if (cur.activePanelId === panelId) {
+      if (cur.activePanelId === panelIdRef.current) {
         cur.teardownForSessionChange();
       }
       useUIState.getState().setChartBarReplayActive(false);
     };
-  }, [panelId]);
+  }, []);
 
   const openReplayInternal = useCallback(
     (initialCursorSec?: number | null) => {

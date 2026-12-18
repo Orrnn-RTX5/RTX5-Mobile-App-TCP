@@ -12,7 +12,7 @@
 // =============================================================================
 
 import React, { memo, useEffect, useRef } from 'react';
-import { Animated, AppState, Text, View } from 'react-native';
+import { Animated, AppState, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, G, Path, Polygon, Rect } from 'react-native-svg';
 import type { ImpactLevel } from '../../../api/economicCalendar';
 import { COUNTRY_COLORS, IMPACT_CONFIG } from './eventHelpers';
@@ -74,7 +74,7 @@ export function ImpactBadge({ impact, compact }: { impact: ImpactLevel; compact?
       <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: config.color + '30', alignItems: 'center', justifyContent: 'center' }}>
         <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: config.color }} />
       </View>
-      <Text style={{ color: config.color, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.4 }}>{config.label.toUpperCase()}</Text>
+      <Text maxFontSizeMultiplier={1.25} style={{ color: config.color, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.4 }}>{config.label.toUpperCase()}</Text>
     </View>
   );
 }
@@ -103,7 +103,7 @@ const SIGNAL_COLORS_LIGHT: Record<Exclude<ImpactLevel, 'holiday'>, string> = {
 };
 
 // Institutional three-bar volatility meter; holidays show a single muted dot.
-export function ImpactSignalBars({
+export const ImpactSignalBars = memo(function ImpactSignalBars({
   impact,
   isDark,
   lowColor,
@@ -153,11 +153,25 @@ export function ImpactSignalBars({
       ))}
     </View>
   );
-}
+});
+
+// Cache immutable ReactElement descriptions for each country flag SVG so every
+// calendar row sharing a country code reuses one element instead of rebuilding
+// 3-15 SVG element nodes per mounted row batch.
+const flagSvgElementCache = new Map<string, React.ReactElement | null>();
 
 // Renders crisp 26×18 vector national flags for major economies so Light & Dark
 // calendars carry unmistakable institutional visual identity on every platform.
 function renderFlagSvg(abbr: string): React.ReactElement | null {
+  if (flagSvgElementCache.has(abbr)) {
+    return flagSvgElementCache.get(abbr) ?? null;
+  }
+  const element = buildFlagSvg(abbr);
+  flagSvgElementCache.set(abbr, element);
+  return element;
+}
+
+function buildFlagSvg(abbr: string): React.ReactElement | null {
   switch (abbr) {
     case 'US':
       return (
@@ -446,7 +460,7 @@ export const CountryBadge = memo(function CountryBadge({
           height: 18,
           borderRadius: 4,
           overflow: 'hidden',
-          borderWidth: 0.5,
+          borderWidth: StyleSheet.hairlineWidth,
           borderColor: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.12)',
           backgroundColor: isDark ? '#1E2028' : '#F1F5F9',
         }}
@@ -468,6 +482,7 @@ export const CountryBadge = memo(function CountryBadge({
       }}
     >
       <Text
+        maxFontSizeMultiplier={1.2}
         style={{
           color: isDark ? 'rgba(255,255,255,0.86)' : '#334155',
           fontSize: FONT_SIZE.micro,

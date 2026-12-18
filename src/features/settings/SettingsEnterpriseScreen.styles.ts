@@ -76,13 +76,15 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
   },
 
   headerSide: {
-    width: 96,
+    minWidth: 44,
+    flexShrink: 1,
     alignItems: 'flex-start',
     justifyContent: 'center',
   },
 
   headerSideRight: {
-    width: 96,
+    minWidth: 44,
+    flexShrink: 1,
     alignItems: 'flex-end',
     justifyContent: 'center',
   },
@@ -148,7 +150,8 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
   },
 
   statusBadge: {
-    maxWidth: 96,
+    flexShrink: 1,
+    maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

@@ -99,6 +99,9 @@ function harness(t: TestContext) {
       isIosScrollPaused: () => false,
       subscribeIosScrollPause: () => () => {},
     },
+    '../../utils/currencyConversion': {
+      registerConversionQuotesReader: () => () => {},
+    },
     './quoteSnapshotContinuity': continuity,
     './liveQuoteSnapshot': snapshots,
   };
@@ -233,23 +236,27 @@ test('inactive rotations release old scopes without a subsequent quote read, tic
   assert.equal(runtime.getCurrentLiveQuoteSnapshot('EURUSD.pro').tradable, false);
 });
 
-// A notification waiting to be sent for the old session is cancelled by a renewal. New updates are
-// still grouped and sent once after 16 ms (about one screen frame), not earlier.
-test('scope rotation cancels old pending notifications and preserves the established 16 ms cadence', t => {
+// A notification waiting to be sent for the old session is cancelled by a renewal. The first tick
+// after idle paints immediately (leading-edge), while burst ticks coalesce on the shared 33 ms timer.
+test('scope rotation cancels old pending notifications and preserves leading-edge plus 33 ms burst cadence', t => {
   const { runtime, rotate, tick } = harness(t);
   let oldNotifications = 0; let currentNotifications = 0;
   const stopOld = runtime.subscribeLiveQuoteSnapshots(['EURUSD.pro'], () => oldNotifications++);
   tick('EURUSD.pro', 1.1, false);
-  assert.equal(runtime.inspect().pending, 1);
+  assert.equal(oldNotifications, 1, 'leading-edge first tick commits immediately');
+  tick('EURUSD.pro', 1.11, false);
+  assert.equal(runtime.inspect().pending, 1, 'burst tick within cadence queues for trailing flush');
   rotate(1);
   assert.equal(runtime.inspect().pending, 0);
   const stopCurrent = runtime.subscribeLiveQuoteSnapshots(['EURUSD.pro'], () => currentNotifications++);
   stopOld();
   tick('EURUSD.pro', 1.2, false);
-  t.mock.timers.tick(15);
-  assert.equal(currentNotifications, 0);
+  assert.equal(currentNotifications, 1, 'first tick in new scope commits immediately on leading edge');
+  tick('EURUSD.pro', 1.21, false);
+  t.mock.timers.tick(32);
+  assert.equal(currentNotifications, 1);
   t.mock.timers.tick(1);
-  assert.equal(oldNotifications, 0); assert.equal(currentNotifications, 1);
+  assert.equal(oldNotifications, 1); assert.equal(currentNotifications, 2);
   stopCurrent();
   assert.equal(runtime.inspect().listeners, 0);
 });

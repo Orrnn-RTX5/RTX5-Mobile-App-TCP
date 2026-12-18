@@ -14,7 +14,7 @@
 // =============================================================================
 
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
-import { Dimensions, Platform, StyleSheet, View } from 'react-native';
+import { Dimensions, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -43,8 +43,8 @@ const IOS_SWIPE_BACK_EDGE_WIDTH_PX = 28;
 const IOS_SWIPE_BACK_TRIGGER_RATIO = 0.28;
 const IOS_SWIPE_BACK_VELOCITY_PX_S = 520;
 
-const resolveSlideStartOffset = (): number => {
-  const width = Dimensions.get('window').width || 390;
+const resolveSlideStartOffset = (windowWidth?: number): number => {
+  const width = (typeof windowWidth === 'number' && windowWidth > 0 ? windowWidth : Dimensions.get('window').width) || 390;
   // Slide cleanly from the right edge (28% of screen width gives an immediate,
   // responsive native UIKit glide even on the very first painted frame without
   // making the page feel far away or slow).
@@ -57,7 +57,10 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
   onSwipeBack,
   children,
 }: IosRetainedSlideLayerProps) {
-  const translateX = useSharedValue(disableEntrySlide ? 0 : resolveSlideStartOffset());
+  const { width: reactiveWindowWidth } = useWindowDimensions();
+  const safeWindowWidth = reactiveWindowWidth > 0 ? reactiveWindowWidth : (Dimensions.get('window').width || 390);
+  const screenWidthShared = useSharedValue(safeWindowWidth);
+  const translateX = useSharedValue(disableEntrySlide ? 0 : resolveSlideStartOffset(safeWindowWidth));
   const opacity = useSharedValue(disableEntrySlide ? 1 : 0.94);
   const wasActiveRef = useRef(false);
   const activeRef = useRef(active);
@@ -66,6 +69,12 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
   disableEntrySlideRef.current = disableEntrySlide;
   const swipeBackSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const swipeStartValid = useSharedValue(false);
+
+  useEffect(() => {
+    if (reactiveWindowWidth > 0 && screenWidthShared.value !== reactiveWindowWidth) {
+      screenWidthShared.value = reactiveWindowWidth;
+    }
+  }, [reactiveWindowWidth, screenWidthShared]);
 
   const clearSwipeBackSettleTimer = useCallback(() => {
     if (swipeBackSettleTimerRef.current !== null) {
@@ -167,8 +176,6 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
       return null;
     }
 
-    const screenWidth = Dimensions.get('window').width || 390;
-
     return Gesture.Pan()
       .enabled(active)
       // Restrict RNGH activation strictly to the left 28pt edge so horizontal drags
@@ -183,6 +190,7 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
       .onUpdate((event) => {
         'worklet';
         if (!swipeStartValid.value) return;
+        const screenWidth = screenWidthShared.value || 390;
         const clampedX = Math.max(0, Math.min(screenWidth, event.translationX));
         translateX.value = clampedX;
       })
@@ -190,6 +198,7 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
         'worklet';
         if (!swipeStartValid.value) return;
         swipeStartValid.value = false;
+        const screenWidth = screenWidthShared.value || 390;
         const shouldDismiss =
           event.translationX >= screenWidth * IOS_SWIPE_BACK_TRIGGER_RATIO ||
           event.velocityX >= IOS_SWIPE_BACK_VELOCITY_PX_S;
@@ -227,7 +236,7 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
           });
         }
       });
-  }, [active, onSwipeBack, swipeStartValid, translateX, triggerSwipeBackFromUI]);
+  }, [active, onSwipeBack, screenWidthShared, swipeStartValid, translateX, triggerSwipeBackFromUI]);
 
   const content = (
     <Animated.View collapsable={false} style={[styles.fill, animatedStyle]}>

@@ -93,8 +93,9 @@ function mountQuoteHook(symbols: string[], single = false) {
 
   const exports: Record<string, (...args: unknown[]) => unknown> = {};
 
-  // Concatenate the snapshot equality/merge helpers with either the single-symbol or multi-symbol hook.
-  const hookSource = fragment('const areQuoteSnapshotsEqual =', 'function useOrrnnDemoPublicLiveSymbolQuote') +
+  // Concatenate the LRU helper and snapshot equality/merge helpers with either the single-symbol or multi-symbol hook.
+  const hookSource = fragment('const setLruMapEntry =', '/** Clears module-level') +
+    fragment('const areQuoteSnapshotsEqual =', 'function useOrrnnDemoPublicLiveSymbolQuote') +
     (single
       ? fragment('export function useLiveSymbolQuote(', '/**\n * Multi-symbol sibling')
       : fragment('export function useLiveSymbolQuotes(', '/**\n * Hook to subscribe to live account'));
@@ -119,7 +120,7 @@ function mountQuoteHook(symbols: string[], single = false) {
     pendingLiveSymbolTicks: new Map(), EMPTY_LIVE_QUOTES: Object.freeze({}), LIVE_SYMBOL_QUOTE_COMMIT_INTERVAL_MS: 16,
     LIVE_QUOTE_STALE_MS: 60_000, isOrrnnDemoPublicMarketSelection: () => false,
     useOrrnnDemoPublicLiveSymbolQuote: () => undefined, resolveContextBoundLiveSymbolQuote,
-    latestMergedLiveQuotesBySymbol: new Map(), LiveSymbolQuoteCommitIntervalContext: null,
+    latestMergedLiveQuotesBySymbol: new Map(), MAX_MERGED_LIVE_QUOTES_CACHE: 256, LiveSymbolQuoteCommitIntervalContext: null,
     isMarketOrderBurstActive: () => false, getMarketOrderBurstRemainingMs: () => 0,
     deferUntilAndroidKeyboardGlideSettled: () => false, getIosScrollPauseModule: () => null,
   });

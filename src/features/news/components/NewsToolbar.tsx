@@ -11,6 +11,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import {
@@ -78,6 +79,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
   onRefresh,
 }) {
   const [activePicker, setActivePicker] = useState<ActivePicker>(null);
+  const insets = useSafeAreaInsets();
   const spinAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -471,6 +473,9 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
                 {
                   backgroundColor: palette.surfaceReader,
                   borderColor: palette.borderCard,
+                  paddingBottom: Math.max(24, insets.bottom + 12),
+                  paddingLeft: insets.left,
+                  paddingRight: insets.right,
                 },
               ]}
             >
@@ -734,7 +739,8 @@ const styles = StyleSheet.create({
   topicChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 32,
+    minHeight: 32,
+    paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: 8,
     gap: 5,
@@ -759,7 +765,8 @@ const styles = StyleSheet.create({
   tabletSelectPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 32,
+    minHeight: 32,
+    paddingVertical: 6,
     paddingHorizontal: 11,
     borderRadius: 8,
     gap: 5,
@@ -783,7 +790,8 @@ const styles = StyleSheet.create({
   tabletRefreshBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 32,
+    minHeight: 32,
+    paddingVertical: 6,
     paddingHorizontal: 11,
     borderRadius: 8,
     gap: 5,

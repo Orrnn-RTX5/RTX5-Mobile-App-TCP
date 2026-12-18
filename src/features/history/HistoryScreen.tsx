@@ -48,8 +48,9 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
-import { memo, startTransition, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, startTransition, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Animated, FlatList, Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen } from '../../ui/components/Screen';
 import { AppHeader } from '../../ui/components/AppHeader';
 import { FastPressable } from '../../ui/components/FastPressable';
@@ -75,10 +76,16 @@ import { useAppForeground } from '../../hooks/useAppForeground';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
 import { LoginOrder } from '../../api/orders';
 import { ClosedPosition } from '../../api/positions';
-import { filterClosedRecordsByDateRange, filterOrderRecordsByDateRange, resolveEffectiveHistoryDateRange } from './historyDateRange';
+import {
+  filterClosedRecordsByDateRange,
+  filterOrderRecordsByDateRange,
+  resolveClosedRecordTimeMs,
+  resolveEffectiveHistoryDateRange,
+  resolveOrderRecordTimeMs,
+} from './historyDateRange';
 import { deriveClosedPositionsFromDeals, mergeClosedPositionSources } from './derivedClosedPositions';
-import { keyHistoryRows } from './historyRowKeys';
-import { classifyHistoryRecord, recordKindMatchesHistoryTab, selectHistoryRowsForTab, type HistoryRecordKind } from './historyRecordKind';
+import { formatHistoryListKey } from './historyRowKeys';
+import { classifyHistoryRecord, recordKindMatchesHistoryTab, type HistoryRecordKind } from './historyRecordKind';
 import {
   computeHistoryViewportConfig,
   computeNextLazyVisibleCount,
@@ -86,7 +93,8 @@ import {
   sliceVisibleHistoryRows,
 } from './historyViewportLazy';
 import {
-  calculateHistoryMoneySummary,
+  calculateClosedPositionsMoneyTotals,
+  calculateDepositFromBalanceOperations,
   resolveClosedPositionNetProfit,
   resolveDealBalanceOperation,
 } from './historyMoney';
@@ -99,13 +107,17 @@ import { formatBrokerTime } from '../../utils/brokerTime';
 import { useTranslation } from '../../i18n/useTranslation';
 import { useShallow } from 'zustand/shallow';
 import { runImmediateAction } from '../../utils/actionLatency';
-import { calculateWinRatePercentFromPnl } from '../../utils/winRate';
+import { calculateWinRatePercentFromCounts } from '../../utils/winRate';
 import { formatLivePositionPnl } from '../trade/livePositionMetrics';
 import { showHistoryFilterHost } from './historyFilterHostController';
 import { useResponsiveLayout } from '../../ui/layout/useResponsiveLayout';
 import { shouldScrollTradingSummary } from '../trade/summaryViewport';
 import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
 import { registerMemoryPressureListener } from '../../utils/memoryPressure';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../utils/devicePerformanceTier';
 
 // The four list tabs, and the sort choices offered in the "Sort By" sheet.
 type Tab = 'Positions' | 'Orders' | 'Deals' | 'Deals & Orders';
@@ -118,10 +130,12 @@ type SortBy = 'Ticket' | 'Volume' | 'Open Time' | 'Close Time' | 'Profit';
 // their own card layout.
 type HistoryRow = {
   id: string;
+  listKey: string;
   ticketLabel: string;
   line1: string;
   line2: string;
   time: string;
+  timeMs?: number | null;
   openTime?: string;
   closeTime?: string;
   status?: string;
@@ -210,6 +224,28 @@ const SORT_OPTIONS: SortBy[] = ['Ticket', 'Volume', 'Open Time', 'Close Time', '
 // never allocate a fresh style object on every render.
 const DARK_HISTORY_SCREEN_STYLE = { backgroundColor: '#121212' } as const;
 
+// Tiny cached style maps for fluid horizontal padding values (integer range [spacing.md, spacing.md + 12])
+// so virtualized History rows avoid per-render style object allocations.
+const plainRowPaddingStyleCache = new Map<number, { readonly paddingHorizontal: number }>();
+function getPlainRowPaddingStyle(paddingHorizontal: number): { readonly paddingHorizontal: number } {
+  let cached = plainRowPaddingStyleCache.get(paddingHorizontal);
+  if (!cached) {
+    cached = Object.freeze({ paddingHorizontal });
+    plainRowPaddingStyleCache.set(paddingHorizontal, cached);
+  }
+  return cached;
+}
+
+const plainRecordBandPaddingStyleCache = new Map<number, { readonly paddingLeft: number }>();
+function getPlainRecordBandPaddingStyle(paddingLeft: number): { readonly paddingLeft: number } {
+  let cached = plainRecordBandPaddingStyleCache.get(paddingLeft);
+  if (!cached) {
+    cached = Object.freeze({ paddingLeft });
+    plainRecordBandPaddingStyleCache.set(paddingLeft, cached);
+  }
+  return cached;
+}
+
 // Shared empty lists. Using the same empty list every time stops calculations below from running
 // again just because a new empty list was made.
 const EMPTY_CLOSED_POSITIONS: ClosedPosition[] = [];
@@ -218,6 +254,22 @@ const EMPTY_ORDERS: LoginOrder[] = [];
 
 // Tells the list which key belongs to each row (keys come from the row key helper).
 const historyRowKey = (item: { listKey: string }) => item.listKey;
+
+// Deterministic plain-mode row height matching `rowCardPlain` / `rowPlain` + `HistoryTradeLikeBody`:
+// paddingTop (10) + symbolPlain lineHeight (20) + leftColPlain gap (3) + pricePlain lineHeight (LINE_HEIGHT.md = 18) + paddingBottom (10) = 61px.
+const HISTORY_PLAIN_ROW_HEIGHT = 10 + 20 + 3 + LINE_HEIGHT.md + 10;
+const getPlainHistoryItemLayout = (
+  _data: ArrayLike<HistoryRow> | null | undefined,
+  index: number,
+) => ({
+  length: HISTORY_PLAIN_ROW_HEIGHT,
+  offset: HISTORY_PLAIN_ROW_HEIGHT * index,
+  index,
+});
+
+// Minimum staleness window before a rapid tab-flip back to History triggers a fresh
+// 3-endpoint focus refetch when no local close/order/invalidation mutation occurred.
+const HISTORY_FOCUS_REFETCH_MIN_STALE_MS = 10_000;
 
 // How far the details card is pulled up under the balance card (see the note above).
 /**
@@ -264,11 +316,14 @@ function safeTimeStr(timestamp?: number | string | Date): string {
   }
 
   try {
-    // Format it, then save the result for next time (empty the memory first when it is full).
+    // Format it, then save the result for next time using FIFO eviction at cap so active rows stay warm.
     const formatted = formatBrokerTime(timestamp);
     if (typeof timestamp === 'number' || typeof timestamp === 'string') {
       if (formattedBrokerTimeCache.size >= MAX_FORMATTED_TIME_CACHE_ENTRIES) {
-        formattedBrokerTimeCache.clear();
+        const oldestKey = formattedBrokerTimeCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          formattedBrokerTimeCache.delete(oldestKey);
+        }
       }
 
       formattedBrokerTimeCache.set(timestamp, formatted);
@@ -298,11 +353,24 @@ function toFiniteNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+// Hoisted field-name probe arrays so mapping thousands of records allocates zero key-array literals.
+const CLOSED_SIDE_KEYS = ['side', 'type', 'order_type', 'action', 'cmd'] as const;
+const CLOSED_SYMBOL_KEYS = ['symbol', 'Symbol', 'instrument', 'name'] as const;
+const CLOSED_VOLUME_KEYS = ['volume', 'lots', 'lot', 'volume_closed', 'volumeClosed'] as const;
+const CLOSED_OPEN_PRICE_KEYS = ['price_open', 'priceOpen', 'open_price', 'openPrice', 'open'] as const;
+const CLOSED_CLOSE_PRICE_KEYS = ['price_close', 'priceClose', 'close_price', 'closePrice', 'close'] as const;
+const CLOSED_FALLBACK_PRICE_KEYS = ['price_current', 'priceCurrent', 'current_price', 'currentPrice', 'price'] as const;
+const CLOSED_OPEN_TIME_KEYS = ['time_create', 'timeCreate', 'open_time', 'openTime', 'time_open', 'timeOpen', 'created_at'] as const;
+const CLOSED_CLOSE_TIME_KEYS = ['time_close', 'timeClose', 'close_time', 'closeTime', 'time_done', 'timeDone', 'closed_at', 'time'] as const;
+const CLOSED_UPDATE_TIME_KEYS = ['time_update', 'timeUpdate', 'updated_at'] as const;
+const CLOSED_NOTE_KEYS = ['comment', 'reason', 'description'] as const;
+const TICKET_LABEL_KEYS = ['ticket', 'position_ticket', 'order_ticket', 'id'] as const;
+
 // Returns the first real number found under any of the given field names. Servers have used
 // different field names, so several are tried in order.
-function pickFiniteNumber(source: Record<string, unknown>, keys: string[]): number | undefined {
-  for (const key of keys) {
-    const value = toFiniteNumber(source[key]);
+function pickFiniteNumber(source: Record<string, unknown>, keys: readonly string[]): number | undefined {
+  for (let i = 0; i < keys.length; i += 1) {
+    const value = toFiniteNumber(source[keys[i]]);
     if (value !== undefined) {
       return value;
     }
@@ -312,9 +380,9 @@ function pickFiniteNumber(source: Record<string, unknown>, keys: string[]): numb
 }
 
 // Returns the first non-empty text (or number turned into text) found under the given field names.
-function pickTrimmedString(source: Record<string, unknown>, keys: string[]): string | undefined {
-  for (const key of keys) {
-    const value = source[key];
+function pickTrimmedString(source: Record<string, unknown>, keys: readonly string[]): string | undefined {
+  for (let i = 0; i < keys.length; i += 1) {
+    const value = source[keys[i]];
     if (typeof value === 'string' && value.trim() !== '') {
       return value.trim();
     }
@@ -329,9 +397,9 @@ function pickTrimmedString(source: Record<string, unknown>, keys: string[]): str
 
 // Returns the first usable time found under the given field names: a number when it can be read as
 // one, otherwise the text as it is.
-function pickHistoryTime(source: Record<string, unknown>, keys: string[]): number | string | undefined {
-  for (const key of keys) {
-    const value = source[key];
+function pickHistoryTime(source: Record<string, unknown>, keys: readonly string[]): number | string | undefined {
+  for (let i = 0; i < keys.length; i += 1) {
+    const value = source[keys[i]];
     const numeric = toFiniteNumber(value);
     if (numeric !== undefined) {
       return numeric;
@@ -347,7 +415,7 @@ function pickHistoryTime(source: Record<string, unknown>, keys: string[]): numbe
 
 // Works out "buy" or "sell" for a closed trade from whichever side/type field the server sent.
 function resolveClosedPositionSide(source: Record<string, unknown>, fallback?: string): string {
-  const side = pickTrimmedString(source, ['side', 'type', 'order_type', 'action', 'cmd']) ?? fallback ?? '';
+  const side = pickTrimmedString(source, CLOSED_SIDE_KEYS) ?? fallback ?? '';
   const sideLower = side.toLowerCase();
 
   // Any text containing "sell" (for example "deal_sell") means sell; the same for buy below.
@@ -379,9 +447,8 @@ function normalizeHistoryIdPart(value: unknown): string {
 // Finds the ticket number to show on the card ("#123456"). Tries the ticket, position ticket,
 // order ticket and id fields in that order. Returns null when none exists.
 function resolveHistoryTicketLabel(source: Record<string, unknown>): string | null {
-  const ticketLikeValues = [source.ticket, source.position_ticket, source.order_ticket, source.id];
-
-  for (const value of ticketLikeValues) {
+  for (let i = 0; i < TICKET_LABEL_KEYS.length; i += 1) {
+    const value = source[TICKET_LABEL_KEYS[i]];
     const numeric = toFiniteNumber(value);
     if (numeric !== undefined) {
       return String(Math.trunc(numeric));
@@ -490,12 +557,14 @@ function mapOrderToRow(o: LoginOrder): HistoryRow {
   const noteStr = o.comment?.trim() || undefined;
   return {
     ...identity,
+    listKey: formatHistoryListKey(identity.id, 0),
     line1,
     parsedSymbol: parsed.symbol,
     parsedSide: parsed.side,
     parsedVolume: parsed.volume,
     line2: `${o.type ?? 'market'} at ${formatBackendPrice(o.price_open ?? 0)}`,
     time: timeStr,
+    timeMs: resolveOrderRecordTimeMs(o),
     openTime: safeTimeStr(o.time_setup ?? displayTime),
     closeTime: safeTimeStr(o.time_done ?? displayTime),
     status: statusStr,
@@ -542,12 +611,14 @@ function mapDealToRow(d: Deal): HistoryRow {
     const noteStr = d.comment?.trim() || undefined;
     return {
       ...identity,
+      listKey: formatHistoryListKey(identity.id, 0),
       line1: label,
       parsedSymbol: label,
       parsedSide: '',
       parsedVolume: '',
       line2: `${fmt.pnlPrecise(balanceOperation.amount)} balance operation`,
       time: dealTimeStr,
+      timeMs: resolveClosedRecordTimeMs(d),
       openTime: dealTimeStr,
       closeTime: dealTimeStr,
       profit: null,
@@ -581,12 +652,14 @@ function mapDealToRow(d: Deal): HistoryRow {
   const noteStr = d.comment?.trim() || undefined;
   return {
     ...identity,
+    listKey: formatHistoryListKey(identity.id, 0),
     line1,
     parsedSymbol: parsed.symbol,
     parsedSide: parsed.side,
     parsedVolume: parsed.volume,
     line2: `${(d.volume ?? 0).toFixed(2)} at ${formatBackendPrice(d.price ?? 0)}`,
     time: timeStr,
+    timeMs: resolveClosedRecordTimeMs(d),
     openTime: timeStr,
     closeTime: timeStr,
     profit: netProfit,
@@ -604,28 +677,28 @@ function mapClosedPositionToRow(position: ClosedPosition): HistoryRow {
   const source = position as unknown as Record<string, unknown>;
 
   // Read symbol, side, size and open price.
-  const symbol = pickTrimmedString(source, ['symbol', 'Symbol', 'instrument', 'name']) ?? '';
+  const symbol = pickTrimmedString(source, CLOSED_SYMBOL_KEYS) ?? '';
   const side = resolveClosedPositionSide(source, position.side);
-  const volume = pickFiniteNumber(source, ['volume', 'lots', 'lot', 'volume_closed', 'volumeClosed']) ?? 0;
-  const openPrice = pickFiniteNumber(source, ['price_open', 'priceOpen', 'open_price', 'openPrice', 'open']) ?? 0;
+  const volume = pickFiniteNumber(source, CLOSED_VOLUME_KEYS) ?? 0;
+  const openPrice = pickFiniteNumber(source, CLOSED_OPEN_PRICE_KEYS) ?? 0;
 
   // Close price; if missing, the last known price; if that is missing too, the open price.
   const closePrice =
-    pickFiniteNumber(source, ['price_close', 'priceClose', 'close_price', 'closePrice', 'close']) ??
-    pickFiniteNumber(source, ['price_current', 'priceCurrent', 'current_price', 'currentPrice', 'price']) ??
+    pickFiniteNumber(source, CLOSED_CLOSE_PRICE_KEYS) ??
+    pickFiniteNumber(source, CLOSED_FALLBACK_PRICE_KEYS) ??
     openPrice;
 
   // Open time.
-  const openTimeRaw = pickHistoryTime(source, ['time_create', 'timeCreate', 'open_time', 'openTime', 'time_open', 'timeOpen', 'created_at']);
+  const openTimeRaw = pickHistoryTime(source, CLOSED_OPEN_TIME_KEYS);
 
   // The time shown on the card: the close time, else the last update time, else the open time.
   const displayTime =
-    pickHistoryTime(source, ['time_close', 'timeClose', 'close_time', 'closeTime', 'time_done', 'timeDone', 'closed_at', 'time']) ??
-    pickHistoryTime(source, ['time_update', 'timeUpdate', 'updated_at']) ??
+    pickHistoryTime(source, CLOSED_CLOSE_TIME_KEYS) ??
+    pickHistoryTime(source, CLOSED_UPDATE_TIME_KEYS) ??
     openTimeRaw;
 
   // Optional comment, and net profit including swap, commission and fee.
-  const note = pickTrimmedString(source, ['comment', 'reason', 'description']);
+  const note = pickTrimmedString(source, CLOSED_NOTE_KEYS);
   const netProfit = resolveClosedPositionNetProfit(position);
   const identity = buildHistoryRowIdentity('hp', source, [symbol, side, displayTime, volume]);
   const displayTimeStr = safeTimeStr(displayTime);
@@ -637,12 +710,14 @@ function mapClosedPositionToRow(position: ClosedPosition): HistoryRow {
   const displayClosePrice = Number.isFinite(closePrice) ? formatBackendPrice(closePrice) : '---';
   return {
     ...identity,
+    listKey: formatHistoryListKey(identity.id, 0),
     line1,
     parsedSymbol: parsed.symbol,
     parsedSide: parsed.side,
     parsedVolume: parsed.volume,
     line2: `${displayOpenPrice} → ${displayClosePrice}`,
     time: displayTimeStr,
+    timeMs: resolveClosedRecordTimeMs(position),
     openTime: safeTimeStr(openTimeRaw ?? displayTime),
     closeTime: displayTimeStr,
     status: 'closed',
@@ -716,8 +791,9 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   const showHistoryActionSheet = useUIState((s) => s.showHistoryActionSheet);
 
   // Theme colors, whether the summary should scroll with the list (small screens or large text),
-  // and the translation function.
-  const T = useTheme();
+  // and the translation function. Gate theme clock when hidden so unfocused History never re-renders
+  // on the immediate theme-toggle frame.
+  const T = useTheme({ active: isScreenFocused });
   const scrollSummary = shouldScrollTradingSummary(useResponsiveLayout());
   // Native-driver sticky Account Summary + Balance hero on iOS:
   // - Pulling down past top (`scrollY < 0`): translates down 1:1 on the UI thread so Account Summary
@@ -880,7 +956,14 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // Load the closed positions for the chosen range. Each query gives its data, a "load again"
   // function, a "still loading" flag and an "error" flag. "enabled" allows network loading;
   // "subscribed" listens to updates in the shared data cache.
-  const { data: rawPositionHistory = EMPTY_CLOSED_POSITIONS, refetch: refetchPositionHistory, isPending: positionsPending, isError: positionsError } = usePositionHistoryQuery(accountLogin, {
+  const {
+    data: rawPositionHistory = EMPTY_CLOSED_POSITIONS,
+    refetch: refetchPositionHistory,
+    isPending: positionsPending,
+    isError: positionsError,
+    dataUpdatedAt: positionsUpdatedAt = 0,
+    isStale: positionsStale = false,
+  } = usePositionHistoryQuery(accountLogin, {
     enabled: historyDataActive,
     subscribed: historySubscribed,
     from: positionHistoryRange.from,
@@ -888,19 +971,86 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   });
 
   // Load the deals. "historyComplete" is false when the server could not send every deal.
-  const { data: rawDeals = EMPTY_DEALS, refetch: refetchDeals, isPending: dealsPending, isFetching: dealsFetching, isError: dealsError, historyComplete } = useAccountDealsQuery({
+  const {
+    data: rawDeals = EMPTY_DEALS,
+    refetch: refetchDeals,
+    isPending: dealsPending,
+    isFetching: dealsFetching,
+    isError: dealsError,
+    historyComplete,
+    dataUpdatedAt: dealsUpdatedAt = 0,
+    isStale: dealsStale = false,
+  } = useAccountDealsQuery({
     login: accountLogin,
     enabled: historyDataActive,
     subscribed: historySubscribed,
   });
 
   // Load the orders for the chosen range.
-  const { data: rawOrders = EMPTY_ORDERS, refetch: refetchOrders, isPending: ordersPending, isError: ordersError } = useOrdersByLoginQuery(accountLogin, {
+  const {
+    data: rawOrders = EMPTY_ORDERS,
+    refetch: refetchOrders,
+    isPending: ordersPending,
+    isError: ordersError,
+    dataUpdatedAt: ordersUpdatedAt = 0,
+    isStale: ordersStale = false,
+  } = useOrdersByLoginQuery(accountLogin, {
     enabled: historyDataActive,
     subscribed: historySubscribed,
     from: positionHistoryRange.from,
     to: positionHistoryRange.to,
   });
+
+  // Staleness & mutation gate for focus refetches: skips redundant 3-endpoint HTTP storms
+  // during rapid tab flips (< 10 s with no order/close/invalidation mutations), while always
+  // refreshing on initial load, foreground resume, error states, or post-trade visits.
+  const historyFocusRefetchGateRef = useRef<{
+    lastRefetchedAt: number;
+    hadTabBlur: boolean;
+    lastMutationToken: string;
+    shouldRefetch: (isForegroundResume: boolean) => boolean;
+  }>({
+    lastRefetchedAt: 0,
+    hadTabBlur: false,
+    lastMutationToken: '',
+    shouldRefetch: () => true,
+  });
+  historyFocusRefetchGateRef.current.shouldRefetch = (isForegroundResume: boolean) => {
+    const gate = historyFocusRefetchGateRef.current;
+    const now = Date.now();
+    const posState = usePositionsState.getState();
+    const mutationToken = `${accountLogin ?? ''}:${positionHistoryRange.from ?? ''}:${positionHistoryRange.to ?? ''}:${posState.recentlyClosedPositions.length}:${posState.recentlyClosedDeals.length}:${posState.positions.length}`;
+    const allQueriesTimestamped =
+      positionsUpdatedAt > 0 && dealsUpdatedAt > 0 && ordersUpdatedAt > 0;
+    const freshestAnchor = Math.max(
+      gate.lastRefetchedAt,
+      allQueriesTimestamped ? Math.min(positionsUpdatedAt, dealsUpdatedAt, ordersUpdatedAt) : 0,
+    );
+    const withinStaleWindow =
+      freshestAnchor > 0 && now - freshestAnchor < HISTORY_FOCUS_REFETCH_MIN_STALE_MS;
+    const mutationOccurred =
+      gate.lastMutationToken !== '' && gate.lastMutationToken !== mutationToken;
+
+    const shouldRefetch =
+      isForegroundResume ||
+      !gate.hadTabBlur ||
+      freshestAnchor === 0 ||
+      mutationOccurred ||
+      positionsError ||
+      dealsError ||
+      ordersError ||
+      positionsStale ||
+      dealsStale ||
+      ordersStale ||
+      !withinStaleWindow;
+
+    if (shouldRefetch) {
+      gate.lastRefetchedAt = now;
+      gate.lastMutationToken = mutationToken;
+      gate.hadTabBlur = false;
+    }
+    return shouldRefetch;
+  };
 
   // useRef is a box that keeps a value between redraws without causing a redraw. Here it remembers
   // whether loading was active last time.
@@ -910,12 +1060,25 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // Chart, etc.) appear in the list without waiting for the polling interval.
   const wasFocusedRef = useRef(historyDataActive);
   useEffect(() => {
+    if (!isScreenFocused && typeof historyFocusRefetchGateRef !== 'undefined') {
+      historyFocusRefetchGateRef.current.hadTabBlur = true;
+    }
+
     // The user just came (back) to History: reload all three lists at once, so trades closed on
-    // other screens show up without waiting for the next automatic refresh.
+    // other screens show up without waiting for the next automatic refresh, skipping redundant
+    // rapid tab-bounce refetches inside the 10 s staleness window when no mutations occurred.
     if (historyDataActive && !wasFocusedRef.current) {
-      refetchPositionHistory();
-      refetchDeals();
-      refetchOrders();
+      const isForegroundResume =
+        typeof historyFocusRefetchGateRef === 'undefined' ||
+        !historyFocusRefetchGateRef.current.hadTabBlur;
+      const shouldRefetch =
+        typeof historyFocusRefetchGateRef === 'undefined' ||
+        historyFocusRefetchGateRef.current.shouldRefetch(isForegroundResume);
+      if (shouldRefetch) {
+        refetchPositionHistory();
+        refetchDeals();
+        refetchOrders();
+      }
     }
 
     wasFocusedRef.current = historyDataActive;
@@ -1004,58 +1167,119 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   const recentlyClosedPositions = recentlyClosedSnapshot.recentlyClosedPositions;
   const recentlyClosedDeals = recentlyClosedSnapshot.recentlyClosedDeals;
 
-  // Closed trades rebuilt from the deals.
+  // Closed positions are only displayed on the Positions tab or inside the expanded details summary.
+  // Skipping deal-derivation & multi-source merging on Orders/Deals when details are collapsed avoids
+  // scanning all rawDeals unnecessarily.
+  const needsClosedPositions = tab === 'Positions' || historySummaryDetailsVisible;
+
+  // Pad the pre-merge filter window by +/-2s so 1-second timestamp rounding collisions between server
+  // position history and derived deals reconcile identically at range boundaries.
+  const paddedClosedRange = useMemo(
+    () => ({
+      fromMs: effectiveHistoryFromMs != null ? effectiveHistoryFromMs - 2_000 : null,
+      toMs: effectiveHistoryToMs != null ? effectiveHistoryToMs + 2_000 : null,
+    }),
+    [effectiveHistoryFromMs, effectiveHistoryToMs],
+  );
+
+  // Range-aware closed trades rebuilt from deals, filtered before pulling opening deals.
   const derivedClosedPositions = useMemo(
-    () => deriveClosedPositionsFromDeals(rawDeals),
-    [rawDeals],
+    () => (accountLogin !== undefined && needsClosedPositions
+      ? deriveClosedPositionsFromDeals(rawDeals, paddedClosedRange)
+      : EMPTY_CLOSED_POSITIONS),
+    [accountLogin, needsClosedPositions, rawDeals, paddedClosedRange],
   );
 
-  // Join the server's closed positions with the rebuilt ones, then with the just-closed ones,
-  // dropping duplicates (server rows win).
-  const mergedClosedPositions = useMemo(
-    () => mergeClosedPositionSources(
-      mergeClosedPositionSources(rawPositionHistory, derivedClosedPositions),
+  // Single-pass merge of ranged server closed positions, deal-derived closed positions, and
+  // recently closed local positions (replacing double-nested merges over all-time deals).
+  const positionHistory = useMemo(() => {
+    if (accountLogin === undefined || !needsClosedPositions) {
+      return EMPTY_CLOSED_POSITIONS;
+    }
+    const rangedRawPositions = filterClosedRecordsByDateRange(
+      rawPositionHistory,
+      paddedClosedRange.fromMs,
+      paddedClosedRange.toMs,
+    );
+    const rangedRecentlyClosed = filterClosedRecordsByDateRange(
       recentlyClosedPositions,
-    ),
-    [rawPositionHistory, derivedClosedPositions, recentlyClosedPositions],
-  );
-
-  // Closed trades inside the chosen period.
-  const positionHistory = useMemo(
-    () => (accountLogin !== undefined ? filterClosedRecordsByDateRange(mergedClosedPositions, effectiveHistoryFromMs, effectiveHistoryToMs) : EMPTY_CLOSED_POSITIONS),
-    [accountLogin, mergedClosedPositions, effectiveHistoryFromMs, effectiveHistoryToMs],
-  );
+      paddedClosedRange.fromMs,
+      paddedClosedRange.toMs,
+    );
+    const merged = mergeClosedPositionSources(
+      rangedRawPositions,
+      derivedClosedPositions,
+      rangedRecentlyClosed,
+    );
+    return filterClosedRecordsByDateRange(merged, effectiveHistoryFromMs, effectiveHistoryToMs);
+  }, [
+    accountLogin,
+    derivedClosedPositions,
+    effectiveHistoryFromMs,
+    effectiveHistoryToMs,
+    needsClosedPositions,
+    paddedClosedRange,
+    rawPositionHistory,
+    recentlyClosedPositions,
+  ]);
 
   // Merge locally synthesized closing (`entry_out`) deals with server deals so History -> Deals
-  // shows a freshly closed trade at 0ms while deduplicating cleanly once the server catches up.
+  // shows a freshly closed trade at 0ms while deduplicating in O(N + M) via a symbol/volume index.
   const mergedDeals = useMemo(() => {
     if (recentlyClosedDeals.length === 0) return rawDeals;
     if (rawDeals.length === 0) return recentlyClosedDeals;
 
     const seenTickets = new Set<number>();
     const seenOutPositions = new Set<number>();
-    const outSignatures: Array<{ symbol: string; volume: number; time: number }> = [];
+    const outSignaturesBySymbol = new Map<string, Map<number, Array<{ volume: number; time: number }>>>();
 
-    for (const deal of rawDeals) {
+    for (let i = 0; i < rawDeals.length; i += 1) {
+      const deal = rawDeals[i];
       if (Number.isFinite(deal.ticket) && deal.ticket > 0) {
         seenTickets.add(deal.ticket);
       }
-      if (
-        deal.entry === 'entry_out' &&
-        typeof deal.position_ticket === 'number' &&
-        Number.isFinite(deal.position_ticket) &&
-        deal.position_ticket > 0
-      ) {
-        seenOutPositions.add(deal.position_ticket);
-      }
       if (deal.entry === 'entry_out') {
-        outSignatures.push({
-          symbol: String(deal.symbol ?? '').trim().toUpperCase(),
-          volume: Number(deal.volume) || 0,
-          time: Number(deal.time) || 0,
-        });
+        if (
+          typeof deal.position_ticket === 'number' &&
+          Number.isFinite(deal.position_ticket) &&
+          deal.position_ticket > 0
+        ) {
+          seenOutPositions.add(deal.position_ticket);
+        }
+        const sym = String(deal.symbol ?? '').trim().toUpperCase();
+        const volume = Number(deal.volume) || 0;
+        const time = Number(deal.time) || 0;
+        const volBucket = Math.round(volume * 10_000);
+        let byVol = outSignaturesBySymbol.get(sym);
+        if (!byVol) {
+          byVol = new Map();
+          outSignaturesBySymbol.set(sym, byVol);
+        }
+        let entries = byVol.get(volBucket);
+        if (!entries) {
+          entries = [];
+          byVol.set(volBucket, entries);
+        }
+        entries.push({ volume, time });
       }
     }
+
+    const matchesOutSignature = (sym: string, vol: number, dealTime: number): boolean => {
+      const byVol = outSignaturesBySymbol.get(sym);
+      if (!byVol) return false;
+      const baseBucket = Math.round(vol * 10_000);
+      for (let b = baseBucket - 1; b <= baseBucket + 1; b += 1) {
+        const entries = byVol.get(b);
+        if (!entries) continue;
+        for (let i = 0; i < entries.length; i += 1) {
+          const sig = entries[i];
+          if (Math.abs(sig.volume - vol) < 1e-4 && Math.abs(sig.time - dealTime) <= 2) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
 
     const freshLocalDeals = recentlyClosedDeals.filter((deal) => {
       if (Number.isFinite(deal.ticket) && deal.ticket > 0 && seenTickets.has(deal.ticket)) {
@@ -1072,9 +1296,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
       const sym = String(deal.symbol ?? '').trim().toUpperCase();
       const vol = Number(deal.volume) || 0;
       const dealTime = Number(deal.time) || 0;
-      return !outSignatures.some(
-        (sig) => sig.symbol === sym && Math.abs(sig.volume - vol) < 1e-4 && Math.abs(sig.time - dealTime) <= 2,
-      );
+      return !matchesOutSignature(sym, vol, dealTime);
     });
 
     return freshLocalDeals.length > 0 ? [...freshLocalDeals, ...rawDeals] : rawDeals;
@@ -1087,40 +1309,38 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   );
 
   // Totals for the details grid: commission, closed P/L and deposit.
-  // Keep all money math in one pure helper: closed P/L includes swap,
-  // commission, and fee once; deposit prefers exact ledger rows when present.
-  const historyMoneySummary = useMemo(
-    () => calculateHistoryMoneySummary({
-      closedPositions: positionHistory,
-      deals: accountLogin !== undefined ? rawDeals : EMPTY_DEALS,
-      balance,
-    }),
-    [accountLogin, positionHistory, rawDeals, balance],
+  // Decouple O(N) closed-position sums and O(M) balance-operation scans from live `balance` ticks
+  // so a balance update costs only a single O(1) subtraction when fallback deposit is used.
+  const closedMoneyTotals = useMemo(
+    () => calculateClosedPositionsMoneyTotals(positionHistory),
+    [positionHistory],
   );
 
-  const { closedCommission, totalClosedPnl, deposit } = historyMoneySummary;
+  const depositFromDeals = useMemo(
+    () => (accountLogin !== undefined ? calculateDepositFromBalanceOperations(rawDeals) : null),
+    [accountLogin, rawDeals],
+  );
+
+  const { closedCommission, totalClosedPnl } = closedMoneyTotals;
+  const deposit = depositFromDeals !== null
+    ? depositFromDeals
+    : (Number.isFinite(balance) ? balance : 0) - totalClosedPnl;
 
   const isScreenFocusedRef = useRef(isScreenFocused);
   isScreenFocusedRef.current = isScreenFocused;
 
-  // Remembers the last list of each kind and the rows made from it for the active tab.
-  // Skipping non-matching records avoids mapping thousands of orders/deals when viewing Positions.
-  const mappedCacheRef = useRef<{
-    tab: Tab;
+  // Per-tab cache of mapped rows so switching tabs (Positions <-> Deals <-> Orders) reuses
+  // previously formatted rows instead of discarding all tabs on every tab toggle.
+  type TabMappedCacheEntry = {
     ordersSrc: LoginOrder[];
     ordersRows: HistoryRow[];
     dealsSrc: Deal[];
     dealsRows: HistoryRow[];
     positionsSrc: ClosedPosition[];
     positionsRows: HistoryRow[];
-  }>({
-    tab: 'Positions',
-    ordersSrc: EMPTY_ORDERS,
-    ordersRows: [],
-    dealsSrc: EMPTY_DEALS,
-    dealsRows: [],
-    positionsSrc: EMPTY_CLOSED_POSITIONS,
-    positionsRows: [],
+  };
+  const mappedCacheRef = useRef<{ byTab: Map<Tab, TabMappedCacheEntry> }>({
+    byTab: new Map(),
   });
 
   // On Android, eagerly release mapped row caches and formatted broker times on tab blur
@@ -1130,15 +1350,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   const wasFocusedForCacheRef = useRef(isScreenFocused);
   useEffect(() => {
     if (Platform.OS !== 'ios' && wasFocusedForCacheRef.current && !isScreenFocused) {
-      mappedCacheRef.current = {
-        tab: 'Positions',
-        ordersSrc: EMPTY_ORDERS,
-        ordersRows: [],
-        dealsSrc: EMPTY_DEALS,
-        dealsRows: [],
-        positionsSrc: EMPTY_CLOSED_POSITIONS,
-        positionsRows: [],
-      };
+      mappedCacheRef.current = { byTab: new Map() };
       formattedBrokerTimeCache.clear();
     }
     wasFocusedForCacheRef.current = isScreenFocused;
@@ -1151,8 +1363,19 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
       !isScreenFocusedRef.current &&
       (reason === 'background' || reason === 'memoryWarning' || reason === 'manual' || (reason as string) === 'tradeClose')
     ) {
-      mappedCacheRef.current = {
-        tab: 'Positions',
+      mappedCacheRef.current = { byTab: new Map() };
+      retainedRecentlyClosedRef.current = { recentlyClosedPositions: EMPTY_CLOSED_POSITIONS, recentlyClosedDeals: EMPTY_DEALS };
+    }
+  }), []);
+
+  // Deduplicate and map ONLY records that belong to the active tab so opening History on
+  // Positions never spends JS time formatting thousands of hidden Orders or Deals rows.
+  // Each mapped row already carries its collision-free `listKey` (avoiding redundant tab re-filter
+  // and full-array spread + JSON.stringify passes).
+  const mergedUniqueHistoryRows = useMemo<HistoryRow[]>(() => {
+    let cache = mappedCacheRef.current.byTab.get(tab);
+    if (!cache) {
+      cache = {
         ordersSrc: EMPTY_ORDERS,
         ordersRows: [],
         dealsSrc: EMPTY_DEALS,
@@ -1160,23 +1383,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
         positionsSrc: EMPTY_CLOSED_POSITIONS,
         positionsRows: [],
       };
-      retainedRecentlyClosedRef.current = { recentlyClosedPositions: EMPTY_CLOSED_POSITIONS, recentlyClosedDeals: EMPTY_DEALS };
-    }
-  }), []);
-
-  // Deduplicate and map ONLY records that belong to the active tab so opening History on
-  // Positions never spends JS time formatting thousands of hidden Orders or Deals rows.
-  const mergedUniqueHistoryRows = useMemo<HistoryRow[]>(() => {
-    const cache = mappedCacheRef.current;
-
-    if (cache.tab !== tab) {
-      cache.tab = tab;
-      cache.ordersSrc = EMPTY_ORDERS;
-      cache.ordersRows = [];
-      cache.dealsSrc = EMPTY_DEALS;
-      cache.dealsRows = [];
-      cache.positionsSrc = EMPTY_CLOSED_POSITIONS;
-      cache.positionsRows = [];
+      mappedCacheRef.current.byTab.set(tab, cache);
     }
 
     const mapMatchingForTab = <T extends object>(sourceList: readonly T[], fallback: HistoryRecordKind): HistoryRow[] => {
@@ -1212,25 +1419,25 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
       seenIds.add(row.id);
       rows.push(row);
     };
-    for (const row of cache.positionsRows) pushUnique(row);
-    for (const row of cache.ordersRows) pushUnique(row);
-    for (const row of cache.dealsRows) pushUnique(row);
+    for (let i = 0; i < cache.positionsRows.length; i += 1) pushUnique(cache.positionsRows[i]);
+    for (let i = 0; i < cache.ordersRows.length; i += 1) pushUnique(cache.ordersRows[i]);
+    for (let i = 0; i < cache.dealsRows.length; i += 1) pushUnique(cache.dealsRows[i]);
     return rows;
   }, [dealHistory, orderHistory, positionHistory, tab]);
 
-  // The rows for the chosen tab, before sorting.
-  const baseData = useMemo<HistoryRow[]>(
-    () => selectHistoryRowsForTab(tab, mergedUniqueHistoryRows),
-    [tab, mergedUniqueHistoryRows],
-  );
-
-  // Give every row a stable list key before sorting, then sort in the chosen order.
-  const keyedBaseData = useMemo(() => keyHistoryRows(baseData), [baseData]);
-  const data = useMemo(() => sortHistoryRows(keyedBaseData, sortBy), [keyedBaseData, sortBy]);
+  // Rows are already tab-filtered and keyed during mapping; sort in the chosen order.
+  const data = useMemo(() => sortHistoryRows(mergedUniqueHistoryRows, sortBy), [mergedUniqueHistoryRows, sortBy]);
 
   // Viewport-first lazy loading: only mount what fills the current screen first, then
   // progressively append bounded batches on scroll (`onEndReached`) on both Android & iOS.
-  const { height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight, fontScale: windowFontScale } = useWindowDimensions();
+  const safeInsets = useSafeAreaInsets();
+  const plainHorizontalPadding = Math.round(
+    Math.min(
+      spacing.md + 12,
+      Math.max(spacing.md, (windowWidth - 320) * 0.25 + spacing.md),
+    ),
+  );
   const viewportConfig = useMemo(() => computeHistoryViewportConfig(windowHeight), [windowHeight]);
   const [visibleRowLimit, setVisibleRowLimit] = useState<number>(() => viewportConfig.initialVisibleCount);
   const loadingMoreRef = useRef(false);
@@ -1244,6 +1451,17 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     () => sliceVisibleHistoryRows(data, visibleRowLimit),
     [data, visibleRowLimit],
   );
+  // Enable O(1) deterministic `getItemLayout` whenever all rendered rows have uniform height
+  // (plain mobile layout at standard font scale with no visible note lines) so fast flings and
+  // scroll-to-index never stall waiting on async native cell measurement.
+  const useUniformHistoryRowLayout = useMemo(
+    () =>
+      HISTORY_IOS_PLAIN &&
+      windowFontScale <= 1.05 &&
+      !visibleData.some((row) => shouldShowHistoryNote(row.note)),
+    [visibleData, windowFontScale],
+  );
+  const historyGetItemLayout = useUniformHistoryRowLayout ? getPlainHistoryItemLayout : undefined;
   const hasMoreRows = shouldAdvanceLazyBatch(visibleData.length, data.length);
 
   const handleLoadMoreHistory = useCallback(() => {
@@ -1265,8 +1483,16 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
 
   // Draws one row of the list.
   const renderHistoryRow = useCallback(
-    ({ item }: { item: HistoryRow }) => <HistoryItemRow item={item} T={listT} isDark={listIsDark} currency={currency} />,
-    [listT, currency, listIsDark],
+    ({ item }: { item: HistoryRow }) => (
+      <HistoryItemRow
+        item={item}
+        T={listT}
+        isDark={listIsDark}
+        currency={currency}
+        plainHorizontalPadding={plainHorizontalPadding}
+      />
+    ),
+    [listT, currency, listIsDark, plainHorizontalPadding],
   );
 
   const iosScrollPauseHandlers = useIosScrollPauseHandlers();
@@ -1275,23 +1501,33 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     startTransition(() => setTab(nextTab));
   }, []);
 
-  // Rows that have a profit value (closed trades and closing deals).
-  const profitRows = useMemo(
-    () => data.filter((item) => typeof item.profit === 'number') as Array<HistoryRow & { profit: number }>,
-    [data]
-  );
-
-  // Net P/L of the shown rows, added up.
-  const netProfit = useMemo(() => profitRows.reduce((sum, item) => sum + item.profit, 0), [profitRows]);
-
-  // Share of winning trades, as "NN%". "0%" when there are no profit rows.
-  const winRate = useMemo(() => {
-    if (!profitRows.length) return '0%';
-    return `${calculateWinRatePercentFromPnl(profitRows.map((item) => item.profit))}%`;
-  }, [profitRows]);
-
-  // How many orders were filled (shown on the Orders tab).
-  const filledCount = useMemo(() => data.filter((item) => item.status === 'filled').length, [data]);
+  // Fused single-pass aggregates over `data` (netProfit, winRate, filledCount) with zero
+  // intermediate arrays.
+  const { netProfit, winRate, filledCount } = useMemo(() => {
+    let profitSum = 0;
+    let wins = 0;
+    let losses = 0;
+    let filled = 0;
+    for (let i = 0; i < data.length; i += 1) {
+      const item = data[i];
+      const p = item.profit;
+      if (typeof p === 'number') {
+        profitSum += p;
+        if (Number.isFinite(p) && p !== 0) {
+          if (p > 0) wins += 1;
+          else losses += 1;
+        }
+      }
+      if (item.status === 'filled') {
+        filled += 1;
+      }
+    }
+    return {
+      netProfit: profitSum,
+      winRate: `${calculateWinRatePercentFromCounts({ wins, losses })}%`,
+      filledCount: filled,
+    };
+  }, [data]);
 
   // Green for profit, red for loss, plain for zero.
   const netTone: Tone = netProfit > 0 ? 'positive' : netProfit < 0 ? 'negative' : 'neutral';
@@ -1352,11 +1588,18 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // deals (does not matter for the Orders tab). None when there is no account.
   const historyNotice = accountLogin === undefined ? null : historyError ? t('Could not refresh history. Please retry.') : tab !== 'Orders' && historyComplete === false ? t('History is incomplete. Some records and totals may be missing.') : null;
 
-  // Dynamic iOS bottom clearance matching the active bottom tab bar height (falls back to 116 when outside tab context).
+  // Dynamic bottom clearance derived consistently from BottomTabBarHeightContext and safe-area insets across platforms.
   const bottomTabBarHeight = useContext(BottomTabBarHeightContext);
-  const listBottomPadding = Platform.OS === 'ios'
-    ? (typeof bottomTabBarHeight === 'number' && bottomTabBarHeight > 0 ? bottomTabBarHeight + 20 : 116)
-    : 32;
+  const listBottomPadding = useMemo(() => {
+    const measuredTabBarHeight =
+      typeof bottomTabBarHeight === 'number' && Number.isFinite(bottomTabBarHeight) && bottomTabBarHeight > 0
+        ? bottomTabBarHeight
+        : 0;
+    if (Platform.OS === 'ios') {
+      return Math.ceil(measuredTabBarHeight > 0 ? measuredTabBarHeight + 20 : safeInsets.bottom + 82);
+    }
+    return Math.max(24, Math.round(measuredTabBarHeight > 0 ? measuredTabBarHeight * 0.35 : safeInsets.bottom + 24));
+  }, [bottomTabBarHeight, safeInsets.bottom]);
 
   const listContentContainerStyle = useMemo(
     () => [styles.listContent, { paddingBottom: listBottomPadding }],
@@ -1398,6 +1641,12 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   const listWindowSize = Platform.OS === 'ios'
     ? 5
     : (isScreenFocused ? 4 : 2);
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+  const androidLowMemoryListThrottling = Platform.OS === 'android' && conserveMemory;
 
   const listFooterComponent = useMemo(
     () => (
@@ -1465,6 +1714,9 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
       <HistoryListHeader
         scrollSummary={scrollSummary}
         summaryHeader={scrollSummary ? historySummaryHeader : null}
+        summaryBalance={scrollSummary ? balance : undefined}
+        summaryCurrency={scrollSummary ? currency : undefined}
+        toggleHistorySummaryDetails={scrollSummary ? toggleHistorySummaryDetails : undefined}
         iosStickyHeroSpacerHeight={isIosStickyHero ? iosStickyHeroHeight : undefined}
         historySummaryDetailsVisible={historySummaryDetailsVisible}
         styles={styles}
@@ -1487,6 +1739,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
         winRate={winRate}
         netProfit={netProfit}
         netTone={netTone}
+        plainHorizontalPadding={plainHorizontalPadding}
       />
     );
 
@@ -1509,6 +1762,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
             extraData={tab}
             data={visibleData}
             keyExtractor={historyRowKey}
+            getItemLayout={historyGetItemLayout}
             contentContainerStyle={listContentContainerStyle}
             showsVerticalScrollIndicator={false}
             initialNumToRender={listInitialNumToRender}
@@ -1561,13 +1815,14 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
           extraData={tab}
           data={visibleData}
           keyExtractor={historyRowKey}
+          getItemLayout={historyGetItemLayout}
           contentContainerStyle={listContentContainerStyle}
           showsVerticalScrollIndicator={false}
           initialNumToRender={listInitialNumToRender}
-          maxToRenderPerBatch={Platform.OS === 'ios' ? 6 : 8}
-          updateCellsBatchingPeriod={Platform.OS === 'ios' ? 32 : 16}
+          maxToRenderPerBatch={Platform.OS === 'ios' ? 6 : (androidLowMemoryListThrottling ? 4 : 8)}
+          updateCellsBatchingPeriod={Platform.OS === 'ios' ? 32 : (androidLowMemoryListThrottling ? 50 : 16)}
           windowSize={listWindowSize}
-          removeClippedSubviews={Platform.OS === 'android'}
+          removeClippedSubviews={Platform.OS === 'android' && useUniformHistoryRowLayout}
           onEndReached={handleLoadMoreHistory}
           onEndReachedThreshold={0.45}
           {...iosScrollPauseHandlers}
@@ -1592,6 +1847,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     // Values that make the screen body rebuild when they change.
   }, [
     accountLoginStr,
+    androidLowMemoryListThrottling,
     balance,
     closedCommission,
     currency,
@@ -1602,6 +1858,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     handleLoadMoreHistory,
     handleSelectTab,
     historyError,
+    historyGetItemLayout,
     historyLoading,
     historyRangeLabel,
     historySummaryDetailsVisible,
@@ -1621,6 +1878,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     netTone,
     openHistoryFilter,
     openHistorySortSheet,
+    plainHorizontalPadding,
     renderHistoryRow,
     scrollSummary,
     styles,
@@ -1628,6 +1886,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     tab,
     toggleHistorySummaryDetails,
     totalClosedPnl,
+    useUniformHistoryRowLayout,
     visibleData,
     winRate,
   ]);
@@ -1670,6 +1929,71 @@ export function HistoryScreen() {
   return <AccountPageGate page="History"><HistoryScreenInner isScreenFocused={deferredScreenFocused} /></AccountPageGate>;
 }
 
+type HistoryListHeaderProps = {
+  scrollSummary: boolean;
+  summaryHeader: ReactNode;
+  summaryBalance?: number;
+  summaryCurrency?: string;
+  toggleHistorySummaryDetails?: () => void;
+  iosStickyHeroSpacerHeight?: number;
+  historySummaryDetailsVisible: boolean;
+  styles: ReturnType<typeof createHistoryStyles>;
+  listIsDark: boolean;
+  listT: ThemeColors;
+  t: (key: string) => string;
+  accountLoginStr: string;
+  deposit: number;
+  totalClosedPnl: number;
+  closedCommission: number;
+  historyRangeLabel: string;
+  openHistoryFilter: () => void;
+  openHistorySortSheet: () => void;
+  tab: Tab;
+  onSelectTab: (nextTab: Tab) => void;
+  historyLoading: boolean;
+  historyError: boolean;
+  dataLength: number;
+  filledCount: number;
+  winRate: string;
+  netProfit: number;
+  netTone: Tone;
+  plainHorizontalPadding?: number;
+};
+
+// Compare primitive header inputs instead of the fresh `summaryHeader` ReactNode wrapper so
+// lazy-pagination (`visibleData`) and balance-only updates never force `HistoryListHeader` to re-render.
+function areHistoryListHeaderPropsEqual(prev: HistoryListHeaderProps, next: HistoryListHeaderProps): boolean {
+  return (
+    prev.scrollSummary === next.scrollSummary &&
+    prev.summaryBalance === next.summaryBalance &&
+    prev.summaryCurrency === next.summaryCurrency &&
+    prev.toggleHistorySummaryDetails === next.toggleHistorySummaryDetails &&
+    prev.iosStickyHeroSpacerHeight === next.iosStickyHeroSpacerHeight &&
+    prev.historySummaryDetailsVisible === next.historySummaryDetailsVisible &&
+    prev.styles === next.styles &&
+    prev.listIsDark === next.listIsDark &&
+    prev.listT === next.listT &&
+    prev.t === next.t &&
+    prev.accountLoginStr === next.accountLoginStr &&
+    prev.deposit === next.deposit &&
+    prev.totalClosedPnl === next.totalClosedPnl &&
+    prev.closedCommission === next.closedCommission &&
+    prev.historyRangeLabel === next.historyRangeLabel &&
+    prev.openHistoryFilter === next.openHistoryFilter &&
+    prev.openHistorySortSheet === next.openHistorySortSheet &&
+    prev.tab === next.tab &&
+    prev.onSelectTab === next.onSelectTab &&
+    prev.historyLoading === next.historyLoading &&
+    prev.historyError === next.historyError &&
+    prev.dataLength === next.dataLength &&
+    prev.filledCount === next.filledCount &&
+    prev.winRate === next.winRate &&
+    prev.netProfit === next.netProfit &&
+    prev.netTone === next.netTone &&
+    prev.plainHorizontalPadding === next.plainHorizontalPadding
+  );
+}
+
 const HistoryListHeader = memo(function HistoryListHeader({
   scrollSummary,
   summaryHeader,
@@ -1695,32 +2019,8 @@ const HistoryListHeader = memo(function HistoryListHeader({
   winRate,
   netProfit,
   netTone,
-}: {
-  scrollSummary: boolean;
-  summaryHeader: ReactNode;
-  iosStickyHeroSpacerHeight?: number;
-  historySummaryDetailsVisible: boolean;
-  styles: ReturnType<typeof createHistoryStyles>;
-  listIsDark: boolean;
-  listT: ThemeColors;
-  t: (key: string) => string;
-  accountLoginStr: string;
-  deposit: number;
-  totalClosedPnl: number;
-  closedCommission: number;
-  historyRangeLabel: string;
-  openHistoryFilter: () => void;
-  openHistorySortSheet: () => void;
-  tab: Tab;
-  onSelectTab: (nextTab: Tab) => void;
-  historyLoading: boolean;
-  historyError: boolean;
-  dataLength: number;
-  filledCount: number;
-  winRate: string;
-  netProfit: number;
-  netTone: Tone;
-}) {
+  plainHorizontalPadding = spacing.md + 12,
+}: HistoryListHeaderProps) {
   const useIosStickySpacer =
     !scrollSummary &&
     typeof iosStickyHeroSpacerHeight === 'number' &&
@@ -1909,7 +2209,7 @@ const HistoryListHeader = memo(function HistoryListHeader({
           on the right. The "..." opens Sort By, which also holds those three record types.
           Android keeps the "Trade Records" title and the record count. */}
       {HISTORY_IOS_PLAIN ? (
-        <View style={[historyIosStyles.recordBand, { backgroundColor: listIsDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.05)' }]}>
+        <View style={[historyIosStyles.recordBand, getPlainRecordBandPaddingStyle(plainHorizontalPadding), { backgroundColor: listIsDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.05)' }]}>
           <Text style={[historyIosStyles.recordBandTitle, { color: listT.text }]}>{t(tab)}</Text>
           <FastPressable
             onPress={openHistorySortSheet}
@@ -1933,7 +2233,7 @@ const HistoryListHeader = memo(function HistoryListHeader({
       )}
     </>
   );
-});
+}, areHistoryListHeaderPropsEqual);
 
 // Lot size the same way the Trade screen prints it: two decimals, and micro-lots stay visible.
 function formatHistoryLots(value: number): string {
@@ -2005,7 +2305,7 @@ function HistoryTradeLikeBody({
         )}
 
         <View style={[hRow.symbolLine, HISTORY_IOS_PLAIN && hRow.symbolLinePlain]}>
-          <Text style={[hRow.symbol, HISTORY_IOS_PLAIN && hRow.symbolPlain, { color: T.text }]} numberOfLines={1}>
+          <Text style={[hRow.symbol, HISTORY_IOS_PLAIN && hRow.symbolPlain, { color: T.text }]} numberOfLines={1} maxFontSizeMultiplier={1.35}>
             {symbol}
           </Text>
 
@@ -2021,7 +2321,7 @@ function HistoryTradeLikeBody({
                 HISTORY_IOS_PLAIN && hRow.sideBadgePlain,
               ]}
             >
-              <Text style={[hRow.sideText, HISTORY_IOS_PLAIN && hRow.sideTextPlain, { color: sideColor }]}>
+              <Text style={[hRow.sideText, HISTORY_IOS_PLAIN && hRow.sideTextPlain, { color: sideColor }]} maxFontSizeMultiplier={1.35}>
                 {side}
               </Text>
             </View>
@@ -2035,6 +2335,7 @@ function HistoryTradeLikeBody({
                 { color: HISTORY_IOS_PLAIN && (isBuy || isSell) ? sideColor : T.textMuted },
               ]}
               numberOfLines={1}
+              maxFontSizeMultiplier={1.35}
             >
               {volume}
             </Text>
@@ -2045,16 +2346,16 @@ function HistoryTradeLikeBody({
 
         {showArrow ? (
           <View style={hRow.priceLeft}>
-            <Text style={[hRow.price, HISTORY_IOS_PLAIN && hRow.pricePlain, { color: T.textSub }]} numberOfLines={1}>
+            <Text style={[hRow.price, HISTORY_IOS_PLAIN && hRow.pricePlain, { color: T.textSub }]} numberOfLines={1} maxFontSizeMultiplier={1.35}>
               {openText || '---'}
             </Text>
             <Ionicons name="arrow-forward-outline" size={HISTORY_IOS_PLAIN ? 12 : 14} color={T.textSub} style={hRow.arrow} />
-            <Text style={[hRow.price, HISTORY_IOS_PLAIN && hRow.pricePlain, { color: T.textSub }]} numberOfLines={1}>
+            <Text style={[hRow.price, HISTORY_IOS_PLAIN && hRow.pricePlain, { color: T.textSub }]} numberOfLines={1} maxFontSizeMultiplier={1.35}>
               {closeText || '---'}
             </Text>
           </View>
         ) : (
-          <Text style={[hRow.price, HISTORY_IOS_PLAIN && hRow.pricePlain, { color: T.textSub }]} numberOfLines={1}>
+          <Text style={[hRow.price, HISTORY_IOS_PLAIN && hRow.pricePlain, { color: T.textSub }]} numberOfLines={1} maxFontSizeMultiplier={1.35}>
             {priceFallback}
           </Text>
         )}
@@ -2064,14 +2365,14 @@ function HistoryTradeLikeBody({
         {profitText !== null ? (
           <Text
             numberOfLines={1}
-            adjustsFontSizeToFit={Math.abs(profit ?? 0) >= 1000}
-            minimumFontScale={0.82}
+            ellipsizeMode="tail"
+            maxFontSizeMultiplier={1.35}
             style={[hRow.pnl, HISTORY_IOS_PLAIN && hRow.pnlPlain, { color: (profit ?? 0) >= 0 ? T.trading.profit : T.trading.loss }]}
           >
             {profitText}
           </Text>
         ) : (
-          <Text style={[hRow.timeOnly, HISTORY_IOS_PLAIN && hRow.timeOnlyPlain, { color: T.textSub }]} numberOfLines={1}>{timeText}</Text>
+          <Text style={[hRow.timeOnly, HISTORY_IOS_PLAIN && hRow.timeOnlyPlain, { color: T.textSub }]} numberOfLines={1} maxFontSizeMultiplier={1.35}>{timeText}</Text>
         )}
 
         {profitText !== null && !HISTORY_IOS_PLAIN ? (
@@ -2085,10 +2386,15 @@ function HistoryTradeLikeBody({
 // Compares rendered row fields so prepending one newly closed trade (or re-keying rows)
 // skips re-rendering all unchanged visible rows on iOS & Android.
 function areHistoryRowItemPropsEqual(
-  prev: { item: HistoryRow; T?: ThemeColors; isDark?: boolean; currency: string },
-  next: { item: HistoryRow; T?: ThemeColors; isDark?: boolean; currency: string },
+  prev: { item: HistoryRow; T?: ThemeColors; isDark?: boolean; currency: string; plainHorizontalPadding?: number },
+  next: { item: HistoryRow; T?: ThemeColors; isDark?: boolean; currency: string; plainHorizontalPadding?: number },
 ): boolean {
-  if (prev.T !== next.T || prev.isDark !== next.isDark || prev.currency !== next.currency) {
+  if (
+    prev.T !== next.T ||
+    prev.isDark !== next.isDark ||
+    prev.currency !== next.currency ||
+    prev.plainHorizontalPadding !== next.plainHorizontalPadding
+  ) {
     return false;
   }
   const a = prev.item;
@@ -2124,11 +2430,13 @@ const HistoryItemRow = memo(function HistoryItemRow({
   T: propT,
   isDark: propIsDark,
   currency,
+  plainHorizontalPadding = spacing.md + 12,
 }: {
   item: HistoryRow;
   T?: ThemeColors;
   isDark?: boolean;
   currency: string;
+  plainHorizontalPadding?: number;
 }) {
   // Colors to use; dark colors when none were given.
   const T = propT ?? GDark;
@@ -2137,7 +2445,7 @@ const HistoryItemRow = memo(function HistoryItemRow({
 
   // A closed trade: use the closed-position card instead.
   if (isClosedPosition) {
-    return <ClosedPositionRow item={item} T={T} isDark={isDark} currency={currency} />;
+    return <ClosedPositionRow item={item} T={T} isDark={isDark} currency={currency} plainHorizontalPadding={plainHorizontalPadding} />;
   }
 
   // Split the top text into symbol, side and size, and work out if it is a buy or a sell.
@@ -2170,6 +2478,7 @@ const HistoryItemRow = memo(function HistoryItemRow({
 
         // Mobile plain look: no card surface, shadow, or Android elevation.
         HISTORY_IOS_PLAIN && rStyles.rowCardPlain,
+        HISTORY_IOS_PLAIN && getPlainRowPaddingStyle(plainHorizontalPadding),
       ]}>
         <HistoryTradeLikeBody
           T={T}
@@ -2266,8 +2575,7 @@ const HistoryItemRow = memo(function HistoryItemRow({
             {profit !== null ? (
               <Text
                 numberOfLines={1}
-                adjustsFontSizeToFit={Math.abs(profit) >= 1000}
-                minimumFontScale={0.82}
+                ellipsizeMode="tail"
                 style={[rStyles.pnlText, { color: profit >= 0 ? T.trading.profit : T.down }]}
               >
                 {profit >= 0 ? '+' : ''}{profit.toFixed(2)}
@@ -2301,7 +2609,19 @@ const HistoryItemRow = memo(function HistoryItemRow({
 }, areHistoryRowItemPropsEqual);
 
 // One closed trade. On iPhone it matches a Trade position row. Android keeps the card.
-const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, currency }: { item: HistoryRow; T: ThemeColors; isDark: boolean; currency: string }) {
+const ClosedPositionRow = memo(function ClosedPositionRow({
+  item,
+  T,
+  isDark,
+  currency,
+  plainHorizontalPadding = spacing.md + 12,
+}: {
+  item: HistoryRow;
+  T: ThemeColors;
+  isDark: boolean;
+  currency: string;
+  plainHorizontalPadding?: number;
+}) {
   const symbol = item.symbolRaw ?? item.parsedSymbol ?? parseLine1(item.line1).symbol;
   const sideRaw = (item.sideRaw ?? '').toLowerCase();
   const isBuy = sideRaw === 'buy';
@@ -2335,6 +2655,7 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
 
           // Mobile plain look: no card surface, shadow, or Android elevation.
           HISTORY_IOS_PLAIN && cpStyles.rowPlain,
+          HISTORY_IOS_PLAIN && getPlainRowPaddingStyle(plainHorizontalPadding),
         ]}
       >
         <HistoryTradeLikeBody
@@ -2406,8 +2727,7 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
           <View style={cpStyles.rightCol}>
             <Text
               numberOfLines={1}
-              adjustsFontSizeToFit={Math.abs(profit) >= 1000}
-              minimumFontScale={0.82}
+              ellipsizeMode="tail"
               style={[cpStyles.pnl, { color: profit >= 0 ? T.trading.profit : T.trading.loss }]}
             >
               {fmt.pnlPrecise(profit)} {currency}
@@ -2717,6 +3037,7 @@ const hRow = StyleSheet.create({
     lineHeight: 20,
     fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: LETTER_SPACING.title,
+    includeFontPadding: false,
   },
   sideBadge: { borderRadius: 3, paddingHorizontal: 6, paddingVertical: 2, flexShrink: 0 },
   sideBadgePlain: { paddingHorizontal: 0, paddingVertical: 0, borderRadius: 0, backgroundColor: 'transparent' },
@@ -2751,6 +3072,7 @@ const hRow = StyleSheet.create({
     fontWeight: FONT_WEIGHT.regular,
     letterSpacing: LETTER_SPACING.subtle,
     fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
   },
   arrow: { marginHorizontal: 2, flexShrink: 0 },
   rightCol: { alignItems: 'flex-end', justifyContent: 'flex-start', flexShrink: 0 },
@@ -2763,6 +3085,7 @@ const hRow = StyleSheet.create({
     fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: LETTER_SPACING.heading,
     fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
   },
   dateRight: { marginTop: 4, textAlign: 'right', fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'] },
   timeOnly: { textAlign: 'right', fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'] },
@@ -2866,8 +3189,8 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: screenBg,
     },
 
-    // Space under the last row (extra iOS room clears the floating Liquid Glass tab bar; `flexGrow: 1` on iOS keeps pull-down bounce smooth even on empty/short lists).
-    listContent: Platform?.OS === 'ios' ? { flexGrow: 1, paddingBottom: 116 } : { paddingBottom: 32 },
+    // Base list content container (`flexGrow: 1` on iOS keeps pull-down bounce smooth; bottom clearance is applied dynamically from BottomTabBarHeightContext).
+    listContent: Platform?.OS === 'ios' ? { flexGrow: 1 } : {},
     headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12 },
     menuBtn: { width: 40, height: 40, borderRadius: 10, backgroundColor: T.glass1, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: T.border },
 
@@ -2959,7 +3282,7 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
     // Top line of the controls card, the two icon buttons and the tab switch with its buttons.
     topControlsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
     iconButton: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-    segment: { flex: 1, minWidth: 0, flexDirection: 'row', borderRadius: 8, overflow: 'hidden', borderWidth: 0.5, borderColor: T.border, backgroundColor: T.glass1 },
+    segment: { flex: 1, minWidth: 0, flexDirection: 'row', borderRadius: 8, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: T.border, backgroundColor: T.glass1 },
     segmentButton: { flex: 1, minWidth: 0, minHeight: 36, paddingVertical: 8, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
     segmentButtonWide: { flex: 1.45 },
     segmentButtonActive: { backgroundColor: isDark ? T.glass3 : T.glass2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: isDark ? 0 : 0.05, shadowRadius: 2, elevation: 1 },

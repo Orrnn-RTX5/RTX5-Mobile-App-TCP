@@ -105,7 +105,10 @@ test('refresh stores rotated credentials only and emits no feed contract outcome
   const brokerApi = source('src/api/brokerApi.ts');
   assert.doesNotMatch(brokerApi, FEED_TOKEN_PATTERN);
   assert.doesNotMatch(brokerApi, /feedAuthContext|feedContractAccepted|disabled_unconfigured/);
-  assert.match(brokerApi, /replaceAuthSessionCredentials\(\{[\s\S]*?refreshToken: normalized\.refreshToken,[\s\S]*?expiresAt: normalized\.expiresAt,\s*\}\)/);
+  assert.match(
+    brokerApi,
+    /replaceAuthSessionCredentials;[\s\S]*?replaceCredentials\(\{\s*brokerId: session\.brokerId,\s*accountLogin: session\.accountLogin,\s*accessToken: normalized\.accessToken,\s*refreshToken: normalized\.refreshToken,\s*expiresAt: normalized\.expiresAt,\s*\}\)/,
+  );
   assert.match(brokerApi, /timeoutMs: AUTH_REFRESH_TIMEOUT_MS/);
 });
 

@@ -729,10 +729,29 @@ const subscribeLiveSymbolRestQuoteFallback = (
   };
 };
 
-// Session-scoped cache of the freshest merged per-symbol live quote snapshots
+// Session-scoped LRU cache of the freshest merged per-symbol live quote snapshots
 // received by `useLiveSymbolQuote` / `useLiveSymbolQuotes` so direct in-place
-// trade close actions always observe the latest tick synchronously.
+// trade close actions always observe the latest tick synchronously while bounding
+// retained memory to the 256 most recently active symbols.
+const MAX_MERGED_LIVE_QUOTES_CACHE = 256;
 const latestMergedLiveQuotesBySymbol = new Map<string, Partial<QuoteItem>>();
+
+const setLruMapEntry = <V,>(
+  map: Map<string, V>,
+  key: string,
+  value: V,
+  maxEntries: number,
+): void => {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) {
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, value);
+};
 
 /** Clears module-level quote listeners and bounded REST repair state on epoch changes. */
 export const resetLiveSymbolQuoteRuntimeState = (): void => {
@@ -817,17 +836,19 @@ export function useMarketData(symbols: string[] = [], active = true) {
 
   // Subscriptions are active when the caller enables `active` AND we are either logged in or in public demo mode
   const isActive = active && (isLoggedIn || isPublicDemoMarket);
-  const symbolsKey = JSON.stringify(symbols);
+  const symbolsKey = symbols.length === 0 ? '' : symbols.join('\u0000');
 
   // Deduplicate trimmed raw symbol names for transport subscription requests
   const transportSymbols = React.useMemo(
     () => Array.from(new Set(symbols.map((symbol) => symbol.trim()).filter(Boolean))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [symbolsKey],
   );
 
   // Deduplicate normalized symbol keys for reading from `useTradingState.getState().quotes`
   const normalizedSymbols = React.useMemo(
     () => Array.from(new Set(symbols.map((symbol) => normalizeSymbol(symbol)).filter(Boolean))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [symbolsKey],
   );
 
@@ -836,7 +857,7 @@ export function useMarketData(symbols: string[] = [], active = true) {
   // OUR symbols changes — not when an unrelated symbol ticks.
   // This is the key optimization: a QuoteDetails page watching EURUSD
   // no longer re-renders when BTCUSD ticks.
-  const stableKey = JSON.stringify(normalizedSymbols);
+  const stableKey = React.useMemo(() => normalizedSymbols.join('\u0000'), [normalizedSymbols]);
   const selector = useCallback(
     (state: any) => {
       if (!isActive || normalizedSymbols.length === 0) return EMPTY_LIVE_QUOTES;
@@ -879,22 +900,27 @@ export function useMarketData(symbols: string[] = [], active = true) {
     };
   }, [isActive, isPublicDemoMarket, transportSymbols]);
 
-  // Filter out stale quotes and key the returned dictionary by the caller's requested symbol names
-  if (!isActive || symbols.length === 0) return liveQuotes;
+  // Filter out stale quotes and key the returned dictionary by the caller's requested symbol names.
+  // Memoized by source identity (`liveQuotes`, `isActive`, `symbolsKey`) so parent re-renders
+  // preserve referential stability downstream and reuse `live` directly when `live.symbol` matches.
+  return React.useMemo(() => {
+    if (!isActive || symbols.length === 0) return liveQuotes;
 
-  return symbols.reduce((acc, sym) => {
-    const normalizedSymbol = normalizeSymbol(sym);
-    const live = liveQuotes[sym] || liveQuotes[normalizedSymbol];
-    if (live && !isFreshLiveQuote(live)) {
-      return acc;
-    }
+    const acc: Record<string, any> = {};
+    for (let i = 0; i < symbols.length; i += 1) {
+      const sym = symbols[i];
+      const normalizedSymbol = normalizeSymbol(sym);
+      const live = liveQuotes[sym] || liveQuotes[normalizedSymbol];
+      if (!live || !isFreshLiveQuote(live)) {
+        continue;
+      }
 
-    if (live) {
-      acc[sym] = { ...live, symbol: normalizedSymbol };
+      acc[sym] = live.symbol === normalizedSymbol ? live : { ...live, symbol: normalizedSymbol };
     }
 
     return acc;
-  }, {} as Record<string, any>);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isActive, liveQuotes, symbolsKey]);
 }
 
 // Normalizes a quote snapshot for `requestedSymbol` and returns `undefined` if missing or stale
@@ -1010,11 +1036,38 @@ const areQuoteSnapshotsEqual = (
   );
 };
 
-// Merges an incoming `QuoteTickEvent` into the previous `QuoteItem` snapshot, computing digits, spread, and price-change timestamps
+// Upstream per-symbol merged-tick cache keyed weakly on `latestMergedLiveQuotesBySymbol`
+// so N mounted listeners watching the same symbol merge each incoming tick ONCE instead
+// of running N full `mergeQuoteTickIntoSnapshot` merges per tick.
+type UpstreamMergedTickEntry = {
+  tick: QuoteTickEvent;
+  transport: QuoteTickEvent['transport'];
+  snapshot: Partial<QuoteItem> | undefined;
+};
+const upstreamMergedTickCacheByHub = new WeakMap<
+  Map<string, Partial<QuoteItem>>,
+  Map<string, UpstreamMergedTickEntry>
+>();
+
+const getUpstreamMergedTickCache = (): Map<string, UpstreamMergedTickEntry> => {
+  let cache = upstreamMergedTickCacheByHub.get(latestMergedLiveQuotesBySymbol);
+  if (!cache) {
+    cache = new Map();
+    upstreamMergedTickCacheByHub.set(latestMergedLiveQuotesBySymbol, cache);
+  } else if (latestMergedLiveQuotesBySymbol.size === 0 && cache.size > 0) {
+    cache.clear();
+  }
+  return cache;
+};
+
+// Merges an incoming `QuoteTickEvent` into the previous `QuoteItem` snapshot, computing digits, spread, and price-change timestamps.
+// Accepts an optional `transportOverride` to avoid per-listener `{ ...tick, transport: 'websocket' }` clones,
+// folds freshness validation into the already-normalized `lastReceivedAt`, and allocates a single merged object.
 const mergeQuoteTickIntoSnapshot = (
   requestedSymbol: string,
   currentSnapshot: Partial<QuoteItem> | undefined,
   tick: QuoteTickEvent,
+  transportOverride?: QuoteTickEvent['transport'],
 ): Partial<QuoteItem> | undefined => {
   const normalizedSymbol = normalizeSymbol(requestedSymbol);
   if (!normalizedSymbol) {
@@ -1022,8 +1075,9 @@ const mergeQuoteTickIntoSnapshot = (
   }
 
   // Reject ticks whose reception timestamp is already older than `LIVE_QUOTE_STALE_MS`
-  const lastReceivedAt = normalizeQuoteTickTimestampToMs(tick.receivedAt) ?? Date.now();
-  if (Date.now() - lastReceivedAt > LIVE_QUOTE_STALE_MS) {
+  const now = Date.now();
+  const lastReceivedAt = normalizeQuoteTickTimestampToMs(tick.receivedAt) ?? now;
+  if (now - lastReceivedAt > LIVE_QUOTE_STALE_MS) {
     return undefined;
   }
 
@@ -1053,36 +1107,96 @@ const mergeQuoteTickIntoSnapshot = (
     tick.point ?? currentSnapshot?.point,
   );
 
-  // Build and validate the merged QuoteItem snapshot
-  return resolveMergedQuoteSnapshot(requestedSymbol, {
-    ...(currentSnapshot || {}),
-    symbol: normalizedSymbol,
-    bid: tick.bid,
-    ask: tick.ask,
-    digits,
-    ...(backendDigits !== undefined ? { digitsSource: 'backend' as const } : {}),
-    ...(tick.point !== undefined ? { point: tick.point } : {}),
-    ...(tick.tickSize !== undefined ? { tickSize: tick.tickSize } : {}),
-    feedTickAt: feedTickAt ?? undefined,
-    lastTickAt,
-    lastReceivedAt,
-    lastPriceChangedAt,
-    volume,
-    volumeSource: volume === undefined ? undefined : 'backend',
-    transport: tick.transport,
-    stale: tick.stale,
-    tradable: tick.tradable,
-    degraded: tick.degraded,
-    degradationReason: tick.degradationReason,
-    marketState: tick.marketState,
-    ageMs: tick.ageMs,
-    ageSec: tick.ageSec,
-    sequence: tick.sequence,
-    tickId: tick.tickId,
-    source: tick.source,
-    authority: tick.authority,
-    spread: calculateQuoteSpreadPoints(tick.bid, tick.ask, digits),
-  });
+  // Build the merged QuoteItem snapshot in a single allocation (freshness of
+  // `lastReceivedAt` was already validated above, avoiding redundant timestamp
+  // re-normalization and second spread copy in `resolveMergedQuoteSnapshot`).
+  const merged: Partial<QuoteItem> = currentSnapshot ? { ...currentSnapshot } : {};
+  merged.symbol = normalizedSymbol;
+  merged.bid = tick.bid;
+  merged.ask = tick.ask;
+  merged.digits = digits;
+  if (backendDigits !== undefined) merged.digitsSource = 'backend';
+  if (tick.point !== undefined) merged.point = tick.point;
+  if (tick.tickSize !== undefined) merged.tickSize = tick.tickSize;
+  merged.feedTickAt = feedTickAt ?? undefined;
+  merged.lastTickAt = lastTickAt;
+  merged.lastReceivedAt = lastReceivedAt;
+  merged.lastPriceChangedAt = lastPriceChangedAt;
+  merged.volume = volume;
+  merged.volumeSource = volume === undefined ? undefined : 'backend';
+  merged.transport = transportOverride ?? tick.transport;
+  merged.stale = tick.stale;
+  merged.tradable = tick.tradable;
+  merged.degraded = tick.degraded;
+  merged.degradationReason = tick.degradationReason;
+  merged.marketState = tick.marketState;
+  merged.ageMs = tick.ageMs;
+  merged.ageSec = tick.ageSec;
+  merged.sequence = tick.sequence;
+  merged.tickId = tick.tickId;
+  merged.source = tick.source;
+  merged.authority = tick.authority;
+  merged.spread = calculateQuoteSpreadPoints(tick.bid, tick.ask, digits);
+
+  return merged;
+};
+
+// Merges a tick once per normalized symbol across all mounted listeners receiving
+// the same tick instance/sequence+transport, fanning out the single merged snapshot.
+const mergeQuoteTickForSymbolOnce = (
+  normalizedSymbol: string,
+  requestedSymbol: string,
+  currentSnapshot: Partial<QuoteItem> | undefined,
+  tick: QuoteTickEvent,
+  transportOverride?: QuoteTickEvent['transport'],
+): Partial<QuoteItem> | undefined => {
+  const effectiveTransport = transportOverride ?? tick.transport;
+  const cache = getUpstreamMergedTickCache();
+  const cached = cache.get(normalizedSymbol);
+
+  if (
+    cached &&
+    cached.transport === effectiveTransport &&
+    (
+      cached.tick === tick ||
+      (
+        tick.sequence !== undefined &&
+        cached.tick.sequence === tick.sequence &&
+        cached.tick.receivedAt === tick.receivedAt &&
+        cached.tick.bid === tick.bid &&
+        cached.tick.ask === tick.ask &&
+        cached.tick.tradable === tick.tradable &&
+        cached.tick.stale === tick.stale
+      )
+    )
+  ) {
+    return cached.snapshot;
+  }
+
+  const hubSnapshot = latestMergedLiveQuotesBySymbol.get(normalizedSymbol);
+  const baseSnapshot =
+    currentSnapshot &&
+    (!hubSnapshot || (currentSnapshot.lastReceivedAt ?? 0) > (hubSnapshot.lastReceivedAt ?? 0))
+      ? currentSnapshot
+      : (hubSnapshot ?? currentSnapshot);
+
+  const merged = mergeQuoteTickIntoSnapshot(requestedSymbol, baseSnapshot, tick, effectiveTransport);
+  setLruMapEntry(
+    cache,
+    normalizedSymbol,
+    { tick, transport: effectiveTransport, snapshot: merged },
+    MAX_MERGED_LIVE_QUOTES_CACHE,
+  );
+  if (merged) {
+    setLruMapEntry(
+      latestMergedLiveQuotesBySymbol,
+      normalizedSymbol,
+      merged,
+      MAX_MERGED_LIVE_QUOTES_CACHE,
+    );
+  }
+
+  return merged;
 };
 
 // Internal hook that subscribes a single symbol to the unauthenticated ORRNN public demo WebSocket feed
@@ -1173,7 +1287,8 @@ function useOrrnnDemoPublicLiveSymbolQuote(
         quoteRef.current = mergeQuoteTickIntoSnapshot(
           symbol,
           quoteRef.current,
-          { ...tick, transport: 'websocket' },
+          tick,
+          'websocket',
         );
 
         scheduleCommit();
@@ -1419,18 +1534,21 @@ export function useLiveSymbolQuote(
       return;
     }
 
-    // Merge incoming tick into `liveQuoteRef` and schedule a coalesced UI commit if session provenance is still valid
-    const applyQuoteTick = (tick: QuoteTickEvent) => {
+    // Merge incoming tick once upstream across listeners on this symbol and schedule a coalesced UI commit
+    const applyQuoteTick = (tick: QuoteTickEvent, transportOverride?: QuoteTickEvent['transport']) => {
       if (normalizeSymbol(tick.symbol) !== normalizedSymbol) {
         return;
       }
 
       commitQuoteSnapshotIfSessionCurrent(effectProvenance, () => {
-        const merged = mergeQuoteTickIntoSnapshot(symbol, liveQuoteRef.current, tick);
+        const merged = mergeQuoteTickForSymbolOnce(
+          normalizedSymbol,
+          symbol,
+          liveQuoteRef.current,
+          tick,
+          transportOverride,
+        );
         liveQuoteRef.current = merged;
-        if (merged) {
-          latestMergedLiveQuotesBySymbol.set(normalizedSymbol, merged);
-        }
         scheduleQuoteCommit(effectProvenance);
       });
     };
@@ -1438,10 +1556,10 @@ export function useLiveSymbolQuote(
     // Direct WebSocket ticks record their arrival time so bounded REST fallback is suppressed/settled
     const wsListener: LiveSymbolQuoteListener = (tick) => {
       directQuoteTickAtRef.current = Date.now();
-      applyQuoteTick({ ...tick, transport: 'websocket' });
+      applyQuoteTick(tick, 'websocket');
     };
 
-    const restListener: LiveSymbolQuoteListener = applyQuoteTick;
+    const restListener: LiveSymbolQuoteListener = (tick) => applyQuoteTick(tick);
 
     // Wrap both listeners in `deliverLiveSymbolTick` so sidebar/sheet gesture pauses buffer ticks cleanly
     const guardedWsListener: LiveSymbolQuoteListener = (tick) => deliverLiveSymbolTick(wsListener, tick);
@@ -1502,7 +1620,7 @@ export function useLiveSymbolQuotes(
   const credentialScopeKey = useActiveBrokerCredentialScopeKey();
   const isActive = active && isLoggedIn && Boolean(activeSession);
   const safeCommitIntervalMs = Math.max(0, Math.floor(commitIntervalMs));
-  const symbolsKey = JSON.stringify(symbols);
+  const symbolsKey = symbols.length === 0 ? '' : symbols.join('\u0000');
 
   // Key the result map by the ORIGINAL position symbol, because consumers look
   // up quotes via `quotesBySymbol[position.symbol]` (see sumLivePositionPnl).
@@ -1513,7 +1631,7 @@ export function useLiveSymbolQuotes(
     [symbolsKey],
   );
 
-  const stableKey = JSON.stringify(requestedSymbols);
+  const stableKey = React.useMemo(() => requestedSymbols.join('\u0000'), [requestedSymbols]);
 
   // Builds the initial quote map from `useTradingState` for all requested symbols that have fresh data
   const buildSeed = React.useCallback(() => {
@@ -1688,19 +1806,24 @@ export function useLiveSymbolQuotes(
 
     const unsubscribers = requestedSymbols.map((requestedSymbol) => {
       const normalizedSymbol = normalizeSymbol(requestedSymbol);
-      const applyQuoteTick = (tick: QuoteTickEvent) => {
+      const applyQuoteTick = (tick: QuoteTickEvent, transportOverride?: QuoteTickEvent['transport']) => {
         if (normalizeSymbol(tick.symbol) !== normalizedSymbol) {
           return;
         }
 
         commitQuoteSnapshotIfSessionCurrent(effectProvenance, () => {
           const current = quoteBatch.get(requestedSymbol, liveQuotesRef.current);
-          const merged = mergeQuoteTickIntoSnapshot(requestedSymbol, current, tick);
+          const merged = mergeQuoteTickForSymbolOnce(
+            normalizedSymbol,
+            requestedSymbol,
+            current,
+            tick,
+            transportOverride,
+          );
           if (!merged || areQuoteSnapshotsEqual(current, merged)) {
             return;
           }
 
-          latestMergedLiveQuotesBySymbol.set(normalizedSymbol, merged);
           quoteBatch.set(requestedSymbol, merged);
           scheduleCommit(effectProvenance);
         });
@@ -1708,10 +1831,10 @@ export function useLiveSymbolQuotes(
 
       const wsListener: LiveSymbolQuoteListener = (tick) => {
         directQuoteTickAtBySymbolRef.current[requestedSymbol] = Date.now();
-        applyQuoteTick({ ...tick, transport: 'websocket' });
+        applyQuoteTick(tick, 'websocket');
       };
 
-      const restListener: LiveSymbolQuoteListener = applyQuoteTick;
+      const restListener: LiveSymbolQuoteListener = (tick) => applyQuoteTick(tick);
       const guardedWsListener: LiveSymbolQuoteListener = (tick) => deliverLiveSymbolTick(wsListener, tick);
       const guardedRestListener: LiveSymbolQuoteListener = (tick) => deliverLiveSymbolTick(restListener, tick);
 

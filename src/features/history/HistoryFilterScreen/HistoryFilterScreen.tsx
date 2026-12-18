@@ -73,6 +73,85 @@ export type HistoryFilterScreenProps = Readonly<{
   onHostedBack?: () => void;
 }>;
 
+type CalendarDayDescriptor = {
+  day: number;
+  key: string;
+  label: string;
+};
+
+type DayCellProps = {
+  year: number;
+  month: number;
+  day: number;
+  label: string;
+  isFuture: boolean;
+  isToday: boolean;
+  selected: boolean;
+  inRange: boolean;
+  isRangeStart: boolean;
+  isRangeEnd: boolean;
+  s: ReturnType<typeof makeHistoryFilterStyles>;
+  onDayPress: (year: number, month: number, day: number) => void;
+};
+
+const DayCell = React.memo(function DayCell({
+  year,
+  month,
+  day,
+  label,
+  isFuture,
+  isToday,
+  selected,
+  inRange,
+  isRangeStart,
+  isRangeEnd,
+  s,
+  onDayPress,
+}: DayCellProps) {
+  const handlePress = useCallback(() => {
+    onDayPress(year, month, day);
+  }, [day, month, onDayPress, year]);
+
+  return (
+    <Pressable
+      style={[
+        s.calCell,
+        inRange && s.calCellInRange,
+        isRangeStart && s.calCellRangeStart,
+        isRangeEnd && s.calCellRangeEnd,
+      ]}
+      onPress={handlePress}
+      disabled={isFuture}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{
+        disabled: isFuture,
+        selected,
+      }}
+    >
+      <View
+        style={[
+          s.calDayCircle,
+          selected && s.calDaySelected,
+          isToday && !selected && s.calDayToday,
+        ]}
+      >
+        <Text
+          style={[
+            s.calDayText,
+            selected && s.calDayTextSelected,
+            isToday && !selected && s.calDayTextToday,
+            inRange && s.calDayTextInRange,
+            isFuture && s.calDayTextDisabled,
+          ]}
+        >
+          {day}
+        </Text>
+      </View>
+    </Pressable>
+  );
+});
+
 /**
  * The History Filter screen component (see the file header for what it shows).
  */
@@ -188,8 +267,21 @@ export function HistoryFilterScreen({
   const customPresetSelected =
     isCustom || historyRange === 'Custom' || !PRESETS.includes(historyRange);
 
+  // Leaves the screen.
+  const handleBack = useCallback(() => {
+    // Shown on top of History by the host: let the host hide it.
+    if (hosted && onHostedBack) {
+      onHostedBack();
+      return;
+    }
+
+    // Opened as a normal route: go back, or to the History tab if there is no screen to go back
+    // to.
+    safeRouterBack(router, '/(tabs)/history');
+  }, [hosted, onHostedBack]);
+
   // Runs when the user taps a period in the list.
-  const handlePresetPress = (preset: string) => {
+  const handlePresetPress = useCallback((preset: string) => {
     // The user tapped "Custom": open the calendar instead of saving anything.
     if (preset === 'Custom') {
       // True when the saved filter is a normal period (not a custom range).
@@ -223,7 +315,7 @@ export function HistoryFilterScreen({
     setHistoryRange(preset);
     setIsCustom(false);
     handleBack();
-  };
+  }, [handleBack, historyRange, isCustom, setHistoryRange, todayDate]);
 
   // Runs when the user taps a day in the calendar. useCallback keeps the same function between
   // redraws so the rows that use it do not redraw for nothing.
@@ -264,7 +356,7 @@ export function HistoryFilterScreen({
   const isEnd = useCallback((key: string) => key === endDate, [endDate]);
 
   // Runs when the user taps "Apply Custom Range": saves the chosen days and goes back.
-  const applyCustomRange = () => {
+  const applyCustomRange = useCallback(() => {
     // Only possible once a start day is chosen. With no end day, the range is that single day.
     if (startDate) {
       const sDate = fromDateKey(startDate);
@@ -290,54 +382,49 @@ export function HistoryFilterScreen({
       setIsCustom(false);
       handleBack();
     }
-  };
+  }, [endDate, handleBack, language, setHistoryDateRange, startDate]);
 
   // Show the previous month; going back from January moves to December of the year before.
-  const prevMonth = () => {
+  const prevMonth = useCallback(() => {
     if (calMonth === 0) {
       setCalMonth(11);
-      setCalYear(calYear - 1);
-    } else setCalMonth(calMonth - 1);
-  };
+      setCalYear((y) => y - 1);
+    } else {
+      setCalMonth((m) => m - 1);
+    }
+  }, [calMonth]);
 
   // Show the next month, but never a month after the current one.
-  const nextMonth = () => {
+  const nextMonth = useCallback(() => {
     if (!canNavigateNextMonth) return;
 
     // Going forward from December moves to January of the next year.
     if (calMonth === 11) {
       setCalMonth(0);
-      setCalYear(calYear + 1);
-    } else setCalMonth(calMonth + 1);
-  };
-
-  // Leaves the screen.
-  const handleBack = useCallback(() => {
-    // Shown on top of History by the host: let the host hide it.
-    if (hosted && onHostedBack) {
-      onHostedBack();
-      return;
+      setCalYear((y) => y + 1);
+    } else {
+      setCalMonth((m) => m + 1);
     }
+  }, [calMonth, canNavigateNextMonth]);
 
-    // Opened as a normal route: go back, or to the History tab if there is no screen to go back
-    // to.
-    safeRouterBack(router, '/(tabs)/history');
-  }, [hosted, onHostedBack]);
-
-  // Builds the calendar as rows of 7 cells (Monday to Sunday) for the shown month. Empty cells
-  // before the 1st and after the last day are null.
+  // Builds the calendar as rows of 7 cells (Monday to Sunday) for the shown month, precomputing
+  // each day's key and localized accessibility label once per (year, month, language).
   const calendarGrid = useMemo(() => {
     const daysInMonth = getDaysInMonth(calYear, calMonth);
     const firstDay = getFirstDayOfMonth(calYear, calMonth);
-    const rows: (number | null)[][] = [];
-    let currentRow: (number | null)[] = [];
+    const rows: (CalendarDayDescriptor | null)[][] = [];
+    let currentRow: (CalendarDayDescriptor | null)[] = [];
 
     // Blank cells before the 1st, so it lands under the right weekday.
     for (let i = 0; i < firstDay; i++) currentRow.push(null);
 
     // Add each day; start a new row after every 7 cells.
     for (let d = 1; d <= daysInMonth; d++) {
-      currentRow.push(d);
+      currentRow.push({
+        day: d,
+        key: toDateKey(calYear, calMonth, d),
+        label: formatLocalizedDate(new Date(calYear, calMonth, d), language),
+      });
       if (currentRow.length === 7) {
         rows.push(currentRow);
         currentRow = [];
@@ -351,7 +438,7 @@ export function HistoryFilterScreen({
     }
 
     return rows;
-  }, [calYear, calMonth]);
+  }, [calYear, calMonth, language]);
 
   // Readable text for the chosen start and end days, shown under the calendar.
   const selectedStartLabel = useMemo(() => {
@@ -379,7 +466,7 @@ export function HistoryFilterScreen({
           style={[
             s.header,
             {
-              paddingTop: Math.max(insets.top, 0) + 6,
+              paddingTop: Platform.OS === 'ios' ? 14 : Math.max(insets.top, 0) + 6,
               paddingLeft: insets.left + 12,
               paddingRight: insets.right + 12,
             },
@@ -581,75 +668,43 @@ export function HistoryFilterScreen({
                   {/* The day grid: one row per week. */}
                   {calendarGrid.map((row, rowIdx) => (
                     <View key={rowIdx} style={s.calRow}>
-                      {row.map((day, colIdx) => {
+                      {row.map((cell, colIdx) => {
                         // Blank cell outside the month.
-                        if (day === null) {
+                        if (cell === null) {
                           return <View key={colIdx} style={s.calCell} />;
                         }
 
                         // Work out how this day should look: future (disabled), today, chosen
                         // start/end, inside the range, and whether it is the first or last day of
                         // a multi-day range (rounded ends).
-                        const key = toDateKey(calYear, calMonth, day);
+                        const { day, key, label } = cell;
                         const isFuture = key > today;
                         const isToday = key === today;
                         const selected = isStart(key) || isEnd(key);
                         const inRange = isInRange(key) && !selected;
-                        const isRangeStart =
-                          isStart(key) && endDate && startDate !== endDate;
-                        const isRangeEnd =
-                          isEnd(key) && startDate && startDate !== endDate;
+                        const isRangeStart = Boolean(
+                          isStart(key) && endDate && startDate !== endDate,
+                        );
+                        const isRangeEnd = Boolean(
+                          isEnd(key) && startDate && startDate !== endDate,
+                        );
 
                         return (
-                          // One day cell. The background shows the range band; future days cannot
-                          // be tapped. Screen readers hear the full date.
-                          <Pressable
+                          <DayCell
                             key={colIdx}
-                            style={[
-                              s.calCell,
-                              inRange && s.calCellInRange,
-                              isRangeStart && s.calCellRangeStart,
-                              isRangeEnd && s.calCellRangeEnd,
-                            ]}
-
-                            // Tapping a day passes it to the day-tap handler above.
-                            onPress={() =>
-                              handleDayPress(calYear, calMonth, day)
-                            }
-                            disabled={isFuture}
-                            accessibilityRole="button"
-                            accessibilityLabel={formatLocalizedDate(
-                              new Date(calYear, calMonth, day),
-                              language,
-                            )}
-                            accessibilityState={{
-                              disabled: isFuture,
-                              selected,
-                            }}
-                          >
-                            {/* The round day marker: filled for a chosen day, outlined for today. */}
-                            <View
-                              style={[
-                                s.calDayCircle,
-                                selected && s.calDaySelected,
-                                isToday && !selected && s.calDayToday,
-                              ]}
-                            >
-                              {/* The day number, colored by its state (chosen, today, inside the
-                                  range, or future). */}
-                              <Text
-                                style={[
-                                  s.calDayText,
-                                  selected && s.calDayTextSelected,
-                                  isToday && !selected && s.calDayTextToday,
-                                  inRange && s.calDayTextInRange,
-                                  isFuture && s.calDayTextDisabled,
-                                ]}
-                              >
-                                {day}
-                              </Text>
-                            </View>
-                          </Pressable>
+                            year={calYear}
+                            month={calMonth}
+                            day={day}
+                            label={label}
+                            isFuture={isFuture}
+                            isToday={isToday}
+                            selected={selected}
+                            inRange={inRange}
+                            isRangeStart={isRangeStart}
+                            isRangeEnd={isRangeEnd}
+                            s={s}
+                            onDayPress={handleDayPress}
+                          />
                         );
                       })}
                     </View>

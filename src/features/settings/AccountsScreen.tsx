@@ -242,8 +242,11 @@ import type { TradingAccount } from '../../api/accounts';
 
 // checkBrokerServerHealth = asks a broker server if it is alive.
 // getBrokerDirectory = fetches the approved broker server directory on cold-cache fallback.
+// getBrokerDirectoryForBroker = warms the single-flight broker directory cache before session commit.
+// switchTcpBroker = pre-warms the local Binary TCP bridge for cross-broker switches.
 // BrokerServer = one row of the broker list (a type).
-import { checkBrokerServerHealth, getBrokerDirectory, type BrokerServer } from '../../api/broker';
+import { checkBrokerServerHealth, getBrokerDirectory, getBrokerDirectoryForBroker, switchTcpBroker, type BrokerServer } from '../../api/broker';
+import { getPublicBrokerContext, type PublicBrokerContext } from '../../state/publicBrokerContext';
 
 // Helpers that work with broker server addresses:
 import {
@@ -795,6 +798,9 @@ type OtherAccountRow = {
   // server = the saved server name,
   server: string;
 
+  // pre-resolved display server label (computed once inside `otherRows` memo so `SecondaryAccountCardRow` memo hits),
+  serverLabel: string;
+
   // serverUrl = the saved server address,
   serverUrl: string;
 
@@ -1200,6 +1206,13 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
             sa.logoUrl,
           );
 
+      const resolvedServerLabel = resolveAccountBrokerLabels({
+        brokerId: sa.brokerId,
+        serverUrl: sa.serverUrl ?? '',
+        directory: brokerServers,
+        savedServerName: sa.server,
+      }).serverName;
+
       // Build the row from the saved data.
       map.set(key, {
         key,
@@ -1207,6 +1220,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         name: sa.name,
         brokerId: sa.brokerId,
         server: sa.server,
+        serverLabel: resolvedServerLabel ?? '',
 
         // A missing server address becomes empty text.
         serverUrl: sa.serverUrl ?? '',
@@ -1235,7 +1249,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       // Then by name, A to Z.
       return a.name.localeCompare(b.name);
     });
-  }, [activeBrokerId, activeKey, activeBrokerLogoUrl, brokerLogoIndex, savedAccounts]);
+  }, [activeBrokerId, activeKey, activeBrokerLogoUrl, brokerLogoIndex, brokerServers, savedAccounts]);
 
   // ---- Remember the active account in the saved list ----------------------------
   // Runs when the active account's data changes. It adds or updates the active
@@ -1793,8 +1807,18 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     // Handoff: health is {server_url}/health on the service root.
     const serverUrl = toBrokerServiceRoot(endpointSet.endpoints.apiBase) || savedServerUrl;
 
-    // Start the check. Errors are ignored here; the real switch checks again.
+    // Start the health check and local Binary TCP bridge switch in parallel so
+    // cross-broker switches overlap TCP redial while the user expands or taps Switch.
     void ensureSavedAccountBrokerHealth(serverUrl).catch(() => undefined);
+    const warmBrokerId = endpointSet.endpoints.brokerId.trim();
+    const warmTcpAddr = endpointSet.endpoints.tcpAddr;
+    if (warmBrokerId || warmTcpAddr) {
+      void switchTcpBroker({
+        brokerId: warmBrokerId,
+        name: row.server || warmBrokerId,
+        tcpAddr: warmTcpAddr,
+      });
+    }
   }, [brokerServers, ensureSavedAccountBrokerHealth, isScreenFocused]);
 
   // ---- C4. SWITCHING TO A SAVED ACCOUNT -------------------------------------------
@@ -1847,8 +1871,9 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       // blocking (self-heals accounts saved via guest login, normalized key, or rtx5_saved_login).
       // Let transient native Keychain/Keystore read errors bubble to `catch` rather than
       // falsely claiming the password is not saved.
+      let recoveredPassword: string | null = null;
       if (!row.hasSavedCredentials) {
-        const recoveredPassword = await getSavedAccountPassword(row.brokerId, row.login);
+        recoveredPassword = await getSavedAccountPassword(row.brokerId, row.login);
         if (!recoveredPassword) {
           // write the reason into the Journal,
           recordAccountJournalEvent('account switch blocked: password not saved', {
@@ -1894,8 +1919,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         router.push('/login');
       };
 
-      // STEP 4a: start reading the saved password now (it is not waited for yet).
-      const passwordPromise = getSavedAccountPassword(row.brokerId, row.login);
+      // STEP 4a: reuse recovered password if Step 2 already read SecureStore; otherwise read now without awaiting yet.
+      const passwordPromise = recoveredPassword !== null
+        ? Promise.resolve(recoveredPassword)
+        : getSavedAccountPassword(row.brokerId, row.login);
 
       // STEP 3: find the approved servers of this broker:
       const approvedRoutes = (brokerServers ?? [])
@@ -1966,6 +1993,25 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         () => ({ ok: true as const }),
         (error: unknown) => ({ ok: false as const, error }),
       );
+
+      // Reuse the live verified PublicBrokerContext if it already matches this route;
+      // otherwise warm the broker directory read cache concurrently with password + health
+      // so `commitBrokerSession` does not block serially on a cold directory lookup.
+      const currentPublicContext = getPublicBrokerContext();
+      const matchingVerifiedContext: PublicBrokerContext | undefined =
+        currentPublicContext
+        && currentPublicContext.brokerId === endpoints.brokerId
+        && currentPublicContext.configVersion === endpoints.configVersion
+        && currentPublicContext.apiBase === endpoints.apiBase
+        && currentPublicContext.feedWsBase === endpoints.feedWsBase
+        && currentPublicContext.feedStatusUrl === endpoints.feedStatusUrl
+        && (currentPublicContext.endpoints.tradeWsBase ?? '') === (endpoints.tradeWsBase ?? '')
+        && currentPublicContext.endpoints.servicesDomain === endpoints.servicesDomain
+          ? currentPublicContext
+          : undefined;
+      if (!matchingVerifiedContext) {
+        void getBrokerDirectoryForBroker(endpoints.brokerId).catch(() => null);
+      }
 
       // Now wait for the password.
       const password = await passwordPromise;
@@ -2048,6 +2094,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       const committedSession = await commitBrokerSession({
         // Continue only while this attempt was not cancelled and is still the newest one.
         isCurrent: () => !loginAbortController.signal.aborted && activeAccountSwitchAttemptRef.current?.authorization === commitAuthorization,
+        ...(matchingVerifiedContext ? { verifiedContext: matchingVerifiedContext } : {}),
 
         // The new session: the broker id, the login and all the server addresses.
         session: {
@@ -2630,7 +2677,6 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       isSwitching={connectingKey === row.key}
       connectingKey={connectingKey}
       logoFailed={row.logoUrl ? !!brokerLogoFailed[row.logoUrl] : false}
-      brokerServers={brokerServers}
       isGatewayHealthy={isGatewayHealthy}
       T={T}
       styles={styles}
@@ -2645,7 +2691,6 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     T,
     accountsThemeMode,
     brokerLogoFailed,
-    brokerServers,
     connectingKey,
     expandedAccountKey,
     handleBrokerLogoError,
@@ -3228,7 +3273,6 @@ const SecondaryAccountCardRow = React.memo(function SecondaryAccountCardRow({
   isSwitching,
   connectingKey,
   logoFailed,
-  brokerServers,
   isGatewayHealthy,
   T,
   styles,
@@ -3246,7 +3290,6 @@ const SecondaryAccountCardRow = React.memo(function SecondaryAccountCardRow({
   isSwitching: boolean;
   connectingKey: string | null;
   logoFailed: boolean;
-  brokerServers: readonly BrokerServer[] | undefined;
   isGatewayHealthy: boolean;
   T: ThemeColors;
   styles: ReturnType<typeof makeStyles>;
@@ -3276,12 +3319,7 @@ const SecondaryAccountCardRow = React.memo(function SecondaryAccountCardRow({
     },
   ];
 
-  const serverLabel = resolveAccountBrokerLabels({
-    brokerId: row.brokerId,
-    serverUrl: row.serverUrl,
-    directory: brokerServers,
-    savedServerName: row.server,
-  }).serverName || t('Server unavailable');
+  const serverLabel = row.serverLabel || t('Server unavailable');
 
   const balanceText = metrics ? fmt.price(metrics.balance) : '---';
   const equityText = metrics ? fmt.price(metrics.equity) : '---';

@@ -32,14 +32,26 @@ test('action sheet search matches raw, localized, and subtitle text', () => {
   assert.deepEqual(filterActionSheetActions(actions, 'euro', translate), [actions[2]]);
 });
 
-// Checks that explicit item keys stay stable across filtering while searchable list keys reset per query when needed
-test('country identity survives filtering while deferred search frames reset on each query', () => {
-  const india = { key: 'IN', label: 'India' };
+// Checks that explicit item keys and FlatList identity stay stable across filtering (avoiding per-keystroke FlatList remounts)
+test('country identity survives filtering and list key stays stable across queries', () => {
+  const india = {
+    key: 'IN',
+    label: 'India',
+    countrySearch: { names: ['India', 'Bhārat'], isoCode: 'IN', callingCodes: ['+91'] },
+  };
+  const cote = {
+    key: 'CI',
+    label: "Côte d'Ivoire",
+    countrySearch: { names: ["Côte d'Ivoire", 'Ivory Coast'], isoCode: 'CI', callingCodes: ['+225'] },
+  };
   assert.equal(actionSheetActionKey(india, 100), actionSheetActionKey(india, 0));
-  assert.notEqual(searchableActionListKey(undefined, true, ''), searchableActionListKey(undefined, true, 'ind'));
-  assert.notEqual(searchableActionListKey(undefined, true, 'ind'), searchableActionListKey(undefined, true, '29'));
+  assert.equal(searchableActionListKey(undefined, true, ''), searchableActionListKey(undefined, true, 'ind'));
+  assert.equal(searchableActionListKey(undefined, true, 'ind'), searchableActionListKey(undefined, true, '29'));
   assert.equal(searchableActionListKey('tools', false, ''), searchableActionListKey('tools', false, 'ind'));
   assert.equal(actionSheetActionKey({ label: 'Trend Line' }, 2), 'Trend Line-2');
+  assert.deepEqual(filterActionSheetActions([india, cote], 'cote', (v) => v), [cote]);
+  assert.deepEqual(filterActionSheetActions([india, cote], '+91', (v) => v), [india]);
+  assert.deepEqual(filterActionSheetActions([india, cote], '225', (v) => v), [cote]);
 });
 
 // Checks that ActionSheet resets scroll position when filtering without remounting the header input and closing the keyboard

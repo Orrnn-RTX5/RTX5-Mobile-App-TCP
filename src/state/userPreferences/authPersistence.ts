@@ -35,6 +35,15 @@ import { isSensitiveAuthKey } from '../../utils/securityRedaction';
 // Convenience alias for an arbitrary key-value object record.
 type UnknownRecord = Record<string, unknown>;
 
+// WeakSet tagging snapshots freshly produced by `partializeUserPreferences` so the hot-path
+// disk sanitizer can perform an O(1) shallow credential check instead of recursively deep-cloning.
+const cleanPartializedPreferenceStates = new WeakSet<object>();
+
+export function markCleanPersistedPreferencesState<T extends object>(state: T): T {
+  cleanPartializedPreferenceStates.add(state);
+  return state;
+}
+
 // Non-sensitive account identity fields safe to persist in plain AsyncStorage.
 export type PersistedAccountIdentity = {
   // Broker account login ID (e.g. `'1001'`).
@@ -177,6 +186,51 @@ export function sanitizePreferenceAuthStorageValue(
         expiresAt: firstString(credentialSources, ['expiresAt', 'expires_at']),
       }
     : null;
+
+  // Hot path: if `partializeUserPreferences` already shaped `state` and `envelope` contains only
+  // non-sensitive `{ state, version }` keys with a clean `accountDetails`, perform an O(1) shallow
+  // verification and avoid recursively deep-cloning the entire preference blob on every save.
+  if (
+    storageValue !== null &&
+    typeof storageValue === 'object' &&
+    !Array.isArray(storageValue) &&
+    envelope.state !== null &&
+    typeof envelope.state === 'object' &&
+    cleanPartializedPreferenceStates.has(envelope.state as object) &&
+    !legacyCredentials &&
+    !('credentials' in accountDetails) &&
+    !('credentials' in state) &&
+    !('feed_broker_token' in state) &&
+    !('accessToken' in state) &&
+    !('refreshToken' in state) &&
+    !('access_token' in state) &&
+    !('refresh_token' in state)
+  ) {
+    const rawAccountDetails = state.accountDetails;
+    const accountDetailsClean =
+      rawAccountDetails === null ||
+      (typeof rawAccountDetails === 'object' &&
+        !Array.isArray(rawAccountDetails) &&
+        accountIdentity !== null &&
+        Object.keys(rawAccountDetails as UnknownRecord).length === 3 &&
+        (rawAccountDetails as UnknownRecord).id === accountIdentity.id &&
+        (rawAccountDetails as UnknownRecord).name === accountIdentity.name &&
+        (rawAccountDetails as UnknownRecord).server === accountIdentity.server);
+
+    const envelopeKeys = Object.keys(envelope);
+    const envelopeClean = envelopeKeys.every((key) => key === 'state' || key === 'version');
+
+    if (accountDetailsClean && envelopeClean) {
+      return {
+        sanitizedStorageValue: envelope,
+        accountIdentity,
+        brokerId: cleanString(state.brokerId),
+        shouldRestoreAuthenticatedSession: state.isLoggedIn === true,
+        legacyCredentials: null,
+        containedAuthSecrets: false,
+      };
+    }
+  }
 
   // Deeply strip all sensitive keys (`credentials`, `accessToken`, `refreshToken`, `feed_broker_token`, etc.)
   // while tracking directly whether any sensitive key was removed (avoids 2 full JSON.stringify calls per save!).

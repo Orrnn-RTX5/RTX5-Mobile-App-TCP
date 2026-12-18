@@ -68,8 +68,8 @@ test('broker detail uses native iOS focus insets while preserving Android resize
     /loginInputFocusedRef\.current[\s\S]*scrollLoginActionsAboveKeyboard\(40\);/,
   );
 
-  assert.match(source, /enabled=\{Platform\.OS !== 'ios'\}/);
-  assert.match(source, /behavior=\{Platform\.OS === 'ios' \? undefined : 'height'\}/);
+  assert.match(source, /enabled=\{false\}/);
+  assert.match(source, /behavior=\{undefined\}/);
   assert.doesNotMatch(source, /behavior=\{Platform\.OS === 'ios' \? 'padding'/);
   assert.match(source, /keyboardDismissMode=\{Platform\.OS === 'ios' \? 'interactive' : 'on-drag'\}/);
   assert.match(source, /automaticallyAdjustKeyboardInsets=\{Platform\.OS === 'ios'\}/);

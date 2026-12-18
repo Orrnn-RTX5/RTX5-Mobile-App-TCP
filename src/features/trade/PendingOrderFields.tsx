@@ -24,11 +24,12 @@
 //   Till Date — expires at a user-picked calendar date & time).
 // =============================================================================
 
-import { memo, useEffect, useState, type ComponentType } from 'react';
-import { Platform, Text, TextInput, View } from 'react-native';
+import React, { memo, useEffect, useState, type ComponentType } from 'react';
+import { Platform, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { LightweightCalendar as Calendar } from '../../ui/components/LightweightCalendar';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { useTheme } from '../../ui/theme/useTheme';
+import { useLiveQuoteSnapshot } from '../quotes/useLiveQuotes';
 import { endOfUtcDaySeconds, isStopLimitPendingType, pendingMinimumDistance, pendingPoint, roundPendingPrice, type PendingPriceRules, type PendingTimeInForce } from '../../domain/pendingOrders';
 import {
   defaultSpecifiedDateTimeExpirySeconds,
@@ -113,6 +114,23 @@ function formatDisplayPrice(value: number | undefined, rules: PendingPriceRules)
   return value.toFixed(digits);
 }
 
+// VM-safe window metrics helper so pure-Node unit tests without useWindowDimensions still run cleanly.
+function useSafePendingWindowMetrics(): { width: number; fontScale: number } {
+  if (typeof useWindowDimensions === 'function') {
+    const dims = useWindowDimensions();
+    const width =
+      typeof dims?.width === 'number' && Number.isFinite(dims.width) && dims.width > 0
+        ? dims.width
+        : 0;
+    const fontScale =
+      typeof dims?.fontScale === 'number' && Number.isFinite(dims.fontScale) && dims.fontScale > 0
+        ? Math.max(1, dims.fontScale)
+        : 1;
+    return { width, fontScale };
+  }
+  return { width: 0, fontScale: 1 };
+}
+
 // Price input row with -/+ tick steppers, decimal keyboard entry, and optional clear button.
 export const PendingPriceField = memo(function PendingPriceField({
   label,
@@ -134,6 +152,12 @@ export const PendingPriceField = memo(function PendingPriceField({
   allowClear?: boolean;
 }) {
   const T = useTheme() as Record<string, any>;
+  const { width: windowWidth, fontScale } = useSafePendingWindowMetrics();
+  const [fieldWidth, setFieldWidth] = useState(0);
+  const availableWidth = fieldWidth > 0 ? fieldWidth : windowWidth;
+  const stackPriceField = availableWidth > 0
+    ? availableWidth < Math.round(270 * fontScale)
+    : fontScale >= 1.35;
   const textColor = T.text ?? '#F8FAFC';
   const textSub = T.textSub ?? 'rgba(235,235,245,0.72)';
   const textMuted = T.textMuted ?? 'rgba(235,235,245,0.48)';
@@ -159,60 +183,34 @@ export const PendingPriceField = memo(function PendingPriceField({
   const showClearButton = allowClear && isSet;
 
   // Render field label on the left and the compact "- | input | x | +" stepper capsule on the right.
-  return <View style={{
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 46,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: borderColor,
-    backgroundColor: panelBg,
-    gap: 10,
-  }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 }}>
+  return <View
+    onLayout={(event) => {
+      const nextWidth = Math.round(event.nativeEvent.layout.width);
+      if (nextWidth > 0) {
+        setFieldWidth((current) => (current === nextWidth ? current : nextWidth));
+      }
+    }}
+    style={[styles.priceFieldCard, stackPriceField && styles.priceFieldCardStacked, { borderColor, backgroundColor: panelBg }]}
+  >
+    <View style={[styles.priceLabelWrap, stackPriceField && styles.priceLabelWrapStacked]}>
       <Text
         numberOfLines={1}
-        style={{
-          color: textColor,
-          fontSize: FONT_SIZE.md,
-          fontWeight: FONT_WEIGHT.medium,
-          letterSpacing: 0.1,
-        }}
+        maxFontSizeMultiplier={1.25}
+        style={[styles.priceLabelText, { color: textColor }]}
       >
         {label}
       </Text>
     </View>
 
     {/* Unified Inset Stepper Capsule */}
-    <View style={{
-      flexDirection: 'row',
-      alignItems: 'center',
-      width: 174,
-      height: 34,
-      borderRadius: 7,
-      borderWidth: 1,
-      borderColor: borderColor,
-      backgroundColor: softBg,
-      overflow: 'hidden',
-    }}>
+    <View style={[styles.stepperCapsule, stackPriceField && styles.stepperCapsuleStacked, { borderColor, backgroundColor: softBg }]}>
       <FastPressable
         disabled={disabled}
         onPress={() => adjust(-1)}
         accessibilityLabel={`Decrease ${label}`}
-        style={{
-          width: 32,
-          height: 34,
-          borderRightWidth: 1,
-          borderRightColor: borderColor,
-          alignItems: 'center',
-          justifyContent: 'center',
-          opacity: disabled ? 0.45 : 1,
-        }}
+        style={[styles.stepperBtnLeft, { borderRightColor: borderColor, opacity: disabled ? 0.45 : 1 }]}
       >
-        <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>−</Text>
+        <Text maxFontSizeMultiplier={1.25} style={[styles.stepperSymbolText, { color: textSub }]}>−</Text>
       </FastPressable>
 
       <TextInput
@@ -222,17 +220,8 @@ export const PendingPriceField = memo(function PendingPriceField({
         accessibilityLabel={label}
         placeholder="Not set"
         placeholderTextColor={textMuted}
-        style={{
-          flex: 1,
-          height: 34,
-          paddingHorizontal: 4,
-          paddingVertical: 0,
-          color: isSet ? appearance.valueColor : textMuted,
-          textAlign: 'center',
-          fontSize: FONT_SIZE.base,
-          fontWeight: FONT_WEIGHT.uiSemibold,
-          fontVariant: ['tabular-nums'],
-        }}
+        maxFontSizeMultiplier={1.25}
+        style={[styles.stepperInput, { color: isSet ? appearance.valueColor : textMuted }]}
         onChangeText={text => {
           const normalized = text.replace(',', '.');
           if (!/^\d*\.?\d*$/.test(normalized)) return;
@@ -247,15 +236,9 @@ export const PendingPriceField = memo(function PendingPriceField({
           disabled={disabled}
           onPress={() => { setDraft(''); onChange(0); }}
           accessibilityLabel={`Clear ${label}`}
-          style={{
-            width: 22,
-            height: 34,
-            alignItems: 'center',
-            justifyContent: 'center',
-            opacity: disabled ? 0.3 : 0.8,
-          }}
+          style={[styles.stepperClearBtn, { opacity: disabled ? 0.3 : 0.8 }]}
         >
-          <Text style={{ color: textMuted, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold }}>×</Text>
+          <Text maxFontSizeMultiplier={1.25} style={[styles.stepperClearText, { color: textMuted }]}>×</Text>
         </FastPressable>
       ) : null}
 
@@ -263,17 +246,9 @@ export const PendingPriceField = memo(function PendingPriceField({
         disabled={disabled}
         onPress={() => adjust(1)}
         accessibilityLabel={`Increase ${label}`}
-        style={{
-          width: 32,
-          height: 34,
-          borderLeftWidth: 1,
-          borderLeftColor: borderColor,
-          alignItems: 'center',
-          justifyContent: 'center',
-          opacity: disabled ? 0.45 : 1,
-        }}
+        style={[styles.stepperBtnRight, { borderLeftColor: borderColor, opacity: disabled ? 0.45 : 1 }]}
       >
-        <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>+</Text>
+        <Text maxFontSizeMultiplier={1.25} style={[styles.stepperSymbolText, { color: textSub }]}>+</Text>
       </FastPressable>
     </View>
   </View>;
@@ -325,11 +300,22 @@ export function resolvePendingExpirationOptionSelection(
   return { timeInForce: 'SPECIFIED_DAY', expiry: nextTs, specifiedMode: 'day' };
 }
 
+const EXPIRATION_OPTIONS: ReadonlyArray<{ key: PendingExpirationOptionKey; label: string; flex: number }> = [
+  { key: 'GTC', label: 'GTC', flex: 0.68 },
+  { key: 'DAY', label: 'Today', flex: 0.88 },
+  { key: 'SPECIFIED', label: 'Specified', flex: 1.16 },
+  { key: 'SPECIFIED_DAY', label: 'Specified day', flex: 1.56 },
+];
+
 // Segmented GTC / Today / Specified / Specified day expiration selector with calendar and optional HH:mm time input.
 export const PendingExpirationPicker = memo(function PendingExpirationPicker({ value, expiry, onChange, disabled = false }: {
   value: PendingTimeInForce; expiry: number | null; onChange: (value: PendingTimeInForce, expiry: number | null) => void; disabled?: boolean;
 }) {
   const T = useTheme() as Record<string, any>;
+  const { width: windowWidth, fontScale } = useSafePendingWindowMetrics();
+  const [cardWidth, setCardWidth] = useState(0);
+  const availableWidth = cardWidth > 0 ? cardWidth : windowWidth;
+  const compactExpirationLabels = availableWidth > 0 && availableWidth < Math.round(270 * fontScale);
   const textColor = T.text ?? '#F8FAFC';
   const textSub = T.textSub ?? 'rgba(235,235,245,0.68)';
   const textMuted = T.textMuted ?? 'rgba(235,235,245,0.48)';
@@ -475,13 +461,6 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
     });
   };
 
-  const options: ReadonlyArray<{ key: PendingExpirationOptionKey; label: string; flex: number }> = [
-    { key: 'GTC', label: 'GTC', flex: 0.68 },
-    { key: 'DAY', label: 'Today', flex: 0.88 },
-    { key: 'SPECIFIED', label: 'Specified', flex: 1.16 },
-    { key: 'SPECIFIED_DAY', label: 'Specified day', flex: 1.56 },
-  ];
-
   const handleSelectOption = (key: PendingExpirationOptionKey) => {
     if (disabled) return;
     const selection = resolvePendingExpirationOptionSelection(key, expiry);
@@ -491,27 +470,70 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
     onChange(selection.timeInForce, selection.expiry);
   };
 
+  const calendarMarkedDates = React.useMemo(
+    () => ({ [selectedDay]: { selected: true, selectedColor: accentColor } }),
+    [accentColor, selectedDay],
+  );
+  const calendarTheme = React.useMemo(
+    () => ({
+      calendarBackground: softBg,
+      dayTextColor: textColor,
+      monthTextColor: textColor,
+      textDisabledColor: textMuted,
+      arrowColor: accentColor,
+    }),
+    [accentColor, softBg, textColor, textMuted],
+  );
+  const calendarMinDate = React.useMemo(
+    () => (
+      value === 'SPECIFIED_DAY'
+        ? new Date().toISOString().slice(0, 10)
+        : formatPendingExpiryDate(new Date())
+    ),
+    [value],
+  );
+  const handleCalendarDayPress = React.useCallback((day: { dateString: string }) => {
+    if (disabled) return;
+    if (value === 'SPECIFIED_DAY') {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day.dateString);
+      if (!match) return;
+      const [, y, m, d] = match.map(Number);
+      const utcSec = Math.floor(Date.UTC(y, m - 1, d, 23, 59, 59) / 1000);
+      if (!Number.isFinite(utcSec) || utcSec <= 0) return;
+      onChange(value, utcSec);
+      return;
+    }
+    const next = specifiedMode === 'day'
+      ? pendingExpiryEndOfLocalDate(day.dateString)
+      : pendingExpiryWithLocalDate(new Date(activeExpiry * 1000), day.dateString);
+    if (next) onChange('GTD', Math.floor(next.getTime() / 1000));
+  }, [activeExpiry, disabled, onChange, specifiedMode, value]);
+
   // Render the 4-way expiration bar (GTC, Today, Specified, Specified day), plus calendar (and HH:mm clock for Specified).
-  return <View style={{
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: borderColor,
-    backgroundColor: panelBg,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    gap: 8,
-  }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 22, gap: 10 }}>
+  return <View
+    onLayout={(event) => {
+      const nextWidth = Math.round(event.nativeEvent.layout.width);
+      if (nextWidth > 0) {
+        setCardWidth((current) => (current === nextWidth ? current : nextWidth));
+      }
+    }}
+    style={[styles.expirationCard, { borderColor, backgroundColor: panelBg }]}
+  >
+    <View style={styles.expirationHeaderRow}>
       <Text
         numberOfLines={1}
         ellipsizeMode="tail"
-        style={{ flex: 1, minWidth: 0, color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium }}
+        maxFontSizeMultiplier={1.25}
+        style={[styles.expirationTitle, { flex: 1, minWidth: 0, color: textColor }]}
       >
         Expiration
       </Text>
       <Text
         numberOfLines={1}
-        style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, fontVariant: ['tabular-nums'] }}
+        adjustsFontSizeToFit
+        minimumFontScale={0.78}
+        maxFontSizeMultiplier={1.25}
+        style={[styles.expirationValueText, { color: textMuted }]}
       >
         {activeKey === 'GTC'
           ? 'GTC'
@@ -523,18 +545,8 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
       </Text>
     </View>
 
-    <View style={{
-      flexDirection: 'row',
-      alignItems: 'center',
-      height: 32,
-      borderRadius: 7,
-      borderWidth: 1,
-      borderColor: borderColor,
-      backgroundColor: softBg,
-      padding: 2,
-      gap: 2,
-    }}>
-      {options.map(option => {
+    <View style={[styles.expirationSegmentBar, { borderColor, backgroundColor: softBg }]}>
+      {EXPIRATION_OPTIONS.map(option => {
         const active = activeKey === option.key;
 
         return <FastPressable
@@ -545,30 +557,31 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
           accessibilityRole="button"
           accessibilityLabel={option.label}
           accessibilityState={{ selected: active, disabled }}
-          style={{
-            flex: option.flex,
-            height: 26,
-            paddingHorizontal: 3,
-            borderRadius: 5,
-            borderWidth: active ? 1 : 0,
-            borderColor: active ? 'rgba(59, 130, 246, 0.55)' : 'transparent',
-            backgroundColor: active ? 'rgba(59, 130, 246, 0.18)' : 'transparent',
-            alignItems: 'center',
-            justifyContent: 'center',
-            opacity: disabled ? 0.5 : 1,
-          }}
+          style={[
+            styles.expirationSegmentBtn,
+            {
+              flex: option.flex,
+              borderWidth: active ? 1 : 0,
+              borderColor: active ? 'rgba(59, 130, 246, 0.55)' : 'transparent',
+              backgroundColor: active ? 'rgba(59, 130, 246, 0.18)' : 'transparent',
+              opacity: disabled ? 0.5 : 1,
+            },
+          ]}
         >
           <Text
             numberOfLines={1}
             ellipsizeMode="tail"
             adjustsFontSizeToFit={Platform.OS === 'ios'}
             minimumFontScale={0.82}
-            style={{
-              color: active ? accentColor : textSub,
-              fontWeight: active ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.medium,
-              fontSize: FONT_SIZE.xs,
-              lineHeight: 14,
-            }}
+            maxFontSizeMultiplier={1.25}
+            style={[
+              styles.expirationSegmentLabel,
+              compactExpirationLabels && styles.expirationSegmentLabelCompact,
+              {
+                color: active ? accentColor : textSub,
+                fontWeight: active ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.medium,
+              },
+            ]}
           >
             {option.label}
           </Text>
@@ -576,17 +589,9 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
       })}
     </View>
 
-    {showsCalendar ? <View style={{ gap: 8, paddingTop: 4 }}>
+    {showsCalendar ? <View style={styles.calendarWrap}>
       {NativeIosDateTimePicker ? (
-        <View style={{
-          borderRadius: 8,
-          borderWidth: 1,
-          borderColor: borderColor,
-          backgroundColor: softBg,
-          paddingHorizontal: 6,
-          paddingVertical: 4,
-          alignItems: 'center',
-        }}>
+        <View style={[styles.iosPickerWrap, { borderColor, backgroundColor: softBg }]}>
           <NativeIosDateTimePicker
             testID="pending-expiration-native-ios-picker"
             value={selectedDate.getTime() < resolveMinimumPickerDate().getTime() ? resolveMinimumPickerDate() : selectedDate}
@@ -603,32 +608,28 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
           />
         </View>
       ) : androidDateTimePicker ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={styles.androidPickerRow}>
           <FastPressable
             testID="pending-expiration-android-date"
             disabled={disabled}
             onPress={openAndroidDateDialog}
             accessibilityRole="button"
             accessibilityLabel="Expiration date"
-            style={{
-              flex: 1.35,
-              minHeight: 38,
-              borderRadius: 7,
-              borderWidth: 1,
-              borderColor: borderColor,
-              backgroundColor: softBg,
-              paddingHorizontal: 10,
-              paddingVertical: 7,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              opacity: disabled ? 0.5 : 1,
-            }}
+            style={[
+              styles.androidDateBtn,
+              { borderColor, backgroundColor: softBg, opacity: disabled ? 0.5 : 1 },
+            ]}
           >
-            <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium }}>
+            <Text maxFontSizeMultiplier={1.25} style={[styles.androidPickerLabel, { color: textMuted }]}>
               {value === 'SPECIFIED_DAY' ? 'Date (UTC)' : 'Date'}
             </Text>
-            <Text style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.78}
+              maxFontSizeMultiplier={1.25}
+              style={[styles.androidPickerValue, { color: textColor }]}
+            >
               {selectedDay}
             </Text>
           </FastPressable>
@@ -640,25 +641,21 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
               onPress={() => openAndroidTimeDialog(selectedDate)}
               accessibilityRole="button"
               accessibilityLabel="Expiration time"
-              style={{
-                flex: 0.9,
-                minHeight: 38,
-                borderRadius: 7,
-                borderWidth: 1,
-                borderColor: borderColor,
-                backgroundColor: softBg,
-                paddingHorizontal: 10,
-                paddingVertical: 7,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                opacity: disabled ? 0.5 : 1,
-              }}
+              style={[
+                styles.androidTimeBtn,
+                { borderColor, backgroundColor: softBg, opacity: disabled ? 0.5 : 1 },
+              ]}
             >
-              <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium }}>
+              <Text maxFontSizeMultiplier={1.25} style={[styles.androidPickerLabel, { color: textMuted }]}>
                 Time
               </Text>
-              <Text style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+                maxFontSizeMultiplier={1.25}
+                style={[styles.androidPickerValue, { color: textColor }]}
+              >
                 {formatPendingExpiryTime(selectedDate)}
               </Text>
             </FastPressable>
@@ -668,35 +665,10 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
         <>
           <Calendar
             current={selectedDay}
-            minDate={
-              value === 'SPECIFIED_DAY'
-                ? new Date().toISOString().slice(0, 10)
-                : formatPendingExpiryDate(new Date())
-            }
-            onDayPress={day => {
-              if (disabled) return;
-              if (value === 'SPECIFIED_DAY') {
-                const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day.dateString);
-                if (!match) return;
-                const [, y, m, d] = match.map(Number);
-                const utcSec = Math.floor(Date.UTC(y, m - 1, d, 23, 59, 59) / 1000);
-                if (!Number.isFinite(utcSec) || utcSec <= 0) return;
-                onChange(value, utcSec);
-                return;
-              }
-              const next = specifiedMode === 'day'
-                ? pendingExpiryEndOfLocalDate(day.dateString)
-                : pendingExpiryWithLocalDate(selectedDate, day.dateString);
-              if (next) onChange('GTD', Math.floor(next.getTime() / 1000));
-            }}
-            markedDates={{ [selectedDay]: { selected: true, selectedColor: accentColor } }}
-            theme={{
-              calendarBackground: softBg,
-              dayTextColor: textColor,
-              monthTextColor: textColor,
-              textDisabledColor: textMuted,
-              arrowColor: accentColor,
-            }}
+            minDate={calendarMinDate}
+            onDayPress={handleCalendarDayPress}
+            markedDates={calendarMarkedDates}
+            theme={calendarTheme}
           />
           {value !== 'SPECIFIED_DAY' && specifiedMode === 'datetime' ? (
             <TextInput
@@ -705,16 +677,7 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
               accessibilityLabel="Expiration time"
               placeholder="HH:mm"
               placeholderTextColor={textMuted}
-              style={{
-                color: textColor,
-                borderColor: borderColor,
-                borderWidth: 1,
-                borderRadius: 7,
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-                backgroundColor: softBg,
-                fontVariant: ['tabular-nums'],
-              }}
+              style={[styles.timeInput, { color: textColor, borderColor, backgroundColor: softBg }]}
               onChangeText={text => {
                 setTimeDraft(text);
                 const next = pendingExpiryWithLocalTime(selectedDate, text);
@@ -729,58 +692,146 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
   </View>;
 });
 
-// Combined pending-order form section showing Bid/Ask, Trigger/Stop-Limit prices, SL/TP, Expiration, and Comment.
-export function PendingOrderFields(props: {
+// Self-subscribing Bid/Ask card leaf: when `symbol` is supplied (PendingOrderScreen),
+// updates directly at 66ms without re-rendering the surrounding PendingOrderFields form.
+const PendingBidAskCard = memo(function PendingBidAskCard({
+  symbol,
+  active,
+  bid,
+  ask,
+  rules,
+  borderColor,
+  panelBg,
+  textColor,
+  textMuted,
+}: {
+  symbol?: string;
+  active?: boolean;
+  bid?: number;
+  ask?: number;
+  rules: PendingPriceRules;
+  borderColor: string;
+  panelBg: string;
+  textColor: string;
+  textMuted: string;
+}) {
+  const liveQuote = useLiveQuoteSnapshot(symbol ?? '', Boolean(symbol) && (active ?? true), 66);
+  const effectiveBid =
+    symbol && typeof liveQuote?.bid === 'number' && liveQuote.bid > 0 ? liveQuote.bid : bid;
+  const effectiveAsk =
+    symbol && typeof liveQuote?.ask === 'number' && liveQuote.ask > 0 ? liveQuote.ask : ask;
+
+  return (
+    <View style={[styles.bidAskCard, { borderColor, backgroundColor: panelBg }]}>
+      <View style={styles.bidSide}>
+        <Text maxFontSizeMultiplier={1.25} style={[styles.bidAskLabel, { color: textMuted }]}>Bid</Text>
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.25} style={[styles.bidAskValue, { color: textColor }]}>
+          {formatDisplayPrice(effectiveBid, rules)}
+        </Text>
+      </View>
+
+      <View style={[styles.bidAskDivider, { backgroundColor: borderColor }]} />
+
+      <View style={styles.askSide}>
+        <Text maxFontSizeMultiplier={1.25} style={[styles.bidAskLabel, { color: textMuted }]}>Ask</Text>
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.25} style={[styles.bidAskValue, { color: textColor }]}>
+          {formatDisplayPrice(effectiveAsk, rules)}
+        </Text>
+      </View>
+    </View>
+  );
+});
+
+// Isolated comment leaf so comment keystrokes never re-render the 4 price fields or expiration calendar.
+const PendingCommentField = memo(function PendingCommentField({
+  disabled,
+  borderColor,
+  panelBg,
+  textColor,
+  textMuted,
+  accentColor,
+}: {
+  disabled?: boolean;
+  borderColor: string;
+  panelBg: string;
+  textColor: string;
+  textMuted: string;
+  accentColor: string;
+}) {
+  const [commentText, setCommentText] = useState('');
+
+  return (
+    <View style={[styles.commentCard, { borderColor, backgroundColor: panelBg }]}>
+      <Text style={[styles.commentLabel, { color: textMuted }]}>Comment</Text>
+      <TextInput
+        value={commentText}
+        editable={!disabled}
+        onChangeText={setCommentText}
+        placeholder="Add comment"
+        placeholderTextColor={accentColor}
+        maxLength={31}
+        style={[styles.commentInput, { color: textColor }]}
+      />
+    </View>
+  );
+});
+
+type PendingOrderFieldsProps = {
+  symbol?: string;
+  active?: boolean;
   type: string; price: number; priceLimit: number; sl: number; tp: number;
   onPrice: (value: number) => void; onPriceLimit: (value: number) => void;
   onSl: (value: number) => void; onTp: (value: number) => void;
   timeInForce: PendingTimeInForce; expiry: number | null;
   onExpiration: (mode: PendingTimeInForce, expiry: number | null) => void;
   rules: PendingPriceRules; bid?: number; ask?: number; disabled?: boolean;
-}) {
+};
+
+function arePendingOrderFieldsPropsEqual(
+  prev: PendingOrderFieldsProps,
+  next: PendingOrderFieldsProps,
+): boolean {
+  const selfSubscribes = Boolean(next.symbol);
+  const keys = Object.keys(next) as Array<keyof PendingOrderFieldsProps>;
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i];
+    if (selfSubscribes && (key === 'bid' || key === 'ask')) {
+      continue;
+    }
+    if (!Object.is(prev[key], next[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Combined pending-order form section showing Bid/Ask, Trigger/Stop-Limit prices, SL/TP, Expiration, and Comment.
+export const PendingOrderFields = memo(function PendingOrderFields(props: PendingOrderFieldsProps) {
   const T = useTheme() as Record<string, any>;
   const textColor = T.text ?? '#F8FAFC';
   const textMuted = T.textMuted ?? 'rgba(235,235,245,0.48)';
   const borderColor = T.border ?? 'rgba(255,255,255,0.09)';
   const panelBg = T.glass2 ?? '#1E1E1E';
-  const softBg = T.glass1 ?? '#141414';
+  const accentColor = T.trading?.buy?.primary ?? T.accent ?? '#3B82F6';
 
   // Derive the effective entry price and safe minimum offset used to seed SL/TP on first +/- tap.
   const entry = isStopLimitPendingType(props.type) ? props.priceLimit : props.price;
   const offset = Math.max(pendingMinimumDistance(props.rules), (props.rules.tickSize || pendingPoint(props.rules)) * 10);
   const buy = props.type.startsWith('buy');
-  const [commentText, setCommentText] = useState('');
-  const accentColor = T.trading?.buy?.primary ?? T.accent ?? '#3B82F6';
 
-  return <View style={{ gap: 8 }}>
+  return <View style={styles.fieldsRoot}>
     {/* Live Bid / Ask Card */}
-    <View style={{
-      flexDirection: 'row',
-      alignItems: 'center',
-      minHeight: 40,
-      borderRadius: 10,
-      borderWidth: 1,
-      borderColor: borderColor,
-      backgroundColor: panelBg,
-      paddingHorizontal: 12,
-      paddingVertical: 6,
-    }}>
-      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 12 }}>
-        <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 }}>Bid</Text>
-        <Text numberOfLines={1} style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
-          {formatDisplayPrice(props.bid, props.rules)}
-        </Text>
-      </View>
-
-      <View style={{ width: 1, height: 16, backgroundColor: borderColor }} />
-
-      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12 }}>
-        <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 }}>Ask</Text>
-        <Text numberOfLines={1} style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
-          {formatDisplayPrice(props.ask, props.rules)}
-        </Text>
-      </View>
-    </View>
+    <PendingBidAskCard
+      symbol={props.symbol}
+      active={props.active}
+      bid={props.bid}
+      ask={props.ask}
+      rules={props.rules}
+      borderColor={borderColor}
+      panelBg={panelBg}
+      textColor={textColor}
+      textMuted={textMuted}
+    />
 
     {/* Price / Stop Limit Price Cards */}
     <PendingPriceField
@@ -835,35 +886,272 @@ export function PendingOrderFields(props: {
     />
 
     {/* Comment Card */}
-    <View style={{
-      minHeight: 42,
-      paddingHorizontal: 12,
-      borderRadius: 10,
-      borderWidth: 1,
-      borderColor: borderColor,
-      backgroundColor: panelBg,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 10,
-    }}>
-      <Text style={{ color: textMuted, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium }}>Comment</Text>
-      <TextInput
-        value={commentText}
-        editable={!props.disabled}
-        onChangeText={setCommentText}
-        placeholder="Add comment"
-        placeholderTextColor={accentColor}
-        maxLength={31}
-        style={{
-          flex: 1,
-          color: textColor,
-          textAlign: 'right',
-          fontSize: FONT_SIZE.sm,
-          fontWeight: FONT_WEIGHT.medium,
-          paddingVertical: 0,
-        }}
-      />
-    </View>
+    <PendingCommentField
+      disabled={props.disabled}
+      borderColor={borderColor}
+      panelBg={panelBg}
+      textColor={textColor}
+      textMuted={textMuted}
+      accentColor={accentColor}
+    />
   </View>;
-}
+}, arePendingOrderFieldsPropsEqual);
+
+const createPendingOrderFieldsStyles = <T extends StyleSheet.NamedStyles<T>>(sheet: T): T =>
+  typeof StyleSheet !== 'undefined' && typeof StyleSheet?.create === 'function'
+    ? StyleSheet.create(sheet)
+    : sheet;
+
+const styles = createPendingOrderFieldsStyles({
+  fieldsRoot: {
+    gap: 8,
+  },
+  priceFieldCard: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 46,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    gap: 10,
+  },
+  priceFieldCardStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 6,
+  },
+  priceLabelWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    minWidth: 0,
+  },
+  priceLabelWrapStacked: {
+    flex: 0,
+    width: '100%',
+  },
+  priceLabelText: {
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: 0.1,
+  },
+  stepperCapsule: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    width: 174,
+    maxWidth: '100%',
+    flexShrink: 1,
+    minHeight: 34,
+    borderRadius: 7,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  stepperCapsuleStacked: {
+    width: '100%',
+  },
+  stepperBtnLeft: {
+    width: 32,
+    minHeight: 34,
+    alignSelf: 'stretch',
+    borderRightWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepperBtnRight: {
+    width: 32,
+    minHeight: 34,
+    alignSelf: 'stretch',
+    borderLeftWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepperSymbolText: {
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
+    lineHeight: 18,
+  },
+  stepperInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 34,
+    paddingHorizontal: 4,
+    paddingVertical: 4,
+    textAlign: 'center',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    fontVariant: ['tabular-nums'],
+  },
+  stepperClearBtn: {
+    width: 22,
+    minHeight: 34,
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepperClearText: {
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+  },
+  expirationCard: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  expirationHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 22,
+    gap: 10,
+  },
+  expirationTitle: {
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
+  },
+  expirationValueText: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
+    fontVariant: ['tabular-nums'],
+  },
+  expirationSegmentBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 32,
+    borderRadius: 7,
+    borderWidth: 1,
+    padding: 2,
+    gap: 2,
+  },
+  expirationSegmentBtn: {
+    minHeight: 26,
+    paddingHorizontal: 3,
+    paddingVertical: 3,
+    borderRadius: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  expirationSegmentLabel: {
+    fontSize: FONT_SIZE.xs,
+    lineHeight: 14,
+  },
+  expirationSegmentLabelCompact: {
+    fontSize: FONT_SIZE.micro,
+  },
+  calendarWrap: {
+    gap: 8,
+    paddingTop: 4,
+  },
+  iosPickerWrap: {
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    alignItems: 'center',
+  },
+  androidPickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  androidDateBtn: {
+    flex: 1.35,
+    minHeight: 38,
+    borderRadius: 7,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  androidTimeBtn: {
+    flex: 0.9,
+    minHeight: 38,
+    borderRadius: 7,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  androidPickerLabel: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
+  },
+  androidPickerValue: {
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    fontVariant: ['tabular-nums'],
+  },
+  timeInput: {
+    borderWidth: 1,
+    borderRadius: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    fontVariant: ['tabular-nums'],
+  },
+  bidAskCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 40,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  bidSide: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingRight: 12,
+  },
+  askSide: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingLeft: 12,
+  },
+  bidAskDivider: {
+    width: 1,
+    height: 16,
+  },
+  bidAskLabel: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: 0.2,
+  },
+  bidAskValue: {
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    fontVariant: ['tabular-nums'],
+  },
+  commentCard: {
+    minHeight: 42,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  commentLabel: {
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
+  },
+  commentInput: {
+    flex: 1,
+    textAlign: 'right',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
+    paddingVertical: 0,
+  },
+});

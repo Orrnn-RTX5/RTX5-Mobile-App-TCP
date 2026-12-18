@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Keyboard,
   Platform,
   ScrollView,
   StyleSheet,
@@ -8,6 +9,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { FONT_SIZE, FONT_WEIGHT, TABULAR_NUMS, TEXT_METRICS } from '../../../ui/theme/typography';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -32,6 +34,9 @@ const PENDING_TYPES: readonly SimulatedPendingOrderType[] = [
   'BUY_STOP',
   'SELL_STOP',
 ] as const;
+
+const REPLAY_SHEET_PLAYBACK_THROTTLE_MS = 120;
+const REPLAY_SHEET_MAX_RENDERED_CLOSED_TRADES = 50;
 
 function suggestPendingPrice(
   type: SimulatedPendingOrderType,
@@ -78,8 +83,19 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
 }) => {
   const isDark = useIsDarkTheme();
   const palette = getReplayPalette(isDark);
+  const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const sheetHeights = resolveReplayTradingSheetHeights(windowHeight, Platform.OS);
+
+  const sheetContainerRef = useRef<View>(null);
+  const iosFocusedInputCountRef = useRef(0);
+  const iosKeyboardLiftRef = useRef(0);
+  const iosKeyboardMetricsRef = useRef<{ screenY: number | null; height: number }>({
+    screenY: null,
+    height: 0,
+  });
+  const blurResetFrameRef = useRef<number | null>(null);
+  const [iosKeyboardLift, setIosKeyboardLift] = useState(0);
 
   const activePanelId = useReplayStore((s) => s.activePanelId);
   const status = useReplayStore((s) => s.status);
@@ -122,7 +138,30 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
       const bal = s.simMetrics?.balance ?? s.simOverrides.initialBalance;
       const eq = s.simMetrics?.equity ?? bal;
       const pnl = s.simMetrics?.floatingPnL ?? 0;
-      const sig = `${bal.toFixed(2)}|${eq.toFixed(2)}|${pnl.toFixed(2)}|${s.simPositions.length}|${s.simPendingOrders.length}|${s.simClosedTrades.length}|${s.tradingSheetExpanded ? s.simRevision : 0}`;
+      const lastClosedId =
+        s.simClosedTrades.length > 0 ? s.simClosedTrades[s.simClosedTrades.length - 1].id : '';
+      let expandedDetailsSig = '';
+      if (s.tradingSheetExpanded) {
+        const margin = s.simMetrics?.margin ?? 0;
+        const freeMargin = s.simMetrics?.freeMargin ?? bal;
+        const posSig =
+          s.simPositions.length > 0
+            ? s.simPositions
+                .map(
+                  (p) =>
+                    `${p.id}:${p.volume}:${p.sl ?? ''}:${p.tp ?? ''}:${p.unrealizedPnL.toFixed(2)}`,
+                )
+                .join(',')
+            : '';
+        const pendingSig =
+          s.simPendingOrders.length > 0
+            ? s.simPendingOrders
+                .map((o) => `${o.id}:${o.price}:${o.volume}:${o.sl ?? ''}:${o.tp ?? ''}`)
+                .join(',')
+            : '';
+        expandedDetailsSig = `|1|${margin.toFixed(2)}|${freeMargin.toFixed(2)}|${lastClosedId}|${posSig}|${pendingSig}`;
+      }
+      const sig = `${bal.toFixed(2)}|${eq.toFixed(2)}|${pnl.toFixed(2)}|${s.simPositions.length}|${s.simPendingOrders.length}|${s.simClosedTrades.length}${expandedDetailsSig}`;
       if (sig === lastSig) return;
       lastSig = sig;
       lastEmitMs = Date.now();
@@ -139,13 +178,11 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
 
     const unsub = useReplayStore.subscribe((state, prev) => {
       if (state.activePanelId !== panelId || state.status === 'idle') return;
-      const countsChanged =
-        state.simPositions.length !== prev.simPositions.length ||
-        state.simPendingOrders.length !== prev.simPendingOrders.length ||
-        state.simClosedTrades.length !== prev.simClosedTrades.length ||
-        state.tradingSheetExpanded !== prev.tradingSheetExpanded;
+      const expandedToggled = state.tradingSheetExpanded !== prev.tradingSheetExpanded;
+      // Enforce a hard 120 ms throttle cap during playback (even on trade closes/count changes);
+      // bypass only when paused/non-playing or when the user toggles the sheet open/closed.
       const throttleMs =
-        !countsChanged && state.status === 'playing' && state.speed >= 5 ? 120 : 0;
+        state.status === 'playing' && !expandedToggled ? REPLAY_SHEET_PLAYBACK_THROTTLE_MS : 0;
       const elapsed = Date.now() - lastEmitMs;
 
       if (throttleMs === 0 || elapsed >= throttleMs) {
@@ -220,6 +257,110 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
     );
   }, [simOverrides]);
 
+  const applyIosKeyboardLift = useCallback((nextLift: number) => {
+    const safeLift = Number.isFinite(nextLift) && nextLift > 0 ? Math.round(nextLift) : 0;
+    if (iosKeyboardLiftRef.current === safeLift) return;
+    iosKeyboardLiftRef.current = safeLift;
+    setIosKeyboardLift(safeLift);
+  }, []);
+
+  const syncIosKeyboardLift = useCallback(() => {
+    if (Platform.OS !== 'ios') return;
+    const { screenY, height } = iosKeyboardMetricsRef.current;
+    if (!tradingSheetExpanded || iosFocusedInputCountRef.current <= 0 || height <= 0) {
+      applyIosKeyboardLift(0);
+      return;
+    }
+    const fallbackLift = Math.max(0, height - insets.bottom);
+    const node = sheetContainerRef.current;
+    if (node && typeof node.measureInWindow === 'function' && screenY !== null && screenY > 0) {
+      node.measureInWindow((_x, y, _w, h) => {
+        if (iosFocusedInputCountRef.current <= 0 || iosKeyboardMetricsRef.current.height <= 0) {
+          applyIosKeyboardLift(0);
+          return;
+        }
+        if (Number.isFinite(y) && Number.isFinite(h) && h > 0) {
+          const restingBottomY = y + h + iosKeyboardLiftRef.current;
+          applyIosKeyboardLift(Math.max(0, restingBottomY - screenY));
+        } else {
+          applyIosKeyboardLift(fallbackLift);
+        }
+      });
+      return;
+    }
+    applyIosKeyboardLift(fallbackLift);
+  }, [applyIosKeyboardLift, insets.bottom, tradingSheetExpanded]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return undefined;
+    const handleShow = (event: { endCoordinates?: { screenY?: number; height?: number } }) => {
+      const h = event?.endCoordinates?.height ?? 0;
+      const sy = event?.endCoordinates?.screenY;
+      iosKeyboardMetricsRef.current = {
+        screenY: typeof sy === 'number' && Number.isFinite(sy) ? sy : null,
+        height: Number.isFinite(h) && h > 0 ? h : 0,
+      };
+      syncIosKeyboardLift();
+    };
+    const handleHide = () => {
+      iosKeyboardMetricsRef.current = { screenY: null, height: 0 };
+      applyIosKeyboardLift(0);
+    };
+    const willShow = Keyboard.addListener('keyboardWillShow', handleShow);
+    const didShow = Keyboard.addListener('keyboardDidShow', handleShow);
+    const willHide = Keyboard.addListener('keyboardWillHide', handleHide);
+    const didHide = Keyboard.addListener('keyboardDidHide', handleHide);
+    return () => {
+      willShow.remove();
+      didShow.remove();
+      willHide.remove();
+      didHide.remove();
+    };
+  }, [applyIosKeyboardLift, syncIosKeyboardLift]);
+
+  useEffect(() => {
+    if (!tradingSheetExpanded) {
+      iosFocusedInputCountRef.current = 0;
+      applyIosKeyboardLift(0);
+    }
+  }, [applyIosKeyboardLift, tradingSheetExpanded]);
+
+  useEffect(() => () => {
+    if (blurResetFrameRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(blurResetFrameRef.current);
+      blurResetFrameRef.current = null;
+    }
+  }, []);
+
+  const handleSheetInputFocus = useCallback(() => {
+    if (Platform.OS !== 'ios') return;
+    if (blurResetFrameRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(blurResetFrameRef.current);
+      blurResetFrameRef.current = null;
+    }
+    iosFocusedInputCountRef.current += 1;
+    if (iosKeyboardMetricsRef.current.height > 0) {
+      syncIosKeyboardLift();
+    }
+  }, [syncIosKeyboardLift]);
+
+  const handleSheetInputBlur = useCallback(() => {
+    if (Platform.OS !== 'ios') return;
+    iosFocusedInputCountRef.current = Math.max(0, iosFocusedInputCountRef.current - 1);
+    if (iosFocusedInputCountRef.current === 0) {
+      if (typeof requestAnimationFrame === 'function') {
+        blurResetFrameRef.current = requestAnimationFrame(() => {
+          blurResetFrameRef.current = null;
+          if (iosFocusedInputCountRef.current === 0) {
+            applyIosKeyboardLift(0);
+          }
+        });
+      } else {
+        applyIosKeyboardLift(0);
+      }
+    }
+  }, [applyIosKeyboardLift]);
+
   if (!isReplayTradingEnabled()) return null;
   if (activePanelId !== panelId || status === 'idle') return null;
 
@@ -271,7 +412,19 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: surfaceBg, borderColor: borderCol }]}>
+    <View
+      ref={sheetContainerRef}
+      style={[
+        styles.container,
+        {
+          backgroundColor: surfaceBg,
+          borderColor: borderCol,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+          marginBottom: iosKeyboardLift,
+        },
+      ]}
+    >
       {/* Collapsed / Toggle Handle: SIM | Bal | Eq | P&L | Pos (N) */}
       <Pressable
         accessibilityRole="button"
@@ -421,7 +574,7 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
                 contentContainerStyle={styles.listContent}
                 showsVerticalScrollIndicator={!IS_IOS}
                 keyboardShouldPersistTaps="always"
-                canCancelContentTouches={IS_IOS}
+                canCancelContentTouches={Platform.OS === 'ios'}
               >
                 {activeTab === 'positions' ? (
                   simPositions.length === 0 ? (
@@ -575,6 +728,8 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
                             <TextInput
                               value={pendingPrice}
                               onChangeText={setPendingPrice}
+                              onFocus={handleSheetInputFocus}
+                              onBlur={handleSheetInputBlur}
                               keyboardType="decimal-pad"
                               style={[styles.input, { backgroundColor: inputBg, color: textPrimary, borderColor: borderCol }]}
                             />
@@ -584,6 +739,8 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
                             <TextInput
                               value={pendingVolume}
                               onChangeText={setPendingVolume}
+                              onFocus={handleSheetInputFocus}
+                              onBlur={handleSheetInputBlur}
                               keyboardType="decimal-pad"
                               style={[styles.input, { backgroundColor: inputBg, color: textPrimary, borderColor: borderCol }]}
                             />
@@ -596,6 +753,8 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
                             <TextInput
                               value={pendingSl}
                               onChangeText={setPendingSl}
+                              onFocus={handleSheetInputFocus}
+                              onBlur={handleSheetInputBlur}
                               placeholder="None"
                               placeholderTextColor={textMuted}
                               keyboardType="decimal-pad"
@@ -607,6 +766,8 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
                             <TextInput
                               value={pendingTp}
                               onChangeText={setPendingTp}
+                              onFocus={handleSheetInputFocus}
+                              onBlur={handleSheetInputBlur}
                               placeholder="None"
                               placeholderTextColor={textMuted}
                               keyboardType="decimal-pad"
@@ -667,7 +828,7 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
                     </Text>
                   ) : (
                     simClosedTrades
-                      .slice()
+                      .slice(-REPLAY_SHEET_MAX_RENDERED_CLOSED_TRADES)
                       .reverse()
                       .map((tr) => {
                         const col =
@@ -709,6 +870,8 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
                         <TextInput
                           value={balanceDraft}
                           onChangeText={setBalanceDraft}
+                          onFocus={handleSheetInputFocus}
+                          onBlur={handleSheetInputBlur}
                           keyboardType="decimal-pad"
                           style={[styles.input, { backgroundColor: inputBg, color: textPrimary, borderColor: borderCol }]}
                         />
@@ -720,6 +883,8 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
                         <TextInput
                           value={leverageDraft}
                           onChangeText={setLeverageDraft}
+                          onFocus={handleSheetInputFocus}
+                          onBlur={handleSheetInputBlur}
                           placeholder={String(simSymbolSnapshot?.leverage ?? 100)}
                           placeholderTextColor={textMuted}
                           keyboardType="number-pad"
@@ -736,6 +901,8 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
                         <TextInput
                           value={spreadDraft}
                           onChangeText={setSpreadDraft}
+                          onFocus={handleSheetInputFocus}
+                          onBlur={handleSheetInputBlur}
                           placeholder={String(simSymbolSnapshot?.spreadPoints ?? 10)}
                           placeholderTextColor={textMuted}
                           keyboardType="number-pad"
@@ -749,6 +916,8 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
                         <TextInput
                           value={commissionDraft}
                           onChangeText={setCommissionDraft}
+                          onFocus={handleSheetInputFocus}
+                          onBlur={handleSheetInputBlur}
                           placeholder={String(simSymbolSnapshot?.commissionPerLot ?? 0)}
                           placeholderTextColor={textMuted}
                           keyboardType="decimal-pad"
@@ -886,7 +1055,8 @@ const styles = StyleSheet.create({
   },
   tabBtn: {
     paddingHorizontal: IS_IOS ? 10 : 8,
-    height: IS_IOS ? 29 : 26,
+    paddingVertical: 4,
+    minHeight: IS_IOS ? 29 : 26,
     borderRadius: IS_IOS ? 8 : 6,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'transparent',
@@ -906,7 +1076,8 @@ const styles = StyleSheet.create({
   },
   smallDangerBtn: {
     paddingHorizontal: IS_IOS ? 10 : 8,
-    height: IS_IOS ? 29 : 26,
+    paddingVertical: 4,
+    minHeight: IS_IOS ? 29 : 26,
     borderRadius: IS_IOS ? 8 : 6,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -920,7 +1091,8 @@ const styles = StyleSheet.create({
   },
   smallNeutralBtn: {
     paddingHorizontal: IS_IOS ? 10 : 8,
-    height: IS_IOS ? 29 : 26,
+    paddingVertical: 4,
+    minHeight: IS_IOS ? 29 : 26,
     borderRadius: IS_IOS ? 8 : 6,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -993,7 +1165,8 @@ const styles = StyleSheet.create({
   },
   cardActionBtn: {
     paddingHorizontal: IS_IOS ? 10 : 8,
-    height: IS_IOS ? 30 : 28,
+    paddingVertical: 4,
+    minHeight: IS_IOS ? 30 : 28,
     borderRadius: IS_IOS ? 7 : 6,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -1009,7 +1182,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: IS_IOS ? 6 : 5,
-    height: IS_IOS ? 34 : 30,
+    minHeight: IS_IOS ? 34 : 30,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
     borderRadius: IS_IOS ? 9 : 7,
     borderWidth: 1,
     borderStyle: 'dashed',
@@ -1027,7 +1202,9 @@ const styles = StyleSheet.create({
   pendingTypeBtn: {
     flexGrow: 1,
     minWidth: '46%',
-    height: IS_IOS ? 30 : 28,
+    minHeight: IS_IOS ? 30 : 28,
+    paddingVertical: 5,
+    paddingHorizontal: 6,
     borderRadius: IS_IOS ? 8 : 6,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -1052,11 +1229,11 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
   input: {
-    height: IS_IOS ? 34 : 32,
+    minHeight: IS_IOS ? 34 : 32,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: IS_IOS ? 8 : 6,
     paddingHorizontal: IS_IOS ? 10 : 8,
-    paddingVertical: 0,
+    paddingVertical: 5,
     fontSize: FONT_SIZE.sm,
     fontWeight: FONT_WEIGHT.medium,
     fontVariant: TABULAR_NUMS,
@@ -1064,7 +1241,8 @@ const styles = StyleSheet.create({
   },
   secondaryCta: {
     flex: 1,
-    height: IS_IOS ? 38 : 34,
+    minHeight: IS_IOS ? 38 : 34,
+    paddingVertical: 7,
     borderRadius: IS_IOS ? 9 : 7,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -1080,7 +1258,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    height: IS_IOS ? 38 : 34,
+    minHeight: IS_IOS ? 38 : 34,
+    paddingVertical: 7,
     paddingHorizontal: IS_IOS ? 14 : 12,
     borderRadius: IS_IOS ? 9 : 7,
   },

@@ -44,6 +44,34 @@ const resolveDigits = (digits: unknown): number | undefined => {
   return Math.max(0, Math.min(8, Math.floor(parsed)));
 };
 
+// Bounded cache mapping symbol string -> fallback digit rule:
+//   3 = JPY pair, 2 = metal/crypto prefix, 0 = bid-threshold fallback (bid >= 100 ? 2 : 5).
+// Eliminates repeated `.trim().toUpperCase().replace(/\//g, '')` + 2 regex checks per tick.
+const MAX_FALLBACK_DIGITS_CACHE_SIZE = 1024;
+const fallbackDigitsRuleCache = new Map<string, 0 | 2 | 3>();
+const JPY_PAIR_REGEX = /^[A-Z]{3}JPY(?:$|[._A-Z0-9])/;
+const METAL_OR_CRYPTO_REGEX = /^(?:XAU|XAG|BTC|ETH)/;
+
+const getFallbackDigitsRule = (symbol: string): 0 | 2 | 3 => {
+  const cached = fallbackDigitsRuleCache.get(symbol);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const normalizedSymbol = symbol.trim().toUpperCase().replace(/\//g, '');
+  const rule: 0 | 2 | 3 = JPY_PAIR_REGEX.test(normalizedSymbol)
+    ? 3
+    : METAL_OR_CRYPTO_REGEX.test(normalizedSymbol)
+      ? 2
+      : 0;
+
+  if (fallbackDigitsRuleCache.size >= MAX_FALLBACK_DIGITS_CACHE_SIZE) {
+    fallbackDigitsRuleCache.clear();
+  }
+  fallbackDigitsRuleCache.set(symbol, rule);
+  return rule;
+};
+
 // Resolves how many decimal places (`0..8`) a quote row should use when formatting Bid/Ask and Spread.
 export const resolveQuoteDisplayDigits = (
   symbol: string,
@@ -64,14 +92,9 @@ export const resolveQuoteDisplayDigits = (
     }
   }
 
-  // 3. Fallback to standard market conventions when metadata hasn't arrived yet.
-  const normalizedSymbol = symbol.trim().toUpperCase().replace(/\//g, '');
-
-  // JPY currency pairs (e.g. USDJPY, EURJPY.c) use 3 decimal places.
-  if (/^[A-Z]{3}JPY(?:$|[._A-Z0-9])/.test(normalizedSymbol)) return 3;
-
-  // Precious metals and major crypto pairs (XAU, XAG, BTC, ETH) use 2 decimal places.
-  if (/^(?:XAU|XAG|BTC|ETH)/.test(normalizedSymbol)) return 2;
+  // 3. Fallback to cached symbol market conventions when metadata hasn't arrived yet.
+  const rule = getFallbackDigitsRule(symbol);
+  if (rule !== 0) return rule;
 
   // Prices >= 100 default to 2 decimal places; standard forex pairs (< 100) default to 5.
   const bidValue = toFiniteNumber(bid);

@@ -22,7 +22,8 @@ test('single-position close disables and rechecks against an exact executable qu
   const closePosition = readSource('src/features/trade/ClosePositionScreen.tsx');
 
   assert.match(closePosition, /useExecutableQuote\(/);
-  assert.match(closePosition, /const currentQuoteAvailability = getCurrentAvailability\(\)/);
+  assert.match(closePosition, /resolveClosePositionQuoteAvailability\(executableQuote/);
+  assert.match(closePosition, /const currentQuoteAvailability = getCurrentCloseAvailability\(\)/);
   assert.match(closePosition, /quoteActionBlockMessage\(currentQuoteAvailability\)/);
   assert.match(closePosition, /!quoteAvailability\.allowed/);
   assert.match(closePosition, /quoteActionBlockMessage\(quoteAvailability\)/);
@@ -34,7 +35,8 @@ test('live Close By checks live executable quote availability and delegates thro
   const tradeScreen = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
 
   assert.match(closeBy, /useExecutableQuote\(/);
-  assert.match(closeBy, /const currentQuoteAvailability = getCurrentAvailability\(\)/);
+  assert.match(closeBy, /resolveClosePositionQuoteAvailability\(executableQuote/);
+  assert.match(closeBy, /const currentQuoteAvailability = getCurrentCloseByAvailability\(\)/);
   assert.match(closeBy, /quoteActionBlockMessage\(currentQuoteAvailability\)/);
   assert.match(closeBy, /positionsApi\.closeBy\(/);
   assert.match(closeBy, /positionsApi\.closeByMultiple\(/);
@@ -52,7 +54,7 @@ test('bulk close subscribes every affected symbol and blocks if any live quote i
   );
 
   assert.match(source, /for \(const position of affectedPositions\)/);
-  assert.match(source, /resolveSessionQuoteActionAvailability\(quotes\[position\.symbol\], now\)/);
+  assert.match(source, /resolveClosePositionQuoteAvailability\(quotes\[position\.symbol\], now\)/);
   assert.match(source, /const currentQuoteBlock = resolveBulkQuoteBlock\(\)/);
   assert.match(source, /quoteActionBlockMessage\(bulkQuoteBlock\)/);
   assert.match(source, /Boolean\(bulkQuoteBlock\)/);
@@ -64,7 +66,8 @@ test('row quick-close passes its current quote and validates it again inside the
   const row = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
 
   assert.match(flow, /quote: ExecutableQuoteInput \| null \| undefined/);
-  assert.match(flow, /resolveSessionQuoteActionAvailability\(options\.quote, Date\.now\(\)\)/);
+  assert.match(flow, /resolveClosePositionQuoteAvailability\(quote, now\)/);
+  assert.match(flow, /evaluateCloseQuoteAvailability\(effectiveQuote, Date\.now\(\)\)/);
   assert.match(flow, /quoteActionBlockMessage\(quoteAvailability\)/);
   assert.match(
     row,

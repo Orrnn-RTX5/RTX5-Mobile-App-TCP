@@ -150,7 +150,7 @@ src = src
 // `?.` or `??` to ES2017 via TypeScript so older Android WebViews parse cleanly while
 // keeping the rest of the minified production bundle byte-identical and compact.
 const downlevelEs2020ForLegacyWebView = (code) => {
-  if (!code.includes('?.') && !code.includes('??')) return code;
+  if (!code.includes('?.') && !code.includes('??') && !code.includes('...')) return code;
   let ts;
   try {
     ts = require('typescript');
@@ -167,7 +167,7 @@ const downlevelEs2020ForLegacyWebView = (code) => {
     ts.isGetAccessorDeclaration(n) ||
     ts.isSetAccessorDeclaration(n);
 
-  // Check whether `node` contains `?.`, `??`, or ES2019 optional catch binding DIRECTLY (not solely inside a nested function).
+  // Check whether `node` contains `?.`, `??`, ES2019 optional catch binding, or ES2018 object spread/rest DIRECTLY (not solely inside a nested function).
   const isLegacyIncompatibleNode = (n) => {
     if (
       (ts.isPropertyAccessExpression(n) ||
@@ -185,6 +185,12 @@ const downlevelEs2020ForLegacyWebView = (code) => {
       return true;
     }
     if (ts.isCatchClause(n) && !n.variableDeclaration) {
+      return true;
+    }
+    if (ts.isSpreadAssignment(n)) {
+      return true;
+    }
+    if (ts.isBindingElement(n) && Boolean(n.dotDotDotToken)) {
       return true;
     }
     return false;
@@ -307,6 +313,23 @@ const downlevelEs2020ForLegacyWebView = (code) => {
   let patched = code;
   for (const p of patches) {
     patched = patched.slice(0, p.start) + p.replacement + patched.slice(p.end);
+  }
+  // If TypeScript downleveling emitted `__rest(...)` for ES2018 object rest elements,
+  // inject the compact ES2017-safe helper inside the bundle IIFE so it is always defined
+  // without leaking any globals.
+  if (/\b__rest\s*\(/.test(patched) && !/\bfunction\s+__rest\b/.test(patched)) {
+    const restHelper =
+      'function __rest(s,e){var t={};for(var p in s)if(Object.prototype.hasOwnProperty.call(s,p)&&e.indexOf(p)<0)t[p]=s[p];if(s!=null&&typeof Object.getOwnPropertySymbols==="function")for(var i=0,p=Object.getOwnPropertySymbols(s);i<p.length;i++)if(e.indexOf(p[i])<0&&Object.prototype.propertyIsEnumerable.call(s,p[i]))t[p[i]]=s[p[i]];return t}';
+    const iifePrefix = '!function(){"use strict";';
+    const iifeIdx = patched.indexOf(iifePrefix);
+    if (iifeIdx !== -1) {
+      patched =
+        patched.slice(0, iifeIdx + iifePrefix.length) +
+        restHelper +
+        patched.slice(iifeIdx + iifePrefix.length);
+    } else {
+      patched = `${restHelper}\n${patched}`;
+    }
   }
   const verifiedSf = ts.createSourceFile('lwc.patched.js', patched, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   if (containsAnyEs2020Op(verifiedSf)) {

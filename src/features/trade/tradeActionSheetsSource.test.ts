@@ -73,7 +73,10 @@ test('retained position action screens conceal the native tab bar without collap
   );
 
   assert.doesNotMatch(hideMenuSource, /tradePositionActionSnapshot\.visible/);
-  assert.match(tabsLayoutSource, /tabBarStyle: shouldHideMenu[\s\S]*display: 'none'/);
+  assert.match(
+    tabsLayoutSource,
+    /const resolvedTabBarStyle = useMemo\([\s\S]*shouldHideMenu[\s\S]*display: 'none'[\s\S]*tabBarStyle: resolvedTabBarStyle/,
+  );
   assert.match(
     tabsLayoutSource,
     /shouldConcealMenuForTradeAction && \{[\s\S]*opacity: 0,[\s\S]*transform: \[\{ translateY: tabBarHeight \}\]/,
@@ -86,8 +89,8 @@ test('trade position swipe drawer stays visible on iOS', () => {
 
   assert.match(tradeScreenSource, /import \{ Alert, Animated, Text, View, FlatList, Platform \} from 'react-native'/);
   assert.match(tradeScreenSource, /removeClippedSubviews=\{Platform\.OS === 'android'\}/);
-  assert.match(rowSource, /const TRADE_ROW_SWIPE_ACTIVE_OFFSET_X: \[number, number\] = Platform\.OS === 'ios' \? \[-10, 10\] : \[-18, 18\]/);
-  assert.match(rowSource, /const TRADE_ROW_SWIPE_FAIL_OFFSET_Y: \[number, number\] = Platform\.OS === 'ios' \? \[-28, 28\] : \[-10, 10\]/);
+  assert.match(rowSource, /const TRADE_ROW_SWIPE_ACTIVE_OFFSET_X: \[number, number\] = \[-14, 14\]/);
+  assert.match(rowSource, /const TRADE_ROW_SWIPE_FAIL_OFFSET_Y: \[number, number\] = \[-12, 12\]/);
   assert.match(rowSource, /const TRADE_ROW_SWIPE_OPEN_VELOCITY_X = Platform\.OS === 'ios' \? -360 : -500/);
   assert.match(rowSource, /\.activeOffsetX\(TRADE_ROW_SWIPE_ACTIVE_OFFSET_X\)[\s\S]*\.failOffsetY\(TRADE_ROW_SWIPE_FAIL_OFFSET_Y\)/);
   assert.match(rowSource, /event\.velocityX < TRADE_ROW_SWIPE_OPEN_VELOCITY_X/);
@@ -140,11 +143,11 @@ test('trade rows and summary use direct live websocket quote listeners', () => {
   // tab-bar P/L badge can throttle its copy of the stream.
   assert.match(summaryHeaderSource, /useLiveSymbolQuotes\(liveQuoteSymbols, active, quoteCommitIntervalMs\)/);
   assert.match(summaryHeaderSource, /quoteCommitIntervalMs = 0/);
-  assert.match(summaryHeaderSource, /positions\.map\(\(position\) => position\.symbol\)/);
+  assert.match(summaryHeaderSource, /livePositions\.map\(\(position\) => position\.symbol\)/);
   assert.doesNotMatch(summaryHeaderSource, /liveQuotes: Record<string, Partial<QuoteItem> \| undefined>/);
 });
 
-test('trade expanded position row shows Limits, OPEN, Swap, and Ticket without Point size or Leverage', () => {
+test('trade expanded position row shows Modify Position, OPEN, Swap, and Ticket without Limits, SL / TP, Point size, or Leverage', () => {
   const tradeScreenSource = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
   const rowSource = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
   const expandedStart = rowSource.indexOf('{expanded && (');
@@ -159,15 +162,16 @@ test('trade expanded position row shows Limits, OPEN, Swap, and Ticket without P
   assert.doesNotMatch(tradeScreenSource, /accountLeverage=\{accountLeverage\}/);
   assert.doesNotMatch(rowSource, /useInstrumentMeta|accountLeverage|formatPointSize|resolveTradePositionPointValue|formatTradeLeverage/);
 
-  assert.match(expandedSource, />Limits<\/Text>[\s\S]*\{limitsText\}/);
+  assert.doesNotMatch(expandedSource, />Limits<\/Text>|SL\s*\/\s*TP/);
+  assert.match(expandedSource, /Modify Position/);
   assert.match(expandedSource, />OPEN<\/Text>[\s\S]*formatBackendPrice\(item\.openPrice\)/);
   assert.match(expandedSource, />Swap<\/Text>[\s\S]*item\.swap\.toFixed\(2\)/);
   assert.match(expandedSource, />Ticket<\/Text>[\s\S]*#\{item\.id\}/);
   assert.doesNotMatch(expandedSource, />Point size<\/Text>|>Leverage<\/Text>|pointText|leverageText/);
 
-  // The Limits value is the single intentional tap target, and it must fire on
+  // The Modify Position pill is the single intentional tap target, and it must fire on
   // press RELEASE (never touch-down) so the row's swipe pan can cancel it when
-  // a swipe starts on the text. Everything else stays static metadata.
+  // a swipe starts on the pill. Everything else stays static metadata.
   const expandedPressHandlers = expandedSource.match(/onPress(?:In)?=\{[^}]+\}/g) ?? [];
   assert.deepEqual(expandedPressHandlers, ['onPress={navigateToModifyPosition}']);
   assert.doesNotMatch(expandedSource, /ActionSheet|Select/);

@@ -24,8 +24,8 @@
 // =============================================================================
 
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 
 import { PENDING_ORDER_PREVIEW_MESSAGE } from '../../config/pendingOrderAvailability';
 import type { SymbolExecutionMode } from '../../api/instrumentMeta';
@@ -42,6 +42,7 @@ import { CRITICAL_TRADE_ACTION_MAX_LATENCY_MS } from '../../utils/actionLatency'
 import { formatBackendPrice } from '../../utils/backendPrice';
 import type { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
 import { resolveChartSymbolFullName } from '../chart/chartSymbolMetadata';
+import { getCurrentLiveQuoteSnapshot, useLiveQuoteSnapshot } from '../quotes/useLiveQuotes';
 import type { RequestQuoteFlowPhase } from './useRequestQuoteFlow';
 import {
   CHART_ORDER_TYPES,
@@ -174,15 +175,75 @@ function expirationLabel(mode: PendingTimeInForce, expirySeconds: number | null)
 // ---------------------------------------------------------------------------
 
 // One big live price (sell on the left, buy on the right).
-const BigPrice = memo(function BigPrice({ value, digits, colors }: { value: number; digits: number; colors: TicketColors }) {
+const BigPrice = memo(function BigPrice({
+  value,
+  digits,
+  colors,
+  compactPrice = false,
+}: {
+  value: number;
+  digits: number;
+  colors: TicketColors;
+  compactPrice?: boolean;
+}) {
   const color = useTickColor(value, colors);
   const parts = splitIosTicketPrice(value > 0 ? formatBackendPrice(value, '--', digits) : '--');
 
   return (
     <View style={styles.bigPrice}>
-      <Text style={[styles.bigPriceLead, { color }]}>{parts.lead}</Text>
-      {parts.big ? <Text style={[styles.bigPriceBig, { color }]}>{parts.big}</Text> : null}
-      {parts.raised ? <Text style={[styles.bigPriceRaised, { color }]}>{parts.raised}</Text> : null}
+      <Text
+        maxFontSizeMultiplier={1.25}
+        style={[styles.bigPriceLead, compactPrice && styles.bigPriceLeadCompact, { color }]}
+      >
+        {parts.lead}
+      </Text>
+      {parts.big ? (
+        <Text
+          maxFontSizeMultiplier={1.25}
+          style={[styles.bigPriceBig, compactPrice && styles.bigPriceBigCompact, { color }]}
+        >
+          {parts.big}
+        </Text>
+      ) : null}
+      {parts.raised ? (
+        <Text
+          maxFontSizeMultiplier={1.25}
+          style={[styles.bigPriceRaised, compactPrice && styles.bigPriceRaisedCompact, { color }]}
+        >
+          {parts.raised}
+        </Text>
+      ) : null}
+    </View>
+  );
+});
+
+// Self-subscribing 30 Hz live Bid/Ask display leaf so live price ticks never
+// re-render the surrounding Order Ticket form inputs or parent screen state.
+const LiveTicketPrices = memo(function LiveTicketPrices({
+  symbol,
+  active,
+  fallbackBid,
+  fallbackAsk,
+  digits,
+  colors,
+  compactPrice = false,
+}: {
+  symbol: string;
+  active: boolean;
+  fallbackBid: number;
+  fallbackAsk: number;
+  digits: number;
+  colors: TicketColors;
+  compactPrice?: boolean;
+}) {
+  const liveQuote = useLiveQuoteSnapshot(symbol, active, 33);
+  const bid = typeof liveQuote?.bid === 'number' && liveQuote.bid > 0 ? liveQuote.bid : fallbackBid;
+  const ask = typeof liveQuote?.ask === 'number' && liveQuote.ask > 0 ? liveQuote.ask : fallbackAsk;
+
+  return (
+    <View style={styles.prices}>
+      <BigPrice value={bid} digits={digits} colors={colors} compactPrice={compactPrice} />
+      <BigPrice value={ask} digits={digits} colors={colors} compactPrice={compactPrice} />
     </View>
   );
 });
@@ -243,7 +304,7 @@ const PriceRow = memo(function PriceRow({
   return (
     <View style={[styles.row, disabled && styles.rowDisabled]}>
       <View style={styles.rowLabelGroup}>
-        <Text numberOfLines={1} style={[styles.rowLabel, { color: colors.text }]}>{label}</Text>
+        <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={[styles.rowLabel, { color: colors.text }]}>{label}</Text>
         {onClear && value > 0 && !disabled ? (
           <FastPressable
             onPress={() => {
@@ -284,6 +345,7 @@ const PriceRow = memo(function PriceRow({
           accessibilityLabel={label}
           placeholder={placeholder}
           placeholderTextColor={colors.faint}
+          maxFontSizeMultiplier={1.25}
           style={[styles.stepperInput, { color: valueColor ?? colors.text }]}
           onFocus={() => {
             focused.current = true;
@@ -324,9 +386,10 @@ const PriceRow = memo(function PriceRow({
 });
 
 // The top bar: round back button, symbol with arrow, full name.
-function TicketHeader({
+const TicketHeader = memo(function TicketHeader({
   symbol,
   topInset,
+  isFormSheet = false,
   colors,
   T,
   isDark,
@@ -339,6 +402,7 @@ function TicketHeader({
 }: {
   symbol: string;
   topInset: number;
+  isFormSheet?: boolean;
   colors: TicketColors;
   T: ThemeColors;
   isDark: boolean;
@@ -351,9 +415,10 @@ function TicketHeader({
 }) {
   const displaySymbol = symbol.replace(/\//g, '');
   const fullName = resolveChartSymbolFullName(symbol);
+  const headerPaddingTop = isFormSheet && Platform.OS === 'ios' ? 14 : topInset + 6;
 
   return (
-    <View style={[styles.header, { paddingTop: topInset + 6, borderBottomColor: colors.line }]}>
+    <View style={[styles.header, { paddingTop: headerPaddingTop, borderBottomColor: colors.line }]}>
       <FastPressable
         onPress={onBack}
         activateOnPressIn
@@ -399,7 +464,7 @@ function TicketHeader({
       <View style={styles.headerSpacer} />
     </View>
   );
-}
+});
 
 // ---------------------------------------------------------------------------
 // The screen
@@ -410,9 +475,12 @@ export type OrderTicketIosLayoutProps = Readonly<{
   isDark: boolean;
   t: (text: string) => string;
   topInset: number;
+  isFormSheet?: boolean;
 
   // Top bar.
   symbol: string;
+  active?: boolean;
+  submitContextToken?: object;
   onBack: () => void;
   onOpenSymbolPicker: () => void;
 
@@ -452,6 +520,7 @@ export type OrderTicketIosLayoutProps = Readonly<{
   pendingFieldsDisabled: boolean;
   pendingPlacementLocked: boolean;
   pendingSubmitDisabled: boolean;
+  pendingValidationError?: string | null;
   pendingBusy: boolean;
   onPlacePending: () => void;
 
@@ -494,16 +563,70 @@ export type OrderTicketIosLayoutProps = Readonly<{
   onResetRequestQuote?: () => void;
 }>;
 
+function areOrderTicketIosLayoutPropsEqual(
+  prev: OrderTicketIosLayoutProps,
+  next: OrderTicketIosLayoutProps,
+): boolean {
+  const isPending = isPendingChartOrderType(next.orderType);
+  if (
+    prev.isSideDisabled(TRADE_SIDE.sell) !== next.isSideDisabled(TRADE_SIDE.sell)
+    || prev.isSideDisabled(TRADE_SIDE.buy) !== next.isSideDisabled(TRADE_SIDE.buy)
+    || prev.isSideBusy(TRADE_SIDE.sell) !== next.isSideBusy(TRADE_SIDE.sell)
+    || prev.isSideBusy(TRADE_SIDE.buy) !== next.isSideBusy(TRADE_SIDE.buy)
+  ) {
+    return false;
+  }
+  const keys = Object.keys(next) as Array<keyof OrderTicketIosLayoutProps>;
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i];
+    // On Market Execution, LiveTicketPrices self-subscribes to bid/ask at 33ms,
+    // so parent bid/ask changes do not need to reconcile the iOS form tree.
+    if (!isPending && (key === 'bid' || key === 'ask')) {
+      continue;
+    }
+    // Inline action wrappers and side predicates stay fresh whenever any data prop
+    // or submitContextToken changes; skip identity-only diffs on quote ticks.
+    if (
+      key === 'onPlaceMarket'
+      || key === 'onPlacePending'
+      || key === 'isSideDisabled'
+      || key === 'isSideBusy'
+    ) {
+      continue;
+    }
+    if (!Object.is(prev[key], next[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * The iOS New Order screen. See the top of this file for what it shows.
  */
-export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
+export const OrderTicketIosLayout = memo(function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
   const {
     T, isDark, t, symbol, orderType, receiptAnchor, scrollPauseHandlers,
     protectionLocked, priceDecimals, priceStep, roundPrice,
   } = props;
+  const isActive = props.active ?? true;
+  const rawDims = typeof useWindowDimensions === 'function' ? useWindowDimensions() : undefined;
+  const measuredWindowWidth =
+    typeof rawDims?.width === 'number' && Number.isFinite(rawDims.width) && rawDims.width > 0
+      ? rawDims.width
+      : 0;
+  const effectiveFontScale =
+    typeof rawDims?.fontScale === 'number' && Number.isFinite(rawDims.fontScale) && rawDims.fontScale > 0
+      ? Math.max(1, rawDims.fontScale)
+      : 1;
+  const [layoutWidth, setLayoutWidth] = useState(0);
+  const availableWidth = layoutWidth > 0 ? layoutWidth : measuredWindowWidth;
+  const compactPrice = availableWidth > 0 && availableWidth < Math.round(335 * effectiveFontScale);
+  const compactVolume = availableWidth > 0 && availableWidth < Math.round(295 * effectiveFontScale);
 
   const colors = useMemo(() => resolveTicketColors(T, isDark), [T, isDark]);
+  const graphSurface = isDark ? T.bg : T.chart.background;
+  void graphSurface;
   const isPending = isPendingChartOrderType(orderType);
   const isStopLimit = isStopLimitChartOrderType(orderType);
 
@@ -545,20 +668,26 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
   const isBuyPending = orderType.startsWith('Buy');
 
   // "-" and "+" on pending price rows move by one tick (or fall back to the live quote if cleared).
-  const stepPrice = (current: number, direction: -1 | 1, apply: (value: number) => void) => {
+  const stepPrice = useCallback((current: number, direction: -1 | 1, apply: (value: number) => void) => {
     const effectiveStep = priceStep > 0 ? priceStep : Math.pow(10, -Math.max(0, priceDecimals));
+    const freshSnap = getCurrentLiveQuoteSnapshot(symbol);
+    const liveBid = typeof freshSnap?.bid === 'number' && freshSnap.bid > 0 ? freshSnap.bid : props.bid;
+    const liveAsk = typeof freshSnap?.ask === 'number' && freshSnap.ask > 0 ? freshSnap.ask : props.ask;
     const marketFallback = isBuyPending
-      ? (props.ask > 0 ? props.ask : props.bid)
-      : (props.bid > 0 ? props.bid : props.ask);
+      ? (liveAsk > 0 ? liveAsk : liveBid)
+      : (liveBid > 0 ? liveBid : liveAsk);
     const base = current > 0 ? current : (props.pendingPrice > 0 ? props.pendingPrice : marketFallback);
     if (!(base > 0) || !(effectiveStep > 0)) return;
     apply(roundPrice(Math.max(effectiveStep, base + direction * effectiveStep)));
-  };
+  }, [isBuyPending, priceDecimals, priceStep, props.ask, props.bid, props.pendingPrice, roundPrice, symbol]);
 
   // Real-time pending-order criteria check across all 6 pending order types (Buy/Sell Limit, Stop, Stop Limit).
-  // When criteria match, Place highlights blue (Buy) or red (Sell); otherwise it stays neutral gray and disabled.
+  // Reuses the precomputed validation error passed from OrderTicketScreen to avoid duplicate validation per tick.
   const pendingValidationError = useMemo(() => {
     if (!isPending) return null;
+    if (props.pendingValidationError !== undefined) {
+      return props.pendingValidationError;
+    }
     const normalizedPendingType = orderType.toLowerCase().replace(/\s+/g, '_') as PendingOrderType;
     return validatePendingOrder({
       type: normalizedPendingType,
@@ -574,6 +703,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
     });
   }, [
     isPending,
+    props.pendingValidationError,
     orderType,
     props.pendingPrice,
     props.pendingStopLimitPrice,
@@ -612,11 +742,31 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
   const sellDisabled = props.isSideDisabled(TRADE_SIDE.sell);
   const buyDisabled = props.isSideDisabled(TRADE_SIDE.buy);
 
+  const handleStepPendingPrice = useCallback(
+    (direction: -1 | 1) => stepPrice(props.pendingPrice, direction, props.onPendingPriceChange),
+    [props.onPendingPriceChange, props.pendingPrice, stepPrice],
+  );
+  const handleStepStopLimitPrice = useCallback(
+    (direction: -1 | 1) => stepPrice(props.pendingStopLimitPrice, direction, props.onPendingStopLimitPriceChange),
+    [props.onPendingStopLimitPriceChange, props.pendingStopLimitPrice, stepPrice],
+  );
+  const handleStepSl = useCallback(
+    (direction: -1 | 1) => props.onStepProtection('sl', direction),
+    [props.onStepProtection],
+  );
+  const handleStepTp = useCallback(
+    (direction: -1 | 1) => props.onStepProtection('tp', direction),
+    [props.onStepProtection],
+  );
+  const handleClearSl = useCallback(() => props.onSlChange(0), [props.onSlChange]);
+  const handleClearTp = useCallback(() => props.onTpChange(0), [props.onTpChange]);
+
   return (
     <>
       <TicketHeader
         symbol={symbol}
         topInset={props.topInset}
+        isFormSheet={props.isFormSheet ?? Platform.OS === 'ios'}
         colors={colors}
         T={T}
         isDark={isDark}
@@ -635,6 +785,10 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         onLayout={({ nativeEvent }) => {
+          const nextWidth = Math.round(nativeEvent.layout.width);
+          if (nextWidth > 0) {
+            setLayoutWidth((current) => (current === nextWidth ? current : nextWidth));
+          }
           receiptAnchor.update({
             viewportTop: nativeEvent.layout.y, viewportHeight: nativeEvent.layout.height,
           });
@@ -698,7 +852,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
           ) : null}
 
           {/* Volume: quick steps on both sides of the lot size, which can also be typed. */}
-          <View style={styles.volumeRow}>
+          <View style={[styles.volumeRow, compactVolume && styles.volumeRowCompact]}>
             {VOLUME_STEPS_DOWN.map((step) => (
               <FastPressable
                 key={step}
@@ -709,12 +863,21 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
                 accessibilityLabel={`${t('Volume')} ${step}`}
                 style={styles.volumeStep}
               >
-                <Text style={[styles.volumeStepText, { color: colors.accent }]}>{step}</Text>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                  maxFontSizeMultiplier={1.25}
+                  style={[styles.volumeStepText, compactVolume && styles.volumeStepTextCompact, { color: colors.accent }]}
+                >
+                  {step}
+                </Text>
               </FastPressable>
             ))}
 
             <TextInput
-              style={[styles.volumeInput, { color: colors.text }]}
+              style={[styles.volumeInput, compactVolume && styles.volumeInputCompact, { color: colors.text }]}
+              maxFontSizeMultiplier={1.25}
               accessibilityLabel={t('Volume')}
               value={props.volumeInput}
               onFocus={props.onVolumeInputFocus}
@@ -737,7 +900,15 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
                 accessibilityLabel={`${t('Volume')} +${step}`}
                 style={styles.volumeStep}
               >
-                <Text style={[styles.volumeStepText, { color: colors.accent }]}>+{step}</Text>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                  maxFontSizeMultiplier={1.25}
+                  style={[styles.volumeStepText, compactVolume && styles.volumeStepTextCompact, { color: colors.accent }]}
+                >
+                  +{step}
+                </Text>
               </FastPressable>
             ))}
           </View>
@@ -752,7 +923,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
               colors={colors}
               valueColor={colors.priceValue}
               placeholder={notSet}
-              onStep={(direction) => stepPrice(props.pendingPrice, direction, props.onPendingPriceChange)}
+              onStep={handleStepPendingPrice}
               onChange={props.onPendingPriceChange}
               onRound={roundPrice}
             />
@@ -767,7 +938,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
               colors={colors}
               valueColor={colors.priceValue}
               placeholder={notSet}
-              onStep={(direction) => stepPrice(props.pendingStopLimitPrice, direction, props.onPendingStopLimitPriceChange)}
+              onStep={handleStepStopLimitPrice}
               onChange={props.onPendingStopLimitPriceChange}
               onRound={roundPrice}
             />
@@ -782,10 +953,10 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
             colors={colors}
             valueColor={colors.sl}
             placeholder={notSet}
-            onStep={(direction) => props.onStepProtection('sl', direction)}
+            onStep={handleStepSl}
             onChange={props.onSlChange}
             onRound={roundPrice}
-            onClear={() => props.onSlChange(0)}
+            onClear={handleClearSl}
           />
           <PriceRow
             label={t('Take Profit')}
@@ -795,10 +966,10 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
             colors={colors}
             valueColor={colors.tp}
             placeholder={notSet}
-            onStep={(direction) => props.onStepProtection('tp', direction)}
+            onStep={handleStepTp}
             onChange={props.onTpChange}
             onRound={roundPrice}
-            onClear={() => props.onTpChange(0)}
+            onClear={handleClearTp}
           />
           {protectionLocked ? (
             <Text style={[styles.note, { color: colors.sub }]} accessibilityRole="alert">
@@ -869,6 +1040,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
                     accessibilityLabel={t('Deviation (pts)')}
                     placeholder="0"
                     placeholderTextColor={colors.faint}
+                    maxFontSizeMultiplier={1.25}
                     style={[styles.stepperInput, { color: colors.text }]}
                     onChangeText={props.onDeviationInputChange}
                     testID="order-ticket-ios-deviation-input"
@@ -917,11 +1089,17 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
           ) : null}
         </View>
 
-        {/* The live sell (left) and buy (right) prices. A new symbol starts with fresh colors. */}
-        <View key={symbol} style={styles.prices}>
-          <BigPrice value={props.bid} digits={priceDecimals} colors={colors} />
-          <BigPrice value={props.ask} digits={priceDecimals} colors={colors} />
-        </View>
+        {/* The live sell (left) and buy (right) prices. Self-subscribing leaf runs at 30 Hz without re-rendering the form. */}
+        <LiveTicketPrices
+          key={symbol}
+          symbol={symbol}
+          active={isActive}
+          fallbackBid={props.bid}
+          fallbackAsk={props.ask}
+          digits={priceDecimals}
+          colors={colors}
+          compactPrice={compactPrice}
+        />
 
         {/* Shown when the quote is stale or a pending order price/SL/TP violates criteria. */}
         {warningBannerMessage ? (
@@ -1103,7 +1281,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
       </ScrollView>
     </>
   );
-}
+}, areOrderTicketIosLayoutPropsEqual);
 
 // ---------------------------------------------------------------------------
 // The still preview shown while the real screen loads
@@ -1138,6 +1316,17 @@ export function OrderTicketIosLaunchPreview({
   onBack: () => void;
   backLatencyLabel: string;
 }) {
+  const rawDims = typeof useWindowDimensions === 'function' ? useWindowDimensions() : undefined;
+  const availableWidth =
+    typeof rawDims?.width === 'number' && Number.isFinite(rawDims.width) && rawDims.width > 0
+      ? rawDims.width
+      : 0;
+  const effectiveFontScale =
+    typeof rawDims?.fontScale === 'number' && Number.isFinite(rawDims.fontScale) && rawDims.fontScale > 0
+      ? Math.max(1, rawDims.fontScale)
+      : 1;
+  const compactPrice = availableWidth > 0 && availableWidth < Math.round(335 * effectiveFontScale);
+  const compactVolume = availableWidth > 0 && availableWidth < Math.round(295 * effectiveFontScale);
   const colors = resolveTicketColors(T, isDark);
   const notSet = t('not set');
   const priceText = (value: number) => splitIosTicketPrice(value > 0 ? formatBackendPrice(value) : '--');
@@ -1147,6 +1336,7 @@ export function OrderTicketIosLaunchPreview({
       <TicketHeader
         symbol={symbol}
         topInset={topInset}
+        isFormSheet={false}
         colors={colors}
         T={T}
         isDark={isDark}
@@ -1164,28 +1354,52 @@ export function OrderTicketIosLaunchPreview({
         </View>
         <View style={[styles.hairline, { backgroundColor: colors.line }]} />
 
-        <View style={styles.volumeRow}>
+        <View style={[styles.volumeRow, compactVolume && styles.volumeRowCompact]}>
           {VOLUME_STEPS_DOWN.map((step) => (
             <View key={step} style={styles.volumeStep}>
-              <Text style={[styles.volumeStepText, { color: colors.accent }]}>{step}</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+                maxFontSizeMultiplier={1.25}
+                style={[styles.volumeStepText, compactVolume && styles.volumeStepTextCompact, { color: colors.accent }]}
+              >
+                {step}
+              </Text>
             </View>
           ))}
-          <Text style={[styles.volumeInput, { color: colors.text }]}>{volumeLabel}</Text>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.78}
+            maxFontSizeMultiplier={1.25}
+            style={[styles.volumeInput, compactVolume && styles.volumeInputCompact, { color: colors.text }]}
+          >
+            {volumeLabel}
+          </Text>
           {VOLUME_STEPS_UP.map((step) => (
             <View key={step} style={styles.volumeStep}>
-              <Text style={[styles.volumeStepText, { color: colors.accent }]}>+{step}</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+                maxFontSizeMultiplier={1.25}
+                style={[styles.volumeStepText, compactVolume && styles.volumeStepTextCompact, { color: colors.accent }]}
+              >
+                +{step}
+              </Text>
             </View>
           ))}
         </View>
 
         {[t('Stop Loss'), t('Take Profit')].map((label) => (
           <View key={label} style={styles.row}>
-            <Text style={[styles.rowLabel, { color: colors.text }]}>{label}</Text>
+            <Text maxFontSizeMultiplier={1.25} style={[styles.rowLabel, { color: colors.text }]}>{label}</Text>
             <View style={styles.stepper}>
               <View style={styles.stepperButton}>
                 <Ionicons name="remove" size={24} color={colors.accent} />
               </View>
-              <Text style={[styles.stepperInput, { color: colors.faint }]}>{notSet}</Text>
+              <Text maxFontSizeMultiplier={1.25} style={[styles.stepperInput, { color: colors.faint }]}>{notSet}</Text>
               <View style={[styles.stepperButton, styles.stepperButtonEnd]}>
                 <Ionicons name="add" size={24} color={colors.accent} />
               </View>
@@ -1194,8 +1408,8 @@ export function OrderTicketIosLaunchPreview({
         ))}
 
         <View style={styles.row}>
-          <Text style={[styles.rowLabel, { color: colors.text }]}>{t('Fill Policy')}</Text>
-          <Text style={[styles.rowValue, { color: colors.sub }]}>{t('Immediate or Cancel')}</Text>
+          <Text maxFontSizeMultiplier={1.25} style={[styles.rowLabel, { color: colors.text }]}>{t('Fill Policy')}</Text>
+          <Text maxFontSizeMultiplier={1.25} style={[styles.rowValue, { color: colors.sub }]}>{t('Immediate or Cancel')}</Text>
         </View>
       </View>
 
@@ -1204,9 +1418,9 @@ export function OrderTicketIosLaunchPreview({
           const parts = priceText(value);
           return (
             <View key={index} style={styles.bigPrice}>
-              <Text style={[styles.bigPriceLead, { color: colors.text }]}>{parts.lead}</Text>
-              {parts.big ? <Text style={[styles.bigPriceBig, { color: colors.text }]}>{parts.big}</Text> : null}
-              {parts.raised ? <Text style={[styles.bigPriceRaised, { color: colors.text }]}>{parts.raised}</Text> : null}
+              <Text maxFontSizeMultiplier={1.25} style={[styles.bigPriceLead, compactPrice && styles.bigPriceLeadCompact, { color: colors.text }]}>{parts.lead}</Text>
+              {parts.big ? <Text maxFontSizeMultiplier={1.25} style={[styles.bigPriceBig, compactPrice && styles.bigPriceBigCompact, { color: colors.text }]}>{parts.big}</Text> : null}
+              {parts.raised ? <Text maxFontSizeMultiplier={1.25} style={[styles.bigPriceRaised, compactPrice && styles.bigPriceRaisedCompact, { color: colors.text }]}>{parts.raised}</Text> : null}
             </View>
           );
         })}
@@ -1359,8 +1573,8 @@ const styles = StyleSheet.create({
   stepperInput: {
     flex: 1,
     minWidth: 0,
-    height: 40,
-    paddingVertical: 0,
+    minHeight: 40,
+    paddingVertical: 4,
     paddingHorizontal: 2,
     textAlign: 'center',
     fontSize: FONT_SIZE.titleSm,
@@ -1377,6 +1591,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
 
+  volumeRowCompact: {
+    paddingHorizontal: 6,
+  },
+
   volumeStep: {
     flex: 1,
     minHeight: 40,
@@ -1390,6 +1608,10 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
 
+  volumeStepTextCompact: {
+    fontSize: FONT_SIZE.base,
+  },
+
   volumeInput: {
     flex: 1.2,
     minWidth: 0,
@@ -1398,6 +1620,10 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZE.titleSm,
     fontWeight: FONT_WEIGHT.regular,
     fontVariant: ['tabular-nums'],
+  },
+
+  volumeInputCompact: {
+    fontSize: FONT_SIZE.base,
   },
 
   note: {
@@ -1421,6 +1647,8 @@ const styles = StyleSheet.create({
 
   bigPrice: {
     flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 4,
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'center',
@@ -1432,10 +1660,18 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
 
+  bigPriceLeadCompact: {
+    fontSize: FONT_SIZE.title,
+  },
+
   bigPriceBig: {
     fontSize: FONT_SIZE.displayLg,
     fontWeight: FONT_WEIGHT.bold,
     fontVariant: ['tabular-nums'],
+  },
+
+  bigPriceBigCompact: {
+    fontSize: FONT_SIZE.heading,
   },
 
   // The small last digit sits at the top of the big digits.
@@ -1445,6 +1681,10 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZE.title,
     fontWeight: FONT_WEIGHT.bold,
     fontVariant: ['tabular-nums'],
+  },
+
+  bigPriceRaisedCompact: {
+    fontSize: FONT_SIZE.base,
   },
 
   warning: {

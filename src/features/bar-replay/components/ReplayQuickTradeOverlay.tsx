@@ -1,11 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Keyboard,
   Platform,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsDarkTheme } from '../../../state/themeMode';
@@ -87,6 +89,16 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
   const isDark = useIsDarkTheme();
   const palette = getReplayPalette(isDark);
   const themeStyles = isDark ? darkStyles : lightStyles;
+  const insets = useSafeAreaInsets();
+
+  const wrapperRef = useRef<View>(null);
+  const lotInputFocusedRef = useRef(false);
+  const iosKeyboardLiftRef = useRef(0);
+  const iosKeyboardMetricsRef = useRef<{ screenY: number | null; height: number }>({
+    screenY: null,
+    height: 0,
+  });
+  const [iosKeyboardLift, setIosKeyboardLift] = useState(0);
 
   const activePanelId = useReplayStore((s) => s.activePanelId);
   const status = useReplayStore((s) => s.status);
@@ -105,6 +117,17 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
   const [lotText, setLotText] = useState(() => minVol.toFixed(precision));
   const [flashSide, setFlashSide] = useState<'BUY' | 'SELL' | null>(null);
   const [rejection, setRejection] = useState<string | null>(null);
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (flashTimerRef.current !== null) {
+        clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   // Throttled imperative quote subscription (instant when paused/slow, <=12fps at >=5x speed)
   useEffect(() => {
@@ -176,6 +199,83 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
     return () => clearTimeout(timer);
   }, [rejection]);
 
+  const applyIosKeyboardLift = useCallback((nextLift: number) => {
+    const safeLift = Number.isFinite(nextLift) && nextLift > 0 ? Math.round(nextLift) : 0;
+    if (iosKeyboardLiftRef.current === safeLift) return;
+    iosKeyboardLiftRef.current = safeLift;
+    setIosKeyboardLift(safeLift);
+  }, []);
+
+  const syncIosKeyboardLift = useCallback(() => {
+    if (Platform.OS !== 'ios' || placement !== 'bottom') return;
+    const { screenY, height } = iosKeyboardMetricsRef.current;
+    if (!lotInputFocusedRef.current || height <= 0) {
+      applyIosKeyboardLift(0);
+      return;
+    }
+    const fallbackLift = Math.max(0, height - insets.bottom);
+    const node = wrapperRef.current;
+    if (node && typeof node.measureInWindow === 'function' && screenY !== null && screenY > 0) {
+      node.measureInWindow((_x, y, _w, h) => {
+        if (!lotInputFocusedRef.current || iosKeyboardMetricsRef.current.height <= 0) {
+          applyIosKeyboardLift(0);
+          return;
+        }
+        if (Number.isFinite(y) && Number.isFinite(h) && h > 0) {
+          const restingBottomY = y + h + iosKeyboardLiftRef.current;
+          applyIosKeyboardLift(Math.max(0, restingBottomY - screenY));
+        } else {
+          applyIosKeyboardLift(fallbackLift);
+        }
+      });
+      return;
+    }
+    applyIosKeyboardLift(fallbackLift);
+  }, [applyIosKeyboardLift, insets.bottom, placement]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || placement !== 'bottom') {
+      applyIosKeyboardLift(0);
+      return undefined;
+    }
+    const handleShow = (event: { endCoordinates?: { screenY?: number; height?: number } }) => {
+      const h = event?.endCoordinates?.height ?? 0;
+      const sy = event?.endCoordinates?.screenY;
+      iosKeyboardMetricsRef.current = {
+        screenY: typeof sy === 'number' && Number.isFinite(sy) ? sy : null,
+        height: Number.isFinite(h) && h > 0 ? h : 0,
+      };
+      syncIosKeyboardLift();
+    };
+    const handleHide = () => {
+      iosKeyboardMetricsRef.current = { screenY: null, height: 0 };
+      applyIosKeyboardLift(0);
+    };
+    const willShow = Keyboard.addListener('keyboardWillShow', handleShow);
+    const didShow = Keyboard.addListener('keyboardDidShow', handleShow);
+    const willHide = Keyboard.addListener('keyboardWillHide', handleHide);
+    const didHide = Keyboard.addListener('keyboardDidHide', handleHide);
+    return () => {
+      willShow.remove();
+      didShow.remove();
+      willHide.remove();
+      didHide.remove();
+    };
+  }, [applyIosKeyboardLift, placement, syncIosKeyboardLift]);
+
+  const handleLotFocus = useCallback(() => {
+    if (Platform.OS !== 'ios' || placement !== 'bottom') return;
+    lotInputFocusedRef.current = true;
+    if (iosKeyboardMetricsRef.current.height > 0) {
+      syncIosKeyboardLift();
+    }
+  }, [placement, syncIosKeyboardLift]);
+
+  const handleLotBlur = useCallback(() => {
+    lotInputFocusedRef.current = false;
+    applyIosKeyboardLift(0);
+  }, [applyIosKeyboardLift]);
+
   if (!isReplayTradingEnabled()) return null;
   if (activePanelId !== panelId || status === 'idle') return null;
 
@@ -225,7 +325,13 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
 
     triggerReplayHapticImpact('medium');
     setFlashSide(side);
-    setTimeout(() => setFlashSide(null), 150);
+    if (flashTimerRef.current !== null) {
+      clearTimeout(flashTimerRef.current);
+    }
+    flashTimerRef.current = setTimeout(() => {
+      flashTimerRef.current = null;
+      setFlashSide(null);
+    }, 150);
 
     const res = simPlaceMarketOrder({ side, volume: parsedLot });
     if (!res.ok) {
@@ -245,13 +351,18 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
 
   return (
     <View
+      ref={wrapperRef}
       style={[
         styles.wrapper,
+        {
+          paddingLeft: (IS_IOS ? 12 : 0) + insets.left,
+          paddingRight: (IS_IOS ? 12 : 0) + insets.right,
+        },
         IS_IOS && [
-          styles.iosWrapper,
           placement === 'top' ? styles.iosWrapperTop : styles.iosWrapperBottom,
           { backgroundColor: palette.dockBg },
         ],
+        iosKeyboardLift > 0 && { transform: [{ translateY: -iosKeyboardLift }] },
       ]}
     >
       <View
@@ -324,6 +435,8 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
                   setLotText(txt);
                   setRejection(null);
                 }}
+                onFocus={handleLotFocus}
+                onBlur={handleLotBlur}
                 keyboardType="decimal-pad"
                 selectTextOnFocus
                 style={[

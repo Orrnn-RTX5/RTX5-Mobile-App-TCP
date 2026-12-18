@@ -455,6 +455,82 @@ export type QuoteDisplayFallbackDecision = Readonly<{
   nextMainExpiryDelayMs: number | null;
 }>;
 
+export type PrecomputedQuoteFallbackContext = Readonly<{
+  mainSymbols: readonly string[];
+  watchlistCryptoSymbols: readonly string[];
+  watchlistKeySet: ReadonlySet<string>;
+  fallbackCryptoPool: readonly string[];
+  fallbackCryptoPoolKeys: readonly string[];
+  extraCryptoCandidates: readonly string[];
+  extraCryptoCandidateKeys: readonly string[];
+  nonDismissedWatchlistCrypto: readonly string[];
+  hasMainSymbols: boolean;
+}>;
+
+/**
+ * Precomputes watchlist partitioning, normalized key sets, and fallback crypto
+ * candidate buckets once per watchlist/catalog/dismissal change so tick-driven
+ * fallback evaluations avoid repeating O(N) Set/filter/normalization work.
+ */
+export const buildQuoteFallbackContext = ({
+  watchlistSymbols,
+  catalogSymbols,
+  dismissedSymbols,
+  maxFallbackCryptoCount = DEFAULT_CRYPTO_FALLBACK_MAX_COUNT,
+  isCrypto = isCryptoSymbol,
+}: Readonly<{
+  watchlistSymbols: readonly string[];
+  catalogSymbols: readonly string[];
+  dismissedSymbols?: ReadonlySet<string>;
+  maxFallbackCryptoCount?: number;
+  isCrypto?: (symbol: string) => boolean;
+}>): PrecomputedQuoteFallbackContext => {
+  const { mainSymbols, cryptoSymbols: watchlistCryptoSymbols } = partitionWatchlistSymbols(
+    watchlistSymbols,
+    isCrypto,
+  );
+  const watchlistKeySet = new Set<string>();
+  for (let i = 0; i < watchlistSymbols.length; i += 1) {
+    const key = normalizeQuoteSymbolKey(watchlistSymbols[i]);
+    if (key) watchlistKeySet.add(key);
+  }
+  const fallbackCryptoPool = resolveCatalogFallbackCryptoSymbols({
+    watchlistSymbols,
+    catalogSymbols,
+    dismissedSymbols,
+    maxCount: maxFallbackCryptoCount,
+    isCrypto,
+  });
+  const fallbackCryptoPoolKeys: string[] = [];
+  const extraCryptoCandidates: string[] = [];
+  const extraCryptoCandidateKeys: string[] = [];
+  const nonDismissedWatchlistCrypto: string[] = [];
+
+  for (let i = 0; i < fallbackCryptoPool.length; i += 1) {
+    const symbol = fallbackCryptoPool[i];
+    const key = normalizeQuoteSymbolKey(symbol);
+    fallbackCryptoPoolKeys.push(key);
+    if (watchlistKeySet.has(key)) {
+      nonDismissedWatchlistCrypto.push(symbol);
+    } else {
+      extraCryptoCandidates.push(symbol);
+      extraCryptoCandidateKeys.push(key);
+    }
+  }
+
+  return {
+    mainSymbols,
+    watchlistCryptoSymbols,
+    watchlistKeySet,
+    fallbackCryptoPool,
+    fallbackCryptoPoolKeys,
+    extraCryptoCandidates,
+    extraCryptoCandidateKeys,
+    nonDismissedWatchlistCrypto,
+    hasMainSymbols: mainSymbols.length > 0,
+  };
+};
+
 export type ResolveQuoteDisplayFallbackOptions = Readonly<{
   watchlistSymbols: readonly string[];
   catalogSymbols: readonly string[];
@@ -471,6 +547,8 @@ export type ResolveQuoteDisplayFallbackOptions = Readonly<{
   maxFallbackCryptoCount?: number;
   liveWindowMs?: number;
   isCrypto?: (symbol: string) => boolean;
+  /** Optional precomputed partition/pool/keyset from `buildQuoteFallbackContext`. */
+  precomputedContext?: PrecomputedQuoteFallbackContext;
 }>;
 
 /**
@@ -504,11 +582,27 @@ export const resolveQuoteDisplayFallbackDecision = ({
   maxFallbackCryptoCount = DEFAULT_CRYPTO_FALLBACK_MAX_COUNT,
   liveWindowMs = MAIN_SYMBOL_LIVE_WINDOW_MS,
   isCrypto = isCryptoSymbol,
+  precomputedContext,
 }: ResolveQuoteDisplayFallbackOptions): QuoteDisplayFallbackDecision => {
-  const { mainSymbols, cryptoSymbols: watchlistCryptoSymbols } = partitionWatchlistSymbols(
-    watchlistSymbols,
-    isCrypto,
-  );
+  const ctx =
+    precomputedContext ??
+    buildQuoteFallbackContext({
+      watchlistSymbols,
+      catalogSymbols,
+      dismissedSymbols,
+      maxFallbackCryptoCount,
+      isCrypto,
+    });
+  const {
+    mainSymbols,
+    watchlistCryptoSymbols,
+    watchlistKeySet,
+    fallbackCryptoPool,
+    fallbackCryptoPoolKeys,
+    extraCryptoCandidates,
+    extraCryptoCandidateKeys,
+    nonDismissedWatchlistCrypto,
+  } = ctx;
 
   // Empty watchlist or already 100% crypto: keep the user's list untouched.
   if (mainSymbols.length === 0) {
@@ -530,8 +624,8 @@ export const resolveQuoteDisplayFallbackDecision = ({
   let hasAnyUsableMain = false;
   let latestMainReceivedAt = 0;
 
-  for (const symbol of mainSymbols) {
-    const snapshot = getSnapshot(symbol);
+  for (let i = 0; i < mainSymbols.length; i += 1) {
+    const snapshot = getSnapshot(mainSymbols[i]);
     if (hasActiveLiveBackendQuote(snapshot, now, liveWindowMs)) {
       hasLiveWsMain = true;
       const anchor = getQuoteFreshnessAnchor(snapshot);
@@ -544,29 +638,13 @@ export const resolveQuoteDisplayFallbackDecision = ({
     }
   }
 
-  const watchlistKeySet = new Set(
-    watchlistSymbols.map((symbol) => normalizeQuoteSymbolKey(symbol)).filter(Boolean),
-  );
-
-  const fallbackCryptoPool = resolveCatalogFallbackCryptoSymbols({
-    watchlistSymbols,
-    catalogSymbols,
-    dismissedSymbols,
-    maxCount: maxFallbackCryptoCount,
-    isCrypto,
-  });
-
-  const extraCryptoCandidates = fallbackCryptoPool.filter(
-    (symbol) => !watchlistKeySet.has(normalizeQuoteSymbolKey(symbol)),
-  );
-
   const liveWsCryptoKeySet = new Set<string>();
   const usableCryptoKeySet = new Set<string>();
 
-  for (const symbol of fallbackCryptoPool) {
-    const key = normalizeQuoteSymbolKey(symbol);
+  for (let i = 0; i < fallbackCryptoPool.length; i += 1) {
+    const key = fallbackCryptoPoolKeys[i];
     if (!key) continue;
-    const snapshot = getSnapshot(symbol);
+    const snapshot = getSnapshot(fallbackCryptoPool[i]);
     if (hasActiveLiveBackendQuote(snapshot, now, liveWindowMs)) {
       liveWsCryptoKeySet.add(key);
       usableCryptoKeySet.add(key);
@@ -606,37 +684,32 @@ export const resolveQuoteDisplayFallbackDecision = ({
 
   if (cryptoStreamBeatsMissingMain && fallbackPermitted) {
     const activeExtraKeySet = hasLiveWsCrypto ? liveWsCryptoKeySet : usableCryptoKeySet;
-    const nonDismissedWatchlistCrypto = fallbackCryptoPool.filter((symbol) =>
-      watchlistKeySet.has(normalizeQuoteSymbolKey(symbol)),
-    );
-
-    const activeExtras = extraCryptoCandidates.filter((symbol) =>
-      activeExtraKeySet.has(normalizeQuoteSymbolKey(symbol)),
-    );
 
     const displaySymbols: string[] = [];
+    const extraDisplaySymbols: string[] = [];
     const displayKeySet = new Set<string>();
 
-    for (const symbol of nonDismissedWatchlistCrypto) {
+    for (let i = 0; i < nonDismissedWatchlistCrypto.length; i += 1) {
+      const symbol = nonDismissedWatchlistCrypto[i];
       const key = normalizeQuoteSymbolKey(symbol);
       if (!key || displayKeySet.has(key)) continue;
       displayKeySet.add(key);
       displaySymbols.push(symbol);
     }
 
-    for (const symbol of activeExtras) {
+    for (let i = 0; i < extraCryptoCandidates.length; i += 1) {
       if (displaySymbols.length >= maxFallbackCryptoCount) break;
-      const key = normalizeQuoteSymbolKey(symbol);
-      if (!key || displayKeySet.has(key)) continue;
+      const key = extraCryptoCandidateKeys[i];
+      if (!key || !activeExtraKeySet.has(key) || displayKeySet.has(key)) continue;
+      const symbol = extraCryptoCandidates[i];
       displayKeySet.add(key);
       displaySymbols.push(symbol);
+      if (!watchlistKeySet.has(key)) {
+        extraDisplaySymbols.push(symbol);
+      }
     }
 
     if (displaySymbols.length > 0) {
-      const extraDisplaySymbols = displaySymbols.filter(
-        (symbol) => !watchlistKeySet.has(normalizeQuoteSymbolKey(symbol)),
-      );
-
       return {
         mode: 'crypto_only',
         displaySymbols,

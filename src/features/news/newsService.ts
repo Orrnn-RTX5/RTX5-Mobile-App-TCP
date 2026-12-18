@@ -176,21 +176,103 @@ export function normalizeNewsResponse(payload: unknown): NewsItem[] {
     const publishedAt = toTimestampMs(record.published_at ?? record.publishedAt ?? record.pubDate);
     const fetchedAt = toTimestampMs(record.fetched_at ?? record.fetchedAt);
 
-    items.push({
+    const body = formatNewsText(
+      toText(record.body ?? record.description ?? record.summary, MAX_BODY_LENGTH),
+    ).slice(0, MAX_BODY_LENGTH);
+    const source = toText(record.source, MAX_SHORT_FIELD_LENGTH);
+    const category = toText(record.category, MAX_SHORT_FIELD_LENGTH).toLowerCase();
+
+    const item: NewsItem = {
       id,
       title,
-      body: formatNewsText(toText(record.body ?? record.description ?? record.summary, MAX_BODY_LENGTH)).slice(0, MAX_BODY_LENGTH),
-      source: toText(record.source, MAX_SHORT_FIELD_LENGTH),
-      category: toText(record.category, MAX_SHORT_FIELD_LENGTH).toLowerCase(),
+      body,
+      source,
+      category,
       currency: toText(record.currency, MAX_SHORT_FIELD_LENGTH).toUpperCase(),
       priority: rawPriority === null ? 0 : Math.max(0, Math.trunc(rawPriority)),
       publishedAt,
       fetchedAt,
       url,
-    });
+    };
+    precomputeNewsItemMeta(item);
+    items.push(item);
   }
 
   return items;
+}
+
+export interface PrecomputedNewsItemMeta {
+  cleanTitle: string;
+  excerpt: string;
+  showExcerpt: boolean;
+  readMinutes: number;
+  sourceLabel: string;
+}
+
+const NEWS_EXCERPT_SOURCE_SLICE = 320;
+const newsItemMetaCache = new WeakMap<NewsItem, PrecomputedNewsItemMeta>();
+
+function computeNewsExcerpt(body: string): string {
+  if (!body) return '';
+  const slice = body.length > NEWS_EXCERPT_SOURCE_SLICE
+    ? body.slice(0, NEWS_EXCERPT_SOURCE_SLICE)
+    : body;
+  return formatNewsText(slice, { singleLine: true });
+}
+
+function computeFastReadMinutes(text: string): number {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return 1;
+  let words = 0;
+  let inWord = false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    const isWs = code <= 32 || code === 160;
+    if (isWs) {
+      inWord = false;
+    } else if (!inWord) {
+      inWord = true;
+      words += 1;
+    }
+  }
+  return Math.max(1, Math.min(20, Math.round(words / 210)));
+}
+
+function computeSourceLabel(source: string, url?: string): string {
+  const cleanSource = (source || '').trim();
+  if (cleanSource) return cleanSource;
+  if (!url) return '';
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.hostname.replace(/^www\./i, '');
+  } catch {
+    return '';
+  }
+}
+
+function precomputeNewsItemMeta(item: NewsItem): PrecomputedNewsItemMeta {
+  const cleanTitle = formatNewsText(item.title, { singleLine: true });
+  const excerpt = computeNewsExcerpt(item.body);
+  const showExcerpt =
+    excerpt.length > 0 && excerpt.toLowerCase() !== cleanTitle.toLowerCase();
+  const meta: PrecomputedNewsItemMeta = {
+    cleanTitle,
+    excerpt,
+    showExcerpt,
+    readMinutes: computeFastReadMinutes(item.body || item.title),
+    sourceLabel: computeSourceLabel(item.source, item.url),
+  };
+  newsItemMetaCache.set(item, meta);
+  return meta;
+}
+
+/**
+ * Returns precomputed row display metadata (`cleanTitle`, bounded `excerpt`,
+ * `readMinutes`, `sourceLabel`) from a WeakMap populated during normalization
+ * (or computed once on first lookup for manually constructed items).
+ */
+export function getPrecomputedNewsItemMeta(item: NewsItem): PrecomputedNewsItemMeta {
+  return newsItemMetaCache.get(item) ?? precomputeNewsItemMeta(item);
 }
 
 /**
@@ -223,13 +305,13 @@ export function deriveSymbolCurrencies(symbol: string | null | undefined): strin
 }
 
 export function clampNewsLimit(limit: number | undefined): number {
-  const defaultLimit = isLowBandwidthNetwork()
-    ? NEWS_LOW_BANDWIDTH_DEFAULT_LIMIT
-    : NEWS_DEFAULT_LIMIT;
+  const lowBandwidth = isLowBandwidthNetwork();
+  const defaultLimit = lowBandwidth ? NEWS_LOW_BANDWIDTH_DEFAULT_LIMIT : NEWS_DEFAULT_LIMIT;
+  const maxLimit = lowBandwidth ? NEWS_LOW_BANDWIDTH_DEFAULT_LIMIT : NEWS_MAX_ITEMS;
   if (limit === undefined) return defaultLimit;
   const value = Math.trunc(limit);
   if (!Number.isFinite(value) || value < 1) return defaultLimit;
-  return Math.min(value, NEWS_MAX_ITEMS);
+  return Math.min(value, maxLimit);
 }
 
 /**

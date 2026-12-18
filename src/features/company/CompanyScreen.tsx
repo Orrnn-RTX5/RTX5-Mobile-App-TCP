@@ -47,6 +47,8 @@ export interface CompanyScreenProps {
 
 const REFRESH_HIT_SLOP = { top: 6, bottom: 6, left: 8, right: 8 } as const;
 const TABLET_MIN_WIDTH = 768;
+const COMPANY_HIDE_VISIBILITY_JS =
+  "(function(){try{window.dispatchEvent(new Event('blur'));document.dispatchEvent(new Event('visibilitychange'));}catch(_){}})();true;";
 
 /**
  * Embedded Company WebView body rendered inside `RetainedLazyMount` so the
@@ -80,9 +82,21 @@ const CompanyWebViewPane: React.FC<{
   const [canGoBack, setCanGoBack] = useState(false);
 
   const webViewRef = useRef<WebView | null>(null);
+  const loadErrorRef = useRef<string | null>(null);
+  const wasActiveRef = useRef(active);
   const pendingProcessTerminationRef = useRef(false);
   const spinValue = useRef(new Animated.Value(0)).current;
   const spinLoopRef = useRef<Animated.CompositeAnimation | null>(null);
+
+  const updateLoadError = useCallback((nextError: string | null) => {
+    loadErrorRef.current = nextError;
+    setLoadError(nextError);
+  }, []);
+
+  const webViewSource = useMemo(
+    () => (resolvedUrl ? { uri: resolvedUrl } : undefined),
+    [resolvedUrl],
+  );
 
   const viewState = useMemo(
     () =>
@@ -99,9 +113,19 @@ const CompanyWebViewPane: React.FC<{
 
   // Reset error and navigation history if the target URL changes
   useEffect(() => {
-    setLoadError(null);
+    updateLoadError(null);
     setCanGoBack(false);
-  }, [resolvedUrl]);
+  }, [resolvedUrl, updateLoadError]);
+
+  // Throttle hidden WebView immediately on active -> false before the retain grace timeout unmounts it.
+  useEffect(() => {
+    const wasActive = wasActiveRef.current;
+    wasActiveRef.current = active;
+    if (wasActive && !active) {
+      webViewRef.current?.stopLoading();
+      webViewRef.current?.injectJavaScript(COMPANY_HIDE_VISIBILITY_JS);
+    }
+  }, [active]);
 
   // Smooth continuous icon rotation while loading (paused whenever AppState !== 'active'
   // so iOS/Android never keep a native CADisplayLink / Choreographer loop ticking in background)
@@ -159,24 +183,30 @@ const CompanyWebViewPane: React.FC<{
 
   const handleReload = useCallback(() => {
     if (!resolvedUrl) return;
-    setLoadError(null);
+    const hadError = Boolean(loadErrorRef.current);
+    updateLoadError(null);
     setCanGoBack(false);
+    setLoadedKey(null);
+    if (!hadError && webViewRef.current) {
+      webViewRef.current.reload();
+      return;
+    }
     setReloadNonce((n) => n + 1);
-  }, [resolvedUrl]);
+  }, [resolvedUrl, updateLoadError]);
 
   const handleLoadEnd = useCallback(() => {
-    setLoadError((currentError) => {
-      if (!currentError && frameKey) {
-        setLoadedKey(frameKey);
-      }
-      return currentError;
-    });
+    if (!loadErrorRef.current && frameKey) {
+      setLoadedKey(frameKey);
+    }
   }, [frameKey]);
 
-  const handleError = useCallback((event: CompanyWebViewErrorEvent) => {
-    const desc = event.nativeEvent?.description?.trim();
-    setLoadError(desc || 'Unable to load company page');
-  }, []);
+  const handleError = useCallback(
+    (event: CompanyWebViewErrorEvent) => {
+      const desc = event.nativeEvent?.description?.trim();
+      updateLoadError(desc || 'Unable to load company page');
+    },
+    [updateLoadError],
+  );
 
   const handleHttpError = useCallback(
     (event: CompanyWebViewHttpErrorEvent) => {
@@ -184,10 +214,10 @@ const CompanyWebViewPane: React.FC<{
       const errUrl = event.nativeEvent?.url ?? '';
       // Only treat main-document HTTP >= 400 failures as page load errors
       if (statusCode >= 400 && (!errUrl || !resolvedUrl || errUrl.startsWith(resolvedUrl))) {
-        setLoadError(`HTTP ${statusCode}`);
+        updateLoadError(`HTTP ${statusCode}`);
       }
     },
-    [resolvedUrl],
+    [resolvedUrl, updateLoadError],
   );
 
   const handleProcessTerminated = useCallback(() => {
@@ -198,8 +228,8 @@ const CompanyWebViewPane: React.FC<{
       return;
     }
     pendingProcessTerminationRef.current = false;
-    setLoadError('Page renderer interrupted');
-  }, []);
+    updateLoadError('Page renderer interrupted');
+  }, [updateLoadError]);
 
   // Recover a background-terminated Company WebView cleanly once the app returns to foreground.
   useEffect(() => {
@@ -207,16 +237,17 @@ const CompanyWebViewPane: React.FC<{
       if (nextState === 'active' && pendingProcessTerminationRef.current) {
         pendingProcessTerminationRef.current = false;
         if (resolvedUrl) {
-          setLoadError(null);
+          updateLoadError(null);
           setCanGoBack(false);
+          setLoadedKey(null);
           setReloadNonce((n) => n + 1);
         } else {
-          setLoadError('Page renderer interrupted');
+          updateLoadError('Page renderer interrupted');
         }
       }
     });
     return () => sub.remove();
-  }, [resolvedUrl]);
+  }, [resolvedUrl, updateLoadError]);
 
   const handleNavigationStateChange = useCallback((navState: WebViewNavigation) => {
     setCanGoBack(Boolean(navState.canGoBack));
@@ -242,6 +273,7 @@ const CompanyWebViewPane: React.FC<{
 
   const toolbarHeight = embedded && isTablet ? theme.toolbarHeightTablet : theme.toolbarHeightMobile;
   const topInset = embedded ? 0 : insets.top;
+  const bottomInset = embedded ? 0 : insets.bottom;
 
   return (
     <View
@@ -251,6 +283,9 @@ const CompanyWebViewPane: React.FC<{
         {
           backgroundColor: theme.bgContainer,
           paddingTop: topInset,
+          paddingBottom: bottomInset,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
         },
       ]}
     >
@@ -360,12 +395,12 @@ const CompanyWebViewPane: React.FC<{
               </Pressable>
             </View>
           </View>
-        ) : resolvedUrl ? (
+        ) : resolvedUrl && webViewSource ? (
           <WebView
             ref={webViewRef}
             key={frameKey}
             testID="company-webview"
-            source={{ uri: resolvedUrl }}
+            source={webViewSource}
             style={[styles.webView, { backgroundColor: theme.bgWebView }]}
             originWhitelist={['https://*', 'http://*']}
             javaScriptEnabled
@@ -466,7 +501,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    height: 24,
+    minHeight: 24,
+    paddingVertical: 4,
     paddingHorizontal: 9,
     borderRadius: 4,
     borderWidth: 1,
@@ -522,7 +558,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    height: 36,
+    minHeight: 36,
+    paddingVertical: 8,
     paddingHorizontal: 16,
     borderRadius: 7,
     marginTop: 4,

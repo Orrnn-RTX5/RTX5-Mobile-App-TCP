@@ -101,5 +101,5 @@ test('order execution graph and iOS order ticket match the app theme palette cle
 
   // Theme tokens drive the graph canvas and iOS section renders edge-to-edge on the app theme surface.
   assert.match(graphSource, /from '\.\.\/\.\.\/\.\.\/ui\/theme\/glass'/);
-  assert.match(iosLayoutSource, /const graphSurface = isDark \? T\.bg : T\.chart\.background;/);
+  assert.match(iosLayoutSource, /page:\s*T\.bg/);
 });

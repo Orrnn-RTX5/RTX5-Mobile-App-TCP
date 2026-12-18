@@ -37,7 +37,7 @@ export const CHART_HEADER_GLYPH_SIZE = 18;
  * Clock icon in the chart header: a ring split in two halves with clock hands. Blue when its
  * feature is on (active).
  */
-export const TvTradeClock = ({
+export const TvTradeClock = React.memo(({
   color = '#0F172A',
   size = CHART_HEADER_ICON_SIZE,
   active = false,
@@ -73,7 +73,7 @@ export const TvTradeClock = ({
       />
     </Svg>
   );
-};
+});
 
 // Older name for the same clock icon, kept so other code can still use it.
 export const TvSlTpIcon = TvTradeClock;
@@ -82,7 +82,7 @@ export const TvSlTpIcon = TvTradeClock;
  * Bar Replay rewind (`<<`) icon in the chart header. Blue when replay is active;
  * displays a small accent indicator dot while playback is running.
  */
-export const TvReplay = ({
+export const TvReplay = React.memo(({
   color = '#0F172A',
   size = CHART_HEADER_ICON_SIZE,
   active = false,
@@ -115,12 +115,12 @@ export const TvReplay = ({
       {playing ? <Circle cx="19.5" cy="4.5" r="2.6" fill="#22C55E" /> : null}
     </Svg>
   );
-};
+});
 
 /**
  * Lightning icon for one-click trading in the chart header. Blue when one-click trading is on.
  */
-export const TvOneClick = ({
+export const TvOneClick = React.memo(({
   color,
   size = CHART_HEADER_ICON_SIZE,
   active = false,
@@ -144,12 +144,12 @@ export const TvOneClick = ({
       />
     </Svg>
   );
-};
+});
 
 /**
  * Crosshair icon (the cross that shows price and time under the finger).
  */
-export const TvCrosshair = ({ color, size = 26, strokeWidth = 2, active = false }: { color: string; size?: number; strokeWidth?: number; active?: boolean }) => (
+export const TvCrosshair = React.memo(({ color, size = 26, strokeWidth = 2, active = false }: { color: string; size?: number; strokeWidth?: number; active?: boolean }) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
     {/* When active: a full cross with small arrow heads on all four ends. */}
     {active ? (
@@ -174,65 +174,65 @@ export const TvCrosshair = ({ color, size = 26, strokeWidth = 2, active = false 
       </>
     )}
   </Svg>
-);
+));
 
 /**
  * Trend line tool: a slanted line with a dot at each end.
  */
-export const TvTrendLine = ({ color }: { color: string }) => (
+export const TvTrendLine = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="7" y1="21" x2="21" y2="7" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Circle cx="7" cy="21" r="2" fill={color} />
     <Circle cx="21" cy="7" r="2" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Horizontal line tool: a flat line with a dot in the middle.
  */
-export const TvHorizontalLine = ({ color }: { color: string }) => (
+export const TvHorizontalLine = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="5" y1="14" x2="23" y2="14" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Circle cx="14" cy="14" r="2" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Horizontal ray tool: a flat line that starts at a dot and ends with an arrow to the right.
  */
-export const TvHorizontalRay = ({ color }: { color: string }) => (
+export const TvHorizontalRay = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="7" y1="14" x2="22" y2="14" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Path d="M19 11l3 3-3 3" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     <Circle cx="7" cy="14" r="2" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Vertical line tool: an up-down line with a dot in the middle.
  */
-export const TvVerticalLine = ({ color }: { color: string }) => (
+export const TvVerticalLine = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="14" y1="5" x2="14" y2="23" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Circle cx="14" cy="14" r="2" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Ray tool: a slanted line from a dot, with an arrow at the far end.
  */
-export const TvRay = ({ color }: { color: string }) => (
+export const TvRay = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="7" y1="20" x2="20" y2="8" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Path d="M18 7.5l3 0.2-0.4 3" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     <Circle cx="7" cy="20" r="2" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Extended line tool: a slanted line with arrows at both ends and two dots on it.
  */
-export const TvExtendedLine = ({ color }: { color: string }) => (
+export const TvExtendedLine = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="5" y1="21" x2="23" y2="7" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Path d="M8 18.5L5 21l3.8.3" stroke={color} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
@@ -240,23 +240,23 @@ export const TvExtendedLine = ({ color }: { color: string }) => (
     <Circle cx="11" cy="16.3" r="1.6" fill={color} />
     <Circle cx="17" cy="11.7" r="1.6" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Arrow marker tool: a slanted arrow pointing up and right.
  */
-export const TvArrowMarker = ({ color }: { color: string }) => (
+export const TvArrowMarker = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="7" y1="21" x2="20" y2="8" stroke={color} strokeWidth="1.7" strokeLinecap="round" />
     <Path d="M15.8 8.3H20v4.2" stroke={color} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
     <Circle cx="7" cy="21" r="1.8" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Parallel channel tool: two parallel slanted lines with a dashed middle line and three dots.
  */
-export const TvParallelChannel = ({ color }: { color: string }) => (
+export const TvParallelChannel = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M7 19l11-11" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Path d="M10 22l11-11" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
@@ -265,24 +265,24 @@ export const TvParallelChannel = ({ color }: { color: string }) => (
     <Circle cx="18" cy="8" r="1.7" fill={color} />
     <Circle cx="10" cy="22" r="1.7" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Short position tool: a box split in two with a down arrow (a sell trade plan).
  */
-export const TvShortPosition = ({ color }: { color: string }) => (
+export const TvShortPosition = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="9" y="7" width="10" height="14" rx="1" stroke={color} strokeWidth="1.5" />
     <Line x1="9" y1="14" x2="19" y2="14" stroke={color} strokeWidth="1.5" />
     <Path d="M14 11v6M14 17l-2.2-2.2M14 17l2.2-2.2" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
-);
+));
 
 /**
  * Fibonacci retracement tool: three horizontal levels (top and bottom dashed) joined by a dashed
  * line.
  */
-export const TvFib = ({ color }: { color: string }) => (
+export const TvFib = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="6" y1="8" x2="22" y2="8" stroke={color} strokeWidth="1.5" strokeDasharray="2 2" />
     <Line x1="6" y1="14" x2="22" y2="14" stroke={color} strokeWidth="1.5" />
@@ -291,12 +291,12 @@ export const TvFib = ({ color }: { color: string }) => (
     <Circle cx="14" cy="20" r="1.5" fill={color} />
     <Line x1="14" y1="8" x2="14" y2="20" stroke={color} strokeWidth="1" strokeDasharray="2 2" opacity={0.5} />
   </Svg>
-);
+));
 
 /**
  * Fibonacci extension tool: four levels with a dashed slanted line from the top to the bottom.
  */
-export const TvFibExtension = ({ color }: { color: string }) => (
+export const TvFibExtension = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Line x1="6" y1="8" x2="22" y2="8" stroke={color} strokeWidth="1.4" />
     <Line x1="6" y1="13" x2="22" y2="13" stroke={color} strokeWidth="1.4" strokeDasharray="2 2" />
@@ -306,22 +306,22 @@ export const TvFibExtension = ({ color }: { color: string }) => (
     <Circle cx="10" cy="8" r="1.5" fill={color} />
     <Circle cx="17" cy="23" r="1.5" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Paint brush icon, used by the highlight box tool.
  */
-export const TvBrush = ({ color }: { color: string }) => (
+export const TvBrush = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M18.5 5.5c1 1 2.5 3.5 1 5l-5.5 5.5c-2 2-5 3.5-7.5 3.5 0-2 1.5-5 3.5-7.5l5.5-5.5c1.5-1.5 4-2 5-1z" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
     <Path d="M12 13l3 3" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
   </Svg>
-);
+));
 
 /**
  * Freehand drawing tool: a wavy line with a small pen tip.
  */
-export const TvFreehandBrush = ({ color }: { color: string }) => (
+export const TvFreehandBrush = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     {/* The wavy line drawn by the pen. */}
     <Path
@@ -336,24 +336,24 @@ export const TvFreehandBrush = ({ color }: { color: string }) => (
     <Path d="M18.6 5.6l3.8 3.8-4.2 4.2-3.8-3.8 4.2-4.2z" stroke={color} strokeWidth="1.4" strokeLinejoin="round" />
     <Path d="M15 10.2l-1.6 4.4 4.4-1.6" stroke={color} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
-);
+));
 
 /**
  * Rectangle tool: a box with a light fill inside and dots on two corners.
  */
-export const TvRectangle = ({ color }: { color: string }) => (
+export const TvRectangle = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="6" y="8" width="16" height="12" rx="1.5" stroke={color} strokeWidth="1.5" />
     <Rect x="9" y="11" width="10" height="6" rx="0.8" fill={color} opacity={0.14} />
     <Circle cx="6" cy="8" r="1.5" fill={color} />
     <Circle cx="22" cy="20" r="1.5" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Ellipse tool: a lightly filled oval with a dot on each side.
  */
-export const TvEllipse = ({ color }: { color: string }) => (
+export const TvEllipse = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path
       d="M6 14c0-4.1 3.6-7 8-7s8 2.9 8 7-3.6 7-8 7-8-2.9-8-7z"
@@ -365,12 +365,12 @@ export const TvEllipse = ({ color }: { color: string }) => (
     <Circle cx="6" cy="14" r="1.5" fill={color} />
     <Circle cx="22" cy="14" r="1.5" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Patterns tool: a zig-zag line with a dot on every point.
  */
-export const TvPatterns = ({ color }: { color: string }) => (
+export const TvPatterns = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Polyline points="7,21 11,8 14,18 18,10 21,21" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
     <Circle cx="7" cy="21" r="1.5" fill={color} />
@@ -379,25 +379,25 @@ export const TvPatterns = ({ color }: { color: string }) => (
     <Circle cx="18" cy="10" r="1.5" fill={color} />
     <Circle cx="21" cy="21" r="1.5" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Prediction icon: a box split in two with a short line in the middle. Used by the long position
  * tool (a buy trade plan).
  */
-export const TvPrediction = ({ color }: { color: string }) => (
+export const TvPrediction = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="9" y="7" width="10" height="14" rx="1" stroke={color} strokeWidth="1.5" />
     <Line x1="9" y1="14" x2="19" y2="14" stroke={color} strokeWidth="1.5" />
     <Path d="M14 11v6" stroke={color} strokeWidth="1.5" />
   </Svg>
-);
+));
 
 /**
  * Take profit / stop loss icon: two level lines, a blue up arrow (profit) and a red down arrow
  * (loss).
  */
-export const TvTpSl = ({ color }: { color: string }) => (
+export const TvTpSl = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M8 9h10" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Path d="M8 19h10" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
@@ -409,45 +409,45 @@ export const TvTpSl = ({ color }: { color: string }) => (
     <Path d="M20 12V6M20 6l-2.5 2.5M20 6l2.5 2.5" stroke="#2962FF" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     <Path d="M20 16v6M20 22l-2.5-2.5M20 22l2.5-2.5" stroke="#F23645" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
-);
+));
 
 /**
  * Smiley face icon, used by the sticker tool.
  */
-export const TvSmiley = ({ color }: { color: string }) => (
+export const TvSmiley = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Circle cx="14" cy="14" r="8" stroke={color} strokeWidth="1.5" />
     <Path d="M10 16.5a4.5 4.5 0 008 0" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Circle cx="10.5" cy="11.5" r="1" fill={color} />
     <Circle cx="17.5" cy="11.5" r="1" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Text tool: a large letter T.
  */
-export const TvText = ({ color }: { color: string }) => (
+export const TvText = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M6 7h16M14 7v15M11 22h6M6 7v3M22 7v3" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
-);
+));
 
 /**
  * Measure tool: a tilted ruler with tick marks.
  */
-export const TvMeasure = ({ color }: { color: string }) => (
+export const TvMeasure = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="5" y="8" width="18" height="12" rx="2" transform="rotate(-30 5 8)" stroke={color} strokeWidth="1.5" />
     <Line x1="10" y1="7" x2="11" y2="9" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Line x1="14" y1="5" x2="16" y2="8" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Line x1="19" y1="2" x2="20" y2="4" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
   </Svg>
-);
+));
 
 /**
  * Magnet mode icon: a U-shaped magnet. In magnet mode new points snap to candle prices.
  */
-export const TvMagnet = ({ color }: { color: string }) => (
+export const TvMagnet = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M8 7v7c0 3.314 2.686 6 6 6s6-2.686 6-6V7" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Path d="M8 7h4v5H8V7zM16 7h4v5h-4V7z" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
@@ -455,90 +455,90 @@ export const TvMagnet = ({ color }: { color: string }) => (
     <Line x1="16" y1="12" x2="20" y2="12" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Circle cx="14" cy="20" r="1.4" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Zoom icon: a magnifying glass with a plus sign.
  */
-export const TvZoom = ({ color }: { color: string }) => (
+export const TvZoom = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Circle cx="12" cy="12" r="6" stroke={color} strokeWidth="1.5" />
     <Line x1="17" y1="17" x2="22" y2="22" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Line x1="9" y1="12" x2="15" y2="12" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Line x1="12" y1="9" x2="12" y2="15" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
   </Svg>
-);
+));
 
 /**
  * Pencil icon.
  */
-export const TvPencil = ({ color }: { color: string }) => (
+export const TvPencil = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M19.5 5.5l3 3-13 13-4.5 1 1-4.5 13-13z" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
     <Path d="M16 9l3 3" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
   </Svg>
-);
+));
 
 /**
  * Lock icon: a padlock. Used for "lock all drawings" (drawings cannot be moved).
  */
-export const TvLock = ({ color }: { color: string }) => (
+export const TvLock = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="7" y="12" width="14" height="10" rx="2" stroke={color} strokeWidth="1.5" />
     <Path d="M10 12V8c0-2.209 1.791-4 4-4s4 1.791 4 4v4" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Circle cx="14" cy="17" r="1.5" fill={color} />
   </Svg>
-);
+));
 
 /**
  * "Stay in drawing mode" icon: a pencil with a small padlock. When on, the tool stays selected
  * after one drawing.
  */
-export const TvStayInDrawingMode = ({ color }: { color: string }) => (
+export const TvStayInDrawingMode = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M16 5l4 4-8 8-4 1 1-4 8-8z" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
     <Path d="M14 7l4 4" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Rect x="15" y="16" width="7" height="5" rx="1" stroke={color} strokeWidth="1" fill={color} fillOpacity="0.2" />
     <Path d="M16.5 16v-1.5a2 2 0 014 0v1.5" stroke={color} strokeWidth="1" />
   </Svg>
-);
+));
 
 /**
  * Hide icon: an eye with a small brush. Used for "hide all drawings".
  */
-export const TvHide = ({ color }: { color: string }) => (
+export const TvHide = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M4 13c0 0 4-6 10-6s10 6 10 6-3 5-7.5 5.8" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Path d="M4 13c0 0 2.5 4.5 7 5.7" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Circle cx="14" cy="13" r="3" stroke={color} strokeWidth="1.5" />
     <Path d="M22 17l-3 3-2-2 3-3 2 2zM17 22c-1 1-2 1-2 0s1-2 2-2" stroke={color} strokeWidth="1.2" strokeLinejoin="round" />
   </Svg>
-);
+));
 
 /**
  * Trash can icon. Used for "remove all drawings".
  */
-export const TvTrash = ({ color }: { color: string }) => (
+export const TvTrash = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M5 8h18M11 5h6M8 8v14a2 2 0 002 2h8a2 2 0 002-2V8M12 12v6M16 12v6" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
-);
+));
 
 /**
  * Layers icon: three stacked flat sheets. Used for "Objects" (the list of drawings and
  * indicators).
  */
-export const TvLayers = ({ color, size = 26 }: { color: string; size?: number }) => (
+export const TvLayers = React.memo(({ color, size = 26 }: { color: string; size?: number }) => (
   <Svg width={size} height={size} viewBox="0 0 28 28" fill="none">
     <Path d="M14 6l-8 4 8 4 8-4-8-4z" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
     <Path d="M6 14l8 4 8-4M6 19l8 4 8-4" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
   </Svg>
-);
+));
 
 /**
  * Candles icon: two candlesticks, each a box with a wick above and below.
  */
-export const TvCandles = ({ color }: { color: string }) => (
+export const TvCandles = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="8" y="10" width="4" height="8" rx="0.5" stroke={color} strokeWidth="1.5" />
     <Line x1="10" y1="6" x2="10" y2="10" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
@@ -547,21 +547,21 @@ export const TvCandles = ({ color }: { color: string }) => (
     <Line x1="18" y1="4" x2="18" y2="8" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
     <Line x1="18" y1="14" x2="18" y2="20" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
   </Svg>
-);
+));
 
 /**
  * "fx" letters icon. Used for "Select symbol" in the radial menu.
  */
-export const TvFx = ({ color }: { color: string }) => (
+export const TvFx = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M9 20V14M9 14h3M9 14C9 8 13 8 13 8" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     <Path d="M14 20l5-6m-5 0l5 6" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
-);
+));
 
 // Tile windows icon (split the chart into two windows), used in the radial menu.
 /** MT5-style chart-window layout icon: two offset, overlapping panes. */
-export const TvTileWindows = ({ color }: { color: string }) => (
+export const TvTileWindows = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     {/* The back window: an open frame behind. */}
     <Path
@@ -575,53 +575,53 @@ export const TvTileWindows = ({ color }: { color: string }) => (
     {/* The front window: a full box in front. */}
     <Rect x="9" y="10" width="13" height="11" rx="0.8" stroke={color} strokeWidth="1.6" />
   </Svg>
-);
+));
 
 /**
  * Grid icon: four small squares in a 2 by 2 grid.
  */
-export const TvGrid4 = ({ color }: { color: string }) => (
+export const TvGrid4 = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="6" y="6" width="6" height="6" rx="1" stroke={color} strokeWidth="1.5" />
     <Rect x="16" y="6" width="6" height="6" rx="1" stroke={color} strokeWidth="1.5" />
     <Rect x="6" y="16" width="6" height="6" rx="1" stroke={color} strokeWidth="1.5" />
     <Rect x="16" y="16" width="6" height="6" rx="1" stroke={color} strokeWidth="1.5" />
   </Svg>
-);
+));
 
 /**
  * Undo icon: an arrow turning back to the left.
  */
-export const TvUndo = ({ color }: { color: string }) => (
+export const TvUndo = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M10 10l-4 4 4 4" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     <Path d="M6 14h8c4.418 0 8 3.582 8 8v1" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
   </Svg>
-);
+));
 
 /**
  * Redo icon: an arrow turning to the right.
  */
-export const TvRedo = ({ color }: { color: string }) => (
+export const TvRedo = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M18 10l4 4-4 4" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     <Path d="M22 14h-8c-4.418 0-8 3.582-8 8v1" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
   </Svg>
-);
+));
 
 /**
  * A plain square outline.
  */
-export const TvSaveSquare = ({ color }: { color: string }) => (
+export const TvSaveSquare = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Rect x="7" y="7" width="14" height="14" rx="2" stroke={color} strokeWidth="1.5" />
   </Svg>
-);
+));
 
 /**
  * Pitchfork tool (Andrews' pitchfork): a fork shape with three prongs and a handle.
  */
-export const TvPitchfork = ({ color }: { color: string }) => (
+export const TvPitchfork = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M12 9V8c0-1.1.9-2 2-2s2 .9 2 2v1" stroke={color} strokeWidth="1.5" />
     <Path d="M7 11V6" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
@@ -629,12 +629,12 @@ export const TvPitchfork = ({ color }: { color: string }) => (
     <Path d="M7 11c0 3.866 3.134 7 7 7s7-3.134 7-7" stroke={color} strokeWidth="1.5" />
     <Path d="M14 18v6" stroke={color} strokeWidth="1.5" />
   </Svg>
-);
+));
 
 /**
  * Gann fan tool: several lines fanning out from one corner point at different angles.
  */
-export const TvGannFan = ({ color }: { color: string }) => (
+export const TvGannFan = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M7 21H23" stroke={color} strokeWidth="1.3" />
     <Path d="M7 21L23 21" stroke={color} strokeWidth="1.3" opacity={0.6} />
@@ -645,12 +645,12 @@ export const TvGannFan = ({ color }: { color: string }) => (
     <Path d="M7 21L11 5" stroke={color} strokeWidth="1.2" opacity={0.6} />
     <Circle cx="7" cy="21" r="2" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Regression channel tool: a solid middle line between two dashed lines, with scattered dots.
  */
-export const TvRegressionChannel = ({ color }: { color: string }) => (
+export const TvRegressionChannel = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     <Path d="M6 9L22 5" stroke={color} strokeWidth="1.2" strokeDasharray="2 2" opacity={0.7} />
     <Path d="M6 15L22 11" stroke={color} strokeWidth="1.6" />
@@ -660,12 +660,12 @@ export const TvRegressionChannel = ({ color }: { color: string }) => (
     <Circle cx="17" cy="15" r="1.4" fill={color} />
     <Circle cx="19" cy="9.5" r="1.4" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Elliott wave tool: a rising zig-zag line with a dot at each turn.
  */
-export const TvElliottWave = ({ color }: { color: string }) => (
+export const TvElliottWave = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     {/* The wave line, then a dot on each turning point. */}
     <Polyline
@@ -682,12 +682,12 @@ export const TvElliottWave = ({ color }: { color: string }) => (
     <Circle cx="20" cy="10" r="1.4" fill={color} />
     <Circle cx="23" cy="4" r="1.4" fill={color} />
   </Svg>
-);
+));
 
 /**
  * XABCD pattern tool: a zig-zag of five points with dashed lines joining some of them.
  */
-export const TvXabcd = ({ color }: { color: string }) => (
+export const TvXabcd = React.memo(({ color }: { color: string }) => (
   <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
     {/* The zig-zag through the five points X, A, B, C, D. */}
     <Polyline
@@ -708,12 +708,12 @@ export const TvXabcd = ({ color }: { color: string }) => (
     <Circle cx="21" cy="19" r="1.4" fill={color} />
     <Circle cx="24" cy="6" r="1.4" fill={color} />
   </Svg>
-);
+));
 
 /**
  * Radial menu icon for Objects: three stacked layers, drawn smaller and thinner.
  */
-export const TvRadialObjects = ({ color }: { color: string }) => (
+export const TvRadialObjects = React.memo(({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
     {/* Top layer (a flat diamond). */}
     <Path
@@ -744,12 +744,12 @@ export const TvRadialObjects = ({ color }: { color: string }) => (
       fill="none"
     />
   </Svg>
-);
+));
 
 /**
  * Radial menu icon for shapes: a bracket, a circle and a triangle.
  */
-export const TvRadialShapes = ({ color }: { color: string }) => (
+export const TvRadialShapes = React.memo(({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
     {/* Left bracket. */}
     <Path
@@ -780,12 +780,12 @@ export const TvRadialShapes = ({ color }: { color: string }) => (
       fill="none"
     />
   </Svg>
-);
+));
 
 /**
  * Radial menu icon for Drawing tools: a pencil.
  */
-export const TvRadialPencil = ({ color }: { color: string }) => (
+export const TvRadialPencil = React.memo(({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
     {/* Pencil body and tip. */}
     <Path
@@ -816,12 +816,12 @@ export const TvRadialPencil = ({ color }: { color: string }) => (
       strokeLinejoin="round"
     />
   </Svg>
-);
+));
 
 /**
  * Radial menu settings icon: three slider lines, each with a round knob.
  */
-export const TvRadialSettings = ({ color }: { color: string }) => (
+export const TvRadialSettings = React.memo(({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
     {/* The three slider lines. */}
     <Line x1="3.5" y1="5.5" x2="16.5" y2="5.5" stroke={color} strokeWidth="1.4" strokeLinecap="round" />
@@ -833,13 +833,13 @@ export const TvRadialSettings = ({ color }: { color: string }) => (
     <Circle cx="12.5" cy="10" r="1.6" fill="#FFFFFF" stroke={color} strokeWidth="1.3" />
     <Circle cx="8.5" cy="14.5" r="1.6" fill="#FFFFFF" stroke={color} strokeWidth="1.3" />
   </Svg>
-);
+));
 
 /**
  * Plus icon used on the blue "+" button of the drawing sidebar. It is drawn from short line pieces
  * that together make a plus sign.
  */
-export const TvRadialPlus = ({ color }: { color: string }) => (
+export const TvRadialPlus = React.memo(({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
     <Line x1="10" y1="3.6" x2="10" y2="7.4" stroke={color} strokeWidth="1.4" strokeLinecap="round" />
     <Line x1="10" y1="12.6" x2="10" y2="16.4" stroke={color} strokeWidth="1.4" strokeLinecap="round" />
@@ -848,12 +848,12 @@ export const TvRadialPlus = ({ color }: { color: string }) => (
     <Line x1="10" y1="7.9" x2="10" y2="12.1" stroke={color} strokeWidth="1.4" strokeLinecap="round" />
     <Line x1="7.9" y1="10" x2="12.1" y2="10" stroke={color} strokeWidth="1.4" strokeLinecap="round" />
   </Svg>
-);
+));
 
 /**
  * Radial menu one-click trading icon: an outlined lightning bolt.
  */
-export const TvRadialOneClick = ({ color }: { color: string }) => (
+export const TvRadialOneClick = React.memo(({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
     <Path
       d="M10.9 2.8L5.8 10.1H9.2L8.2 17.2L14.4 9.1H10.8L10.9 2.8Z"
@@ -864,13 +864,13 @@ export const TvRadialOneClick = ({ color }: { color: string }) => (
       fill="none"
     />
   </Svg>
-);
+));
 
 /**
  * Radial menu icon for Indicators: a small price line chart.
  */
-export const TvRadialIndicators = ({ color }: { color: string }) => (
+export const TvRadialIndicators = React.memo(({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
     <Path d="M2.5 12.1H4.9L6.9 8.1L8.9 13.2L11.1 9.6L13.2 10.2L17.5 6.5" stroke={color} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
-);
+));

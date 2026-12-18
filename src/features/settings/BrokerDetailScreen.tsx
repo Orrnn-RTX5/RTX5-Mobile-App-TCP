@@ -43,7 +43,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -83,7 +83,8 @@ import {
 import { registerPendingPostAuthCredentialWork } from '../../state/postAuthCredentialFlush';
 import { isLoginRequestAbortedError, loginAPI } from '../../api/auth';
 
-import { getBrokerConfig, switchTcpBroker, type BrokerServer } from '../../api/broker';
+import { getBrokerConfig, getBrokerDirectoryForBroker, switchTcpBroker, type BrokerServer } from '../../api/broker';
+import { getPublicBrokerContext, type PublicBrokerContext } from '../../state/publicBrokerContext';
 import { clearLegacyAuthSessionCredentials } from '../../state/brokerSessionStorage';
 import {
   isBrokerServerUrlForApiBase,
@@ -154,6 +155,47 @@ import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 // Secure-storage key for pre-filling the last saved login and primary button color.
 const SAVED_LOGIN_KEY = 'rtx5_saved_login';
 const primaryBlue = '#2563EB';
+
+const BrokerSummaryCard = memo(function BrokerSummaryCard({
+  selectedBrokerLogoUrl,
+  brokerInitials,
+  eyebrowLabel,
+  selectedBrokerDisplayName,
+  styles,
+}: {
+  selectedBrokerLogoUrl: string;
+  brokerInitials: string;
+  eyebrowLabel: string;
+  selectedBrokerDisplayName: string;
+  styles: ReturnType<typeof makeStyles>;
+}) {
+  return (
+    <View style={styles.brokerSummaryCard}>
+      <View style={styles.brokerSummaryTop}>
+        <View style={[styles.brokerLogoMark, selectedBrokerLogoUrl ? styles.brokerLogoMarkTransparent : null]}>
+          {selectedBrokerLogoUrl ? (
+            <Image
+              key={selectedBrokerLogoUrl}
+              source={{ uri: selectedBrokerLogoUrl }}
+              style={styles.brokerLogoImage}
+              resizeMode="contain"
+              resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
+              accessibilityIgnoresInvertColors
+            />
+          ) : (
+            <Text style={styles.brokerLogoText}>{brokerInitials}</Text>
+          )}
+        </View>
+        <View style={styles.brokerSummaryBody}>
+          <View style={styles.brokerKickerRow}>
+            <Text style={styles.brokerEyebrow}>{eyebrowLabel}</Text>
+          </View>
+          <Text style={styles.brokerName} numberOfLines={1}>{selectedBrokerDisplayName}</Text>
+        </View>
+      </View>
+    </View>
+  );
+});
 
 // Runs non-urgent work (saving credentials, refreshing caches) right after the
 // next visual frame so navigating to Quotes after login is not delayed.
@@ -837,8 +879,42 @@ function BrokerDetailInteractiveContent({
     });
   }, [activeLaunchSelection, router, t]);
 
+  // Precompute normalized option keys and display labels once per directory update
+  // so opening the server selector sheet never re-normalizes 100-300 entries per tap.
+  const indexedServerOptions = useMemo(
+    () =>
+      serverOptions.map((opt) => ({
+        opt,
+        key: normalizeOptionKey(opt),
+        displayLabel: formatBrokerOptionName(opt.brokerSymbol, opt.brokerName),
+      })),
+    [serverOptions],
+  );
+  const selectedServerKey = useMemo(() => normalizeOptionKey(selectedServer), [selectedServer]);
+  const selectedServerBrokerIdLower = selectedServer.brokerId.trim().toLowerCase();
+
+  const serverSheetActions = useMemo(
+    () =>
+      indexedServerOptions.map(({ opt, key, displayLabel }) => ({
+        key,
+        label: displayLabel,
+        subtitle: opt.label,
+        selected: key === selectedServerKey,
+        onPress: () => {
+          if (opt.brokerId.trim().toLowerCase() !== selectedServerBrokerIdLower) {
+            userEditedLoginRef.current = false;
+            userEditedPasswordRef.current = false;
+            setLoginValue('');
+            setPasswordValue('');
+          }
+          setSelectedServer(opt);
+        },
+      })),
+    [indexedServerOptions, selectedServerBrokerIdLower, selectedServerKey],
+  );
+
   // Opens a searchable bottom sheet listing all validated broker servers so the user can switch servers.
-  const openServerSelector = () => {
+  const openServerSelector = useCallback(() => {
     if (serverOptions.length <= 1) return;
     runImmediateAction('brokerDetail.serverSheet.open', () =>
       showBrokerDetailActionSheet({
@@ -849,23 +925,10 @@ function BrokerDetailInteractiveContent({
         detent: 'large',
         instantOpen: true,
         androidKeyboardAvoidance: 'resize',
-        actions: serverOptions.map((opt) => ({
-          label: formatBrokerOptionName(opt.brokerSymbol, opt.brokerName),
-          subtitle: opt.label,
-          selected: normalizeOptionKey(opt) === normalizeOptionKey(selectedServer),
-          onPress: () => {
-            if (opt.brokerId.trim().toLowerCase() !== selectedServer.brokerId.trim().toLowerCase()) {
-              userEditedLoginRef.current = false;
-              userEditedPasswordRef.current = false;
-              setLoginValue('');
-              setPasswordValue('');
-            }
-            setSelectedServer(opt);
-          },
-        })),
+        actions: serverSheetActions,
       }),
     );
-  };
+  }, [serverOptions.length, serverSheetActions, showBrokerDetailActionSheet, t]);
 
   // Validates form inputs and broker endpoints, authenticates via loginAPI, commits the new broker session,
   // navigates to Quotes, and schedules deferred profile/saved-account persistence work.
@@ -962,6 +1025,24 @@ function BrokerDetailInteractiveContent({
 
     let didStartSuccessNavigation = false;
     try {
+      // Reuse the live verified PublicBrokerContext if it already matches the selected endpoints;
+      // otherwise warm the directory lookup cache concurrently with loginAPI so commit skips a serial read.
+      const currentPublicContext = getPublicBrokerContext();
+      const matchingVerifiedContext: PublicBrokerContext | undefined =
+        currentPublicContext
+        && currentPublicContext.brokerId === selectedEndpoints.brokerId
+        && currentPublicContext.configVersion === selectedEndpoints.configVersion
+        && currentPublicContext.apiBase === selectedEndpoints.apiBase
+        && currentPublicContext.feedWsBase === selectedEndpoints.feedWsBase
+        && currentPublicContext.feedStatusUrl === selectedEndpoints.feedStatusUrl
+        && (currentPublicContext.endpoints.tradeWsBase ?? '') === (selectedEndpoints.tradeWsBase ?? '')
+        && currentPublicContext.endpoints.servicesDomain === selectedEndpoints.servicesDomain
+          ? currentPublicContext
+          : undefined;
+      if (!matchingVerifiedContext) {
+        void getBrokerDirectoryForBroker(selectedEndpoints.brokerId).catch(() => null);
+      }
+
       // Step 3: Call loginAPI against the validated broker server URL.
       const response: any = await loginAPI(
         isOrrnnDemoLogin
@@ -1053,6 +1134,7 @@ function BrokerDetailInteractiveContent({
 
       // Step 6: Atomically commit the authenticated session (tokens, endpoints, and read-only investor flag).
       const committedSession = await commitBrokerSession({
+        ...(matchingVerifiedContext ? { verifiedContext: matchingVerifiedContext } : {}),
         session: {
           brokerId: selectedEndpoints.brokerId,
           accountLogin: savedLogin,
@@ -1231,11 +1313,11 @@ function BrokerDetailInteractiveContent({
           <Text style={styles.headerTitle} numberOfLines={1}>{selectedBrokerName}</Text>
         </View>
 
-        {/* Scrollable body with Android keyboard avoidance and iOS native keyboard insets */}
+        {/* Scrollable body: iOS uses native ScrollView keyboard insets; Android root padding is owned by AndroidKeyboardInsetHost */}
         <KeyboardAvoidingView
           style={styles.container}
-          enabled={Platform.OS !== 'ios'}
-          behavior={Platform.OS === 'ios' ? undefined : 'height'}
+          enabled={false}
+          behavior={undefined}
           keyboardVerticalOffset={0}
         >
           <ScrollView
@@ -1248,31 +1330,14 @@ function BrokerDetailInteractiveContent({
             keyboardShouldPersistTaps="always"
             contentContainerStyle={styles.scrollContent}
           >
-            {/* Selected broker account entry surface */}
-            <View style={styles.brokerSummaryCard}>
-              <View style={styles.brokerSummaryTop}>
-                <View style={[styles.brokerLogoMark, selectedBrokerLogoUrl ? styles.brokerLogoMarkTransparent : null]}>
-                  {selectedBrokerLogoUrl ? (
-                    <Image
-                      key={selectedBrokerLogoUrl}
-                      source={{ uri: selectedBrokerLogoUrl }}
-                      style={styles.brokerLogoImage}
-                      resizeMode="contain"
-                      resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
-                      accessibilityIgnoresInvertColors
-                    />
-                  ) : (
-                    <Text style={styles.brokerLogoText}>{brokerInitials}</Text>
-                  )}
-                </View>
-                <View style={styles.brokerSummaryBody}>
-                  <View style={styles.brokerKickerRow}>
-                    <Text style={styles.brokerEyebrow}>{t('Selected broker')}</Text>
-                  </View>
-                  <Text style={styles.brokerName} numberOfLines={1}>{selectedBrokerDisplayName}</Text>
-                </View>
-              </View>
-            </View>
+            {/* Selected broker account entry surface (memoized so typing Login/Password skips reconciling logo/header) */}
+            <BrokerSummaryCard
+              selectedBrokerLogoUrl={selectedBrokerLogoUrl}
+              brokerInitials={brokerInitials}
+              eyebrowLabel={t('Selected broker')}
+              selectedBrokerDisplayName={selectedBrokerDisplayName}
+              styles={styles}
+            />
 
             {/* New-account registration options (shown only when enabled by broker public config) */}
             {(showDemoSignUp || showRealSignUp) && (
@@ -1566,7 +1631,7 @@ function BrokerDetailInteractiveContent({
           <View
             style={[
               styles.modalOverlay,
-              Platform.OS === 'ios' && {
+              {
                 paddingTop: Math.max(24, insets.top + 12),
                 paddingBottom: Math.max(24, insets.bottom + 12),
                 paddingLeft: Math.max(24, insets.left + 16),
@@ -1581,7 +1646,7 @@ function BrokerDetailInteractiveContent({
               latencyLabel="brokerDetail.modal.dismiss"
               unstable_pressDelay={0}
             />
-            <View style={[styles.modalCard, Platform.OS === 'ios' && { maxHeight: '100%' }]}>
+            <View style={[styles.modalCard, { maxHeight: '100%' }]}>
               <ScrollView
                 bounces={false}
                 showsVerticalScrollIndicator={false}
@@ -1615,7 +1680,7 @@ function BrokerDetailInteractiveContent({
           <View
             style={[
               styles.modalOverlay,
-              Platform.OS === 'ios' && {
+              {
                 paddingTop: Math.max(24, insets.top + 12),
                 paddingBottom: Math.max(24, insets.bottom + 12),
                 paddingLeft: Math.max(24, insets.left + 16),
@@ -1630,7 +1695,7 @@ function BrokerDetailInteractiveContent({
               latencyLabel="brokerDetail.forgot.dismiss"
               unstable_pressDelay={0}
             />
-            <View style={[styles.forgotCard, Platform.OS === 'ios' && { maxHeight: '100%' }]}>
+            <View style={[styles.forgotCard, { maxHeight: '100%' }]}>
               <ScrollView
                 bounces={false}
                 showsVerticalScrollIndicator={false}

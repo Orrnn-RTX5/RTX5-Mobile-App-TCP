@@ -210,6 +210,26 @@ async function launch() {
     stdio: process.stdout.isTTY ? 'inherit' : ['inherit', 'pipe', 'pipe'],
   });
 
+  // Safely drains a fetch response stream without tripping Node 24 undici double-close races (ERR_INVALID_STATE).
+  const drainResponseBody = async (response) => {
+    const body = response?.body;
+    if (!body) return;
+    try {
+      for await (const _chunk of body) { /* drain without retaining the bundle */ }
+    } catch (err) {
+      try {
+        if (typeof body.cancel === 'function' && !body.locked) {
+          await body.cancel().catch(() => {});
+        }
+      } catch {
+        // Ignore stream cancellation races on Node 24 undici.
+      }
+      if (err?.code !== 'ERR_INVALID_STATE') {
+        throw err;
+      }
+    }
+  };
+
   // Pre-fetches the JS bundles locally from Metro so the first phone scan loads fast instead of timing out over tunnel.
   const prepareBundles = async (manifest, quiet = false) => {
     if (!manifest.launchAsset?.url) return;
@@ -221,10 +241,17 @@ async function launch() {
       const targetUrl = new URL(baseBundleUrl.toString());
       targetUrl.searchParams.set('platform', platform);
       const response = await fetch(targetUrl, { signal: AbortSignal.timeout(180000) });
-      if (!response.ok) throw new Error(`${platform} bundle failed (${response.status}).`);
-      if (response.body) {
-        for await (const chunk of response.body) { /* drain without retaining the bundle */ }
+      if (!response.ok) {
+        try {
+          if (typeof response.body?.cancel === 'function' && !response.body.locked) {
+            await response.body.cancel().catch(() => {});
+          }
+        } catch {
+          // Ignore stream cancellation races on error responses.
+        }
+        throw new Error(`${platform} bundle failed (${response.status}).`);
       }
+      await drainResponseBody(response);
 
       // If lazy bundling is enabled, also warm Expo Router's main entry chunk so navigation loads right away.
       if (targetUrl.searchParams.get('lazy') === 'true') {
@@ -233,8 +260,16 @@ async function launch() {
         qualifiedUrl.searchParams.set('modulesOnly', 'true');
         qualifiedUrl.searchParams.set('runModule', 'false');
         const qualifiedRes = await fetch(qualifiedUrl, { signal: AbortSignal.timeout(180000) }).catch(() => null);
-        if (qualifiedRes?.ok && qualifiedRes.body) {
-          for await (const chunk of qualifiedRes.body) { /* drain lazy chunk */ }
+        if (qualifiedRes?.ok) {
+          await drainResponseBody(qualifiedRes).catch(() => {});
+        } else {
+          try {
+            if (typeof qualifiedRes?.body?.cancel === 'function' && !qualifiedRes.body.locked) {
+              await qualifiedRes.body.cancel().catch(() => {});
+            }
+          } catch {
+            // Ignore stream cancellation races on lazy chunk warmup.
+          }
         }
       }
     };

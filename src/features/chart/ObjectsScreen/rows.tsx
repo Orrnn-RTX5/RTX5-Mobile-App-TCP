@@ -24,7 +24,7 @@ import type { ObjectsScreenStyles } from './styles';
  * A tappable row: coloured icon, title, description and an arrow. An optional thin line (divider)
  * is drawn under it to separate it from the next row.
  */
-export function ActionRow({
+export const ActionRow = React.memo(function ActionRow({
   label,
   description,
   accent,
@@ -70,12 +70,12 @@ export function ActionRow({
       {showDivider ? <View style={styles.panelDivider} /> : null}
     </>
   );
-}
+});
 
 /**
  * A row with a title, a description and an on/off switch.
  */
-export function ToggleRow({
+export const ToggleRow = React.memo(function ToggleRow({
   label,
   description,
   value,
@@ -107,4 +107,4 @@ export function ToggleRow({
       />
     </View>
   );
-}
+});

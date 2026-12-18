@@ -281,8 +281,11 @@ const createStyles = (isDark: boolean) =>
     },
 
     // Hidden layer: fully see-through (it stays mounted, see the file note).
+    // Elevation is also dropped to 0 while hidden so the retained invisible
+    // layer cannot keep an Android shadow pass alive on the RenderThread.
     layerHidden: {
       opacity: 0,
+      elevation: 0,
     },
 
     // The square box of the menu. Its top and left are set from the tap point.
@@ -1131,16 +1134,20 @@ function ChartTapRadialMenuComponent({
           top: renderedMenuPosition.top,
           left: renderedMenuPosition.left,
         },
+        // No elevation shadow pass while the retained menu is hidden.
+        { elevation: visible ? 121 : 0 },
         menuDragAnimatedStyle,
       ]}
     >
       {/* The part that grows and turns during the opening. */}
-      {/* Animate the complete ring and its icons as one Android hardware
-          texture. Transform-only motion avoids an extra fade/compositing pass
-          and keeps every option synchronized with the measured MT5 curve. */}
+      {/* Hardware texture stays permanently off: toggling it with visibility
+          allocated and freed an Android FBO on the chart RenderThread on
+          every tap, which risks libhwui teardown crashes. The transform-only
+          entrance runs on the normal layer and keeps every option
+          synchronized with the measured MT5 curve. */}
       <Animated.View
         accessibilityLabel={timeframeMenuLabel}
-        renderToHardwareTextureAndroid={visible}
+        renderToHardwareTextureAndroid={false}
         style={[
           styles.menuContent,
           {
@@ -1223,6 +1230,10 @@ function ChartTapRadialMenuComponent({
                 >
                   {/* The timeframe name. */}
                   <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    maxFontSizeMultiplier={1.2}
                     style={[
                       styles.timeframeText,
                       { color: mutedColor },

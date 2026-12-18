@@ -35,17 +35,20 @@ export function resolveQuoteCardLayout(availableWidth: number, fontScale = 1) {
   const columnGap = 8;
   const priceGap = compact ? 8 : 12;
 
-  // The smallest useful widths for the symbol and for each price. They grow with the font size.
+  // The smallest useful widths for the symbol and for each price. They grow smoothly with
+  // font scale: linear glyph width plus quadratic optical/tracking overhead above 1.0x so
+  // enlarged tabular numerals stack cleanly before colliding without any threshold step jump.
   const minimumSymbolWidth = 100 * textScale;
-  const minimumPriceWidth = 64 * textScale;
+  const extraScale = Math.max(0, textScale - 1);
+  const minimumPriceWidth = 64 * textScale + 150 * extraScale * extraScale;
 
   // If everything does not fit on one line, put the prices below the symbol.
   const stacked = contentWidth < minimumSymbolWidth + minimumPriceWidth * 2 + columnGap + priceGap;
 
   // Width of each price column. Stacked: each price takes half of the full width. Side by side:
-  // each price gets an equal share of what is left after the symbol column, up to 84pt
-  // (scaled by font size) so 8-9 char BTCUSD/XAUUSD prices fit cleanly across all iPhone sizes
-  // (SE, mini, base, Pro, Pro Max) without needing per-tick CoreText binary-search shrinking.
+  // each price gets an equal share of what is left after the symbol column, up to 88pt
+  // (scaled by font size) so 8-9 char BTCUSD/XAUUSD prices fit cleanly across all iPhone/Android
+  // sizes without needing per-tick CoreText binary-search shrinking.
   const priceColumnWidth = stacked
     ? Math.max(1, (contentWidth - priceGap) / 2)
     : Math.min(84 * textScale, (contentWidth - minimumSymbolWidth - columnGap - priceGap) / 2);

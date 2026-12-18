@@ -681,11 +681,10 @@ export const runPrefetchHistory = (
   // An accepted Quotes-row tap may finish this exact symbol/timeframe warm-up
   // while the ActionSheet is still open. Reuse that authoritative memory seed
   // when the user then chooses Chart instead of issuing the same REST request
-  // twice. The active Chart stream still starts its normal fresh-history load
-  // after synchronously painting this seed.
-  const memorySeed = candleMemoryCache.getCommittedHistory(normalizedSymbol, normalizedTimeframe);
-  if (memorySeed.length >= requestedLimit) {
-    return Promise.resolve(memorySeed.length);
+  // twice. Peek length directly to avoid cloning up to 2,500 bars just to check `.length`.
+  const memorySeedLength = candleMemoryCache.peekCommittedHistoryLength(normalizedSymbol, normalizedTimeframe);
+  if (memorySeedLength >= requestedLimit) {
+    return Promise.resolve(memorySeedLength);
   }
 
   const existing = manager.historyPrefetches.get(key);
@@ -711,7 +710,7 @@ export const runPrefetchHistory = (
       // empty chart so it paints now instead of after a second round trip.
       if (manager.historyPrefetches.get(key) !== prefetchRecord) {
         const deeperLanded =
-          candleMemoryCache.get(normalizedSymbol, normalizedTimeframe).length >= candles.length;
+          candleMemoryCache.peekLength(normalizedSymbol, normalizedTimeframe) >= candles.length;
         const supersededLiveEntry = manager.entries.get(key);
         if (
           deeperLanded ||

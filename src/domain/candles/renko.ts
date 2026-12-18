@@ -38,6 +38,17 @@ export const MAX_RENKO_BRICKS = 10_000;
 const DEFAULT_RENKO_PRICE_FRACTION = 0.001;
 const MIN_SYNTHETIC_TIME_STEP = 0.000001;
 const PRICE_PRECISION_DIGITS = 15;
+const MAX_WILDER_ATR_CACHE_ENTRIES = 16;
+const MAX_RENKO_PREFIX_CACHE_ENTRIES = 4;
+
+// Exact powers of 10 in IEEE-754 double precision (10^0 .. 10^22).
+const POW10_TABLE: readonly number[] = [
+  1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+  1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+];
+
+const POW10_SIG_LOW = POW10_TABLE[PRICE_PRECISION_DIGITS - 1]; // 1e14
+const POW10_SIG_HIGH = POW10_TABLE[PRICE_PRECISION_DIGITS]; // 1e15
 
 // Input candle shape accepted by the Renko builder (standard OHLCV fields).
 export type RenkoSourceCandle = Readonly<{
@@ -100,8 +111,52 @@ type CompletedRenkoRun = Readonly<{
 const isPositiveFiniteNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
 
-const normalizePrice = (value: number): number =>
-  Number.parseFloat(value.toPrecision(PRICE_PRECISION_DIGITS));
+// Fast arithmetic rounding to `PRICE_PRECISION_DIGITS` (15) significant figures,
+// avoiding per-brick `toPrecision()` string allocation + `Number.parseFloat()`.
+const normalizePrice = (value: number): number => {
+  if (value === 0) {
+    return 0;
+  }
+
+  if (!Number.isFinite(value)) {
+    return value;
+  }
+
+  const isNegative = value < 0;
+  const abs = isNegative ? -value : value;
+  const mag = Math.floor(Math.log10(abs));
+  let shift = PRICE_PRECISION_DIGITS - 1 - mag;
+
+  if (shift >= 0 && shift <= 22) {
+    let factor = POW10_TABLE[shift];
+    let scaled = abs * factor;
+
+    // Correct any 1-ULP `Math.log10` boundary drift so `scaled` sits in [1e14, 1e15).
+    if (scaled >= POW10_SIG_HIGH && shift > 0) {
+      shift -= 1;
+      factor = POW10_TABLE[shift];
+      scaled = abs * factor;
+    } else if (scaled < POW10_SIG_LOW && shift < 22) {
+      shift += 1;
+      factor = POW10_TABLE[shift];
+      scaled = abs * factor;
+    }
+
+    if (scaled >= POW10_SIG_LOW && scaled < POW10_SIG_HIGH) {
+      const rounded = Math.round(scaled) / factor;
+      return isNegative ? -rounded : rounded;
+    }
+  } else if (shift < 0 && -shift <= 22) {
+    const factor = POW10_TABLE[-shift];
+    const scaled = abs / factor;
+    if (scaled >= POW10_SIG_LOW && scaled < POW10_SIG_HIGH) {
+      const rounded = Math.round(scaled) * factor;
+      return isNegative ? -rounded : rounded;
+    }
+  }
+
+  return Number.parseFloat(value.toPrecision(PRICE_PRECISION_DIGITS));
+};
 
 const normalizeAtrPeriod = (value: number | undefined): number => {
   if (!isPositiveFiniteNumber(value)) {
@@ -162,15 +217,41 @@ const roundBrickSizeToIncrement = (
 // timestamp (keeping the latest), and returns them sorted oldest-to-newest.
 const normalizeSourceCandles = (
   candles: readonly RenkoSourceCandle[],
-): NormalizedRenkoSourceCandle[] => {
+): readonly NormalizedRenkoSourceCandle[] => {
   if (!Array.isArray(candles) || candles.length === 0) {
     return [];
+  }
+
+  // Fast path: live stream & history arrays are already valid, strictly sorted
+  // chronologically, and carry finite non-negative volumes. Verify in a single
+  // linear pass and return directly with zero Map/clone/sort allocations.
+  let previousTime = Number.NEGATIVE_INFINITY;
+  let allCanonical = true;
+  for (let index = 0; index < candles.length; index += 1) {
+    const candle = candles[index];
+    if (
+      !validateCandle(candle)
+      || candle.time <= previousTime
+      || typeof candle.volume !== 'number'
+      || !Number.isFinite(candle.volume)
+      || candle.volume < 0
+    ) {
+      allCanonical = false;
+      break;
+    }
+
+    previousTime = candle.time;
+  }
+
+  if (allCanonical) {
+    return candles as readonly NormalizedRenkoSourceCandle[];
   }
 
   // Drop malformed OHLC rows and keep only the newest row for each timestamp;
   // the brick builder must always receive one ordered canonical price path.
   const byTime = new Map<number, NormalizedRenkoSourceCandle>();
-  for (const candle of candles) {
+  for (let index = 0; index < candles.length; index += 1) {
+    const candle = candles[index];
     if (!validateCandle(candle)) {
       continue;
     }
@@ -191,13 +272,60 @@ const normalizeSourceCandles = (
   return Array.from(byTime.values()).sort((left, right) => left.time - right.time);
 };
 
-// True range includes overnight/session gaps from the prior close as well as
-// the candle's own high-low span, which keeps ATR sizing market-correct.
-const calculateTrueRanges = (candles: readonly NormalizedRenkoSourceCandle[]): number[] => {
-  const ranges: number[] = [];
-  let previousClose: number | null = null;
+type CachedWilderAtrEntry = Readonly<{
+  firstHigh: number;
+  firstLow: number;
+  midTime: number;
+  midHigh: number;
+  midLow: number;
+  midClose: number;
+  lastHigh: number;
+  lastLow: number;
+  atr: number;
+}>;
 
-  for (const candle of candles) {
+const wilderAtrCache = new Map<string, CachedWilderAtrEntry>();
+
+// Computes Wilder's ATR over `candles[0..completedCount - 1]` in a single pass
+// with zero intermediate array allocations, caching by `(completedCount, period,
+// firstTime, lastCompletedTime)` so live ticks on the forming candle hit O(1).
+const calculateCompletedWilderAtr = (
+  candles: readonly NormalizedRenkoSourceCandle[],
+  completedCount: number,
+  period: number,
+): number => {
+  if (completedCount <= 0) {
+    return 0;
+  }
+
+  const first = candles[0];
+  const lastCompleted = candles[completedCount - 1];
+  const mid = candles[completedCount >> 1];
+  const cacheKey = `${completedCount}:${period}:${first.time}:${lastCompleted.time}:${first.close}:${lastCompleted.close}`;
+  const cached = wilderAtrCache.get(cacheKey);
+  if (
+    cached
+    && cached.firstHigh === first.high
+    && cached.firstLow === first.low
+    && cached.midTime === mid.time
+    && cached.midHigh === mid.high
+    && cached.midLow === mid.low
+    && cached.midClose === mid.close
+    && cached.lastHigh === lastCompleted.high
+    && cached.lastLow === lastCompleted.low
+  ) {
+    return cached.atr;
+  }
+
+  let previousClose: number | null = null;
+  let validCount = 0;
+  let initialSum = 0;
+  let atr = 0;
+
+  // True range includes overnight/session gaps from the prior close as well as
+  // the candle's own high-low span, which keeps ATR sizing market-correct.
+  for (let index = 0; index < completedCount; index += 1) {
+    const candle = candles[index];
     const candleRange = candle.high - candle.low;
     const trueRange = previousClose === null
       ? candleRange
@@ -207,33 +335,48 @@ const calculateTrueRanges = (candles: readonly NormalizedRenkoSourceCandle[]): n
           Math.abs(candle.low - previousClose),
         );
 
-    if (Number.isFinite(trueRange) && trueRange >= 0) {
-      ranges.push(trueRange);
+    previousClose = candle.close;
+    if (!Number.isFinite(trueRange) || trueRange < 0) {
+      continue;
     }
 
-    previousClose = candle.close;
+    validCount += 1;
+    if (validCount <= period) {
+      initialSum += trueRange;
+      if (validCount === period) {
+        atr = initialSum / period;
+      }
+    } else {
+      atr = (atr * (period - 1) + trueRange) / period;
+    }
   }
 
-  return ranges;
-};
+  const resolvedAtr = validCount === 0
+    ? 0
+    : validCount < period
+      ? initialSum / validCount
+      : atr;
 
-// Seed ATR with the initial simple average, then apply Wilder's smoothing to
-// each remaining range so recent volatility changes the grid gradually.
-const calculateWilderAtr = (trueRanges: readonly number[], period: number): number => {
-  if (trueRanges.length === 0) {
-    return 0;
+  if (wilderAtrCache.size >= MAX_WILDER_ATR_CACHE_ENTRIES) {
+    const oldestKey = wilderAtrCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      wilderAtrCache.delete(oldestKey);
+    }
   }
 
-  const initialCount = Math.min(period, trueRanges.length);
-  let atr = trueRanges
-    .slice(0, initialCount)
-    .reduce((sum, range) => sum + range, 0) / initialCount;
+  wilderAtrCache.set(cacheKey, {
+    firstHigh: first.high,
+    firstLow: first.low,
+    midTime: mid.time,
+    midHigh: mid.high,
+    midLow: mid.low,
+    midClose: mid.close,
+    lastHigh: lastCompleted.high,
+    lastLow: lastCompleted.low,
+    atr: resolvedAtr,
+  });
 
-  for (let index = initialCount; index < trueRanges.length; index += 1) {
-    atr = (atr * (period - 1) + trueRanges[index]) / period;
-  }
-
-  return atr;
+  return resolvedAtr;
 };
 
 const resolveRenkoBrickSizeFromNormalized = (
@@ -249,9 +392,8 @@ const resolveRenkoBrickSizeFromNormalized = (
 
   // The final source candle is the live/forming candle in the chart pipeline.
   // Excluding it keeps the automatic box size stable while its close changes.
-  const completedCandles = candles.length > 1 ? candles.slice(0, -1) : candles;
-  const trueRanges = calculateTrueRanges(completedCandles);
-  const averageTrueRange = calculateWilderAtr(trueRanges, period);
+  const completedCount = candles.length > 1 ? candles.length - 1 : candles.length;
+  const averageTrueRange = calculateCompletedWilderAtr(candles, completedCount, period);
 
   if (isPositiveFiniteNumber(averageTrueRange)) {
     return {
@@ -344,13 +486,16 @@ const getStrictTimeStep = (time: number): number =>
 
 // Assigns unique, strictly increasing `time` keys to draft bricks so multiple
 // bricks generated from one candle can coexist on Lightweight Charts' time axis.
-const assignSyntheticTimes = (drafts: readonly DraftRenkoBrick[]): RenkoBrick[] => {
+const assignSyntheticTimesFrom = (
+  drafts: readonly DraftRenkoBrick[],
+  initialPreviousTime: number,
+  target: RenkoBrick[],
+): number => {
   if (drafts.length === 0) {
-    return [];
+    return initialPreviousTime;
   }
 
-  const result: RenkoBrick[] = [];
-  let previousTime = Number.NEGATIVE_INFINITY;
+  let previousTime = initialPreviousTime;
   let groupStart = 0;
 
   while (groupStart < drafts.length) {
@@ -369,20 +514,142 @@ const assignSyntheticTimes = (drafts: readonly DraftRenkoBrick[]): RenkoBrick[] 
     const fixedStep = getStrictTimeStep(sourceTime);
 
     for (let index = 0; index < count; index += 1) {
+      const draft = drafts[groupStart + index];
       const proposedTime = sourceTime + fixedStep * index;
       const strictStep = getStrictTimeStep(previousTime);
       const time = Number.isFinite(previousTime)
         ? Math.max(proposedTime, previousTime + strictStep)
         : proposedTime;
 
-      result.push({ ...drafts[groupStart + index], time });
+      target.push({
+        time,
+        sourceTime: draft.sourceTime,
+        open: draft.open,
+        high: draft.high,
+        low: draft.low,
+        close: draft.close,
+        volume: draft.volume,
+        isProjection: draft.isProjection,
+      });
       previousTime = time;
     }
 
     groupStart = groupEnd;
   }
 
+  return previousTime;
+};
+
+const assignSyntheticTimes = (drafts: readonly DraftRenkoBrick[]): RenkoBrick[] => {
+  if (drafts.length === 0) {
+    return [];
+  }
+
+  const result: RenkoBrick[] = [];
+  assignSyntheticTimesFrom(drafts, Number.NEGATIVE_INFINITY, result);
   return result;
+};
+
+type RenkoPrefixCacheEntry = {
+  brickSize: number;
+  priceTolerance: number;
+  prefixCandles: readonly NormalizedRenkoSourceCandle[];
+  prefixCount: number;
+  lastClose: number;
+  direction: RenkoDirection;
+  completedRuns: CompletedRenkoRun[];
+  totalCompletedBricks: number;
+  prefixBricks: RenkoBrick[] | null;
+  lastPrefixBrickTime: number;
+};
+
+const renkoPrefixCache: RenkoPrefixCacheEntry[] = [];
+
+const doesRenkoPrefixMatch = (
+  sourceCandles: readonly NormalizedRenkoSourceCandle[],
+  cached: RenkoPrefixCacheEntry,
+  brickSize: number,
+  priceTolerance: number,
+): boolean => {
+  const prefixCount = cached.prefixCount;
+  if (
+    cached.brickSize !== brickSize
+    || cached.priceTolerance !== priceTolerance
+    || prefixCount <= 0
+    || prefixCount >= sourceCandles.length
+  ) {
+    return false;
+  }
+
+  const cachedCandles = cached.prefixCandles;
+
+  // Quick O(1) rejection at boundaries and midpoint before full verification.
+  const lastIndex = prefixCount - 1;
+  const midIndex = prefixCount >> 1;
+  const s0 = sourceCandles[0];
+  const c0 = cachedCandles[0];
+  if (s0 !== c0 && (s0.time !== c0.time || s0.close !== c0.close || s0.volume !== c0.volume)) {
+    return false;
+  }
+
+  const sLast = sourceCandles[lastIndex];
+  const cLast = cachedCandles[lastIndex];
+  if (
+    sLast !== cLast
+    && (sLast.time !== cLast.time || sLast.close !== cLast.close || sLast.volume !== cLast.volume)
+  ) {
+    return false;
+  }
+
+  const sMid = sourceCandles[midIndex];
+  const cMid = cachedCandles[midIndex];
+  if (
+    sMid !== cMid
+    && (sMid.time !== cMid.time || sMid.close !== cMid.close || sMid.volume !== cMid.volume)
+  ) {
+    return false;
+  }
+
+  for (let index = 1; index < lastIndex; index += 1) {
+    const source = sourceCandles[index];
+    const cachedCandle = cachedCandles[index];
+    if (source === cachedCandle) {
+      continue;
+    }
+
+    if (
+      source.time !== cachedCandle.time
+      || source.close !== cachedCandle.close
+      || source.volume !== cachedCandle.volume
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const materializeRunsToDrafts = (
+  runs: readonly CompletedRenkoRun[],
+  startRunIndex: number,
+  brickSize: number,
+  target: DraftRenkoBrick[],
+): void => {
+  for (let runIndex = startRunIndex; runIndex < runs.length; runIndex += 1) {
+    const run = runs[runIndex];
+    for (let index = 0; index < run.count; index += 1) {
+      const stepsFromEnd = run.count - 1 - index;
+      const close = normalizePrice(
+        run.finalClose - run.direction * brickSize * stepsFromEnd,
+      );
+
+      const open = index === 0
+        ? run.firstOpen
+        : normalizePrice(close - run.direction * brickSize);
+
+      target.push(makeDraftBrick(run.source, open, close, false));
+    }
+  }
 };
 
 /**
@@ -412,15 +679,13 @@ export const buildRenkoBricks = (
 
   const includeProjection = options.includeProjection !== false;
   const completedBrickLimit = Math.max(0, MAX_RENKO_BRICKS - (includeProjection ? 1 : 0));
-  const completedRuns: CompletedRenkoRun[] = [];
-  let lastClose = normalizePrice(sourceCandles[0].close);
-  let direction: RenkoDirection = 0;
+  const firstClose = normalizePrice(sourceCandles[0].close);
 
   // Floating-point prices can land microscopically below an exact box edge.
   // This tolerance accepts the intended threshold without inventing a box.
   const priceTolerance = Math.max(
     brickSize * 1e-10,
-    Math.abs(lastClose) * Number.EPSILON * 8,
+    Math.abs(firstClose) * Number.EPSILON * 8,
     Number.EPSILON,
   );
 
@@ -437,64 +702,109 @@ export const buildRenkoBricks = (
     return Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, rawCount));
   };
 
-  const appendCompletedRun = (
-    source: NormalizedRenkoSourceCandle,
-    firstOpen: number,
-    firstClose: number,
-    nextDirection: Exclude<RenkoDirection, 0>,
-    count: number,
-    terminalPrice: number,
-  ): void => {
-    if (count <= 0) {
-      return;
+  // Attempt incremental prefix reuse over the completed prefix `0..length - 2`.
+  // When only the live forming candle changed (or a new bar appended), we skip
+  // recomputing and re-materializing all earlier completed history bricks.
+  const prefixTargetCount = sourceCandles.length - 1;
+  let matchedCacheIndex = -1;
+  if (prefixTargetCount >= 1) {
+    for (let index = 0; index < renkoPrefixCache.length; index += 1) {
+      if (doesRenkoPrefixMatch(sourceCandles, renkoPrefixCache[index], brickSize, priceTolerance)) {
+        matchedCacheIndex = index;
+        break;
+      }
     }
+  }
 
-    // Store long same-direction moves as compact runs first. Materializing
-    // individual boxes later lets us enforce the global output limit safely.
-    const rawFinalClose = firstClose + nextDirection * brickSize * (count - 1);
-    const finalClose = normalizePrice(
-      Number.isFinite(rawFinalClose) ? rawFinalClose : terminalPrice,
-    );
+  let matchedEntry: RenkoPrefixCacheEntry | null = null;
+  if (matchedCacheIndex >= 0) {
+    matchedEntry = renkoPrefixCache[matchedCacheIndex];
+    if (matchedCacheIndex > 0) {
+      renkoPrefixCache.splice(matchedCacheIndex, 1);
+      renkoPrefixCache.unshift(matchedEntry);
+    }
+  }
 
-    completedRuns.push({
-      source,
-      firstOpen: normalizePrice(firstOpen),
-      firstClose: normalizePrice(firstClose),
-      direction: nextDirection,
-      count,
-      finalClose,
-    });
+  let lastClose = matchedEntry ? matchedEntry.lastClose : firstClose;
+  let direction: RenkoDirection = matchedEntry ? matchedEntry.direction : 0;
+  let prefixRuns: CompletedRenkoRun[];
+  let prefixTotalCompletedBricks: number;
+  let prefixBricks: RenkoBrick[] | null;
+  let lastPrefixBrickTime: number;
+  let prefixStartIndex: number;
 
-    lastClose = finalClose;
-    direction = nextDirection;
-  };
+  if (matchedEntry) {
+    prefixRuns = matchedEntry.completedRuns;
+    prefixTotalCompletedBricks = matchedEntry.totalCompletedBricks;
+    prefixBricks = matchedEntry.prefixBricks;
+    lastPrefixBrickTime = matchedEntry.lastPrefixBrickTime;
+    prefixStartIndex = matchedEntry.prefixCount;
+  } else {
+    prefixRuns = [];
+    prefixTotalCompletedBricks = 0;
+    prefixBricks = null;
+    lastPrefixBrickTime = Number.NEGATIVE_INFINITY;
+    prefixStartIndex = 1;
+  }
 
-  // Renko reacts only to source closes: continuations need one box of movement;
-  // direction changes need two boxes so the prior body is not overlapped.
-  for (let candleIndex = 1; candleIndex < sourceCandles.length; candleIndex += 1) {
-    const source = sourceCandles[candleIndex];
+  const processCandleIntoRuns = (
+    source: NormalizedRenkoSourceCandle,
+    runsTarget: CompletedRenkoRun[],
+  ): number => {
     const price = source.close;
+    let addedCount = 0;
+
+    const pushRun = (
+      firstOpen: number,
+      firstCloseValue: number,
+      nextDirection: Exclude<RenkoDirection, 0>,
+      count: number,
+    ): void => {
+      if (count <= 0) {
+        return;
+      }
+
+      // Store long same-direction moves as compact runs first. Materializing
+      // individual boxes later lets us enforce the global output limit safely.
+      const rawFinalClose = firstCloseValue + nextDirection * brickSize * (count - 1);
+      const finalClose = normalizePrice(
+        Number.isFinite(rawFinalClose) ? rawFinalClose : price,
+      );
+
+      runsTarget.push({
+        source,
+        firstOpen: normalizePrice(firstOpen),
+        firstClose: normalizePrice(firstCloseValue),
+        direction: nextDirection,
+        count,
+        finalClose,
+      });
+
+      lastClose = finalClose;
+      direction = nextDirection;
+      addedCount = count;
+    };
 
     if (direction === 0) {
       const upwardCount = resolveCompletedBoxCount(price - lastClose);
       if (upwardCount > 0) {
-        appendCompletedRun(source, lastClose, lastClose + brickSize, 1, upwardCount, price);
-        continue;
+        pushRun(lastClose, lastClose + brickSize, 1, upwardCount);
+        return addedCount;
       }
 
       const downwardCount = resolveCompletedBoxCount(lastClose - price);
       if (downwardCount > 0) {
-        appendCompletedRun(source, lastClose, lastClose - brickSize, -1, downwardCount, price);
+        pushRun(lastClose, lastClose - brickSize, -1, downwardCount);
       }
 
-      continue;
+      return addedCount;
     }
 
     if (direction === 1) {
       const continuationCount = resolveCompletedBoxCount(price - lastClose);
       if (continuationCount > 0) {
-        appendCompletedRun(source, lastClose, lastClose + brickSize, 1, continuationCount, price);
-        continue;
+        pushRun(lastClose, lastClose + brickSize, 1, continuationCount);
+        return addedCount;
       }
 
       const reversalCount = resolveCompletedBoxCount(lastClose - price) - 1;
@@ -502,45 +812,153 @@ export const buildRenkoBricks = (
         // A traditional reversal skips the previous brick's body. The first
         // opposite brick is still exactly one box tall, but it opens one box
         // away from the last close and requires a full two-box move to close.
-        appendCompletedRun(
-          source,
-          lastClose - brickSize,
-          lastClose - 2 * brickSize,
-          -1,
-          reversalCount,
-          price,
-        );
+        pushRun(lastClose - brickSize, lastClose - 2 * brickSize, -1, reversalCount);
       }
 
-      continue;
+      return addedCount;
     }
 
     const continuationCount = resolveCompletedBoxCount(lastClose - price);
     if (continuationCount > 0) {
-      appendCompletedRun(source, lastClose, lastClose - brickSize, -1, continuationCount, price);
-      continue;
+      pushRun(lastClose, lastClose - brickSize, -1, continuationCount);
+      return addedCount;
     }
 
     const reversalCount = resolveCompletedBoxCount(price - lastClose) - 1;
     if (reversalCount > 0) {
-      appendCompletedRun(
-        source,
-        lastClose + brickSize,
-        lastClose + 2 * brickSize,
-        1,
-        reversalCount,
-        price,
+      pushRun(lastClose + brickSize, lastClose + 2 * brickSize, 1, reversalCount);
+    }
+
+    return addedCount;
+  };
+
+  // Advance completed prefix `prefixStartIndex .. prefixTargetCount - 1`.
+  const initialPrefixRunCount = prefixRuns.length;
+  for (let candleIndex = prefixStartIndex; candleIndex < prefixTargetCount; candleIndex += 1) {
+    const added = processCandleIntoRuns(sourceCandles[candleIndex], prefixRuns);
+    if (added > 0) {
+      prefixTotalCompletedBricks = Math.min(
+        Number.MAX_SAFE_INTEGER,
+        prefixTotalCompletedBricks + added,
       );
     }
   }
 
-  // Retain the newest completed boxes when an extreme history exceeds the
-  // safety cap, while reserving one slot for the live projection below.
+  // Materialize & cache completed prefix bricks when within the safety cap so
+  // subsequent live ticks only materialize the final forming candle's tail.
+  if (prefixTargetCount >= 1) {
+    if (prefixTotalCompletedBricks <= MAX_RENKO_BRICKS) {
+      if (prefixBricks === null) {
+        const prefixDrafts: DraftRenkoBrick[] = [];
+        materializeRunsToDrafts(prefixRuns, 0, brickSize, prefixDrafts);
+        prefixBricks = [];
+        lastPrefixBrickTime = assignSyntheticTimesFrom(
+          prefixDrafts,
+          Number.NEGATIVE_INFINITY,
+          prefixBricks,
+        );
+      } else if (prefixRuns.length > initialPrefixRunCount) {
+        const addedPrefixDrafts: DraftRenkoBrick[] = [];
+        materializeRunsToDrafts(prefixRuns, initialPrefixRunCount, brickSize, addedPrefixDrafts);
+        lastPrefixBrickTime = assignSyntheticTimesFrom(
+          addedPrefixDrafts,
+          lastPrefixBrickTime,
+          prefixBricks,
+        );
+      }
+    } else {
+      prefixBricks = null;
+      lastPrefixBrickTime = Number.NEGATIVE_INFINITY;
+    }
+
+    if (matchedEntry) {
+      if (matchedEntry.prefixCount !== prefixTargetCount) {
+        matchedEntry.prefixCandles = sourceCandles.slice(0, prefixTargetCount);
+        matchedEntry.prefixCount = prefixTargetCount;
+        matchedEntry.lastClose = lastClose;
+        matchedEntry.direction = direction;
+        matchedEntry.totalCompletedBricks = prefixTotalCompletedBricks;
+        matchedEntry.prefixBricks = prefixBricks;
+        matchedEntry.lastPrefixBrickTime = lastPrefixBrickTime;
+      }
+    } else {
+      renkoPrefixCache.unshift({
+        brickSize,
+        priceTolerance,
+        prefixCandles: sourceCandles.slice(0, prefixTargetCount),
+        prefixCount: prefixTargetCount,
+        lastClose,
+        direction,
+        completedRuns: prefixRuns,
+        totalCompletedBricks: prefixTotalCompletedBricks,
+        prefixBricks,
+        lastPrefixBrickTime,
+      });
+
+      if (renkoPrefixCache.length > MAX_RENKO_PREFIX_CACHE_ENTRIES) {
+        renkoPrefixCache.pop();
+      }
+    }
+  }
+
+  // Process the final (live/forming) candle into a separate tail runs list so
+  // the cached completed prefix remains immutable across live close updates.
+  const tailRuns: CompletedRenkoRun[] = [];
+  let tailCompletedBricks = 0;
+  if (sourceCandles.length > 1) {
+    tailCompletedBricks = processCandleIntoRuns(
+      sourceCandles[sourceCandles.length - 1],
+      tailRuns,
+    );
+  }
+
+  const totalCompletedBricks = Math.min(
+    Number.MAX_SAFE_INTEGER,
+    prefixTotalCompletedBricks + tailCompletedBricks,
+  );
+
+  // Fast path: cached prefix bricks + tail fit within `completedBrickLimit`.
+  if (prefixBricks !== null && totalCompletedBricks <= completedBrickLimit) {
+    const tailDrafts: DraftRenkoBrick[] = [];
+    if (tailRuns.length > 0) {
+      materializeRunsToDrafts(tailRuns, 0, brickSize, tailDrafts);
+    }
+
+    if (includeProjection) {
+      // Keep one forming box whose close equals the newest market price. This is
+      // what keeps the Renko chart and its live price line visually synchronized.
+      const latestSource = sourceCandles[sourceCandles.length - 1];
+      tailDrafts.push(makeDraftBrick(
+        latestSource,
+        resolveProjectionOpen(lastClose, direction, latestSource.close, brickSize),
+        latestSource.close,
+        true,
+      ));
+    }
+
+    const result = prefixBricks.slice();
+    if (tailDrafts.length > 0) {
+      assignSyntheticTimesFrom(tailDrafts, lastPrefixBrickTime, result);
+    }
+
+    return result;
+  }
+
+  // Fallback path (single-candle series or extreme move exceeding MAX_RENKO_BRICKS):
+  // Retain the newest completed boxes while reserving one slot for the projection.
   const drafts: DraftRenkoBrick[] = [];
   const retainedRuns: Array<Readonly<{ run: CompletedRenkoRun; startIndex: number }>> = [];
   let remainingCompletedCapacity = completedBrickLimit;
-  for (let runIndex = completedRuns.length - 1; runIndex >= 0 && remainingCompletedCapacity > 0; runIndex -= 1) {
-    const run = completedRuns[runIndex];
+
+  for (let runIndex = tailRuns.length - 1; runIndex >= 0 && remainingCompletedCapacity > 0; runIndex -= 1) {
+    const run = tailRuns[runIndex];
+    const retainedCount = Math.min(run.count, remainingCompletedCapacity);
+    retainedRuns.push({ run, startIndex: run.count - retainedCount });
+    remainingCompletedCapacity -= retainedCount;
+  }
+
+  for (let runIndex = prefixRuns.length - 1; runIndex >= 0 && remainingCompletedCapacity > 0; runIndex -= 1) {
+    const run = prefixRuns[runIndex];
     const retainedCount = Math.min(run.count, remainingCompletedCapacity);
     retainedRuns.push({ run, startIndex: run.count - retainedCount });
     remainingCompletedCapacity -= retainedCount;

@@ -17,8 +17,9 @@ test('TradePositionRow fixes right-swipe shrinking, close velocity, mid-drag mou
   assert.match(rowSource, /event\.velocityX > TRADE_ROW_SWIPE_CLOSE_VELOCITY_X/);
   assert.match(rowSource, /event\.velocityX < TRADE_ROW_SWIPE_OPEN_VELOCITY_X/);
 
-  // No mid-drag lazy mount race on active rows
-  assert.doesNotMatch(rowSource, /overlayMounted/);
+  // Lazy-mounted swipe overlay mounts immediately on gesture start and only unmounts after close settles (RAM-safe with no mid-drag unmount race)
+  assert.match(rowSource, /const handleSwipeGestureStart = useCallback\(\(\) => \{\s*setOverlayMounted\(true\);/);
+  assert.match(rowSource, /const markOverlayClosed = useCallback\(\(\) => \{\s*setOverlayMounted\(false\);/);
 
   // Smooth UI-thread re-grab on both iOS and Android: cancelAnimation + startDragX subtraction + completion-callback close state
   assert.match(rowSource, /cancelAnimation\(translateX\)/);

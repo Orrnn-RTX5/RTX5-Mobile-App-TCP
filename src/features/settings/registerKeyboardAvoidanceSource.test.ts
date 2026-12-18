@@ -27,7 +27,8 @@ test('register demo form scrolls the focused lower fields above the keyboard', (
   assert.match(source, /const scrollViewRef = React\.useRef<React\.ElementRef<typeof ScrollView> \| null>\(null\)/);
   assert.match(source, /const fieldYPositionsRef = React\.useRef<Partial<Record<RegisterFieldKey, number>>>\(\{\}\)/);
   assert.match(source, /const fieldFocusTimerRef = React\.useRef<ReturnType<typeof setTimeout> \| null>\(null\)/);
-  assert.match(source, /behavior=\{Platform\.OS === 'ios' \? 'padding' : 'height'\}/);
+  assert.match(source, /behavior=\{Platform\.OS === 'ios' \? 'padding' : undefined\}/);
+  assert.match(source, /enabled=\{Platform\.OS === 'ios'\}/);
   assert.match(source, /ref=\{scrollViewRef\}/);
   assert.match(source, /keyboardDismissMode=\{Platform\.OS === 'ios' \? 'interactive' : 'on-drag'\}/);
   assert.match(source, /paddingBottom: REGISTER_KEYBOARD_BOTTOM_PADDING/);

@@ -114,11 +114,31 @@ function defaultLoadHaptics() {
 
 function defaultLoadNotifications() {
   try {
+    // Skip evaluating `expo-notifications` in Expo Go (SDK 53+ warns on import while
+    // keeping native stub modules registered); preserve full scheduling in bare/standalone builds.
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const constantsMod = require('expo-constants') as {
+        default?: { executionEnvironment?: unknown; appOwnership?: unknown };
+        executionEnvironment?: unknown;
+        appOwnership?: unknown;
+      } | undefined;
+      const constantsRoot = constantsMod?.default ?? constantsMod;
+      if (
+        constantsRoot?.executionEnvironment === 'storeClient' ||
+        constantsRoot?.appOwnership === 'expo'
+      ) {
+        return null;
+      }
+    } catch {
+      // Ignore missing expo-constants in non-Expo test runtimes.
+    }
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const expoCore = require('expo-modules-core') as { requireOptionalNativeModule?: (name: string) => unknown } | undefined;
     if (
       typeof expoCore?.requireOptionalNativeModule === 'function' &&
       (
+        expoCore.requireOptionalNativeModule('ExpoGo') ||
         !expoCore.requireOptionalNativeModule('ExpoNotificationsHandlerModule') ||
         !expoCore.requireOptionalNativeModule('ExpoNotificationScheduler')
       )

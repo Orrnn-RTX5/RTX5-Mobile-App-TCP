@@ -74,6 +74,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Platform, View } from 'react-native';
 import { WebView, type WebViewProps } from 'react-native-webview';
 import { useLiveCandles } from '../../../domain/candles/hooks/useLiveCandles';
+import { isStructurallyValidCandle } from '../../../domain/candles/core/candles';
 import { ChartColorsConfig, ChartDisplaySettings } from '../../../state/userPreferences';
 import { useInstrumentMeta } from '../../../query/instruments';
 import { useAppForeground } from '../../../hooks/useAppForeground';
@@ -100,7 +101,7 @@ import {
   resolveAreaChartDirection,
 } from '../areaChartDirection';
 import { LIGHTWEIGHT_CHARTS_JS } from '../rendering/lightweightChartsBundle';
-import { compactWebViewHtml } from '../rendering/compactWebViewHtml';
+import { compactInlineJs, compactWebViewHtml } from '../rendering/compactWebViewHtml';
 import type { QuoteItem } from '../../../domain/tradingModels';
 import {
   useActiveBrokerCredentialScopeKey,
@@ -163,16 +164,19 @@ const IOS_ONLY_PREVIEW_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
 // string in RAM before a split chart or settings preview is ever opened.
 let cachedPreviewHtml: string | null = null;
 let cachedLightweightPreviewHtml: string | null = null;
+let cachedLazyDrawingToolsJs: string | null = null;
 let activePreviewMountCount = 0;
 registerMemoryPressureListener((reason) => {
   if (reason === 'memoryWarning') {
     cachedPreviewHtml = null;
     cachedLightweightPreviewHtml = null;
+    cachedLazyDrawingToolsJs = null;
     return;
   }
   if (reason === 'background' || reason === 'manual') {
     cachedPreviewHtml = null;
     cachedLightweightPreviewHtml = null;
+    cachedLazyDrawingToolsJs = null;
   }
 });
 function buildPreviewHtml(includeDrawingTools: boolean): string {
@@ -181,7 +185,7 @@ function buildPreviewHtml(includeDrawingTools: boolean): string {
 <html>
 <head>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-    <script>(function(){try{var d=window.devicePixelRatio;if(typeof d==='number'&&d>2){Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:function(){return 2;}});}}catch(_dprErr){}try{var blockIosPageZoom=function(e){if(e&&typeof e.preventDefault==='function')e.preventDefault();};document.addEventListener('gesturestart',blockIosPageZoom,{passive:false});document.addEventListener('gesturechange',blockIosPageZoom,{passive:false});}catch(_gErr){}})();</script>
+    <script>(function(){try{if(typeof window.queueMicrotask!=='function'){window.queueMicrotask=function(fn){Promise.resolve().then(fn);};}}catch(_qmErr){}try{if(typeof String.prototype.padStart!=='function'){String.prototype.padStart=function(len,pad){var s=String(this);len=len>>0;if(s.length>=len)return s;pad=String(typeof pad!=='undefined'?pad:' ');if(!pad)return s;var needed=len-s.length;while(pad.length<needed){pad+=pad;}return pad.slice(0,needed)+s;};}}catch(_psErr){}try{var d=window.devicePixelRatio;var realDpr=(typeof d==='number'&&isFinite(d)&&d>0)?d:1;window.__rtx5RealDpr=realDpr;var MAX_CANVAS_BACKING_PIXELS=2400000;var computeEffectiveDpr=function(){var vw=Math.max(1,(window.innerWidth||0)||(document.documentElement&&document.documentElement.clientWidth)||390);var vh=Math.max(1,(window.innerHeight||0)||(document.documentElement&&document.documentElement.clientHeight)||720);return Math.max(1,Math.min(realDpr,Math.sqrt(MAX_CANVAS_BACKING_PIXELS/Math.max(1,vw*vh))));};Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:computeEffectiveDpr});}catch(_dprErr){}try{var blockIosPageZoom=function(e){if(e&&typeof e.preventDefault==='function')e.preventDefault();};document.addEventListener('gesturestart',blockIosPageZoom,{passive:false});document.addEventListener('gesturechange',blockIosPageZoom,{passive:false});}catch(_gErr){}})();</script>
     <script>${VALUE_BASED_PRICE_WEBVIEW_JS}</script>
     <script>${LIGHTWEIGHT_CHARTS_JS}</script>
     <script>${RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS}</script>
@@ -214,6 +218,52 @@ function buildPreviewHtml(includeDrawingTools: boolean): string {
       window._chartType = 'candles';
       window._previewDataContextKey = '';
       window._previewDataGeneration = 0;
+
+      // Unified single-flight RAF dispatcher shared by right price axis, axis dividers,
+      // and trade overlay layers so each scroll/pan/tick frame executes ONE RAF callback
+      // with keyed dirty tasks instead of three competing requestAnimationFrame loops.
+      (function() {
+        var pendingTasks = Object.create(null);
+        var pendingKeys = [];
+        var activeFns = [];
+        var frameId = 0;
+
+        function flushPreviewFrame() {
+          frameId = 0;
+          var count = pendingKeys.length;
+          if (count === 0) return;
+          activeFns.length = 0;
+          for (var i = 0; i < count; i += 1) {
+            var key = pendingKeys[i];
+            var fn = pendingTasks[key];
+            pendingTasks[key] = undefined;
+            if (typeof fn === 'function') {
+              activeFns.push(fn);
+            }
+          }
+          pendingKeys.length = 0;
+          for (var j = 0; j < activeFns.length; j += 1) {
+            try { activeFns[j](); } catch (_previewFrameErr) {}
+          }
+          activeFns.length = 0;
+        }
+
+        window.__rtx5SchedulePreviewFrame = function(taskKey, fn) {
+          if (!taskKey || typeof fn !== 'function') return;
+          if (pendingTasks[taskKey] === undefined) {
+            pendingKeys.push(taskKey);
+          }
+          pendingTasks[taskKey] = fn;
+          if (!frameId) {
+            frameId = requestAnimationFrame(flushPreviewFrame);
+          }
+        };
+
+        window.__rtx5CancelPreviewFrame = function(taskKey) {
+          if (!taskKey) return;
+          pendingTasks[taskKey] = undefined;
+        };
+      })();
 
 ${LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT}
 ${LIVE_CHART_PREVIEW_TIME_AXIS_SCRIPT}
@@ -253,6 +303,11 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
       var lastChartHostHeight = 0;
       var hostPreferredWidth = 0;
       var hostPreferredHeight = 0;
+      var isAndroidWebView = typeof navigator !== 'undefined' && !!navigator && /Android/i.test(navigator.userAgent || '');
+      var _previewCollapsedForHiddenAndroid = false;
+      var _collapsedPreviewW = 0;
+      var _collapsedPreviewH = 0;
+      var _collapsedPreviewRange = null;
 
       function resolvePreviewHostDimensions(preferredWidth, preferredHeight) {
         if (typeof preferredWidth === 'number' && isFinite(preferredWidth) && preferredWidth > 0) {
@@ -279,6 +334,14 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
       function resizeChartToHost(preferredWidth, preferredHeight) {
         var dims = resolvePreviewHostDimensions(preferredWidth, preferredHeight);
         if (!chart || !chartHost) return;
+        if (
+          typeof _previewCollapsedForHiddenAndroid !== 'undefined' &&
+          _previewCollapsedForHiddenAndroid &&
+          (typeof document === 'undefined' || !document.hidden) &&
+          typeof window.restoreHiddenAndroidPreviewCanvas === 'function'
+        ) {
+          window.restoreHiddenAndroidPreviewCanvas();
+        }
         var rawWidth = dims.rawWidth;
         var rawHeight = dims.rawHeight;
         var width = Math.max(1, rawWidth);
@@ -304,6 +367,9 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
         if (typeof notifyPreviewPriceScaleResized === 'function') {
           try { notifyPreviewPriceScaleResized(); } catch (_error) {}
         }
+        if (typeof invalidatePreviewCountdownAxisMetricsCache === 'function') {
+          try { invalidatePreviewCountdownAxisMetricsCache(); } catch (_error) {}
+        }
         if (typeof schedulePreviewRightPriceAxisRefresh === 'function') {
           try { schedulePreviewRightPriceAxisRefresh(); } catch (_error) {}
         }
@@ -321,8 +387,9 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           resizeChartToHost();
         });
         chartResizeObserver.observe(chartHost);
+      } else {
+        window.addEventListener('resize', resizeChartToHost);
       }
-      window.addEventListener('resize', resizeChartToHost);
 
       function hexToRgba(color, alpha) {
         if (!color) return 'rgba(148, 163, 184, ' + alpha + ')';
@@ -432,11 +499,115 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           if (Array.isArray(window._lastChartData) && window._lastChartData.length > 600) {
             window._lastChartData.splice(0, window._lastChartData.length - 600);
           }
+          var previewIsAndroidWebView =
+            (typeof isAndroidWebView !== 'undefined' && isAndroidWebView) ||
+            (typeof navigator !== 'undefined' && !!navigator && /Android/i.test(navigator.userAgent || ''));
+          var previewDocumentHidden = typeof document !== 'undefined' && !!document.hidden;
+          if (
+            previewIsAndroidWebView &&
+            previewDocumentHidden &&
+            typeof chart !== 'undefined' &&
+            chart &&
+            !(typeof _previewCollapsedForHiddenAndroid !== 'undefined' && _previewCollapsedForHiddenAndroid)
+          ) {
+            var collapsedDims = { rawWidth: 0, rawHeight: 0 };
+            try {
+              if (typeof resolvePreviewHostDimensions === 'function') {
+                collapsedDims = resolvePreviewHostDimensions(0, 0);
+              }
+            } catch (_collapsedDimsErr) {}
+            if (collapsedDims && collapsedDims.rawWidth > 32) {
+              _collapsedPreviewW = Math.round(collapsedDims.rawWidth);
+            } else if (typeof lastChartHostWidth !== 'undefined' && lastChartHostWidth > 32) {
+              _collapsedPreviewW = lastChartHostWidth;
+            }
+            if (collapsedDims && collapsedDims.rawHeight > 32) {
+              _collapsedPreviewH = Math.round(collapsedDims.rawHeight);
+            } else if (typeof lastChartHostHeight !== 'undefined' && lastChartHostHeight > 32) {
+              _collapsedPreviewH = lastChartHostHeight;
+            }
+            try {
+              if (typeof getPreviewVisibleLogicalRangeSnapshot === 'function') {
+                _collapsedPreviewRange = getPreviewVisibleLogicalRangeSnapshot();
+              }
+            } catch (_collapsedRangeErr) {}
+            _previewCollapsedForHiddenAndroid = true;
+            try { chart.resize(1, 1); } catch (_collapseErr) {}
+          }
         } catch (_trimErr) {}
+      };
+      window.restoreHiddenAndroidPreviewCanvas = function() {
+        try {
+          var wasPreviewCollapsed =
+            typeof _previewCollapsedForHiddenAndroid !== 'undefined' && _previewCollapsedForHiddenAndroid;
+          if (!wasPreviewCollapsed) return;
+          _previewCollapsedForHiddenAndroid = false;
+          if (typeof chart === 'undefined' || !chart) {
+            _collapsedPreviewRange = null;
+            return;
+          }
+          var savedCollapsedPreviewRange =
+            typeof _collapsedPreviewRange !== 'undefined' && _collapsedPreviewRange ? _collapsedPreviewRange : null;
+          _collapsedPreviewRange = null;
+          var restoredDims = { rawWidth: 0, rawHeight: 0 };
+          try {
+            if (typeof resolvePreviewHostDimensions === 'function') {
+              restoredDims = resolvePreviewHostDimensions(0, 0);
+            }
+          } catch (_restoredDimsErr) {}
+          var restorePreviewW =
+            restoredDims && restoredDims.rawWidth > 32
+              ? Math.round(restoredDims.rawWidth)
+              : typeof _collapsedPreviewW !== 'undefined' && _collapsedPreviewW > 32
+                ? _collapsedPreviewW
+                : typeof lastChartHostWidth !== 'undefined'
+                  ? lastChartHostWidth
+                  : 0;
+          var restorePreviewH =
+            restoredDims && restoredDims.rawHeight > 32
+              ? Math.round(restoredDims.rawHeight)
+              : typeof _collapsedPreviewH !== 'undefined' && _collapsedPreviewH > 32
+                ? _collapsedPreviewH
+                : typeof lastChartHostHeight !== 'undefined'
+                  ? lastChartHostHeight
+                  : 0;
+          if (restorePreviewW > 1 && restorePreviewH > 1) {
+            try { chart.resize(restorePreviewW, restorePreviewH); } catch (_restoreResizeErr) {}
+            if (typeof lastChartHostWidth !== 'undefined') lastChartHostWidth = restorePreviewW;
+            if (typeof lastChartHostHeight !== 'undefined') lastChartHostHeight = restorePreviewH;
+            if (
+              savedCollapsedPreviewRange &&
+              savedCollapsedPreviewRange.to > savedCollapsedPreviewRange.from &&
+              chart.timeScale &&
+              typeof chart.timeScale().setVisibleLogicalRange === 'function'
+            ) {
+              try {
+                chart.timeScale().setVisibleLogicalRange({
+                  from: savedCollapsedPreviewRange.from,
+                  to: savedCollapsedPreviewRange.to,
+                });
+              } catch (_restoreRangeErr) {}
+            }
+          }
+          if (typeof notifyPreviewPriceScaleResized === 'function') {
+            try { notifyPreviewPriceScaleResized(); } catch (_restoreNotifyErr) {}
+          }
+          if (typeof schedulePreviewRightPriceAxisRefresh === 'function') {
+            try { schedulePreviewRightPriceAxisRefresh(); } catch (_restoreAxisErr) {}
+          }
+          if (typeof schedulePreviewAxisDividersRefresh === 'function') {
+            try { schedulePreviewAxisDividersRefresh(); } catch (_restoreDividerErr) {}
+          }
+          if (typeof schedulePreviewTradeOverlayRefresh === 'function') {
+            try { schedulePreviewTradeOverlayRefresh(); } catch (_restoreOverlayErr) {}
+          }
+        } catch (_restorePreviewErr) {}
       };
       document.addEventListener('visibilitychange', function() {
         if (document.hidden && typeof window.trimPreviewMemoryForBackground === 'function') {
           window.trimPreviewMemoryForBackground();
+        } else if (!document.hidden && typeof window.restoreHiddenAndroidPreviewCanvas === 'function') {
+          window.restoreHiddenAndroidPreviewCanvas();
         }
       });
       window.addEventListener('pagehide', function() {
@@ -575,6 +746,10 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           previewLastValueVisible = null;
           lastChartHostWidth = 0;
           lastChartHostHeight = 0;
+          _previewCollapsedForHiddenAndroid = false;
+          _collapsedPreviewW = 0;
+          _collapsedPreviewH = 0;
+          _collapsedPreviewRange = null;
           window._lastChartData = [];
           window._lastVolumePoint = null;
           window._chartType = chartType;
@@ -818,6 +993,14 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
         try {
           if (!acceptPreviewDataContext(dataContextKey, dataGeneration)) return;
           if (!series) return;
+          if (
+            typeof _previewCollapsedForHiddenAndroid !== 'undefined' &&
+            _previewCollapsedForHiddenAndroid &&
+            (typeof document === 'undefined' || !document.hidden) &&
+            typeof window.restoreHiddenAndroidPreviewCanvas === 'function'
+          ) {
+            window.restoreHiddenAndroidPreviewCanvas();
+          }
           var previousData = Array.isArray(window._lastChartData)
             ? window._lastChartData.slice()
             : [];
@@ -1271,6 +1454,18 @@ function getLightweightPreviewHtml(): string {
   return cachedLightweightPreviewHtml;
 }
 
+function getLazyDrawingToolsInjectionJs(): string {
+  if (cachedLazyDrawingToolsJs !== null) {
+    return cachedLazyDrawingToolsJs;
+  }
+  // In production builds, esbuild already minified ENHANCED_DRAWING_TOOLS_JS;
+  // only compact in O(1)-detected unminified dev bundles.
+  cachedLazyDrawingToolsJs = ENHANCED_DRAWING_TOOLS_JS.slice(0, 512).includes('\n  ')
+    ? compactInlineJs(ENHANCED_DRAWING_TOOLS_JS)
+    : ENHANCED_DRAWING_TOOLS_JS;
+  return cachedLazyDrawingToolsJs;
+}
+
 // A key for the WebView. During development it changes when the HTML text changes, so a code
 // reload also reloads the page; in release builds it stays fixed.
 const PREVIEW_DEV_SOURCE_KEY = getDevRefreshKey(
@@ -1322,37 +1517,104 @@ export type PreviewOverlayPriceLine = Readonly<{
  * command such as "scroll to last bar". overlayPriceLines: trade lines. onLatestCandleChange /
  * onVisibleCandleCountChange: report the newest candle and how many candles are visible.
  */
+type PreviewDataHashCache = {
+  len: number;
+  h1Prefix: number;
+  h2Prefix: number;
+  first: PreviewSourceCandle | null;
+  mid: PreviewSourceCandle | null;
+  penultimate: PreviewSourceCandle | null;
+};
+
+function foldPreviewCandleHash(
+  c: PreviewSourceCandle,
+  h1: number,
+  h2: number,
+): [number, number] {
+  const t = Math.trunc(c.time) | 0;
+  const o = Math.round(c.open * 1e5) | 0;
+  const hi = Math.round(c.high * 1e5) | 0;
+  const lo = Math.round(c.low * 1e5) | 0;
+  const cl = Math.round(c.close * 1e5) | 0;
+  const v = Math.round((c.volume ?? 0) * 1e2) | 0;
+  let nextH1 = Math.imul(h1 ^ t, 16777619) >>> 0;
+  nextH1 = Math.imul(nextH1 ^ o, 16777619) >>> 0;
+  nextH1 = Math.imul(nextH1 ^ hi, 16777619) >>> 0;
+  let nextH2 = Math.imul(h2 ^ lo, 2246822519) >>> 0;
+  nextH2 = Math.imul(nextH2 ^ cl, 2246822519) >>> 0;
+  nextH2 = Math.imul(nextH2 ^ v, 2246822519) >>> 0;
+  return [nextH1, nextH2];
+}
+
 // Fast allocation-free numeric fingerprint covering every bar in the preview candle series
-// plus the Renko brick size. Replaces per-tick `JSON.stringify({ candles })` which allocated
-// 100-300KB temporary strings on every tick while still catching any historical or live bar edit.
+// plus the Renko brick size. Reuses prefix hashes across replace-last / single-append ticks
+// so 32 ms live commits run in O(1) while preserving bit-for-bit full-history equivalence.
 function buildPreviewDataSignature(
   candles: readonly PreviewSourceCandle[],
   renkoBrickSize: number | null | undefined,
+  cacheRef?: React.MutableRefObject<PreviewDataHashCache | null>,
 ): string {
   const len = candles.length;
   let h1 = 2166136261 >>> 0;
   let h2 = 0x9e3779b9 >>> 0;
-  for (let i = 0; i < len; i += 1) {
-    const c = candles[i];
-    const t = Math.trunc(c.time) | 0;
-    const o = Math.round(c.open * 1e5) | 0;
-    const hi = Math.round(c.high * 1e5) | 0;
-    const lo = Math.round(c.low * 1e5) | 0;
-    const cl = Math.round(c.close * 1e5) | 0;
-    const v = Math.round((c.volume ?? 0) * 1e2) | 0;
-    h1 = Math.imul(h1 ^ t, 16777619) >>> 0;
-    h1 = Math.imul(h1 ^ o, 16777619) >>> 0;
-    h1 = Math.imul(h1 ^ hi, 16777619) >>> 0;
-    h2 = Math.imul(h2 ^ lo, 2246822519) >>> 0;
-    h2 = Math.imul(h2 ^ cl, 2246822519) >>> 0;
-    h2 = Math.imul(h2 ^ v, 2246822519) >>> 0;
+  let h1Prefix = h1;
+  let h2Prefix = h2;
+
+  const prev = cacheRef?.current ?? null;
+  const midIdx = len > 2 ? (len >> 1) : 0;
+  const canReuseReplaceLast =
+    prev !== null &&
+    len >= 2 &&
+    prev.len === len &&
+    candles[0] === prev.first &&
+    candles[midIdx] === prev.mid &&
+    candles[len - 2] === prev.penultimate;
+  const prevMidIdx = prev && prev.len > 2 ? (prev.len >> 1) : 0;
+  const canReuseSingleAppend =
+    !canReuseReplaceLast &&
+    prev !== null &&
+    prev.len >= 2 &&
+    len === prev.len + 1 &&
+    candles[0] === prev.first &&
+    candles[prevMidIdx] === prev.mid &&
+    candles[prev.len - 2] === prev.penultimate;
+
+  if (canReuseReplaceLast && prev) {
+    h1Prefix = prev.h1Prefix;
+    h2Prefix = prev.h2Prefix;
+    [h1, h2] = foldPreviewCandleHash(candles[len - 1], h1Prefix, h2Prefix);
+  } else if (canReuseSingleAppend && prev) {
+    [h1Prefix, h2Prefix] = foldPreviewCandleHash(candles[len - 2], prev.h1Prefix, prev.h2Prefix);
+    [h1, h2] = foldPreviewCandleHash(candles[len - 1], h1Prefix, h2Prefix);
+  } else {
+    for (let i = 0; i < len; i += 1) {
+      if (i === len - 1) {
+        h1Prefix = h1;
+        h2Prefix = h2;
+      }
+      [h1, h2] = foldPreviewCandleHash(candles[i], h1, h2);
+    }
   }
+
+  if (cacheRef) {
+    cacheRef.current = len >= 2
+      ? {
+          len,
+          h1Prefix,
+          h2Prefix,
+          first: candles[0],
+          mid: candles[midIdx],
+          penultimate: candles[len - 2],
+        }
+      : null;
+  }
+
   const last = len > 0 ? candles[len - 1] : null;
   const lastTail = last ? `${last.time}:${last.open}:${last.high}:${last.low}:${last.close}:${last.volume ?? 0}` : '';
   return `${len}:${h1.toString(36)}:${h2.toString(36)}:${lastTail}:${renkoBrickSize ?? 'null'}`;
 }
 
-export default function LiveChartPreviewNative({
+function LiveChartPreviewNativeImpl({
   symbol,
   timeframe,
   colors,
@@ -1432,43 +1694,39 @@ export default function LiveChartPreviewNative({
   // reloads an empty `about:blank` forever; remounting cleanly re-injects the inline HTML.
   const [webViewGeneration, setWebViewGeneration] = useState(0);
   const pendingProcessRecoveryRef = useRef(false);
-  // Skip parsing/JIT-compiling the ~602 KB drawing tools bundle whenever the preview pane
-  // has zero drawings (including split-screen auxiliary panes), loading it only when needed.
+  // Skip parsing/JIT-compiling the ~303 KB drawing tools bundle at WebView boot.
+  // Always boot the lightweight preview HTML and lazy-inject ENHANCED_DRAWING_TOOLS_JS
+  // via injectJavaScript ONCE per webViewGeneration when drawings are actually present,
+  // avoiding a full 703 KB WebView reload when `needsDrawingTools` flips false -> true.
   const needsDrawingTools = drawings.length > 0;
-  // Latch the resolved `{ html, baseUrl }` object in a ref per `needsDrawingTools` mode so
-  // clearing module-level caches on `onLoadEnd` or `memoryWarning` never triggers a redundant
-  // compaction or swaps the `<WebView source>` identity on re-render/remount.
+  const drawingToolsInjectedForGenRef = useRef<number>(-1);
+  // Latch the resolved `{ html, baseUrl }` object in a ref so clearing module-level
+  // caches on `memoryWarning` or toggling `needsDrawingTools` never triggers a redundant
+  // compaction or reloads the `<WebView source>` identity on re-render.
   const mountedPreviewSourceRef = useRef<{
-    needsDrawingTools: boolean;
     devSourceKey: string;
     source: { html: string; baseUrl: string };
   } | null>(null);
   if (
     !mountedPreviewSourceRef.current ||
-    mountedPreviewSourceRef.current.needsDrawingTools !== needsDrawingTools ||
     mountedPreviewSourceRef.current.devSourceKey !== PREVIEW_DEV_SOURCE_KEY
   ) {
     mountedPreviewSourceRef.current = {
-      needsDrawingTools,
       devSourceKey: PREVIEW_DEV_SOURCE_KEY,
       source: {
-        html: needsDrawingTools ? getPreviewHtml() : getLightweightPreviewHtml(),
-        baseUrl: 'about:blank',
+        html: getLightweightPreviewHtml(),
+        baseUrl: Platform.OS === 'android' ? 'https://localhost/' : 'about:blank',
       },
     };
   }
   const previewSource = mountedPreviewSourceRef.current.source;
 
-  // Share one compacted HTML string across concurrently mounted split panes and release
-  // module-level HTML caches once all preview instances unmount.
+  // Track active mounts; HTML caches stay warm across tab/panel toggles and are
+  // released on memory pressure / backgrounding via registerMemoryPressureListener above.
   useEffect(() => {
     activePreviewMountCount += 1;
     return () => {
       activePreviewMountCount = Math.max(0, activePreviewMountCount - 1);
-      if (activePreviewMountCount === 0) {
-        cachedPreviewHtml = null;
-        cachedLightweightPreviewHtml = null;
-      }
     };
   }, []);
 
@@ -1673,21 +1931,88 @@ export default function LiveChartPreviewNative({
   ]);
 
   // The cleaned candles to show, limited to maxCandles when set (Renko keeps all, see below).
-  // Existing preview callers retain full-history parity with ChartScreen.
-  // Multi-window panes opt into a bounded tail so a second WebView cannot hold
-  // another unbounded candle array in both React and the chart document.
+  // Incremental O(1) tail fast path for replace-last / single-append live commits so 32 ms
+  // updates avoid full-history filter + Map-dedupe + sort passes.
+  const sanitizeCacheRef = useRef<{
+    rawCandles: PreviewSourceCandle[];
+    result: PreviewSourceCandle[];
+    chartType: PreviewChartType;
+    safeLimit: number | null;
+  } | null>(null);
+
   const previewCandles = useMemo(
     () => {
-      const sanitized = sanitizePreviewCandles(candles);
       const safeLimit = typeof maxCandles === 'number' && Number.isFinite(maxCandles)
         ? Math.max(1, Math.floor(maxCandles))
         : null;
+      const prev = sanitizeCacheRef.current;
+
+      if (
+        chartType !== 'renko' &&
+        prev !== null &&
+        prev.chartType === chartType &&
+        prev.safeLimit === safeLimit &&
+        candles.length > 0 &&
+        prev.rawCandles.length > 0 &&
+        prev.result.length > 0
+      ) {
+        const prevRaw = prev.rawCandles;
+        const len = candles.length;
+        const prevLen = prevRaw.length;
+        const prevResult = prev.result;
+        const prevLast = prevResult[prevResult.length - 1];
+        const nextLast = candles[len - 1];
+
+        if (
+          len === prevLen &&
+          len >= 2 &&
+          candles[0] === prevRaw[0] &&
+          candles[len >> 1] === prevRaw[len >> 1] &&
+          candles[len - 2] === prevRaw[len - 2] &&
+          isStructurallyValidCandle(nextLast) &&
+          nextLast.time === prevLast.time
+        ) {
+          if (nextLast === prevRaw[len - 1]) {
+            sanitizeCacheRef.current = { rawCandles: candles, result: prevResult, chartType, safeLimit };
+            return prevResult;
+          }
+          const next = prevResult.slice();
+          next[next.length - 1] = nextLast;
+          sanitizeCacheRef.current = { rawCandles: candles, result: next, chartType, safeLimit };
+          return next;
+        }
+
+        if (
+          len === prevLen + 1 &&
+          prevLen >= 2 &&
+          candles[0] === prevRaw[0] &&
+          candles[prevLen >> 1] === prevRaw[prevLen >> 1] &&
+          candles[prevLen - 2] === prevRaw[prevLen - 2] &&
+          isStructurallyValidCandle(candles[len - 2]) &&
+          candles[len - 2].time === prevLast.time &&
+          isStructurallyValidCandle(nextLast) &&
+          nextLast.time > prevLast.time
+        ) {
+          const next = prevResult.slice();
+          next[next.length - 1] = candles[len - 2];
+          next.push(nextLast);
+          const bounded = safeLimit !== null && next.length > safeLimit
+            ? next.slice(next.length - safeLimit)
+            : next;
+          sanitizeCacheRef.current = { rawCandles: candles, result: bounded, chartType, safeLimit };
+          return bounded;
+        }
+      }
+
+      const sanitized = sanitizePreviewCandles(candles);
 
       // Renko is path-dependent: always transform the same full canonical
       // history as the main chart, then limit the rendered brick tail below.
-      return safeLimit === null || chartType === 'renko'
+      const result = safeLimit === null || chartType === 'renko'
         ? sanitized
         : sanitized.slice(-safeLimit);
+      sanitizeCacheRef.current = { rawCandles: candles, result, chartType, safeLimit };
+      return result;
     },
     [candles, chartType, maxCandles],
   );
@@ -1816,8 +2141,94 @@ export default function LiveChartPreviewNative({
   ]);
 
   // The data in the form the chart type needs (see the shared preview helpers).
+  // Reuses the mapped prefix across replace-last / single-append live commits so
+  // 32 ms updates map only the 1-2 changed tail candles instead of the full history.
+  const mappedCacheRef = useRef<{
+    candles: PreviewSourceCandle[];
+    mapped: ReturnType<typeof mapPreviewCandles>;
+    chartType: PreviewChartType;
+    colors: ChartColorsConfig;
+    maxCandles: number | undefined;
+  } | null>(null);
+
   const mappedPreviewData = useMemo(
     () => {
+      const prev = mappedCacheRef.current;
+      if (
+        chartType !== 'renko' &&
+        prev !== null &&
+        prev.chartType === chartType &&
+        prev.colors === colors &&
+        prev.maxCandles === maxCandles &&
+        previewCandles.length > 0 &&
+        prev.candles.length > 0 &&
+        prev.mapped.length === prev.candles.length
+      ) {
+        const prevCandles = prev.candles;
+        const len = previewCandles.length;
+        const prevLen = prevCandles.length;
+
+        if (
+          len === prevLen &&
+          len >= 2 &&
+          previewCandles[0] === prevCandles[0] &&
+          previewCandles[len >> 1] === prevCandles[len >> 1] &&
+          previewCandles[len - 2] === prevCandles[len - 2]
+        ) {
+          if (previewCandles[len - 1] === prevCandles[len - 1]) {
+            mappedCacheRef.current = { candles: previewCandles, mapped: prev.mapped, chartType, colors, maxCandles };
+            return prev.mapped;
+          }
+          const tailMapped = mapPreviewCandles([previewCandles[len - 1]], chartType, colors);
+          if (tailMapped.length === 1) {
+            const nextMapped = prev.mapped.slice() as typeof prev.mapped;
+            (nextMapped as unknown[])[nextMapped.length - 1] = tailMapped[0];
+            mappedCacheRef.current = { candles: previewCandles, mapped: nextMapped, chartType, colors, maxCandles };
+            return nextMapped;
+          }
+        } else if (
+          len === prevLen + 1 &&
+          prevLen >= 2 &&
+          previewCandles[0] === prevCandles[0] &&
+          previewCandles[prevLen >> 1] === prevCandles[prevLen >> 1] &&
+          previewCandles[prevLen - 2] === prevCandles[prevLen - 2]
+        ) {
+          const tailMapped = mapPreviewCandles(
+            [previewCandles[len - 2], previewCandles[len - 1]],
+            chartType,
+            colors,
+          );
+          if (tailMapped.length === 2) {
+            const nextMapped = prev.mapped.slice() as unknown[];
+            nextMapped[nextMapped.length - 1] = tailMapped[0];
+            nextMapped.push(tailMapped[1]);
+            const typedNext = nextMapped as ReturnType<typeof mapPreviewCandles>;
+            mappedCacheRef.current = { candles: previewCandles, mapped: typedNext, chartType, colors, maxCandles };
+            return typedNext;
+          }
+        } else if (
+          len === prevLen &&
+          len >= 3 &&
+          previewCandles[0] === prevCandles[1] &&
+          previewCandles[len - 3] === prevCandles[len - 2]
+        ) {
+          // Bounded-tail sliding window shifted forward by 1 candle at maxCandles.
+          const tailMapped = mapPreviewCandles(
+            [previewCandles[len - 2], previewCandles[len - 1]],
+            chartType,
+            colors,
+          );
+          if (tailMapped.length === 2) {
+            const nextMapped = (prev.mapped.slice(1) as unknown[]);
+            nextMapped[nextMapped.length - 1] = tailMapped[0];
+            nextMapped.push(tailMapped[1]);
+            const typedNext = nextMapped as ReturnType<typeof mapPreviewCandles>;
+            mappedCacheRef.current = { candles: previewCandles, mapped: typedNext, chartType, colors, maxCandles };
+            return typedNext;
+          }
+        }
+      }
+
       const mapped = mapPreviewCandles(previewCandles, chartType, colors, renkoBrickSize);
 
       // With a candle limit and Renko: build bricks from all candles first, then keep only the
@@ -1828,12 +2239,16 @@ export default function LiveChartPreviewNative({
 
       // Build Renko from full canonical history first, then limit bricks. Slicing
       // source candles first would change the starting price and every box.
-      return chartType === 'renko' && safeLimit !== null
+      const result = chartType === 'renko' && safeLimit !== null
         ? mapped.slice(-safeLimit)
         : mapped;
+      mappedCacheRef.current = { candles: previewCandles, mapped: result, chartType, colors, maxCandles };
+      return result;
     },
     [previewCandles, chartType, colors, maxCandles, renkoBrickSize],
   );
+
+  const previewDataHashCacheRef = useRef<PreviewDataHashCache | null>(null);
 
   // Fingerprint of the data: the candles plus (for Renko) the brick size. When it changes, new
   // data is sent to the page. Computed via allocation-free hashing over the full candle series.
@@ -1841,14 +2256,19 @@ export default function LiveChartPreviewNative({
     () => buildPreviewDataSignature(
       previewCandles,
       chartType === 'renko' ? renkoBrickSize : null,
+      previewDataHashCacheRef,
     ),
     [chartType, previewCandles, renkoBrickSize],
   );
 
+  const serializedChartOptions = useMemo(() => JSON.stringify(chartOptions), [chartOptions]);
+  const serializedPreviewCustomColors = useMemo(() => JSON.stringify(previewCustomColors), [previewCustomColors]);
+  const serializedDisplay = useMemo(() => JSON.stringify(display), [display]);
+
   // Fingerprint of the whole look (options, colors, settings, type, decimals).
   const chartSignature = useMemo(
-    () => JSON.stringify({ chartOptions, previewCustomColors, display, chartType, displayDecimals }),
-    [chartOptions, previewCustomColors, display, chartType, displayDecimals],
+    () => `${serializedChartOptions}|${serializedPreviewCustomColors}|${serializedDisplay}|${chartType}|${displayDecimals}`,
+    [serializedChartOptions, serializedPreviewCustomColors, serializedDisplay, chartType, displayDecimals],
   );
 
   // Fingerprint of what needs a full rebuild: context, generation, chart type, display settings,
@@ -1857,23 +2277,27 @@ export default function LiveChartPreviewNative({
   // existing chart in place (applyPreviewColors) instead of paying the full
   // candle-history re-injection that made Done feel seconds late.
   const structuralSignature = useMemo(
-    () => JSON.stringify({
-      previewDataContextKey,
-      previewDataGeneration,
-      chartType,
-      display,
-      displayDecimals,
-      fullChartParity,
-      previewShowsVolumePane,
-    }),
+    () => `${previewDataContextKey}|${previewDataGeneration}|${chartType}|${serializedDisplay}|${displayDecimals}|${fullChartParity ? '1' : '0'}|${previewShowsVolumePane ? '1' : '0'}`,
     [
       chartType,
-      display,
+      serializedDisplay,
       displayDecimals,
       fullChartParity,
       previewDataContextKey,
       previewDataGeneration,
       previewShowsVolumePane,
+    ],
+  );
+
+  const serializedDrawings = useMemo(() => JSON.stringify(drawings), [drawings]);
+  const drawingSignature = useMemo(
+    () => `${serializedDrawings}|${drawingsHidden ? '1' : '0'}|${showObjectDescriptions ? '1' : '0'}|${previewDataContextKey}|${previewDataGeneration}`,
+    [
+      serializedDrawings,
+      drawingsHidden,
+      showObjectDescriptions,
+      previewDataContextKey,
+      previewDataGeneration,
     ],
   );
 
@@ -1885,6 +2309,8 @@ export default function LiveChartPreviewNative({
   const lastPreviewLineDirectionRef = useRef<'up' | 'down'>('up');
   const paneSingleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastViewportCommandRevisionRef = useRef(0);
+  const hostViewportSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const lastInjectedViewportSizeRef = useRef<{ width: number; height: number } | null>(null);
 
   // useCallback = keeps the same function between redraws so effects do not rerun for nothing.
   // Cancels a single tap that is still waiting for a possible second tap.
@@ -1899,14 +2325,29 @@ export default function LiveChartPreviewNative({
   const resetWebViewBridgeState = useCallback(() => {
     clearPendingPaneSingleTap();
     setWebViewReady(false);
+    drawingToolsInjectedForGenRef.current = -1;
     chartSignatureRef.current = '';
     structuralSignatureRef.current = '';
     drawingSignatureRef.current = '';
     lastRenderedDataSignatureRef.current = '';
     lastSentPreviewDataMetaRef.current = null;
+    lastInjectedViewportSizeRef.current = null;
     lastPreviewLinePriceRef.current = null;
     lastPreviewLineDirectionRef.current = 'up';
   }, [clearPendingPaneSingleTap]);
+
+  const ensureDrawingToolsInjected = useCallback(() => {
+    if (!webViewRef.current) return false;
+    if (drawingToolsInjectedForGenRef.current === webViewGeneration) {
+      return true;
+    }
+    drawingToolsInjectedForGenRef.current = webViewGeneration;
+    const drawingToolsScript = getLazyDrawingToolsInjectionJs();
+    webViewRef.current.injectJavaScript(
+      `if (typeof window.DrawingToolsManager !== 'function') {\n${drawingToolsScript}\n}\nif (typeof ensurePreviewDrawingManager === 'function') { ensurePreviewDrawingManager(); }\ntrue;`,
+    );
+    return true;
+  }, [webViewGeneration]);
 
   // The WebView's browser process died (the system can kill it to free memory): reset and remount
   // the WebView cleanly (deferred until foreground/active so background memory pressure never
@@ -1918,6 +2359,7 @@ export default function LiveChartPreviewNative({
       return;
     }
     pendingProcessRecoveryRef.current = false;
+    try { webViewRef.current?.stopLoading?.(); } catch {}
     setWebViewGeneration((generation) => generation + 1);
   }, [resetWebViewBridgeState]);
 
@@ -1987,16 +2429,11 @@ export default function LiveChartPreviewNative({
     // Full rebuild: send the options, type, data, decimals, colors, settings, context, mode flags
     // and drawings in one initChart call, then remember what was sent.
     if (shouldInit) {
-      const drawingSignature = JSON.stringify([
-        drawings,
-        drawingsHidden,
-        showObjectDescriptions,
-        previewDataContextKey,
-        previewDataGeneration,
-      ]);
-
+      if (needsDrawingTools) {
+        ensureDrawingToolsInjected();
+      }
       webViewRef.current.injectJavaScript(
-        `initChart(${JSON.stringify(chartOptions)}, ${JSON.stringify(chartType)}, ${JSON.stringify(mappedPreviewData)}, ${displayDecimals}, ${JSON.stringify(previewCustomColors)}, ${JSON.stringify(display)}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}, ${fullChartParity}, ${autoScaleEnabled}, ${verticalScrollingLocked}, ${previewShowsVolumePane}, ${JSON.stringify(drawings)}, ${drawingsHidden}, ${showObjectDescriptions}); true;`,
+        `initChart(${serializedChartOptions}, ${JSON.stringify(chartType)}, ${JSON.stringify(mappedPreviewData)}, ${displayDecimals}, ${serializedPreviewCustomColors}, ${serializedDisplay}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}, ${fullChartParity}, ${autoScaleEnabled}, ${verticalScrollingLocked}, ${previewShowsVolumePane}, ${serializedDrawings}, ${drawingsHidden}, ${showObjectDescriptions}); true;`,
       );
 
       structuralSignatureRef.current = structuralSignature;
@@ -2020,7 +2457,7 @@ export default function LiveChartPreviewNative({
     if (anythingChanged) {
       // Colors-only change — instant in-place recolor, no data payload.
       webViewRef.current.injectJavaScript(
-        `if (typeof applyPreviewColors === 'function') applyPreviewColors(${JSON.stringify(chartOptions)}, ${JSON.stringify(previewCustomColors)}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}); true;`,
+        `if (typeof applyPreviewColors === 'function') applyPreviewColors(${serializedChartOptions}, ${serializedPreviewCustomColors}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}); true;`,
       );
 
       chartSignatureRef.current = chartSignature;
@@ -2109,51 +2546,58 @@ export default function LiveChartPreviewNative({
     webViewReady,
     previewCandles,
     mappedPreviewData,
-    chartOptions,
+    serializedChartOptions,
+    serializedPreviewCustomColors,
+    serializedDisplay,
+    serializedDrawings,
+    drawingSignature,
     chartSignature,
     structuralSignature,
     previewDataContextKey,
     previewDataGeneration,
     previewDataSignature,
-    previewCustomColors,
-    display,
     chartType,
     displayDecimals,
     fullChartParity,
     autoScaleEnabled,
     verticalScrollingLocked,
     previewShowsVolumePane,
-    drawings,
     drawingsHidden,
     showObjectDescriptions,
+    needsDrawingTools,
+    ensureDrawingToolsInjected,
   ]);
 
   // Send the window's drawings when they, their hidden state or their label setting change.
   useEffect(() => {
     if (!runtimeActive || !webViewReady || !webViewRef.current) return;
-    const signature = JSON.stringify([
-      drawings,
-      drawingsHidden,
-      showObjectDescriptions,
-      previewDataContextKey,
-      previewDataGeneration,
-    ]);
 
     // Same as last sent: nothing to do.
-    if (drawingSignatureRef.current === signature) return;
+    if (drawingSignatureRef.current === drawingSignature) return;
+    if (!needsDrawingTools && drawingToolsInjectedForGenRef.current !== webViewGeneration) {
+      drawingSignatureRef.current = drawingSignature;
+      return;
+    }
+    if (needsDrawingTools) {
+      ensureDrawingToolsInjected();
+    }
     webViewRef.current.injectJavaScript(
-      `if (typeof setPreviewSerializedDrawings === 'function') setPreviewSerializedDrawings(${JSON.stringify(drawings)}, ${drawingsHidden}, ${showObjectDescriptions}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}); true;`,
+      `if (typeof setPreviewSerializedDrawings === 'function') setPreviewSerializedDrawings(${serializedDrawings}, ${drawingsHidden}, ${showObjectDescriptions}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}); true;`,
     );
 
-    drawingSignatureRef.current = signature;
+    drawingSignatureRef.current = drawingSignature;
   }, [
-    drawings,
+    drawingSignature,
+    serializedDrawings,
     drawingsHidden,
     previewDataContextKey,
     previewDataGeneration,
     runtimeActive,
     showObjectDescriptions,
     webViewReady,
+    needsDrawingTools,
+    webViewGeneration,
+    ensureDrawingToolsInjected,
   ]);
 
   // Viewport commands ("scroll to last bar", "reset scale", "reset view"): each new command number
@@ -2333,19 +2777,19 @@ export default function LiveChartPreviewNative({
 
     latestFlushPriceLinesRef.current = flushPriceLinesScript;
 
-    if (Platform.OS === 'ios') {
-      const IOS_PREVIEW_PRICE_LINE_MIN_INTERVAL_MS = 33;
-      const elapsed = Date.now() - lastIosPriceLineInjectAtRef.current;
-      if (elapsed < IOS_PREVIEW_PRICE_LINE_MIN_INTERVAL_MS) {
-        if (pendingIosPriceLineTimerRef.current !== null) {
-          clearTimeout(pendingIosPriceLineTimerRef.current);
-        }
-        pendingIosPriceLineTimerRef.current = setTimeout(() => {
-          pendingIosPriceLineTimerRef.current = null;
-          flushPriceLinesScript();
-        }, IOS_PREVIEW_PRICE_LINE_MIN_INTERVAL_MS - elapsed);
-        return;
+    // Throttle price-line + countdown injections to >=33 ms on both iOS and Android
+    // so high-frequency live quotes never flood the WebView JS bridge.
+    const PREVIEW_PRICE_LINE_MIN_INTERVAL_MS = 33;
+    const elapsed = Date.now() - lastIosPriceLineInjectAtRef.current;
+    if (elapsed < PREVIEW_PRICE_LINE_MIN_INTERVAL_MS) {
+      if (pendingIosPriceLineTimerRef.current !== null) {
+        clearTimeout(pendingIosPriceLineTimerRef.current);
       }
+      pendingIosPriceLineTimerRef.current = setTimeout(() => {
+        pendingIosPriceLineTimerRef.current = null;
+        flushPriceLinesScript();
+      }, PREVIEW_PRICE_LINE_MIN_INTERVAL_MS - elapsed);
+      return;
     }
 
     if (pendingIosPriceLineTimerRef.current !== null) {
@@ -2376,15 +2820,27 @@ export default function LiveChartPreviewNative({
 
   // Sync the React Native container's measured dimensions into the WebView so iOS WKWebView and
   // Android WebView always span 100% width with the right price scale flush to the right edge.
-  const hostViewportSizeRef = useRef<{ width: number; height: number } | null>(null);
   const syncHostViewportToWebView = useCallback((width: number, height: number) => {
     const nextWidth = Math.round(width);
     const nextHeight = Math.round(height);
     if (!Number.isFinite(nextWidth) || !Number.isFinite(nextHeight) || nextWidth <= 0 || nextHeight <= 0) {
       return;
     }
+    const prev = hostViewportSizeRef.current;
+    const prevInjected = lastInjectedViewportSizeRef.current;
+    if (
+      prev !== null &&
+      prev.width === nextWidth &&
+      prev.height === nextHeight &&
+      prevInjected !== null &&
+      prevInjected.width === nextWidth &&
+      prevInjected.height === nextHeight
+    ) {
+      return;
+    }
     hostViewportSizeRef.current = { width: nextWidth, height: nextHeight };
     if (!webViewReady || !runtimeActive || !webViewRef.current) return;
+    lastInjectedViewportSizeRef.current = { width: nextWidth, height: nextHeight };
     webViewRef.current.injectJavaScript(
       `if (typeof window.resizePreviewViewport === 'function') { window.resizePreviewViewport(${nextWidth}, ${nextHeight}); } true;`,
     );
@@ -2393,6 +2849,15 @@ export default function LiveChartPreviewNative({
   useEffect(() => {
     const measured = hostViewportSizeRef.current;
     if (!measured || !webViewReady || !runtimeActive || !webViewRef.current) return;
+    const prevInjected = lastInjectedViewportSizeRef.current;
+    if (
+      prevInjected !== null &&
+      prevInjected.width === measured.width &&
+      prevInjected.height === measured.height
+    ) {
+      return;
+    }
+    lastInjectedViewportSizeRef.current = { width: measured.width, height: measured.height };
     webViewRef.current.injectJavaScript(
       `if (typeof window.resizePreviewViewport === 'function') { window.resizePreviewViewport(${measured.width}, ${measured.height}); } true;`,
     );
@@ -2486,19 +2951,6 @@ export default function LiveChartPreviewNative({
         // The page starts loading (again): forget the old page state.
         onLoadStart={resetWebViewBridgeState}
 
-        // Release cached preview HTML after the WebView finishes loading when no sibling preview
-        // mount needs the shared compacted string, preventing duplicate compactions on split panes.
-        onLoadEnd={() => {
-          if (activePreviewMountCount <= 1) {
-            if (cachedPreviewHtml !== null) {
-              cachedPreviewHtml = null;
-            }
-            if (cachedLightweightPreviewHtml !== null) {
-              cachedLightweightPreviewHtml = null;
-            }
-          }
-        }}
-
         // iPhone / Android: the browser process died; reload the page.
         onContentProcessDidTerminate={recoverWebViewProcess}
         onRenderProcessGone={recoverWebViewProcess}
@@ -2526,3 +2978,8 @@ export default function LiveChartPreviewNative({
     </View>
   );
 }
+
+const LiveChartPreviewNative = React.memo(LiveChartPreviewNativeImpl);
+LiveChartPreviewNative.displayName = 'LiveChartPreviewNative';
+
+export default LiveChartPreviewNative;

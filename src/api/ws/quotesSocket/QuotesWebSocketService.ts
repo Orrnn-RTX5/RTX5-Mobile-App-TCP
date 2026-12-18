@@ -153,11 +153,13 @@ import { recordUiFeedGap } from '../../../dev/uiInteractionDiagnostics';
 // Helpers for the symbol demand: change a count, build the list of wanted
 // symbols, and turn screen symbols into the exact spelling for the server.
 import {
-  applyQuoteSubscriptionDelta,
-  buildActiveQuoteSymbols,
+  applyQuoteSubscriptionDeltaInPlace,
   expandQuoteTransportSymbols,
+  normalizeQuoteTransportSymbol,
   resolveQuoteTransportSymbols,
 } from '../quoteSubscriptionState';
+
+import { liveCandleStream } from '../../../domain/candles/stream/liveCandleStream';
 
 // Clean up a symbol name so different spellings of one symbol match.
 import { normalizeQuoteSymbolKey, normalizeSymbol } from '../../../domain/symbols';
@@ -175,6 +177,7 @@ import {
   flushUpdates as flushUpdatesImpl,
   scheduleFlush,
   type FlushPipelineState,
+  type StagedCandleQuoteTick,
 } from './flushPipeline';
 
 // The tick processor: reads one message and sends each tick to the right place.
@@ -662,6 +665,18 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   /** @internal Used by the flush pipeline. */
   public pendingUpdates: Map<string, any> = new Map();
 
+  // Spare swap map reused across flushes to avoid allocating `new Map()` per flush.
+  /** @internal Used by the flush pipeline. */
+  public sparePendingUpdates: Map<string, any> = new Map();
+
+  // Coalesced active-candle quote ticks, flushed alongside pendingUpdates at ~30Hz.
+  /** @internal Used by the flush pipeline. */
+  public pendingCandleTicks: Map<string, StagedCandleQuoteTick> = new Map();
+
+  // Spare swap map for coalesced candle quote ticks.
+  /** @internal Used by the flush pipeline. */
+  public sparePendingCandleTicks: Map<string, StagedCandleQuoteTick> = new Map();
+
   // True while a flush is planned and has not run yet.
   /** @internal Used by the flush pipeline. */
   public flushScheduled = false;
@@ -702,6 +717,8 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
   // Listeners that receive every tick of every symbol.
   private tickListeners: Set<GlobalTickListener> = new Set();
+  private static readonly EMPTY_GLOBAL_TICK_LISTENERS: readonly GlobalTickListener[] = [];
+  private tickListenersSnapshot: readonly GlobalTickListener[] = QuotesWebSocketService.EMPTY_GLOBAL_TICK_LISTENERS;
 
   // Listeners of single symbols, stored by symbol name.
   // Per-symbol listeners — fire synchronously for each parsed tick, bypassing
@@ -720,6 +737,13 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
   // How many times each debug event was logged (to limit log spam).
   private diagnosticLogCounts: Map<string, number> = new Map();
+
+  // Rate-limiter state for throwing tick/symbol listeners so a buggy listener
+  // cannot flood Hermes console / Sentry at 2,000 log lines/sec.
+  private listenerErrorLogState: Record<'symbol' | 'tick', { count: number; lastLoggedAt: number }> = {
+    symbol: { count: 0, lastLoggedAt: 0 },
+    tick: { count: 0, lastLoggedAt: 0 },
+  };
 
   // ---- Session ownership and health ----------------------------------------
   // The session (broker, account, epoch) that the socket belongs to.
@@ -1132,6 +1156,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   public addTickListener(listener: GlobalTickListener): void {
     // Remember the listener.
     this.tickListeners.add(listener);
+    this.tickListenersSnapshot = Array.from(this.tickListeners);
 
     // Debug note with the new number of listeners (at most 10 such notes).
     this.logCandleFeed('tick_listener_added', { listeners: this.tickListeners.size }, 10);
@@ -1141,6 +1166,10 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   public removeTickListener(listener: GlobalTickListener): void {
     // Forget the listener.
     this.tickListeners.delete(listener);
+    this.tickListenersSnapshot =
+      this.tickListeners.size === 0
+        ? QuotesWebSocketService.EMPTY_GLOBAL_TICK_LISTENERS
+        : Array.from(this.tickListeners);
 
     // Debug note with the new number of listeners (at most 10 such notes).
     this.logCandleFeed('tick_listener_removed', { listeners: this.tickListeners.size }, 10);
@@ -1190,11 +1219,13 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // Invalidate per-symbol hot-path listener cache whenever listeners change.
     this.symbolTickListenersCache.clear();
 
-    // Count one more user for each server spelling of the symbol.
-    this.symbolConsumerCounts = applyQuoteSubscriptionDelta(this.symbolConsumerCounts, transportSymbols, 1);
+    // Count one more user for each server spelling of the symbol (in place).
+    const demandChanged = applyQuoteSubscriptionDeltaInPlace(this.symbolConsumerCounts, transportSymbols, 1);
 
-    // Rebuild the wanted symbol list; this subscribes or connects if needed.
-    this.syncActiveSymbols();
+    // Rebuild the wanted symbol list only when membership changed or disconnected.
+    if (demandChanged || !this.isConnected) {
+      this.syncActiveSymbols();
+    }
 
     // Remembers if the stop function already ran, so a second call is harmless.
     let unsubscribed = false;
@@ -1227,12 +1258,30 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       // Invalidate per-symbol hot-path listener cache whenever listeners change.
       this.symbolTickListenersCache.clear();
 
-      // Count one user less for each server spelling of the symbol.
-      this.symbolConsumerCounts = applyQuoteSubscriptionDelta(this.symbolConsumerCounts, transportSymbols, -1);
+      // Count one user less for each server spelling of the symbol (in place).
+      const removalChanged = applyQuoteSubscriptionDeltaInPlace(this.symbolConsumerCounts, transportSymbols, -1);
 
-      // Rebuild the wanted symbol list; this may unsubscribe the symbol.
-      this.syncActiveSymbols();
+      // Rebuild the wanted symbol list only when membership changed.
+      if (removalChanged) {
+        this.syncActiveSymbols();
+      }
     };
+  }
+
+  // Rate-limited listener error logger (first 5 immediate, then every 1000th or after 10s cooldown).
+  private logListenerError(kind: 'symbol' | 'tick', error: unknown): void {
+    const state = this.listenerErrorLogState[kind];
+    const nextCount = state.count + 1;
+    state.count = nextCount;
+    const now = Date.now();
+    if (nextCount <= 5 || nextCount % 1000 === 0 || now - state.lastLoggedAt >= 10_000) {
+      state.lastLoggedAt = now;
+      console.error(
+        kind === 'symbol' ? '[Quotes WS] Symbol listener error' : '[Quotes WS] Tick listener error',
+        redactDiagnosticValue(error),
+        { count: nextCount },
+      );
+    }
   }
 
   // Called by the tick processor for every accepted tick. Hands the tick at
@@ -1248,7 +1297,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // A tick for a symbol proves that the server sends it, so mark the
     // symbol as confirmed under each of its names (once per active subscription epoch).
     if (!this.confirmedTickSymbolCache.has(cacheKey)) {
-      this.markSymbolsConfirmed([symbol, tick.symbol, rawSym]);
+      this.markSymbolsConfirmed([symbol, tick.symbol, tick.rawSymbol ?? '']);
       if (this.confirmedTickSymbolCache.size >= QuotesWebSocketService.MAX_EMIT_DISPATCH_CACHE_ENTRIES) {
         this.confirmedTickSymbolCache.clear();
       }
@@ -1310,11 +1359,88 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       try {
         resolvedListeners[i](tick);
       } catch (error) {
-        // One broken listener must not stop the others. Report its error
-        // (with secrets hidden) and continue.
-        console.error('[Quotes WS] Symbol listener error', redactDiagnosticValue(error));
+        // One broken listener must not stop the others. Rate-limit error logs
+        // so a buggy listener cannot create a per-tick console storm.
+        this.logListenerError('symbol', error);
       }
     }
+  }
+
+  /** @internal Flushes a coalesced active-candle quote tick into `liveCandleStream`. */
+  public flushCandleTick = (symbol: string, tick: StagedCandleQuoteTick): void => {
+    try {
+      liveCandleStream.extendActiveCandlesFromQuoteTick(symbol, {
+        price: tick.price,
+        high: tick.high,
+        low: tick.low,
+        time: tick.time,
+        volume: tick.volume,
+        allowFlatNewBucket: tick.allowFlatNewBucket,
+      });
+    } catch {
+      // Defensive: under hot-module-reload the singleton may pre-date this method.
+    }
+  };
+
+  /** @internal Coalesces quote-driven active candle extensions into the 33ms flush window. */
+  public stageCandleQuoteTick(
+    symbol: string,
+    tick: {
+      price: number;
+      high: number;
+      low: number;
+      time: number;
+      volume?: number;
+      allowFlatNewBucket: boolean;
+    },
+  ): boolean {
+    if (
+      typeof liveCandleStream.hasActiveEntriesForSymbol === 'function' &&
+      !liveCandleStream.hasActiveEntriesForSymbol(symbol)
+    ) {
+      return false;
+    }
+
+    const timeSec = tick.time > 1e11 ? tick.time / 1000 : tick.time;
+    const minuteBucket = Math.floor(timeSec / 60);
+    const existing = this.pendingCandleTicks.get(symbol);
+
+    if (existing) {
+      if (existing.minuteBucket !== minuteBucket) {
+        // Flush prior minute's coalesced tick immediately before staging the next bucket
+        // so candle high/low wicks never smear across a bucket rollover boundary.
+        this.pendingCandleTicks.delete(symbol);
+        this.flushCandleTick(symbol, existing);
+        this.pendingCandleTicks.set(symbol, {
+          price: tick.price,
+          high: tick.high,
+          low: tick.low,
+          time: tick.time,
+          volume: tick.volume,
+          allowFlatNewBucket: tick.allowFlatNewBucket,
+          minuteBucket,
+        });
+      } else {
+        existing.price = tick.price;
+        if (tick.high > existing.high) existing.high = tick.high;
+        if (tick.low < existing.low) existing.low = tick.low;
+        existing.time = tick.time;
+        if (tick.volume !== undefined) existing.volume = tick.volume;
+        if (tick.allowFlatNewBucket) existing.allowFlatNewBucket = true;
+      }
+      return true;
+    }
+
+    this.pendingCandleTicks.set(symbol, {
+      price: tick.price,
+      high: tick.high,
+      low: tick.low,
+      time: tick.time,
+      volume: tick.volume,
+      allowFlatNewBucket: tick.allowFlatNewBucket,
+      minuteBucket,
+    });
+    return true;
   }
 
   // -------------------------------------------------------------------------
@@ -1799,6 +1925,13 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       return;
     }
 
+    // Detach any CLOSING(2) or CLOSED socket synchronously before dialing a
+    // replacement so its handlers cannot race with the new socket.
+    if (this.ws) {
+      this.disposeStaleSocket(this.ws);
+      this.ws = null;
+    }
+
     try {
       // Keep a local copy of the address for the handlers below.
       // Enable bridge 16ms frame batching (`?batch=true`) on native `/ws/feed` sockets
@@ -1929,11 +2062,11 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           // Error frames (`{"type":"error",...}`) are not market-data liveness;
           // log them without advancing `lastMessageAt` or clearing `silenceStaleReported`
           // so server error replies can never mask a silent upstream feed.
-          const isPureErrorFrame =
-            extractFeedError(payload) !== null ||
-            (Array.isArray(payload) &&
-              payload.length > 0 &&
-              payload.every((item) => extractFeedError(item) !== null));
+          // Single-pass scan for batched frames: avoids walking the array twice
+          // (error pre-scan + ack fan-out) and skips ack extraction on plain ticks.
+          const isPureErrorFrame = Array.isArray(payload)
+            ? this.handleBatchedFrameAcksAndCheckPureErrors(payload)
+            : extractFeedError(payload) !== null;
 
           if (!isPureErrorFrame) {
             // How long it was since the message before this one.
@@ -1949,13 +2082,20 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
             this.recordFeedGapIfNeeded(feedGapMs);
           }
 
-          // First note server replies (subscribe answers and feed errors).
-          this.handleSubscriptionAckPayload(payload);
+          // First note server replies (subscribe answers and feed errors) on single frames;
+          // batched arrays were already dispatched in the single pass above.
+          if (!Array.isArray(payload)) {
+            this.handleSubscriptionAckPayload(payload);
+          }
 
           // Then let the tick processor handle the prices and candles in it.
-          // If it accepted something and price updates are waiting for the
-          // store, plan one flush for the next screen frame.
-          if (!isPureErrorFrame && processIncomingPayload(this, payload) && this.pendingUpdates.size > 0) {
+          // If it accepted something and price or candle updates are waiting,
+          // plan one flush for the next screen frame / 33ms tick.
+          if (
+            !isPureErrorFrame &&
+            processIncomingPayload(this, payload) &&
+            (this.pendingUpdates.size > 0 || this.pendingCandleTicks.size > 0)
+          ) {
             scheduleFlush(this);
           }
         } catch (e) {
@@ -2178,6 +2318,19 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // Forget the last tick of each symbol.
     this.lastAcceptedTickBySymbol.clear();
+
+    // Clear listeners and emit caches on full logout/session-reset teardown so
+    // unmounted closures cannot leak across sessions.
+    this.tickListeners.clear();
+    this.tickListenersSnapshot = QuotesWebSocketService.EMPTY_GLOBAL_TICK_LISTENERS;
+    this.symbolListeners.clear();
+    this.symbolTickListenersCache.clear();
+    this.confirmedTickSymbolCache.clear();
+    this.diagnosticLogCounts.clear();
+    this.listenerErrorLogState.symbol.count = 0;
+    this.listenerErrorLogState.symbol.lastLoggedAt = 0;
+    this.listenerErrorLogState.tick.count = 0;
+    this.listenerErrorLogState.tick.lastLoggedAt = 0;
 
     // The socket belongs to no session now.
     this.socketIdentity = null;
@@ -2432,26 +2585,38 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
    * Does not overwrite existing active symbols.
    */
   public subscribe(symbols: string[]): void {
-    // Turn the names into server spellings and count one more user for each.
-    this.storeConsumerCounts = applyQuoteSubscriptionDelta(this.storeConsumerCounts, expandQuoteTransportSymbols(symbols), 1);
+    // Turn the names into server spellings and count one more user for each (in place).
+    const demandChanged = applyQuoteSubscriptionDeltaInPlace(
+      this.storeConsumerCounts,
+      expandQuoteTransportSymbols(symbols),
+      1,
+    );
 
     // Debug note (at most 20 such notes).
     this.logCandleFeed('subscribe_requested', { symbols }, 20);
 
-    // Rebuild the wanted symbol list and act on the change.
-    this.syncActiveSymbols();
+    // Rebuild the wanted symbol list only when membership changed or disconnected.
+    if (demandChanged || !this.isConnected) {
+      this.syncActiveSymbols();
+    }
   }
 
   // Removes demand that was added with the method above (one user less each).
   public unsubscribe(symbols: string[]): void {
-    // Turn the names into server spellings and count one user less for each.
-    this.storeConsumerCounts = applyQuoteSubscriptionDelta(this.storeConsumerCounts, expandQuoteTransportSymbols(symbols), -1);
+    // Turn the names into server spellings and count one user less for each (in place).
+    const demandChanged = applyQuoteSubscriptionDeltaInPlace(
+      this.storeConsumerCounts,
+      expandQuoteTransportSymbols(symbols),
+      -1,
+    );
 
     // Debug note (at most 20 such notes).
     this.logCandleFeed('unsubscribe_requested', { symbols }, 20);
 
-    // Rebuild the wanted symbol list and act on the change.
-    this.syncActiveSymbols();
+    // Rebuild the wanted symbol list only when membership changed.
+    if (demandChanged) {
+      this.syncActiveSymbols();
+    }
   }
 
   // Replaces the whole fixed (sticky) symbol list. The Quotes screen sets it
@@ -2557,14 +2722,31 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // Rebuilds the wanted symbol list from the fixed list and all counts, and
   // acts on the change: subscribe, unsubscribe, connect, or plan an idle close.
   private syncActiveSymbols(): void {
-    // The new wanted list: the fixed symbols plus every symbol with a count.
-    const nextActiveSymbols = new Set(buildActiveQuoteSymbols(this.stickySymbols, this.getMergedConsumerCounts()));
+    // Build the wanted set directly from already-normalized keys without
+    // cloning `symbolConsumerCounts` or allocating intermediate arrays.
+    const nextActiveSymbols = new Set<string>();
+    for (const rawSymbol of this.stickySymbols) {
+      const symbol = normalizeQuoteTransportSymbol(rawSymbol);
+      if (symbol) nextActiveSymbols.add(symbol);
+    }
+    this.symbolConsumerCounts.forEach((count, symbol) => {
+      if (count > 0 && symbol) nextActiveSymbols.add(symbol);
+    });
+    this.storeConsumerCounts.forEach((count, symbol) => {
+      if (count > 0 && symbol) nextActiveSymbols.add(symbol);
+    });
 
     // Did the list change? It did when the size differs, or when the new
     // list holds a symbol that the old list does not have.
-    const changed =
-      nextActiveSymbols.size !== this.activeSymbols.size ||
-      Array.from(nextActiveSymbols).some((symbol) => !this.activeSymbols.has(symbol));
+    let changed = nextActiveSymbols.size !== this.activeSymbols.size;
+    if (!changed) {
+      for (const symbol of nextActiveSymbols) {
+        if (!this.activeSymbols.has(symbol)) {
+          changed = true;
+          break;
+        }
+      }
+    }
 
     // No change in the list.
     if (!changed) {
@@ -2891,6 +3073,48 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // SECTION 5.15: SERVER REPLIES (acks and errors)
   // -------------------------------------------------------------------------
 
+  // Single-pass helper for batched array frames: dispatches control/ack/error
+  // items while skipping ack extraction on plain live ticks, and reports whether
+  // every element in a non-empty batch was a feed error frame.
+  private handleBatchedFrameAcksAndCheckPureErrors(items: unknown[]): boolean {
+    if (items.length === 0) {
+      return false;
+    }
+    let allErrors = true;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const itemType = (item as Record<string, unknown>).type;
+        if (itemType === 'tick') {
+          allErrors = false;
+          continue;
+        }
+        if (itemType === 'error') {
+          if (extractFeedError(item) === null) {
+            allErrors = false;
+          }
+          this.handleSubscriptionAckPayload(item);
+          continue;
+        }
+        if (
+          itemType === 'subscribed' ||
+          itemType === 'unsubscribed' ||
+          itemType === 'subscribed_candles' ||
+          itemType === 'unsubscribed_candles'
+        ) {
+          allErrors = false;
+          this.handleSubscriptionAckPayload(item);
+          continue;
+        }
+      }
+      if (extractFeedError(item) === null) {
+        allErrors = false;
+      }
+      this.handleSubscriptionAckPayload(item);
+    }
+    return allErrors;
+  }
+
   // Looks at one incoming message for server replies: feed errors, candle
   // stream replies and symbol subscribe replies. Price ticks are not handled
   // here; the tick processor does that.
@@ -3197,21 +3421,6 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     return this.activeSymbols.size > 0 || this.activeCandleSubscriptions.size > 0;
   }
 
-  // Adds the two kinds of symbol counts together (per-symbol listeners and
-  // store users) into one new map, without changing the originals.
-  private getMergedConsumerCounts(): Map<string, number> {
-    // Start with a copy of the per-symbol listener counts.
-    const merged = new Map(this.symbolConsumerCounts);
-
-    // Add each store user count to the count of the same symbol.
-    this.storeConsumerCounts.forEach((count, symbol) => {
-      merged.set(symbol, (merged.get(symbol) ?? 0) + count);
-    });
-
-    // Give back the joined counts.
-    return merged;
-  }
-
   // Writes a debug note about the candle and tick feed, only when the candle
   // debug setting is on. Each kind of note is printed at most "limit" times,
   // and after that only every 1000th time, so the console is not flooded.
@@ -3393,16 +3602,21 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // every listener that wants all ticks.
   /** @internal Used by the tick processor. */
   public emitTick(tick: QuoteTickEvent): void {
-    // Call each listener with the tick.
-    this.tickListeners.forEach((listener) => {
+    const listeners = this.tickListenersSnapshot;
+    if (listeners.length === 0) {
+      return;
+    }
+
+    // Call each cached listener with the tick.
+    for (let i = 0; i < listeners.length; i += 1) {
       try {
-        listener(tick);
+        listeners[i](tick);
       } catch (error) {
-        // One broken listener must not stop the others. Report its error
-        // (with secrets hidden) and continue.
-        console.error('[Quotes WS] Tick listener error', redactDiagnosticValue(error));
+        // One broken listener must not stop the others. Rate-limit error logs
+        // so a buggy listener cannot create a per-tick console storm.
+        this.logListenerError('tick', error);
       }
-    });
+    }
   }
 
   // Writes the waiting price updates into the store right now. Mainly used

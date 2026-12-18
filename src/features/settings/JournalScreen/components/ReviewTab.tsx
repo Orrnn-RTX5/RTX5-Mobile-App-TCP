@@ -30,7 +30,7 @@
 import { GDark, GLight } from '../../../../ui/theme/glass';
 import { FastPressable as Pressable } from '../../../../ui/components/FastPressable';
 import React, { useMemo, useState } from 'react';
-import { View, Text, StyleSheet, TextInput } from 'react-native';
+import { View, Text, StyleSheet, TextInput, KeyboardAvoidingView, Platform } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { fmt } from '../../../../utils/format';
 import type { TradeJournalEntry } from '../types';
@@ -153,7 +153,11 @@ export function ReviewTab({ isDark, trades }: ReviewTabProps) {
   };
 
   return (
-    <View style={styles.container}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      enabled={Platform.OS === 'ios'}
+    >
+      <View style={styles.container}>
       {/* Top heading and Week / Month / Quarter period switcher */}
       <View style={styles.headerBlock}>
         <View>
@@ -276,7 +280,8 @@ export function ReviewTab({ isDark, trades }: ReviewTabProps) {
         </Pressable>
         {savedAt && <Text style={styles.savedText}>Last saved at {savedAt}</Text>}
       </View>
-    </View>
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 

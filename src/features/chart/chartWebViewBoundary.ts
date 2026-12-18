@@ -41,11 +41,18 @@ export type ChartBridgeMessage = Record<string,unknown> & {
 };
 
 /**
- * Decides if the WebView may load a page. Only the empty local page (where our chart HTML lives)
+ * Decides if the WebView may load a page. Only the empty local page (where our chart HTML lives;
+ * `https://localhost/` on Android to avoid Chromium AwCookieManager `about:blank` URISyntaxException)
  * is allowed, so a link or script can never take the WebView to an outside website.
  */
 export function allowLocalChartNavigation(request: { url: string }): boolean {
-  return request.url === 'about:blank' || request.url.startsWith('about:blank#');
+  const url = request.url;
+  return (
+    url === 'about:blank' ||
+    url.startsWith('about:blank#') ||
+    url === 'https://localhost/' ||
+    url.startsWith('https://localhost/#')
+  );
 }
 
 /**

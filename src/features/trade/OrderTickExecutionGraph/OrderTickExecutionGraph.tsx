@@ -25,7 +25,7 @@
 //   `useOrderExecutionTicks` and hands them to the renderer.
 // =============================================================================
 
-import React, { useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, LayoutChangeEvent, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { GDark, GLight } from '../../../ui/theme/glass';
@@ -34,7 +34,7 @@ import {
   clampValue,
   isValidTickPoint,
   resolveFallbackTickSize,
-  resolveTickPriceBounds,
+  resolveTickPriceBoundsFromRange,
   roundToDecimals,
 } from './tickHelpers';
 import { useOrderExecutionTicks } from './useOrderExecutionTicks';
@@ -59,6 +59,8 @@ import {
 
 // The graph never draws more than this many of the newest ticks.
 const MAX_VISIBLE_TICKS = 120;
+// Cap LiveOrderTickExecutionGraph SVG commits to <=10 Hz via ref-poll while still recording every real tick.
+const LIVE_TICK_GRAPH_COMMIT_INTERVAL_MS = 100;
 // With fewer ticks than this, the trace keeps a fixed gap per tick and grows in from the
 // right, instead of stretching two or three ticks across the whole plot.
 const MIN_TRACE_SLOTS = 40;
@@ -193,28 +195,57 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
   const labelColor = palette.textMuted;
   const timeLabelColor = palette.textDimmed;
 
-  // Only real ticks are drawn, and only the newest ones.
-  const visibleTicks = useMemo(
-    () => ticks.filter(isValidTickPoint).slice(-MAX_VISIBLE_TICKS),
-    [ticks],
-  );
-
-  // The smallest price move seen, so a flat market still gets a sensible price range.
-  const fallbackTickSize = useMemo(
-    () => resolveFallbackTickSize(visibleTicks, safePriceDecimals),
-    [safePriceDecimals, visibleTicks],
-  );
-
   const gridLineSpacing = Math.max(
     0,
     (height - GRAPH_TOP_PADDING - GRAPH_BOTTOM_PADDING) / Math.max(GRAPH_LABEL_COUNT, 1),
   );
 
-  // Lowest and highest price of the scale, centered cleanly across all visual grid intervals.
-  const { chartMin, chartMax } = useMemo(
-    () => resolveTickPriceBounds(visibleTicks, safePriceDecimals, GRAPH_LABEL_COUNT, fallbackTickSize),
-    [fallbackTickSize, safePriceDecimals, visibleTicks],
-  );
+  // Fuse valid-tick filtering, tail slicing, fallback tick step, price bounds, and high/low extrema
+  // into a single memoized pass over the newest MAX_VISIBLE_TICKS ticks.
+  const { visibleTicks, fallbackTickSize, chartMin, chartMax, highIdx, lowIdx } = useMemo(() => {
+    const collectedReversed: typeof ticks = [];
+    for (let i = ticks.length - 1; i >= 0 && collectedReversed.length < MAX_VISIBLE_TICKS; i -= 1) {
+      const candidate = ticks[i];
+      if (isValidTickPoint(candidate)) {
+        collectedReversed.push(candidate);
+      }
+    }
+    const count = collectedReversed.length;
+    const filtered = new Array<typeof ticks[number]>(count);
+    let minBid = Number.POSITIVE_INFINITY;
+    let maxAsk = Number.NEGATIVE_INFINITY;
+    let bestHighIdx = 0;
+    let bestLowIdx = 0;
+    for (let i = 0; i < count; i += 1) {
+      const tick = collectedReversed[count - 1 - i];
+      filtered[i] = tick;
+      if (tick.bid < minBid) {
+        minBid = tick.bid;
+        bestLowIdx = i;
+      }
+      if (tick.ask > maxAsk) {
+        maxAsk = tick.ask;
+        bestHighIdx = i;
+      }
+    }
+    const stepSize = resolveFallbackTickSize(filtered, safePriceDecimals);
+    const bounds = resolveTickPriceBoundsFromRange(
+      minBid,
+      maxAsk,
+      count > 0,
+      safePriceDecimals,
+      GRAPH_LABEL_COUNT,
+      stepSize,
+    );
+    return {
+      visibleTicks: filtered,
+      fallbackTickSize: stepSize,
+      chartMin: bounds.chartMin,
+      chartMax: bounds.chartMax,
+      highIdx: bestHighIdx,
+      lowIdx: bestLowIdx,
+    };
+  }, [ticks, safePriceDecimals]);
 
   // The plot rectangle. The price scale takes a fixed strip on the right.
   const plotWidth = Math.max(0, layoutWidth - GRAPH_RIGHT_AXIS_WIDTH - GRAPH_LEFT_PADDING);
@@ -373,17 +404,10 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     return columns.sort((a, b) => a.x - b.x);
   }, [plotLeft, plotRight, plotWidth, tickCount, tickStepX, traceRight, verticalGridXs, visibleTicks]);
 
-  // Subtle High/Low micro-markers on full-height graphs so traders see the visible tick range instantly.
+  // Subtle High/Low micro-markers on full-height graphs using the fused extrema indices.
   const visibleExtrema = useMemo(() => {
     if (height < 200 || tickCount < 12 || traceSpanWidth <= 0) {
       return null;
-    }
-
-    let highIdx = 0;
-    let lowIdx = 0;
-    for (let i = 1; i < tickCount; i += 1) {
-      if (visibleTicks[i].ask > visibleTicks[highIdx].ask) highIdx = i;
-      if (visibleTicks[i].bid < visibleTicks[lowIdx].bid) lowIdx = i;
     }
 
     const highPrice = visibleTicks[highIdx].ask;
@@ -420,7 +444,9 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     fallbackTickSize,
     graphBottomGuideY,
     height,
+    highIdx,
     latestX,
+    lowIdx,
     plotLeft,
     safePriceDecimals,
     tickCount,
@@ -1001,15 +1027,46 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
   );
 });
 
-// Collects the live ticks for `symbol` and draws them with the graph above.
+// Collects the live ticks for `symbol` and commits them to the SVG renderer at <=10 Hz via ref-poll.
 export const LiveOrderTickExecutionGraph = React.memo(function LiveOrderTickExecutionGraph(
   props: LiveOrderTickExecutionGraphProps,
 ) {
   const ticks = useOrderExecutionTicks(props);
+  const latestTicksRef = useRef(ticks);
+  latestTicksRef.current = ticks;
+
+  const [committedState, setCommittedState] = useState(() => ({
+    symbol: props.symbol,
+    ticks,
+  }));
+
+  useEffect(() => {
+    const commitLatest = () => {
+      const nextTicks = latestTicksRef.current;
+      setCommittedState((prev) =>
+        prev.symbol === props.symbol && prev.ticks === nextTicks
+          ? prev
+          : { symbol: props.symbol, ticks: nextTicks },
+      );
+    };
+
+    commitLatest();
+    if (props.enabled === false) {
+      return undefined;
+    }
+
+    const interval = setInterval(commitLatest, LIVE_TICK_GRAPH_COMMIT_INTERVAL_MS);
+    return () => clearInterval(interval);
+  }, [props.enabled, props.symbol]);
+
+  // Switch instruments immediately without painting one frame of the previous symbol's scale.
+  const renderedTicks = committedState.symbol === props.symbol
+    ? (committedState.ticks.length === 0 && ticks.length > 0 ? ticks : committedState.ticks)
+    : ticks;
 
   return (
     <OrderTickExecutionGraph
-      ticks={ticks}
+      ticks={renderedTicks}
       height={props.height}
       bidColor={props.bidColor}
       askColor={props.askColor}

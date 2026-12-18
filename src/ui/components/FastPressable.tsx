@@ -232,6 +232,37 @@ const normalizePressEvent = (event: FastPressEvent) => {
   return eventWithResponderControls;
 };
 
+// Single module-level lifecycle dispatcher shared by all active FastPressable gestures.
+// Eliminates per-tap global register/unregister churn in interactionLifecycle while
+// retaining zero references to idle buttons.
+const activeFastPressableResetters = new Set<() => void>();
+let sharedFastPressableLifecycleRegistered = false;
+
+function handleSharedFastPressableLifecycleInterruption(): void {
+  if (activeFastPressableResetters.size === 0) {
+    return;
+  }
+  const snapshot = Array.from(activeFastPressableResetters);
+  activeFastPressableResetters.clear();
+  for (let i = 0; i < snapshot.length; i += 1) {
+    snapshot[i]();
+  }
+}
+
+function trackActiveFastPressableResetter(resetter: () => void): void {
+  if (!sharedFastPressableLifecycleRegistered) {
+    sharedFastPressableLifecycleRegistered = true;
+    registerInteractionLifecycleHandler(handleSharedFastPressableLifecycleInterruption);
+  }
+  activeFastPressableResetters.add(resetter);
+}
+
+function untrackActiveFastPressableResetter(resetter: () => void): void {
+  activeFastPressableResetters.delete(resetter);
+}
+
+const FAST_PRESSABLE_DEV_TIMING = typeof __DEV__ !== 'undefined' && __DEV__;
+
 /**
  * Production-grade fast-touch button for React Native.
  *
@@ -340,7 +371,7 @@ export const FastPressable = memo(function FastPressable({
       },
       unregisterLifecycleHandler: () => {
         if (c.lifecycleUnsubscribe) {
-          c.lifecycleUnsubscribe();
+          untrackActiveFastPressableResetter(resetGestureOnLifecycleInterruption);
           c.lifecycleUnsubscribe = null;
         }
       },
@@ -356,12 +387,13 @@ export const FastPressable = memo(function FastPressable({
         }
         c.touchActive = true;
         if (!c.lifecycleUnsubscribe) {
-          c.lifecycleUnsubscribe = registerInteractionLifecycleHandler(resetGestureOnLifecycleInterruption);
+          trackActiveFastPressableResetter(resetGestureOnLifecycleInterruption);
+          c.lifecycleUnsubscribe = resetGestureOnLifecycleInterruption;
         }
       },
       runPressAction: (action, event) => {
         if (!action || !interactionLifecycle.isForeground()) return;
-        const startedAtMs = getInteractionNow();
+        const startedAtMs = FAST_PRESSABLE_DEV_TIMING ? getInteractionNow() : 0;
         const latencyLabel = c.latencyLabel;
         const latencyBudgetMs = c.latencyBudgetMs;
         const journalActionLabel = c.journalActionLabel;

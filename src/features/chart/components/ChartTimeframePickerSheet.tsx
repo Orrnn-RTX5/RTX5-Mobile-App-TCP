@@ -407,8 +407,10 @@ const makeTimeframePickerStyles = ({
 
   // One timeframe button: small rounded box with a light gray (or faint white) background.
   option: {
-    width: 54,
-    height: 38,
+    minWidth: 54,
+    minHeight: 38,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
     borderRadius: 5,
     alignItems: 'center',
     justifyContent: 'center',

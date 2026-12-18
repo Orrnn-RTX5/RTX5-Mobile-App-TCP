@@ -93,13 +93,10 @@ const TIMEFRAME_MINUTES: Record<string, number> = {
 };
 
 const NEWS_PREVIEW_COUNT = 3;
+const BROKER_NEWS_CACHE_TTL_MS = 60_000;
+const DEPTH_PANEL_PRELOAD_MARGIN_PX = 120;
 
-// Turns a time in seconds into "HH:MM" text in the phone's time zone.
-// Helper: format unix timestamp to HH:MM
-function formatTime(unixSec: number): string {
-  const d = new Date(unixSec * 1000);
-  return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
-}
+let cachedBrokerNews: { fetchedAt: number; sortedItems: BrokerNewsItem[] } | null = null;
 
 function formatNewsAge(publishedAtMs: number): string {
   if (!publishedAtMs || publishedAtMs <= 0) return '';
@@ -118,6 +115,155 @@ function formatNewsAge(publishedAtMs: number): string {
 function getDecimals(sym: string): number {
   return sym.toUpperCase().includes('JPY') ? 3 : 5;
 }
+
+type AnalyticsDailyRangeCardProps = {
+  symbol: string;
+  active: boolean;
+  low: number;
+  high: number;
+  open: number;
+  candleCurrent: number;
+  T: ThemeColors;
+  isDark: boolean;
+  styles: ReturnType<typeof makeStyles>;
+};
+
+// Isolated leaf subscriber for live quote ticks so price updates re-render only the Daily Range
+// card rather than the entire Analytics screen, Performance snapshot, DOM, and news list.
+const AnalyticsDailyRangeCard = React.memo(function AnalyticsDailyRangeCard({
+  symbol,
+  active,
+  low,
+  high,
+  open,
+  candleCurrent,
+  T,
+  isDark,
+  styles,
+}: AnalyticsDailyRangeCardProps) {
+  const { t } = useTranslation();
+  const liveQuotes = useMarketData(useMemo(() => [symbol], [symbol]), active);
+  const liveQuote = liveQuotes[symbol];
+  const livePrice = liveQuote?.bid ?? 0;
+  const decimals = liveQuote?.digits ?? getDecimals(symbol);
+
+  const current = livePrice || candleCurrent;
+  const range = high - low;
+  const positionPct = range > 0 ? Math.max(0, Math.min(100, ((current - low) / range) * 100)) : 50;
+
+  const changePct = liveQuote?.changePct;
+  const hasDailyChange = typeof changePct === 'number' && Number.isFinite(changePct);
+  const isUp = typeof changePct === 'number' && changePct >= 0;
+  const accentColor = hasDailyChange ? (isUp ? T.trading.profit : T.trading.sell.primary) : T.textMuted;
+
+  const volatilityPct = current > 0 ? (range / current) * 100 : 0;
+  const priceStr = formatBackendPrice(current);
+
+  const zoneLabel = positionPct >= 66 ? t('Upper') : positionPct >= 33 ? t('Mid') : t('Lower');
+  const zoneColor = positionPct >= 66
+    ? T.trading.buy.primary
+    : positionPct >= 33
+      ? T.textMuted
+      : T.trading.sell.primary;
+
+  return (
+    <View style={styles.card}>
+      {/* Card title with a "Live" dot in the profit colour. */}
+      <View style={styles.rangeHeaderRow}>
+        <Text style={styles.cardHeader}>{t('Daily Range')}</Text>
+        <View style={styles.rangeLivePill}>
+          <View style={styles.rangeLiveDot} />
+          <Text style={styles.rangeLiveText}>{t('Live')}</Text>
+        </View>
+      </View>
+
+      {/* Hero: split-decimal price + signed change pill */}
+      <View style={styles.rangeHeroRow}>
+        <Text style={styles.rangeHeroPrice} numberOfLines={1} adjustsFontSizeToFit>
+          {priceStr}
+        </Text>
+        <View
+          style={[
+            styles.rangeChangePill,
+            {
+              backgroundColor: hasDailyChange ? (isUp ? T.upGlow : 'rgba(239,68,68,0.12)') : 'transparent',
+              borderColor: hasDailyChange ? (isUp ? `${T.trading.profit}60` : 'rgba(239,68,68,0.25)') : T.border,
+            },
+          ]}
+        >
+          <Ionicons name={hasDailyChange ? (isUp ? 'caret-up' : 'caret-down') : 'remove'} size={11} color={accentColor} />
+          <Text style={[styles.rangeChangePillText, { color: accentColor }]}>
+            {formatBackendDailyChange(changePct)}
+          </Text>
+        </View>
+      </View>
+
+      {/* Position-in-range row */}
+      <View style={styles.rangePositionRow}>
+        <Text style={styles.rangePositionLabel}>{t('Position in range')}</Text>
+        <View style={styles.rangePositionRight}>
+          <Text style={[styles.rangePositionZone, { color: zoneColor }]}>{zoneLabel}</Text>
+          <Text style={styles.rangePositionPct}>{positionPct.toFixed(0)}%</Text>
+        </View>
+      </View>
+
+      {/* Range bar */}
+      <View style={styles.rangeBarSection}>
+        <View style={styles.rangeBarOuter}>
+          <View style={styles.rangeBarTrack}>
+            <View style={[styles.rangeBarFill, { width: `${positionPct}%`, backgroundColor: accentColor }]} />
+            <View
+              style={[
+                styles.rangeBarThumb,
+                {
+                  left: `${positionPct}%`,
+                  backgroundColor: accentColor,
+                  shadowColor: accentColor,
+                  borderColor: isDark ? T.glass2 : '#FFFFFF',
+                },
+              ]}
+            />
+          </View>
+        </View>
+
+        {/* Low / High labels */}
+        <View style={styles.rangeEndpointsRow}>
+          <View style={styles.rangeEndpointCol}>
+            <Text style={styles.rangeEndpointLabel}>{t('Low')}</Text>
+            <Text style={styles.rangeEndpointValue}>{formatBackendPrice(low)}</Text>
+          </View>
+          <View style={[styles.rangeEndpointCol, { alignItems: 'flex-end' }]}>
+            <Text style={styles.rangeEndpointLabel}>{t('High')}</Text>
+            <Text style={styles.rangeEndpointValue}>{formatBackendPrice(high)}</Text>
+          </View>
+        </View>
+      </View>
+
+      {/* Premium stats grid: Open / Range / Volatility / Change */}
+      <View style={styles.rangeStatsRow}>
+        <View style={styles.rangeStatItem}>
+          <Text style={styles.rangeStatLabel}>{t('Open')}</Text>
+          <Text style={styles.rangeStatValue}>{formatBackendPrice(open)}</Text>
+        </View>
+        <View style={styles.rangeStatDivider} />
+        <View style={styles.rangeStatItem}>
+          <Text style={styles.rangeStatLabel}>{t('Range')}</Text>
+          <Text style={styles.rangeStatValue}>{range.toFixed(decimals)}</Text>
+        </View>
+        <View style={styles.rangeStatDivider} />
+        <View style={styles.rangeStatItem}>
+          <Text style={styles.rangeStatLabel}>{t('Volatility')}</Text>
+          <Text style={styles.rangeStatValue}>{volatilityPct.toFixed(2)}%</Text>
+        </View>
+        <View style={styles.rangeStatDivider} />
+        <View style={styles.rangeStatItem}>
+          <Text style={styles.rangeStatLabel}>{t('Change')}</Text>
+          <Text style={[styles.rangeStatValue, { color: accentColor }]}>{formatBackendDailyChange(changePct)}</Text>
+        </View>
+      </View>
+    </View>
+  );
+});
 
 /**
  * The Analytics page for one symbol. Route parameters: the symbol and, when opened through the
@@ -191,63 +337,62 @@ export function ChartAnalyticsScreen() {
   const currentSymbol = symbol || 'EUR/USD';
   const chartTimeframe = useUserPreferences((s) => s.chartTimeframe);
 
-  // Live quote for the symbol (only while the page is on screen). The shown price is the bid (the
-  // sell price); it is 0 until the first quote arrives.
-  // ── Live WebSocket Price ──────────────────────────────────────────
-  const liveQuotes = useMarketData([currentSymbol], isScreenFocused);
-  const liveQuote = liveQuotes[currentSymbol];
-  const livePrice = liveQuote?.bid ?? 0;
-
-  // Number of decimals: from the server when known, else the guess above.
-  const decimals = liveQuote?.digits ?? getDecimals(currentSymbol);
-
   // Live candles of the symbol on the chart's timeframe (only while the page is on screen).
   // ── Live Candles (OHLC) from WebSocket ────────────────────────────
   const { candles } = useLiveCandles(currentSymbol, chartTimeframe, isScreenFocused);
 
-  // Works out the Daily Range: low, high, open and current price of the latest day, plus the last
-  // 20 closes as curve points (the page does not draw this curve at the moment).
+  // Single-pass UTC epoch-day aggregation for Daily Range (zero Date allocations, zero
+  // intermediate arrays, no Math.min/max spread stack overflow risk).
   // ── Daily Range data from candles ─────────────────────────────────
   const rangeData = useMemo(() => {
-    // No candles yet: all zero and no curve points.
-    if (candles.length === 0) return { low: 0, high: 0, open: 0, current: 0, points: [] as { time: string; price: number }[] };
+    const count = candles.length;
+    if (count === 0) return { low: 0, high: 0, open: 0, current: 0 };
 
-    // Find the date (in UTC) of the newest candle and keep only candles of that same date.
-    const toUtcDayKey = (epochSec: number): string => {
-      const ms = Number(epochSec) * 1000;
-      if (!Number.isFinite(ms)) return '';
-      const d = new Date(ms);
-      return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : '';
+    const latestCandle = candles[count - 1];
+    const latestTime = Number(latestCandle.time);
+    const latestDayBucket = Number.isFinite(latestTime) ? Math.floor(latestTime / 86400) : NaN;
+
+    let low = Infinity;
+    let high = -Infinity;
+    let open = latestCandle.open;
+    let matchedDay = false;
+
+    if (Number.isFinite(latestDayBucket)) {
+      for (let i = 0; i < count; i += 1) {
+        const c = candles[i];
+        const tSec = Number(c.time);
+        if (Number.isFinite(tSec) && Math.floor(tSec / 86400) === latestDayBucket) {
+          if (!matchedDay) {
+            open = c.open;
+            matchedDay = true;
+          }
+          if (c.low < low) low = c.low;
+          if (c.high > high) high = c.high;
+        }
+      }
+    }
+
+    if (!matchedDay) {
+      open = candles[0].open;
+      for (let i = 0; i < count; i += 1) {
+        const c = candles[i];
+        if (c.low < low) low = c.low;
+        if (c.high > high) high = c.high;
+      }
+    }
+
+    return {
+      low: Number.isFinite(low) ? low : 0,
+      high: Number.isFinite(high) ? high : 0,
+      open,
+      current: latestCandle.close,
     };
-    const latestCandle = candles[candles.length - 1];
-    const latestDayKey = toUtcDayKey(latestCandle.time);
-    const dayCandles = latestDayKey
-      ? candles.filter((c) => toUtcDayKey(c.time) === latestDayKey)
-      : [];
-
-    // If none match (should not happen), use all candles.
-    const activeRangeCandles = dayCandles.length > 0 ? dayCandles : candles;
-
-    // Lowest low, highest high, first open of the day, and the newest close as the current price.
-    const low = Math.min(...activeRangeCandles.map(c => c.low));
-    const high = Math.max(...activeRangeCandles.map(c => c.high));
-    const open = activeRangeCandles[0].open;
-    const current = latestCandle.close;
-
-    // The last 20 candles become curve points (time text and close price). Not drawn at the
-    // moment.
-    // Sample last 20 candles for sparkline
-    const sample = candles.slice(-20);
-    const points = sample.map(c => ({ time: formatTime(c.time), price: c.close }));
-
-    return { low, high, open, current, points };
   }, [candles]);
 
   // Works out the price change in percent for each period of the Performance card.
   // ── Performance Snapshot from candle history ──────────────────────
   const performanceData = useMemo(() => {
-    // Current price: newest candle close, or the live price.
-    const current = rangeData.current || livePrice;
+    const current = rangeData.current;
 
     // No price or no candles yet: show 0.00% for every period.
     if (!current || candles.length === 0) {
@@ -273,9 +418,39 @@ export function ChartAnalyticsScreen() {
 
       return { label, change: Math.round(change * 100) / 100, isDown: change < 0 };
     });
-  }, [candles, chartTimeframe, rangeData.current, livePrice]);
+  }, [candles, chartTimeframe, rangeData.current]);
 
-  // Live broker news from GET /api/v1/news
+  // Lazily mount below-fold DepthOfMarketPanel once its slot enters or nears the ScrollView viewport.
+  const [depthPanelMounted, setDepthPanelMounted] = useState(false);
+  const scrollViewportHeightRef = useRef(0);
+  const scrollOffsetYRef = useRef(0);
+  const depthSectionYRef = useRef<number | null>(null);
+
+  const checkDepthPanelVisibility = useCallback(() => {
+    if (depthSectionYRef.current === null || scrollViewportHeightRef.current <= 0) return;
+    if (depthSectionYRef.current <= scrollOffsetYRef.current + scrollViewportHeightRef.current + DEPTH_PANEL_PRELOAD_MARGIN_PX) {
+      setDepthPanelMounted(true);
+    }
+  }, []);
+
+  const handleScrollViewportLayout = useCallback((event: { nativeEvent: { layout: { height: number } } }) => {
+    scrollViewportHeightRef.current = event.nativeEvent.layout.height;
+    checkDepthPanelVisibility();
+  }, [checkDepthPanelVisibility]);
+
+  const handleDepthSlotLayout = useCallback((event: { nativeEvent: { layout: { y: number } } }) => {
+    depthSectionYRef.current = event.nativeEvent.layout.y;
+    checkDepthPanelVisibility();
+  }, [checkDepthPanelVisibility]);
+
+  const handleAnalyticsScroll = useCallback((event: { nativeEvent: { contentOffset: { y: number } } }) => {
+    scrollOffsetYRef.current = event.nativeEvent.contentOffset.y;
+    if (!depthPanelMounted) {
+      checkDepthPanelVisibility();
+    }
+  }, [checkDepthPanelVisibility, depthPanelMounted]);
+
+  // Live broker news from GET /api/v1/news with 60s TTL cache across focus/symbol visits.
   const [newsItems, setNewsItems] = useState<BrokerNewsItem[]>([]);
   const [newsLoading, setNewsLoading] = useState(false);
   const [newsLoaded, setNewsLoaded] = useState(false);
@@ -284,20 +459,31 @@ export function ChartAnalyticsScreen() {
 
   useEffect(() => {
     if (!isScreenFocused) return undefined;
+
+    const applySortedNews = (sorted: BrokerNewsItem[]) => {
+      const currencies = deriveNewsSymbolCurrencies(currentSymbol);
+      const matching = currencies.length > 0
+        ? sorted.filter((item) => currencies.includes(item.currency))
+        : sorted;
+      setNewsItems(matching.length > 0 ? matching : sorted);
+      setNewsErrorKind(null);
+      setNewsLoaded(true);
+      setNewsLoading(false);
+    };
+
+    if (cachedBrokerNews && Date.now() - cachedBrokerNews.fetchedAt < BROKER_NEWS_CACHE_TTL_MS) {
+      applySortedNews(cachedBrokerNews.sortedItems);
+      return undefined;
+    }
+
     const controller = new AbortController();
     setNewsLoading(true);
     void fetchBrokerNews({ limit: 50, signal: controller.signal })
       .then((items) => {
         if (controller.signal.aborted) return;
         const sorted = items.slice().sort((a, b) => b.publishedAt - a.publishedAt);
-        const currencies = deriveNewsSymbolCurrencies(currentSymbol);
-        const matching = currencies.length > 0
-          ? sorted.filter((item) => currencies.includes(item.currency))
-          : sorted;
-        setNewsItems(matching.length > 0 ? matching : sorted);
-        setNewsErrorKind(null);
-        setNewsLoaded(true);
-        setNewsLoading(false);
+        cachedBrokerNews = { fetchedAt: Date.now(), sortedItems: sorted };
+        applySortedNews(sorted);
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
@@ -312,10 +498,10 @@ export function ChartAnalyticsScreen() {
   }, [currentSymbol, isScreenFocused]);
 
   // Opens or closes a card with a smooth size animation.
-  const toggleSection = (setter: React.Dispatch<React.SetStateAction<boolean>>) => {
+  const toggleSection = useCallback((setter: React.Dispatch<React.SetStateAction<boolean>>) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setter(prev => !prev);
-  };
+  }, []);
 
 
 
@@ -360,7 +546,13 @@ export function ChartAnalyticsScreen() {
       {/* The scrolling body with all cards. */}
       <ScrollView
         keyboardShouldPersistTaps="always"
-        canCancelContentTouches={Platform.OS === 'ios'} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        canCancelContentTouches={Platform.OS === 'ios'}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        onLayout={handleScrollViewportLayout}
+        onScroll={depthPanelMounted ? undefined : handleAnalyticsScroll}
+        scrollEventThrottle={64}
+      >
 
         {/* Performance card: one column per period with an arrow and the change in percent. Up is
             shown in the buy colour, down in the sell colour. */}
@@ -390,155 +582,37 @@ export function ChartAnalyticsScreen() {
           </View>
         </View>
 
-        {/* Daily Range card. The values are worked out first, then the card is drawn. */}
-        {/* Daily Range — Enterprise Premium Design */}
-        {(() => {
-          // Current price (live bid, or the newest close), today's range size, and where the price
-          // sits inside the range from 0% (at the low) to 100% (at the high). With no range, it is
-          // 50%.
-          const current = livePrice || rangeData.current;
-          const range = rangeData.high - rangeData.low;
-          const positionPct = range > 0 ? Math.max(0, Math.min(100, ((current - rangeData.low) / range) * 100)) : 50;
-
-          // Daily change in percent from the feed. Its sign sets the accent colour; grey when
-          // missing.
-          const changePct = liveQuote?.changePct;
-          const hasDailyChange = typeof changePct === 'number' && Number.isFinite(changePct);
-          const isUp = typeof changePct === 'number' && changePct >= 0;
-          const accentColor = hasDailyChange ? (isUp ? T.trading.profit : T.trading.sell.primary) : T.textMuted;
-
-          // Range size as a percent of the price (how much the price moves in a day).
-          const volatilityPct = current > 0 ? (range / current) * 100 : 0;
-
-          // The price as display text.
-          const priceStr = formatBackendPrice(current);
-
-          // Name and colour of the zone: top third "Upper", middle "Mid", bottom third "Lower".
-          // Where to render the position indicator zone label
-          const zoneLabel = positionPct >= 66 ? t('Upper') : positionPct >= 33 ? t('Mid') : t('Lower');
-          const zoneColor = positionPct >= 66
-            ? T.trading.buy.primary
-            : positionPct >= 33
-              ? T.textMuted
-              : T.trading.sell.primary;
-
-          return (
-            <View style={styles.card}>
-              {/* Card title with a "Live" dot in the profit colour. */}
-              <View style={styles.rangeHeaderRow}>
-                <Text style={styles.cardHeader}>{t('Daily Range')}</Text>
-                <View style={styles.rangeLivePill}>
-                  <View style={styles.rangeLiveDot} />
-                  <Text style={styles.rangeLiveText}>{t('Live')}</Text>
-                </View>
-              </View>
-
-              {/* Big price and a pill with the daily change: profit colour with an up arrow, red
-                  with a down arrow, or grey with a dash when there is no daily change. */}
-
-              {/* Hero: split-decimal price + signed change pill */}
-              <View style={styles.rangeHeroRow}>
-                <Text style={styles.rangeHeroPrice} numberOfLines={1} adjustsFontSizeToFit>
-                  {priceStr}
-                </Text>
-                <View style={[styles.rangeChangePill, { backgroundColor: hasDailyChange ? (isUp ? T.upGlow : 'rgba(239,68,68,0.12)') : 'transparent', borderColor: hasDailyChange ? (isUp ? `${T.trading.profit}60` : 'rgba(239,68,68,0.25)') : T.border }]}>
-                  <Ionicons name={hasDailyChange ? (isUp ? 'caret-up' : 'caret-down') : 'remove'} size={11} color={accentColor} />
-                  <Text style={[styles.rangeChangePillText, { color: accentColor }]}>
-                    {formatBackendDailyChange(changePct)}
-                  </Text>
-                </View>
-              </View>
-
-              {/* "Position in range" row with the zone name and the percent. */}
-              {/* Position-in-range row */}
-              <View style={styles.rangePositionRow}>
-                <Text style={styles.rangePositionLabel}>{t('Position in range')}</Text>
-                <View style={styles.rangePositionRight}>
-                  <Text style={[styles.rangePositionZone, { color: zoneColor }]}>{zoneLabel}</Text>
-                  <Text style={styles.rangePositionPct}>{positionPct.toFixed(0)}%</Text>
-                </View>
-              </View>
-
-              {/* The range bar: filled from the left up to the price position, with a round marker
-                  at the price. Fill and marker use the accent colour (profit colour, red or grey). */}
-
-              {/* Range bar */}
-              <View style={styles.rangeBarSection}>
-                <View style={styles.rangeBarOuter}>
-                  <View style={styles.rangeBarTrack}>
-                    <View style={[styles.rangeBarFill, { width: `${positionPct}%`, backgroundColor: accentColor }]} />
-
-                    {/* Round marker placed at the price position, with a ring in the card colour
-                        around it. */}
-                    <View style={[
-                      styles.rangeBarThumb, 
-                      { 
-                        left: `${positionPct}%`, 
-                        backgroundColor: accentColor, 
-                        shadowColor: accentColor, 
-                        borderColor: isDark ? T.glass2 : '#FFFFFF'
-                      }
-                    ]} />
-                  </View>
-                </View>
-
-                {/* Today's low on the left and today's high on the right. */}
-                {/* Low / High labels */}
-                <View style={styles.rangeEndpointsRow}>
-                  <View style={styles.rangeEndpointCol}>
-                    <Text style={styles.rangeEndpointLabel}>{t('Low')}</Text>
-                    <Text style={styles.rangeEndpointValue}>{formatBackendPrice(rangeData.low)}</Text>
-                  </View>
-                  <View style={[styles.rangeEndpointCol, { alignItems: 'flex-end' }]}>
-                    <Text style={styles.rangeEndpointLabel}>{t('High')}</Text>
-                    <Text style={styles.rangeEndpointValue}>{formatBackendPrice(rangeData.high)}</Text>
-                  </View>
-                </View>
-              </View>
-
-              {/* Four small numbers in a row, split by thin lines: open price, range size (with the
-                  symbol's decimals), volatility in percent, and the daily change in the accent
-                  colour. */}
-
-              {/* Premium stats grid: Open / Range / Volatility / Change */}
-              <View style={styles.rangeStatsRow}>
-                <View style={styles.rangeStatItem}>
-                  <Text style={styles.rangeStatLabel}>{t('Open')}</Text>
-                  <Text style={styles.rangeStatValue}>{formatBackendPrice(rangeData.open)}</Text>
-                </View>
-
-                {/* Thin line between two numbers. */}
-                <View style={styles.rangeStatDivider} />
-                <View style={styles.rangeStatItem}>
-                  <Text style={styles.rangeStatLabel}>{t('Range')}</Text>
-                  <Text style={styles.rangeStatValue}>{range.toFixed(decimals)}</Text>
-                </View>
-                <View style={styles.rangeStatDivider} />
-
-                {/* Volatility: the day's range as a percent of the price. */}
-                <View style={styles.rangeStatItem}>
-                  <Text style={styles.rangeStatLabel}>{t('Volatility')}</Text>
-                  <Text style={styles.rangeStatValue}>{volatilityPct.toFixed(2)}%</Text>
-                </View>
-                <View style={styles.rangeStatDivider} />
-
-                {/* Daily change from the feed, coloured like the change pill. */}
-                <View style={styles.rangeStatItem}>
-                  <Text style={styles.rangeStatLabel}>{t('Change')}</Text>
-                  <Text style={[styles.rangeStatValue, { color: accentColor }]}>{formatBackendDailyChange(changePct)}</Text>
-                </View>
-              </View>
-            </View>
-          );
-        })()}
-
-        {/* Level 2 Depth of Market (DOM) — live Gateway /api/v2/depth + WS/TCP updates */}
-        <DepthOfMarketPanel
+        {/* Daily Range card — memoized leaf owning its live quote subscription */}
+        <AnalyticsDailyRangeCard
           symbol={currentSymbol}
           active={isScreenFocused}
+          low={rangeData.low}
+          high={rangeData.high}
+          open={rangeData.open}
+          candleCurrent={rangeData.current}
           T={T}
           isDark={isDark}
+          styles={styles}
         />
+
+        {/* Level 2 Depth of Market (DOM) — lazily mounted once scrolled into or near the viewport */}
+        <View onLayout={handleDepthSlotLayout}>
+          {depthPanelMounted ? (
+            <DepthOfMarketPanel
+              symbol={currentSymbol}
+              active={isScreenFocused}
+              T={T}
+              isDark={isDark}
+            />
+          ) : (
+            <View style={styles.card}>
+              <Text style={styles.cardHeader}>{t('Depth of Market')}</Text>
+              <View style={styles.emptyFeedBox}>
+                <Text style={styles.emptyFeedText}>{t('Loading order book…')}</Text>
+              </View>
+            </View>
+          )}
+        </View>
 
         {/* Trading Signals — clean empty state until broker signals feed is connected */}
         <View style={styles.card}>

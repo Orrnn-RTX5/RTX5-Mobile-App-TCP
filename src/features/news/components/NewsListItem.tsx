@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { memo } from 'react';
+import React, { memo, useCallback } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import {
@@ -16,14 +16,12 @@ import {
   type NewsPalette,
 } from '../newsTheme';
 import type { NewsChartSeries } from '../newsMarketChart';
-import { formatNewsText } from '../newsTextFormatter';
+import { getPrecomputedNewsItemMeta } from '../newsService';
 import type { NewsItem } from '../types';
 import {
   capitalizeNewsLabel,
-  estimateNewsReadMinutes,
   formatNewsTime,
   formatRelativeNewsTime,
-  resolveNewsSourceLabel,
 } from '../useNewsFeed';
 import { NewsEditorialArtwork } from './NewsEditorialArtwork';
 
@@ -50,18 +48,22 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
 }) {
   const isImportant = item.priority >= 1;
   const isEvenRow = index % 2 === 1;
-  const cleanTitle = formatNewsText(item.title, { singleLine: true });
-  const cleanExcerpt = item.body ? formatNewsText(item.body, { singleLine: true }) : '';
-  const showExcerpt =
-    cleanExcerpt.length > 0 &&
-    cleanExcerpt.toLowerCase() !== cleanTitle.toLowerCase();
-  const formattedTime = formatNewsTime(item.publishedAt);
-  const relativeTime = formatRelativeNewsTime(item.publishedAt);
-  const readMinutes = estimateNewsReadMinutes(item.body || item.title);
+  const {
+    cleanTitle,
+    excerpt: cleanExcerpt,
+    showExcerpt,
+    readMinutes,
+    sourceLabel,
+  } = getPrecomputedNewsItemMeta(item);
+  const formattedTime = isTablet ? formatNewsTime(item.publishedAt) : '';
+  const relativeTime = isTablet ? '' : formatRelativeNewsTime(item.publishedAt);
   const categoryLabel = capitalizeNewsLabel(item.category);
   const categoryTone = getNewsCategoryTone(item.category, palette.isDark);
-  const sourceLabel = resolveNewsSourceLabel(item.source, item.url);
   const hasRealChart = Boolean(chartSeries && chartSeries.candles.length >= 2);
+
+  const handlePress = useCallback(() => {
+    onPress(item);
+  }, [item, onPress]);
 
   // Tablet / Landscape split-pane institutional dense grid
   if (isTablet) {
@@ -81,7 +83,7 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
         accessibilityState={{ selected: isSelected }}
         accessibilityLabel={`${isImportant ? 'Important. ' : ''}${cleanTitle}`}
         latencyLabel="news.row.open"
-        onPress={() => onPress(item)}
+        onPress={handlePress}
         style={({ pressed }) => [
           styles.tabletRow,
           {
@@ -191,7 +193,7 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
           accessibilityState={{ selected: isSelected }}
           accessibilityLabel={`${isImportant ? 'Important. ' : ''}${cleanTitle}`}
           latencyLabel="news.row.open"
-          onPress={() => onPress(item)}
+          onPress={handlePress}
           style={({ pressed }) => [
             styles.heroCard,
             {
@@ -313,7 +315,7 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
         accessibilityState={{ selected: isSelected }}
         accessibilityLabel={`${isImportant ? 'Important. ' : ''}${cleanTitle}`}
         latencyLabel="news.row.open"
-        onPress={() => onPress(item)}
+        onPress={handlePress}
         style={({ pressed }) => [
           styles.feedRow,
           {

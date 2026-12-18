@@ -644,8 +644,10 @@ export const positionsApi = {
       // Try to read the error details; use an empty object when that fails.
       const errorData = await response.json().catch(() => ({}));
 
-      // Log the error payload when diagnostics are enabled.
-      warnPositionsApiDiagnostic('[PositionsAPI] Error response:', JSON.stringify(errorData));
+      // Log the error payload when diagnostics are enabled (avoid eager JSON.stringify in prod).
+      if (DEBUG_POSITIONS_API) {
+        warnPositionsApiDiagnostic('[PositionsAPI] Error response:', JSON.stringify(errorData));
+      }
 
       // Extra headers that are attached to the error.
       const headers: Record<string, string> = {};
@@ -673,8 +675,10 @@ export const positionsApi = {
     // then remove real trades and their lines on the chart.)
     if (Array.isArray(json)) return json;
 
-    // Not a list: print the first 200 characters (debug only) ...
-    warnPositionsApiDiagnostic('[PositionsAPI] Unexpected response shape:', JSON.stringify(json).slice(0, 200));
+    // Not a list: print the first 200 characters (debug only; avoid eager JSON.stringify in prod) ...
+    if (DEBUG_POSITIONS_API) {
+      warnPositionsApiDiagnostic('[PositionsAPI] Unexpected response shape:', JSON.stringify(json).slice(0, 200));
+    }
 
     // ... and stop with an error. Status 502 is used here to say "the
     // server's answer was not valid".

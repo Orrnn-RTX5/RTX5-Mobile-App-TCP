@@ -35,13 +35,18 @@ import {
   View,
 } from 'react-native';
 
-// Import safe-area provider, view, and synchronous boot metrics so frame 1 inside the Modal window never flashes or jumps insets.
-import { SafeAreaProvider, SafeAreaView, initialWindowMetrics } from 'react-native-safe-area-context';
+// Import safe-area provider, insets hook, and synchronous boot metrics so frame 1 inside the Modal window never flashes or jumps insets.
+import { SafeAreaProvider, initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // Import the controller state/callbacks contract from the OTA update manager.
 import type { OtaUpdatePromptController } from '../../utils/otaUpdates';
-import { MODAL_SUPPORTED_ORIENTATIONS } from '../overlayModalProps';
+import { OVERLAY_MODAL_PROPS } from '../overlayModalProps';
 import { FONT_SIZE, FONT_WEIGHT } from '../theme/typography';
+
+// Generous finger-drift tolerance and native Android ripple matching FastPressable
+// while keeping zero dependency on Zustand or interactionLifecycle after crash recovery.
+const OTA_PRESS_RETENTION_OFFSET = { top: 20, bottom: 20, left: 20, right: 20 } as const;
+const OTA_ANDROID_RIPPLE = { color: 'rgba(148, 163, 184, 0.2)', foreground: true } as const;
 
 // On iOS, UIKit silently drops a `<Modal>` presentation if another native modal (e.g. GuestFlowHost) is already presented.
 // If `onShow` has not fired within 800ms, remount the modal up to 8 times every 2.5s until it presents cleanly.
@@ -166,6 +171,10 @@ function OtaUpdateModalContent({
   // Render the hardware-accelerated full-screen modal overlay containing the update card.
   return (
     <Modal
+      // Spread shared edge-to-edge overlay modal props (hardwareAccelerated, navigationBarTranslucent,
+      // statusBarTranslucent, presentationStyle, supportedOrientations).
+      {...OVERLAY_MODAL_PROPS}
+
       // Remount key recovers cleanly if iOS UIKit dropped presentation due to a competing modal.
       key={`ota-modal-${presentationRetryKey}-${modalRetryAttempt}`}
 
@@ -185,24 +194,78 @@ function OtaUpdateModalContent({
       // (especially with the presentation retry watchdog); keep smooth fade on Android.
       animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
 
-      // Extend the dimmed backdrop behind the Android status bar.
-      statusBarTranslucent
-
       // Keep the underlying view hierarchy mounted beneath the full-screen modal on iOS.
       presentationStyle="overFullScreen"
-
-      // Allow iPhone & iPad portrait and landscape rotation while the update prompt is displayed.
-      supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
-
-      // Keep above any crashed error UI / absolute overlays.
-      hardwareAccelerated
     >
       {/* Provide safe-area metrics immediately from frame 1 inside the isolated Modal window */}
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-      {/* Dimmed full-screen backdrop respecting safe-area insets */}
-      <SafeAreaView style={styles.backdrop}>
-        {/* Scrollable wrapper so the dialog card remains accessible on small screens or large font scales */}
-        <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'}>
+        <OtaUpdateModalBody
+          T={T}
+          styles={styles}
+          status={status}
+          progressPercent={progressPercent}
+          errorMessage={errorMessage}
+          isInstalling={isInstalling}
+          showProgress={showProgress}
+          buttonText={buttonText}
+          handlePress={handlePress}
+          onDismiss={onDismiss}
+          t={t}
+        />
+      </SafeAreaProvider>
+    </Modal>
+  );
+}
+
+type OtaUpdateModalBodyProps = {
+  T: ThemeColors;
+  styles: ReturnType<typeof makeStyles>;
+  status: OtaUpdateModalProps['status'];
+  progressPercent: number;
+  errorMessage?: string | null;
+  isInstalling: boolean;
+  showProgress: boolean;
+  buttonText: string;
+  handlePress: () => void;
+  onDismiss: () => void;
+  t: (key: string) => string;
+};
+
+function OtaUpdateModalBody({
+  T,
+  styles,
+  status,
+  progressPercent,
+  errorMessage,
+  isInstalling,
+  showProgress,
+  buttonText,
+  handlePress,
+  onDismiss,
+  t,
+}: OtaUpdateModalBodyProps) {
+  // Read dynamic safe-area insets inside the Modal's SafeAreaProvider so the dialog card and
+  // CTAs clear the notch, Dynamic Island, status bar, and Android 3-button nav bar on all devices.
+  const insets = useSafeAreaInsets();
+  const safeContentPadding = useMemo(
+    () => ({
+      paddingTop: Math.max(16, insets.top + 16),
+      paddingBottom: Math.max(16, insets.bottom + 16),
+      paddingLeft: Math.max(16, insets.left + 16),
+      paddingRight: Math.max(16, insets.right + 16),
+    }),
+    [insets.bottom, insets.left, insets.right, insets.top],
+  );
+
+  return (
+    <View style={styles.backdrop}>
+      {/* Scrollable wrapper so the dialog card remains accessible on small screens or large font scales */}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[styles.content, safeContentPadding]}
+        keyboardShouldPersistTaps="always"
+        canCancelContentTouches={Platform.OS === 'ios'}
+      >
         {/* Centered modal card panel with accessibility modal semantics */}
         <View style={styles.panel} accessibilityViewIsModal importantForAccessibility="yes">
           {/* Modal headline: "Update available" or "Update failed" */}
@@ -245,8 +308,11 @@ function OtaUpdateModalContent({
             disabled={isInstalling}
             onPress={handlePress}
             hitSlop={16}
+            pressRetentionOffset={OTA_PRESS_RETENTION_OFFSET}
+            unstable_pressDelay={0}
+            android_ripple={!isInstalling ? OTA_ANDROID_RIPPLE : undefined}
 
-            // Large min hit target — users reported the install control was untappable.
+            // Large min hit target with zero press delay so install stays reliably tappable even in recovery states.
             style={({ pressed }) => [
               styles.button,
               isInstalling ? styles.buttonDisabled : null,
@@ -260,15 +326,25 @@ function OtaUpdateModalContent({
 
           {/* Secondary "Later" dismissal button, hidden once download/installation has started */}
           {!isInstalling ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={t('Later')} onPress={onDismiss} style={styles.laterButton}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('Later')}
+              onPress={onDismiss}
+              hitSlop={16}
+              pressRetentionOffset={OTA_PRESS_RETENTION_OFFSET}
+              unstable_pressDelay={0}
+              android_ripple={OTA_ANDROID_RIPPLE}
+              style={({ pressed }) => [
+                styles.laterButton,
+                pressed ? styles.laterButtonPressed : null,
+              ]}
+            >
               <Text style={styles.laterText}>{t('Later')}</Text>
             </Pressable>
           ) : null}
         </View>
-        </ScrollView>
-      </SafeAreaView>
-      </SafeAreaProvider>
-    </Modal>
+      </ScrollView>
+    </View>
   );
 }
 
@@ -376,7 +452,7 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
 
   // Pressed state style for the primary CTA button.
   buttonPressed: {
-    backgroundColor: T.accent,
+    opacity: 0.86,
   },
 
   // Dimmed opacity while the install is in progress.
@@ -385,7 +461,10 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
   },
 
   // Secondary "Later" dismissal button below the primary button.
-  laterButton: { minHeight: 48, marginTop: 8, alignItems: 'center', justifyContent: 'center' },
+  laterButton: { minHeight: 48, marginTop: 8, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
+
+  // Subtle pressed feedback for the secondary "Later" button.
+  laterButtonPressed: { opacity: 0.72 },
 
   // Muted text style for the "Later" button.
   laterText: { color: T.textSub, fontSize: FONT_SIZE.lg },

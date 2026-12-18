@@ -215,9 +215,12 @@ export function AppHeader({
     scheduleAfterSidebarOpenVisual(hideActionSheet);
   }, [hideActionSheet]);
 
-  // Use 76px side slots when `rightActions` exist on narrow screens (<360px), or 88px on standard screens.
-  // A screen with more buttons than usual can ask for its own width through `sideSlotWidth`.
+  // Use 76px side slots when `rightActions` exist on narrow screens (<360px), or 88px on standard screens,
+  // shrinking smoothly with `minWidth` + `flexShrink: 1` on ultra-narrow viewports so the title always stays legible.
   const actionSlotWidth = sideSlotWidth ?? (rightActions && availableWidth < 360 ? 76 : HEADER_ACTION_SLOT_WIDTH);
+  const responsiveActionSlotWidth =
+    sideSlotWidth ??
+    (availableWidth > 0 ? Math.min(actionSlotWidth, Math.max(44, Math.floor(availableWidth * 0.24))) : actionSlotWidth);
 
   // Pick the matching base width style for both left and right slots so the center title stays balanced.
   const sideSlotStyle = rightActions
@@ -259,7 +262,11 @@ export function AppHeader({
       {/* Left gutter — opens the global sidebar drawer */}
       {/* UIKit must finish the opening tap before the drawer takes touch ownership. */}
       <Pressable
-        style={[styles.leftGutter, sideSlotStyle, rightActions ? { width: actionSlotWidth } : null]}
+        style={[
+          styles.leftGutter,
+          sideSlotStyle,
+          rightActions ? { width: responsiveActionSlotWidth, minWidth: 44, flexShrink: 1 } : null,
+        ]}
         onPress={handleOpenSidebar}
         activateOnTouchStart={Platform.OS !== 'ios'}
         hitSlop={MENU_BUTTON_HIT_SLOP}
@@ -292,7 +299,13 @@ export function AppHeader({
       </Text>
 
       {/* Right slot — same width as left gutter for perfect centering */}
-      <View style={[styles.rightSlot, sideSlotStyle, rightActions ? { width: actionSlotWidth } : null]}>
+      <View
+        style={[
+          styles.rightSlot,
+          sideSlotStyle,
+          rightActions ? { width: responsiveActionSlotWidth, minWidth: 44, flexShrink: 1 } : null,
+        ]}
+      >
         {/* Render optional right-hand action buttons/icons or nothing if omitted */}
         {rightActions ?? null}
       </View>
@@ -321,11 +334,12 @@ const styles = StyleSheet.create({
 
   // Left hamburger button touch container.
   leftGutter: {
-    // Minimum 44pt touch target height for accessibility and reliable thumb taps.
+    // Minimum 44pt touch target height and width for accessibility and reliable thumb taps.
     minHeight: 44,
+    minWidth: 44,
 
-    // Prevent the left slot from shrinking when the center title is long.
-    flexShrink: 0,
+    // Allow mirrored shrinking down to `minWidth` on ultra-narrow viewports instead of squeezing the center title.
+    flexShrink: 1,
 
     // Align the hamburger icon toward the left edge of the slot.
     alignItems: 'flex-start',
@@ -357,11 +371,12 @@ const styles = StyleSheet.create({
 
   // Right-side action buttons container.
   rightSlot: {
-    // Minimum 44pt/44dp touch target height matching leftGutter so action icons never clip vertically.
+    // Minimum 44pt/44dp touch target height and width matching leftGutter so action icons never clip vertically.
     minHeight: 44,
+    minWidth: 44,
 
-    // Prevent the right slot from shrinking when the center title is long.
-    flexShrink: 0,
+    // Allow mirrored shrinking down to `minWidth` on ultra-narrow viewports instead of squeezing the center title.
+    flexShrink: 1,
 
     // Arrange multiple action icons horizontally.
     flexDirection: 'row',
@@ -373,13 +388,17 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
 
-  // 88px slot width applied to both left and right slots when `rightActions` are provided.
+  // 88px slot width applied to both left and right slots when `rightActions` are provided (shrinkable to 44dp minWidth).
   sideSlotWithActions: {
     width: HEADER_ACTION_SLOT_WIDTH,
+    minWidth: 44,
+    flexShrink: 1,
   },
 
-  // 56px slot width applied to both left and right slots when no `rightActions` are provided.
+  // 56px slot width applied to both left and right slots when no `rightActions` are provided (shrinkable to 44dp minWidth).
   sideSlotCompact: {
     width: HEADER_COMPACT_SLOT_WIDTH,
+    minWidth: 44,
+    flexShrink: 1,
   },
 });

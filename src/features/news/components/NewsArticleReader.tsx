@@ -8,6 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import {
@@ -66,12 +67,15 @@ export const NewsArticleReader: React.FC<NewsArticleReaderProps> = memo(
     onClose,
   }) {
     const [fontStepIdx, setFontStepIdx] = useState(1);
+    const insets = useSafeAreaInsets();
 
     const cycleFontSize = useCallback(() => {
       setFontStepIdx((idx) => (idx + 1) % FONT_SIZE_STEPS.length);
     }, []);
 
     if (!item) return null;
+
+    const effectiveBottomInset = Math.max(bottomInset, insets.bottom);
 
     const bodyFontSize = FONT_SIZE_STEPS[fontStepIdx];
     const bodyLineHeight = Math.round(bodyFontSize * 1.68);
@@ -95,7 +99,6 @@ export const NewsArticleReader: React.FC<NewsArticleReaderProps> = memo(
           {
             backgroundColor: palette.surfaceReader,
             borderColor: palette.borderDivider,
-            paddingBottom: mode === 'modal' ? Math.max(bottomInset, 16) : 14,
           },
         ]}
       >
@@ -111,7 +114,16 @@ export const NewsArticleReader: React.FC<NewsArticleReaderProps> = memo(
         ) : null}
 
         {/* Clean Top Reader Bar (no monogram badge) */}
-        <View style={[styles.topChromeBar, { borderBottomColor: palette.borderDivider }]}>
+        <View
+          style={[
+            styles.topChromeBar,
+            {
+              borderBottomColor: palette.borderDivider,
+              paddingLeft: 18 + (mode === 'modal' ? insets.left : 0),
+              paddingRight: 18 + insets.right,
+            },
+          ]}
+        >
           <View style={styles.publisherRow}>
             <View style={styles.publisherTextCol}>
               {sourceLabel ? (
@@ -167,7 +179,14 @@ export const NewsArticleReader: React.FC<NewsArticleReaderProps> = memo(
         {/* Scrollable Editorial Article Content */}
         <ScrollView
           style={styles.bodyScroll}
-          contentContainerStyle={styles.bodyContent}
+          contentContainerStyle={[
+            styles.bodyContent,
+            {
+              paddingBottom: Math.max(32, effectiveBottomInset + 16),
+              paddingLeft: 20 + (mode === 'modal' ? insets.left : 0),
+              paddingRight: 20 + insets.right,
+            },
+          ]}
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
           showsVerticalScrollIndicator
@@ -310,7 +329,7 @@ export const NewsArticleReader: React.FC<NewsArticleReaderProps> = memo(
         animationType="fade"
         onRequestClose={onClose}
       >
-        <View style={styles.modalBackdropWrap}>
+        <View style={[styles.modalBackdropWrap, { paddingTop: insets.top }]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Close article"
@@ -401,8 +420,9 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   textSizeBtn: {
-    height: 34,
+    minHeight: 34,
     paddingHorizontal: 11,
+    paddingVertical: 6,
     borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
@@ -426,7 +446,6 @@ const styles = StyleSheet.create({
   bodyContent: {
     paddingHorizontal: 20,
     paddingTop: 16,
-    paddingBottom: 32,
   },
   tagStrip: {
     flexDirection: 'row',

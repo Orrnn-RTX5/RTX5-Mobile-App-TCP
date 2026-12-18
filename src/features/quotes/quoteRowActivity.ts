@@ -10,25 +10,32 @@
 // Used by: the Quotes screen, together with the list's "which rows are visible" events.
 // =============================================================================
 
-// The first 8 rows are always live, because the list has not yet reported which rows are visible
-// when it first appears.
-// Keep the first screenful live before FlatList delivers its first viewability
-// event. Rows retained further offscreen read the current scoped cache when
-// they become visible, without consuming React updates for every feed tick.
+// The first 8 rows are live before FlatList delivers its first viewability
+// event. Once a real FlatList viewability report arrives from
+// `QuoteRowVisibilityStore`, scrolled-away top-8 rows stop rendering during
+// flings while visible rows stay live.
 export const QUOTE_INITIAL_LIVE_ROW_COUNT = 8;
 
+// Tracks `visibleSymbols` snapshots emitted by `QuoteRowVisibilityStore` after
+// at least one FlatList `onViewableItemsChanged` event has reported visible rows.
+const reportedViewabilitySets = new WeakSet<ReadonlySet<string>>();
+
 /**
- * Returns true when a row should receive live price updates: the live feed is on, and the row is
- * one of the first 8 or is currently visible.
+ * Returns true when a row should receive live price updates: the live feed is on, and either
+ * the row is currently visible OR no viewability event has been reported yet and the row is in
+ * the initial screenful.
  */
 export const isQuoteRowLive = (
   feedActive: boolean,
   symbol: string,
   index: number,
   visibleSymbols: ReadonlySet<string>,
-): boolean => feedActive && (
-  index < QUOTE_INITIAL_LIVE_ROW_COUNT || visibleSymbols.has(symbol)
-);
+): boolean => {
+  if (!feedActive) return false;
+  if (visibleSymbols.has(symbol)) return true;
+  if (reportedViewabilitySets.has(visibleSymbols)) return false;
+  return index < QUOTE_INITIAL_LIVE_ROW_COUNT;
+};
 
 /**
  * Builds the set of visible symbols from the list's latest report. If it holds exactly the same
@@ -59,11 +66,13 @@ export const reconcileVisibleQuoteSymbols = (
 export type QuoteRowVisibilityStore = {
   getVisibleSymbols: () => ReadonlySet<string>;
   setVisibleSymbols: (symbols: readonly string[]) => void;
+  resetViewability: () => void;
   subscribeSymbol: (symbol: string, listener: () => void) => () => void;
 };
 
 export const createQuoteRowVisibilityStore = (): QuoteRowVisibilityStore => {
   let visibleSymbols: ReadonlySet<string> = new Set();
+  let hasReportedViewability = false;
   const listenersBySymbol = new Map<string, Set<() => void>>();
 
   const notifySymbol = (symbol: string) => {
@@ -72,16 +81,35 @@ export const createQuoteRowVisibilityStore = (): QuoteRowVisibilityStore => {
     listeners.forEach((listener) => listener());
   };
 
+  const notifyAll = () => {
+    listenersBySymbol.forEach((listeners) => {
+      listeners.forEach((listener) => listener());
+    });
+  };
+
   return {
     getVisibleSymbols: () => visibleSymbols,
     setVisibleSymbols: (symbols: readonly string[]) => {
       const previous = visibleSymbols;
       const next = reconcileVisibleQuoteSymbols(previous, symbols);
-      if (next === previous) {
+      const transitionedToReported = !hasReportedViewability && next.size > 0;
+      if (next === previous && !transitionedToReported) {
         return;
       }
 
+      if (next.size > 0) {
+        hasReportedViewability = true;
+        reportedViewabilitySets.add(next);
+      }
+
       visibleSymbols = next;
+
+      // On the first viewability report, notify all mounted rows once so any
+      // initial-8 rows that are already offscreen drop out of live mode.
+      if (transitionedToReported) {
+        notifyAll();
+        return;
+      }
 
       // Notify only rows whose membership in the visible set actually flipped.
       previous.forEach((symbol) => {
@@ -94,6 +122,14 @@ export const createQuoteRowVisibilityStore = (): QuoteRowVisibilityStore => {
           notifySymbol(symbol);
         }
       });
+    },
+    resetViewability: () => {
+      if (!hasReportedViewability && visibleSymbols.size === 0) {
+        return;
+      }
+      hasReportedViewability = false;
+      visibleSymbols = new Set();
+      notifyAll();
     },
     subscribeSymbol: (symbol: string, listener: () => void) => {
       let listeners = listenersBySymbol.get(symbol);

@@ -74,9 +74,9 @@ export const baseStyles = StyleSheet.create({
     justifyContent: 'center', alignItems: 'center', position: 'relative',
   },
 
-  // The lot box slot in the middle: about 172 points wide, 82 in compact mode.
+  // Center lot box slot: width is derived continuously from measured container width; 82 in compact mode.
   actionLotSlot: {
-    width: 172, minWidth: 164, maxWidth: 184, flexShrink: 0,
+    minWidth: 82, maxWidth: 184, flexShrink: 0,
     alignSelf: 'stretch', height: COMPACT_TRADE_FOOTER_ROW_HEIGHT, overflow: 'hidden',
   },
 
@@ -232,6 +232,12 @@ export const baseStyles = StyleSheet.create({
     fontWeight: FONT_WEIGHT.bold,
     fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
+  },
+
+  // Compact trailing pip digits for narrow panes / cover screens so 24pt digits never overflow.
+  actionBtnPriceTrailingTextCompact: {
+    fontSize: FONT_SIZE.xl,
+    lineHeight: LINE_HEIGHT.base,
   },
 });
 

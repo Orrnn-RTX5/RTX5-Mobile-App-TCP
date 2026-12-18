@@ -33,8 +33,11 @@ const allSourceFiles = sourceRoots.flatMap(collectFiles);
 const readAllSource = () =>
   allSourceFiles.map((file) => readSource(file)).join('\n');
 
+const stripSourceComments = (code: string) =>
+  code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
 test('shared ActionSheet surfaces use the instant host contract', () => {
-  const allSource = readAllSource();
+  const allSource = stripSourceComments(readAllSource());
   const actionSheetMounts = [...allSource.matchAll(/<ActionSheet\b[\s\S]*?\/>/g)];
   const scopedActionSheetCalls = [
     ...allSource.matchAll(/\bshow(?:Chart|Trade|History|Accounts|BrokerDetail)ActionSheet\(/g),

@@ -114,12 +114,13 @@ export function createForegroundSessionRecovery<Identity>(options: RecoveryOptio
     }
   };
 
-  // Marks the app as suspended: advances `generation`, resets `pending = true` and `failures = 0`, and cancels retries.
+  // Marks the app as suspended: advances `generation`, resets `pending = true`, and cancels retries.
+  // `failures` is preserved across suspend (reset only on successful recovery) so background/foreground
+  // flapping cannot restart exponential backoff at 1 s indefinitely.
   const suspend = () => {
     generation += 1;
     pending = true;
     inFlight = undefined;
-    failures = 0;
     clearRetry();
     clearScheduledRefresh();
   };

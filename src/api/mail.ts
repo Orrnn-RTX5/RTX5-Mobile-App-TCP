@@ -169,10 +169,20 @@ export function mapMailList(payload: unknown): MailMessage[] {
     }
   }
 
-  return rows
+  const sorted = rows
     .map(mapMailMessage)
     .filter((item): item is MailMessage => item !== null)
     .sort((left, right) => right.timestamp - left.timestamp);
+
+  // Deduplicate by `item.id` after newest-first sorting so the newest (or first on tie) entry wins.
+  const seenIds = new Set<string>();
+  const deduped: MailMessage[] = [];
+  for (const item of sorted) {
+    if (seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+    deduped.push(item);
+  }
+  return deduped;
 }
 
 const throwHttpMailError = (status: number, payload: unknown, fallback: string): never => {

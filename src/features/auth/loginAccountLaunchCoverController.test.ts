@@ -331,9 +331,11 @@ test('the copy is a display-only page that is cheap to reveal', () => {
   assert.match(form, /textContentType="none" autoComplete="off"/);
   assert.match(form, /enabled=\{Platform\.OS !== 'ios' && !props\.preview\}/);
 
-  // The dialog host feeds the copy and takes its broker values from the same
-  // helper; both launch copies are released once the dialog is on screen.
-  assert.match(host, /<LoginAccountLaunchCover directory=\{directory\.data\} remember=\{remember\} \/>/);
+  // GuestFlowHost keeps idle RAM at zero by not pre-mounting dormant launch covers
+  // or hidden native Modals; when open it resolves broker presentation via the same
+  // shared helper and releases any launch covers once the dialog is on screen.
+  assert.doesNotMatch(host, /<LoginAccountLaunchCover\b/);
+  assert.match(host, /if \(!guestModalOpen\) \{\s*return null;\s*\}/);
   assert.match(host, /const loginBroker = useMemo\(\(\) => resolveLoginBrokerPresentation\(directory\.data, flow\.context\), \[directory\.data, flow\.context\]\);/);
   assert.match(host, /brokerId=\{loginBroker\.brokerId\} brokerName=\{loginBroker\.brokerName\}\s+serverName=\{loginBroker\.serverName\} logoUrl=\{loginBroker\.logoUrl\}/);
   assert.match(

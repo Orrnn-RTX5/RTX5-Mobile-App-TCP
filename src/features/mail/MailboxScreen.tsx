@@ -47,12 +47,25 @@ import { useTheme } from '../../ui/theme/useTheme';
 import { safeRouterBack } from '../../utils/navigation';
 import { hasAuthenticatedAccountSession } from '../settings/accountConnectionStatus';
 
+const MAILBOX_FOCUS_TTL_MS = 60_000;
+const MAILBOX_PREVIEW_MAX_CHARS = 200;
+const BACK_HIT_SLOP = { top: 16, bottom: 16, left: 16, right: 16 } as const;
+
 type MailboxViewState =
   | { kind: 'unauthenticated' }
   | { kind: 'loading' }
   | { kind: 'unavailable'; message: string }
   | { kind: 'error'; message: string }
   | { kind: 'ready'; messages: MailMessage[] };
+
+interface MailboxRowModel {
+  message: MailMessage;
+  preview: string;
+  formattedTime: string;
+}
+
+const EMPTY_MAILBOX_ROWS: MailboxRowModel[] = [];
+const mailboxRowModelCache = new WeakMap<MailMessage, MailboxRowModel>();
 
 const formatMailTimestamp = (timestampSeconds: number): string => {
   if (!Number.isFinite(timestampSeconds) || timestampSeconds <= 0) {
@@ -72,11 +85,72 @@ const formatMailTimestamp = (timestampSeconds: number): string => {
   return `${year}-${month}-${day} ${hours}:${minutes}`;
 };
 
+const buildMailPreview = (body: string): string => {
+  if (!body) return '';
+  if (body.length <= MAILBOX_PREVIEW_MAX_CHARS) return body;
+  return `${body.slice(0, MAILBOX_PREVIEW_MAX_CHARS).trimEnd()}…`;
+};
+
+const toMailboxRowModel = (message: MailMessage): MailboxRowModel => {
+  const cached = mailboxRowModelCache.get(message);
+  if (cached) return cached;
+  const model: MailboxRowModel = {
+    message,
+    preview: buildMailPreview(message.body),
+    formattedTime: formatMailTimestamp(message.timestamp),
+  };
+  mailboxRowModelCache.set(message, model);
+  return model;
+};
+
+const buildMailboxRowModels = (messages: MailMessage[]): MailboxRowModel[] => {
+  if (messages.length === 0) return EMPTY_MAILBOX_ROWS;
+  const rows = new Array<MailboxRowModel>(messages.length);
+  for (let i = 0; i < messages.length; i += 1) {
+    rows[i] = toMailboxRowModel(messages[i]);
+  }
+  return rows;
+};
+
+const mergeMailboxMessages = (
+  previous: MailMessage[],
+  incoming: MailMessage[],
+): MailMessage[] => {
+  if (previous.length === 0) return incoming;
+  const prevById = new Map<string, MailMessage>();
+  for (let i = 0; i < previous.length; i += 1) {
+    prevById.set(previous[i].id, previous[i]);
+  }
+
+  let allSame = previous.length === incoming.length;
+  const merged = new Array<MailMessage>(incoming.length);
+  for (let i = 0; i < incoming.length; i += 1) {
+    const nextItem = incoming[i];
+    const prevItem = prevById.get(nextItem.id);
+    const reused =
+      prevItem !== undefined
+      && prevItem.timestamp === nextItem.timestamp
+      && prevItem.read === nextItem.read
+      && prevItem.subject === nextItem.subject
+      && prevItem.from === nextItem.from
+      && prevItem.body === nextItem.body
+        ? prevItem
+        : nextItem;
+    merged[i] = reused;
+    if (allSame && reused !== previous[i]) {
+      allSame = false;
+    }
+  }
+  return allSame ? previous : merged;
+};
+
 const formatReplySubject = (subject: string): string => {
   const trimmed = subject.trim();
   if (!trimmed) return 'Re:';
   return /^re:/i.test(trimmed) ? trimmed : `Re: ${trimmed}`;
 };
+
+const mailboxRowKeyExtractor = (item: MailboxRowModel) => String(item.message.id);
 
 export function MailboxScreen() {
   const isScreenFocused = useIsFocused();
@@ -96,27 +170,43 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
   const accountDetails = useUserPreferences((s) => s.accountDetails);
   const isAccountConnected = hasAuthenticatedAccountSession(isLoggedIn, accountDetails);
+  const accountScopeKey = String(accountDetails?.id ?? '');
 
   const [viewState, setViewState] = useState<MailboxViewState>(() =>
     isAccountConnected ? { kind: 'loading' } : { kind: 'unauthenticated' },
   );
   const [selectedMailId, setSelectedMailId] = useState<string | null>(null);
   const [replyOpen, setReplyOpen] = useState(false);
-  const [replySubject, setReplySubject] = useState('');
-  const [replyBody, setReplyBody] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const viewStateKindRef = useRef<MailboxViewState['kind']>(viewState.kind);
+  viewStateKindRef.current = viewState.kind;
+  const lastFetchedAtRef = useRef(0);
+  const lastFetchedAccountKeyRef = useRef('');
 
   const styles = useMemo(
-    () => makeMailboxStyles(T, isDark, insets.top, insets.bottom),
+    () => getCachedMailboxStyles(T, isDark, insets.top, insets.bottom),
     [T, isDark, insets.top, insets.bottom],
   );
 
-  const loadInbox = useCallback(async (showSpinner = true) => {
+  const loadInbox = useCallback(async (showSpinner = true, options?: { force?: boolean }) => {
     if (!isAccountConnected) {
+      lastFetchedAtRef.current = 0;
+      lastFetchedAccountKeyRef.current = '';
       setViewState({ kind: 'unauthenticated' });
+      return;
+    }
+
+    const force = options?.force ?? true;
+    const now = Date.now();
+    if (
+      !force
+      && viewStateKindRef.current === 'ready'
+      && lastFetchedAccountKeyRef.current === accountScopeKey
+      && now - lastFetchedAtRef.current < MAILBOX_FOCUS_TTL_MS
+    ) {
       return;
     }
 
@@ -131,11 +221,23 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
     try {
       const messages = await listMail({ signal: controller.signal });
       if (controller.signal.aborted) return;
-      setViewState({ kind: 'ready', messages });
+      lastFetchedAtRef.current = Date.now();
+      lastFetchedAccountKeyRef.current = accountScopeKey;
+      setViewState((current) => {
+        if (current.kind === 'ready') {
+          const merged = mergeMailboxMessages(current.messages, messages);
+          if (merged === current.messages) {
+            return current;
+          }
+          return { kind: 'ready', messages: merged };
+        }
+        return { kind: 'ready', messages };
+      });
     } catch (error) {
       if (controller.signal.aborted) return;
 
       if (error instanceof MailUnauthenticatedError) {
+        lastFetchedAtRef.current = 0;
         setViewState({ kind: 'unauthenticated' });
         return;
       }
@@ -148,7 +250,7 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
       const message = error instanceof Error ? error.message : t('Failed to load mailbox messages.');
       setViewState({ kind: 'error', message });
     }
-  }, [isAccountConnected, t]);
+  }, [accountScopeKey, isAccountConnected, t]);
 
   useEffect(() => {
     if (!isScreenFocused) {
@@ -158,13 +260,15 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
     }
 
     if (!isAccountConnected) {
+      lastFetchedAtRef.current = 0;
+      lastFetchedAccountKeyRef.current = '';
       setSelectedMailId(null);
       setReplyOpen(false);
       setViewState({ kind: 'unauthenticated' });
       return;
     }
 
-    void loadInbox(true);
+    void loadInbox(true, { force: false });
 
     return () => {
       abortControllerRef.current?.abort();
@@ -172,15 +276,49 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
     };
   }, [isAccountConnected, isScreenFocused, loadInbox]);
 
+  const readyMessages = viewState.kind === 'ready' ? viewState.messages : null;
+
+  const listRows = useMemo(
+    () => (readyMessages ? buildMailboxRowModels(readyMessages) : EMPTY_MAILBOX_ROWS),
+    [readyMessages],
+  );
+
   const selectedMessage = useMemo(() => {
-    if (viewState.kind !== 'ready' || !selectedMailId) return null;
-    return viewState.messages.find((item) => item.id === selectedMailId) ?? null;
-  }, [selectedMailId, viewState]);
+    if (!readyMessages || !selectedMailId) return null;
+    return readyMessages.find((item) => item.id === selectedMailId) ?? null;
+  }, [readyMessages, selectedMailId]);
+
+  const selectedMessageTime = useMemo(
+    () => (selectedMessage && selectedMessage.timestamp > 0 ? formatMailTimestamp(selectedMessage.timestamp) : ''),
+    [selectedMessage],
+  );
+
+  const initialReplySubject = useMemo(
+    () => (selectedMessage ? formatReplySubject(selectedMessage.subject) : ''),
+    [selectedMessage],
+  );
 
   const unreadCount = useMemo(() => {
-    if (viewState.kind !== 'ready') return 0;
-    return viewState.messages.filter((item) => !item.read).length;
-  }, [viewState]);
+    if (!readyMessages) return 0;
+    let count = 0;
+    for (let i = 0; i < readyMessages.length; i += 1) {
+      if (!readyMessages[i].read) count += 1;
+    }
+    return count;
+  }, [readyMessages]);
+
+  const handleManualRefresh = useCallback(() => {
+    void loadInbox(true, { force: true });
+  }, [loadInbox]);
+
+  const handlePullRefresh = useCallback(
+    () => loadInbox(false, { force: true }),
+    [loadInbox],
+  );
+
+  const handleToggleReply = useCallback(() => {
+    setReplyOpen((open) => !open);
+  }, []);
 
   const handleBack = useCallback(() => {
     if (selectedMessage) {
@@ -232,8 +370,6 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
   const handleOpenMessage = useCallback((message: MailMessage) => {
     setSelectedMailId(message.id);
     setReplyOpen(false);
-    setReplySubject(formatReplySubject(message.subject));
-    setReplyBody('');
     setActionFeedback(null);
     if (!message.read) {
       void handleMarkRead(message);
@@ -277,16 +413,16 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
     );
   }, [selectedMailId, t]);
 
-  const handleSendReply = useCallback(async () => {
-    if (!selectedMessage || actionBusy) return;
-    const trimmedSubject = replySubject.trim();
-    const trimmedBody = replyBody.trim();
+  const handleSendReply = useCallback(async (subjectText: string, bodyText: string): Promise<boolean> => {
+    if (!selectedMessage || actionBusy) return false;
+    const trimmedSubject = subjectText.trim();
+    const trimmedBody = bodyText.trim();
     if (!trimmedSubject || !trimmedBody) {
       setActionFeedback({
         kind: 'error',
         text: t('Enter both a subject and a reply message.'),
       });
-      return;
+      return false;
     }
 
     setActionBusy(true);
@@ -298,21 +434,22 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
         subject: trimmedSubject,
         body: trimmedBody,
       });
-      setReplyBody('');
       setReplyOpen(false);
       setActionFeedback({
         kind: 'success',
         text: result.message || t('Reply sent.'),
       });
+      return true;
     } catch (error) {
       setActionFeedback({
         kind: 'error',
         text: error instanceof Error ? error.message : t('Failed to send reply.'),
       });
+      return false;
     } finally {
       setActionBusy(false);
     }
-  }, [actionBusy, replyBody, replySubject, selectedMessage, t]);
+  }, [actionBusy, selectedMessage, t]);
 
   return (
     <Screen style={styles.screen}>
@@ -322,7 +459,7 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
           activateOnPressIn
           unstable_pressDelay={0}
           latencyLabel="mailbox.back"
-          hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+          hitSlop={BACK_HIT_SLOP}
           style={styles.headerIconBtn}
           accessibilityRole="button"
           accessibilityLabel={t('Back')}
@@ -342,7 +479,7 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
 
         {!selectedMessage && isAccountConnected ? (
           <FastPressable
-            onPress={() => void loadInbox(true)}
+            onPress={handleManualRefresh}
             latencyLabel="mailbox.refresh"
             hitSlop={12}
             style={styles.headerIconBtn}
@@ -379,7 +516,7 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
             <Text style={styles.stateTitle}>{t('Mailbox unavailable')}</Text>
             <Text style={styles.stateSub}>{viewState.message}</Text>
             <FastPressable
-              onPress={() => void loadInbox(true)}
+              onPress={handleManualRefresh}
               style={styles.retryBtn}
               latencyLabel="mailbox.unavailable.retry"
               accessibilityRole="button"
@@ -393,7 +530,7 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
             <Text style={styles.stateTitle}>{t('Unable to load mailbox')}</Text>
             <Text style={styles.stateSub}>{viewState.message}</Text>
             <FastPressable
-              onPress={() => void loadInbox(true)}
+              onPress={handleManualRefresh}
               style={styles.retryBtn}
               latencyLabel="mailbox.error.retry"
               accessibilityRole="button"
@@ -413,10 +550,8 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
               <Text style={styles.readerSubject}>{selectedMessage.subject}</Text>
               <View style={styles.readerMetaRow}>
                 <Text style={styles.readerMetaText}>{selectedMessage.from}</Text>
-                {selectedMessage.timestamp > 0 ? (
-                  <Text style={styles.readerMetaText}>
-                    {formatMailTimestamp(selectedMessage.timestamp)}
-                  </Text>
+                {selectedMessageTime ? (
+                  <Text style={styles.readerMetaText}>{selectedMessageTime}</Text>
                 ) : null}
               </View>
               <View style={styles.divider} />
@@ -435,7 +570,9 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
                 <Text
                   style={[
                     styles.feedbackText,
-                    { color: actionFeedback.kind === 'error' ? '#EF4444' : '#16A34A' },
+                    actionFeedback.kind === 'error'
+                      ? styles.feedbackErrorText
+                      : styles.feedbackSuccessText,
                   ]}
                 >
                   {actionFeedback.text}
@@ -445,7 +582,7 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
 
             <View style={styles.readerActionsRow}>
               <FastPressable
-                onPress={() => setReplyOpen((open) => !open)}
+                onPress={handleToggleReply}
                 style={[styles.actionBtn, styles.actionPrimary]}
                 latencyLabel="mailbox.reply.toggle"
                 accessibilityRole="button"
@@ -479,39 +616,18 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
             </View>
 
             {replyOpen ? (
-              <View style={styles.card}>
-                <Text style={styles.replyHeading}>{t('Reply')}</Text>
-                <TextInput
-                  value={replySubject}
-                  onChangeText={setReplySubject}
-                  placeholder={t('Subject')}
-                  placeholderTextColor={T.textMuted}
-                  style={styles.input}
-                />
-                <TextInput
-                  value={replyBody}
-                  onChangeText={setReplyBody}
-                  placeholder={t('Write your reply...')}
-                  placeholderTextColor={T.textMuted}
-                  multiline
-                  textAlignVertical="top"
-                  style={[styles.input, styles.replyBodyInput]}
-                />
-                <FastPressable
-                  onPress={() => void handleSendReply()}
-                  disabled={actionBusy}
-                  style={[styles.sendBtn, actionBusy && styles.sendBtnDisabled]}
-                  latencyLabel="mailbox.reply.send"
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.actionPrimaryText}>
-                    {actionBusy ? t('Sending...') : t('Send Reply')}
-                  </Text>
-                </FastPressable>
-              </View>
+              <MailboxReplyComposer
+                key={selectedMessage.id}
+                initialSubject={initialReplySubject}
+                actionBusy={actionBusy}
+                onSendReply={handleSendReply}
+                placeholderTextColor={T.textMuted}
+                styles={styles}
+                t={t}
+              />
             ) : null}
           </ScrollView>
-        ) : viewState.messages.length === 0 ? (
+        ) : listRows.length === 0 ? (
           <View style={styles.stateContainer}>
             <Ionicons name="mail-open-outline" size={44} color={T.textMuted} />
             <Text style={styles.stateTitle}>{t('No messages')}</Text>
@@ -519,7 +635,7 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
               {t('Broker notices and account mailbox messages will appear here.')}
             </Text>
             <FastPressable
-              onPress={() => void loadInbox(true)}
+              onPress={handleManualRefresh}
               style={styles.retryBtn}
               latencyLabel="mailbox.empty.refresh"
               accessibilityRole="button"
@@ -529,10 +645,10 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
           </View>
         ) : (
           <MailboxVirtualList
-            messages={viewState.messages}
+            messages={listRows}
             onOpenMessage={handleOpenMessage}
             onDeleteMessage={handleDeleteMessage}
-            onRefreshInbox={() => loadInbox(false)}
+            onRefreshInbox={handlePullRefresh}
             styles={styles}
             T={T}
             isDark={isDark}
@@ -540,6 +656,71 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
         )}
       </KeyboardAvoidingView>
     </Screen>
+  );
+});
+
+const MailboxReplyComposer = memo(function MailboxReplyComposer({
+  initialSubject,
+  actionBusy,
+  onSendReply,
+  placeholderTextColor,
+  styles,
+  t,
+}: {
+  initialSubject: string;
+  actionBusy: boolean;
+  onSendReply: (subject: string, body: string) => Promise<boolean>;
+  placeholderTextColor: string;
+  styles: ReturnType<typeof makeMailboxStyles>;
+  t: (key: string) => string;
+}) {
+  const [replySubject, setReplySubject] = useState(initialSubject);
+  const [replyBody, setReplyBody] = useState('');
+
+  useEffect(() => {
+    setReplySubject(initialSubject);
+    setReplyBody('');
+  }, [initialSubject]);
+
+  const handleSubmit = useCallback(() => {
+    void onSendReply(replySubject, replyBody).then((sent) => {
+      if (sent) {
+        setReplyBody('');
+      }
+    });
+  }, [onSendReply, replyBody, replySubject]);
+
+  return (
+    <View style={styles.card}>
+      <Text style={styles.replyHeading}>{t('Reply')}</Text>
+      <TextInput
+        value={replySubject}
+        onChangeText={setReplySubject}
+        placeholder={t('Subject')}
+        placeholderTextColor={placeholderTextColor}
+        style={styles.input}
+      />
+      <TextInput
+        value={replyBody}
+        onChangeText={setReplyBody}
+        placeholder={t('Write your reply...')}
+        placeholderTextColor={placeholderTextColor}
+        multiline
+        textAlignVertical="top"
+        style={[styles.input, styles.replyBodyInput]}
+      />
+      <FastPressable
+        onPress={handleSubmit}
+        disabled={actionBusy}
+        style={[styles.sendBtn, actionBusy && styles.sendBtnDisabled]}
+        latencyLabel="mailbox.reply.send"
+        accessibilityRole="button"
+      >
+        <Text style={styles.actionPrimaryText}>
+          {actionBusy ? t('Sending...') : t('Send Reply')}
+        </Text>
+      </FastPressable>
+    </View>
   );
 });
 
@@ -553,7 +734,7 @@ const MailboxListRow = memo(function MailboxListRow({
   mutedColor,
   deleteLabel,
 }: {
-  item: MailMessage;
+  item: MailboxRowModel;
   isFirst: boolean;
   isLast: boolean;
   onOpenMessage: (message: MailMessage) => void;
@@ -562,6 +743,22 @@ const MailboxListRow = memo(function MailboxListRow({
   mutedColor: string;
   deleteLabel: string;
 }) {
+  const { message, preview, formattedTime } = item;
+
+  const handlePress = useCallback(() => {
+    onOpenMessage(message);
+  }, [message, onOpenMessage]);
+
+  const handleDelete = useCallback(() => {
+    onDeleteMessage(message);
+  }, [message, onDeleteMessage]);
+
+  const resolveRowStyle = useCallback(
+    ({ pressed }: { pressed: boolean }) =>
+      pressed ? [styles.mailRow, styles.mailRowPressed] : styles.mailRow,
+    [styles],
+  );
+
   return (
     <View
       style={[
@@ -571,40 +768,40 @@ const MailboxListRow = memo(function MailboxListRow({
       ]}
     >
       <FastPressable
-        onPress={() => onOpenMessage(item)}
-        style={({ pressed }) => [styles.mailRow, pressed && styles.mailRowPressed]}
+        onPress={handlePress}
+        style={resolveRowStyle}
         latencyLabel="mailbox.message.open"
         accessibilityRole="button"
       >
         <View style={styles.unreadSlot}>
-          {!item.read ? <View style={styles.unreadDot} /> : null}
+          {!message.read ? <View style={styles.unreadDot} /> : null}
         </View>
         <View style={styles.mailRowMain}>
           <View style={styles.mailRowHeader}>
             <Text
-              style={[styles.mailFrom, !item.read && styles.mailUnreadText]}
+              style={[styles.mailFrom, !message.read && styles.mailUnreadText]}
               numberOfLines={1}
             >
-              {item.from}
+              {message.from}
             </Text>
             <Text style={styles.mailTime} numberOfLines={1}>
-              {formatMailTimestamp(item.timestamp)}
+              {formattedTime}
             </Text>
           </View>
           <Text
-            style={[styles.mailSubject, !item.read && styles.mailUnreadText]}
+            style={[styles.mailSubject, !message.read && styles.mailUnreadText]}
             numberOfLines={1}
           >
-            {item.subject}
+            {message.subject}
           </Text>
-          {item.body ? (
+          {preview ? (
             <Text style={styles.mailPreview} numberOfLines={2}>
-              {item.body}
+              {preview}
             </Text>
           ) : null}
         </View>
         <FastPressable
-          onPress={() => onDeleteMessage(item)}
+          onPress={handleDelete}
           hitSlop={10}
           latencyLabel="mailbox.row.delete"
           style={styles.rowDeleteBtn}
@@ -628,7 +825,7 @@ const MailboxVirtualList = memo(function MailboxVirtualList({
   T,
   isDark,
 }: {
-  messages: MailMessage[];
+  messages: MailboxRowModel[];
   onOpenMessage: (message: MailMessage) => void;
   onDeleteMessage: (message: MailMessage) => void;
   onRefreshInbox: () => Promise<void>;
@@ -644,11 +841,10 @@ const MailboxVirtualList = memo(function MailboxVirtualList({
     void onRefreshInbox().finally(() => setRefreshing(false));
   }, [onRefreshInbox]);
 
-  const keyExtractor = useCallback((item: MailMessage) => String(item.id), []);
   const deleteLabel = t('Delete');
 
   const renderItem = useCallback(
-    ({ item, index }: { item: MailMessage; index: number }) => (
+    ({ item, index }: { item: MailboxRowModel; index: number }) => (
       <MailboxListRow
         item={item}
         isFirst={index === 0}
@@ -666,17 +862,17 @@ const MailboxVirtualList = memo(function MailboxVirtualList({
   return (
     <FlatList
       data={messages}
-      keyExtractor={keyExtractor}
+      keyExtractor={mailboxRowKeyExtractor}
       renderItem={renderItem}
       style={styles.flex}
       contentContainerStyle={styles.listContent}
       keyboardShouldPersistTaps="always"
       canCancelContentTouches={Platform.OS === 'ios'}
       showsVerticalScrollIndicator={false}
-      initialNumToRender={12}
-      maxToRenderPerBatch={10}
+      initialNumToRender={8}
+      maxToRenderPerBatch={8}
       updateCellsBatchingPeriod={16}
-      windowSize={7}
+      windowSize={5}
       removeClippedSubviews={Platform.OS === 'android'}
       refreshControl={
         <RefreshControl
@@ -689,6 +885,38 @@ const MailboxVirtualList = memo(function MailboxVirtualList({
     />
   );
 });
+
+const mailboxStylesCache = new WeakMap<
+  ThemeColors,
+  Map<string, ReturnType<typeof makeMailboxStyles>>
+>();
+
+function getCachedMailboxStyles(
+  T: ThemeColors,
+  isDark: boolean,
+  safeTop: number,
+  safeBottom: number,
+) {
+  let byVariant = mailboxStylesCache.get(T);
+  if (!byVariant) {
+    byVariant = new Map();
+    mailboxStylesCache.set(T, byVariant);
+  }
+  const normalizedTop = Math.max(safeTop, 0);
+  const normalizedBottom = Math.max(safeBottom, 16);
+  const key = `${isDark ? 1 : 0}:${normalizedTop}:${normalizedBottom}`;
+  const cached = byVariant.get(key);
+  if (cached) return cached;
+  if (byVariant.size >= 8) {
+    const oldestKey = byVariant.keys().next().value;
+    if (oldestKey !== undefined) {
+      byVariant.delete(oldestKey);
+    }
+  }
+  const created = makeMailboxStyles(T, isDark, normalizedTop, normalizedBottom);
+  byVariant.set(key, created);
+  return created;
+}
 
 function makeMailboxStyles(
   T: ThemeColors,
@@ -947,6 +1175,12 @@ function makeMailboxStyles(
     feedbackText: {
       fontSize: FONT_SIZE.sm,
       fontWeight: FONT_WEIGHT.medium,
+    },
+    feedbackErrorText: {
+      color: '#EF4444',
+    },
+    feedbackSuccessText: {
+      color: '#16A34A',
     },
     replyHeading: {
       color: T.text,

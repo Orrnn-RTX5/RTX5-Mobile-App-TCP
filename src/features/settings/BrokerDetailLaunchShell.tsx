@@ -89,8 +89,8 @@ export const BrokerDetailLaunchShell = memo(function BrokerDetailLaunchShell({
 
   // Build theme-aware styles matching BrokerDetailScreen so the swap is invisible to the eye.
   const styles = useMemo(
-    () => makeStyles(T, isDark, insets.top),
-    [T, insets.top, isDark],
+    () => makeStyles(T, isDark, insets.top, insets.bottom),
+    [T, insets.bottom, insets.top, isDark],
   );
 
   const displayName = formatBrokerDisplayName(selection) || t('Broker');
@@ -398,7 +398,7 @@ function LaunchField({ label, value, icon, trailing, strong = false, styles, T }
 }
 
 // Builds theme-aware styles matching BrokerDetailScreen so the handoff is seamless.
-function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
+function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number, safeBottom: number) {
   const surface = isDark ? T.glass2 : '#FFFFFF';
   const softSurface = isDark ? 'rgba(255,255,255,0.045)' : '#F8FAFC';
   const divider = isDark ? T.borderSubtle : 'rgba(15,23,42,0.08)';
@@ -409,7 +409,7 @@ function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
     header: { flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 16, paddingTop: safeTop + 8, paddingBottom: 12, gap: 8, backgroundColor: T.bg },
     iconBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
     headerTitle: { flex: 1, color: T.text, fontSize: FONT_SIZE.heading, fontWeight: FONT_WEIGHT.medium },
-    scrollContent: { paddingHorizontal: 20, paddingBottom: 32, backgroundColor: T.bg },
+    scrollContent: { paddingHorizontal: 20, paddingBottom: Math.max(32, safeBottom + 16), backgroundColor: T.bg },
     brokerSummaryCard: { marginTop: 4, marginBottom: 10, padding: 14, borderRadius: 18, backgroundColor: surface, borderWidth: 1, borderColor: border },
     brokerSummaryTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     brokerLogoMark: { width: 48, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2563EB' },

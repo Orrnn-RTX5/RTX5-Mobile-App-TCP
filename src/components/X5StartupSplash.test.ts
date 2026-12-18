@@ -429,8 +429,8 @@ test('X5StartupSplash renders exact SVG geometry and dark/light theme palettes',
   // Verify dark mode uses `'light-content'` (white status bar icons) for contrast against `#0a0c10`.
   assert.equal(darkStatusBar.props.barStyle, 'light-content');
 
-  // Verify the Android status bar background color matches the dark splash background `#0a0c10`.
-  assert.equal(darkStatusBar.props.backgroundColor, '#0a0c10');
+  // Verify deprecated Android StatusBar.backgroundColor is omitted under RN 0.88+ edge-to-edge (root View paints #0a0c10).
+  assert.equal(darkStatusBar.props.backgroundColor, undefined);
 
   // Read the dynamic style object (`style[1]`) applied to `<Animated.View>`.
   const darkWrapperStyle = darkAnimatedView.props.style[1];
@@ -537,8 +537,8 @@ test('X5StartupSplash renders exact SVG geometry and dark/light theme palettes',
   // Verify light mode uses `'dark-content'` (dark status bar icons) so icons remain legible on `#f0f2f5`.
   assert.equal(lightStatusBar.props.barStyle, 'dark-content');
 
-  // Verify the status bar background color matches the light splash background `#f0f2f5`.
-  assert.equal(lightStatusBar.props.backgroundColor, '#f0f2f5');
+  // Verify deprecated Android StatusBar.backgroundColor is omitted under RN 0.88+ edge-to-edge (root View paints #f0f2f5).
+  assert.equal(lightStatusBar.props.backgroundColor, undefined);
 
   // Verify the iOS glow `shadowColor` uses the darker light-theme green (`#4d9e14`).
   assert.equal(lightAnimatedView.props.style[1].shadowColor, '#4d9e14');

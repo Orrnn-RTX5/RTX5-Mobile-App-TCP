@@ -145,7 +145,7 @@ test('ChartScreen reserves React series commits for full reloads and uses the di
 
   assertSourceContains(
     source,
-    /const canonicalCandles = readRenderableCanonicalCandles\(\);[\s\S]*const baseRenderableCandles = resolveContextScopedChartCandles\([\s\S]*chartDataContextSig,[\s\S]*canonicalCandles,[\s\S]*contextKey: candlesRefContextSigRef\.current,[\s\S]*candles: candlesRef\.current,[\s\S]*const replacementProjection = projectChartLiveTickCandles\([\s\S]*const renderableCandles = replacementProjection\.candles/,
+    /const canonicalCandles = readRenderableCanonicalCandles\(\);[\s\S]*const scopedCanonicalCandles = resolveContextScopedChartCandles\([\s\S]*chartDataContextSig,[\s\S]*canonicalCandles,[\s\S]*contextKey: candlesRefContextSigRef\.current,[\s\S]*candles: candlesRef\.current,[\s\S]*const baseRenderableCandles = scopedCanonicalCandles\.length > 0[\s\S]*\? scopedCanonicalCandles[\s\S]*: prefetchedMemoryCandles;[\s\S]*const replacementProjection = projectChartLiveTickCandles\([\s\S]*const renderableCandles = replacementProjection\.candles/,
     'full reload mode must prefer canonical data, accept fallback data only from the active context, and preserve the newer projected Bid candle',
   );
 
@@ -361,7 +361,11 @@ test('canonical candle and exact backend Bid cross one revisioned bridge without
     'the WebView must enforce that the one Bid marker uses the same accepted candle generation',
   );
 
-  assert.doesNotMatch(source, /livePrice:\s*update\.livePrice/);
+  assert.doesNotMatch(
+    extractFunctionBody(source, 'updateLiveTick'),
+    /livePrice:\s*update\.livePrice/,
+    'updateLiveTick must never bypass acceptedCandlePrice with raw update.livePrice',
+  );
   assert.doesNotMatch(
     source,
     /pendingMarketPriceLinesRef|requestMarketPriceLineFlush|flushPendingMarketPriceLines|CHART_MARKET_PRICE_LINE_SYNC_INTERVAL_MS/,

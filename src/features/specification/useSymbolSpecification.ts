@@ -29,6 +29,7 @@ import {
 } from '../../state/activeBrokerSession';
 import { useUserPreferences } from '../../state/userPreferences';
 import { getPublicSpecificationSource } from './symbolSpecificationModel';
+import { warmSymbolSpecificationCaches } from './symbolSpecificationPresentation';
 
 // Lifecycle status of the symbol specification lookup.
 export type SpecificationRequestStatus = 'idle' | 'loading' | 'ready' | 'unavailable' | 'error';
@@ -54,14 +55,22 @@ const MAX_SPEC_CACHE_ENTRIES = 64;
 const SPEC_FRESH_TTL_MS = 60_000;
 const SPEC_STALE_MAX_MS = 10 * 60_000;
 
+interface InFlightSpecificationEntry {
+  promise: Promise<Readonly<Record<string, unknown>> | null>;
+  controller: AbortController;
+  consumers: number;
+  isPrefetch: boolean;
+}
+
 const specificationCache = new Map<string, CachedSpecificationEntry>();
-const inFlightSpecifications = new Map<string, Promise<Readonly<Record<string, unknown>> | null>>();
+const inFlightSpecifications = new Map<string, InFlightSpecificationEntry>();
 
 // Drop cached specifications from previous sessions whenever the active broker session changes.
 subscribeActiveBrokerSession((event) => {
   const nextScope = event.activeSession?.cacheNamespace;
   if (!nextScope) {
     specificationCache.clear();
+    inFlightSpecifications.forEach((entry) => entry.controller.abort());
     inFlightSpecifications.clear();
     return;
   }
@@ -128,31 +137,78 @@ const fetchAndCacheSpecification = (
   scopeKey: string,
   normalizedSymbol: string,
   accountLogin: string | number | null,
+  options?: { signal?: AbortSignal; isPrefetch?: boolean },
 ): Promise<Readonly<Record<string, unknown>> | null> => {
-  const existing = inFlightSpecifications.get(requestKey);
-  if (existing) {
-    return existing;
+  const isPrefetch = Boolean(options?.isPrefetch);
+  let entry = inFlightSpecifications.get(requestKey);
+
+  if (!entry) {
+    const controller = new AbortController();
+    const requestPromise = getInstrumentSpecification(
+      normalizedSymbol,
+      accountLogin,
+      controller.signal,
+    )
+      .then((instrument) => {
+        if (instrument) {
+          // Verify the broker session has not switched before persisting into the scoped cache.
+          const currentScope = getActiveBrokerSession()?.cacheNamespace;
+          if (!currentScope || currentScope === scopeKey) {
+            writeCachedSpecification(requestKey, scopeKey, normalizedSymbol, instrument);
+            warmSymbolSpecificationCaches(normalizedSymbol, instrument);
+          }
+        }
+        return instrument;
+      })
+      .finally(() => {
+        if (inFlightSpecifications.get(requestKey)?.promise === requestPromise) {
+          inFlightSpecifications.delete(requestKey);
+        }
+      });
+
+    entry = {
+      promise: requestPromise,
+      controller,
+      consumers: 0,
+      isPrefetch,
+    };
+    inFlightSpecifications.set(requestKey, entry);
+  } else if (isPrefetch) {
+    entry.isPrefetch = true;
   }
 
-  const requestPromise = getInstrumentSpecification(normalizedSymbol, accountLogin)
-    .then((instrument) => {
-      if (instrument) {
-        // Verify the broker session has not switched before persisting into the scoped cache.
-        const currentScope = getActiveBrokerSession()?.cacheNamespace;
-        if (!currentScope || currentScope === scopeKey) {
-          writeCachedSpecification(requestKey, scopeKey, normalizedSymbol, instrument);
-        }
-      }
-      return instrument;
-    })
-    .finally(() => {
-      if (inFlightSpecifications.get(requestKey) === requestPromise) {
+  const callerSignal = options?.signal;
+  if (!callerSignal) {
+    return entry.promise;
+  }
+
+  const activeEntry = entry;
+  activeEntry.consumers += 1;
+  let released = false;
+  const releaseConsumer = (abortIfIdle: boolean) => {
+    if (released) return;
+    released = true;
+    activeEntry.consumers = Math.max(0, activeEntry.consumers - 1);
+    if (abortIfIdle && !activeEntry.isPrefetch && activeEntry.consumers === 0) {
+      activeEntry.controller.abort();
+      if (inFlightSpecifications.get(requestKey) === activeEntry) {
         inFlightSpecifications.delete(requestKey);
       }
-    });
+    }
+  };
 
-  inFlightSpecifications.set(requestKey, requestPromise);
-  return requestPromise;
+  if (callerSignal.aborted) {
+    releaseConsumer(true);
+    return Promise.resolve(null);
+  }
+
+  const onAbort = () => releaseConsumer(true);
+  callerSignal.addEventListener('abort', onAbort, { once: true });
+
+  return activeEntry.promise.finally(() => {
+    callerSignal.removeEventListener('abort', onAbort);
+    releaseConsumer(false);
+  });
 };
 
 /**
@@ -179,12 +235,13 @@ export function prefetchSymbolSpecification(symbol: string | null | undefined): 
   const requestKey = `${scopeKey}\u0000${normalizedSymbol}`;
   const cached = getCachedSpecification(requestKey);
   if (cached && Date.now() - cached.fetchedAt < SPEC_FRESH_TTL_MS) {
+    warmSymbolSpecificationCaches(normalizedSymbol, cached.instrument);
     return;
   }
 
-  void fetchAndCacheSpecification(requestKey, scopeKey, normalizedSymbol, accountLogin).catch(
-    () => undefined,
-  );
+  void fetchAndCacheSpecification(requestKey, scopeKey, normalizedSymbol, accountLogin, {
+    isPrefetch: true,
+  }).catch(() => undefined);
 }
 
 // Loads the authoritative contract specification for one trading symbol.
@@ -288,8 +345,11 @@ export function useSymbolSpecification(
     }
 
     let cancelled = false;
+    const abortController = new AbortController();
 
-    void fetchAndCacheSpecification(requestKey, brokerAccountScopeKey, normalizedSymbol, accountLogin)
+    void fetchAndCacheSpecification(requestKey, brokerAccountScopeKey, normalizedSymbol, accountLogin, {
+      signal: abortController.signal,
+    })
       .then(instrument => {
         if (cancelled) return;
         setSpecificationRequestKey(requestKey);
@@ -318,6 +378,7 @@ export function useSymbolSpecification(
 
     return () => {
       cancelled = true;
+      abortController.abort();
     };
   }, [accountLogin, active, brokerAccountScopeKey, isAuthenticated, normalizedSymbol, retryNonce]);
 

@@ -1218,8 +1218,8 @@ test('resolveKeyboardDockOffset prefers real keyboard overlap from screenY on An
   );
 });
 
-// Android without position data: keyboard height minus the bottom safe area.
-test('resolveKeyboardDockOffset falls back to keyboard height minus safe bottom on Android', () => {
+// Android without position data: RN 0.88+ already subtracts barInsets.bottom from endCoordinates.height, so preserve full keyboardHeight without double-subtracting safeAreaBottom.
+test('resolveKeyboardDockOffset preserves full keyboard height without double-subtracting safe bottom on Android', () => {
   assert.equal(
     resolveKeyboardDockOffset({
       platform: 'android',
@@ -1229,7 +1229,7 @@ test('resolveKeyboardDockOffset falls back to keyboard height minus safe bottom 
       screenHeight: 800,
       safeAreaBottom: 24,
     }),
-    288,
+    312,
   );
 });
 

@@ -88,6 +88,9 @@ function loadUseLiveQuotesHarness(t: test.TestContext, startNow: number) {
       isIosScrollPaused: () => false,
       subscribeIosScrollPause: () => () => {},
     },
+    '../../utils/currencyConversion': {
+      registerConversionQuotesReader: () => () => {},
+    },
     './quoteSnapshotContinuity': continuity,
     './liveQuoteSnapshot': snapshots,
   };

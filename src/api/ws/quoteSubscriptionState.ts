@@ -65,7 +65,15 @@ import { normalizeQuoteSymbolKey } from '../../domain/symbols';
 //   "XAUUSDm"  stays   XAUUSDm    (the small "m" at the end is a suffix)
 // ----------------------------------------------------------------------------
 
+const MAX_TRANSPORT_SYMBOL_CACHE_SIZE = 1024;
+const transportSymbolCache = new Map<string, string>();
+
 export const normalizeQuoteTransportSymbol = (symbol: string): string => {
+  const cached = transportSymbolCache.get(symbol);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   // Remove spaces around the name, then remove every slash and space inside.
   const compact = symbol.trim().replace(/[\/\s]+/g, '');
 
@@ -100,13 +108,17 @@ export const normalizeQuoteTransportSymbol = (symbol: string): string => {
       : -1;
 
   // A suffix was found.
-  if (suffixStart > 0) {
+  const normalized = suffixStart > 0
     // Make only the stem upper case and glue the suffix back unchanged.
-    return `${normalizeQuoteSymbolKey(compact.slice(0, suffixStart))}${compact.slice(suffixStart)}`;
-  }
+    ? `${normalizeQuoteSymbolKey(compact.slice(0, suffixStart))}${compact.slice(suffixStart)}`
+    // No suffix: make the whole name upper case.
+    : normalizeQuoteSymbolKey(compact);
 
-  // No suffix: make the whole name upper case.
-  return normalizeQuoteSymbolKey(compact);
+  if (transportSymbolCache.size >= MAX_TRANSPORT_SYMBOL_CACHE_SIZE) {
+    transportSymbolCache.clear();
+  }
+  transportSymbolCache.set(symbol, normalized);
+  return normalized;
 };
 
 // ----------------------------------------------------------------------------
@@ -131,10 +143,58 @@ export const resolveQuoteTransportSymbols = (symbol: string): string[] => {
 };
 
 // Do the same for many symbols at once and remove names that repeat.
-export const expandQuoteTransportSymbols = (symbols: string[]): string[] =>
-  // Resolve each name, join the small lists into one, drop the duplicates
-  // with a Set, and turn the Set back into a normal list.
-  Array.from(new Set(symbols.flatMap(resolveQuoteTransportSymbols)));
+export const expandQuoteTransportSymbols = (symbols: string[]): string[] => {
+  if (symbols.length === 0) {
+    return [];
+  }
+  if (symbols.length === 1) {
+    const normalized = normalizeQuoteTransportSymbol(symbols[0]);
+    return normalized ? [normalized] : [];
+  }
+  const unique = new Set<string>();
+  for (let i = 0; i < symbols.length; i += 1) {
+    const normalized = normalizeQuoteTransportSymbol(symbols[i]);
+    if (normalized) {
+      unique.add(normalized);
+    }
+  }
+  return Array.from(unique);
+};
+
+/**
+ * Mutates `counts` in place to avoid cloning the entire consumer map on every
+ * subscribe/unsubscribe call during navigation bursts. Returns `true` when
+ * membership of active (count > 0) symbols changed.
+ */
+export const applyQuoteSubscriptionDeltaInPlace = (
+  counts: Map<string, number>,
+  symbols: Iterable<string>,
+  delta: 1 | -1,
+): boolean => {
+  let membershipChanged = false;
+  for (const rawSymbol of symbols) {
+    const symbol = normalizeQuoteTransportSymbol(rawSymbol);
+    if (!symbol) {
+      continue;
+    }
+
+    const current = counts.get(symbol) ?? 0;
+    const next = current + delta;
+
+    if (next <= 0) {
+      if (counts.delete(symbol) && current > 0) {
+        membershipChanged = true;
+      }
+      continue;
+    }
+
+    if (current <= 0) {
+      membershipChanged = true;
+    }
+    counts.set(symbol, next);
+  }
+  return membershipChanged;
+};
 
 // ----------------------------------------------------------------------------
 // SECTION 3: COUNT HOW MANY CONSUMERS WANT EACH SYMBOL
@@ -155,34 +215,7 @@ export const applyQuoteSubscriptionDelta = (
 ): Map<string, number> => {
   // Work on a copy so the caller's table stays untouched.
   const nextCounts = new Map(currentCounts);
-
-  // Handle the symbols one by one.
-  for (const rawSymbol of symbols) {
-    // Clean the name so the same symbol always uses the same counter.
-    const symbol = normalizeQuoteTransportSymbol(rawSymbol);
-
-    // Skip empty names.
-    if (!symbol) {
-      continue;
-    }
-
-    // Read the counter of this symbol. No counter yet means zero.
-    const current = nextCounts.get(symbol) ?? 0;
-
-    // Apply the change.
-    const next = current + delta;
-
-    // Nobody wants this symbol any more.
-    if (next <= 0) {
-      // Remove it from the table and go on with the next symbol.
-      nextCounts.delete(symbol);
-      continue;
-    }
-
-    // Somebody still wants it: store the new counter.
-    nextCounts.set(symbol, next);
-  }
-
+  applyQuoteSubscriptionDeltaInPlace(nextCounts, symbols, delta);
   // Give back the new table.
   return nextCounts;
 };

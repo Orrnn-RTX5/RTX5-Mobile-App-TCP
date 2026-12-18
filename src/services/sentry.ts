@@ -116,8 +116,39 @@ export const isLocalTcpBridgeBreadcrumb = (
   );
 };
 
-// Strips null/undefined entries recursively from plain context maps before they
-// cross the native JNI/ObjC bridge (`ReadableNativeMap` / `NSDictionary`).
+const sanitizeSentryArray = (items: readonly unknown[], depth: number): unknown[] => {
+  if (depth > 4) {
+    return [];
+  }
+  const out: unknown[] = [];
+  for (const item of items) {
+    if (item === null || item === undefined) {
+      continue;
+    }
+    if (typeof item === 'number' && !Number.isFinite(item)) {
+      continue;
+    }
+    if (Array.isArray(item)) {
+      const nestedArray = sanitizeSentryArray(item, depth + 1);
+      if (nestedArray.length > 0) {
+        out.push(nestedArray);
+      }
+      continue;
+    }
+    if (typeof item === 'object') {
+      const nestedObj = sanitizeSentryContext(item as Record<string, unknown>, depth + 1);
+      if (Object.keys(nestedObj).length > 0) {
+        out.push(nestedObj);
+      }
+      continue;
+    }
+    out.push(item);
+  }
+  return out;
+};
+
+// Strips null/undefined/non-finite entries recursively from plain context maps and arrays
+// before they cross the native JNI/ObjC bridge (`ReadableNativeMap` / `ReadableNativeArray`).
 export const sanitizeSentryContext = (
   context: Record<string, unknown>,
   depth = 0,
@@ -133,7 +164,14 @@ export const sanitizeSentryContext = (
     if (typeof value === 'number' && !Number.isFinite(value)) {
       continue;
     }
-    if (typeof value === 'object' && !Array.isArray(value)) {
+    if (Array.isArray(value)) {
+      const sanitizedArray = sanitizeSentryArray(value, depth + 1);
+      if (sanitizedArray.length > 0) {
+        result[key] = sanitizedArray;
+      }
+      continue;
+    }
+    if (typeof value === 'object') {
       const nested = sanitizeSentryContext(value as Record<string, unknown>, depth + 1);
       if (Object.keys(nested).length > 0) {
         result[key] = nested;
@@ -173,8 +211,8 @@ export const ensureSentryInitialized = (): void => {
       // loopback 127.0.0.1:18404/18414 requests never bypass JS `beforeBreadcrumb`
       // filtering or add extra native URLSession instrumentation overhead.
       enableNetworkBreadcrumbs: false,
-      sendClientReports: false,
-      maxBreadcrumbs: 25,
+      sendClientReports: true,
+      maxBreadcrumbs: 50,
       sendDefaultPii: false,
       // Disable TurboModuleContext to avoid 18 native Sentry scope writes + disk
       // persistence per RNSentry.fetchNativeDeviceContexts() call (sentry-react-native#6886).

@@ -134,8 +134,8 @@
             "privacyManifestAggregationEnabled": true
           },
           "android": {
-            "enableMinifyInReleaseBuilds": false,
-            "enableShrinkResourcesInReleaseBuilds": false,
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
             "useLegacyPackaging": false
           }
         }

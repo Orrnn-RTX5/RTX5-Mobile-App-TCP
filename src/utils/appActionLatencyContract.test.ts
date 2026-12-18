@@ -738,7 +738,11 @@ test('global action sheet actions avoid selecting rows while scrolling', () => {
   assert.match(source, /latencyLabel="actionSheet\.dismissOverlay"/);
   assert.match(
     source,
-    /style=\{\[\s*StyleSheet\.absoluteFillObject,\s*styles\.backdrop,\s*isMt5StylePresentation \? null : styles\.backdropDefault,\s*\]\}/,
+    /const backdropTintStyle = isMt5StylePresentation\s*\?\s*styles\.backdropMt5Plain\s*:\s*styles\.backdropDefault;/,
+  );
+  assert.match(
+    source,
+    /<FastPressable\s+style=\{\[\s*StyleSheet\.absoluteFillObject,\s*styles\.backdrop,\s*\]\}\s+latencyLabel="actionSheet\.dismissOverlay"/,
   );
 
   assert.match(source, /BackHandler\.addEventListener\('hardwareBackPress'/);
@@ -1346,8 +1350,7 @@ test('trade ticket execution actions use the immediate fast press path', () => {
   assert.match(source, /import \{ useDeferredRouteContentReady \} from '\.\.\/\.\.\/ui\/components\/DeferredRouteMount'/);
   assert.match(source, /const ORDER_TICKET_FULL_CONTENT_DELAY_MS = 0/);
   assert.match(source, /export function OrderTicketScreen\(\) \{[\s\S]*const isScreenFocused = useIsFocused\(\);[\s\S]*useDeferredRouteContentReady\(ORDER_TICKET_FULL_CONTENT_DELAY_MS, isScreenFocused\)/);
-  assert.doesNotMatch(source, /ORDER_TICKET_DATA_READY_DELAY_MS|ORDER_TICKET_HEAVY_CONTENT_DELAY_MS/);
-  assert.match(source, /const heavyContentReady = isScreenFocused/);
+  assert.doesNotMatch(source, /ORDER_TICKET_DATA_READY_DELAY_MS|ORDER_TICKET_HEAVY_CONTENT_DELAY_MS|LiveOrderTickExecutionGraph/);
   assert.match(source, /const routeQueriesActive = isScreenFocused/);
   assert.match(source, /useMarketSymbols\(routeQueriesActive\)/);
   assert.match(source, /useInstrumentMeta\(symbol, routeQueriesActive\)/);
@@ -1356,8 +1359,6 @@ test('trade ticket execution actions use the immediate fast press path', () => {
   assert.match(source, /resolveSessionQuoteActionAvailability\(/);
   assert.match(source, /useAccountSummary\(loginStr, \{ enabled: routeQueriesActive \}\)/);
   assert.match(source, /if \(!routeQueriesActive\) return null/);
-  assert.match(source, /heavyContentReady \? \([\s\S]*<LiveOrderTickExecutionGraph/);
-  assert.match(source, /styles\.executionGraphPlaceholder/);
   assert.doesNotMatch(source, /livePill|liveDot|liveLabel/);
   assert.doesNotMatch(source, /traceUiInteraction/);
 });
@@ -1376,7 +1377,7 @@ test('close position actions use the immediate trade path', () => {
 
   assert.match(rootSource, /import \{ TradePositionActionHost \} from/);
   assert.match(rootSource, /<TradePositionActionHost \/>/);
-  assert.match(rootSource, /<Stack\.Screen name='quotes\/details' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
+  assert.match(rootSource, /<Stack\.Screen name='quotes\/properties' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
   assert.match(rootSource, /<Stack\.Screen name='quotes\/market-statistics' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
   assert.match(rootSource, /<Stack\.Screen name='trade\/order-ticket' options=\{orderTicketSheetOptions\}/);
   assert.match(rootSource, /<Stack\.Screen name='trade\/close-position' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);

@@ -47,7 +47,7 @@ import {
   resolveDisplayedRttMs,
 } from '../../utils/rttFormat';
 import { useTheme } from '../theme/useTheme';
-import { MODAL_SUPPORTED_ORIENTATIONS } from '../overlayModalProps';
+import { OVERLAY_MODAL_PROPS } from '../overlayModalProps';
 import { FastPressable } from './FastPressable';
 import { FONT_SIZE, FONT_WEIGHT } from '../theme/typography';
 
@@ -70,26 +70,20 @@ export interface ChartConnectionBadgeProps {
 
 const HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 } as const;
 
-export const ChartConnectionBadge = memo(function ChartConnectionBadge({
-  active,
-  onReconnect = performConnectionNetworkRescan,
-  tradeApiState: explicitTradeApiState,
-  style,
-  compact = false,
-}: ChartConnectionBadgeProps) {
+const ChartConnectionDetailsModal = memo(function ChartConnectionDetailsModal({
+  explicitTradeApiState,
+  onClose,
+  onRescan,
+}: {
+  explicitTradeApiState?: 'ready' | 'syncing' | 'error';
+  onClose: () => void;
+  onRescan: () => void;
+}) {
   const T = useTheme();
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const { t } = useTranslation();
-
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [now, setNow] = useState(Date.now);
-  const appForeground = useAppForeground();
-  const isLiveActive = active && appForeground;
-
-  // Activate battery-safe 3s `/api/tcp-client/status` polling + NetInfo/AppState only while focused and foregrounded.
-  useTcpStatusPoller({ enabled: isLiveActive });
 
   const connectionState = useConnectionTelemetryStore((s) => s.connectionState);
   const isStale = useConnectionTelemetryStore((s) => s.isStale);
@@ -101,68 +95,19 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
   const accountStreamState = useConnectionTelemetryStore((s) => s.accountStreamState);
 
   const tradeApiState = explicitTradeApiState ?? storeTradeApiState;
-
-  // Close the details sheet whenever the owning screen blurs.
-  useEffect(() => {
-    if (!active) {
-      setSheetOpen(false);
-    }
-  }, [active]);
-
-  // Sync clock on activation or fresh sample arrival without running a 1Hz polling timer.
-  useEffect(() => {
-    if (!isLiveActive) {
-      return;
-    }
-    setNow(Date.now());
-  }, [isLiveActive, connectionState, tcpStatusFetchedAt, wsLatencyMeasuredAt]);
-
-  // Schedule a single exact-expiry timeout only when a fresh TCP (15s) or WS (60s)
-  // sample can age out, deferring briefly during active iOS scrolling.
-  useEffect(() => {
-    if (!isLiveActive) {
-      return;
-    }
-    const delayMs = computeNextRttExpiryDelayMs({
-      connectionState,
-      now,
-      tcpStatus,
-      tcpStatusFetchedAt,
-      wsLastLatencyMs,
-      wsLatencyMeasuredAt,
-    });
-    if (delayMs === null) {
-      return;
-    }
-
-    let timerId: ReturnType<typeof setTimeout> | null = null;
-    const scheduleTick = (waitMs: number) => {
-      timerId = setTimeout(() => {
-        if (Platform.OS === 'ios' && isIosScrollPaused()) {
-          scheduleTick(1_000);
-          return;
-        }
-        setNow(Date.now());
-      }, waitMs);
-    };
-
-    scheduleTick(delayMs);
-    return () => {
-      if (timerId !== null) clearTimeout(timerId);
-    };
-  }, [isLiveActive, connectionState, now, tcpStatus, tcpStatusFetchedAt, wsLastLatencyMs, wsLatencyMeasuredAt]);
+  const sampleNow = Math.max(Date.now(), tcpStatusFetchedAt ?? 0, wsLatencyMeasuredAt ?? 0);
 
   const { latencyMs, wireRttMs, wsLatencyMs } = useMemo(
     () =>
       resolveDisplayedRttMs({
         connectionState,
-        now,
+        now: sampleNow,
         tcpStatus,
         tcpStatusFetchedAt,
         wsLastLatencyMs,
         wsLatencyMeasuredAt,
       }),
-    [connectionState, now, tcpStatus, tcpStatusFetchedAt, wsLastLatencyMs, wsLatencyMeasuredAt],
+    [connectionState, sampleNow, tcpStatus, tcpStatusFetchedAt, wsLastLatencyMs, wsLatencyMeasuredAt],
   );
 
   const visual = useMemo(
@@ -184,8 +129,242 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
     return getPublicBrokerContext()?.name ?? null;
   }, [tcpStatus?.broker_id, tcpStatus?.broker_name]);
 
+  const sheetBg = isDark ? '#1E222D' : '#FFFFFF';
+  const sheetBorder = isDark ? '#3A3E4A' : 'rgba(15, 23, 42, 0.12)';
+  const titleColor = isDark ? '#F3F4F6' : '#0F172A';
+  const labelColor = isDark ? '#9CA3AF' : '#64748B';
+  const monoColor = isDark ? '#E5E7EB' : '#0F172A';
+  const rttFooterBg = isDark ? '#161921' : '#F1F5F9';
+
+  return (
+      <Pressable style={styles.backdrop} onPress={onClose}>
+        <Pressable
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: sheetBg,
+              borderColor: sheetBorder,
+              width: '100%',
+              maxWidth: 520,
+              alignSelf: 'center',
+              maxHeight: Math.max(220, windowHeight - insets.top - 24),
+              paddingBottom: Math.max(insets.bottom, 16) + 8,
+              paddingLeft: 16 + insets.left,
+              paddingRight: 16 + insets.right,
+            },
+          ]}
+          onPress={() => {}}
+        >
+          <ScrollView
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
+            contentContainerStyle={styles.sheetScrollContent}
+          >
+            <View style={styles.sheetHeader}>
+              <View style={styles.sheetTitleGroup}>
+                <View style={[styles.dotLarge, { backgroundColor: visual.dotColor }]} />
+                <Text style={[styles.sheetTitle, { color: titleColor }]}>
+                  {t('Connection Details')}
+                </Text>
+              </View>
+              <Pressable
+                onPress={onClose}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel={t('Close')}
+              >
+                <Ionicons name="close" size={20} color={T.textMuted} />
+              </Pressable>
+            </View>
+
+            <View style={styles.row}>
+              <Text style={[styles.label, { color: labelColor }]}>{t('Status')}</Text>
+              <Text style={[styles.value, { color: visual.dotColor }]}>
+                {visual.statusDetailLabel}
+              </Text>
+            </View>
+
+            {brokerLabel ? (
+              <View style={styles.row}>
+                <Text style={[styles.label, { color: labelColor }]}>{t('Broker')}</Text>
+                <Text style={[styles.monoValue, { color: monoColor }]} numberOfLines={1}>
+                  {brokerLabel}
+                </Text>
+              </View>
+            ) : null}
+
+            {tcpStatus?.target_tcp ? (
+              <View style={styles.row}>
+                <Text style={[styles.label, { color: labelColor }]}>
+                  {t('Broker TCP Server')}
+                </Text>
+                <Text style={[styles.monoValue, { color: monoColor }]}>
+                  {tcpStatus.target_tcp}
+                </Text>
+              </View>
+            ) : null}
+
+            <View style={styles.row}>
+              <Text style={[styles.label, { color: labelColor }]}>{t('Trade API')}</Text>
+              <Text style={[styles.monoValue, { color: monoColor }]}>
+                {tradeApiState === 'error' ? 'REST error' : tradeApiState}
+              </Text>
+            </View>
+
+            <View style={styles.row}>
+              <Text style={[styles.label, { color: labelColor }]}>{t('Account Stream')}</Text>
+              <Text style={[styles.monoValue, { color: monoColor }]}>
+                {connectionState === 'connected' ? accountStreamState : 'polling'}
+              </Text>
+            </View>
+
+            {wireRttMs !== null && wsLatencyMs !== null ? (
+              <>
+                <View style={styles.row}>
+                  <Text style={[styles.label, { color: labelColor }]}>
+                    Broker Wire RTT (Server ↔ :4443)
+                  </Text>
+                  <Text style={[styles.monoValue, { color: monoColor }]}>
+                    {wireRttMs.toFixed(2)} ms
+                  </Text>
+                </View>
+                <View style={styles.row}>
+                  <Text style={[styles.label, { color: labelColor }]}>
+                    Device Network RTT (Phone ↔ Server)
+                  </Text>
+                  <Text style={[styles.monoValue, { color: monoColor }]}>
+                    {wsLatencyMs.toFixed(2)} ms
+                  </Text>
+                </View>
+              </>
+            ) : null}
+
+            <View style={[styles.rttFooter, { backgroundColor: rttFooterBg }]}>
+              <Text style={[styles.rttFooterText, { color: visual.rttColor }]}>
+                {formatDetailedRtt(latencyMs)}
+              </Text>
+            </View>
+
+            <FastPressable
+              style={styles.rescanBtn}
+              onPress={onRescan}
+              latencyLabel="connection.rttBadge.rescan"
+              accessibilityRole="button"
+              accessibilityLabel={t('Network Rescan')}
+            >
+              <Ionicons name="refresh-outline" size={15} color="#FFFFFF" />
+              <Text style={styles.rescanBtnText}>{t('Network Rescan')}</Text>
+            </FastPressable>
+          </ScrollView>
+        </Pressable>
+      </Pressable>
+  );
+});
+
+export const ChartConnectionBadge = memo(function ChartConnectionBadge({
+  active,
+  onReconnect = performConnectionNetworkRescan,
+  tradeApiState: explicitTradeApiState,
+  style,
+  compact = false,
+}: ChartConnectionBadgeProps) {
+  const isDark = useIsDarkTheme();
+  const { t } = useTranslation();
+
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [expiryTick, setExpiryTick] = useState(0);
+  const appForeground = useAppForeground();
+  const isLiveActive = active && appForeground;
+
+  // Activate battery-safe 3s `/api/tcp-client/status` polling + NetInfo/AppState only while focused and foregrounded.
+  useTcpStatusPoller({ enabled: isLiveActive });
+
+  // Narrow closed-pill subscription to a single primitive display signature so 3s TCP polls
+  // and WS pongs with identical visible pill text/dot/icon skip React re-renders completely.
+  const pillDisplaySignature = useConnectionTelemetryStore((s) => {
+    const sampleNow = Math.max(expiryTick, Date.now(), s.tcpStatusFetchedAt ?? 0, s.wsLatencyMeasuredAt ?? 0);
+    const { latencyMs } = resolveDisplayedRttMs({
+      connectionState: s.connectionState,
+      now: sampleNow,
+      tcpStatus: s.tcpStatus,
+      tcpStatusFetchedAt: s.tcpStatusFetchedAt,
+      wsLastLatencyMs: s.wsLastLatencyMs,
+      wsLatencyMeasuredAt: s.wsLatencyMeasuredAt,
+    });
+    const visual = resolveConnectionStatusVisual({
+      connectionState: s.connectionState,
+      isStale: s.isStale,
+      latencyMs,
+      isDark,
+    });
+    return `${visual.dotColor}|${visual.iconName}|${visual.pillLabel}`;
+  });
+
+  // Close the details sheet whenever the owning screen blurs.
+  useEffect(() => {
+    if (!active) {
+      setSheetOpen(false);
+    }
+  }, [active]);
+
+  // Imperatively track a single exact-expiry timeout via store subscription so fresh
+  // TCP (15s) or WS (60s) samples reset staleness without re-rendering unchanged pill text.
+  useEffect(() => {
+    if (!isLiveActive) {
+      return;
+    }
+
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const clearScheduled = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const armExpiryTimer = () => {
+      clearScheduled();
+      const s = useConnectionTelemetryStore.getState();
+      const sampleNow = Math.max(Date.now(), s.tcpStatusFetchedAt ?? 0, s.wsLatencyMeasuredAt ?? 0);
+      const delayMs = computeNextRttExpiryDelayMs({
+        connectionState: s.connectionState,
+        now: sampleNow,
+        tcpStatus: s.tcpStatus,
+        tcpStatusFetchedAt: s.tcpStatusFetchedAt,
+        wsLastLatencyMs: s.wsLastLatencyMs,
+        wsLatencyMeasuredAt: s.wsLatencyMeasuredAt,
+      });
+      if (delayMs === null) {
+        return;
+      }
+
+      const scheduleTick = (waitMs: number) => {
+        timerId = setTimeout(() => {
+          timerId = null;
+          if (Platform.OS === 'ios' && isIosScrollPaused()) {
+            scheduleTick(1_000);
+            return;
+          }
+          setExpiryTick(Date.now());
+        }, waitMs);
+      };
+
+      scheduleTick(delayMs);
+    };
+
+    armExpiryTimer();
+    const unsubscribe = useConnectionTelemetryStore.subscribe(armExpiryTimer);
+
+    return () => {
+      unsubscribe();
+      clearScheduled();
+    };
+  }, [isLiveActive, expiryTick]);
+
   const handleOpenSheet = useCallback(() => {
-    setNow(Date.now());
+    setExpiryTick(Date.now());
     setSheetOpen(true);
   }, []);
 
@@ -198,16 +377,15 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
     onReconnect();
   }, [onReconnect]);
 
+  const [dotColor, iconName, pillLabel] = pillDisplaySignature.split('|') as [
+    string,
+    React.ComponentProps<typeof Ionicons>['name'],
+    string,
+  ];
+
   const pillBg = isDark ? 'rgba(30, 34, 45, 0.88)' : 'rgba(15, 23, 42, 0.06)';
   const pillBorder = isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(15, 23, 42, 0.10)';
   const pillTextColor = isDark ? '#E5E7EB' : '#0F172A';
-
-  const sheetBg = isDark ? '#1E222D' : '#FFFFFF';
-  const sheetBorder = isDark ? '#3A3E4A' : 'rgba(15, 23, 42, 0.12)';
-  const titleColor = isDark ? '#F3F4F6' : '#0F172A';
-  const labelColor = isDark ? '#9CA3AF' : '#64748B';
-  const monoColor = isDark ? '#E5E7EB' : '#0F172A';
-  const rttFooterBg = isDark ? '#161921' : '#F1F5F9';
 
   return (
     <>
@@ -217,7 +395,7 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
         unstable_pressDelay={0}
         latencyLabel="connection.rttBadge.open"
         accessibilityRole="button"
-        accessibilityLabel={`${t('Connection status')}: ${visual.pillLabel}`}
+        accessibilityLabel={`${t('Connection status')}: ${pillLabel}`}
         style={[
           styles.pill,
           compact && styles.pillCompact,
@@ -225,11 +403,11 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
           style,
         ]}
       >
-        <View style={[styles.dot, { backgroundColor: visual.dotColor }]} />
+        <View style={[styles.dot, { backgroundColor: dotColor }]} />
         <Ionicons
-          name={visual.iconName}
+          name={iconName}
           size={compact ? 11 : 12}
-          color={visual.dotColor}
+          color={dotColor}
           allowFontScaling={false}
         />
         <Text
@@ -241,145 +419,24 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
           numberOfLines={1}
           allowFontScaling={false}
         >
-          {visual.pillLabel}
+          {pillLabel}
         </Text>
       </FastPressable>
 
       {sheetOpen ? (
         <Modal
+          {...OVERLAY_MODAL_PROPS}
           visible
           transparent
           animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
-          presentationStyle="overFullScreen"
           onRequestClose={handleCloseSheet}
-          supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
         >
-        <Pressable style={styles.backdrop} onPress={handleCloseSheet}>
-          <Pressable
-            style={[
-              styles.sheet,
-              {
-                backgroundColor: sheetBg,
-                borderColor: sheetBorder,
-                paddingBottom: Math.max(insets.bottom, 16) + 8,
-              },
-              Platform.OS === 'ios' && {
-                width: '100%',
-                maxWidth: 520,
-                alignSelf: 'center',
-                maxHeight: Math.max(220, windowHeight - insets.top - 24),
-                paddingLeft: 16 + insets.left,
-                paddingRight: 16 + insets.right,
-              },
-            ]}
-            onPress={() => {}}
-          >
-            <ScrollView
-              bounces={false}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="always"
-              canCancelContentTouches={Platform.OS === 'ios'}
-              contentContainerStyle={styles.sheetScrollContent}
-            >
-              <View style={styles.sheetHeader}>
-                <View style={styles.sheetTitleGroup}>
-                  <View style={[styles.dotLarge, { backgroundColor: visual.dotColor }]} />
-                  <Text style={[styles.sheetTitle, { color: titleColor }]}>
-                    {t('Connection Details')}
-                  </Text>
-                </View>
-                <Pressable
-                  onPress={handleCloseSheet}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('Close')}
-                >
-                  <Ionicons name="close" size={20} color={T.textMuted} />
-                </Pressable>
-              </View>
-
-              <View style={styles.row}>
-                <Text style={[styles.label, { color: labelColor }]}>{t('Status')}</Text>
-                <Text style={[styles.value, { color: visual.dotColor }]}>
-                  {visual.statusDetailLabel}
-                </Text>
-              </View>
-
-              {brokerLabel ? (
-                <View style={styles.row}>
-                  <Text style={[styles.label, { color: labelColor }]}>{t('Broker')}</Text>
-                  <Text style={[styles.monoValue, { color: monoColor }]} numberOfLines={1}>
-                    {brokerLabel}
-                  </Text>
-                </View>
-              ) : null}
-
-              {tcpStatus?.target_tcp ? (
-                <View style={styles.row}>
-                  <Text style={[styles.label, { color: labelColor }]}>
-                    {t('Broker TCP Server')}
-                  </Text>
-                  <Text style={[styles.monoValue, { color: monoColor }]}>
-                    {tcpStatus.target_tcp}
-                  </Text>
-                </View>
-              ) : null}
-
-              <View style={styles.row}>
-                <Text style={[styles.label, { color: labelColor }]}>{t('Trade API')}</Text>
-                <Text style={[styles.monoValue, { color: monoColor }]}>
-                  {tradeApiState === 'error' ? 'REST error' : tradeApiState}
-                </Text>
-              </View>
-
-              <View style={styles.row}>
-                <Text style={[styles.label, { color: labelColor }]}>{t('Account Stream')}</Text>
-                <Text style={[styles.monoValue, { color: monoColor }]}>
-                  {connectionState === 'connected' ? accountStreamState : 'polling'}
-                </Text>
-              </View>
-
-              {wireRttMs !== null && wsLatencyMs !== null ? (
-                <>
-                  <View style={styles.row}>
-                    <Text style={[styles.label, { color: labelColor }]}>
-                      Broker Wire RTT (Server ↔ :4443)
-                    </Text>
-                    <Text style={[styles.monoValue, { color: monoColor }]}>
-                      {wireRttMs.toFixed(2)} ms
-                    </Text>
-                  </View>
-                  <View style={styles.row}>
-                    <Text style={[styles.label, { color: labelColor }]}>
-                      Device Network RTT (Phone ↔ Server)
-                    </Text>
-                    <Text style={[styles.monoValue, { color: monoColor }]}>
-                      {wsLatencyMs.toFixed(2)} ms
-                    </Text>
-                  </View>
-                </>
-              ) : null}
-
-              <View style={[styles.rttFooter, { backgroundColor: rttFooterBg }]}>
-                <Text style={[styles.rttFooterText, { color: visual.rttColor }]}>
-                  {formatDetailedRtt(latencyMs)}
-                </Text>
-              </View>
-
-              <FastPressable
-                style={styles.rescanBtn}
-                onPress={handleRescan}
-                latencyLabel="connection.rttBadge.rescan"
-                accessibilityRole="button"
-                accessibilityLabel={t('Network Rescan')}
-              >
-                <Ionicons name="refresh-outline" size={15} color="#FFFFFF" />
-                <Text style={styles.rescanBtnText}>{t('Network Rescan')}</Text>
-              </FastPressable>
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
+          <ChartConnectionDetailsModal
+            explicitTradeApiState={explicitTradeApiState}
+            onClose={handleCloseSheet}
+            onRescan={handleRescan}
+          />
+        </Modal>
       ) : null}
     </>
   );

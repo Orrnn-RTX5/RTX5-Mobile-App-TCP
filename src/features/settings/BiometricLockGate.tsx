@@ -254,7 +254,9 @@ const styles = StyleSheet.create({
   unlockBtn: {
     marginTop: 6,
     width: '100%',
-    height: 46,
+    minHeight: 46,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
     borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',

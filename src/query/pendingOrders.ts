@@ -59,6 +59,7 @@ export function usePendingOrdersQuery(enabled = true) {
       return runSessionBoundQuery(namespace, listPendingOrders);
     },
     enabled: Boolean(session) && enabled,
+    staleTime: 9_000,
     refetchInterval: enabled && session
       ? () => (
           hasPendingMarketOrders() || hasProtectedPositionsMutation()
@@ -66,6 +67,7 @@ export function usePendingOrdersQuery(enabled = true) {
             : 10_000
         )
       : false,
+    refetchIntervalInBackground: false,
     retry: 1,
   });
 

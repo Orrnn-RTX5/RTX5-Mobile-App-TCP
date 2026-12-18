@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import ts from 'typescript';
 import { normalizeBrokerLogoUrl } from '../features/settings/BrokersScreen/brokerDirectoryRows';
 
 const readSource = (relativePath: string) =>
@@ -253,7 +254,61 @@ test('iOS live feed, rapid burst trading, and trade close pipelines stay warm ac
   assert.match(quotesWs, /wasAppActive &&\s+this\.ws\?\.readyState === WebSocket\.OPEN/);
 
   const publicMarketWs = readSource('src/api/ws/orrnnDemoPublicMarketSocket.ts');
-  assert.match(publicMarketWs, /Platform\.OS === 'ios' \? state !== 'background' : state === 'active'/);
+  assert.doesNotMatch(
+    publicMarketWs,
+    /Platform\.OS === 'ios' \? state !== 'background' : state === 'active'/,
+    'orrnnDemoPublicMarketSocket.ts must not use the legacy one-liner that wakes iOS sockets on background -> inactive',
+  );
+  assert.match(publicMarketWs, /export function resolvePublicMarketSocketVisibility\(/);
+  assert.match(
+    publicMarketWs,
+    /resolvePublicMarketSocketVisibility\(\s*state,\s*previousState,\s*lastVisible,\s*Platform\.OS,?\s*\)/,
+  );
+
+  // Extract and execute the real `resolvePublicMarketSocketVisibility` function via TypeScript AST
+  // without importing React Native at module load time.
+  const publicMarketSf = ts.createSourceFile(
+    'orrnnDemoPublicMarketSocket.ts',
+    publicMarketWs,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const visibilityFnNode = publicMarketSf.statements.find(
+    (stmt): stmt is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(stmt) && stmt.name?.text === 'resolvePublicMarketSocketVisibility',
+  );
+  assert.ok(visibilityFnNode, 'resolvePublicMarketSocketVisibility declaration must exist');
+  const fnSource = publicMarketWs.slice(visibilityFnNode.getStart(publicMarketSf), visibilityFnNode.getEnd());
+  const fnJs = ts.transpileModule(fnSource.replace(/^export\s+/, ''), {
+    compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const resolvePublicMarketSocketVisibility = new Function(
+    'Platform',
+    `${fnJs}\nreturn resolvePublicMarketSocketVisibility;`,
+  )({ OS: 'ios' }) as (
+    nextState: string,
+    previousState: string | null | undefined,
+    previousVisible: boolean,
+    platformOs?: string,
+  ) => boolean;
+
+  // iOS background -> inactive (waking from OS suspension before active) MUST stay false.
+  assert.equal(resolvePublicMarketSocketVisibility('inactive', 'background', false, 'ios'), false);
+  assert.equal(resolvePublicMarketSocketVisibility('inactive', 'background', true, 'ios'), false);
+  // iOS transient active -> inactive (Face ID / Control Center / notification sheet) MUST stay true.
+  assert.equal(resolvePublicMarketSocketVisibility('inactive', 'active', true, 'ios'), true);
+  assert.equal(resolvePublicMarketSocketVisibility('inactive', 'inactive', true, 'ios'), true);
+  assert.equal(resolvePublicMarketSocketVisibility('inactive', 'inactive', false, 'ios'), false);
+  // iOS transitions into active/background.
+  assert.equal(resolvePublicMarketSocketVisibility('active', 'inactive', false, 'ios'), true);
+  assert.equal(resolvePublicMarketSocketVisibility('active', 'background', false, 'ios'), true);
+  assert.equal(resolvePublicMarketSocketVisibility('background', 'inactive', true, 'ios'), false);
+  assert.equal(resolvePublicMarketSocketVisibility('background', 'active', true, 'ios'), false);
+  // Android stays strictly active-only.
+  assert.equal(resolvePublicMarketSocketVisibility('active', 'background', false, 'android'), true);
+  assert.equal(resolvePublicMarketSocketVisibility('inactive', 'active', true, 'android'), false);
+  assert.equal(resolvePublicMarketSocketVisibility('background', 'active', true, 'android'), false);
 
   for (const socketFile of [
     'src/api/ws/BrokerRealtimeService.ts',

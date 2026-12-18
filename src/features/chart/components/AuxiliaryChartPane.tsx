@@ -259,6 +259,12 @@ export const AuxiliaryChartPane = memo(function AuxiliaryChartPane(
   );
 });
 
+// Stable module-level empty arrays so default props never allocate new identities per render
+// and defeat LiveChartPreviewNative's React.memo.
+const EMPTY_AUXILIARY_DRAWINGS: readonly PersistedChartDrawing[] = Object.freeze([]);
+const EMPTY_AUXILIARY_OVERLAY_PRICE_LINES: readonly PreviewOverlayPriceLine[] = Object.freeze([]);
+const EMPTY_CANDLE_PRICES: number[] = [];
+
 // The real chart window for one account session. It reads the user's chart settings, the live
 // price, instrument details and market status for its own symbol, and draws the chart, the header
 // and the trade row.
@@ -278,9 +284,9 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
   tradeDisabled,
   showTradeRow = true,
   visualPreferences,
-  drawings = [],
+  drawings = EMPTY_AUXILIARY_DRAWINGS,
   viewportCommand,
-  overlayPriceLines = [],
+  overlayPriceLines = EMPTY_AUXILIARY_OVERLAY_PRICE_LINES,
   positions,
   onChartSurfaceFrameChange,
   onPaneTouchStart,
@@ -415,12 +421,28 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
     // it.
     if (payloadContextKey !== headerContextKey) return;
 
-    // Keep the old state object when nothing changed, so the header does not redraw for nothing.
-    setLatestHeaderCandleState((current) => (
-      current.contextKey === payloadContextKey && current.candle === payload.candle
-        ? current
-        : { contextKey: payloadContextKey, candle: payload.candle }
-    ));
+    // Keep the old state object when nothing displayed changed, so the header does not redraw
+    // on identical OHLC payloads or new candle wrapper references.
+    setLatestHeaderCandleState((current) => {
+      if (current.contextKey !== payloadContextKey) {
+        return { contextKey: payloadContextKey, candle: payload.candle };
+      }
+      const prev = current.candle;
+      const next = payload.candle;
+      if (prev === next) return current;
+      if (
+        prev &&
+        next &&
+        prev.time === next.time &&
+        prev.open === next.open &&
+        prev.high === next.high &&
+        prev.low === next.low &&
+        prev.close === next.close
+      ) {
+        return current;
+      }
+      return { contextKey: payloadContextKey, candle: next };
+    });
   }, [headerContextKey]);
 
   // Called when the pane gets its size on screen. Saves the size as whole points.
@@ -520,7 +542,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
     liveQuoteBid: bid ?? undefined,
     liveQuoteAsk: ask ?? undefined,
     liveQuoteLast: quote?.close,
-    candlePrices: [],
+    candlePrices: EMPTY_CANDLE_PRICES,
   }), [
     ask,
     bid,

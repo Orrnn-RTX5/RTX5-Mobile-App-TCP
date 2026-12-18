@@ -713,6 +713,11 @@ export class CandlesWebSocketService {
     // Forget every wanted stream.
     this.subscriptions.clear();
 
+    // Clear listener sets on full disconnect so stale closures cannot leak across sessions.
+    this.tickListeners.clear();
+    this.arrayListeners.clear();
+    this.streamListeners.clear();
+
     // Forget the saved candles, so the next account never sees them.
     this.candleCache = [];
 

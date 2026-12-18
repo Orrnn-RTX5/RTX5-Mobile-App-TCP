@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Alert, Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS } from '../../../ui/theme/typography';
@@ -18,6 +19,7 @@ import { formatReplayAxisDateUtc } from './ReplayBarSelectorOverlay';
 export const ReplayResumeModal: React.FC = () => {
   const isDark = useIsDarkTheme();
   const palette = getReplayPalette(isDark);
+  const insets = useSafeAreaInsets();
 
   const saved = useReplayStore((s) => s.resumePromptSession);
   const continueSavedSession = useReplayStore((s) => s.continueSavedSession);
@@ -106,7 +108,18 @@ export const ReplayResumeModal: React.FC = () => {
       animationType="fade"
       onRequestClose={() => startNewSession()}
     >
-      <View style={[styles.backdrop, { backgroundColor: palette.backdrop }]}>
+      <View
+        style={[
+          styles.backdrop,
+          {
+            backgroundColor: palette.backdrop,
+            paddingTop: Math.max(IS_IOS ? 24 : 20, insets.top + 12),
+            paddingBottom: Math.max(IS_IOS ? 24 : 20, insets.bottom + 12),
+            paddingLeft: Math.max(IS_IOS ? 24 : 20, insets.left + 12),
+            paddingRight: Math.max(IS_IOS ? 24 : 20, insets.right + 12),
+          },
+        ]}
+      >
         <View style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }]}>
           <View style={styles.header}>
             <View style={[styles.iconBadge, { backgroundColor: palette.accentSoft }]}>
@@ -236,7 +249,8 @@ const styles = StyleSheet.create({
   },
   btn: {
     flex: 1,
-    height: IS_IOS ? 42 : 38,
+    minHeight: IS_IOS ? 42 : 38,
+    paddingVertical: 8,
     borderRadius: IS_IOS ? 10 : 8,
     alignItems: 'center',
     justifyContent: 'center',

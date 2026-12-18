@@ -506,7 +506,7 @@ test('settings, trade, and history screens pause work when another screen is foc
   assert.doesNotMatch(tradePositionRowSource, /tickFlash|pnlFlashStyle|interpolateColor/);
   assert.match(tradeSummarySource, /active: boolean/);
   assert.doesNotMatch(tradeSummarySource, /liveQuotePositions\?: PositionItem\[\]/);
-  assert.match(tradeSummarySource, /positions\.map\(\(position\) => position\.symbol\)/);
+  assert.match(tradeSummarySource, /livePositions\.map\(\(position\) => position\.symbol\)/);
 
   // Rows and summary subscribe directly to the per-symbol websocket listener so
   // TradeScreen itself does not re-render the FlatList on every quote tick.

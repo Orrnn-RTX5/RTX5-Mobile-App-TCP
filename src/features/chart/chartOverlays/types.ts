@@ -96,6 +96,17 @@ export type ChartOverlayPriceLine = {
   positionLiveAsk?: number;
   allowHoldStopDrag?: boolean;
 
+  // Optional 60/120fps WebView drag-projection metadata so SL/TP line labels
+  // and the floating drag price pill update instantaneously in converted
+  // account currency before the React Native bridge round-trip arrives.
+  dragPnlFactor?: number;
+  dragEntryPrice?: number;
+  dragPositionSide?: 'buy' | 'sell';
+  dragPointSize?: number;
+  dragCurrency?: string;
+  dragReferencePrice?: number;
+  dragSelfConverted?: boolean;
+
   // Only on lines the user may drag or act on (see the type comment above).
   dragKey?: string;
   positionControl?: import('../chartPositionControls').ChartPositionControl;

@@ -58,13 +58,30 @@ export async function selectGuestBroker(record: ValidatedBrokerServer) {
   // Validate `record` first so an invalid or cleartext broker configuration throws before replacing the current selection.
   createPublicBrokerContext(record); // validate before discarding the previous selection
 
-  // Advance `selection` so any older in-flight `selectGuestBrokerById` call becomes stale.
-  ++selection;
+  // Advance `selection` and capture it so any older in-flight
+  // `selectGuestBrokerById` call becomes stale.
+  const currentSelection = ++selection;
 
-  // Point the binary TCP client at the selected broker in the background.
+  // Wait (bounded) for the binary TCP client to retarget before exposing
+  // the new public context, so the first instruments, quotes, and feed
+  // requests never race the bridge teardown and redial.
   if (typeof switchTcpBroker === 'function') {
-    void switchTcpBroker(record);
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller && typeof setTimeout === 'function'
+      ? setTimeout(() => { try { controller.abort(); } catch { /* ignore abort errors */ } }, 1500)
+      : null;
+    try {
+      await switchTcpBroker(record, controller?.signal);
+    } catch {
+      // Best effort: a failed or slow bridge switch must not block guest selection.
+    } finally {
+      if (timer !== null && typeof clearTimeout === 'function') clearTimeout(timer);
+    }
   }
+
+  // A newer selection started while awaiting the bridge switch, so this
+  // older selection must never overwrite it.
+  if (currentSelection !== selection) return false;
 
   // Public selection cancels the previous auth form and its requests. Only a
   // successful, verified session commit may replace the authenticated account.

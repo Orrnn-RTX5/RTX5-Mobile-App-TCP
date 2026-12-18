@@ -68,6 +68,8 @@ export type ExecutableQuoteInput = {
   degraded?: boolean;
   sourceMismatch?: boolean;
   marketState?: string;
+  /** True when the broker returned an explicit null/dead quote (e.g. bid: null, ask: null). */
+  quoteUnavailable?: boolean;
 };
 
 // Discriminated result of checking whether a quote can be used for a trade action.
@@ -77,6 +79,7 @@ export type QuoteActionAvailability =
       allowed: false;
       reason:
         | 'missing_quote'
+        | 'no_live_feed'
         | 'snapshot_only'
         | 'invalid_price'
         | 'stale_quote'
@@ -116,6 +119,12 @@ export const resolveQuoteActionAvailability = (
   // Missing quote object -> `'missing_quote'`.
   if (!quote) {
     return { allowed: false, reason: 'missing_quote' };
+  }
+
+  // Broker explicitly returned null/dead bid & ask (e.g. symbol enabled with tradeMode="full"
+  // while the upstream LP feed is disconnected) -> `'no_live_feed'`.
+  if (quote.quoteUnavailable === true) {
+    return { allowed: false, reason: 'no_live_feed' };
   }
 
   // Explicit `stale: true` flag -> `'stale_quote'`.
@@ -202,6 +211,35 @@ export const resolveSessionQuoteActionAvailability = (
   return availability;
 };
 
+/**
+ * Risk-reducing close-position quote gate.
+ *
+ * Closing an already-open position (`POST /positions/{ticket}/close`, binary close,
+ * bulk close, or close-by) executes authoritatively on the trading server at the
+ * broker's live market price without sending a client execution price. Transient
+ * local quote gaps (`missing_quote`, `snapshot_only`, `stale_quote`, `degraded_quote`,
+ * or lagging local feed-health bookkeeping) must NEVER trap a trader inside an open
+ * position; only an unauthenticated session or an explicitly closed/halted market
+ * state should block client-side before hitting the server.
+ */
+export const resolveClosePositionQuoteAvailability = (
+  quote: ExecutableQuoteInput | null | undefined,
+  _now = Date.now(),
+): QuoteActionAvailability => {
+  const capture = captureActiveBrokerSession();
+  if (!capture) {
+    return { allowed: false, reason: 'feed_unavailable' };
+  }
+
+  if (quote && !isQuoteMarketStateExecutable(quote.marketState)) {
+    return { allowed: false, reason: 'not_tradable' };
+  }
+
+  const bid = toFinitePositiveNumber(quote?.bid) ?? 0;
+  const ask = toFinitePositiveNumber(quote?.ask) ?? 0;
+  return { allowed: true, bid, ask };
+};
+
 // Maps a blocked `QuoteActionAvailability` reason to a clear user-facing error message for the UI.
 export const quoteActionBlockMessage = (availability: QuoteActionAvailability): string => {
   // Allowed quotes need no error message.
@@ -211,6 +249,8 @@ export const quoteActionBlockMessage = (availability: QuoteActionAvailability): 
 
   // Return the specific user-facing message explaining why the trade action cannot proceed.
   switch (availability.reason) {
+    case 'no_live_feed':
+      return 'No live price feed is currently available for this symbol from the broker.';
     case 'snapshot_only':
       return 'A delayed market snapshot is available, but a live tradable quote is required.';
     case 'stale_quote':

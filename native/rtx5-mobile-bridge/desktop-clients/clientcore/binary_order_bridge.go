@@ -1,6 +1,7 @@
 package clientcore
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -71,7 +72,10 @@ func (c *DesktopClient) closeAllBinaryOrderWS() {
 	set := binaryOrderWSConns[c]
 	delete(binaryOrderWSConns, c)
 	binaryOrderWSMu.Unlock()
+	now := time.Now()
 	for conn := range set {
+		_ = conn.SetWriteDeadline(now)
+		_ = conn.SetReadDeadline(now)
 		_ = conn.Close()
 	}
 }
@@ -346,6 +350,11 @@ func (c *DesktopClient) serveLocalBinaryOrder(w http.ResponseWriter, r *http.Req
 
 	rawResp, err := sess.SendBinaryOrderRaw(payload, 30*time.Second)
 	if err != nil {
+		if fallbackResp, ferr := c.retryBinaryOrderOnPrimarySession(sess, payload, &req, 30*time.Second); ferr == nil {
+			rawResp, err = fallbackResp, nil
+		}
+	}
+	if err != nil {
 		writeBinaryOrderFastResp(w, rtx5tcp.BinaryOrderFastResp{
 			Action:         req.Action,
 			Status:         504,
@@ -360,6 +369,40 @@ func (c *DesktopClient) serveLocalBinaryOrder(w http.ResponseWriter, r *http.Req
 	}
 
 	writeBinaryOrderFastRespBytes(w, rawResp)
+}
+
+// retryBinaryOrderOnPrimarySession fails over once from the dedicated orderMux
+// fast-lane tunnel to the primary activeMux session for idempotent or
+// risk-reducing close requests so transient fast-channel drops never block
+// closing open positions.
+func (c *DesktopClient) retryBinaryOrderOnPrimarySession(
+	failedSess *rtx5tcp.MuxSession,
+	payload []byte,
+	req *rtx5tcp.BinaryOrderFastReq,
+	timeout time.Duration,
+) ([]byte, error) {
+	c.mu.RLock()
+	usedDedicatedOrderMux := c.orderMux == failedSess
+	c.mu.RUnlock()
+	if !usedDedicatedOrderMux {
+		return nil, fmt.Errorf("already on primary session")
+	}
+
+	// Only fail over on idempotent requests (explicit ClientOrderID) or
+	// risk-reducing position closes (Action 2 = ClosePosition, Action 7 = CloseBulk).
+	isSafeFailover := req != nil && (req.Action == rtx5tcp.BinaryOrderActionClosePosition ||
+		req.Action == rtx5tcp.BinaryOrderActionCloseBulk ||
+		len(bytes.TrimRight(req.ClientOrderID[:], "\x00")) > 0)
+	if !isSafeFailover {
+		return nil, fmt.Errorf("non-idempotent binary order failover skipped")
+	}
+
+	primarySess, perr := c.getOrDialSession()
+	if perr != nil || primarySess == nil || primarySess == failedSess {
+		return nil, fmt.Errorf("primary session unavailable")
+	}
+
+	return primarySess.SendBinaryOrderRaw(payload, timeout)
 }
 
 func writeBinaryOrderFastResp(w http.ResponseWriter, resp rtx5tcp.BinaryOrderFastResp) {
@@ -424,18 +467,26 @@ func releaseWSFrameBuf(bufPtr *[]byte) {
 // 132-byte tokenless (Mode A) or >=134-byte inline-token (Mode B) frames directly over
 // RoleTraderOrderFastLane via SendBinaryOrderRaw with concurrent pipelining.
 func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.Request) {
+	if c.suspended.Load() {
+		http.Error(w, "mobile bridge suspended", http.StatusServiceUnavailable)
+		return
+	}
 	wsConn, err := binaryOrderWSUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
+	var connClosed atomic.Bool
 	c.registerBinaryOrderWS(wsConn)
 	defer func() {
+		connClosed.Store(true)
 		c.unregisterBinaryOrderWS(wsConn)
+		c.unregisterHijackedLoopbackConn(wsConn.UnderlyingConn())
 		_ = wsConn.Close()
 	}()
 
 	isMobileOrderWS := runtime.GOOS == "ios" || runtime.GOOS == "android"
 	if netConn := wsConn.UnderlyingConn(); netConn != nil {
+		setConnNoSigPipe(netConn)
 		if tc, ok := netConn.(*net.TCPConn); ok {
 			_ = tc.SetNoDelay(true)
 			bufBytes := 256 * 1024
@@ -463,7 +514,14 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 	connToken.Store("")
 
 	writeWSRawResp := func(reqID uint32, rawResp []byte) error {
+		if c.suspended.Load() || connClosed.Load() {
+			return io.EOF
+		}
 		writeMu.Lock()
+		if c.suspended.Load() || connClosed.Load() {
+			writeMu.Unlock()
+			return io.EOF
+		}
 		needed := wsOrderReqIDSize + len(rawResp)
 		if cap(writeScratch) < needed {
 			writeScratch = make([]byte, needed)
@@ -481,7 +539,14 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 	}
 
 	writeWSErrorResp := func(reqID uint32, resp rtx5tcp.BinaryOrderFastResp) error {
+		if c.suspended.Load() || connClosed.Load() {
+			return io.EOF
+		}
 		writeMu.Lock()
+		if c.suspended.Load() || connClosed.Load() {
+			writeMu.Unlock()
+			return io.EOF
+		}
 		if cap(writeScratch) < 256 {
 			writeScratch = make([]byte, 4, 256)
 		} else {
@@ -500,6 +565,9 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 
 	executeOrderJob := func(job wsBinaryOrderJob) {
 		defer releaseWSFrameBuf(job.poolBuf)
+		if c.suspended.Load() || connClosed.Load() {
+			return
+		}
 
 		sess, derr := c.getOrDialOrderSession()
 		if derr != nil || sess == nil {
@@ -520,19 +588,24 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 
 		rawResp, serr := sess.SendBinaryOrderRaw(job.rawPayload, 30*time.Second)
 		if serr != nil {
-			var req rtx5tcp.BinaryOrderFastReq
-			_, _ = validateBinaryOrderHeaderZeroAlloc(job.rawPayload[:rtx5tcp.BinaryOrderFastReqHeaderSize], &req)
-			_ = writeWSErrorResp(job.reqID, rtx5tcp.BinaryOrderFastResp{
-				Action:         req.Action,
-				Status:         504,
-				OrderTicket:    req.Ticket,
-				PositionTicket: req.Ticket,
-				Symbol:         req.Symbol,
-				ClientOrderID:  req.ClientOrderID,
-				ErrorCode:      "BINARY_TCP_TIMEOUT",
-				Message:        serr.Error(),
-			})
-			return
+			var reqMeta rtx5tcp.BinaryOrderFastReq
+			_, _ = validateBinaryOrderHeaderZeroAlloc(job.rawPayload[:rtx5tcp.BinaryOrderFastReqHeaderSize], &reqMeta)
+			if fallbackResp, ferr := c.retryBinaryOrderOnPrimarySession(sess, job.rawPayload, &reqMeta, 30*time.Second); ferr == nil {
+				rawResp, serr = fallbackResp, nil
+			}
+			if serr != nil {
+				_ = writeWSErrorResp(job.reqID, rtx5tcp.BinaryOrderFastResp{
+					Action:         reqMeta.Action,
+					Status:         504,
+					OrderTicket:    reqMeta.Ticket,
+					PositionTicket: reqMeta.Ticket,
+					Symbol:         reqMeta.Symbol,
+					ClientOrderID:  reqMeta.ClientOrderID,
+					ErrorCode:      "BINARY_TCP_TIMEOUT",
+					Message:        serr.Error(),
+				})
+				return
+			}
 		}
 
 		_ = writeWSRawResp(job.reqID, rawResp)

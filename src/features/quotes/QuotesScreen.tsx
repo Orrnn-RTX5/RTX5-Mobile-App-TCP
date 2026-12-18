@@ -47,7 +47,7 @@ import React, {
   useCallback, useDeferredValue, useEffect, useRef, useMemo, useState, useSyncExternalStore,
 } from 'react';
 import {
-  AccessibilityInfo, Animated, BackHandler, Easing, FlatList, Keyboard, StyleSheet, Text, TextInput, View, Modal, Platform, useWindowDimensions,
+  AccessibilityInfo, Animated, AppState, BackHandler, Easing, FlatList, Keyboard, StyleSheet, Text, TextInput, View, Modal, Platform, useWindowDimensions,
   type GestureResponderEvent,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -60,12 +60,14 @@ import { useUIState } from '../../state/uiState';
 
 // The live price connection and small stores that say which broker and market are shown.
 import { quotesWsService } from '../../api/ws/quotesSocket';
-import { isOrrnnDemoPublicMarketSelection } from '../../api/orrnnDemoPublicMarket';
+import { isOrrnnDemoPublicMarketSelection, resetOrrnnDemoPublicMarketCatalogCache } from '../../api/orrnnDemoPublicMarket';
+import { orrnnDemoPublicMarketSocket } from '../../api/ws/orrnnDemoPublicMarketSocket';
 import { getPublicBrokerContext, subscribePublicBrokerContext } from '../../state/publicBrokerContext';
 import { getPublicMarketStatus, subscribePublicMarketStatus } from '../../state/publicMarketStatus';
 import { formatLatencyWithUnit, useConnectionLatency } from '../../state/connectionLatency';
 import { useConnectionTelemetryStore } from '../../state/useConnectionTelemetryStore';
-import { prefetchBrokerServers } from '../../query/broker';
+import { BROKER_SERVERS_KEY, prefetchBrokerServers } from '../../query/broker';
+import { appQueryClient } from '../../state/providers/AppProviders';
 
 // Theme colors and server data: the list of symbols the broker offers and the user's saved
 // watchlist on the server (read, add, remove, replace).
@@ -174,6 +176,10 @@ import {
 
 // When to show grey loading rows, and the full symbol list for the "Add symbol" screen.
 import { shouldShowInitialQuotesSkeleton } from './quoteInitialLoading';
+import {
+  QUOTES_CATALOG_BOOTSTRAP_GRACE_MS,
+  shouldShowQuotesCatalogRetry,
+} from './quoteCatalogEmptyState';
 import { buildAddSymbolCatalog } from './addSymbolCatalog';
 import { mergeUniqueFeedSymbols } from './quoteCryptoFallback';
 import { useQuoteCryptoFallback } from './useQuoteCryptoFallback';
@@ -854,10 +860,22 @@ const QuoteInitialSkeletonRows = React.memo(function QuoteInitialSkeletonRows({
       ]),
     );
 
-    // Start the pulse; the cleanup stops it.
-    animation.start();
+    // Start the pulse only while AppState === 'active' so CADisplayLink stops
+    // immediately on iOS `inactive` / `background` transitions.
+    const syncVisibility = (state: string) => {
+      animation.stop();
+      pulse.stopAnimation();
+      pulse.setValue(0.72);
+      if (state === 'active') {
+        animation.reset();
+        animation.start();
+      }
+    };
+    syncVisibility(AppState.currentState);
+    const appStateSub = AppState.addEventListener('change', syncVisibility);
 
     return () => {
+      appStateSub.remove();
       animation.stop();
       pulse.stopAnimation();
     };
@@ -3557,6 +3575,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   const {
     data: apiSymbols = [],
     isLoading: catalogIsLoading,
+    isFetching: catalogIsFetching,
+    isError: catalogIsError,
     refetch: refetchSymbols,
   } = useMarketSymbols(quoteCatalogActive);
 
@@ -3582,14 +3602,43 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   );
   const isNetworkOffline = !telemetryOnline || networkOffline;
 
+  // A market source is active when the public demo market is selected or a broker session exists.
+  const hasActiveMarketSource = isPublicDemoMarket || Boolean(activeBrokerCapture);
+
+  // While no market source is active yet (guest broker discovery or session restore), give the
+  // catalog a grace window before the empty state may claim quotes timed out.
+  const [bootstrapGraceElapsed, setBootstrapGraceElapsed] = useState(false);
+  const [retryAttemptNonce, setRetryAttemptNonce] = useState(0);
+
+  useEffect(() => {
+    if (!quoteCatalogActive || hasActiveMarketSource || feedAwareSymbols.length > 0) {
+      setBootstrapGraceElapsed(false);
+      return;
+    }
+    setBootstrapGraceElapsed(false);
+    const timer = setTimeout(() => setBootstrapGraceElapsed(true), QUOTES_CATALOG_BOOTSTRAP_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [quoteCatalogActive, hasActiveMarketSource, feedAwareSymbols.length, retryAttemptNonce]);
+
   const handleRetryQuotesCatalog = useCallback(() => {
-    void refetchSymbols();
+    setRetryAttemptNonce((n) => n + 1);
+    setBootstrapGraceElapsed(false);
+    if (!isLoggedIn) {
+      resetOrrnnDemoPublicMarketCatalogCache();
+      const publicContext = getPublicBrokerContext();
+      if (publicContext && useUserPreferences.getState().brokerId !== publicContext.brokerId) {
+        useUserPreferences.getState().setBrokerConnection(publicContext.brokerId, '', '');
+      }
+      orrnnDemoPublicMarketSocket.rescan();
+      void appQueryClient.invalidateQueries({ queryKey: [BROKER_SERVERS_KEY] });
+    }
     void prefetchBrokerServers();
+    void refetchSymbols();
     if (quoteWatchlistActive) {
       void refetchWatchlist();
     }
     retryActiveFeed();
-  }, [quoteWatchlistActive, refetchSymbols, refetchWatchlist, retryActiveFeed]);
+  }, [isLoggedIn, quoteWatchlistActive, refetchSymbols, refetchWatchlist, retryActiveFeed]);
 
   // Show grey loading rows only during the very first load, when there is no row to show yet.
   const showInitialQuotesSkeleton = shouldShowInitialQuotesSkeleton({
@@ -4981,7 +5030,17 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   >>;
 
   // Memoize empty / loading state so FlatList doesn't re-reconcile its empty slot on every render.
-  const showCatalogEmptyRetry = !search.trim() && !isEditing && feedAwareSymbols.length === 0 && !catalogIsLoading;
+  const showCatalogEmptyRetry = shouldShowQuotesCatalogRetry({
+    search,
+    isEditing,
+    feedAwareSymbolCount: feedAwareSymbols.length,
+    catalogIsLoading,
+    catalogIsFetching,
+    catalogIsError,
+    hasActiveMarketSource,
+    isNetworkOffline,
+    bootstrapGraceElapsed,
+  });
   const quotesListEmptyComponent = useMemo(
     () =>
       showInitialQuotesSkeleton ? (

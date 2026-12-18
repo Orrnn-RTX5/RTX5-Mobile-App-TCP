@@ -54,6 +54,83 @@ const withTimeout = async (promise: Promise<unknown>, timeoutMs: number): Promis
  */
 export function releaseOtaReloadQuiesce(): void {
   setTimedFetchOtaReloadQuiesced(false);
+
+  // Best-effort, non-blocking recovery: if the OTA reload itself failed or
+  // stalled, bring the suspended sockets and lifecycle-cancelled queries
+  // back immediately instead of leaving Quotes waiting on stopped feeds.
+  void (async () => {
+    try {
+      const [
+        realtimeResult,
+        accountResult,
+        candlesResult,
+        legacyResult,
+        quotesResult,
+        publicSocketResult,
+        providersResult,
+        sessionResult,
+        publicContextResult,
+      ] = await Promise.allSettled([
+        import('../api/ws/BrokerRealtimeService'),
+        import('../api/ws/accountSocket'),
+        import('../domain/candles/ws/candlesSocket'),
+        import('../api/ws/socket'),
+        import('../api/ws/quotesSocket'),
+        import('../api/ws/orrnnDemoPublicMarketSocket'),
+        import('../state/providers/AppProviders'),
+        import('../state/activeBrokerSession'),
+        import('../state/publicBrokerContext'),
+      ]);
+
+      const valueOf = <T,>(result: PromiseSettledResult<T>): T | null =>
+        result.status === 'fulfilled' ? result.value : null;
+      const safeCall = (call: () => void): void => {
+        try {
+          call();
+        } catch {
+          // Best-effort recovery only: one stopped service must not block the rest.
+        }
+      };
+
+      safeCall(() => valueOf(realtimeResult)?.brokerRealtimeService.resume());
+      safeCall(() => valueOf(accountResult)?.accountWsService.resume());
+      safeCall(() => valueOf(candlesResult)?.candlesWsService.resume());
+      safeCall(() => valueOf(legacyResult)?.wsService.resume());
+
+      let hasActiveSession = false;
+      try {
+        hasActiveSession = Boolean(valueOf(sessionResult)?.captureActiveBrokerSession());
+      } catch {
+        hasActiveSession = false;
+      }
+
+      if (hasActiveSession) {
+        safeCall(() => valueOf(quotesResult)?.quotesWsService.connect());
+      } else {
+        let hasPublicContext = false;
+        try {
+          hasPublicContext = Boolean(valueOf(publicContextResult)?.getPublicBrokerContext());
+        } catch {
+          hasPublicContext = false;
+        }
+        if (hasPublicContext) {
+          safeCall(() => valueOf(publicSocketResult)?.orrnnDemoPublicMarketSocket.rescan());
+        }
+      }
+
+      const providers = valueOf(providersResult);
+      if (providers) {
+        try {
+          const { appQueryClient, recoverLifecycleAbortedActiveQueries } = providers;
+          await recoverLifecycleAbortedActiveQueries(appQueryClient);
+        } catch {
+          // Best-effort recovery only.
+        }
+      }
+    } catch {
+      // Best-effort recovery only: releasing the quiesce must never throw.
+    }
+  })().catch(() => undefined);
 }
 
 /**

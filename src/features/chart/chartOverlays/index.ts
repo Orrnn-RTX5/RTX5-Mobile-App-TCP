@@ -46,8 +46,11 @@ export { LIVE_CHART_PNL_COLORS, resolveLiveChartPnlColor } from './livePnlColors
 // SL/TP label helpers.
 export {
   calculatePositionTargetPnl,
+  calculatePositionTargetPnlDetails,
   formatTpSlOverlayLabel,
   formatTpSlOverlayValueLabel,
+  type PositionTargetPnlResult,
+  type TpSlProjectionOptions,
 } from './orderHelpers';
 
 // The main payload builder and the quick label updates for open trades.

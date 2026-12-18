@@ -197,7 +197,11 @@ export function ChartTradingCalculatorScreen() {
   const pipMultiplier = currentSymbol.includes('JPY') ? 100 : 10000;
 
   // Currency shown next to money values.
-  const profitCurrency = meta?.profitCurrency || 'USD';
+  // Backend `/calculate/margin` and `/calculate/profit` return Required Margin,
+  // Free Margin, Pip Value, and P/L denominated in the ACCOUNT currency (not
+  // the instrument's quote/profit currency — e.g. EURNZD on a USD account returns USD!).
+  const accountCurrency = account?.currency?.trim().toUpperCase() || 'USD';
+  const swapCurrency = meta?.profitCurrency?.trim().toUpperCase() || accountCurrency;
 
   // Ask the server for the margin. Only when there is an account and a volume above zero.
   // ── Server-side margin calculation ──────────────────────────────────────
@@ -407,19 +411,19 @@ export function ChartTradingCalculatorScreen() {
         {/* Summary Table — values from POST /api/v2/calculate/margin and /profit */}
         <View style={styles.summaryTable}>
           {[
-            { key: 'Required Margin', label: t('Required Margin'), value: fmtMoney(margin, profitCurrency) },
-            { key: 'Free Margin', label: t('Free Margin'), value: fmtMoney(marginResult?.free_margin, profitCurrency) },
+            { key: 'Required Margin', label: t('Required Margin'), value: fmtMoney(margin, accountCurrency) },
+            { key: 'Free Margin', label: t('Free Margin'), value: fmtMoney(marginResult?.free_margin, accountCurrency) },
             { key: 'Max Lots', label: t('Max Lots'), value: marginResult?.max_lots != null ? marginResult.max_lots.toFixed(2) : '—' },
             { key: 'Commission', label: t('Commission'), value: '—' },
 
             // The swap row only appears when the symbol has swap values.
             // Contract v3 instruments carry no swap_* fields; hide instead of '—'.
             ...(swapPerDay !== undefined && Number.isFinite(swapPerDay)
-              ? [{ key: 'Swap / day', label: t('Swap / day'), value: fmtMoney(swapPerDay, profitCurrency) }]
+              ? [{ key: 'Swap / day', label: t('Swap / day'), value: fmtMoney(swapPerDay, swapCurrency) }]
               : []),
             { key: 'Spread', label: t('Spread'), value: spread !== undefined ? `${spread.toFixed(1)} ${t('pts')}` : '—' },
-            { key: 'Pip Value', label: t('Pip Value'), value: fmtPipValue(pipValue, profitCurrency) },
-            { key: 'P/L', label: t('P/L'), value: fmtMoney(profitLoss, profitCurrency) },
+            { key: 'Pip Value', label: t('Pip Value'), value: fmtPipValue(pipValue, accountCurrency) },
+            { key: 'P/L', label: t('P/L'), value: fmtMoney(profitLoss, accountCurrency) },
 
           // Draw each result row, with a thin line between rows.
           ].map((item, i, arr) => (

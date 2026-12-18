@@ -55,6 +55,10 @@ import { subscribePublicQuoteInvalidation } from '../../state/publicQuoteAvailab
 
 // Reads the guest market status (loading, live, reconnecting ...).
 import { getPublicMarketStatus } from '../../state/publicMarketStatus';
+import {
+  setTimedFetchBackgroundSuspended,
+  setTimedFetchOtaReloadQuiesced,
+} from '../../utils/apiLatency';
 
 // A fake socket. It starts in the connecting state (0), keeps every sent
 // message (read back as an object), and has the same event handler fields
@@ -644,4 +648,52 @@ test('guest mode non-executable source_mismatch snapshot does not poison feedTic
   assert.equal(ticks.length, 2);
   assert.equal(useTradingState.getState().quotes['EURUSD.PRO']?.tradable, true);
   assert.equal(useTradingState.getState().quotes['EURUSD.PRO']?.bid, 1.1011);
+});
+
+test('guest socket suppresses outbound pings, pongs, resubscribes, and dials while lifecycle-suspended and resumes cleanly', async t => {
+  const { sockets, service } = quoteHarness(t);
+  t.after(() => {
+    setTimedFetchBackgroundSuspended(false);
+    setTimedFetchOtaReloadQuiesced(false);
+  });
+
+  // 1. Open guest feed while active.
+  const unsub = service.subscribeToSymbol('EURUSD.PRO', () => {});
+  t.after(unsub);
+  await settle();
+  assert.equal(sockets.length, 1);
+  sockets[0].open();
+  const sentBeforeSuspend = sockets[0].sent.length;
+
+  // 2. Enter iOS `inactive`/background lifecycle suspension without tearing down the warm socket:
+  //    watch() 3s ticks, server ping frames, and resubscribe cooldowns must emit ZERO outbound writes.
+  setTimedFetchBackgroundSuspended(true);
+  t.mock.timers.tick(30_000);
+  sockets[0].message({ type: 'ping', timestamp: 1800000030000 });
+  assert.equal(
+    sockets[0].sent.length,
+    sentBeforeSuspend,
+    'PublicMarketSocketService must send zero outbound frames while lifecycle-suspended',
+  );
+  assert.equal(sockets.length, 1, 'Must not trigger silence restart dials while lifecycle-suspended');
+
+  // 3. Lift lifecycle suspension: next watch() tick resumes normal heartbeat ping cleanly.
+  setTimedFetchBackgroundSuspended(false);
+  t.mock.timers.tick(3_000);
+  assert.ok(
+    sockets[0].sent.slice(sentBeforeSuspend).some((frame) => frame.type === 'ping'),
+    'Normal heartbeat ping should resume once lifecycle suspension lifts',
+  );
+
+  // 4. Socket drops while lifecycle-suspended: reconnect dial is deferred until suspension lifts,
+  //    then `subscribeTimedFetchLifecycle` immediately reconciles and opens a fresh socket.
+  setTimedFetchBackgroundSuspended(true);
+  sockets[0].close();
+  t.mock.timers.tick(10_000);
+  await settle();
+  assert.equal(sockets.length, 1, 'Closed guest socket must not dial while lifecycle-suspended');
+
+  setTimedFetchBackgroundSuspended(false);
+  await settle();
+  assert.equal(sockets.length, 2, 'Lifting lifecycle suspension must auto-resume deferred guest socket dial');
 });

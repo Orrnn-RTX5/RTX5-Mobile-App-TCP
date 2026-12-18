@@ -57,41 +57,56 @@ const NEW_ORDER_BUTTON_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 12 } a
 // The floating profit/loss shown in the top bar
 // ---------------------------------------------------------------------------
 
-// What the top bar needs to draw its title.
-type TradeIosHeadline = Readonly<{
+// What the top bar and bottom Trade tab badge need to stay 100% tick-synchronized.
+export type TradeIosHeadline = Readonly<{
   floating: number;
   currency: string;
   hasOpenPositions: boolean;
+  /** True while the Trade screen is mounted and actively streaming live ticks. */
+  active?: boolean;
 }>;
 
-let tradeIosHeadline: TradeIosHeadline = { floating: 0, currency: 'USD', hasOpenPositions: false };
+let tradeIosHeadline: TradeIosHeadline = {
+  floating: 0,
+  currency: 'USD',
+  hasOpenPositions: false,
+  active: false,
+};
 const tradeIosHeadlineListeners = new Set<() => void>();
 
 /**
- * Saves the latest floating profit/loss for the top bar. Called by `TradeSummaryHeader`, which
- * owns the screen's one live-account subscription. Nothing happens when the values did not change.
+ * Saves the latest canonical floating profit/loss for the Trade top bar and bottom Trade tab badge.
+ * Called by `TradeSummaryHeader`, which owns the screen's single live-account subscription so Top
+ * Header, Equity, Position Row, and Bottom Tab Badge never drift apart by even a single tick.
  */
 export function publishTradeIosHeadline(next: TradeIosHeadline): void {
+  const normalizedActive = Boolean(next.active);
   if (
     tradeIosHeadline.floating === next.floating &&
     tradeIosHeadline.currency === next.currency &&
-    tradeIosHeadline.hasOpenPositions === next.hasOpenPositions
+    tradeIosHeadline.hasOpenPositions === next.hasOpenPositions &&
+    Boolean(tradeIosHeadline.active) === normalizedActive
   ) {
     return;
   }
 
-  tradeIosHeadline = next;
+  tradeIosHeadline = {
+    floating: next.floating,
+    currency: next.currency,
+    hasOpenPositions: next.hasOpenPositions,
+    active: normalizedActive,
+  };
   tradeIosHeadlineListeners.forEach((listener) => listener());
 }
 
-const subscribeTradeIosHeadline = (listener: () => void) => {
+export const subscribeTradeIosHeadline = (listener: () => void) => {
   tradeIosHeadlineListeners.add(listener);
   return () => {
     tradeIosHeadlineListeners.delete(listener);
   };
 };
 
-const getTradeIosHeadline = () => tradeIosHeadline;
+export const getTradeIosHeadline = (): TradeIosHeadline => tradeIosHeadline;
 
 // ---------------------------------------------------------------------------
 // Opening the New Order screen from the "+" button

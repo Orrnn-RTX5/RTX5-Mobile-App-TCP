@@ -960,9 +960,31 @@ class AccountWebSocketService {
   // SECTION 7.6: SEND ONE MESSAGE
   // -------------------------------------------------------------------------
 
-  // Sends one message to the server, but only while the socket is open.
-  // A message sent at another moment would fail, so it is simply skipped.
+  // Sends one message to the server, but only while the socket is open and foregrounded.
+  // A message sent at another moment would fail or hit a reclaimed iOS socket, so skip it.
+  private isLifecycleSuspended(): boolean {
+    if (this.isSuspended || AppState.currentState === 'background') {
+      return true;
+    }
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const apiLatency = require('../../utils/apiLatency') as {
+        isTimedFetchBackgroundSuspended?: () => boolean;
+        isTimedFetchOtaReloadQuiesced?: () => boolean;
+      };
+      return Boolean(
+        apiLatency?.isTimedFetchBackgroundSuspended?.() ||
+        apiLatency?.isTimedFetchOtaReloadQuiesced?.(),
+      );
+    } catch {
+      return false;
+    }
+  }
+
   private send(message: Record<string, unknown>): void {
+    if (this.isLifecycleSuspended()) {
+      return;
+    }
     // The socket exists and is open:
     if (this.ws?.readyState === WebSocket.OPEN) {
       // turn the message object into JSON text and send it.
@@ -1074,6 +1096,12 @@ class AccountWebSocketService {
 
     // Start the repeating timer.
     this.heartbeatInterval = setInterval(() => {
+      // Never send heartbeat frames while background-suspended or OTA-quiesced.
+      if (this.isLifecycleSuspended()) {
+        this.stopHeartbeat();
+        return;
+      }
+
       // The session changed (logout or account switch):
       if (!isActiveBrokerSessionCurrent(session.identity)) {
         // close this old socket quietly (this also stops the heartbeat),

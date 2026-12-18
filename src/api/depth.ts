@@ -21,6 +21,10 @@ import { brokerApi } from './brokerApi';
 import { createFeedWebSocket } from './ws/feedWebSocket';
 import { getAccountSpreadMarkup } from '../market/accountSpreadMarkup';
 import { applySpreadMarkupToBookLevels } from '../market/spreadMarkup';
+import {
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+} from '../utils/apiLatency';
 
 export const DEPTH_DEFAULT_LEVELS = 10;
 export const DEPTH_UNAVAILABLE_501_MESSAGE = 'Depth unavailable (501)';
@@ -565,7 +569,13 @@ export function subscribeOrderBookDepth(
     return publicCtx?.candleWsBase ?? '';
   };
 
-  const closeDepthSocket = (): void => {
+  const isLifecycleSuspended = (): boolean =>
+    isBackground ||
+    appState?.currentState === 'background' ||
+    isTimedFetchBackgroundSuspended() ||
+    isTimedFetchOtaReloadQuiesced();
+
+  const closeDepthSocket = (sendUnsubscribe = true): void => {
     wsGeneration += 1;
     const current = ws;
     ws = null;
@@ -575,7 +585,11 @@ export function subscribeOrderBookDepth(
     current.onerror = null;
     current.onclose = null;
     try {
-      if (current.readyState === WebSocket.OPEN) {
+      const canSendUnsubscribe =
+        sendUnsubscribe &&
+        !isLifecycleSuspended() &&
+        (!appState || appState.currentState === 'active');
+      if (canSendUnsubscribe && current.readyState === WebSocket.OPEN) {
         current.send(JSON.stringify({ type: 'unsubscribe', channel: `depth.${cleanSymbol}` }));
       }
       current.close();
@@ -585,11 +599,11 @@ export function subscribeOrderBookDepth(
   };
 
   const openDepthSocket = (): void => {
-    if (!active || isBackground || ws) return;
+    if (!active || isLifecycleSuspended() || ws) return;
     const generation = ++wsGeneration;
     void resolveWsUrl()
       .then((wsUrl) => {
-        if (!active || isBackground || generation !== wsGeneration || !wsUrl) return;
+        if (!active || isLifecycleSuspended() || generation !== wsGeneration || !wsUrl) return;
         if (identity && !isActiveBrokerSessionCurrent(identity)) return;
         const channel = `depth.${cleanSymbol}`;
         const resolvedPlatformOs = callbacks.platformOs ?? (
@@ -600,8 +614,8 @@ export function subscribeOrderBookDepth(
         const socket = createFeedWebSocket(wsUrl, resolvedPlatformOs);
         ws = socket;
         socket.onopen = () => {
-          if (!active || isBackground || ws !== socket || generation !== wsGeneration) {
-            socket.close();
+          if (!active || isLifecycleSuspended() || ws !== socket || generation !== wsGeneration) {
+            try { socket.close(); } catch { /* ignore */ }
             return;
           }
           try {
@@ -648,7 +662,8 @@ export function subscribeOrderBookDepth(
     if (!active) return;
     if (nextState === 'background') {
       isBackground = true;
-      closeDepthSocket();
+      // Do not write an unsubscribe frame onto a closing loopback socket during background transition.
+      closeDepthSocket(false);
       return;
     }
     if (nextState === 'active') {
@@ -668,6 +683,6 @@ export function subscribeOrderBookDepth(
     active = false;
     try { appStateSub?.remove?.(); } catch { /* ignore */ }
     try { restController?.abort(); } catch { /* ignore */ }
-    closeDepthSocket();
+    closeDepthSocket(!isLifecycleSuspended() && (!appState || appState.currentState === 'active'));
   };
 }

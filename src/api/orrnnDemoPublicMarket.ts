@@ -26,6 +26,9 @@ import { normalizeTimeframeStrict } from '../domain/candles/core/candles';
 // Import anonymous public broker context and fetch helpers.
 import { requirePublicBrokerContext, getPublicBrokerContext, publicBrokerFetch, isPublicBrokerContextCurrent, subscribePublicBrokerContext } from '../state/publicBrokerContext';
 
+// Import the bounded loopback bridge readiness wait for guest market reads.
+import { isLoopbackBridgeUrl, waitForLoopbackBridgeReady } from '../utils/loopbackBridgeReady';
+
 // Import public market status setter to notify the UI when a broker has no instruments.
 import { setPublicMarketStatus } from '../state/publicMarketStatus';
 
@@ -189,6 +192,13 @@ export async function getOrrnnDemoPublicMarketCatalog(signal?: AbortSignal): Pro
   // the authoritative live snapshot immediately upon connect, so a transient
   // `/quotes` HTTP error must never block the instrument catalog or live feed.
   const promise = (async () => {
+    // A loopback guest broker first waits briefly for the local bridge to
+    // accept connections, so the catalog reads never race bridge startup.
+    if (isLoopbackBridgeUrl(context.apiBase)) {
+      await waitForLoopbackBridgeReady(context.apiBase, { shouldContinue: () => isPublicBrokerContextCurrent(context) });
+      if (!isPublicBrokerContextCurrent(context)) throw new Error('Broker selection changed.');
+    }
+
     const [instrumentPayload, quotePayload] = await Promise.all([
       publicBrokerFetch('/instruments').then(response => json(response, 'Instrument catalog')),
       publicBrokerFetch('/quotes')

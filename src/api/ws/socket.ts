@@ -92,6 +92,10 @@ import { payloadMatchesSocketIdentity } from './socketPayloadIdentity';
 // Hides secrets (tokens, passwords) before something is written to the log.
 import { redactDiagnosticValue } from '../../utils/securityRedaction';
 import { reportNetworkSuccess, updateNetworkQualityFromNetInfo } from '../../utils/networkQuality';
+import {
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+} from '../../utils/apiLatency';
 
 // ----------------------------------------------------------------------------
 // SECTION 2: MESSAGE TYPES (what the app may send to the server)
@@ -520,8 +524,11 @@ export class WebSocketService {
   // SECTION 4.6: SEND ONE MESSAGE
   // -------------------------------------------------------------------------
 
-  // Sends one message to the server, but only when it is safe to do so.
+  // Sends one message to the server, but only when the socket is open and foregrounded.
   private send(message: WsMessage, identity: ActiveBrokerSessionIdentity): void {
+    if (this.isSuspended || AppState.currentState === 'background') {
+      return;
+    }
     // All three must be true: the socket is open, the socket belongs to the
     // same session as the caller, and that session is still the current one.
     if (
@@ -569,10 +576,13 @@ export class WebSocketService {
           // The listener gives back a function that stops the listening.
           this.netInfoUnsubscribe = NetInfo.addEventListener((nextNetwork) => {
             updateNetworkQualityFromNetInfo(nextNetwork);
-            // Keep waiting while the app is in the background, the network link
-            // is still down, or the session is not current any more.
+            // Keep waiting while the app is in the background/inactive/OTA-quiesced,
+            // the network link is still down, or the session is not current any more.
             if (
               this.isSuspended ||
+              AppState.currentState !== 'active' ||
+              isTimedFetchBackgroundSuspended() ||
+              isTimedFetchOtaReloadQuiesced() ||
               nextNetwork.isConnected !== true ||
               !isActiveBrokerSessionCurrent(identity)
             ) return;

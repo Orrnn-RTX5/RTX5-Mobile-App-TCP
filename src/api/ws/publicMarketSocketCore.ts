@@ -180,6 +180,11 @@ import {
   isLoopbackBridgeUrl,
   waitForLoopbackBridgeReady,
 } from '../../utils/loopbackBridgeReady';
+import {
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+  subscribeTimedFetchLifecycle,
+} from '../../utils/apiLatency';
 
 const findLoopbackTargetUrl = (context: PublicBrokerContext): string => {
   for (const candidate of [
@@ -414,6 +419,7 @@ export class PublicMarketSocketService {
       if (
         this.waitingForOnline &&
         this.eligible() &&
+        !this.isLifecycleSuspended() &&
         !this.feed &&
         !this.candles &&
         !this.connecting &&
@@ -424,6 +430,21 @@ export class PublicMarketSocketService {
         void this.connect();
       }
     }));
+
+    // Resume deferred demand when a transient iOS `inactive` / OTA quiesce gate
+    // lifts without a full `background` visibility transition.
+    this.disposers.push(subscribeTimedFetchLifecycle(() => {
+      if (
+        !this.isLifecycleSuspended() &&
+        this.eligible() &&
+        !this.feed &&
+        !this.candles &&
+        !this.connecting &&
+        !this.reconnect
+      ) {
+        this.reconcileDemand();
+      }
+    }));
   }
 
   // -------------------------------------------------------------------------
@@ -432,6 +453,24 @@ export class PublicMarketSocketService {
 
   // Does any screen want prices or candles right now?
   private hasDemand() { return this.quoteListeners.size > 0 || this.candleListeners.size > 0; }
+
+  // True while the app is suspended for background, iOS `inactive` read-gating,
+  // or OTA reload quiesce so no outbound WebSocket frames or dials leak into
+  // background-reclaimed iOS sockets.
+  private isLifecycleSuspended(): boolean {
+    return isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced();
+  }
+
+  // Writes a frame only when the socket is open and the app is not lifecycle-suspended.
+  private safeSend(socket: WebSocket | null, payload: string): boolean {
+    if (!socket || socket.readyState !== 1 || this.isLifecycleSuspended()) return false;
+    try {
+      socket.send(payload);
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   // May the service work right now? Only when all four are true: the app is
   // on screen, the user is a guest, a public broker is chosen, and some
@@ -451,9 +490,9 @@ export class PublicMarketSocketService {
     const reusableContext = this.context;
     const reusableCatalog =
       this.catalog &&
-      this.catalog.instruments.length > 0 &&
-      reusableContext &&
-      isPublicBrokerContextCurrent(reusableContext)
+        this.catalog.instruments.length > 0 &&
+        reusableContext &&
+        isPublicBrokerContextCurrent(reusableContext)
         ? this.catalog
         : null;
     const reusableInstrumentMetadata = reusableCatalog ? new Map(this.instrumentMetadata) : null;
@@ -593,26 +632,28 @@ export class PublicMarketSocketService {
     // No price is wanted at all: close the price socket and forget it.
     if (!next.size) { this.closeSocket(this.feed); this.feed = null; }
 
-    // Prices are wanted but there is no price socket yet: open one.
+    // Prices are wanted but there is no price socket yet: open one (skip while lifecycle-suspended).
     else if (!this.feed) {
-      // Build the price socket address and add the feed broker id to it.
-      const url = new URL(context.feedWsBase); url.searchParams.set('broker_id', context.feedBrokerId);
+      if (!this.isLifecycleSuspended()) {
+        // Build the price socket address and add the feed broker id to it.
+        const url = new URL(context.feedWsBase); url.searchParams.set('broker_id', context.feedBrokerId);
 
-      // Start the silence clock now; `subscribedAt` is stamped inside `onopen`
-      // after the WebSocket handshake completes to prevent premature 3s resubscribe storms.
-      this.lastFeedMessage = Date.now();
-      this.subscribedAt = 0;
+        // Start the silence clock now; `subscribedAt` is stamped inside `onopen`
+        // after the WebSocket handshake completes to prevent premature 3s resubscribe storms.
+        this.lastFeedMessage = Date.now();
+        this.subscribedAt = 0;
 
-      // Open the socket. Its open handler subscribes to all wanted symbols.
-      this.feed = this.open(url.toString(), context, 'feed');
+        // Open the socket. Its open handler subscribes to all wanted symbols.
+        this.feed = this.open(url.toString(), context, 'feed');
+      }
 
-      // The price socket is already open (state 1): only send the changes.
-    } else if (this.feed.readyState === 1) {
+      // The price socket is already open (state 1): only send the changes when active.
+    } else if (this.feed.readyState === 1 && !this.isLifecycleSuspended()) {
       // Tell the server to stop sending the removed symbols.
-      if (removed.length) this.feed.send(JSON.stringify({ type: 'unsubscribe', symbols: removed }));
+      if (removed.length) this.safeSend(this.feed, JSON.stringify({ type: 'unsubscribe', symbols: removed }));
 
       // Ask the server for the added symbols, and note when we asked.
-      if (added.length) { this.subscribedAt = Date.now(); this.feed.send(JSON.stringify({ type: 'subscribe', symbols: added })); }
+      if (added.length) { this.subscribedAt = Date.now(); this.safeSend(this.feed, JSON.stringify({ type: 'subscribe', symbols: added })); }
     }
 
     // Candle streams that became valid in this update (they must be
@@ -646,8 +687,14 @@ export class PublicMarketSocketService {
     if (!this.candleChannels.size) { this.closeSocket(this.candles); this.candles = null; }
 
     // Candles are wanted but there is no candle socket: start its silence
-    // clock now and open it. Its open handler subscribes to every channel.
-    else if (!this.candles) { this.lastCandleMessage = Date.now(); this.candles = this.open(context.candleWsBase, context, 'candles'); }
+    // clock now and open it (skip while lifecycle-suspended). Its open handler
+    // subscribes to every channel.
+    else if (!this.candles) {
+      if (!this.isLifecycleSuspended()) {
+        this.lastCandleMessage = Date.now();
+        this.candles = this.open(context.candleWsBase, context, 'candles');
+      }
+    }
 
     // The candle socket exists: subscribe only the newly valid channels.
     else for (const demand of addedCandles) this.sendCandle('subscribe', demand);
@@ -674,9 +721,9 @@ export class PublicMarketSocketService {
   // -------------------------------------------------------------------------
 
   connect = async (): Promise<void> => {
-    // Do nothing when work is not allowed, or when a connect is already
-    // running, or when a socket is already there.
-    if (!this.eligible() || this.connecting || this.feed || this.candles) return;
+    // Do nothing when work is not allowed, lifecycle-suspended, or when a connect
+    // is already running, or when a socket is already there.
+    if (!this.eligible() || this.isLifecycleSuspended() || this.connecting || this.feed || this.candles) return;
 
     if (isLinkDownNetwork()) {
       this.waitingForOnline = true;
@@ -781,7 +828,8 @@ export class PublicMarketSocketService {
     // When the socket has opened:
     socket.onopen = () => {
       // It is an old socket: close it and do nothing else.
-      if (!current()) { socket.close(); return; }
+      if (!current()) { try { socket.close(); } catch { } return; }
+      if (this.isLifecycleSuspended()) return;
 
       // The connection works, so heal any stale offline state and reset retries.
       reportNetworkSuccess();
@@ -795,7 +843,7 @@ export class PublicMarketSocketService {
         this.lastFeedPingSentAt = 0;
         this.lastFeedPingStartedAt = 0;
         this.subscribedAt = Date.now();
-        socket.send(JSON.stringify({ type: 'subscribe', symbols: [...this.wireSymbols.values()] }));
+        this.safeSend(socket, JSON.stringify({ type: 'subscribe', symbols: [...this.wireSymbols.values()] }));
       }
 
       // Candle socket: subscribe to every wanted candle channel.
@@ -831,8 +879,8 @@ export class PublicMarketSocketService {
         }
 
         // The server asks "are you there?": answer with a pong that carries
-        // the same time value.
-        if (payload?.type === 'ping') socket.send(JSON.stringify({ type: 'pong', timestamp: payload.timestamp }));
+        // the same time value (skipped while lifecycle-suspended).
+        if (payload?.type === 'ping') this.safeSend(socket, JSON.stringify({ type: 'pong', timestamp: payload.timestamp }));
 
         // Measure public feed ping -> pong RTT when server replies to our heartbeat ping.
         if (payload?.type === 'pong' || payload?.action === 'pong') {
@@ -1295,15 +1343,15 @@ export class PublicMarketSocketService {
 
   // Sends a subscribe or unsubscribe message for one candle channel.
   private sendCandle(action: 'subscribe' | 'unsubscribe', demand: CandleDemand) {
-    // Only for a valid demand, and only when the candle socket is open.
-    if (!demand.valid || this.candles?.readyState !== 1) return;
+    // Only for a valid demand, and only when the candle socket is open and active.
+    if (!demand.valid || this.candles?.readyState !== 1 || this.isLifecycleSuspended()) return;
 
     // The channel name for this symbol and timeframe.
     const channel = candleChannel(demand.symbol, demand.tf);
 
     // Send it. The channel is given both alone and in a list, because servers
     // read one or the other.
-    this.candles.send(JSON.stringify({ action, channel, channels: [channel] }));
+    this.safeSend(this.candles, JSON.stringify({ action, channel, channels: [channel] }));
   }
 
   // -------------------------------------------------------------------------
@@ -1314,6 +1362,11 @@ export class PublicMarketSocketService {
   private watch() {
     // Work no longer allowed: stop everything and leave.
     if (!this.eligible()) { this.stop(); return; }
+
+    // Skip outbound keepalive pings, resubscribes, silence restarts, and HTTP
+    // candle polls while background/inactive-suspended or OTA-quiesced so no
+    // guest socket writes leak into background-reclaimed iOS sockets.
+    if (this.isLifecycleSuspended()) return;
 
     // The time now, used for all checks below.
     const now = Date.now();
@@ -1329,7 +1382,7 @@ export class PublicMarketSocketService {
       ) {
         this.lastFeedPingSentAt = now;
         this.lastFeedPingStartedAt = monotonicNow();
-        this.feed.send(JSON.stringify({ type: 'ping', timestamp: now }));
+        this.safeSend(this.feed, JSON.stringify({ type: 'ping', timestamp: now }));
       }
 
       // The wanted symbols that the server has not confirmed yet.
@@ -1340,7 +1393,7 @@ export class PublicMarketSocketService {
       const resubscribeCooldownMs = isLowBandwidthNetwork() ? 15_000 : 8_000;
       if (missing.length && this.subscribedAt > 0 && now - this.subscribedAt > resubscribeCooldownMs) {
         this.subscribedAt = now;
-        this.feed.send(JSON.stringify({ type: 'subscribe', symbols: missing }));
+        this.safeSend(this.feed, JSON.stringify({ type: 'subscribe', symbols: missing }));
       }
 
       // No message for 30 seconds: the socket is probably dead. Restart reusing cached catalog.
@@ -1364,8 +1417,9 @@ export class PublicMarketSocketService {
   // Loads the latest 3 candles of one demand by a normal web request.
   private async poll(demand: CandleDemand) {
     // Skip when the demand is not valid, a request is already running, work
-    // is not allowed, there is no broker, or the socket already confirmed it.
-    if (!demand.valid || demand.polling || !this.eligible() || !this.context || demand.ack) return;
+    // is not allowed, lifecycle-suspended, there is no broker, or the socket
+    // already confirmed it.
+    if (!demand.valid || demand.polling || !this.eligible() || this.isLifecycleSuspended() || !this.context || demand.ack) return;
 
     // Remember the broker and the stop counter, to check them after the wait.
     const context = this.context;
@@ -1403,8 +1457,8 @@ export class PublicMarketSocketService {
   // -------------------------------------------------------------------------
 
   private scheduleReconnect() {
-    // A reconnect is already planned, or work is not allowed: do nothing.
-    if (this.reconnect || !this.eligible()) return;
+    // A reconnect is already planned, work is not allowed, or lifecycle-suspended: do nothing.
+    if (this.reconnect || !this.eligible() || this.isLifecycleSuspended()) return;
 
     // Show the reconnecting status.
     setPublicMarketStatus('reconnecting');
@@ -1489,7 +1543,9 @@ export class PublicMarketSocketService {
     socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
 
     // Close it only when it is open (1) or still connecting (0).
-    if (socket.readyState === 1 || socket.readyState === 0) socket.close();
+    try {
+      if (socket.readyState === 1 || socket.readyState === 0) socket.close();
+    } catch { }
   }
 
   // Stops ALL work: sockets, timers, running requests. The listeners are

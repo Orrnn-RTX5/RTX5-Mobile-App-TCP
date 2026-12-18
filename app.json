@@ -2,7 +2,7 @@
   "expo": {
     "name": "RTX5",
     "slug": "rtx5-app",
-    "version": "1.11.13",
+    "version": "1.11.16",
     "platforms": [
       "ios",
       "android"

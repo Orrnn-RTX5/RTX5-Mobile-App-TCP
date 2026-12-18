@@ -310,18 +310,19 @@ test('3. Live Position Profit & Between-Snapshot Account Metrics', () => {
     contractSizes,
   );
 
-  // floatingPnL = 10 + (-1) + (-0.5) = 8.5
-  assert.equal(liveMetrics.floatingPnL, 8.5);
-  assert.equal(liveMetrics.unrealizedPL, 8.5);
+  // Canonical equity-basis floatingPnL = profit (10) + swap (-1) = 9
+  // (excluding entry commission -0.5 already debited from settled balance, matching backend CalcEquity)
+  assert.equal(liveMetrics.floatingPnL, 9);
+  assert.equal(liveMetrics.unrealizedPL, 9);
 
-  // equity = 1000 + 50 + 8.5 = 1058.5
-  assert.equal(liveMetrics.equity, 1058.5);
+  // equity = 1000 + 50 + 9 = 1059
+  assert.equal(liveMetrics.equity, 1059);
 
-  // freeMargin = 1058.5 - 20 = 1038.5
-  assert.equal(liveMetrics.freeMargin, 1038.5);
+  // freeMargin = 1059 - 20 = 1039
+  assert.equal(liveMetrics.freeMargin, 1039);
 
-  // marginLevel = (1058.5 / 20) * 100 = 5292.5
-  assert.equal(liveMetrics.marginLevel, 5292.5);
+  // marginLevel = (1059 / 20) * 100 = 5295
+  assert.equal(liveMetrics.marginLevel, 5295);
 
   // Zeroes floatingPnL when positions = [] while preserving snapshot validity
   const flatMetrics = applyLivePositionProfit(liveMetrics, []);

@@ -42,6 +42,7 @@ import type { PositionItem, QuoteItem } from '../../domain/tradingModels';
 import { normalizeSymbol } from '../../domain/symbols.ts';
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../../market/quotePolicy.ts';
 import { formatAccountAmount, readBackendNumber } from '../../utils/accountCurrency';
+import { resolvePositionPriceToAccountPnlFactor } from '../../utils/currencyConversion';
 
 // Optional partial quote shape accepted by live price/P&L calculators.
 export type QuoteLike = Partial<QuoteItem> | undefined;
@@ -274,8 +275,32 @@ function derivePriceToPnlFactor(position: PositionItem, quote?: QuoteLike): numb
     }
   }
 
-  // Otherwise fall back to volume * contractSize while the trade sits right at its entry price.
-  return (toFiniteNumber(position.volume) ?? 0) * inferContractSize(position, quote);
+  // Otherwise fall back to quote-to-account converted `volume * contractSize * crossRate`
+  // while the trade sits right at its entry price (0-delta before first broker tick),
+  // preventing unconverted ~1.87x (EURNZD) or ~155x (USDJPY) spikes on the opening tick.
+  const volume = toFiniteNumber(position.volume) ?? 0;
+  if (volume <= 0) {
+    return 0;
+  }
+  const fallbackConversion = resolvePositionPriceToAccountPnlFactor({
+    symbol: position.symbol,
+    volume,
+    quote: {
+      bid: quote?.bid,
+      ask: quote?.ask,
+      contractSize: position.contractSize ?? quote?.contractSize,
+      profitCurrency: quote?.profitCurrency,
+      baseCurrency: quote?.baseCurrency,
+      digits: quote?.digits,
+      point: quote?.point,
+    },
+    entryPrice: position.openPrice,
+    targetPrice: toFiniteNumber(position.side === 'sell' ? quote?.ask ?? quote?.bid : quote?.bid ?? quote?.ask) ?? position.openPrice,
+  });
+  if (fallbackConversion && Number.isFinite(fallbackConversion.factor) && fallbackConversion.factor > 0) {
+    return fallbackConversion.factor;
+  }
+  return volume * inferContractSize(position, quote);
 }
 
 // Returns the live closing price for a position (Bid for BUY, Ask for SELL),

@@ -24,6 +24,7 @@ import React, { memo, useCallback, useContext, useEffect, useMemo, useRef } from
 import {
   ActivityIndicator,
   Animated,
+  AppState,
   BackHandler,
   Easing,
   FlatList,
@@ -120,10 +121,11 @@ export const NewsScreenInner = memo(function NewsScreenInner({
   const closeReaderRef = useRef(feed.closeReader);
   closeReaderRef.current = feed.closeReader;
 
-  // Smooth masthead refresh icon rotation
+  // Smooth masthead refresh icon rotation (paused whenever screen blurs or AppState !== 'active'
+  // so native CADisplayLink / Choreographer loops never tick while inactive or backgrounded)
   const headerSpinAnim = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (!feed.loading) {
+    if (!feed.loading || !isScreenFocused) {
       headerSpinAnim.stopAnimation();
       headerSpinAnim.setValue(0);
       return;
@@ -134,11 +136,25 @@ export const NewsScreenInner = memo(function NewsScreenInner({
         duration: 850,
         easing: Easing.linear,
         useNativeDriver: true,
+        isInteraction: false,
       }),
     );
-    loop.start();
-    return () => loop.stop();
-  }, [feed.loading, headerSpinAnim]);
+    const syncVisibility = (state: string) => {
+      loop.stop();
+      headerSpinAnim.setValue(0);
+      if (state === 'active') {
+        loop.reset();
+        loop.start();
+      }
+    };
+    syncVisibility(AppState.currentState);
+    const appStateSub = AppState.addEventListener('change', syncVisibility);
+    return () => {
+      appStateSub.remove();
+      loop.stop();
+      headerSpinAnim.setValue(0);
+    };
+  }, [feed.loading, isScreenFocused, headerSpinAnim]);
 
   const headerSpinRotate = headerSpinAnim.interpolate({
     inputRange: [0, 1],

@@ -152,8 +152,10 @@ export function buildTradeAccountSummary(
   };
 }
 
-// Returns total floating P/L across open positions once the active account's
-// positions have finished hydrating; otherwise falls back to the summary value.
+// Returns total canonical floating P/L (`profit + swap`, excluding entry commission
+// already debited from settled `balance` on open) across open positions once the active
+// account's positions have finished hydrating; otherwise falls back to the summary value.
+// Matches backend `account.floating_pnl` and `CalcEquity` so `Balance + Credit + Floating === Equity`.
 export function resolveTradeFloatingPnl(
   summaryFloating: number,
   positions: PositionItem[],
@@ -170,7 +172,7 @@ export function resolveTradeFloatingPnl(
     return summaryFloating;
   }
 
-  return sumLivePositionPnl(positions, quotesBySymbol);
+  return sumLivePositionEquityPnl(positions, quotesBySymbol);
 }
 
 // Returns equity-basis floating P/L (`profit + swap`, excluding entry commission
@@ -340,7 +342,11 @@ export const applyLivePositionProfit = (
         ? positionsMargin
         : (metrics.margin ?? positionsMargin);
 
-  // Sum each position's live profit together with overnight swap fees and broker commissions.
+  // Sum each position's canonical equity-basis floating P/L (`grossProfit + swap`,
+  // excluding entry commission already debited from settled `balance`).
+  // Guard against double-counting swap/commission when callers pass already-mapped
+  // `PositionItem` objects (whose `pnl` includes `swap + commission`) vs raw backend DTOs
+  // (whose `profit` is gross profit only).
   let floatingPnL = 0;
   let allProfitsAvailable = true;
   for (const position of positions) {
@@ -352,7 +358,14 @@ export const applyLivePositionProfit = (
 
     const swap = readBackendNumber(position?.swap ?? position?.storage) ?? 0;
     const commission = readBackendNumber(position?.commission) ?? 0;
-    floatingPnL += resolved.value + swap + commission;
+    const isMappedPositionItem =
+      position?.profit === undefined &&
+      position?.unrealizedPnL === undefined &&
+      position?.unrealized_pl === undefined &&
+      position?.pnl !== undefined;
+    floatingPnL += isMappedPositionItem
+      ? resolved.value - commission
+      : resolved.value + swap;
   }
 
   // If any trade lacks a trustworthy profit value, avoid overriding equity with partial math.

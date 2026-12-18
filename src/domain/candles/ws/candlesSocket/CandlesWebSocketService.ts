@@ -1278,6 +1278,9 @@ export class CandlesWebSocketService {
   // A message for a closed socket is simply dropped; that is safe, because
   // the open handler asks again for every stream.
   private send(payload: unknown): void {
+    if (this.isSuspended || AppState.currentState === 'background') {
+      return;
+    }
     // Is the socket open right now?
     if (this.ws?.readyState === WebSocket.OPEN) {
       // Turn the object into JSON text and send it.

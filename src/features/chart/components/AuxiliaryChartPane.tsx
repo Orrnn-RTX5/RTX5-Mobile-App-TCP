@@ -43,6 +43,7 @@ import {
   resolveChartColorsForTheme,
   useUserPreferences,
 } from '../../../state/userPreferences';
+import { useLiveAccountState } from '../../../state/liveAccountState';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { GDark, GLight } from '../../../ui/theme/glass';
 import {
@@ -565,6 +566,8 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
   // now.
   const actionsDisabled = tradeDisabled ?? !availability.allowed;
 
+  const accountCurrency = useLiveAccountState((state) => state.currency) || 'USD';
+
   // Horizontal lines to draw on the chart: the account's open trades on this symbol (entry, stop
   // loss, take profit) plus any extra lines the parent sent for this pane.
   const combinedOverlayPriceLines = useMemo(
@@ -575,16 +578,35 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
       sellColor: theme.trading.sell.primary,
       liveBid: bid,
       liveAsk: ask,
+      liveQuote: quote
+        ? {
+            ...quote,
+            profitCurrency: instrumentMeta?.profitCurrency ?? quote.profitCurrency,
+            baseCurrency: instrumentMeta?.baseCurrency ?? quote.baseCurrency,
+            contractSize: instrumentMeta?.contractSize ?? quote.contractSize,
+            digits: safeDisplayDecimals,
+            point: instrumentMeta?.point ?? quote.point,
+          }
+        : undefined,
+      accountCurrency,
+      priceDigits: safeDisplayDecimals,
       showOnChart: chartShowOnChart,
       extraPriceLines: overlayPriceLines,
     }),
     [
+      accountCurrency,
       ask,
       bid,
       chartShowOnChart,
+      instrumentMeta?.baseCurrency,
+      instrumentMeta?.contractSize,
+      instrumentMeta?.point,
+      instrumentMeta?.profitCurrency,
       overlayPriceLines,
       positions,
+      quote,
       resolvedChartColors,
+      safeDisplayDecimals,
       symbol,
       theme.trading.sell.primary,
     ],

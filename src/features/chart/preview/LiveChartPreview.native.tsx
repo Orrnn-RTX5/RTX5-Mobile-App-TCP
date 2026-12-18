@@ -2517,7 +2517,9 @@ export default function LiveChartPreviewNative({
         thirdPartyCookiesEnabled={false}
         sharedCookiesEnabled={false}
         saveFormDataDisabled={true}
-        androidLayerType={appForeground ? 'hardware' : 'none'}
+        // Always keep View.LAYER_TYPE_NONE on Android so Chromium uses HWUI's direct DrawGL
+        // GPU path without extra offscreen FBO allocation or `glDeleteTextures` teardown races.
+        androidLayerType="none"
         textZoom={Platform.OS === 'android' ? 100 : undefined}
       />
       </React.Fragment>

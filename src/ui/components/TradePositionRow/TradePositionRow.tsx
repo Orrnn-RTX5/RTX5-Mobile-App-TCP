@@ -93,7 +93,7 @@ import { prefetchOrderTicketData } from '../../../utils/navigationPrefetch';
 // Helpers that resolve the position's live mark price, floating P/L, and formatted P/L readout string.
 import {
   formatLivePositionPnl,
-  resolveLivePositionPnl,
+  resolveLivePositionEquityPnl,
   resolveLivePositionPrice,
 } from '../../../features/trade/livePositionMetrics';
 
@@ -627,8 +627,9 @@ function TradePositionRowComponent({
   // Format the position's Stop Loss and Take Profit into `"SL ... / TP ..."` for the expanded `Limits` cell.
   const limitsText = formatTradeLimits(item);
 
-  // Resolve the live floating Profit/Loss number to display in the top-right of the card.
-  const displayPnl = resolveLivePositionPnl(livePosition, liveQuote);
+  // Resolve the canonical live floating Profit/Loss (`profit + swap`, matching Top Header,
+  // Equity, Bottom Tab Badge, and backend `CalcEquity`) to display in the top-right of the card.
+  const displayPnl = resolveLivePositionEquityPnl(livePosition, liveQuote);
 
   // Toggles the expanded 2x2 bottom details grid immediately (no global LayoutAnimation that could
   // bleed into adjacent row removals or summary header updates). Never expands/shrinks this row during
@@ -1004,7 +1005,7 @@ function TradePositionRowComponent({
             </View>
           </View>
 
-          {/* Grid Row 2: Swap and Ticket ID. */}
+          {/* Grid Row 2: Swap, Commission, and Ticket ID. */}
           <View style={[styles.detailGrid, styles.detailGridLast]}>
             {/* Cell 3: Rollover Swap fee (highlighted in loss red when non-zero). */}
             <View style={styles.detailCell}>
@@ -1014,7 +1015,15 @@ function TradePositionRowComponent({
               </Text>
             </View>
 
-            {/* Cell 4: Position Ticket ID (`#id`). */}
+            {/* Cell 4: Entry Commission (already settled into Balance at open; shown transparently). */}
+            <View style={styles.detailCell}>
+              <Text style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Commission</Text>
+              <Text style={[styles.detailValue, plain && styles.detailValuePlain, { color: (item.commission ?? 0) !== 0 ? T.trading.loss : detailColor }]}>
+                {(Number.isFinite(item.commission) ? (item.commission ?? 0) : 0).toFixed(2)}
+              </Text>
+            </View>
+
+            {/* Cell 5: Position Ticket ID (`#id`). */}
             <View style={styles.detailCell}>
               <Text style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Ticket</Text>
               <Text style={[styles.detailValue, plain && styles.detailValuePlain, { color: detailColor }]}>

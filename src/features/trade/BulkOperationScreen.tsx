@@ -106,7 +106,7 @@ import {
 } from '../../api/tradingErrors';
 import { useLiveSymbolQuotes } from '../../query/websocket';
 import {
-  resolveSessionQuoteActionAvailability,
+  resolveClosePositionQuoteAvailability,
   quoteActionBlockMessage,
   recordBlockedPriceAction,
   type QuoteActionAvailability,
@@ -236,10 +236,10 @@ export function BulkOperationScreen() {
     return () => clearInterval(timer);
   }, [affectedSymbols.length, appForeground, isScreenFocused]);
 
-  // Checks whether every affected symbol currently has a fresh executable quote; returns the first blocking reason if any symbol is stale.
+  // Risk-reducing bulk closes only block when unauthenticated or market is explicitly closed/halted.
   const resolveBulkQuoteBlock = useCallback((now = Date.now()): QuoteActionAvailability | null => {
     for (const position of affectedPositions) {
-      const availability = resolveSessionQuoteActionAvailability(quotes[position.symbol], now);
+      const availability = resolveClosePositionQuoteAvailability(quotes[position.symbol], now);
       if (!availability.allowed) {
         return availability;
       }
@@ -253,10 +253,11 @@ export function BulkOperationScreen() {
     [feedHealth, quoteFreshnessNow, resolveBulkQuoteBlock],
   );
 
-  // Aggregate metrics displayed in the top summary card: combined Floating P/L, total lot volume, and unique symbol count.
+  // Aggregate metrics displayed in the top summary card: combined canonical Floating P/L (`profit + swap`),
+  // total lot volume, and unique symbol count.
   const totalPnl = useMemo(
     () => affectedPositions.reduce(
-      (sum, position) => sum + resolveLivePositionPnl(position, quotes[position.symbol]),
+      (sum, position) => sum + resolveLivePositionEquityPnl(position, quotes[position.symbol]),
       0,
     ),
     [affectedPositions, quotes],

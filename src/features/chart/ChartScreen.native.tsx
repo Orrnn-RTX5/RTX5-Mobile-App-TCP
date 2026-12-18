@@ -388,17 +388,25 @@ import {
   buildChartOverlayMarkers,
   buildChartPositionStopDragKey,
   buildChartOverlayPayload,
+  calculatePositionTargetPnlDetails,
   CHART_LINE_STYLE,
   formatTpSlOverlayLabel,
   formatTpSlOverlayValueLabel,
   normalizeChartOverlaySymbol,
   parseChartPositionStopDragKey,
+  type TpSlProjectionOptions,
   type ChartOverlayMarker,
   type ChartOverlayPriceLine,
   type ChartOverlayTradeHistorySegment,
   type ChartOpenPositionLabelPatch,
   type ChartPositionStopDragTarget,
 } from './chartOverlays';
+import {
+  getRegisteredConversionQuotes,
+  resolveRequiredConversionSymbols,
+  type ConversionQuoteLike,
+  type ConversionQuotesMap,
+} from '../../utils/currencyConversion';
 import {
   createChartTradeOpeningRetentionState,
   pruneChartTradeOpenings,
@@ -9592,6 +9600,61 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Account currency, used for money values (USD when unknown).
   const accountCurrency = accountSummary?.currency || 'USD';
 
+  // Subscribe to the 0–2 cross-currency quote pair(s) needed to convert this chart symbol's
+  // projected SL/TP P&L from `profitCurrency` into `accountCurrency` (e.g. NZDUSD when viewing
+  // EURNZD on a USD account). Zero extra subscriptions for *USD pairs and self-pairs like USDJPY.
+  const chartConversionSymbols = useMemo(
+    () => resolveRequiredConversionSymbols(
+      chartSymbol,
+      accountCurrency,
+      chartInstrumentMeta?.profitCurrency ?? chartLiveQuote?.profitCurrency,
+      Object.keys(getRegisteredConversionQuotes()),
+    ),
+    [accountCurrency, chartInstrumentMeta?.profitCurrency, chartLiveQuote?.profitCurrency, chartSymbol],
+  );
+  const chartConversionActive = chartRuntimeActive && chartConversionSymbols.length > 0;
+  useWatchlistLiveQuotes(
+    chartConversionSymbols,
+    chartConversionActive,
+    { restFallbackActive: chartConversionActive },
+  );
+  const chartConversionPrimaryQuote = useLiveQuoteSnapshot(
+    chartConversionSymbols[0] ?? '',
+    chartConversionActive,
+    1_500,
+  );
+  const chartConversionSecondaryQuote = useLiveQuoteSnapshot(
+    chartConversionSymbols[1] ?? '',
+    chartConversionActive && chartConversionSymbols.length > 1,
+    1_500,
+  );
+  const chartConversionQuotes = useMemo<ConversionQuotesMap>(() => {
+    const map: Record<string, ConversionQuoteLike | undefined> = {};
+    if (chartConversionSymbols[0] && chartConversionPrimaryQuote) {
+      map[chartConversionSymbols[0]] = chartConversionPrimaryQuote;
+    }
+    if (chartConversionSymbols[1] && chartConversionSecondaryQuote) {
+      map[chartConversionSymbols[1]] = chartConversionSecondaryQuote;
+    }
+    return map;
+  }, [chartConversionPrimaryQuote, chartConversionSecondaryQuote, chartConversionSymbols]);
+
+  const chartProjectionQuote = useMemo(() => {
+    if (!chartLiveQuote && !chartInstrumentMeta) return undefined;
+    return {
+      ...(chartLiveQuote ?? {}),
+      profitCurrency: chartInstrumentMeta?.profitCurrency ?? chartLiveQuote?.profitCurrency,
+      baseCurrency: chartInstrumentMeta?.baseCurrency ?? chartLiveQuote?.baseCurrency,
+      contractSize: chartInstrumentMeta?.contractSize ?? chartLiveQuote?.contractSize,
+      digits: displayDecimals,
+      point: chartInstrumentMeta?.point ?? chartLiveQuote?.point,
+    };
+  }, [
+    chartInstrumentMeta,
+    chartLiveQuote,
+    displayDecimals,
+  ]);
+
   // The volume field can show the lot size or the margin needed in money. This picks the text and
   // the small mode label for it.
   const isChartTradeMarginMode = chartTradeVolumeDisplayMode === 'margin';
@@ -9790,16 +9853,34 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
     }
 
+    const previewProjectionOptions: TpSlProjectionOptions = {
+      accountCurrency,
+      position: previewPositionTarget,
+      quote: chartProjectionQuote,
+      digits: displayDecimals,
+      point: chartProjectionQuote?.point,
+      conversionQuotes: chartConversionQuotes,
+    };
+
     // TP is on: solid line in the TP colour, with a label such as "TP" and the expected profit at
     // that price.
     if (!positionHasTp && chartTradeTpEnabled && Number.isFinite(chartTradeTpPrice) && chartTradeTpPrice > 0) {
-      // Expected result at TP for this lot size (shown next to the "TP" tag).
+      // Expected result at TP for this lot size (converted to accountCurrency).
+      const tpDetails = calculatePositionTargetPnlDetails({
+        symbol: chartSymbol,
+        side: previewSide,
+        volume: tradeVolume,
+        entryPrice,
+        targetPrice: chartTradeTpPrice,
+        ...previewProjectionOptions,
+      });
       const tpValueLabel = formatTpSlOverlayValueLabel(
         chartSymbol,
         previewSide,
         entryPrice,
         chartTradeTpPrice,
         tradeVolume,
+        previewProjectionOptions,
       );
 
       // TP colour from the user's chart colours, or the normal profit colour.
@@ -9823,6 +9904,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             entryPrice,
             chartTradeTpPrice,
             tradeVolume,
+            previewProjectionOptions,
           )
           : '',
         labelSideText: showChartTradeStopLabelsOnChart ? 'TP' : undefined,
@@ -9840,6 +9922,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         // labels continue to follow their exact price coordinate off-screen.
         labelMinTop: chartDisplay.showTicker || chartDisplay.showOHLC ? 78 : undefined,
 
+        ...(tpDetails ? {
+          dragPnlFactor: tpDetails.factor,
+          dragEntryPrice: entryPrice,
+          dragPositionSide: previewSide,
+          dragPointSize: tpDetails.pointSize,
+          dragCurrency: tpDetails.currency,
+          dragReferencePrice: tpDetails.referencePrice,
+          dragSelfConverted: tpDetails.selfConverted,
+        } : {}),
+
         // Lets the user drag the TP line (no key = not draggable).
         dragKey: chartTradeTpDragKey,
       });
@@ -9847,13 +9939,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // SL is on: solid line in the stop colour (red by default), with "SL" and the expected loss.
     if (!positionHasSl && chartTradeSlEnabled && Number.isFinite(chartTradeSlPrice) && chartTradeSlPrice > 0) {
-      // Expected result at SL for this lot size (shown next to the "SL" tag).
+      // Expected result at SL for this lot size (converted to accountCurrency).
+      const slDetails = calculatePositionTargetPnlDetails({
+        symbol: chartSymbol,
+        side: previewSide,
+        volume: tradeVolume,
+        entryPrice,
+        targetPrice: chartTradeSlPrice,
+        ...previewProjectionOptions,
+      });
       const slValueLabel = formatTpSlOverlayValueLabel(
         chartSymbol,
         previewSide,
         entryPrice,
         chartTradeSlPrice,
         tradeVolume,
+        previewProjectionOptions,
       );
 
       // SL colour from the user's chart colours, or red.
@@ -9875,6 +9976,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             entryPrice,
             chartTradeSlPrice,
             tradeVolume,
+            previewProjectionOptions,
           )
           : '',
 
@@ -9890,6 +9992,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         // Keep the label below the ticker/OHLC text at the top of the chart.
         labelMinTop: chartDisplay.showTicker || chartDisplay.showOHLC ? 78 : undefined,
 
+        ...(slDetails ? {
+          dragPnlFactor: slDetails.factor,
+          dragEntryPrice: entryPrice,
+          dragPositionSide: previewSide,
+          dragPointSize: slDetails.pointSize,
+          dragCurrency: slDetails.currency,
+          dragReferencePrice: slDetails.referencePrice,
+          dragSelfConverted: slDetails.selfConverted,
+        } : {}),
+
         // Lets the user drag the SL line (no key = not draggable).
         dragKey: chartTradeSlDragKey,
       });
@@ -9904,6 +10016,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     T.text,
     T.trading.sell.primary,
     accountCurrency,
+    chartConversionQuotes,
+    chartProjectionQuote,
+    displayDecimals,
     chartProtectionBackendLocked,
     chartDirectProtectionActive,
     chartTradePreviewEntryLabel,
@@ -17142,7 +17257,12 @@ const overlayPriceLines = useMemo(
       sellColor: T.trading.sell.primary,
       liveBid: hasLiveChartQuote ? overlayLiveBid : null,
       liveAsk: hasLiveChartQuote ? overlayLiveAsk : null,
-      liveQuote: hasLiveChartQuote ? chartLiveQuote : undefined,
+      liveQuote: hasLiveChartQuote
+        ? chartProjectionQuote
+        : (chartProjectionQuote
+            ? { ...chartProjectionQuote, bid: undefined, ask: undefined }
+            : undefined),
+      conversionQuotes: chartConversionQuotes,
       showOnChart: chartShowOnChart,
       activeTool: CHART_NO_DRAWING_TOOL,
       allowPositionStopDragging: !existingPositionModifyBackendLocked,
@@ -17211,14 +17331,31 @@ const overlayPriceLines = useMemo(
 
         matchedPreviewDragKeys.add(line.dragKey);
 
-        // Label text for the dragged level (for example the distance or money result), or just
-        // the price when that cannot be worked out.
+        // Label text for the dragged level (converted into accountCurrency + exact broker points),
+        // or just the price when that cannot be worked out.
+        const dragProjectionOptions: TpSlProjectionOptions = {
+          accountCurrency,
+          position,
+          quote: chartProjectionQuote,
+          digits: displayDecimals,
+          point: chartProjectionQuote?.point,
+          conversionQuotes: chartConversionQuotes,
+        };
+        const dragDetails = calculatePositionTargetPnlDetails({
+          symbol: position.symbol,
+          side: position.side,
+          volume: Number(position.volume),
+          entryPrice,
+          targetPrice: previewPrice,
+          ...dragProjectionOptions,
+        });
         const pointsValueLabel = formatTpSlOverlayValueLabel(
           position.symbol,
           position.side,
           entryPrice,
           previewPrice,
           Number(position.volume),
+          dragProjectionOptions,
         );
 
         const valueLabel = pointsValueLabel || previewPrice.toFixed(displayDecimals);
@@ -17235,11 +17372,21 @@ const overlayPriceLines = useMemo(
               entryPrice,
               previewPrice,
               Number(position.volume),
+              dragProjectionOptions,
             )
             : target.kind.toUpperCase() + ' ' + valueLabel,
           labelSideText: target.kind.toUpperCase(),
           labelValueText: valueLabel,
           labelValueColor: line.color,
+          ...(dragDetails ? {
+            dragPnlFactor: dragDetails.factor,
+            dragEntryPrice: entryPrice,
+            dragPositionSide: position.side,
+            dragPointSize: dragDetails.pointSize,
+            dragCurrency: dragDetails.currency,
+            dragReferencePrice: dragDetails.referencePrice,
+            dragSelfConverted: dragDetails.selfConverted,
+          } : {}),
         };
       });
 
@@ -17264,12 +17411,29 @@ const overlayPriceLines = useMemo(
         return [];
       }
 
+      const synthProjectionOptions: TpSlProjectionOptions = {
+        accountCurrency,
+        position,
+        quote: chartProjectionQuote,
+        digits: displayDecimals,
+        point: chartProjectionQuote?.point,
+        conversionQuotes: chartConversionQuotes,
+      };
+      const synthDetails = calculatePositionTargetPnlDetails({
+        symbol: position.symbol,
+        side: position.side,
+        volume: Number(position.volume),
+        entryPrice,
+        targetPrice: previewPrice,
+        ...synthProjectionOptions,
+      });
       const pointsValueLabel = formatTpSlOverlayValueLabel(
         position.symbol,
         position.side,
         entryPrice,
         previewPrice,
         Number(position.volume),
+        synthProjectionOptions,
       );
       const valueLabel = pointsValueLabel || previewPrice.toFixed(displayDecimals);
       const stopColor = target.kind === 'tp'
@@ -17283,6 +17447,7 @@ const overlayPriceLines = useMemo(
           entryPrice,
           previewPrice,
           Number(position.volume),
+          synthProjectionOptions,
         )
         : target.kind.toUpperCase() + ' ' + valueLabel;
 
@@ -17300,6 +17465,15 @@ const overlayPriceLines = useMemo(
         labelValueColor: stopColor,
         labelPlacement: 'line',
         dragKey,
+        ...(synthDetails ? {
+          dragPnlFactor: synthDetails.factor,
+          dragEntryPrice: entryPrice,
+          dragPositionSide: position.side,
+          dragPointSize: synthDetails.pointSize,
+          dragCurrency: synthDetails.currency,
+          dragReferencePrice: synthDetails.referencePrice,
+          dragSelfConverted: synthDetails.selfConverted,
+        } : {}),
         positionControl: {
           ...chartPositionControlScope,
           positionId: position.id,
@@ -17369,7 +17543,10 @@ const overlayPriceLines = useMemo(
     chartDisplay.showAskPriceLine,
     chartPositionControlScope,
     chartPositionControlMinTop,
+    accountCurrency,
     accountSummary?.currency,
+    chartConversionQuotes,
+    chartProjectionQuote,
     displayDecimals,
     tradeVolumeBounds.stepVolume,
     fontScale,
@@ -19256,10 +19433,13 @@ return (
                     // take touches.
                     pointerEvents={retainPreviousChartSurface ? 'none' : 'auto'}
 
-                    // Draw with the graphics chip on Android while foregrounded so switching tabs
-                    // reveals the cached GPU layer on Frame 0 without re-allocating or re-rasterizing,
-                    // and release the offscreen GPU FBO texture when the app is backgrounded.
-                    androidLayerType={isAppForeground ? 'hardware' : 'none'}
+                    // Always keep View.LAYER_TYPE_NONE on Android: on hardware-accelerated
+                    // Activities Chromium WebView already renders at full 60/120fps via HWUI's
+                    // direct DrawGL functor without allocating an extra offscreen GPU FBO
+                    // texture. Forcing or toggling `androidLayerType="hardware"` allocates an
+                    // extra FBO and can race MainActivity/RenderThread `glDeleteTextures`
+                    // teardown on mobile GPU drivers (SIGSEGV).
+                    androidLayerType="none"
 
                     // The page itself must not scroll; the chart handles its own gestures.
                     scrollEnabled={false}

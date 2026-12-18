@@ -59,8 +59,17 @@ import {
 // Import type for encrypted credential storage bundles
 import type { SecureAuthCredentialBundle } from '../state/secureCredentialBundle';
 
-// Import default fetch timeout and latency-instrumented fetch wrapper
-import { API_FETCH_TIMEOUT_MS, timedFetch } from '../utils/apiLatency';
+// Import default fetch timeout, lifecycle suspension gates, and latency-instrumented fetch wrapper
+import {
+  API_FETCH_TIMEOUT_MS,
+  applyIosLoopbackConnectionCloseHeader,
+  createLifecycleAbortError,
+  isBackgroundSuspendableRequest,
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+  subscribeTimedFetchLifecycle,
+  timedFetch,
+} from '../utils/apiLatency';
 
 // Import URL builders that bind relative paths to the active broker's REST API base
 import {
@@ -162,13 +171,39 @@ const xhrUpload = (
   timeoutMs: number | undefined,
   onUploadProgress: (progress: number) => void,
 ): Promise<Response> => new Promise((resolve, reject) => {
+  const method = (config.method ?? 'GET').toUpperCase();
+  if (isTimedFetchOtaReloadQuiesced()) {
+    reject(createLifecycleAbortError('Request aborted: OTA update reload in progress.'));
+    return;
+  }
+  if (isTimedFetchBackgroundSuspended() && isBackgroundSuspendableRequest(method, url)) {
+    reject(createLifecycleAbortError('Request aborted: app is suspended in background.'));
+    return;
+  }
+
   // Create native XMLHttpRequest instance
   const xhr = new XMLHttpRequest();
-  const method = (config.method ?? 'GET').toUpperCase();
   let settled = false;
 
-  // Detach caller abort listener once request settles
-  const cleanup = () => config.signal?.removeEventListener('abort', abortFromSignal);
+  const abortFromSignal = () => xhr.abort();
+  const unsubscribeLifecycle = subscribeTimedFetchLifecycle(() => {
+    if (
+      isTimedFetchOtaReloadQuiesced() ||
+      (isTimedFetchBackgroundSuspended() && isBackgroundSuspendableRequest(method, url))
+    ) {
+      try {
+        xhr.abort();
+      } catch {
+        // Ignore abort cleanup errors.
+      }
+    }
+  });
+
+  // Detach caller abort and lifecycle listeners once request settles
+  const cleanup = () => {
+    config.signal?.removeEventListener('abort', abortFromSignal);
+    unsubscribeLifecycle();
+  };
   const finish = (callback: () => void) => {
     if (settled) return;
     settled = true;
@@ -176,12 +211,11 @@ const xhrUpload = (
     callback();
   };
 
-  const abortFromSignal = () => xhr.abort();
-
-  // Open asynchronous XHR request and configure timeout and headers
+  // Open asynchronous XHR request and configure timeout and headers (including iOS loopback `Connection: close`)
+  const normalizedConfig = applyIosLoopbackConnectionCloseHeader(url, config);
   xhr.open(method, url, true);
   xhr.timeout = timeoutMs === 0 ? 0 : (timeoutMs ?? API_FETCH_TIMEOUT_MS);
-  new Headers(config.headers ?? {}).forEach((value, key) => xhr.setRequestHeader(key, value));
+  new Headers(normalizedConfig?.headers ?? {}).forEach((value, key) => xhr.setRequestHeader(key, value));
 
   // Report normalized [0..1] byte upload progress to the caller's callback
   xhr.upload.onprogress = (event) => {

@@ -24,8 +24,34 @@
  * Helpers for normalising order types/statuses and formatting overlay labels.
  */
 import type { LoginOrder } from '../../../api/orders';
-import { inferContractSize, resolvePointSize } from './symbolUtils';
+import type { PositionItem } from '../../../domain/tradingModels';
+import {
+  inferSymbolBaseCurrency,
+  inferSymbolProfitCurrency,
+  normalizeCurrencyCode,
+  resolvePositionPriceToAccountPnlFactor,
+  resolveSymbolPointSize,
+  type ConversionQuoteLike,
+  type ConversionQuotesMap,
+} from '../../../utils/currencyConversion';
 import { TERMINAL_ORDER_STATUSES } from './types';
+
+/**
+ * Optional conversion & broker-spec context for SL/TP and open-position P&L
+ * projection helpers. Keeps every caller backward-compatible while allowing
+ * exact quote-to-account currency conversion and broker point precision.
+ */
+export type TpSlProjectionOptions = {
+  accountCurrency?: string | null;
+  position?: PositionItem | null;
+  quote?: ConversionQuoteLike | null;
+  digits?: number | null;
+  point?: number | null;
+  contractSize?: number | null;
+  profitCurrency?: string | null;
+  conversionQuotes?: ConversionQuotesMap;
+  explicitPriceToPnlFactor?: number | null;
+};
 
 /**
  * Trims spaces and makes the text upper case.
@@ -39,16 +65,20 @@ export const formatPositionVolumeLabel = (value: number): string =>
   Number.isFinite(value) ? value.toFixed(2) : '0.00';
 
 /**
- * Money as text with a sign and "USD", for example "+12.50 USD" or "-3.00 USD".
+ * Money as text with a sign and account currency (default "USD"), for example "+12.50 USD" or "-3.00 EUR".
  */
-export const formatSignedUsdOverlayLabel = (value: number): string => {
+export const formatSignedUsdOverlayLabel = (
+  value: number,
+  currency?: string | null,
+): string => {
   const safeValue = Number.isFinite(value) ? value : 0;
 
   // Treat minus zero as zero so it never shows as "-0.00".
   const normalizedValue = Object.is(safeValue, -0) ? 0 : safeValue;
   const sign = normalizedValue > 0 ? '+' : normalizedValue < 0 ? '-' : '';
+  const unit = normalizeCurrencyCode(currency) || 'USD';
 
-  return `${sign}${Math.abs(normalizedValue).toFixed(2)} USD`;
+  return `${sign}${Math.abs(normalizedValue).toFixed(2)} ${unit}`;
 };
 
 /**
@@ -58,8 +88,9 @@ export const formatOpenPositionOverlayLabel = (
   side: 'buy' | 'sell',
   volume: number,
   pnl: number,
+  currency?: string | null,
 ): string =>
-  `${side === 'sell' ? 'SELL' : 'BUY'} ${formatPositionVolumeLabel(volume)}, ${formatSignedUsdOverlayLabel(pnl)}`;
+  `${side === 'sell' ? 'SELL' : 'BUY'} ${formatPositionVolumeLabel(volume)}, ${formatSignedUsdOverlayLabel(pnl, currency)}`;
 
 // What the live profit maths needs: the trade and the latest bid/ask prices.
 type OpenPositionLivePnlInput = {
@@ -71,6 +102,12 @@ type OpenPositionLivePnlInput = {
   ask?: number | null;
   swap?: number | null;
   commission?: number | null;
+  accountCurrency?: string | null;
+  position?: PositionItem | null;
+  quote?: ConversionQuoteLike | null;
+  conversionQuotes?: ConversionQuotesMap;
+  contractSize?: number | null;
+  profitCurrency?: string | null;
 };
 
 // A real number, or 0 when missing.
@@ -78,8 +115,8 @@ const toFiniteOrZero = (value: number | null | undefined): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : 0;
 
 /**
- * Estimates the live profit/loss of an open trade, including swap and commission. Returns null
- * when a price or the volume is missing.
+ * Estimates the live profit/loss of an open trade in account currency, including
+ * swap and commission. Returns null when a price or the volume is missing.
  */
 export const calculateOpenPositionLivePnl = ({
   symbol,
@@ -90,6 +127,12 @@ export const calculateOpenPositionLivePnl = ({
   ask,
   swap,
   commission,
+  accountCurrency,
+  position,
+  quote,
+  conversionQuotes,
+  contractSize,
+  profitCurrency,
 }: OpenPositionLivePnlInput): number | null => {
   const safeOpenPrice = Number(openPrice);
   const safeVolume = Number(volume);
@@ -110,11 +153,32 @@ export const calculateOpenPositionLivePnl = ({
     return null;
   }
 
-  // Price move times units per lot times lots. A sell earns when price goes down, so its direction
-  // is reversed.
-  const contractSize = inferContractSize(symbol);
+  const effectiveQuote: ConversionQuoteLike | null =
+    quote || contractSize || profitCurrency
+      ? {
+          ...(quote ?? {}),
+          ...(contractSize ? { contractSize } : {}),
+          ...(profitCurrency ? { profitCurrency } : {}),
+        }
+      : null;
+
+  const resolvedFactor = resolvePositionPriceToAccountPnlFactor({
+    symbol,
+    volume: safeVolume,
+    accountCurrency,
+    position,
+    quote: effectiveQuote,
+    entryPrice: safeOpenPrice,
+    targetPrice: closePrice,
+    conversionQuotes,
+  });
+
+  if (!resolvedFactor) {
+    return null;
+  }
+
   const directionMultiplier = side === 'sell' ? -1 : 1;
-  const grossPnl = (closePrice - safeOpenPrice) * directionMultiplier * contractSize * safeVolume;
+  const grossPnl = (closePrice - safeOpenPrice) * directionMultiplier * resolvedFactor.factor;
 
   // Add swap and commission (costs come as negative numbers).
   return grossPnl + toFiniteOrZero(swap) + toFiniteOrZero(commission);
@@ -127,24 +191,53 @@ type PositionTargetPnlInput = {
   volume: number;
   entryPrice: number;
   targetPrice: number;
+  accountCurrency?: string | null;
+  position?: PositionItem | null;
+  quote?: ConversionQuoteLike | null;
+  digits?: number | null;
+  point?: number | null;
+  contractSize?: number | null;
+  profitCurrency?: string | null;
+  conversionQuotes?: ConversionQuotesMap;
+  explicitPriceToPnlFactor?: number | null;
+};
+
+export type PositionTargetPnlResult = {
+  pnl: number;
+  currency: string;
+  converted: boolean;
+  factor: number;
+  pointSize: number;
+  pointDistance: number;
+  referencePrice: number;
+  selfConverted: boolean;
 };
 
 /**
- * Profit/loss the trade would make if price moved from the entry price to the target price (for
- * example to its SL or TP). Returns null when a number is missing.
+ * Detailed target-price projection including converted account currency, factor,
+ * point size, and integer point distance. Used by both overlay labels and 60fps
+ * WebView drag metadata.
  */
-export const calculatePositionTargetPnl = ({
+export const calculatePositionTargetPnlDetails = ({
   symbol,
   side,
   volume,
   entryPrice,
   targetPrice,
-}: PositionTargetPnlInput): number | null => {
+  accountCurrency,
+  position,
+  quote,
+  digits,
+  point,
+  contractSize,
+  profitCurrency,
+  conversionQuotes,
+  explicitPriceToPnlFactor,
+}: PositionTargetPnlInput): PositionTargetPnlResult | null => {
   const safeEntryPrice = Number(entryPrice);
   const safeTargetPrice = Number(targetPrice);
   const safeVolume = Number(volume);
 
-  // A price or the volume is missing or not positive.
   if (
     !Number.isFinite(safeEntryPrice) ||
     safeEntryPrice <= 0 ||
@@ -156,20 +249,84 @@ export const calculatePositionTargetPnl = ({
     return null;
   }
 
-  // A sell earns when price goes down, so its direction is reversed.
-  const directionMultiplier = side === 'sell' ? -1 : 1;
+  const effectiveQuote: ConversionQuoteLike | null =
+    quote || contractSize || profitCurrency || digits != null || point != null
+      ? {
+          ...(quote ?? {}),
+          ...(contractSize ? { contractSize } : {}),
+          ...(profitCurrency ? { profitCurrency } : {}),
+          ...(digits != null ? { digits } : {}),
+          ...(point != null ? { point } : {}),
+        }
+      : null;
 
-  return (
-    (safeTargetPrice - safeEntryPrice) *
-    directionMultiplier *
-    inferContractSize(symbol) *
-    safeVolume
+  const resolvedFactor = resolvePositionPriceToAccountPnlFactor({
+    symbol,
+    volume: safeVolume,
+    accountCurrency,
+    position,
+    quote: effectiveQuote,
+    entryPrice: safeEntryPrice,
+    targetPrice: safeTargetPrice,
+    conversionQuotes,
+    explicitPriceToPnlFactor,
+  });
+
+  if (!resolvedFactor) {
+    return null;
+  }
+
+  const directionMultiplier = side === 'sell' ? -1 : 1;
+  const pnl = (safeTargetPrice - safeEntryPrice) * directionMultiplier * resolvedFactor.factor;
+  const pointSize = resolveSymbolPointSize(
+    symbol,
+    digits ?? quote?.digits,
+    point ?? quote?.point,
   );
+  const pointDistance = Math.max(
+    1,
+    Math.round(Math.abs(safeTargetPrice - safeEntryPrice) / pointSize),
+  );
+
+  const normalizedTargetCurrency = normalizeCurrencyCode(accountCurrency) || 'USD';
+  const baseCurrency = inferSymbolBaseCurrency(symbol, quote?.baseCurrency);
+  const inferredProfitCurrency = inferSymbolProfitCurrency(symbol, profitCurrency ?? quote?.profitCurrency);
+  const selfConverted = Boolean(
+    resolvedFactor.converted
+    && baseCurrency
+    && inferredProfitCurrency
+    && baseCurrency === normalizedTargetCurrency
+    && inferredProfitCurrency !== normalizedTargetCurrency,
+  );
+
+  return {
+    pnl,
+    currency: resolvedFactor.currency,
+    converted: resolvedFactor.converted,
+    factor: resolvedFactor.factor,
+    pointSize,
+    pointDistance,
+    referencePrice: safeTargetPrice,
+    selfConverted,
+  };
 };
 
 /**
- * The value part of an SL/TP label: projected money and distance in points, for example "+ 25.00,
- * 250 points". Empty text when it cannot be calculated.
+ * Profit/loss the trade would make if price moved from the entry price to the target price (for
+ * example to its SL or TP), converted into `accountCurrency` whenever a live rate or broker
+ * position calibration is available. Returns null when a number is missing.
+ */
+export const calculatePositionTargetPnl = (
+  input: PositionTargetPnlInput,
+): number | null => {
+  const result = calculatePositionTargetPnlDetails(input);
+  return result ? result.pnl : null;
+};
+
+/**
+ * The value part of an SL/TP label: projected money WITH currency unit and distance in points,
+ * for example "+327.00 USD, 764 points" or "-195.60 USD, 457 points". Empty text when it cannot
+ * be calculated.
  */
 export const formatTpSlOverlayValueLabel = (
   symbol: string,
@@ -177,39 +334,32 @@ export const formatTpSlOverlayValueLabel = (
   entryPrice: number,
   targetPrice: number,
   volume: number,
+  options?: TpSlProjectionOptions,
 ): string => {
-  // Profit/loss the trade would have at the target price.
-  const projectedPnl = calculatePositionTargetPnl({
+  const projection = calculatePositionTargetPnlDetails({
     symbol,
     side,
     volume,
     entryPrice,
     targetPrice,
+    ...options,
   });
 
   // Not enough data to calculate: show no value.
-  if (projectedPnl === null) {
+  if (!projection) {
     return '';
   }
 
-  // Distance from entry to target counted in points (at least 1).
-  const pointSize = resolvePointSize(symbol);
-  const pointDistance = Math.max(
-    1,
-    Math.round(Math.abs(targetPrice - entryPrice) / pointSize),
-  );
-
-  // Build "+ 25.00" or "- 10.00" (with a space after the sign; no sign for zero).
-  const normalizedPnl = Object.is(projectedPnl, -0) ? 0 : projectedPnl;
+  const normalizedPnl = Object.is(projection.pnl, -0) ? 0 : projection.pnl;
   const sign = normalizedPnl > 0 ? '+' : normalizedPnl < 0 ? '-' : '';
-  const signedAmount = `${sign}${sign ? ' ' : ''}${Math.abs(normalizedPnl).toFixed(2)}`;
+  const signedAmount = `${sign}${Math.abs(normalizedPnl).toFixed(2)} ${projection.currency}`;
 
-  return `${signedAmount}, ${pointDistance} points`;
+  return `${signedAmount}, ${projection.pointDistance} points`;
 };
 
 /**
- * Full SL/TP label, for example "TP, + 25.00, 250 points". Only "TP" or "SL" when no value can be
- * calculated.
+ * Full SL/TP label, for example "TP, +327.00 USD, 764 points". Only "TP" or "SL" when no value
+ * can be calculated.
  */
 export const formatTpSlOverlayLabel = (
   kind: 'tp' | 'sl',
@@ -218,6 +368,7 @@ export const formatTpSlOverlayLabel = (
   entryPrice: number,
   targetPrice: number,
   volume: number,
+  options?: TpSlProjectionOptions,
 ): string => {
   // Build the value part first.
   const valueLabel = formatTpSlOverlayValueLabel(
@@ -226,6 +377,7 @@ export const formatTpSlOverlayLabel = (
     entryPrice,
     targetPrice,
     volume,
+    options,
   );
 
   // No value could be calculated (for example the volume is missing): show only "TP" or "SL".

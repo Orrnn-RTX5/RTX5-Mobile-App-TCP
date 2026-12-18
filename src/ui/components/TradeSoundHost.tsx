@@ -92,6 +92,7 @@ function NativeTradeSoundHost() {
   const [generation, setGeneration] = useState(0);
   const webViewRef = useRef<WebView | null>(null);
   const readyRef = useRef(false);
+  const pendingProcessRecoveryRef = useRef(false);
 
   // Keep the global pure-JS trade sound engine aligned with the persisted user toggle,
   // and release the hidden audio WebView immediately when trade sounds are muted.
@@ -99,6 +100,7 @@ function NativeTradeSoundHost() {
     setTradeSoundsEnabled(tradeSoundsEnabled);
     if (!tradeSoundsEnabled) {
       readyRef.current = false;
+      pendingProcessRecoveryRef.current = false;
       setMounted(false);
     }
   }, [tradeSoundsEnabled]);
@@ -188,24 +190,45 @@ function NativeTradeSoundHost() {
 
   // Wake immediately if any Buy/Sell/Close executes before idle pre-warm or after memory eviction.
   useEffect(() => subscribeTradeSoundWakeup(() => {
-    if (useUserPreferences.getState().tradeSoundsEnabled && !isDeviceSilent()) {
+    if (
+      useUserPreferences.getState().tradeSoundsEnabled &&
+      !isDeviceSilent() &&
+      AppState.currentState === 'active'
+    ) {
       setMounted(true);
     }
   }), []);
 
-  // Release hidden WebView on severe memory pressure; it remounts transparently on the next trade.
+  // Release hidden WebView on severe memory pressure while foregrounded; if memoryWarning
+  // arrives in OS background, defer teardown/rebuild until foreground return so iOS never
+  // runs WKWebView/JavaScriptCore finalization on Thread #0 while suspended.
   useEffect(() => registerMemoryPressureListener((reason) => {
     if (reason === 'memoryWarning') {
       readyRef.current = false;
+      if (AppState.currentState !== 'active') {
+        pendingProcessRecoveryRef.current = true;
+        return;
+      }
+      pendingProcessRecoveryRef.current = false;
       setMounted(false);
     }
   }), []);
 
-  // Resume iOS/Android Web Audio context cleanly when returning from background.
+  // Resume iOS/Android Web Audio context cleanly when returning from background,
+  // and apply any deferred WKWebView/Chromium process-termination recovery only in foreground.
   useEffect(() => {
     if (!mounted) return undefined;
     const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active' && readyRef.current) {
+      if (nextState !== 'active') {
+        return;
+      }
+      if (pendingProcessRecoveryRef.current) {
+        pendingProcessRecoveryRef.current = false;
+        readyRef.current = false;
+        setGeneration((current) => current + 1);
+        return;
+      }
+      if (readyRef.current) {
         try {
           webViewRef.current?.injectJavaScript(
             'if(typeof window.__rtx5ResumeAudio==="function"){window.__rtx5ResumeAudio();}true;',
@@ -219,7 +242,11 @@ function NativeTradeSoundHost() {
   }, [mounted]);
 
   const playSound = useCallback((kind: TradeSoundKind) => {
-    if (!useUserPreferences.getState().tradeSoundsEnabled || isDeviceSilent()) {
+    if (
+      !useUserPreferences.getState().tradeSoundsEnabled ||
+      isDeviceSilent() ||
+      AppState.currentState !== 'active'
+    ) {
       return;
     }
     const safeKind = kind === 'sell' ? 'sell' : kind === 'close' ? 'close' : 'buy';
@@ -266,6 +293,14 @@ function NativeTradeSoundHost() {
 
   const handleProcessTerminated = useCallback(() => {
     readyRef.current = false;
+    // Never destroy/recreate WKWebView while backgrounded: on low-RAM / Low Power Mode
+    // iOS devices Jetsam kills hidden WebContent processes ~15-20s after entering background,
+    // and remounting immediately triggers in-process WebKit/JSC teardown while suspended.
+    if (AppState.currentState !== 'active') {
+      pendingProcessRecoveryRef.current = true;
+      return;
+    }
+    pendingProcessRecoveryRef.current = false;
     setGeneration((current) => current + 1);
   }, []);
 

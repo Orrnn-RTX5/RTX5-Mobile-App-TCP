@@ -159,6 +159,7 @@ function loadSentryHelpers(options?: {
       isDev?: boolean;
       enableInDev?: unknown;
     }) => boolean;
+    sanitizeSentryContext: (context: Record<string, unknown>) => Record<string, unknown>;
   };
 }
 
@@ -1065,4 +1066,300 @@ test('RTX5-MOBILE-P/N/H/C: loopback readiness probe coalesces concurrent callers
   assert.match(readySource, /export function abortInFlightLoopbackBridgeReadyProbe\(\)/);
   assert.match(readySource, /subscribeTimedFetchLifecycle\(/);
   assert.match(readySource, /DEFAULT_POLL_INTERVAL_MS = 80/);
+});
+
+test('iOS background SIGPIPE / JSC::PreciseAllocation::lastChanceToFinalize: WebViews defer background termination recovery, JS sockets/XHR/logos self-guard, and Go/ObjC close hijacked WebSockets with SO_NOSIGPIPE', async (t) => {
+  // 1. WebView process-termination handlers in TradeSoundHost and CompanyScreen defer
+  //    remount/unmount until AppState returns to `'active'` (matching ChartScreen & LiveChartPreview).
+  const tradeSoundHost = readSource('src/ui/components/TradeSoundHost.tsx');
+  assert.match(tradeSoundHost, /const pendingProcessRecoveryRef = useRef\(false\);/);
+  assert.match(
+    tradeSoundHost,
+    /const handleProcessTerminated = useCallback\(\(\) => \{[\s\S]*?if \(AppState\.currentState !== 'active'\) \{\s*pendingProcessRecoveryRef\.current = true;\s*return;\s*\}/,
+  );
+  assert.match(tradeSoundHost, /if \(pendingProcessRecoveryRef\.current\)/);
+
+  const companyScreen = readSource('src/features/company/CompanyScreen.tsx');
+  assert.match(companyScreen, /const pendingProcessTerminationRef = useRef\(false\);/);
+  assert.match(
+    companyScreen,
+    /const handleProcessTerminated = useCallback\(\(\) => \{[\s\S]*?if \(AppState\.currentState !== 'active'\) \{\s*pendingProcessTerminationRef\.current = true;\s*return;\s*\}/,
+  );
+
+  // 2. Heartbeat / watchdog / prewarm / XHR / logo fetch paths all honor background suspension
+  //    and iOS loopback `Connection: close`.
+  const brokerRealtime = readSource('src/api/ws/BrokerRealtimeService.ts');
+  assert.match(brokerRealtime, /isBrokerRealtimeLifecycleSuspended\(this\.isSuspended\)/);
+  assert.match(brokerRealtime, /this\.heartbeatInterval = setInterval\(\(\) => \{[\s\S]*?if \(isBrokerRealtimeLifecycleSuspended\(this\.isSuspended\)\) \{\s*this\.stopHeartbeat\(\);\s*return;\s*\}/);
+
+  const accountSocket = readSource('src/api/ws/accountSocket.ts');
+  assert.match(accountSocket, /private isLifecycleSuspended\(\): boolean/);
+  assert.match(accountSocket, /this\.heartbeatInterval = setInterval\(\(\) => \{[\s\S]*?if \(this\.isLifecycleSuspended\(\)\) \{\s*this\.stopHeartbeat\(\);\s*return;\s*\}/);
+
+  const quotesSocket = readSource('src/api/ws/quotesSocket/QuotesWebSocketService.ts');
+  assert.match(quotesSocket, /this\.watchdogInterval = setInterval\(\(\) => \{[\s\S]*?if \(!this\.isAppActive \|\| AppState\.currentState === 'background'\)/);
+  assert.match(quotesSocket, /if \(Platform\.OS === 'ios' && AppState\.currentState !== 'active'\)/);
+
+  const binaryOrderClient = readSource('src/api/binaryTcpOrderClient.ts');
+  assert.match(
+    binaryOrderClient,
+    /export function prewarmBinaryOrderFastLane\(\): void \{\s*if \(isTimedFetchBackgroundSuspended\(\) \|\| isTimedFetchOtaReloadQuiesced\(\)\) \{\s*return;\s*\}/,
+  );
+
+  const brokerApi = readSource('src/api/brokerApi.ts');
+  assert.match(brokerApi, /const normalizedConfig = applyIosLoopbackConnectionCloseHeader\(url, config\);/);
+  assert.match(brokerApi, /const unsubscribeLifecycle = subscribeTimedFetchLifecycle\(/);
+
+  const superAdminLogos = readSource('src/api/superAdminBrokerLogos.ts');
+  assert.match(superAdminLogos, /ensureLogoLifecycleSubscription\(\);/);
+  assert.match(superAdminLogos, /applyIosLoopbackConnectionCloseHeader\(fetchUrl,/);
+
+  // Runtime check: triggering timedFetch lifecycle suspend aborts an in-flight logo fetch automatically.
+  const originalFetch = globalThis.fetch;
+  let autoAbortedLogo = false;
+  globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        autoAbortedLogo = true;
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    })) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    setTimedFetchBackgroundSuspended(false);
+    setTimedFetchOtaReloadQuiesced(false);
+    __clearSuperAdminBrokerLogoCacheForTests();
+  });
+  const logoUrl = 'https://superadmin.orrnn.com/api/v1/brokers/rtx5/logo';
+  const pendingLogo = resolveRenderableSuperAdminLogoUri(logoUrl);
+  setTimedFetchBackgroundSuspended(true);
+  assert.equal(await pendingLogo, logoUrl);
+  assert.equal(autoAbortedLogo, true, 'Lifecycle suspend must auto-abort in-flight logo fetches');
+  setTimedFetchBackgroundSuspended(false);
+
+  // 3. Native Sentry network breadcrumbs disabled so loopback 127.0.0.1:18404/18414 GETs never leak.
+  const sentrySource = readSource('src/services/sentry.ts');
+  assert.match(sentrySource, /enableNetworkBreadcrumbs:\s*false/);
+  assert.match(sentrySource, /http:\/\/127\.0\.0\.1:18414/);
+
+  // 4. Go bridge tracks hijacked WebSocket conns, sets SO_NOSIGPIPE on accepted/upgraded conns,
+  //    aborts blocked WS pump writers immediately on MuxSession.Close, and halts binary stream/order
+  //    writes once suspended.
+  const clientGo = readSource('native/rtx5-mobile-bridge/desktop-clients/clientcore/client.go');
+  assert.match(clientGo, /hijackedConns\s+map\[net\.Conn\]struct\{\}/);
+  assert.match(clientGo, /ConnContext:\s+withLoopbackConnContext/);
+  assert.match(clientGo, /if st == http\.StateNew \{\s*setConnNoSigPipe\(conn\)\s*\}/);
+  assert.match(clientGo, /else if st == http\.StateHijacked \{[\s\S]*?c\.hijackedConns\[conn\] = struct\{\}\{\}/);
+  assert.match(clientGo, /for conn := range c\.hijackedConns \{/);
+
+  const binaryStreamGo = readSource('native/rtx5-mobile-bridge/desktop-clients/clientcore/binary_stream.go');
+  assert.match(binaryStreamGo, /if c\.suspended\.Load\(\) \{\s*http\.Error\(w, "mobile bridge suspended", http\.StatusServiceUnavailable\)/);
+  assert.match(binaryStreamGo, /case <-keepAlive\.C:\s*if c\.suspended\.Load\(\) \|\| sub\.closed\.Load\(\)/);
+
+  const binaryOrderBridgeGo = readSource('native/rtx5-mobile-bridge/desktop-clients/clientcore/binary_order_bridge.go');
+  assert.match(binaryOrderBridgeGo, /setConnNoSigPipe\(netConn\)/);
+  assert.match(binaryOrderBridgeGo, /conn\.SetWriteDeadline\(now\)/);
+  assert.match(binaryOrderBridgeGo, /if c\.suspended\.Load\(\) \|\| connClosed\.Load\(\)/);
+
+  const muxSessionGo = readSource('native/rtx5-mobile-bridge/pkg/rtx5-tcp-protocol/mux_session.go');
+  assert.match(muxSessionGo, /conn\s+atomic\.Pointer\[websocket\.Conn\]/);
+  assert.match(muxSessionGo, /func \(ws \*wsTunnelStream\) attachConn\(conn \*websocket\.Conn\)/);
+  assert.match(muxSessionGo, /setConnNoSigPipe\(wsConn\.UnderlyingConn\(\)\)/);
+  assert.match(muxSessionGo, /stream\.attachConn\(wsConn\)/);
+
+  // 5. Obj-C loader installs Sentry SIGPIPE guard in +load with per-target retryable latches,
+  //    deferred post-start SIG_IGN re-assert, and iOS 13+ UISceneDidEnterBackground suspension.
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  assert.match(bridgePlugin, /gRtx5SentryOptionsGuarded/);
+  assert.match(bridgePlugin, /gRtx5SentryConfigureGuarded/);
+  assert.match(bridgePlugin, /gRtx5RNSentryInitGuarded/);
+  assert.match(bridgePlugin, /scheduleDeferredSigpipeReassert/);
+  assert.match(bridgePlugin, /UISceneWillDeactivateNotification/);
+  assert.match(bridgePlugin, /UISceneDidEnterBackgroundNotification/);
+
+  // 6. Universal cross-device hardening: no background unsubscribe write in depth.ts,
+  //    background memoryWarning defers TradeSoundHost WebView teardown, candles/legacy sockets
+  //    guard send(), useTcpStatusPoller cancels resume timer on iOS inactive, and Go TunnelConn
+  //    expires deadlines & rejects writes after Close().
+  const depthSource = readSource('src/api/depth.ts');
+  assert.match(depthSource, /closeDepthSocket\(false\)/);
+  assert.match(tradeSoundHost, /if \(reason === 'memoryWarning'\) \{[\s\S]*?if \(AppState\.currentState !== 'active'\) \{\s*pendingProcessRecoveryRef\.current = true;\s*return;\s*\}/);
+  const candlesSocket = readSource('src/domain/candles/ws/candlesSocket/CandlesWebSocketService.ts');
+  assert.match(candlesSocket, /private send\(payload: unknown\): void \{\s*if \(this\.isSuspended \|\| AppState\.currentState === 'background'\)/);
+  const legacySocket = readSource('src/api/ws/socket.ts');
+  assert.match(legacySocket, /private send\(message: WsMessage, identity: ActiveBrokerSessionIdentity\): void \{\s*if \(this\.isSuspended \|\| AppState\.currentState === 'background'\)/);
+  const tcpPoller = readSource('src/hooks/useTcpStatusPoller.ts');
+  assert.match(tcpPoller, /if \(Platform\.OS === 'ios' && nextState === 'inactive'\) \{\s*clearSharedResumeProbeTimer\(\);\s*return;\s*\}/);
+  const cryptoTunnelGo = readSource('native/rtx5-mobile-bridge/pkg/rtx5-tcp-protocol/crypto_tunnel.go');
+  assert.match(cryptoTunnelGo, /func \(t \*TunnelConn\) Close\(\) error \{[\s\S]*?t\.raw\.SetDeadline\(time\.Now\(\)\)/);
+  assert.match(cryptoTunnelGo, /if t\.closed\.Load\(\) \{\s*return net\.ErrClosed\s*\}/);
+  assert.match(muxSessionGo, /s\.httpClient\.CloseIdleConnections\(\)/);
+
+  // 7. Zero device/model/OS hardcoding in any of our crash-fix modules.
+  for (const relPath of [
+    'src/ui/components/TradeSoundHost.tsx',
+    'src/features/company/CompanyScreen.tsx',
+    'src/api/depth.ts',
+    'src/api/brokerApi.ts',
+    'src/api/superAdminBrokerLogos.ts',
+    'src/api/binaryTcpOrderClient.ts',
+    'src/hooks/useTcpStatusPoller.ts',
+    'src/services/sentry.ts',
+    'withRtx5BinaryTcpBridge.js',
+  ]) {
+    const src = readSource(relPath);
+    assert.doesNotMatch(
+      src,
+      /iPhone\s*8|D211AP|16\.7\.16|20H392/i,
+      `${relPath} must apply universally and never hardcode a specific device model or OS build`,
+    );
+  }
+});
+
+test('Android glDeleteTextures SIGSEGV (#7905666263) & ReadableNativeMap.importKeys (#7905800245): all WebViews use androidLayerType="none", native WebView pause checks isAttachedToWindow, Sentry strips null context entries, and root keyboard lift avoids redundant Fabric commits', () => {
+  // 1. Every Android WebView uses View.LAYER_TYPE_NONE unconditionally so HWUI uses
+  //    Chromium's direct DrawGL functor without offscreen FBO allocation or
+  //    foreground/background layer-type toggling (`glDeleteTextures` SIGSEGV).
+  const chartSource = readSource('src/features/chart/ChartScreen.native.tsx');
+  const previewSource = readSource('src/features/chart/preview/LiveChartPreview.native.tsx');
+  const companySource = readSource('src/features/company/CompanyScreen.tsx');
+  const soundHostSource = readSource('src/ui/components/TradeSoundHost.tsx');
+
+  for (const [label, src] of [
+    ['ChartScreen.native.tsx', chartSource],
+    ['LiveChartPreview.native.tsx', previewSource],
+    ['CompanyScreen.tsx', companySource],
+    ['TradeSoundHost.tsx', soundHostSource],
+  ] as const) {
+    assert.match(
+      src,
+      /androidLayerType="none"/,
+      `${label} must set androidLayerType="none" unconditionally`,
+    );
+    assert.doesNotMatch(
+      src,
+      /androidLayerType=\{[^}]*hardware/,
+      `${label} must never toggle androidLayerType to 'hardware'`,
+    );
+  }
+
+  // 2. Native MainActivity.setWebViewsPaused guards against detached WebViews before onPause/onResume.
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  assert.match(
+    bridgePlugin,
+    /if \(root is android\.webkit\.WebView\) \{\s*if \(!root\.isAttachedToWindow\) return/,
+  );
+
+  // 3. Sentry context sanitization strips null/undefined/NaN entries before crossing JNI ReadableNativeMap.
+  const sentryHelpers = loadSentryHelpers({ isDev: false, appEnv: 'production' });
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        sentryHelpers.sanitizeSentryContext({
+          platform: 'android',
+          apiLevel: 35,
+          interfaceIdiom: null,
+          unused: undefined,
+          badNum: Number.NaN,
+          infNum: Number.POSITIVE_INFINITY,
+          nested: { keep: 'ok', drop: null, emptyChild: { gone: undefined } },
+          '': 'empty-key-dropped',
+        }),
+      ),
+    ),
+    {
+      platform: 'android',
+      apiLevel: 35,
+      nested: { keep: 'ok' },
+    },
+  );
+
+  const sentrySource = readSource('src/services/sentry.ts');
+  assert.match(sentrySource, /Sentry\.setContext\('rtx5_device',\s*sanitizeSentryContext\(/);
+  assert.match(sentrySource, /const reactContext = sanitizeSentryContext\(/);
+  assert.match(sentrySource, /const sanitized = sanitizeSentryContext\(/);
+
+  // 4. AndroidKeyboardInsetHost short-circuits lift when keyboard height <= 0 so edge-to-edge
+  //    insets updates during startup never trigger spurious root ShadowNode commits on Fabric.
+  const keyboardHostSource = readSource('src/ui/components/AndroidKeyboardInsetHost.tsx');
+  assert.match(
+    keyboardHostSource,
+    /const safeBottom = Number\.isFinite\(insets\.bottom\) && insets\.bottom > 0 \? insets\.bottom : 0;\s*if \(bottomInsetShared\.value !== safeBottom\)/,
+  );
+  assert.match(
+    keyboardHostSource,
+    /const lift = useDerivedValue\(\(\) => \{\s*const rawKeyboardHeight = keyboard\.height\.value;\s*if \(!Number\.isFinite\(rawKeyboardHeight\) \|\| rawKeyboardHeight <= 0\) \{\s*return 0;\s*\}/,
+  );
+});
+
+test('iOS background SIGPIPE (#7903040211, #7903032228, #7902117937): guest/depth/NetInfo sockets self-guard lifecycle suspension, Animated.loop stops when AppState !== active, and iOS 13+ UISceneDidActivate re-asserts SIG_IGN universally', () => {
+  // 1. Public guest socket guards all outbound sends, polls, reconnects, and dials when suspended.
+  const publicCore = readSource('src/api/ws/publicMarketSocketCore.ts');
+  assert.match(publicCore, /private isLifecycleSuspended\(\): boolean \{\s*return isTimedFetchBackgroundSuspended\(\) \|\| isTimedFetchOtaReloadQuiesced\(\);/);
+  assert.match(publicCore, /private safeSend\(socket: WebSocket \| null, payload: string\): boolean \{/);
+  assert.match(publicCore, /private watch\(\) \{[\s\S]*?if \(this\.isLifecycleSuspended\(\)\) return;/);
+  assert.match(publicCore, /subscribeTimedFetchLifecycle\(/);
+
+  // 2. Depth socket guards open/onopen/unmount unsubscribe against background/inactive/OTA suspension.
+  const depthSource = readSource('src/api/depth.ts');
+  assert.match(depthSource, /const isLifecycleSuspended = \(\): boolean =>/);
+  assert.match(depthSource, /const canSendUnsubscribe =\s*sendUnsubscribe &&\s*!isLifecycleSuspended\(\) &&\s*\(!appState \|\| appState\.currentState === 'active'\);/);
+  assert.match(depthSource, /closeDepthSocket\(!isLifecycleSuspended\(\) && \(!appState \|\| appState\.currentState === 'active'\)\);/);
+
+  // 3. NetInfo reconnect callbacks never dial sockets while inactive, backgrounded, or OTA-quiesced.
+  const quotesWs = readSource('src/api/ws/quotesSocket/QuotesWebSocketService.ts');
+  assert.match(quotesWs, /AppState\.currentState !== 'active' \|\|\s*isTimedFetchBackgroundSuspended\(\) \|\|\s*isTimedFetchOtaReloadQuiesced\(\)/);
+  const legacySocket = readSource('src/api/ws/socket.ts');
+  assert.match(legacySocket, /this\.isSuspended \|\|\s*AppState\.currentState !== 'active' \|\|\s*isTimedFetchBackgroundSuspended\(\) \|\|\s*isTimedFetchOtaReloadQuiesced\(\)/);
+  const brokerRt = readSource('src/api/ws/BrokerRealtimeService.ts');
+  assert.match(brokerRt, /isBrokerRealtimeLifecycleSuspended\(this\.isSuspended\) \|\|\s*AppState\.currentState !== 'active'/);
+  const rootLayout = readSource('app/_layout.tsx');
+  assert.match(rootLayout, /state\.isConnected === true &&\s*AppState\.currentState === 'active' &&\s*!isTimedFetchOtaReloadQuiesced\(\)/);
+
+  // 4. Every native-driver Animated.loop (CADisplayLink) pauses whenever AppState !== 'active'.
+  for (const relPath of [
+    'src/features/news/NewsScreen.tsx',
+    'src/features/news/components/NewsToolbar.tsx',
+    'src/features/company/CompanyScreen.tsx',
+    'src/features/quotes/QuotesScreen.tsx',
+  ]) {
+    const src = readSource(relPath);
+    assert.match(
+      src,
+      /AppState\.addEventListener\('change', syncVisibility\)/,
+      `${relPath} must pause native-driver Animated.loop when AppState leaves 'active'`,
+    );
+  }
+
+  // 5. Native iOS loader re-asserts SIG_IGN on UISceneDidActivateNotification (without re-adding DidBecomeActive churn).
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  assert.match(bridgePlugin, /UISceneDidActivateNotification[\s\S]{0,220}signal\(SIGPIPE, SIG_IGN\);/);
+
+  // 6. Universal fix guarantee: ZERO hardcoded device models, chipsets, or OS builds anywhere in touched files.
+  for (const relPath of [
+    'src/features/chart/ChartScreen.native.tsx',
+    'src/features/chart/preview/LiveChartPreview.native.tsx',
+    'src/features/company/CompanyScreen.tsx',
+    'src/features/news/NewsScreen.tsx',
+    'src/features/news/components/NewsToolbar.tsx',
+    'src/features/quotes/QuotesScreen.tsx',
+    'src/ui/components/AndroidKeyboardInsetHost.tsx',
+    'src/services/sentry.ts',
+    'src/api/ws/publicMarketSocketCore.ts',
+    'src/api/depth.ts',
+    'src/api/ws/quotesSocket/QuotesWebSocketService.ts',
+    'src/api/ws/socket.ts',
+    'src/api/ws/BrokerRealtimeService.ts',
+    'app/_layout.tsx',
+    'withRtx5BinaryTcpBridge.js',
+  ]) {
+    const src = readSource(relPath);
+    assert.doesNotMatch(
+      src,
+      /moto\s*g54|MT6855|V1TDS35H|iPhone\s*15\s*Pro|iPhone\s*11|iPhone\s*XR|D83AP|D431AP|N841AP|26\.2\.1|26\.5\.2|26\.6|18\.7\.12/i,
+      `${relPath} must apply universally and never hardcode a specific device model, chipset, or OS build`,
+    );
+  }
 });

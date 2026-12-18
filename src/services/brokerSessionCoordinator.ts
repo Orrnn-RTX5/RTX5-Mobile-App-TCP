@@ -979,7 +979,7 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
 
     // Helper for bounded local loopback switch on fallback paths so we never hang the splash screen
     // while still awaiting loopback alignment before activating session state.
-    const switchTcpBrokerBounded = async (brokerId: string, maxWaitMs = 500): Promise<void> => {
+    const switchTcpBrokerBounded = async (brokerId: string, maxWaitMs = 1500): Promise<void> => {
       if (isDirectCloudSession) return;
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       const timer = controller ? setTimeout(() => controller.abort(), maxWaitMs) : null;

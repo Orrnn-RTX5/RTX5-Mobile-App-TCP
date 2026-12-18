@@ -105,32 +105,48 @@ export const resolveDisplayPrecision = (symbol: string): number => {
   if (normalized.includes('JPY')) return 3;
   if (normalized.includes('XAU') || normalized.includes('XAG')) return 2;
   if (normalized.includes('BTC') || normalized.includes('ETH')) return 2;
+  if (
+    normalized.includes('US30') ||
+    normalized.includes('SPX') ||
+    normalized.includes('NAS') ||
+    normalized.includes('GER') ||
+    normalized.includes('UK100') ||
+    normalized.includes('FRA') ||
+    normalized.includes('JP225') ||
+    normalized.includes('USOIL') ||
+    normalized.includes('UKOIL') ||
+    normalized.includes('NGAS')
+  ) {
+    return 2;
+  }
 
   return 5;
 };
 
 /**
- * A rough guess of how many units one lot holds (100 ounces for gold, 1 coin for crypto, 10 for
- * indices, 100,000 for forex). Used only for estimated profit maths when the server sends none.
+ * A rough guess of how many units one lot holds in quote currency (100 ounces for gold, 1 coin for
+ * crypto, 10 for indices, 100,000 for ALL forex pairs including JPY). Quote-to-account currency
+ * conversion is applied explicitly by `src/utils/currencyConversion.ts`.
  */
 export const inferContractSize = (symbol: string): number => {
   const normalized = normalizeChartOverlaySymbol(symbol);
   if (normalized.includes('XAU') || normalized.includes('XAG')) return 100;
   if (normalized.includes('BTC') || normalized.includes('ETH')) return 1;
 
-  // Stock indices (Dow, S&P, Nasdaq, DAX, UK).
+  // Stock indices and energy commodities (Dow, S&P, Nasdaq, DAX, UK, Oil).
   if (
     normalized.includes('US30') ||
     normalized.includes('SPX') ||
     normalized.includes('NAS') ||
     normalized.includes('GER') ||
-    normalized.includes('UK')
+    normalized.includes('UK') ||
+    normalized.includes('FRA') ||
+    normalized.includes('JP225') ||
+    normalized.includes('USOIL') ||
+    normalized.includes('NGAS')
   ) {
     return 10;
   }
-
-  // Yen pairs and the default for other forex pairs.
-  if (normalized.includes('JPY')) return 1000;
 
   return 100000;
 };

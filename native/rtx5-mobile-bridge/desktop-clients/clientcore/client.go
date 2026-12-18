@@ -130,6 +130,7 @@ type DesktopClient struct {
 	fastSrv         *http.Server
 	loopbackConnsMu  sync.Mutex
 	loopbackConns    map[net.Conn]http.ConnState
+	hijackedConns    map[net.Conn]struct{}
 	suspended        atomic.Bool
 	suspendMu        sync.Mutex
 	resumeCh         chan struct{}
@@ -275,15 +276,55 @@ func kickMobileListener(mu *sync.Mutex, lnSlot *net.Listener) {
 	}
 }
 
-func (c *DesktopClient) trackLoopbackConnState(conn net.Conn, st http.ConnState) {
+type loopbackConnContextKey struct{}
+
+func withLoopbackConnContext(ctx context.Context, conn net.Conn) context.Context {
+	return context.WithValue(ctx, loopbackConnContextKey{}, conn)
+}
+
+func (c *DesktopClient) unregisterHijackedLoopbackConn(conn net.Conn) {
 	if c == nil || conn == nil {
 		return
 	}
 	c.loopbackConnsMu.Lock()
-	if st == http.StateClosed || st == http.StateHijacked {
+	if c.hijackedConns != nil {
+		delete(c.hijackedConns, conn)
+	}
+	c.loopbackConnsMu.Unlock()
+}
+
+func (c *DesktopClient) unregisterHijackedLoopbackConnFromRequest(r *http.Request) {
+	if c == nil || r == nil {
+		return
+	}
+	if conn, ok := r.Context().Value(loopbackConnContextKey{}).(net.Conn); ok && conn != nil {
+		c.unregisterHijackedLoopbackConn(conn)
+	}
+}
+
+func (c *DesktopClient) trackLoopbackConnState(conn net.Conn, st http.ConnState) {
+	if c == nil || conn == nil {
+		return
+	}
+	if st == http.StateNew {
+		setConnNoSigPipe(conn)
+	}
+	c.loopbackConnsMu.Lock()
+	if st == http.StateClosed {
 		if c.loopbackConns != nil {
 			delete(c.loopbackConns, conn)
 		}
+		if c.hijackedConns != nil {
+			delete(c.hijackedConns, conn)
+		}
+	} else if st == http.StateHijacked {
+		if c.loopbackConns != nil {
+			delete(c.loopbackConns, conn)
+		}
+		if c.hijackedConns == nil {
+			c.hijackedConns = make(map[net.Conn]struct{})
+		}
+		c.hijackedConns[conn] = struct{}{}
 	} else {
 		if c.loopbackConns == nil {
 			c.loopbackConns = make(map[net.Conn]http.ConnState)
@@ -321,22 +362,27 @@ func (c *DesktopClient) closeIdleLoopbackConns() {
 }
 
 // closeAllLoopbackConns closes every tracked loopback connection (including
-// active long-running response writers) when iOS/Android enters background so
-// no half-open 127.0.0.1:18404 socket survives across OS suspension and triggers
-// SIGPIPE on wake (`RTX5-MOBILE-6`).
+// active long-running response writers and hijacked WebSockets) when iOS/Android
+// enters background so no half-open 127.0.0.1:18404/18414 socket survives across
+// OS suspension and triggers SIGPIPE on write or wake (`RTX5-MOBILE-6`).
 func (c *DesktopClient) closeAllLoopbackConns() {
 	if c == nil {
 		return
 	}
 	c.loopbackConnsMu.Lock()
-	conns := make([]net.Conn, 0, len(c.loopbackConns))
+	conns := make([]net.Conn, 0, len(c.loopbackConns)+len(c.hijackedConns))
 	for conn := range c.loopbackConns {
 		conns = append(conns, conn)
 	}
+	for conn := range c.hijackedConns {
+		conns = append(conns, conn)
+		delete(c.hijackedConns, conn)
+	}
 	c.loopbackConnsMu.Unlock()
 
+	now := time.Now()
 	for _, conn := range conns {
-		_ = conn.SetDeadline(time.Now())
+		_ = conn.SetDeadline(now)
 		_ = conn.Close()
 	}
 }
@@ -925,6 +971,7 @@ func Run(cfg AppConfig) {
 		Handler:           http.HandlerFunc(dc.serveHTTP),
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       loopbackIdleTimeout,
+		ConnContext:       withLoopbackConnContext,
 		ConnState:         dc.trackLoopbackConnState,
 	}
 	dc.suspendMu.Lock()
@@ -945,6 +992,7 @@ func Run(cfg AppConfig) {
 			Handler:           http.HandlerFunc(dc.serveFastOrderHTTP),
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       loopbackIdleTimeout,
+			ConnContext:       withLoopbackConnContext,
 			ConnState:         dc.trackLoopbackConnState,
 		}
 		dc.suspendMu.Lock()
@@ -1115,29 +1163,31 @@ func (c *DesktopClient) backgroundReconnectLoop() {
 		dialFailed := false
 		if sess, err := c.getOrDialSession(); err == nil && sess != nil {
 			dialBackoff = 2 * time.Second
-			if rtt, perr := sess.MeasurePingRTT(mainPingTimeout); perr == nil && rtt > 0 {
-				c.mu.Lock()
-				c.lastRTTMs = rtt
-				if c.avgRTTMs <= 0 {
-					c.avgRTTMs = rtt
-				} else {
-					c.avgRTTMs = c.avgRTTMs*0.7 + rtt*0.3
-				}
-				c.mu.Unlock()
-			} else if perr != nil && !c.suspended.Load() {
-				if lastRx := sess.LastActivityTime(); !lastRx.IsZero() && time.Since(lastRx) < 10*time.Second {
-					// Real encrypted frames arrived within the last 10s (e.g. heavy 2G/3G RPC download
-					// queuing Pong behind response chunks); skip closing so we do not trigger a ping death spiral.
-					log.Printf("[RTX5TCP] main tunnel ping timed out under active RX (%v ago); keeping tunnel alive", time.Since(lastRx).Round(time.Millisecond))
-				} else {
-					// Close half-open zombie tunnel immediately on ping failure so subsequent
-					// RPCs/WebSockets do not hang for 90s waiting on a dead socket.
-					_ = sess.Close()
+			if !c.suspended.Load() {
+				if rtt, perr := sess.MeasurePingRTT(mainPingTimeout); perr == nil && rtt > 0 {
 					c.mu.Lock()
-					if c.activeMux == sess {
-						c.activeMux = nil
+					c.lastRTTMs = rtt
+					if c.avgRTTMs <= 0 {
+						c.avgRTTMs = rtt
+					} else {
+						c.avgRTTMs = c.avgRTTMs*0.7 + rtt*0.3
 					}
 					c.mu.Unlock()
+				} else if perr != nil && !c.suspended.Load() {
+					if lastRx := sess.LastActivityTime(); !lastRx.IsZero() && time.Since(lastRx) < 10*time.Second {
+						// Real encrypted frames arrived within the last 10s (e.g. heavy 2G/3G RPC download
+						// queuing Pong behind response chunks); skip closing so we do not trigger a ping death spiral.
+						log.Printf("[RTX5TCP] main tunnel ping timed out under active RX (%v ago); keeping tunnel alive", time.Since(lastRx).Round(time.Millisecond))
+					} else {
+						// Close half-open zombie tunnel immediately on ping failure so subsequent
+						// RPCs/WebSockets do not hang for 90s waiting on a dead socket.
+						_ = sess.Close()
+						c.mu.Lock()
+						if c.activeMux == sess {
+							c.activeMux = nil
+						}
+						c.mu.Unlock()
+					}
 				}
 			}
 		} else {
@@ -1151,7 +1201,7 @@ func (c *DesktopClient) backgroundReconnectLoop() {
 			c.mu.RLock()
 			actSess := c.activeMux
 			c.mu.RUnlock()
-			if orderSess, oerr := c.getOrDialOrderSession(); oerr == nil && orderSess != nil && orderSess != actSess {
+			if orderSess, oerr := c.getOrDialOrderSession(); oerr == nil && orderSess != nil && orderSess != actSess && !c.suspended.Load() {
 				if _, perr := orderSess.MeasurePingRTT(orderPingTimeout); perr != nil && !c.suspended.Load() {
 					if lastRx := orderSess.LastActivityTime(); !lastRx.IsZero() && time.Since(lastRx) < 10*time.Second {
 						log.Printf("[RTX5TCP] order tunnel ping timed out under active RX (%v ago); keeping tunnel alive", time.Since(lastRx).Round(time.Millisecond))
@@ -1568,6 +1618,7 @@ func (c *DesktopClient) requestOrigin(r *http.Request) (httpOrigin, wsOrigin, ho
 }
 
 func (c *DesktopClient) serveFastOrderHTTP(w http.ResponseWriter, r *http.Request) {
+	defer c.unregisterHijackedLoopbackConnFromRequest(r)
 	switch r.URL.Path {
 	case "/__rtx5_binary_order_ws":
 		c.serveLocalBinaryOrderWS(w, r)
@@ -1581,6 +1632,7 @@ func (c *DesktopClient) serveFastOrderHTTP(w http.ResponseWriter, r *http.Reques
 }
 
 func (c *DesktopClient) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	defer c.unregisterHijackedLoopbackConnFromRequest(r)
 	p := r.URL.Path
 
 	// 1. Injected Desktop Client Helper Scripts, Native Binary Market Stream & Diagnostics

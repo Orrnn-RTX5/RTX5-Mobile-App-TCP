@@ -228,6 +228,10 @@ import {
 import {
   redactDiagnosticValue,
 } from '../../../utils/securityRedaction';
+import {
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+} from '../../../utils/apiLatency';
 
 // The feed status check (for diagnostics only): stop a running check, or
 // start one for the current session.
@@ -2206,6 +2210,30 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // Run the check below again and again.
     this.watchdogInterval = setInterval(() => {
+      // Never write subscribe retries or launch REST probes while backgrounded,
+      // during iOS swipe-home `inactive`, or while timed fetches are suspended/quiesced.
+      if (!this.isAppActive || AppState.currentState === 'background') {
+        return;
+      }
+      if (Platform.OS === 'ios' && AppState.currentState !== 'active') {
+        return;
+      }
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const apiLatency = require('../../../utils/apiLatency') as {
+          isTimedFetchBackgroundSuspended?: () => boolean;
+          isTimedFetchOtaReloadQuiesced?: () => boolean;
+        };
+        if (
+          apiLatency?.isTimedFetchBackgroundSuspended?.() ||
+          apiLatency?.isTimedFetchOtaReloadQuiesced?.()
+        ) {
+          return;
+        }
+      } catch {
+        // Pure-Node sandbox tests may omit apiLatency.
+      }
+
       // The socket is not open: there is nothing to watch.
       if (!this.isConnected || this.ws?.readyState !== WebSocket.OPEN) return;
 
@@ -3038,7 +3066,13 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
             // The listener gives back a function that stops the listening.
             this.netInfoUnsubscribe = NetInfo.addEventListener((nextState) => {
               updateNetworkQualityFromNetInfo(nextState);
-              if (!this.isAppActive || !this.shouldReconnect) {
+              if (
+                !this.isAppActive ||
+                !this.shouldReconnect ||
+                AppState.currentState !== 'active' ||
+                isTimedFetchBackgroundSuspended() ||
+                isTimedFetchOtaReloadQuiesced()
+              ) {
                 return;
               }
               // Resume as soon as the OS link is back (`isConnected === true`), without

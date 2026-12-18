@@ -124,7 +124,9 @@ export function positionItemToModifyTarget(item: PositionItem): ModifyPositionTa
     ...readBrokerMetaFields(item.symbol),
     ...(item.contractSize !== undefined ? { contractSize: item.contractSize } : {}),
     ...(Number.isFinite(stateVersion) ? { stateVersion } : {}),
-    ...(Number.isFinite(item.pnl) ? { pnl: item.pnl } : {}),
+    ...(Number.isFinite(item.pnl)
+      ? { pnl: item.pnl - (Number.isFinite(item.commission) ? (item.commission ?? 0) : 0) }
+      : {}),
     ...(item.pnlReported !== undefined ? { pnlReported: item.pnlReported } : {}),
     ...(Number.isFinite(item.swap) ? { swap: item.swap } : {}),
     ...(Number.isFinite(item.currentPrice) && item.currentPrice > 0 ? { currentPrice: item.currentPrice } : {}),

@@ -187,7 +187,10 @@ function AndroidKeyboardInsetHostNative({ children }: PropsWithChildren) {
   const chartFooterLotEditorActive = useSharedValue(0);
 
   useEffect(() => {
-    bottomInsetShared.value = insets.bottom;
+    const safeBottom = Number.isFinite(insets.bottom) && insets.bottom > 0 ? insets.bottom : 0;
+    if (bottomInsetShared.value !== safeBottom) {
+      bottomInsetShared.value = safeBottom;
+    }
   }, [bottomInsetShared, insets.bottom]);
 
   useEffect(() => {
@@ -209,10 +212,13 @@ function AndroidKeyboardInsetHostNative({ children }: PropsWithChildren) {
 
   const lift = useDerivedValue(() => {
     const rawKeyboardHeight = keyboard.height.value;
+    if (!Number.isFinite(rawKeyboardHeight) || rawKeyboardHeight <= 0) {
+      return 0;
+    }
     const rawBottomInset = bottomInsetShared.value;
-    return rawKeyboardHeight > 0
-      ? Math.max(0, rawKeyboardHeight - Math.max(0, rawBottomInset))
-      : 0;
+    const safeBottomInset =
+      Number.isFinite(rawBottomInset) && rawBottomInset > 0 ? rawBottomInset : 0;
+    return Math.max(0, rawKeyboardHeight - safeBottomInset);
   });
 
   const handleKeyboardGlideStart = useCallback(() => {
@@ -399,7 +405,10 @@ function AndroidKeyboardInsetHostIos({ children }: PropsWithChildren) {
   const iosTargetHeightRef = useRef(0);
 
   useEffect(() => {
-    bottomInsetShared.value = insets.bottom;
+    const safeBottom = Number.isFinite(insets.bottom) && insets.bottom > 0 ? insets.bottom : 0;
+    if (bottomInsetShared.value !== safeBottom) {
+      bottomInsetShared.value = safeBottom;
+    }
   }, [bottomInsetShared, insets.bottom]);
 
   useEffect(() => {

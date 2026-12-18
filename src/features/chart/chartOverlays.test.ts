@@ -267,22 +267,22 @@ test('SL/TP projected labels use the position side instead of assuming every SL 
   // other way round.
   assert.equal(
     formatTpSlOverlayLabel('sl', 'XAUUSD', 'buy', 4053.25, 4057.76, 0.01),
-    'SL, + 4.51, 451 points',
+    'SL, +4.51 USD, 451 points',
   );
 
   assert.equal(
     formatTpSlOverlayLabel('sl', 'XAUUSD', 'buy', 4053.25, 4048.74, 0.01),
-    'SL, - 4.51, 451 points',
+    'SL, -4.51 USD, 451 points',
   );
 
   assert.equal(
     formatTpSlOverlayLabel('sl', 'XAUUSD', 'sell', 4053.25, 4048.74, 0.01),
-    'SL, + 4.51, 451 points',
+    'SL, +4.51 USD, 451 points',
   );
 
   assert.equal(
     formatTpSlOverlayLabel('sl', 'XAUUSD', 'sell', 4053.25, 4057.76, 0.01),
-    'SL, - 4.51, 451 points',
+    'SL, -4.51 USD, 451 points',
   );
 });
 
@@ -322,12 +322,12 @@ test('SL/TP protection colors stay type-owned when their projected P/L signs are
   const slLine = payload.priceLines.find((line) => line.id === 'sl-inverted-protection');
   const tpLine = payload.priceLines.find((line) => line.id === 'tp-inverted-protection');
 
-  assert.equal(slLine?.labelValueText, '+ 4.51, 451 points');
+  assert.equal(slLine?.labelValueText, '+4.51 USD, 451 points');
   assert.equal(slLine?.color, TEST_CHART_COLORS.tradeStopOut);
   assert.equal(slLine?.labelSideColor, TEST_CHART_COLORS.tradeStopOut);
   assert.equal(slLine?.labelValueColor, TEST_CHART_COLORS.tradeStopOut);
 
-  assert.equal(tpLine?.labelValueText, '- 4.51, 451 points');
+  assert.equal(tpLine?.labelValueText, '-4.51 USD, 451 points');
   assert.equal(tpLine?.color, TEST_CHART_COLORS.tradeTpSl);
   assert.equal(tpLine?.labelSideColor, TEST_CHART_COLORS.tradeTpSl);
   assert.equal(tpLine?.labelValueColor, TEST_CHART_COLORS.tradeTpSl);
@@ -542,11 +542,12 @@ test('buildChartOverlayPayload updates open position labels from live bid and as
   const valueTextById = new Map(payload.priceLines.map((line: any) => [line.id, line.labelValueText]));
   const valueColorById = new Map(payload.priceLines.map((line: any) => [line.id, line.labelValueColor]));
 
-  // First buy: (61025.3 - 61000) * 0.01 - 0.01 - 0.02 = +0.223 -> +0.22 USD (BUY line blue, profit blue).
-  assert.equal(titleById.get('open-buy-live'), 'BUY 0.01, +0.22 USD');
+  // First buy: canonical floating (`profit + swap`, excluding entry commission already settled in Balance):
+  // (61025.3 - 61000) * 0.01 - 0.01 = +0.243 -> +0.24 USD (BUY line blue, profit blue).
+  assert.equal(titleById.get('open-buy-live'), 'BUY 0.01, +0.24 USD');
   assert.equal(colorById.get('open-buy-live'), LIVE_CHART_PNL_COLORS.darkCanvas.profit);
   assert.equal(sideTextById.get('open-buy-live'), 'BUY 0.01');
-  assert.equal(valueTextById.get('open-buy-live'), '+0.22 USD');
+  assert.equal(valueTextById.get('open-buy-live'), '+0.24 USD');
   assert.equal(valueColorById.get('open-buy-live'), LIVE_CHART_PNL_COLORS.darkCanvas.profit);
 
   // Second buy: (61025.3 - 61030) * 0.01 = -0.047 -> -0.05 USD (BUY line stays blue, loss value red).
@@ -710,7 +711,7 @@ test('per-tick chart labels stream live calibrated PnL matching the Trade row', 
     openTime: new Date(candles[5].time * 1000).toISOString(),
   };
 
-  // Build the patch for one tick (liveBid = 1.102 -> broker-calibrated P/L = +25.35 USD).
+  // Build the patch for one tick (liveBid = 1.102 -> canonical floating = +25.45 USD, matching Trade & Equity).
   const [patch] = buildChartOpenPositionLabelPatches({
     accountCurrency: 'USD',
     chartSymbol: 'EURUSD',
@@ -728,13 +729,12 @@ test('per-tick chart labels stream live calibrated PnL matching the Trade row', 
     showOnChart: BOTH_SIDES,
   });
 
-  assert.equal(patch?.labelValueText, '+25.35 USD');
-  assert.equal(patch?.title, 'BUY 0.10, +25.35 USD');
+  assert.equal(patch?.labelValueText, '+25.45 USD');
+  assert.equal(patch?.title, 'BUY 0.10, +25.45 USD');
 });
 
 // When the live price is missing or very old ("stale": received long ago), the label falls back to
-// the position's last known P/L, just like the Trade screen. The fake prices 9 and 10 must not be
-// used.
+// the position's last known canonical floating P/L (`profit + swap`), just like the Trade screen.
 test('cold or stale chart labels use the same position snapshot fallback as Trade', () => {
   const payload = buildChartOverlayPayload({
     accountCurrency: 'USD',
@@ -763,10 +763,10 @@ test('cold or stale chart labels use the same position snapshot fallback as Trad
     showOnChart: BOTH_SIDES,
   });
 
-  // The label shows the last known server P/L.
+  // The label shows the last known canonical floating P/L (12.5 - (-0.1) = +12.60 USD).
   const line = payload.priceLines.find((item) => item.id === 'open-stale-fallback');
-  assert.equal(line?.labelValueText, '+12.50 USD');
-  assert.equal(line?.title, 'BUY 0.10, +12.50 USD');
+  assert.equal(line?.labelValueText, '+12.60 USD');
+  assert.equal(line?.title, 'BUY 0.10, +12.60 USD');
 });
 
 // A sell position is closed at the ask (buy price). Here only the bid is known. The builder must

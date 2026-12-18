@@ -1495,9 +1495,16 @@ function RootLayout() {
       recovery.request();
     });
 
-    // Listen for network connectivity changes so reconnecting to Wi-Fi/cellular triggers session recovery.
+    // Listen for network connectivity changes so reconnecting to Wi-Fi/cellular triggers session recovery
+    // only while the app is actively foregrounded and not quiesced for an OTA reload.
     const unsubscribeNetwork = NetInfo.addEventListener((state) => {
-      if (state.isConnected === true) recovery.request();
+      if (
+        state.isConnected === true &&
+        AppState.currentState === 'active' &&
+        !isTimedFetchOtaReloadQuiesced()
+      ) {
+        recovery.request();
+      }
     });
 
     // Listen for account transitions (switching accounts) so old sockets suspend before the new session recovers.

@@ -2,6 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { memo, useEffect, useRef, useState } from 'react';
 import {
   Animated,
+  AppState,
   Easing,
   Modal,
   Platform,
@@ -91,10 +92,24 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
         duration: 850,
         easing: Easing.linear,
         useNativeDriver: true,
+        isInteraction: false,
       }),
     );
-    loop.start();
-    return () => loop.stop();
+    const syncVisibility = (state: string) => {
+      loop.stop();
+      spinAnim.setValue(0);
+      if (state === 'active') {
+        loop.reset();
+        loop.start();
+      }
+    };
+    syncVisibility(AppState.currentState);
+    const appStateSub = AppState.addEventListener('change', syncVisibility);
+    return () => {
+      appStateSub.remove();
+      loop.stop();
+      spinAnim.setValue(0);
+    };
   }, [loading, spinAnim]);
 
   const spinInterpolation = spinAnim.interpolate({

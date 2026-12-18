@@ -26,7 +26,7 @@
 // symbol names and drag keys.
 import type { PositionItem, QuoteItem } from '../../domain/tradingModels';
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../../market/quotePolicy';
-import { resolveLivePositionPnl } from '../trade/livePositionMetrics';
+import { resolveLivePositionEquityPnl } from '../trade/livePositionMetrics';
 import { normalizeChartOverlaySymbol } from './chartOverlays/symbolUtils';
 import { parseChartPositionStopDragKey } from './chartOverlays/positionStopDragKeys';
 
@@ -123,6 +123,12 @@ export function positionProfitDisplay(
     return { value: null, estimated: false };
   }
 
+  // Canonical unrealized floating P/L (`profit + swap`, excluding entry commission already
+  // settled into Balance at open) so Chart line, Trade Row, Top Header, Bottom Tab Badge,
+  // and `Equity - Balance - Credit` agree to the exact cent.
+  const commission = Number.isFinite(Number(position.commission)) ? Number(position.commission) : 0;
+  const reportedFloating = reported - commission;
+
   const liquidation = position.side === 'buy' ? quote?.bid : quote?.ask;
   const hasLiquidation =
     typeof liquidation === 'number' && Number.isFinite(liquidation) && liquidation > 0;
@@ -148,16 +154,16 @@ export function positionProfitDisplay(
     // 1. Broker-calibrated live P/L when the position snapshot moved away from entry price.
     if (hasCurrentPrice && hasOpenPrice) {
       const delta = direction * (currentPrice - openPrice);
-      const charges = (Number(position.swap) || 0) + (Number(position.commission) || 0);
+      const charges = (Number(position.swap) || 0) + commission;
       if (Math.abs(delta) > 1e-10) {
         const factor = (reported - charges) / delta;
         if (Number.isFinite(factor) && factor > 0) {
           if (liquidation === currentPrice) {
-            return { value: reported, estimated: false };
+            return { value: reportedFloating, estimated: false };
           }
 
           return {
-            value: reported + direction * (liquidation - currentPrice) * factor,
+            value: reportedFloating + direction * (liquidation - currentPrice) * factor,
             estimated: true,
           };
         }
@@ -165,22 +171,22 @@ export function positionProfitDisplay(
     }
 
     // 2. Newly opened trade at entry (currentPrice === openPrice) or uncalibrated snapshot:
-    //    stream live P/L using the exact same formula as TradePositionRow. Freshness was already
-    //    verified above against `now`, so omit timestamp re-parsing inside `resolveLivePositionPnl`.
+    //    stream live P/L using the exact same canonical formula as TradePositionRow. Freshness was
+    //    already verified above against `now`, so omit timestamp re-parsing inside `resolveLivePositionEquityPnl`.
     if (hasOpenPrice && (!hasCurrentPrice || liquidation !== currentPrice || liquidation !== openPrice)) {
       const verifiedLiveQuote = { ...quote, lastReceivedAt: undefined, lastTickAt: undefined };
-      const liveValue = resolveLivePositionPnl(position, verifiedLiveQuote, now);
+      const liveValue = resolveLivePositionEquityPnl(position, verifiedLiveQuote, now);
       if (Number.isFinite(liveValue)) {
         return {
           value: liveValue,
-          estimated: liveValue !== reported || liquidation !== currentPrice,
+          estimated: liveValue !== reportedFloating || liquidation !== currentPrice,
         };
       }
     }
   }
 
-  // Fallback to the server's last reported P/L when no fresh liquidation quote is available.
-  return { value: reported, estimated: false };
+  // Fallback to the server's last reported canonical floating P/L when no fresh quote is available.
+  return { value: reportedFloating, estimated: false };
 }
 
 /**

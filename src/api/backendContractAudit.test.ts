@@ -278,12 +278,17 @@ test('live account equity excludes already-debited entry commission (matches bac
   const equityFloating = resolveTradeEquityFloatingPnl(baseSummary.floating, positions, '200019', 200019, {
     EURUSD: { bid: 1.101, ask: 1.1011 },
   });
-  assert.equal(displayFloating, 93);
-  assert.equal(equityFloating, 98); // 100 + (-2), without double-counting -5 entry commission
+  // Canonical floating P/L across Top Header, Position Row, Bottom Tab Badge, and Equity
+  // uses `profit + swap` (100 + (-2) = 98), excluding entry commission (-5) already debited
+  // from settled Balance (9995), so `Balance + Credit + Floating === Equity` identically.
+  assert.equal(displayFloating, 98);
+  assert.equal(equityFloating, 98);
 
   const rendered = resolveRenderableTradeAccountSummary(baseSummary, displayFloating, 100, equityFloating);
   // Balance (9995 already net of -5 entry commission) + Credit (50) + (100 - 2) = 10143
+  assert.equal(rendered.floating, 98);
   assert.equal(rendered.equity, 10143);
+  assert.equal(rendered.balance + rendered.credit + rendered.floating, rendered.equity);
   assert.equal(rendered.freeMargin, 10043);
 });
 

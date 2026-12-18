@@ -45,7 +45,7 @@ import type { LoginOrder } from '../../../api/orders';
 import type { ClosedPosition } from '../../../api/positions';
 import type { PositionItem, QuoteItem } from '../../../domain/tradingModels';
 import type { ChartColorsConfig } from '../../../state/userPreferences';
-import { formatLivePositionPnl, resolveLivePositionPnl } from '../../trade/livePositionMetrics';
+import { formatLivePositionPnl, resolveLivePositionEquityPnl } from '../../trade/livePositionMetrics';
 import { formatPositionLots, positionProfitDisplay, positionControlKey, type ChartPositionScope } from '../chartPositionControls';
 import type { ChartShowOnChartSettings } from '../chartShowOnChart';
 import {
@@ -56,9 +56,16 @@ import {
 } from './markerCollections';
 import { buildChartTradeHistoryOverlay } from './tradeHistory';
 import {
+  calculatePositionTargetPnlDetails,
   formatTpSlOverlayLabel,
   formatTpSlOverlayValueLabel,
+  type TpSlProjectionOptions,
 } from './orderHelpers';
+import {
+  resolvePositionPriceToAccountPnlFactor,
+  resolveSymbolPointSize,
+  type ConversionQuotesMap,
+} from '../../../utils/currencyConversion';
 import { buildChartPositionStopDragKey } from './positionStopDragKeys';
 import { buildPendingOrderLines } from './lineBuilders';
 import {
@@ -97,6 +104,7 @@ type BuildChartOverlayPayloadInput = {
   liveBid?: number | null;
   liveAsk?: number | null;
   liveQuote?: Partial<QuoteItem>;
+  conversionQuotes?: ConversionQuotesMap;
   liveAccount?: ChartOverlayLiveAccount | null;
   accountCurrency?: string;
 
@@ -266,11 +274,12 @@ const buildOpenPositionLabelPatch = (
     return null;
   }
 
-  // Live tick-by-tick P/L for the chart trade line: uses broker-calibrated live Bid/Ask streaming
-  // when available (matching the Trade tab) and falls back to `resolveLivePositionPnl` when a newly
-  // opened fill has not yet received a server P/L snapshot.
+  // Live tick-by-tick canonical floating P/L for the chart trade line: uses broker-calibrated
+  // live Bid/Ask streaming when available (matching the Trade tab, Equity, and Bottom Tab Badge)
+  // and falls back to `resolveLivePositionEquityPnl` when a newly opened fill has not yet received
+  // a server P/L snapshot.
   const profit = positionProfitDisplay(position, liveQuote);
-  const livePnl = profit.value ?? resolveLivePositionPnl(position, liveQuote);
+  const livePnl = profit.value ?? resolveLivePositionEquityPnl(position, liveQuote);
   const currency = accountCurrency?.trim() || 'USD';
   const labelValueText = `${Number.isFinite(livePnl) ? formatLivePositionPnl(livePnl, 2) : '—'} ${currency}`;
 
@@ -422,6 +431,7 @@ export const buildChartOverlayPayload = ({
   liveBid,
   liveAsk,
   liveQuote,
+  conversionQuotes,
   showOnChart,
   showTradeHistory = true,
   chartTimeframe = 'M1',
@@ -473,7 +483,15 @@ export const buildChartOverlayPayload = ({
   const priceLines = new Map<string, ChartOverlayPriceLine>();
   buildPendingOrderLines(
     orders.filter(order => normalizeChartOverlaySymbol(order.symbol) === normalizedChartSymbol),
-    colors, sellColor, positionControlScope,
+    colors,
+    sellColor,
+    positionControlScope,
+    {
+      accountCurrency,
+      liveQuote: resolvedLiveQuote,
+      priceDigits,
+      conversionQuotes,
+    },
   ).forEach(line => addUniquePriceLine(priceLines, line));
 
   // Lines for each open trade that is shown.
@@ -520,6 +538,47 @@ export const buildChartOverlayPayload = ({
     const formatLevel = (price: number) =>
       Number.isInteger(digits) && digits! >= 0 && digits! <= 10 ? price.toFixed(digits) : String(price);
 
+    // Projection options shared by the open-position hold-drag metadata and its SL/TP lines
+    // so every line converts from symbol.profitCurrency -> accountCurrency consistently.
+    const positionProjectionOptions: TpSlProjectionOptions = {
+      accountCurrency,
+      position,
+      quote: resolvedLiveQuote,
+      digits,
+      point: resolvedLiveQuote?.point,
+      conversionQuotes,
+    };
+    const openPointSize = resolveSymbolPointSize(
+      position.symbol,
+      digits,
+      resolvedLiveQuote?.point,
+    );
+    const openDragProjection = resolvePositionPriceToAccountPnlFactor({
+      symbol: position.symbol,
+      volume: Number(position.volume),
+      accountCurrency,
+      position,
+      quote: resolvedLiveQuote,
+      entryPrice: parsedPrice,
+      targetPrice: position.side === 'sell'
+        ? (openLineLiveAsk ?? openLineLiveBid ?? parsedPrice)
+        : (openLineLiveBid ?? openLineLiveAsk ?? parsedPrice),
+      conversionQuotes,
+    });
+    const openReferencePrice = position.side === 'sell'
+      ? (openLineLiveAsk ?? openLineLiveBid ?? parsedPrice)
+      : (openLineLiveBid ?? openLineLiveAsk ?? parsedPrice);
+    const openDragMeta = openDragProjection
+      ? {
+          dragPnlFactor: openDragProjection.factor,
+          dragEntryPrice: parsedPrice,
+          dragPositionSide: position.side,
+          dragPointSize: openPointSize,
+          dragCurrency: openDragProjection.currency,
+          dragReferencePrice: openReferencePrice,
+        }
+      : {};
+
     // Data for the close/modify control on the line. Only when the chart knows the login session.
     // Modifying is turned off with a reason when the server forbids it, or when the trade id
     // cannot be sent safely as a whole number to the modify API.
@@ -562,6 +621,7 @@ export const buildChartOverlayPayload = ({
       ...(openLineLiveBid !== undefined ? { positionLiveBid: openLineLiveBid } : {}),
       ...(openLineLiveAsk !== undefined ? { positionLiveAsk: openLineLiveAsk } : {}),
       allowHoldStopDrag,
+      ...openDragMeta,
       positionControl,
     });
 
@@ -574,13 +634,22 @@ export const buildChartOverlayPayload = ({
       if (Number.isFinite(tpValue) && tpValue > 0) {
         const tpColor = colors.tradeTpSl || resolveLiveChartPnlColor(1, colors.background, '#4597FF');
 
-        // Projected profit and points at the TP price (empty when it cannot be calculated).
+        // Projected profit (converted to account currency) and points at the TP price.
+        const tpProjectionDetails = calculatePositionTargetPnlDetails({
+          symbol: position.symbol,
+          side: position.side,
+          volume: Number(position.volume),
+          entryPrice: parsedPrice,
+          targetPrice: tpValue,
+          ...positionProjectionOptions,
+        });
         const tpPointsValueLabel = formatTpSlOverlayValueLabel(
           position.symbol,
           position.side,
           parsedPrice,
           tpValue,
           Number(position.volume),
+          positionProjectionOptions,
         );
 
         addUniquePriceLine(priceLines, {
@@ -600,6 +669,7 @@ export const buildChartOverlayPayload = ({
               parsedPrice,
               tpValue,
               Number(position.volume),
+              positionProjectionOptions,
             )
             : `TP ${formatLevel(tpValue)}`,
 
@@ -609,6 +679,15 @@ export const buildChartOverlayPayload = ({
           labelSideColor: tpColor,
           labelValueColor: tpColor,
           labelPlacement: 'line',
+          ...(tpProjectionDetails ? {
+            dragPnlFactor: tpProjectionDetails.factor,
+            dragEntryPrice: parsedPrice,
+            dragPositionSide: position.side,
+            dragPointSize: tpProjectionDetails.pointSize,
+            dragCurrency: tpProjectionDetails.currency,
+            dragReferencePrice: tpProjectionDetails.referencePrice,
+            dragSelfConverted: tpProjectionDetails.selfConverted,
+          } : openDragMeta),
           positionControl,
 
           // The line is draggable only when the caller allows it and trading and modifying are not
@@ -625,13 +704,22 @@ export const buildChartOverlayPayload = ({
       if (Number.isFinite(slValue) && slValue > 0) {
         const slColor = colors.tradeStopOut || '#F23645';
 
-        // Projected loss and points at the SL price (empty when it cannot be calculated).
+        // Projected loss/profit (converted to account currency) and points at the SL price.
+        const slProjectionDetails = calculatePositionTargetPnlDetails({
+          symbol: position.symbol,
+          side: position.side,
+          volume: Number(position.volume),
+          entryPrice: parsedPrice,
+          targetPrice: slValue,
+          ...positionProjectionOptions,
+        });
         const slPointsValueLabel = formatTpSlOverlayValueLabel(
           position.symbol,
           position.side,
           parsedPrice,
           slValue,
           Number(position.volume),
+          positionProjectionOptions,
         );
 
         addUniquePriceLine(priceLines, {
@@ -651,6 +739,7 @@ export const buildChartOverlayPayload = ({
               parsedPrice,
               slValue,
               Number(position.volume),
+              positionProjectionOptions,
             )
             : `SL ${formatLevel(slValue)}`,
 
@@ -660,6 +749,15 @@ export const buildChartOverlayPayload = ({
           labelSideColor: slColor,
           labelValueColor: slColor,
           labelPlacement: 'line',
+          ...(slProjectionDetails ? {
+            dragPnlFactor: slProjectionDetails.factor,
+            dragEntryPrice: parsedPrice,
+            dragPositionSide: position.side,
+            dragPointSize: slProjectionDetails.pointSize,
+            dragCurrency: slProjectionDetails.currency,
+            dragReferencePrice: slProjectionDetails.referencePrice,
+            dragSelfConverted: slProjectionDetails.selfConverted,
+          } : openDragMeta),
           positionControl,
 
           // Draggable only when allowed and not blocked, same rule as the TP line.

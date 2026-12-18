@@ -25,11 +25,22 @@ import { resolveLiveChartPnlColor } from './livePnlColors';
  */
 import type { PriceAlert } from '../../../api/alerts';
 import type { LoginOrder } from '../../../api/orders';
-import type { PositionItem } from '../../../domain/tradingModels';
+import type { PositionItem, QuoteItem } from '../../../domain/tradingModels';
 import type { ChartColorsConfig } from '../../../state/userPreferences';
-import { buildPendingOrderLabel, formatTpSlOverlayLabel, isActivePendingOrder, normalizeOrderType } from './orderHelpers';
+import {
+  resolvePositionPriceToAccountPnlFactor,
+  type ConversionQuotesMap,
+} from '../../../utils/currencyConversion';
+import {
+  buildPendingOrderLabel,
+  formatTpSlOverlayLabel,
+  formatTpSlOverlayValueLabel,
+  isActivePendingOrder,
+  normalizeOrderType,
+  type TpSlProjectionOptions,
+} from './orderHelpers';
 import { formatPositionLots } from '../chartPositionControls';
-import { inferContractSize, normalizeChartOverlaySymbol } from './symbolUtils';
+import { normalizeChartOverlaySymbol } from './symbolUtils';
 import {
   CHART_LINE_STYLE,
   STOP_OUT_MARGIN_LEVEL_FRACTION,
@@ -37,6 +48,13 @@ import {
   type ChartOverlayLiveAccount,
   type ChartOverlayPriceLine,
 } from './types';
+
+export type PendingOrderProjectionContext = {
+  accountCurrency?: string | null;
+  liveQuote?: Partial<QuoteItem> | null;
+  priceDigits?: number | null;
+  conversionQuotes?: ConversionQuotesMap;
+};
 
 /**
  * Makes up to four lines for each still-waiting pending order: the order price, the stop-limit
@@ -49,7 +67,18 @@ export const buildPendingOrderLines = (
   colors: ChartColorsConfig,
   sellColor: string,
   scope?: import('../chartPositionControls').ChartPositionScope,
+  projectionContext?: PendingOrderProjectionContext,
 ): ChartOverlayPriceLine[] => {
+  const tpSlOptions: TpSlProjectionOptions | undefined = projectionContext
+    ? {
+      accountCurrency: projectionContext.accountCurrency,
+      quote: projectionContext.liveQuote,
+      digits: projectionContext.priceDigits ?? projectionContext.liveQuote?.digits,
+      point: projectionContext.liveQuote?.point,
+      conversionQuotes: projectionContext.conversionQuotes,
+    }
+    : undefined;
+
   return orders.reduce<ChartOverlayPriceLine[]>((accumulator, order) => {
     // Skip market orders and orders that are already filled, cancelled or expired.
     if (!isActivePendingOrder(order)) return accumulator;
@@ -127,48 +156,76 @@ export const buildPendingOrderLines = (
 
     // The order has a take profit: solid line with the projected profit as label.
     if (Number.isFinite(tpValue) && tpValue > 0) {
+      const tpColor = colors.tradeTpSl || resolveLiveChartPnlColor(1, colors.background, '#4597FF');
+      const tpValueLabel = formatTpSlOverlayValueLabel(
+        order.symbol,
+        isSell ? 'sell' : 'buy',
+        entryPrice,
+        tpValue,
+        Number(order.volume),
+        tpSlOptions,
+      );
       accumulator.push({
         id: `order-tp-${order.ticket}`,
         price: tpValue,
 
         // The user's TP/SL colour, or the profit colour that reads best on the background.
-        color: colors.tradeTpSl || resolveLiveChartPnlColor(1, colors.background, '#4597FF'),
+        color: tpColor,
         lineWidth: 1,
         lineStyle: CHART_LINE_STYLE.Solid,
         axisLabelVisible: false,
 
-        // Label such as "TP, + 25.00, 250 points", measured from the order price.
+        // Label such as "TP, +327.00 USD, 764 points", measured from the order price.
         title: formatTpSlOverlayLabel(
           'tp',
           order.symbol,
-          order.side === 'sell' ? 'sell' : 'buy',
+          isSell ? 'sell' : 'buy',
           entryPrice,
           tpValue,
           Number(order.volume),
+          tpSlOptions,
         ),
+        labelSideText: 'TP',
+        ...(tpValueLabel ? { labelValueText: tpValueLabel } : {}),
+        labelSideColor: tpColor,
+        labelValueColor: tpColor,
         labelPlacement: 'line',
       });
     }
 
     // The order has a stop loss: solid line with the projected loss as label.
     if (Number.isFinite(slValue) && slValue > 0) {
+      const slColor = colors.tradeStopOut || '#F23645';
+      const slValueLabel = formatTpSlOverlayValueLabel(
+        order.symbol,
+        isSell ? 'sell' : 'buy',
+        entryPrice,
+        slValue,
+        Number(order.volume),
+        tpSlOptions,
+      );
       accumulator.push({
         id: `order-sl-${order.ticket}`,
         price: slValue,
-        color: colors.tradeStopOut || '#F23645',
+        color: slColor,
         lineWidth: 1,
         lineStyle: CHART_LINE_STYLE.Solid,
         axisLabelVisible: false,
 
-        // Label such as "SL, - 10.00, 100 points", measured from the order price.
+        // Label such as "SL, -195.60 USD, 457 points", measured from the order price.
         title: formatTpSlOverlayLabel(
           'sl',
           order.symbol,
-          order.side === 'sell' ? 'sell' : 'buy',
+          isSell ? 'sell' : 'buy',
           entryPrice,
           slValue,
           Number(order.volume),
+          tpSlOptions,
         ),
+        labelSideText: 'SL',
+        ...(slValueLabel ? { labelValueText: slValueLabel } : {}),
+        labelSideColor: slColor,
+        labelValueColor: slColor,
         labelPlacement: 'line',
       });
     }
@@ -227,6 +284,10 @@ export const buildPotentialStopOutLine = (
   candles: ChartOverlayCandle[],
   liveAccount: ChartOverlayLiveAccount | null | undefined,
   colors: ChartColorsConfig,
+  options?: {
+    accountCurrency?: string | null;
+    conversionQuotes?: ConversionQuotesMap;
+  },
 ): ChartOverlayPriceLine | null => {
   // No open trades or no live account numbers yet.
   if (positions.length === 0 || !liveAccount) return null;
@@ -244,11 +305,21 @@ export const buildPotentialStopOutLine = (
   const lossBudget = equity - stopOutEquity;
   if (!Number.isFinite(lossBudget) || lossBudget <= 0) return null;
 
-  // Total open size in units: buys count as plus, sells as minus.
+  // Total exposure in account currency per 1.0 price move (converted from each position's
+  // quote/profit currency to account currency): buys count as plus, sells as minus.
   const totalExposure = positions.reduce((sum, position) => {
-    const contractSize = inferContractSize(position.symbol);
-    const signedVolume = position.side === 'buy' ? position.volume : -position.volume;
-    return sum + signedVolume * contractSize;
+    const resolved = resolvePositionPriceToAccountPnlFactor({
+      symbol: position.symbol,
+      volume: position.volume,
+      accountCurrency: options?.accountCurrency,
+      position,
+      entryPrice: position.openPrice,
+      targetPrice: position.currentPrice || position.openPrice,
+      conversionQuotes: options?.conversionQuotes,
+    });
+    if (!resolved || !resolved.converted) return sum;
+    const sign = position.side === 'buy' ? 1 : -1;
+    return sum + sign * resolved.factor;
   }, 0);
 
   // Buys and sells cancel out: price movement does not change the result, so there is no line.

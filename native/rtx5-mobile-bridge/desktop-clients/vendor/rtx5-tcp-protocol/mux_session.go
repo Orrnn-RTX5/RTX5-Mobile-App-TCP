@@ -85,12 +85,13 @@ type rpcChunk struct {
 }
 
 type wsTunnelStream struct {
-	id      uint32
-	ackCh   chan WSOpenAckMeta
-	msgCh   chan wsFrameMsg
-	closed  atomic.Bool
+	id        uint32
+	ackCh     chan WSOpenAckMeta
+	msgCh     chan wsFrameMsg
+	closed    atomic.Bool
 	closeOnce sync.Once
-	doneCh  chan struct{}
+	doneCh    chan struct{}
+	conn      atomic.Pointer[websocket.Conn]
 }
 
 type wsFrameMsg struct {
@@ -207,6 +208,9 @@ func (s *MuxSession) Close() error {
 	s.closeOnce.Do(func() {
 		close(s.doneCh)
 		err = s.tunnel.Close()
+		if s.httpClient != nil {
+			s.httpClient.CloseIdleConnections()
+		}
 
 		s.rpcMu.Lock()
 		for id, w := range s.rpcWaiters {
@@ -295,10 +299,29 @@ func (s *MuxSession) MeasurePingRTT(timeout time.Duration) (float64, error) {
 	}
 }
 
+func (ws *wsTunnelStream) attachConn(conn *websocket.Conn) {
+	if ws == nil || conn == nil {
+		return
+	}
+	ws.conn.Store(conn)
+	if ws.closed.Load() {
+		now := time.Now()
+		_ = conn.SetWriteDeadline(now)
+		_ = conn.SetReadDeadline(now)
+		_ = conn.Close()
+	}
+}
+
 func (ws *wsTunnelStream) closeLocal() {
 	ws.closeOnce.Do(func() {
 		ws.closed.Store(true)
 		close(ws.doneCh)
+		if conn := ws.conn.Load(); conn != nil {
+			now := time.Now()
+			_ = conn.SetWriteDeadline(now)
+			_ = conn.SetReadDeadline(now)
+			_ = conn.Close()
+		}
 	})
 }
 
@@ -1057,6 +1080,8 @@ func (s *MuxSession) handleInboundWSOpen(sid uint32, payload []byte) {
 }
 
 func (s *MuxSession) bridgeWebSocketPump(wsConn *websocket.Conn, stream *wsTunnelStream) {
+	setConnNoSigPipe(wsConn.UnderlyingConn())
+	stream.attachConn(wsConn)
 	if tc, ok := wsConn.UnderlyingConn().(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
 		tcpBufSize := 256 * 1024
@@ -1070,10 +1095,16 @@ func (s *MuxSession) bridgeWebSocketPump(wsConn *websocket.Conn, stream *wsTunne
 	var wsWriteMu sync.Mutex
 
 	wsConn.SetPingHandler(func(appData string) error {
+		if stream.closed.Load() {
+			return nil
+		}
 		_ = s.tunnel.WriteMuxFrame(FrameWSPing, stream.id, FlagNone, []byte(appData))
 		return nil
 	})
 	wsConn.SetPongHandler(func(appData string) error {
+		if stream.closed.Load() {
+			return nil
+		}
 		_ = s.tunnel.WriteMuxFrame(FrameWSPong, stream.id, FlagNone, []byte(appData))
 		return nil
 	})
@@ -1085,9 +1116,22 @@ func (s *MuxSession) bridgeWebSocketPump(wsConn *websocket.Conn, stream *wsTunne
 	go func() {
 		defer wg.Done()
 		for {
+			if stream.closed.Load() {
+				_ = wsConn.Close()
+				return
+			}
 			select {
 			case msg := <-stream.msgCh:
+				if stream.closed.Load() {
+					_ = wsConn.Close()
+					return
+				}
 				wsWriteMu.Lock()
+				if stream.closed.Load() {
+					wsWriteMu.Unlock()
+					_ = wsConn.Close()
+					return
+				}
 				var werr error
 				switch msg.frameType {
 				case FrameWSMsgText:

@@ -53,8 +53,15 @@
 // Import helper that substitutes pinned hostnames for contract-v3 brokers when raw IPs appear
 import { withPinnedBrokerEndpoints } from '../config/pinnedBrokerEndpoints';
 
-// Import latency-instrumented fetch wrapper for timeout and telemetry tracking
-import { timedFetch } from '../utils/apiLatency';
+// Import latency-instrumented fetch wrapper, lifecycle suspension checks, and
+// the bounded loopback bridge readiness wait used after a transient refusal.
+import {
+  isAbortOrLifecycleSuspensionError,
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+  timedFetch,
+} from '../utils/apiLatency';
+import { waitForLoopbackBridgeReady } from '../utils/loopbackBridgeReady';
 import { emitTcpBrokerSwitched } from '../state/tcpBrokerSwitchEvents';
 import {
   invalidatePrewarmedTcpBridgeStatus,
@@ -1482,32 +1489,57 @@ type AdditionalBrokerDirectoryFetch = Readonly<{
 const fetchBrokerDirectoryRawFromBase = async (
   baseUrl: string,
 ): Promise<unknown> => {
+  // Single directory request carrying the shared broker.servers latency label.
+  const requestServers = () => timedFetch(`${baseUrl}/broker/servers`, {
+    headers: { accept: 'application/json' },
+  }, {
+    label: 'broker.servers',
+    method: 'GET',
+    endpoint: '/broker/servers',
+    source: 'broker',
+    timeoutMs: BROKER_SERVERS_TIMEOUT_MS,
+  });
+
   let response: Response;
   try {
     // Request `/broker/servers` from the directory base URL with a 10s timeout
-    response = await timedFetch(`${baseUrl}/broker/servers`, {
-      headers: { accept: 'application/json' },
-    }, {
-      label: 'broker.servers',
-      method: 'GET',
-      endpoint: '/broker/servers',
-      source: 'broker',
-      timeoutMs: BROKER_SERVERS_TIMEOUT_MS,
-    });
-  } catch (networkError) {
-    // Convert AbortError / TimeoutError into a user-friendly timeout error message
-    if (networkError instanceof Error && (networkError.name === 'AbortError' || networkError.name === 'TimeoutError')) {
+    response = await requestServers();
+  } catch (firstError) {
+    // A loopback bridge that is still waking up can refuse the very first
+    // connection. Wait briefly for the local bridge to accept connections
+    // and retry once before giving up, unless this failure is a lifecycle
+    // suspension (backgrounded app or OTA reload quiesce) that stays fast-fail.
+    const isLifecycleSuspended = isAbortOrLifecycleSuspensionError(firstError)
+      || isTimedFetchBackgroundSuspended()
+      || isTimedFetchOtaReloadQuiesced();
+    let networkError: unknown = firstError;
+    let retriedResponse: Response | null = null;
+    if (isLoopbackOriginUrl(baseUrl) && !isLifecycleSuspended) {
+      try {
+        await waitForLoopbackBridgeReady(baseUrl);
+        retriedResponse = await requestServers();
+      } catch (retryError) {
+        networkError = retryError;
+      }
+    }
+
+    if (!retriedResponse) {
+      // Convert AbortError / TimeoutError into a user-friendly timeout error message
+      if (networkError instanceof Error && (networkError.name === 'AbortError' || networkError.name === 'TimeoutError')) {
+        throw new BrokerConfigError(
+          0,
+          'Broker list request timed out. Please check your connection and try again.',
+        );
+      }
+
+      // Convert other errors into a network error message
       throw new BrokerConfigError(
         0,
-        'Broker list request timed out. Please check your connection and try again.',
+        'Network error — unable to load broker list. Please check your connection.',
       );
     }
 
-    // Convert other fetch errors into a network error message
-    throw new BrokerConfigError(
-      0,
-      'Network error — unable to load broker list. Please check your connection.',
-    );
+    response = retriedResponse;
   }
 
   // Handle non-2xx HTTP responses from the directory server
@@ -1883,10 +1915,17 @@ const mergeAdditionalBrokerDirectory = (
 const brokerDirectoryReadCache = createBrokerDirectoryReadCache<BrokerDirectoryResult>(30_000);
 const additionalBrokerDirectoryReadCache = createBrokerDirectoryReadCache<AdditionalBrokerDirectoryFetch>(30_000);
 
+// After a deferred (background) loopback warmup of the remote Super Admin
+// directory fails, default reads skip re-warming for this long so a slow or
+// unauthorized (401) Super Admin is not hammered on every guest startup.
+const ADDITIONAL_DIRECTORY_DEFERRED_FAILURE_COOLDOWN_MS = 60_000;
+const additionalDirectoryDeferredFailureAt = new Map<string, number>();
+
 /** Test seam; cached records are process-local and never stored as routing authority. */
 export const __clearBrokerDirectoryReadCacheForTests = () => {
   brokerDirectoryReadCache.clear();
   additionalBrokerDirectoryReadCache.clear();
+  additionalDirectoryDeferredFailureAt.clear();
   __clearSuperAdminBrokerLogoCacheForTests();
 };
 
@@ -1928,45 +1967,65 @@ export async function getBrokerDirectory(
     ),
   );
 
-  // When the embedded loopback bridge already serves the entire broker list
-  // (`ADDITIONAL_BROKER_DIRECTORY_IDS.length === 0`) and the caller did not
-  // request a forced logo refresh, never block Guest startup / directory reads
-  // on a remote HTTPS SuperAdmin logo round-trip. Apply cached logos if warm,
-  // otherwise warm them asynchronously in the background.
-  const canDeferLoopbackLogos =
-    isPrimaryLoopback &&
-    ADDITIONAL_BROKER_DIRECTORY_IDS.length === 0 &&
-    !forceRefresh;
+  // When the primary directory is the embedded loopback bridge, never block
+  // guest startup on the remote Super Admin directory, even when extra
+  // broker IDs are allowlisted for it: warm it in the background and use any
+  // already-cached copy immediately. A failed background warmup enters a
+  // short cooldown so default reads do not hammer a slow or unauthorized
+  // Super Admin. Forced refreshes and non-loopback primaries keep the
+  // existing parallel await-both behavior.
+  const canDeferLoopbackAdditional = isPrimaryLoopback && !forceRefresh;
 
-  const cachedLoopbackAdditional =
-    shouldFetchAdditional && canDeferLoopbackLogos
-      ? additionalBrokerDirectoryReadCache.peek(ADDITIONAL_BROKER_DIRECTORY_BASE_URL)
-      : null;
+  let primary: BrokerDirectoryResult;
+  let additional: AdditionalBrokerDirectoryFetch | null;
 
-  // The independent, approved public origins can load together. Waiting for
-  // primary first added its entire network round trip to the search popup.
-  // Handle optional rejection immediately even if primary is still pending.
-  const additionalRequest = shouldFetchAdditional
-    ? (canDeferLoopbackLogos
-      ? (() => {
-        if (!cachedLoopbackAdditional) {
-          void additionalBrokerDirectoryReadCache.read(
-            ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
-            () => fetchAdditionalBrokerDirectoryAndLogos(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
-            true,
-          ).catch(() => null);
-        }
-        return Promise.resolve(cachedLoopbackAdditional);
-      })()
-      : additionalBrokerDirectoryReadCache.read(
+  if (shouldFetchAdditional && canDeferLoopbackAdditional) {
+    const cachedLoopbackAdditional = additionalBrokerDirectoryReadCache.peek(ADDITIONAL_BROKER_DIRECTORY_BASE_URL);
+    const lastDeferredFailureAt = additionalDirectoryDeferredFailureAt.get(ADDITIONAL_BROKER_DIRECTORY_BASE_URL);
+    const inDeferredFailureCooldown = lastDeferredFailureAt !== undefined
+      && Date.now() - lastDeferredFailureAt < ADDITIONAL_DIRECTORY_DEFERRED_FAILURE_COOLDOWN_MS;
+
+    if (!cachedLoopbackAdditional && !inDeferredFailureCooldown) {
+      void additionalBrokerDirectoryReadCache.read(
         ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
         () => fetchAdditionalBrokerDirectoryAndLogos(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
         true,
-      ).catch(() => null))
-    : null;
+      ).then((res) => {
+        additionalDirectoryDeferredFailureAt.delete(ADDITIONAL_BROKER_DIRECTORY_BASE_URL);
+        return res;
+      }).catch(() => {
+        additionalDirectoryDeferredFailureAt.set(ADDITIONAL_BROKER_DIRECTORY_BASE_URL, Date.now());
+        return null;
+      });
+    }
 
-  const primary = await primaryRequest;
-  const additional = await additionalRequest;
+    primary = await primaryRequest;
+
+    // The loopback primary already lists brokers, so the deferred remote
+    // directory must not delay this result. Only an empty loopback list
+    // falls back to awaiting the allowlisted secondary directory.
+    additional = primary.selectableServers.length > 0 || ADDITIONAL_BROKER_DIRECTORY_IDS.length === 0
+      ? cachedLoopbackAdditional
+      : await additionalBrokerDirectoryReadCache.read(
+        ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
+        () => fetchAdditionalBrokerDirectoryAndLogos(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
+        true,
+      ).catch(() => null);
+  } else {
+    // The independent, approved public origins can load together. Waiting for
+    // primary first added its entire network round trip to the search popup.
+    // Handle optional rejection immediately even if primary is still pending.
+    const additionalRequest = shouldFetchAdditional
+      ? additionalBrokerDirectoryReadCache.read(
+        ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
+        () => fetchAdditionalBrokerDirectoryAndLogos(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
+        true,
+      ).catch(() => null)
+      : null;
+
+    primary = await primaryRequest;
+    additional = await additionalRequest;
+  }
 
   // Primary remains mandatory and authoritative; optional discovery only
   // contributes explicitly allowed rows after the normal endpoint validation.

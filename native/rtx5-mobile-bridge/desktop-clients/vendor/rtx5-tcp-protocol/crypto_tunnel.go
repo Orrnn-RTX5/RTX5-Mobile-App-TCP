@@ -357,7 +357,11 @@ func (t *TunnelConn) SetDeadline(deadline time.Time) error {
 
 func (t *TunnelConn) Close() error {
 	t.closed.Store(true)
-	return t.raw.Close()
+	if t.raw != nil {
+		_ = t.raw.SetDeadline(time.Now())
+		return t.raw.Close()
+	}
+	return nil
 }
 
 const (
@@ -428,6 +432,9 @@ func (t *TunnelConn) sealMuxFrameInto(
 // WriteMuxFrame encrypts and writes [FrameType(1B) || StreamID(4B) || Flags(1B) || Payload]
 // inside an AES-256-GCM frame protected by a strictly monotonic 96-bit nonce and AAD header binding.
 func (t *TunnelConn) WriteMuxFrame(frameType uint8, streamID uint32, flags uint8, payload []byte) error {
+	if t.closed.Load() {
+		return net.ErrClosed
+	}
 	overhead := t.txAEAD.Overhead()
 	plainLen := 6 + len(payload)
 	if plainLen+overhead > MaxEncryptedFrameBytes {
@@ -438,6 +445,9 @@ func (t *TunnelConn) WriteMuxFrame(frameType uint8, streamID uint32, flags uint8
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 
+	if t.closed.Load() {
+		return net.ErrClosed
+	}
 	if t.txSeq == ^uint64(0) {
 		return ErrNonceExhausted
 	}
@@ -475,6 +485,9 @@ func (t *TunnelConn) WriteMuxFramesBatch(items []MuxFrameBatchItem) error {
 	if len(items) == 0 {
 		return nil
 	}
+	if t.closed.Load() {
+		return net.ErrClosed
+	}
 
 	const maxInt = int(^uint(0) >> 1)
 	overhead := t.txAEAD.Overhead()
@@ -494,6 +507,9 @@ func (t *TunnelConn) WriteMuxFramesBatch(items []MuxFrameBatchItem) error {
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 
+	if t.closed.Load() {
+		return net.ErrClosed
+	}
 	if ^uint64(0)-t.txSeq < uint64(len(items)) {
 		return ErrNonceExhausted
 	}

@@ -69,6 +69,9 @@ export type LiveQuoteSnapshot = Partial<QuoteItem> & {
   // fallback shown until the live REST volume lands; deliberately kept separate
   // from volume/volumeSource so it never feeds the refetch logic.
   cachedVolume?: number;
+  /** True when the broker returned explicit null/dead quotes (e.g. bid: null, ask: null while tradeMode="full"). */
+  quoteUnavailable?: boolean;
+  quoteUnavailableReason?: string;
 };
 
 const MS_PER_UTC_DAY = 86_400_000;
@@ -212,8 +215,44 @@ export const hasDisplayableLiveQuotePrice = (
   quote: Partial<QuoteItem> | undefined,
 ): boolean =>
   !!quote &&
+  quote.quoteUnavailable !== true &&
   toFiniteNumber(quote.bid) !== undefined &&
   toFiniteNumber(quote.ask) !== undefined;
+
+/**
+ * Records an explicit dead/null quote response from the broker (e.g. `USOIL` returning
+ * `bid: null, ask: null` while `enabled: true, tradeMode: "full"`), so UI surfaces can
+ * distinguish "broker has no live feed for this symbol" from generic loading/missing state
+ * without overwriting any already-valid live price.
+ */
+export const buildUnavailableQuoteSnapshot = (
+  rawSymbol: string,
+  reason: string,
+  previous: LiveQuoteSnapshot | undefined,
+  updateSeq: number,
+  now = Date.now(),
+): LiveQuoteSnapshot | undefined => {
+  const symbol = normalizeSymbol(rawSymbol);
+  if (!symbol) return previous;
+  if (hasDisplayableLiveQuotePrice(previous)) {
+    return previous;
+  }
+
+  return {
+    ...(previous ?? {}),
+    symbol,
+    bid: undefined,
+    ask: undefined,
+    transport: 'rest_snapshot',
+    tradable: false,
+    stale: true,
+    degraded: true,
+    quoteUnavailable: true,
+    quoteUnavailableReason: reason,
+    lastReceivedAt: now,
+    updateSeq,
+  };
+};
 
 /**
  * Builds the first snapshot for a symbol from a quote that is already saved in the app's trading
@@ -497,6 +536,8 @@ export const applyLiveQuoteTickToSnapshot = (
   next.marketState = tick.marketState;
   next.degraded = tick.degraded;
   next.degradationReason = tick.degradationReason;
+  delete next.quoteUnavailable;
+  delete next.quoteUnavailableReason;
 
   // Identity and age information sent with the tick.
   next.sequence = tick.sequence;

@@ -20,6 +20,10 @@ import {
   setConnectionNetworkOnline,
   subscribeConnectionLatency,
 } from '../state/connectionLatency';
+import {
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+} from '../utils/apiLatency';
 import { interactionLifecycle } from '../utils/interactionLifecycle';
 import {
   isOfflineNetwork,
@@ -72,7 +76,9 @@ const triggerSharedProbe = (
     !sharedOnline ||
     isOfflineNetwork() ||
     !interactionLifecycle.isForeground() ||
-    !isAppStateForeground(sharedAppState)
+    !isAppStateForeground(sharedAppState) ||
+    isTimedFetchBackgroundSuspended() ||
+    isTimedFetchOtaReloadQuiesced()
   ) {
     return Promise.resolve();
   }
@@ -121,8 +127,10 @@ const acquireSharedTcpStatusLifecycle = (
     });
 
     sharedAppStateSub = AppState.addEventListener('change', (nextState) => {
-      // On iOS, ignore brief 'inactive' overlays (alerts, Face ID, Control Center).
+      // On iOS, ignore brief 'inactive' overlays (alerts, Face ID, Control Center),
+      // but cancel any pending resume stagger timer so swipe-home never fires a late probe.
       if (Platform.OS === 'ios' && nextState === 'inactive') {
+        clearSharedResumeProbeTimer();
         return;
       }
       sharedAppState = nextState;

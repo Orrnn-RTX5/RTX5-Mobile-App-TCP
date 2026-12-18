@@ -72,10 +72,12 @@ import { getMarketOrderBurstRemainingMs, isMarketOrderBurstActive } from '../../
 import { deferUntilAndroidKeyboardGlideSettled, isAndroidKeyboardGlidePaused } from '../../ui/components/androidKeyboardGlideState';
 import { isIosScrollPaused, subscribeIosScrollPause } from '../../utils/iosScrollPauseState';
 import { registerExecutionQuoteReader } from '../../market/executionQuoteSource';
+import { registerConversionQuotesReader, type ConversionQuoteLike } from '../../utils/currencyConversion';
 import { markQuoteSnapshotUnavailable, QuoteSnapshotContinuity } from './quoteSnapshotContinuity';
 import {
   applyLiveQuoteTickToSnapshot,
   buildInitialLiveQuoteSnapshot,
+  buildUnavailableQuoteSnapshot,
   getQuoteFreshnessAnchor,
   hasDisplayableLiveQuotePrice,
   isQuoteStatusExecutable,
@@ -723,6 +725,39 @@ export const getCurrentLiveQuoteSnapshot = (
   symbol: string,
 ): LiveQuoteSnapshot | undefined => resolveSnapshot(normalizeQuoteSymbolKey(symbol));
 
+/**
+ * Returns a point-in-time map of all live quote snapshots in the active broker
+ * scope merged with `useTradingState.quotes` (live snapshots take precedence).
+ * Used for cross-currency conversion (e.g. NZDUSD for EURNZD SL/TP previews)
+ * and close-position multi-key quote lookup.
+ */
+export const getAllCurrentLiveQuoteSnapshots = (): Record<string, ConversionQuoteLike | undefined> => {
+  const namespace = synchronizeQuoteSnapshotScope();
+  const result: Record<string, ConversionQuoteLike | undefined> = {};
+
+  // Seed with persisted/Zustand quotes for the active scope first.
+  const storeQuotes = useTradingState.getState().quotes;
+  for (const [sym, quote] of Object.entries(storeQuotes)) {
+    if (quote) {
+      result[sym] = quote;
+    }
+  }
+
+  // Overlay fresher in-memory live websocket/REST snapshots for the active scope.
+  if (namespace) {
+    const prefix = `${namespace}|`;
+    for (const [key, snapshot] of snapshotsBySymbol.entries()) {
+      if (!snapshot || !key.startsWith(prefix)) continue;
+      const symbolKey = snapshot.symbol || key.slice(prefix.length);
+      result[symbolKey] = snapshot;
+    }
+  }
+
+  return result;
+};
+
+registerConversionQuotesReader(getAllCurrentLiveQuoteSnapshots);
+
 // Lets the order-sending code (which lives outside the UI) read prices from this store. It only
 // answers for the session it asks about; for any other session it returns nothing.
 registerExecutionQuoteReader((namespace, symbol) => (
@@ -1128,8 +1163,42 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
     now,
   );
 
-  // The row could not be read (for example no price): ignore it.
+  // The row could not be read (for example no price or explicit bid: null, ask: null).
+  // When the broker explicitly returns null/missing bid/ask for a symbol with no valid live
+  // price yet (e.g. `USOIL` with `tradeMode="full"` and dead LP feed), record a `quoteUnavailable`
+  // marker so Order Ticket / Chart clearly surface "No live price feed" instead of hammering orders.
   if (!normalized.ok) {
+    if (normalized.reason === 'no_quote' || normalized.reason === 'missing_bid_ask') {
+      const record = payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? (payload as Record<string, unknown>)
+        : null;
+      const explicitNullBidAsk =
+        normalized.reason === 'no_quote' ||
+        (record !== null && (record.bid === null || record.ask === null || record.Bid === null || record.Ask === null));
+      if (explicitNullBidAsk) {
+        const namespace = synchronizeQuoteSnapshotScope();
+        if (namespace) {
+          const existing = resolveSnapshot(requestedSymbol);
+          if (!hasDisplayableLiveQuotePrice(existing)) {
+            const unavailable = buildUnavailableQuoteSnapshot(
+              requestedSymbol,
+              normalized.reason,
+              existing,
+              ++updateSeq,
+              now,
+            );
+            if (unavailable) {
+              getSnapshotKeys(requestedSymbol).forEach((key) => {
+                const scopedKey = scopeQuoteSnapshotKey(key);
+                if (!scopedKey) return;
+                snapshotsBySymbol.set(scopedKey, unavailable);
+                scheduleSymbolNotification(scopedKey, false);
+              });
+            }
+          }
+        }
+      }
+    }
     return false;
   }
 
@@ -1706,15 +1775,23 @@ const hasBackendQuoteVolume = (snapshot: LiveQuoteSnapshot | undefined): boolean
   snapshot?.volumeSource === 'backend' && normalizeQuoteVolume(snapshot?.volume) !== undefined;
 
 // Decides whether a symbol should be asked for over REST: its price is old or missing, or it has
-// no server volume yet.
+// no server volume yet. For symbols whose broker feed explicitly returned null/dead quotes (e.g.
+// USOIL with bid: null, ask: null), back off REST polling to `LIVE_QUOTE_STALE_MS` (15s) instead
+// of hammering `/quotes` every 2s; live WS ticks still recover immediately at 0ms.
 const needsRestQuoteSnapshot = (symbol: string, now = Date.now()): boolean => {
+  const snapshot = resolveSnapshot(symbol);
+  if (snapshot?.quoteUnavailable === true) {
+    const freshnessAnchor = getQuoteFreshnessAnchor(snapshot);
+    return freshnessAnchor === undefined || now - freshnessAnchor > LIVE_QUOTE_STALE_MS;
+  }
+
   if (isRestQuotePriceStale(symbol, now)) {
     return true;
   }
 
   // A single REST request may backfill display-only volume; it never becomes a
   // high-frequency live-price loop.
-  return !hasBackendQuoteVolume(resolveSnapshot(symbol));
+  return !hasBackendQuoteVolume(snapshot);
 };
 
 // Asks the server once for the given symbols with GET /quotes?symbols=A,B,C and stores the

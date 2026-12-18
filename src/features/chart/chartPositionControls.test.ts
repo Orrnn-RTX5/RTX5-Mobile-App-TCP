@@ -175,12 +175,13 @@ test('P/L uses fresh BUY Bid and SELL Ask ticks for calibrated and newly opened 
   const quote = {bid:1.102,ask:1.103,lastReceivedAt:10_000};
   const buy = positionProfitDisplay(position,quote,10_100);
   assert.equal(buy.estimated,true);
-  assert.ok(Math.abs(buy.value! - 25.35) < 1e-8);
+  // Canonical floating P/L (`profit + swap`, excluding -0.10 entry commission settled in Balance) = 25.45
+  assert.ok(Math.abs(buy.value! - 25.45) < 1e-8);
 
   const sell = {...position,side:'sell' as const,openPrice:1.104,currentPrice:1.103};
   const result = positionProfitDisplay(sell,{...quote,ask:1.102},10_100);
   assert.equal(result.estimated,true);
-  assert.ok(Math.abs(result.value! - 25.35) < 1e-8);
+  assert.ok(Math.abs(result.value! - 25.45) < 1e-8);
 
   // Newly opened position sitting at entry (`currentPrice === openPrice`, `pnl: 0`) streams live on the first tick.
   const newlyOpened = {...position,currentPrice:position.openPrice,pnl:0,swap:0,commission:0};
@@ -188,22 +189,26 @@ test('P/L uses fresh BUY Bid and SELL Ask ticks for calibrated and newly opened 
   assert.equal(freshBuy.estimated,true);
   assert.ok(Math.abs(freshBuy.value! - 0.6) < 1e-8);
 
-  assert.deepEqual(positionProfitDisplay(position,{...quote,stale:true},10_100),{value:12.5,estimated:false});
-  assert.deepEqual(positionProfitDisplay(position,quote,100_000),{value:12.5,estimated:false});
+  assert.deepEqual(positionProfitDisplay(position,{...quote,stale:true},10_100),{value:12.6,estimated:false});
+  assert.deepEqual(positionProfitDisplay(position,quote,100_000),{value:12.6,estimated:false});
   assert.deepEqual(positionProfitDisplay({...position,pnl:NaN},quote,10_100),{value:null,estimated:false});
   assert.equal(positionProfitDisplay(position,{ask:1.102,lastReceivedAt:10_000},10_100).estimated,false);
 });
 
 // For currencies, yen pairs, gold, silver, crypto and indices, the TP label uses the shared
-// formatter (or the price with the right number of digits), and the lines sit at exact prices.
+// formatter (with broker precision & currency conversion), and the lines sit at exact prices.
 test('entry and protection prices use broker precision across asset classes; lot steps preserve actual remaining volume', () => {
   for (const [symbol,price,digits] of [['EURUSD',1.10017,5],['GBPUSD',1.24567,5],['USDJPY',149.123,3],
     ['XAUUSD',2711.123,3],['XAGUSD',31.1234,4],['BTCUSD',61000.12,2],['US30',42001.5,1]] as const) {
-    const p = {...position,symbol,openPrice:price,tp:price+1,sl:price-1};
+    const p = {...position,symbol,openPrice:price,currentPrice:price,pnl:0,swap:0,commission:0,tp:price+1,sl:price-1};
     const payload = overlay([p],{chartSymbol:symbol,priceDigits:digits,positionControlScope:{...scope,symbol}});
     assert.equal(
       payload.priceLines.find(line=>line.id.startsWith('tp-'))?.labelValueText,
-      formatTpSlOverlayValueLabel(symbol, 'buy', price, price + 1, p.volume) || (price+1).toFixed(digits),
+      formatTpSlOverlayValueLabel(symbol, 'buy', price, price + 1, p.volume, {
+        accountCurrency: 'EUR',
+        position: p,
+        digits,
+      }) || (price+1).toFixed(digits),
     );
 
     assert.equal(payload.priceLines.find(line=>line.id.startsWith('tp-'))?.price,price+1);
@@ -214,8 +219,8 @@ test('entry and protection prices use broker precision across asset classes; lot
   assert.equal(formatPositionLots(0.003,0.001),'0.003'); assert.equal(formatPositionLots(1.25,0.25),'1.25');
   assert.equal(formatPositionLots(0.003,0.01),'0.003'); assert.equal(formatPositionLots(2,1),'2');
 
-  // With no account currency known, the label uses USD.
-  assert.equal(overlay([position],{accountCurrency:undefined}).priceLines.find(line=>line.id.startsWith('open-'))?.labelValueText,'+12.50 USD');
+  // With no account currency known, the label uses USD (and canonical floating 12.5 - (-0.1) = +12.60 USD).
+  assert.equal(overlay([position],{accountCurrency:undefined}).priceLines.find(line=>line.id.startsWith('open-'))?.labelValueText,'+12.60 USD');
 });
 
 // "Reverse" closes the position and then opens the opposite trade.

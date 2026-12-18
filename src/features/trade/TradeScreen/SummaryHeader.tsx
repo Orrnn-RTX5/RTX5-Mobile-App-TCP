@@ -40,7 +40,7 @@ import type { TradeScreenStyles } from './styles';
 
 // The iPhone look of this summary: plain rows instead of cards, and the floating profit/loss in
 // the screen's top bar.
-import { TradeIosSummaryDetails, publishTradeIosHeadline } from './TradeIosLayout';
+import { TradeIosSummaryDetails, getTradeIosHeadline, publishTradeIosHeadline } from './TradeIosLayout';
 import type { AccountSummary as ApiAccountSummary } from '../../../api/account';
 import { formatMarginLevel } from '../../../api/account';
 
@@ -738,9 +738,9 @@ export const TradeSummaryHeader = React.memo(({
     [onIosHeroLayout],
   );
 
-  // iPhone look: the top bar sits above this component in the tree, so it cannot read the context
-  // below. Hand it the latest floating profit/loss instead. This component still holds the
-  // screen's only live-account subscription.
+  // Publish the canonical live floating P/L to the top bar AND the bottom Trade tab badge
+  // so Top Header, Equity, Position Rows, and Bottom Tab Badge display the exact same
+  // tick-synchronized number with zero 500ms lag whenever the Trade tab is active.
   const accountFloating = account.floating;
   const accountCurrency = account.currency;
   const openPositionCount = positions.length;
@@ -751,8 +751,17 @@ export const TradeSummaryHeader = React.memo(({
       floating: accountFloating,
       currency: accountCurrency || 'USD',
       hasOpenPositions: openPositionCount > 0,
+      active,
     });
-  }, [accountCurrency, accountFloating, iosPlain, openPositionCount]);
+  }, [accountCurrency, accountFloating, active, iosPlain, openPositionCount]);
+
+  React.useEffect(() => () => {
+    const current = getTradeIosHeadline();
+    publishTradeIosHeadline({
+      ...current,
+      active: false,
+    });
+  }, []);
 
   // iPhone look: no pinned card. The list (with its plain account rows) is all that is drawn.
   if (iosPlain) {

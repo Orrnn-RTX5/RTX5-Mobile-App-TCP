@@ -16,8 +16,9 @@
 
 // Types for positions, colours and the "show on chart" settings, the shared overlay builder, and
 // the type of one price line drawn by the chart preview.
-import type { PositionItem } from '../../domain/tradingModels';
+import type { PositionItem, QuoteItem } from '../../domain/tradingModels';
 import type { ChartColorsConfig } from '../../state/userPreferences';
+import type { ConversionQuotesMap } from '../../utils/currencyConversion';
 import type { ChartShowOnChartSettings } from './chartShowOnChart';
 import { buildChartOverlayPayload } from './chartOverlays';
 import type { PreviewOverlayPriceLine } from './preview/LiveChartPreview.native';
@@ -33,6 +34,10 @@ export type BuildAuxiliaryChartTradeOverlayPriceLinesInput = Readonly<{
   sellColor: string;
   liveBid: number | null;
   liveAsk: number | null;
+  liveQuote?: Partial<QuoteItem>;
+  accountCurrency?: string;
+  priceDigits?: number;
+  conversionQuotes?: ConversionQuotesMap;
   showOnChart: ChartShowOnChartSettings;
   extraPriceLines?: readonly PreviewOverlayPriceLine[];
 }>;
@@ -50,6 +55,10 @@ export const buildAuxiliaryChartTradeOverlayPriceLines = ({
   sellColor,
   liveBid,
   liveAsk,
+  liveQuote,
+  accountCurrency,
+  priceDigits,
+  conversionQuotes,
   showOnChart,
   extraPriceLines = [],
 }: BuildAuxiliaryChartTradeOverlayPriceLinesInput): readonly PreviewOverlayPriceLine[] => {
@@ -63,6 +72,10 @@ export const buildAuxiliaryChartTradeOverlayPriceLines = ({
     sellColor,
     liveBid,
     liveAsk,
+    liveQuote,
+    accountCurrency,
+    priceDigits,
+    conversionQuotes,
     showOnChart,
     activeTool: 'none',
     allowPositionStopDragging: false,

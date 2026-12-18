@@ -208,9 +208,16 @@ export function GuestFlowHost() {
       !visible &&
       (normalizedTargetBrokerId === 'achiever' || failedGuestBrokersRef.current.has(normalizedTargetBrokerId));
 
-    const candidates = isAutoSelectedDeadGuestBroker
+    const exactCandidates = isAutoSelectedDeadGuestBroker
       ? []
       : directory.data.selectableServers.filter(row => row.broker_id === targetBrokerId);
+
+    // Persisted broker IDs can differ only by casing (for example a saved
+    // `Orrnn` versus the loopback directory's `orrnn`), so fall back to a
+    // case-insensitive match when the exact filter finds nothing.
+    const candidates = exactCandidates.length > 0 || isAutoSelectedDeadGuestBroker || !normalizedTargetBrokerId
+      ? exactCandidates
+      : directory.data.selectableServers.filter(row => row.broker_id.trim().toLowerCase() === normalizedTargetBrokerId);
 
     const selected =
       candidates.find(row => row.market_api_url === (context?.apiBase ?? activeSelection?.session.apiBase)) ??
@@ -226,6 +233,9 @@ export function GuestFlowHost() {
         if (startupBroker) {
           startupBrokerSelectionAttempted.current = true;
           void selectGuestBroker(startupBroker).catch(error => {
+            // A transient startup failure must not permanently block the
+            // automatic guest broker selection on the next directory read.
+            startupBrokerSelectionAttempted.current = false;
             setLocalError(error instanceof Error ? error.message : 'Broker selection could not be completed.');
           });
         }
@@ -239,11 +249,56 @@ export function GuestFlowHost() {
 
       // Restoring a saved selection also finishes startup.
       startupBrokerSelectionAttempted.current = true;
-      if (context?.brokerId === verified.brokerId && context.configVersion === verified.configVersion && context.apiBase === verified.apiBase && context.extendedApiBase === verified.extendedApiBase && context.feedWsBase === verified.feedWsBase && context.feedBrokerId === verified.feedBrokerId && context.feedStatusUrl === verified.feedStatusUrl && context.endpoints.tradeWsBase === verified.endpoints.tradeWsBase && context.endpoints.servicesDomain === verified.endpoints.servicesDomain) return;
+
+      // Keep guest preferences pointed at the verified broker even when the
+      // public context already matches, so guest market data can start now.
+      const syncGuestPreferenceBroker = () => {
+        const prefs = useUserPreferences.getState();
+        if (!prefs.isLoggedIn && !captureActiveBrokerSession() && prefs.brokerId !== verified.brokerId && typeof prefs.setBrokerConnection === 'function') {
+          prefs.setBrokerConnection(verified.brokerId, '', selected.logo_url ?? '');
+        }
+      };
+
+      if (context?.brokerId === verified.brokerId && context.configVersion === verified.configVersion && context.apiBase === verified.apiBase && context.extendedApiBase === verified.extendedApiBase && context.feedWsBase === verified.feedWsBase && context.feedBrokerId === verified.feedBrokerId && context.feedStatusUrl === verified.feedStatusUrl && context.endpoints.tradeWsBase === verified.endpoints.tradeWsBase && context.endpoints.servicesDomain === verified.endpoints.servicesDomain) {
+        syncGuestPreferenceBroker();
+        return;
+      }
+
+      const isLoopbackGuestBroker = !isLoggedIn
+        && !captureActiveBrokerSession()
+        && (verified.apiBase.includes('127.0.0.1:18404') || selected.server_url?.includes('127.0.0.1:18404'))
+        && typeof switchTcpBroker === 'function';
+
+      if (isLoopbackGuestBroker) {
+        // Retarget the local TCP bridge and wait (bounded) before exposing
+        // the new public context, so the first instruments, quotes, and
+        // feed requests never race the bridge teardown and redial.
+        let cancelled = false;
+        void (async () => {
+          const controller = typeof AbortController === 'function' ? new AbortController() : null;
+          const timer = controller && typeof setTimeout === 'function'
+            ? setTimeout(() => { try { controller.abort(); } catch { /* ignore abort errors */ } }, 1500)
+            : null;
+          try {
+            await switchTcpBroker(selected, controller?.signal);
+          } catch {
+            // Best effort: a slow or failed bridge switch must not block guest selection forever.
+          } finally {
+            if (timer !== null && typeof clearTimeout === 'function') clearTimeout(timer);
+          }
+          if (!cancelled) {
+            setPublicBrokerContext(selected);
+            syncGuestPreferenceBroker();
+          }
+        })();
+        return () => { cancelled = true; };
+      }
+
       if (!isLoggedIn && !captureActiveBrokerSession() && typeof switchTcpBroker === 'function') {
         void switchTcpBroker(selected);
       }
       setPublicBrokerContext(selected);
+      syncGuestPreferenceBroker();
     } catch (error) { setPublicBrokerContext(null); setLocalError(error instanceof Error ? error.message : 'Invalid broker configuration.'); }
   }, [directory.data, brokerId, context, isLoggedIn, visible, brokerPickerVisible]);
 

@@ -2,6 +2,7 @@ package clientcore
 
 import (
 	"encoding/binary"
+	"io"
 	"net/http"
 	"runtime"
 	"strings"
@@ -183,6 +184,10 @@ func (c *DesktopClient) handleServerControlFrame(_ *rtx5tcp.MuxSession, frameTyp
 // serveLocalBinaryMarketStream streams raw fixed-width 48-byte BinaryTicks (0x21) and 64-byte BinaryCandles (0x22)
 // directly into WebView2 / Chromium ReadableStreamDefaultReader<Uint8Array> with ZERO WebSockets and ZERO JSON.
 func (c *DesktopClient) serveLocalBinaryMarketStream(w http.ResponseWriter, r *http.Request) {
+	if c.suspended.Load() {
+		http.Error(w, "mobile bridge suspended", http.StatusServiceUnavailable)
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok || c.binHub == nil {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
@@ -239,6 +244,9 @@ func (c *DesktopClient) serveLocalBinaryMarketStream(w http.ResponseWriter, r *h
 	bytesSent := 0
 	const chunk = 64
 	for start := 0; start < len(snaps); start += chunk {
+		if c.suspended.Load() || sub.closed.Load() {
+			return
+		}
 		end := start + chunk
 		if end > len(snaps) {
 			end = len(snaps)
@@ -253,6 +261,9 @@ func (c *DesktopClient) serveLocalBinaryMarketStream(w http.ResponseWriter, r *h
 		}
 	}
 	if bytesSent < 1024 {
+		if c.suspended.Load() || sub.closed.Load() {
+			return
+		}
 		// Pad initial flush past browser 1KB stream threshold with a 0x00 no-op binary frame
 		pad := make([]byte, 1028)
 		pad[0] = 0x00
@@ -270,8 +281,14 @@ func (c *DesktopClient) serveLocalBinaryMarketStream(w http.ResponseWriter, r *h
 
 	drainPrio := func() (wrote bool, err error) {
 		for {
+			if c.suspended.Load() || sub.closed.Load() {
+				return wrote, io.EOF
+			}
 			select {
 			case pkt := <-sub.prioCh:
+				if c.suspended.Load() || sub.closed.Load() {
+					return wrote, io.EOF
+				}
 				if _, werr := w.Write(pkt); werr != nil {
 					return wrote, werr
 				}
@@ -284,6 +301,9 @@ func (c *DesktopClient) serveLocalBinaryMarketStream(w http.ResponseWriter, r *h
 
 	ctxDone := r.Context().Done()
 	for {
+		if c.suspended.Load() || sub.closed.Load() {
+			return
+		}
 		if wrote, err := drainPrio(); err != nil {
 			return
 		} else if wrote {
@@ -296,6 +316,9 @@ func (c *DesktopClient) serveLocalBinaryMarketStream(w http.ResponseWriter, r *h
 		case <-sub.doneCh:
 			return
 		case pkt := <-sub.prioCh:
+			if c.suspended.Load() || sub.closed.Load() {
+				return
+			}
 			if _, err := w.Write(pkt); err != nil {
 				return
 			}
@@ -304,6 +327,9 @@ func (c *DesktopClient) serveLocalBinaryMarketStream(w http.ResponseWriter, r *h
 			}
 			flusher.Flush()
 		case pkt := <-sub.ch:
+			if c.suspended.Load() || sub.closed.Load() {
+				return
+			}
 			if _, err := drainPrio(); err != nil {
 				return
 			}
@@ -334,6 +360,9 @@ func (c *DesktopClient) serveLocalBinaryMarketStream(w http.ResponseWriter, r *h
 			}
 			flusher.Flush()
 		case <-keepAlive.C:
+			if c.suspended.Load() || sub.closed.Load() {
+				return
+			}
 			if _, err := w.Write(noopPing); err != nil {
 				return
 			}

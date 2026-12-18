@@ -109,8 +109,40 @@ export const isLocalTcpBridgeBreadcrumb = (
   const url = breadcrumb?.data?.url;
   return (
     typeof url === 'string' &&
-    (url.startsWith('http://127.0.0.1:18404') || url.startsWith('http://localhost:18404'))
+    (url.startsWith('http://127.0.0.1:18404') ||
+      url.startsWith('http://localhost:18404') ||
+      url.startsWith('http://127.0.0.1:18414') ||
+      url.startsWith('http://localhost:18414'))
   );
+};
+
+// Strips null/undefined entries recursively from plain context maps before they
+// cross the native JNI/ObjC bridge (`ReadableNativeMap` / `NSDictionary`).
+export const sanitizeSentryContext = (
+  context: Record<string, unknown>,
+  depth = 0,
+): Record<string, unknown> => {
+  const result: Record<string, unknown> = {};
+  if (!context || typeof context !== 'object' || depth > 4) {
+    return result;
+  }
+  for (const [key, value] of Object.entries(context)) {
+    if (typeof key !== 'string' || key.length === 0 || value === null || value === undefined) {
+      continue;
+    }
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      continue;
+    }
+    if (typeof value === 'object' && !Array.isArray(value)) {
+      const nested = sanitizeSentryContext(value as Record<string, unknown>, depth + 1);
+      if (Object.keys(nested).length > 0) {
+        result[key] = nested;
+      }
+      continue;
+    }
+    result[key] = value;
+  }
+  return result;
 };
 
 let sentryInitialized = false;
@@ -137,6 +169,10 @@ export const ensureSentryInitialized = (): void => {
       enableAppStartTracking: false,
       enableStallTracking: false,
       enableAutoSessionTracking: false,
+      // Disable native iOS NSURLSession swizzling for HTTP breadcrumbs so internal
+      // loopback 127.0.0.1:18404/18414 requests never bypass JS `beforeBreadcrumb`
+      // filtering or add extra native URLSession instrumentation overhead.
+      enableNetworkBreadcrumbs: false,
       sendClientReports: false,
       maxBreadcrumbs: 25,
       sendDefaultPii: false,
@@ -177,7 +213,7 @@ export const ensureSentryInitialized = (): void => {
       const win = Dimensions.get('window');
       const platformConstants = (Platform.constants ?? {}) as Record<string, unknown>;
       Sentry.setTag('device_tier', lowEnd ? 'low' : 'standard');
-      Sentry.setContext('rtx5_device', {
+      Sentry.setContext('rtx5_device', sanitizeSentryContext({
         platform: Platform.OS,
         osVersion:
           Platform.OS === 'android'
@@ -200,7 +236,7 @@ export const ensureSentryInitialized = (): void => {
         fontScale: Number.isFinite(win?.fontScale) ? win.fontScale : null,
         deviceTier: lowEnd ? 'low' : 'standard',
         otaVersion: APP_DISPLAY_VERSION,
-      });
+      }));
     } catch {
       // Never let optional device context enrichment disrupt startup.
     }
@@ -229,11 +265,14 @@ export const captureErrorBoundaryException = (error: Error, errorInfo: ErrorInfo
   ensureSentryInitialized();
 
   Sentry.withScope((scope) => {
-    scope.setContext('react', {
+    const reactContext = sanitizeSentryContext({
       componentStack: errorInfo.componentStack
         ? redactSensitiveString(errorInfo.componentStack)
         : null,
     });
+    if (Object.keys(reactContext).length > 0) {
+      scope.setContext('react', reactContext);
+    }
     Sentry.captureException(createRedactedError(error));
   });
 };
@@ -250,10 +289,12 @@ export const captureSentryException = (
 
   Sentry.withScope((scope) => {
     if (context && Object.keys(context).length > 0) {
-      scope.setContext(
-        'rtx5',
+      const sanitized = sanitizeSentryContext(
         redactDiagnosticValue(context) as Record<string, unknown>,
       );
+      if (Object.keys(sanitized).length > 0) {
+        scope.setContext('rtx5', sanitized);
+      }
     }
     const normalizedError =
       error instanceof Error

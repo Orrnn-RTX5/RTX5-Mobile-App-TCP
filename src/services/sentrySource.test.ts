@@ -52,6 +52,7 @@ test('src/services/sentry.ts initializes Sentry with secret redaction, dev isola
   assert.match(sentrySource, /enableNativeFramesTracking:\s*false/);
   assert.match(sentrySource, /enableAppStartTracking:\s*false/);
   assert.match(sentrySource, /enableStallTracking:\s*false/);
+  assert.match(sentrySource, /enableNetworkBreadcrumbs:\s*false/);
   assert.match(sentrySource, /sendDefaultPii:\s*false/);
   assert.match(
     sentrySource,
@@ -172,6 +173,7 @@ test('src/services/sentry.ts filters TurboModuleContext and drops local TCP brid
   assert.equal(opts.enableNativeFramesTracking, false);
   assert.equal(opts.enableAppStartTracking, false);
   assert.equal(opts.enableStallTracking, false);
+  assert.equal((opts as { enableNetworkBreadcrumbs?: boolean }).enableNetworkBreadcrumbs, false);
 
   assert.equal(typeof opts.integrations, 'function');
   const filtered = opts.integrations!([
@@ -198,6 +200,13 @@ test('src/services/sentry.ts filters TurboModuleContext and drops local TCP brid
     opts.beforeBreadcrumb!({
       category: 'xhr',
       data: { url: 'http://localhost:18404/api/tcp-client/status' },
+    }),
+    null,
+  );
+  assert.equal(
+    opts.beforeBreadcrumb!({
+      category: 'fetch',
+      data: { url: 'http://127.0.0.1:18414/__rtx5_binary_order' },
     }),
     null,
   );

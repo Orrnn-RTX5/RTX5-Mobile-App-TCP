@@ -19,7 +19,11 @@ import { apiJsonClient, commitApiJson } from './apiClient';
 import { StaleBrokerSessionError, type BrokerApiJsonResponse } from './brokerApi';
 
 // Import active broker session provenance capture to bind requests to the current account and token generation.
-import { captureActiveBrokerSessionProvenance } from '../state/activeBrokerSession';
+import { captureActiveBrokerSession, captureActiveBrokerSessionProvenance } from '../state/activeBrokerSession';
+
+// Import the bounded loopback bridge readiness wait and lifecycle suspension check.
+import { isLoopbackBridgeUrl, waitForLoopbackBridgeReady } from '../utils/loopbackBridgeReady';
+import { isAbortOrLifecycleSuspensionError } from '../utils/apiLatency';
 
 // Import symbol normalization utilities for human-readable error labels.
 import { normalizeQuoteSymbolKey, normalizeSymbol } from '../domain/symbols';
@@ -67,8 +71,27 @@ export async function fetchInstrumentCatalogResponse(
   const key = `${cacheNamespace}:${provenance.credentialGeneration}:${provenance.credentialIdentity}`;
   let request = catalogRequests.get(key);
   if (!request) {
-    // Issue a single authenticated GET request to `/instruments`.
-    request = apiJsonClient<unknown>('/instruments');
+    // Issue a single authenticated GET request to `/instruments`. A loopback
+    // bridge session first waits briefly for the local bridge to accept
+    // connections, and retries once after another readiness wait when the
+    // first attempt fails for a non-abort, still-current-session reason.
+    // Non-loopback sessions go straight to the request with no extra calls.
+    request = (async () => {
+      const apiBase = captureActiveBrokerSession()?.session.apiBase ?? '';
+      if (!isLoopbackBridgeUrl(apiBase)) {
+        return apiJsonClient<unknown>('/instruments');
+      }
+
+      await waitForLoopbackBridgeReady(apiBase);
+      try {
+        return await apiJsonClient<unknown>('/instruments');
+      } catch (error) {
+        if (isAbortOrLifecycleSuspensionError(error)) throw error;
+        if (captureActiveBrokerSessionProvenance()?.cacheNamespace !== cacheNamespace) throw error;
+        await waitForLoopbackBridgeReady(apiBase);
+        return apiJsonClient<unknown>('/instruments');
+      }
+    })();
     catalogRequests.set(key, request);
     const ownedRequest = request;
 

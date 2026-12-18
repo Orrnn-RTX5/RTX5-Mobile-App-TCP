@@ -284,6 +284,31 @@ const loadNetworkQualitySafe = (): LazyNetworkQualityModule | null => {
   }
 };
 
+type LazyApiLatencyModule = {
+  isTimedFetchBackgroundSuspended?: () => boolean;
+  isTimedFetchOtaReloadQuiesced?: () => boolean;
+};
+
+const loadApiLatencySafe = (): LazyApiLatencyModule | null => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('../../utils/apiLatency') as LazyApiLatencyModule;
+  } catch {
+    return null;
+  }
+};
+
+const isBrokerRealtimeLifecycleSuspended = (isSuspended: boolean): boolean => {
+  if (isSuspended || AppState.currentState === 'background') {
+    return true;
+  }
+  const apiLatency = loadApiLatencySafe();
+  return Boolean(
+    apiLatency?.isTimedFetchBackgroundSuspended?.() ||
+    apiLatency?.isTimedFetchOtaReloadQuiesced?.(),
+  );
+};
+
 const HEARTBEAT_PING_INTERVAL_MS = 20_000;
 const HEARTBEAT_PING_INTERVAL_LOW_BANDWIDTH_MS = 25_000;
 const HEARTBEAT_PONG_TIMEOUT_LOW_BANDWIDTH_MS = 25_000;
@@ -3124,7 +3149,8 @@ class BrokerRealtimeService {
     this.netInfoUnsubscribe = netInfo.addEventListener((nextState) => {
       loadNetworkQualitySafe()?.updateNetworkQualityFromNetInfo?.(nextState);
       if (
-        this.isSuspended ||
+        isBrokerRealtimeLifecycleSuspended(this.isSuspended) ||
+        AppState.currentState !== 'active' ||
         !this.shouldReconnect ||
         nextState?.isConnected !== true ||
         !isActiveBrokerSessionCurrent(identity)
@@ -3212,6 +3238,13 @@ class BrokerRealtimeService {
 
     // Run the code below again and again on the adaptive heartbeat cadence.
     this.heartbeatInterval = setInterval(() => {
+      // Never write heartbeat pings onto a loopback/remote socket while background-suspended
+      // or OTA-quiesced (protects iOS against reclaimed-socket SIGPIPE if lifecycle lags).
+      if (isBrokerRealtimeLifecycleSuspended(this.isSuspended)) {
+        this.stopHeartbeat();
+        return;
+      }
+
       // The session is not current any more: close the socket quietly.
       if (!isActiveBrokerSessionCurrent(identity)) {
         this.teardownSocket();
@@ -3320,8 +3353,11 @@ class BrokerRealtimeService {
   // SECTION 6.13: SMALL HELPERS OF THE CLASS
   // -------------------------------------------------------------------------
 
-  // Sends one message to the server, but only when the socket is open.
+  // Sends one message to the server, but only when the socket is open and foregrounded.
   private send(message: Record<string, unknown>): void {
+    if (isBrokerRealtimeLifecycleSuspended(this.isSuspended)) {
+      return;
+    }
     // The socket is open: turn the message object into JSON text and send it.
     if (this.ws?.readyState === WebSocket.OPEN) {
       if (message.action === 'ping') {
@@ -3342,7 +3378,13 @@ class BrokerRealtimeService {
           : WS_PONG_TIMEOUT_MS;
         this.pongTimeout = setTimeout(() => {
           this.pongTimeout = null;
-          if (this.ws !== socket || this.lastDataTime > pingTime) return;
+          if (
+            this.ws !== socket ||
+            this.lastDataTime > pingTime ||
+            isBrokerRealtimeLifecycleSuspended(this.isSuspended)
+          ) {
+            return;
+          }
           if (monotonicNow() - startedAt < pongTimeoutMs - 50) return;
           try {
             socket.close(4000, 'WebSocket heartbeat timeout');

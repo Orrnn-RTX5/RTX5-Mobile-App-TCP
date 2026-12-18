@@ -56,6 +56,7 @@ import type { PositionItem, QuoteItem } from '../../domain/tradingModels';
 import {
   quoteActionBlockMessage,
   recordBlockedPriceAction,
+  resolveClosePositionQuoteAvailability,
   resolveSessionQuoteActionAvailability,
   type ExecutableQuoteInput,
 } from '../../market/quoteIntegrity';
@@ -332,13 +333,32 @@ function resolveFreshestClosePosition(position: PositionItem): PositionItem {
   return liveMatch ?? state?.positionSnapshots?.[targetId] ?? position;
 }
 
-// Picks the fresher quote between the caller's React snapshot and the live socket store.
+// Picks the fresher quote across the live socket store, tradingState quotes (exact or
+// normalized symbol), and the caller's React snapshot so close previews never miss a tick.
 function resolveFreshestCloseQuote(
   symbol: string,
   fallbackQuote: ExecutableQuoteInput | null | undefined,
 ): ExecutableQuoteInput | null | undefined {
   const latestMap = getLatestLiveSymbolQuotes([symbol]);
-  const latest = latestMap?.[symbol];
+  let latest: ExecutableQuoteInput | undefined = latestMap?.[symbol];
+
+  if (!latest) {
+    const storeQuotes = useTradingState.getState().quotes;
+    if (storeQuotes) {
+      latest = storeQuotes[symbol];
+      if (!latest) {
+        const cleaned = symbol.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+        for (const [key, candidate] of Object.entries(storeQuotes)) {
+          if (!candidate) continue;
+          if (key.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') === cleaned) {
+            latest = candidate;
+            break;
+          }
+        }
+      }
+    }
+  }
+
   if (!latest) return fallbackQuote;
   if (!fallbackQuote) return latest;
 
@@ -349,7 +369,16 @@ function resolveFreshestCloseQuote(
     : fallbackQuote;
 }
 
-// Computes exact remaining floating P/L across currently open positions using live quotes.
+const evaluateCloseQuoteAvailability = (
+  quote: ExecutableQuoteInput | null | undefined,
+  now = Date.now(),
+) =>
+  typeof resolveClosePositionQuoteAvailability === 'function'
+    ? resolveClosePositionQuoteAvailability(quote, now)
+    : resolveSessionQuoteActionAvailability(quote, now);
+
+// Computes exact remaining canonical floating P/L (`profit + swap`, matching Equity & Top Header)
+// across currently open positions using live quotes.
 export function computeRemainingOpenFloating(
   remainingPositions: PositionItem[],
   quotesOverride?: Record<string, Partial<QuoteItem> | undefined>,
@@ -359,7 +388,7 @@ export function computeRemainingOpenFloating(
   const latestQuotes = getLatestLiveSymbolQuotes(remainingSymbols);
   const mergedQuotes = quotesOverride ? { ...latestQuotes, ...quotesOverride } : latestQuotes;
 
-  return sumLivePositionPnl(remainingPositions, mergedQuotes);
+  return sumLivePositionEquityPnl(remainingPositions, mergedQuotes);
 }
 
 // Computes remaining equity-basis floating P/L (`profit + swap`, excluding entry commission
@@ -715,8 +744,9 @@ export async function closePositionConfirmed(position: PositionItem, options: Re
   assertLiveOrdersAllowed('ui:closePositionConfirmed');
   const freshPosition = resolveFreshestClosePosition(position);
   const effectiveQuote = resolveFreshestCloseQuote(freshPosition.symbol, options.quote);
-  // Validate that we have a fresh executable quote, a numeric ticket ID, and a live trading session.
-  const availability = resolveSessionQuoteActionAvailability(effectiveQuote, Date.now());
+  // Risk-reducing closes are never blocked by transient client quote gaps; only block
+  // unauthenticated sessions or explicitly closed/halted markets.
+  const availability = evaluateCloseQuoteAvailability(effectiveQuote, Date.now());
   if (!availability.allowed) throw new Error(quoteActionBlockMessage(availability));
   if (!isValidCloseTicket(freshPosition.id)) throw new Error('This position has no valid broker ticket.');
   const capture = captureActiveBrokerSession();
@@ -901,8 +931,9 @@ export function closePositionImmediately(
   const freshPosition = resolveFreshestClosePosition(position);
   const effectiveQuote = resolveFreshestCloseQuote(freshPosition.symbol, options.quote);
 
-  // Block closing if market quotes are missing or stale so we do not submit blind.
-  const quoteAvailability = resolveSessionQuoteActionAvailability(effectiveQuote, Date.now());
+  // Risk-reducing closes are never blocked by transient client quote gaps; only block
+  // unauthenticated sessions or explicitly closed/halted markets.
+  const quoteAvailability = evaluateCloseQuoteAvailability(effectiveQuote, Date.now());
   if (!quoteAvailability.allowed) {
     recordBlockedPriceAction('close_position_flow', quoteAvailability);
     const feedback = createFrontendTradingError(
@@ -1215,10 +1246,11 @@ export function closeBulkPositionsImmediately(
     return;
   }
 
-  // Guard 3: Refuse blind execution if any affected symbol lacks a fresh executable quote.
+  // Guard 3: Risk-reducing bulk closes only block on unauthenticated sessions or
+  // explicitly closed/halted markets — never on transient local quote blips.
   const now = Date.now();
   for (const position of affectedPositions) {
-    const availability = resolveSessionQuoteActionAvailability(liveQuotes[position.symbol], now);
+    const availability = evaluateCloseQuoteAvailability(liveQuotes[position.symbol], now);
     if (!availability.allowed) {
       recordBlockedPriceAction('bulk_position_operation', availability);
       const feedback = createFrontendTradingError(

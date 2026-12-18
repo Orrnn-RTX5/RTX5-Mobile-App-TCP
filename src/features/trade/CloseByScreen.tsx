@@ -25,7 +25,11 @@ import {
 } from '../../api/tradingErrors';
 import { useInvestorReadOnlySession, blockInvestorTradeAction } from '../../hooks/useInvestorReadOnlySession';
 import { useTranslation } from '../../i18n/useTranslation';
-import { quoteActionBlockMessage, recordBlockedPriceAction } from '../../market/quoteIntegrity';
+import {
+  quoteActionBlockMessage,
+  recordBlockedPriceAction,
+  resolveClosePositionQuoteAvailability,
+} from '../../market/quoteIntegrity';
 import { invalidateSessionQueryRoots } from '../../query/authenticatedQueryScope';
 import {
   captureActiveBrokerSessionProvenance,
@@ -43,7 +47,7 @@ import { formatBackendPrice } from '../../utils/backendPrice';
 import { fmt } from '../../utils/format';
 import { safeRouterBack } from '../../utils/navigation';
 import { useExecutableQuote } from '../quotes/useExecutableQuote';
-import { resolveLivePositionPnl, resolveLivePositionPrice } from './livePositionMetrics';
+import { resolveLivePositionEquityPnl, resolveLivePositionPrice } from './livePositionMetrics';
 import { requestOrrnnDemoTradeAuth } from './tradeAuthPrompt';
 import { findPositionById, positionPairCandidates } from './tradeFlow';
 import { hideTradePositionActionHost } from './tradePositionActionHostController';
@@ -133,11 +137,17 @@ export function CloseByScreen({
 
   const {
     quote: executableQuote,
-    availability: quoteAvailability,
-    getCurrentAvailability,
   } = useExecutableQuote(
     sourcePosition?.symbol ?? '',
     themeActive && Boolean(sourcePosition?.symbol),
+  );
+  const quoteAvailability = useMemo(
+    () => resolveClosePositionQuoteAvailability(executableQuote),
+    [executableQuote],
+  );
+  const getCurrentCloseByAvailability = useCallback(
+    () => resolveClosePositionQuoteAvailability(executableQuote, Date.now()),
+    [executableQuote],
   );
 
   const getLivePrice = (position: typeof sourcePosition) => {
@@ -147,7 +157,7 @@ export function CloseByScreen({
 
   const getLivePnl = (position: typeof sourcePosition) => {
     if (!position) return 0;
-    return resolveLivePositionPnl(position, executableQuote);
+    return resolveLivePositionEquityPnl(position, executableQuote);
   };
 
   const [selectedPairId, setSelectedPairId] = useState<string>('');
@@ -205,7 +215,7 @@ export function CloseByScreen({
       return null;
     }
 
-    const currentQuoteAvailability = getCurrentAvailability();
+    const currentQuoteAvailability = getCurrentCloseByAvailability();
     if (!currentQuoteAvailability.allowed) {
       recordBlockedPriceAction('close_position', currentQuoteAvailability);
       setSubmitError(
@@ -229,7 +239,7 @@ export function CloseByScreen({
     }
 
     return { actionProvenance };
-  }, [getCurrentAvailability, numericLogin, sourcePosition?.symbol, t]);
+  }, [getCurrentCloseByAvailability, numericLogin, sourcePosition?.symbol, t]);
 
   const syncAfterCloseBy = useCallback(async (
     actionProvenance: NonNullable<ReturnType<typeof captureActiveBrokerSessionProvenance>>,

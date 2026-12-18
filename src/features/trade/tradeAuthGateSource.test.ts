@@ -164,7 +164,7 @@ test('order ticket and position mutations guard before validation or API calls',
 
   const quickClose = readSource('src/features/trade/closePositionFlow.ts');
   const closeHandler = sourceBetween(quickClose, 'export function closePositionImmediately', '\n}');
-  assertGuardBefore(closeHandler, 'resolveSessionQuoteActionAvailability');
+  assertGuardBefore(closeHandler, 'evaluateCloseQuoteAvailability');
   assertGuardBefore(closeHandler, 'positionsApi');
 
   const bulk = readSource('src/features/trade/BulkOperationScreen.tsx');
@@ -179,7 +179,7 @@ test('order ticket and position mutations guard before validation or API calls',
     '// Inactive retained layers',
   );
 
-  assertGuardBefore(closeSubmit, 'getCurrentAvailability');
+  assertGuardBefore(closeSubmit, 'getCurrentCloseAvailability');
   assertGuardBefore(closeSubmit, 'positionsApi.closePosition');
 
   const modifyScreen = readSource('src/features/trade/ModifyPositionScreen.tsx');

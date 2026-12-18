@@ -41,7 +41,7 @@ function harness() {
     '../../state/tradingState':{useTradingState:{getState:()=>({account:null,setAccount:()=>{}})}},
     '../../state/positionsMapper':{isRenderablePositionSymbol:(s:string)=>Boolean(s)},
     '../../state/positionsState':{usePositionsState:{getState:()=>({positions:[],recordClosedPosition:()=>{},finishOptimisticClose:(id:unknown)=>removed.push(id)})}},
-    '../../market/quoteIntegrity':{resolveSessionQuoteActionAvailability:()=>({allowed:true}),quoteActionBlockMessage:()=>'',recordBlockedPriceAction:()=>{}},
+    '../../market/quoteIntegrity':{resolveSessionQuoteActionAvailability:()=>({allowed:true}),resolveClosePositionQuoteAvailability:()=>({allowed:true}),quoteActionBlockMessage:()=>'',recordBlockedPriceAction:()=>{}},
     '../../state/activeBrokerSession':{captureActiveBrokerSession:()=>({credentials:{accessToken:'mock-native-token'},session:{accountLogin:'1'}}),
       captureActiveBrokerSessionProvenance:()=>({cacheNamespace:'scope',identity:{accountLogin:'1'}}),
       getActiveBrokerSessionProvenance:()=>({cacheNamespace:'scope',identity:{accountLogin:'1'}}),

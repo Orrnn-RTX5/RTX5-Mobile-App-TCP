@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
+  AppState,
   BackHandler,
   Easing,
   Platform,
@@ -79,6 +80,7 @@ const CompanyWebViewPane: React.FC<{
   const [canGoBack, setCanGoBack] = useState(false);
 
   const webViewRef = useRef<WebView | null>(null);
+  const pendingProcessTerminationRef = useRef(false);
   const spinValue = useRef(new Animated.Value(0)).current;
   const spinLoopRef = useRef<Animated.CompositeAnimation | null>(null);
 
@@ -101,30 +103,44 @@ const CompanyWebViewPane: React.FC<{
     setCanGoBack(false);
   }, [resolvedUrl]);
 
-  // Smooth continuous icon rotation while loading
+  // Smooth continuous icon rotation while loading (paused whenever AppState !== 'active'
+  // so iOS/Android never keep a native CADisplayLink / Choreographer loop ticking in background)
   useEffect(() => {
-    if (loading && active) {
+    if (!loading || !active) {
+      spinLoopRef.current?.stop();
+      spinLoopRef.current = null;
       spinValue.setValue(0);
-      const loop = Animated.loop(
-        Animated.timing(spinValue, {
-          toValue: 1,
-          duration: 850,
-          easing: Easing.linear,
-          useNativeDriver: true,
-        }),
-      );
-      spinLoopRef.current = loop;
-      loop.start();
-      return () => {
-        loop.stop();
-        spinLoopRef.current = null;
-      };
+      return undefined;
     }
 
-    spinLoopRef.current?.stop();
-    spinLoopRef.current = null;
-    spinValue.setValue(0);
-    return undefined;
+    const loop = Animated.loop(
+      Animated.timing(spinValue, {
+        toValue: 1,
+        duration: 850,
+        easing: Easing.linear,
+        useNativeDriver: true,
+        isInteraction: false,
+      }),
+    );
+    spinLoopRef.current = loop;
+
+    const syncVisibility = (state: string) => {
+      loop.stop();
+      spinValue.setValue(0);
+      if (state === 'active') {
+        loop.reset();
+        loop.start();
+      }
+    };
+
+    syncVisibility(AppState.currentState);
+    const appStateSub = AppState.addEventListener('change', syncVisibility);
+    return () => {
+      appStateSub.remove();
+      loop.stop();
+      spinLoopRef.current = null;
+      spinValue.setValue(0);
+    };
   }, [loading, active, spinValue]);
 
   const spinTransform = useMemo(
@@ -175,8 +191,32 @@ const CompanyWebViewPane: React.FC<{
   );
 
   const handleProcessTerminated = useCallback(() => {
+    // Never unmount/tear down WKWebView while backgrounded: defer recovery until
+    // foreground return so iOS suspension never triggers in-process WebKit/JSC teardown.
+    if (AppState.currentState !== 'active') {
+      pendingProcessTerminationRef.current = true;
+      return;
+    }
+    pendingProcessTerminationRef.current = false;
     setLoadError('Page renderer interrupted');
   }, []);
+
+  // Recover a background-terminated Company WebView cleanly once the app returns to foreground.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && pendingProcessTerminationRef.current) {
+        pendingProcessTerminationRef.current = false;
+        if (resolvedUrl) {
+          setLoadError(null);
+          setCanGoBack(false);
+          setReloadNonce((n) => n + 1);
+        } else {
+          setLoadError('Page renderer interrupted');
+        }
+      }
+    });
+    return () => sub.remove();
+  }, [resolvedUrl]);
 
   const handleNavigationStateChange = useCallback((navState: WebViewNavigation) => {
     setCanGoBack(Boolean(navState.canGoBack));
@@ -333,6 +373,7 @@ const CompanyWebViewPane: React.FC<{
             setSupportMultipleWindows={false}
             allowsBackForwardNavigationGestures
             pullToRefreshEnabled
+            androidLayerType="none"
             onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
             onLoadEnd={handleLoadEnd}
             onError={handleError}

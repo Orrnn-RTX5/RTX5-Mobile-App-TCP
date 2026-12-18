@@ -99,7 +99,11 @@ import {
 } from '../../api/tradingErrors';
 import { hideTradePositionActionHost } from './tradePositionActionHostController';
 import { useExecutableQuote } from '../quotes/useExecutableQuote';
-import { quoteActionBlockMessage, recordBlockedPriceAction } from '../../market/quoteIntegrity';
+import {
+  quoteActionBlockMessage,
+  recordBlockedPriceAction,
+  resolveClosePositionQuoteAvailability,
+} from '../../market/quoteIntegrity';
 import {
   captureActiveBrokerSessionProvenance,
   isActiveBrokerSessionProvenanceCurrent,
@@ -269,12 +273,22 @@ export function ClosePositionScreen({
   // Subscribe to live Bid/Ask quotes for this symbol and compute the real-time closing price and Floating P/L.
   const {
     quote: executableQuote,
-    availability: quoteAvailability,
-    getCurrentAvailability,
   } = useExecutableQuote(position?.symbol ?? '', themeActive && Boolean(position?.symbol));
 
+  // Closing an open position is risk-reducing and executes on the server's authoritative live
+  // price — never disable the Close button due to a transient local quote hiccup.
+  const quoteAvailability = useMemo(
+    () => resolveClosePositionQuoteAvailability(executableQuote),
+    [executableQuote],
+  );
+  const getCurrentCloseAvailability = useCallback(
+    () => resolveClosePositionQuoteAvailability(executableQuote, Date.now()),
+    [executableQuote],
+  );
+
   const livePrice = position ? resolveLivePositionPrice(position, executableQuote) : 0;
-  const livePnl = position ? resolveLivePositionPnl(position, executableQuote) : 0;
+  // Canonical unrealized floating P/L (`profit + swap`, matching Trade Row, Top Header, and Equity).
+  const livePnl = position ? resolveLivePositionEquityPnl(position, executableQuote) : 0;
 
   // If the user opened this screen via a deep link before positions loaded, trigger a positions refresh right away.
   useEffect(() => {
@@ -344,8 +358,8 @@ export function ClosePositionScreen({
       return;
     }
 
-    // Guard 2: Block market closing when the live Bid/Ask quote is stale or offline so the trader does not close blind.
-    const currentQuoteAvailability = getCurrentAvailability();
+    // Guard 2: Risk-reducing close only blocks when session is unauthenticated or market is explicitly closed/halted.
+    const currentQuoteAvailability = getCurrentCloseAvailability();
     if (!currentQuoteAvailability.allowed) {
       recordBlockedPriceAction('close_position', currentQuoteAvailability);
       setCloseError(
@@ -435,8 +449,9 @@ export function ClosePositionScreen({
     const fallbackClosePrice = Number.isFinite(livePrice) && livePrice > 0 ? livePrice : undefined;
     const estimatedBalanceDelta = resolveLivePositionEquityPnl(closeSnapshot, executableQuote);
     const optimisticDelta = Number.isFinite(estimatedBalanceDelta) ? estimatedBalanceDelta : 0;
+    const liveNetPnlForHistory = resolveLivePositionPnl(closeSnapshot, executableQuote);
     const { grossProfit: estimatedGrossProfit, swap: safeSwap, commission: safeCommission } =
-      splitGrossTradeProfit(closeSnapshot, livePnl);
+      splitGrossTradeProfit(closeSnapshot, liveNetPnlForHistory);
     const leverage = resolveCurrentAccountLeverage(actionProvenance.cacheNamespace, resolvedLogin);
     const freedMargin = resolveLivePositionMargin(closeSnapshot, executableQuote, leverage);
 
@@ -610,7 +625,7 @@ export function ClosePositionScreen({
         setIsClosing(false);
         releaseActionLock();
       });
-  }, [executableQuote, getCurrentAvailability, isClosing, leaveScreen, livePnl, livePrice, position, positionCacheNamespace, releaseActionLock, resolvedLogin, t]);
+  }, [executableQuote, getCurrentCloseAvailability, isClosing, leaveScreen, livePnl, livePrice, position, positionCacheNamespace, releaseActionLock, resolvedLogin, t]);
 
   // Inactive retained layers skip paint work while another screen is visible.
   if (hosted && !isScreenFocused) {

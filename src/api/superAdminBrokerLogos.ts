@@ -66,8 +66,10 @@ type CachedLogoResolution = {
 };
 
 import {
+  applyIosLoopbackConnectionCloseHeader,
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
+  subscribeTimedFetchLifecycle,
 } from '../utils/apiLatency';
 import { registerMemoryPressureListener } from '../utils/memoryPressure';
 
@@ -79,6 +81,19 @@ const resolvedLogoCache = new Map<string, CachedLogoResolution>();
 const activeLogoFetchControllers = new Set<AbortController>();
 let activeLogoFetchCount = 0;
 const logoFetchWaitQueue: Array<(aborted: boolean) => void> = [];
+let logoLifecycleSubscriptionInstalled = false;
+
+function ensureLogoLifecycleSubscription(): void {
+  if (logoLifecycleSubscriptionInstalled) {
+    return;
+  }
+  logoLifecycleSubscriptionInstalled = true;
+  subscribeTimedFetchLifecycle(() => {
+    if (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced()) {
+      abortInFlightSuperAdminLogoFetches();
+    }
+  });
+}
 
 function releaseLogoFetchSlot(): void {
   activeLogoFetchCount = Math.max(0, activeLogoFetchCount - 1);
@@ -691,6 +706,8 @@ export async function resolveRenderableSuperAdminLogoUri(
       holdsSlot = true;
     }
 
+    ensureLogoLifecycleSubscription();
+
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     if (controller) {
       activeLogoFetchControllers.add(controller);
@@ -705,7 +722,7 @@ export async function resolveRenderableSuperAdminLogoUri(
       : cleanUrl;
 
     try {
-      const response = await fetch(fetchUrl, {
+      const fetchInit = applyIosLoopbackConnectionCloseHeader(fetchUrl, {
         method: 'GET',
         ...(forceRefresh ? { cache: 'no-store' as const } : {}),
         headers: forceRefresh
@@ -719,6 +736,7 @@ export async function resolveRenderableSuperAdminLogoUri(
           },
         ...(controller ? { signal: controller.signal } : {}),
       });
+      const response = await fetch(fetchUrl, fetchInit);
 
       if (!response.ok) {
         if (response.status === 404 || response.status === 410) {

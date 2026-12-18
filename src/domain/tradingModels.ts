@@ -43,6 +43,9 @@ export type QuoteItem = {
   marketState?: string;
   degraded?: boolean;
   degradationReason?: 'missing_ask';
+  /** True when the broker returned explicit null/dead quotes (e.g. bid: null, ask: null). */
+  quoteUnavailable?: boolean;
+  quoteUnavailableReason?: string;
   sequence?: string | number;
   tickId?: string;
   ageMs?: number;

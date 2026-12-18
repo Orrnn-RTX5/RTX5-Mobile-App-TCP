@@ -26,7 +26,7 @@
  * this badge must never become a background churn source for the Chart tab.
  */
 import { useTheme } from '../../ui/theme/useTheme';
-import React, { createContext, useContext, useMemo, useRef } from 'react';
+import React, { createContext, useContext, useMemo, useRef, useSyncExternalStore } from 'react';
 import { Platform, Text, type StyleProp, type TextStyle } from 'react-native';
 import { useShallow } from 'zustand/shallow';
 import { useAppForeground } from '../../hooks/useAppForeground';
@@ -36,12 +36,14 @@ import { isRenderablePositionSymbol } from '../../state/positionsMapper';
 import { useResolvedTradingLogin } from '../../state/tradingLogin';
 import { getLatestLiveSymbolQuote } from '../../query/websocket';
 import { fmt } from '../../utils/format';
-import { resolveLivePositionPnl } from './livePositionMetrics';
+import { resolveLivePositionEquityPnl } from './livePositionMetrics';
 import { useTradeLiveAccountSummary } from './TradeScreen/SummaryHeader';
+import { getTradeIosHeadline, subscribeTradeIosHeadline } from './TradeScreen/TradeIosLayout';
 import { BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER } from '../../ui/layout/bottomTabBar';
 import { FONT_WEIGHT } from '../../ui/theme/typography';
 
-// Loss highlight color and 500ms quote-commit throttle to keep the global tab bar lightweight.
+// Loss highlight color and 500ms quote-commit throttle to keep the global tab bar lightweight
+// when the user is on non-Trade tabs (Chart/Quotes/History/Settings).
 export const TAB_PNL_DOWN_COLOR = '#F23645';
 const TAB_PNL_QUOTE_COMMIT_INTERVAL_MS = 500;
 
@@ -49,13 +51,23 @@ const TAB_PNL_QUOTE_COMMIT_INTERVAL_MS = 500;
 const TradeTabFloatingPnlContext = createContext<number | null>(null);
 
 /**
- * Shared throttled (500ms) floating P/L hook used by both the JS tab bar
+ * Shared canonical floating P/L hook used by both the JS tab bar
  * (`TradeTabFloatingPnlProvider`) and Apple's native iOS 26 `UITabBarController`
  * (`IosNativeLiquidGlassTabs`) so the Trade tab displays live floating P/L
  * whenever positions are open and restores "Trade" when flat.
+ *
+ * While the Trade screen itself is active, mirrors `TradeSummaryHeader`'s exact
+ * tick-synchronized canonical floating P/L (`profit + swap`) with zero lag so
+ * Top Header, Equity, Position Rows, and Bottom Tab Badge always match to the cent.
  */
 export function useTradeTabFloatingPnlValue(): number | null {
   const appForeground = useAppForeground();
+  const tradeScreenHeadline = useSyncExternalStore(
+    subscribeTradeIosHeadline,
+    getTradeIosHeadline,
+    getTradeIosHeadline,
+  );
+  const mirrorActiveTradeScreen = Boolean(tradeScreenHeadline.active);
 
   // Read open positions and hydrated login together using a shallow selector.
   const { positions, hydratedLogin } = usePositionsState(
@@ -89,29 +101,37 @@ export function useTradeTabFloatingPnlValue(): number | null {
   const immediateFloating = useMemo(() => {
     if (renderablePositions.length === 0) return null;
     return renderablePositions.reduce(
-      (sum, position) => sum + resolveLivePositionPnl(position, getLatestLiveSymbolQuote(position.symbol)),
+      (sum, position) => sum + resolveLivePositionEquityPnl(position, getLatestLiveSymbolQuote(position.symbol)),
       0,
     );
   }, [positionsStructureKey, renderablePositions]);
 
-  // Subscribe to the throttled live account summary only while foregrounded with open positions.
+  // Subscribe to the throttled live account summary only while foregrounded with open positions
+  // AND NOT currently mirroring the active Trade screen's own live subscription.
   const account = useTradeLiveAccountSummary({
     positions: renderablePositions,
     hydratedLogin,
     resolvedLogin,
-    active: appForeground && renderablePositions.length > 0,
+    active: appForeground && renderablePositions.length > 0 && !mirrorActiveTradeScreen,
     quoteCommitIntervalMs: TAB_PNL_QUOTE_COMMIT_INTERVAL_MS,
   });
 
-  // Expose `null` when flat (restoring "Trade"), immediate P/L right after structural changes,
-  // or the finite throttled floating P/L during steady-state ticks.
-  const useImmediateQuoteFloating =
-    renderablePositions.length > 0 && Date.now() <= immediateQuoteUntilRef.current;
-  return renderablePositions.length === 0
-    ? null
-    : useImmediateQuoteFloating && immediateFloating !== null && Number.isFinite(immediateFloating)
-      ? immediateFloating
-      : Number.isFinite(account.floating) ? account.floating : 0;
+  if (renderablePositions.length === 0) {
+    return null;
+  }
+
+  // While viewing the Trade tab, always mirror TradeSummaryHeader's exact canonical floating value
+  // so the bottom Trade tab badge never trails the Top Header, Equity, or Position Row by 1 tick.
+  if (mirrorActiveTradeScreen && tradeScreenHeadline.hasOpenPositions && Number.isFinite(tradeScreenHeadline.floating)) {
+    return tradeScreenHeadline.floating;
+  }
+
+  // Expose immediate canonical P/L right after structural changes, or the finite throttled
+  // floating P/L during steady-state background ticks on other tabs.
+  const useImmediateQuoteFloating = Date.now() <= immediateQuoteUntilRef.current;
+  return useImmediateQuoteFloating && immediateFloating !== null && Number.isFinite(immediateFloating)
+    ? immediateFloating
+    : Number.isFinite(account.floating) ? account.floating : 0;
 }
 
 // Native tab chrome keeps active and inactive labels mounted together. Own

@@ -38,8 +38,12 @@ import {
 // Import foreground lifecycle state so background session updates never open raw TCP sockets
 import { interactionLifecycle } from '../utils/interactionLifecycle';
 
-// Import latency-instrumented fetch for the HTTP fast-lane fallback
-import { timedFetch } from '../utils/apiLatency';
+// Import latency-instrumented fetch and lifecycle suspension gates for the fast-lane
+import {
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+  timedFetch,
+} from '../utils/apiLatency';
 
 // Tier-1 Bar Replay kill-switch: must throw immediately so callers never fall back to HTTP during replay
 import { assertLiveOrdersAllowed } from '../features/bar-replay/liveOrderGuard';
@@ -879,6 +883,9 @@ const getOrOpenPersistentBinaryOrderSocket = (
  * dispatches with zero WebSocket handshake latency.
  */
 export function prewarmBinaryOrderFastLane(): void {
+  if (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced()) {
+    return;
+  }
   try {
     const capture = captureActiveBrokerSession();
     if (!capture?.credentials.accessToken) return;
@@ -1125,6 +1132,51 @@ export function isBinaryExtrasUnsupportedBridgeResponse(
   );
 }
 
+const FAST_LANE_UNAVAILABLE_CODES = new Set([
+  'TCP_TUNNEL_DISCONNECTED',
+  'FAST_CHANNEL_UNAVAILABLE',
+  'FAST_LANE_UNAVAILABLE',
+  'BINARY_ORDER_UNAVAILABLE',
+  'CHANNEL_UNAVAILABLE',
+  'BRIDGE_SUSPENDED',
+]);
+
+const FAST_LANE_UNAVAILABLE_MSG_RE =
+  /fast\s+order\s+channel\s+unavailable|fast\s+channel\s+unavailable|tcp\s+tunnel\s+disconnected|encrypted\s+binary\s+tcp\s+uplink\s+disconnected|mobile\s+bridge\s+suspended/i;
+
+/**
+ * Returns `true` when the binary fast-lane returned a `503` indicating the fast
+ * channel itself is unavailable (including `503 NO_FRESH_QUOTE: Fast order channel
+ * unavailable` or `503 TCP_TUNNEL_DISCONNECTED`) — OR a `503 NO_FRESH_QUOTE` on a
+ * risk-reducing position close (`BIN_ACTION_CLOSE_POSITION` / `BIN_ACTION_CLOSE_BULK`).
+ *
+ * Returning `null` from `executeBinaryOrderFast` in these cases seamlessly falls
+ * back to the authoritative `apiClient` REST route (`POST /api/v2/positions/{ticket}/close`
+ * or `POST /api/v2/orders`) with the exact same `client_order_id` idempotency key.
+ */
+export function isFastLaneChannelUnavailableResponse(
+  resp: BinaryOrderFastResponseDecoded | null | undefined,
+  action?: number,
+): boolean {
+  if (!resp || resp.status !== 503) return false;
+  const code = (resp.errorCode ?? '').trim().toUpperCase();
+  const msg = (resp.message ?? '').trim();
+
+  if (FAST_LANE_UNAVAILABLE_CODES.has(code)) {
+    return true;
+  }
+  if (msg && FAST_LANE_UNAVAILABLE_MSG_RE.test(msg)) {
+    return true;
+  }
+  if (
+    code === 'NO_FRESH_QUOTE' &&
+    (action === BIN_ACTION_CLOSE_POSITION || action === BIN_ACTION_CLOSE_BULK)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /** @internal Test seam to reset cached binary-extras bridge compatibility state. */
 export function __resetBinaryOrderExtrasCompatForTests(): void {
   originsWithoutBinaryExtrasSupport.clear();
@@ -1274,6 +1326,12 @@ export async function executeBinaryOrderFast(
       // which runs single-flight `/auth/refresh` (and silent saved-credential recovery) + 1 retry.
       return null;
     }
+    if (isFastLaneChannelUnavailableResponse(wsResp, input.action)) {
+      // Fast order channel unavailable (e.g. `503 NO_FRESH_QUOTE: Fast order channel unavailable`
+      // or `503 TCP_TUNNEL_DISCONNECTED` or close-position `503 NO_FRESH_QUOTE`): fall back cleanly
+      // to `apiClient` REST using the exact same `client_order_id` idempotency key.
+      return null;
+    }
     if (hasExtras && isBinaryExtrasUnsupportedBridgeResponse(wsResp)) {
       originsWithoutBinaryExtrasSupport.add(httpOrigin);
       return null;
@@ -1387,6 +1445,9 @@ export async function executeBinaryOrderFast(
       }
 
       if (decoded.status === 401) {
+        return null;
+      }
+      if (isFastLaneChannelUnavailableResponse(decoded, input.action)) {
         return null;
       }
       if (hasExtras && isBinaryExtrasUnsupportedBridgeResponse(decoded)) {

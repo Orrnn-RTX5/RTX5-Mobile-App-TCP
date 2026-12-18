@@ -7221,7 +7221,7 @@ export const CH_HTML = `
                 }),
                 price
               )
-            : {
+            : withDraggedOverlayLinePrice({
                 id: lineId,
                 price: price,
                 color: color,
@@ -7235,8 +7235,15 @@ export const CH_HTML = `
                 labelValueColor: color,
                 labelPlacement: 'line',
                 dragKey: dragKey,
+                dragPnlFactor: hold.dragPnlFactor,
+                dragEntryPrice: hold.entryPrice,
+                dragPositionSide: hold.positionSide,
+                dragPointSize: hold.dragPointSize,
+                dragCurrency: hold.dragCurrency,
+                dragReferencePrice: hold.dragReferencePrice,
+                dragSelfConverted: hold.dragSelfConverted,
                 positionControl: hold.positionControl,
-              };
+              }, price);
           var applyToPayload = function(payload) {
             if (!payload || !Array.isArray(payload.priceLines)) return payload;
             var replaced = false;
@@ -7356,6 +7363,11 @@ export const CH_HTML = `
             positionId: positionId,
             positionSide: positionSide,
             entryPrice: openLine.price,
+            dragPnlFactor: openLine.dragPnlFactor,
+            dragPointSize: openLine.dragPointSize,
+            dragCurrency: openLine.dragCurrency,
+            dragReferencePrice: openLine.dragReferencePrice,
+            dragSelfConverted: openLine.dragSelfConverted,
             positionControl: positionControl,
             tpColor: openLine.positionTpColor || '#4597FF',
             slColor: openLine.positionSlColor || '#F23645',
@@ -12758,6 +12770,7 @@ export const CH_HTML = `
       var TRADE_LINE_MAGNIFIER_EDGE_PADDING = 8;
       var _tradeLineMagnifier = null;
       var _tradeLineMagnifierCanvas = null;
+      var _tradeLineDragPill = null;
       var _tradeLineMagnifierSourceCanvases = [];
       var _tradeLineMagnifierChartRect = null;
 
@@ -13001,6 +13014,7 @@ export const CH_HTML = `
         _overlayDomNodesByKey = Object.create(null);
         _tradeLineMagnifier = null;
         _tradeLineMagnifierCanvas = null;
+        _tradeLineDragPill = null;
         discardTradeLineMagnifierSources();
         requestTradeHistoryCanvasRedraw();
       }
@@ -14699,9 +14713,63 @@ export const CH_HTML = `
         return dragKey === 'sl' || dragKey === 'tp' || /^position-stop:(?:sl|tp):/.test(dragKey || '');
       }
 
+      function computeDraggedStopProjection(line, price) {
+        if (!line || typeof price !== 'number' || !isFinite(price) || price <= 0) {
+          return null;
+        }
+        var factor = Number(line.dragPnlFactor);
+        var entry = Number(line.dragEntryPrice);
+        var pointSize = Number(line.dragPointSize);
+        if (
+          !isFinite(factor) ||
+          factor <= 0 ||
+          !isFinite(entry) ||
+          entry <= 0 ||
+          !isFinite(pointSize) ||
+          pointSize <= 0
+        ) {
+          return null;
+        }
+        var side = line.dragPositionSide === 'sell' ? 'sell' : 'buy';
+        var dir = side === 'sell' ? -1 : 1;
+        var effectiveFactor = factor;
+        var refPrice = Number(line.dragReferencePrice);
+        if (line.dragSelfConverted && isFinite(refPrice) && refPrice > 0) {
+          effectiveFactor = factor * (refPrice / price);
+        }
+        var pnl = (price - entry) * dir * effectiveFactor;
+        if (!isFinite(pnl)) {
+          return null;
+        }
+        var normalizedPnl = Object.is(pnl, -0) ? 0 : pnl;
+        var sign = normalizedPnl > 0 ? '+' : (normalizedPnl < 0 ? '-' : '');
+        var currency =
+          typeof line.dragCurrency === 'string' && line.dragCurrency.trim()
+            ? line.dragCurrency.trim().toUpperCase()
+            : 'USD';
+        var points = Math.max(1, Math.round(Math.abs(price - entry) / pointSize));
+        var pnlText = sign + Math.abs(normalizedPnl).toFixed(2) + ' ' + currency;
+        return {
+          pnl: normalizedPnl,
+          currency: currency,
+          pnlText: pnlText,
+          points: points,
+          valueLabel: pnlText + ', ' + points + ' points',
+        };
+      }
+
       function withDraggedOverlayLinePrice(line, price) {
         if (!isTradeStopDragKey(line.dragKey)) return Object.assign({}, line, { price: price });
         var role = line.dragKey === 'sl' || /^position-stop:sl:/.test(line.dragKey) ? 'SL' : 'TP';
+        var projection = computeDraggedStopProjection(line, price);
+        if (projection) {
+          return Object.assign({}, line, {
+            price: price,
+            title: role + ', ' + projection.valueLabel,
+            labelSideText: role,
+            labelValueText: projection.valueLabel,
+          });
+        }
         if (typeof line.labelValueText === 'string' && line.labelValueText.indexOf('points') !== -1) {
           return Object.assign({}, line, { price: price, labelSideText: role });
         }
@@ -14764,6 +14832,9 @@ export const CH_HTML = `
         if (_tradeLineMagnifier) {
           _tradeLineMagnifier.style.display = 'none';
         }
+        if (_tradeLineDragPill) {
+          _tradeLineDragPill.style.display = 'none';
+        }
         if (_tradeLineMagnifierCanvas && (_tradeLineMagnifierCanvas.width !== 0 || _tradeLineMagnifierCanvas.height !== 0)) {
           try {
             _tradeLineMagnifierCanvas.width = 0;
@@ -14786,9 +14857,119 @@ export const CH_HTML = `
             _tradeLineMagnifier.parentNode.removeChild(_tradeLineMagnifier);
           } catch (_e) {}
         }
+        if (_tradeLineDragPill && _tradeLineDragPill.parentNode) {
+          try {
+            _tradeLineDragPill.parentNode.removeChild(_tradeLineDragPill);
+          } catch (_e) {}
+        }
         _tradeLineMagnifier = null;
         _tradeLineMagnifierCanvas = null;
+        _tradeLineDragPill = null;
         discardTradeLineMagnifierSources();
+      }
+
+      function ensureTradeLineDragPill(layer) {
+        if (!layer) return null;
+        if (_tradeLineDragPill && _tradeLineDragPill.parentNode === layer) {
+          return _tradeLineDragPill;
+        }
+        var pill = document.createElement('div');
+        pill.className = 'rtx5-trade-line-drag-pill';
+        pill.setAttribute('data-rtx5-role', 'trade-line-drag-pill');
+        pill.setAttribute('aria-hidden', 'true');
+        pill.style.position = 'absolute';
+        pill.style.left = '0';
+        pill.style.top = '0';
+        pill.style.display = 'none';
+        pill.style.alignItems = 'center';
+        pill.style.gap = '6px';
+        pill.style.padding = '5px 10px';
+        pill.style.borderRadius = '999px';
+        pill.style.fontFamily = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Roboto', 'Segoe UI', Helvetica, Arial, sans-serif";
+        pill.style.fontSize = '12px';
+        pill.style.fontWeight = '600';
+        pill.style.lineHeight = '16px';
+        pill.style.whiteSpace = 'nowrap';
+        pill.style.fontVariantNumeric = 'tabular-nums';
+        pill.style.fontFeatureSettings = '"tnum" 1, "lnum" 1';
+        pill.style.pointerEvents = 'none';
+        pill.style.zIndex = '72';
+        pill.style.willChange = 'transform';
+        pill.style.boxSizing = 'border-box';
+        layer.appendChild(pill);
+        _tradeLineDragPill = pill;
+        return pill;
+      }
+
+      function renderTradeLineDragPill(layer, geometry, activeLine) {
+        var pill = ensureTradeLineDragPill(layer);
+        if (!pill || !geometry || !activeLine || !activeTradeLineDrag) return;
+        var price = activeTradeLineDrag.lastPrice;
+        if (typeof price !== 'number' || !isFinite(price) || price <= 0) {
+          pill.style.display = 'none';
+          return;
+        }
+        var isDarkTheme = isChartCanvasDarkTheme();
+        var accentColor = activeLine.color || '#2962FF';
+        var formattedPrice = formatChartBrokerPrice(price);
+        var isStopLine = isTradeStopDragKey(activeLine.dragKey);
+        var roleLabel = isStopLine
+          ? (activeLine.dragKey === 'sl' || /^position-stop:sl:/.test(activeLine.dragKey) ? 'SL' : 'TP')
+          : (typeof activeLine.labelSideText === 'string' && activeLine.labelSideText.trim()
+              ? activeLine.labelSideText.trim()
+              : (typeof activeLine.title === 'string' && activeLine.title.trim() ? activeLine.title.trim() : 'PRICE'));
+        var projection = isStopLine ? computeDraggedStopProjection(activeLine, price) : null;
+
+        var parts = [roleLabel + ' ' + formattedPrice];
+        if (projection) {
+          parts.push(projection.pnlText);
+          parts.push(projection.points + ' pts');
+        }
+        var pillText = parts.join('  |  ');
+        if (pill.textContent !== pillText) {
+          pill.textContent = pillText;
+        }
+        pill.style.background = isDarkTheme ? 'rgba(18, 22, 30, 0.94)' : 'rgba(255, 255, 255, 0.96)';
+        pill.style.color = isDarkTheme ? '#F8FAFC' : '#0F172A';
+        pill.style.border = '1.5px solid ' + accentColor;
+        pill.style.boxShadow = isDarkTheme
+          ? '0 4px 14px rgba(0, 0, 0, 0.48)'
+          : '0 4px 12px rgba(15, 23, 42, 0.18)';
+        pill.style.display = 'inline-flex';
+
+        var pillPadding = TRADE_LINE_MAGNIFIER_EDGE_PADDING;
+        var pillWidth = pill.offsetWidth || Math.min(260, Math.max(110, pillText.length * 7.2 + 22));
+        var pillHeight = pill.offsetHeight || 28;
+        var plotLeft = geometry.plotLeft;
+        var plotRight = geometry.plotRight;
+        var plotTop = geometry.plotTop;
+        var plotBottom = geometry.plotBottom;
+        var maxPillLeft = Math.max(plotLeft + pillPadding, plotRight - pillWidth - pillPadding);
+        var centeredLeft = geometry.left + (geometry.size - pillWidth) / 2;
+        var pillLeft = clampTradeLineMagnifierValue(centeredLeft, plotLeft + pillPadding, maxPillLeft);
+
+        // Place the pill cleanly clear of both the circular loupe and the user's finger:
+        // prefer directly above the loupe; if near the top edge, place below the loupe (or opposite the finger).
+        var pillGap = 8;
+        var aboveLoupeTop = geometry.top - pillHeight - pillGap;
+        var belowLoupeTop = geometry.top + geometry.size + pillGap;
+        var preferredPillTop = aboveLoupeTop >= plotTop + pillPadding
+          ? aboveLoupeTop
+          : (belowLoupeTop + pillHeight <= plotBottom - pillPadding
+              ? belowLoupeTop
+              : clampTradeLineMagnifierValue(
+                  geometry.sampleY > (plotTop + plotBottom) / 2
+                    ? plotTop + pillPadding
+                    : plotBottom - pillHeight - pillPadding,
+                  plotTop + pillPadding,
+                  Math.max(plotTop + pillPadding, plotBottom - pillHeight - pillPadding)
+                ));
+        var pillTop = clampTradeLineMagnifierValue(
+          preferredPillTop,
+          plotTop + pillPadding,
+          Math.max(plotTop + pillPadding, plotBottom - pillHeight - pillPadding)
+        );
+        pill.style.transform = 'translate3d(' + Math.round(pillLeft) + 'px,' + Math.round(pillTop) + 'px,0)';
       }
 
       function ensureTradeLineMagnifier(layer) {
@@ -14847,6 +15028,13 @@ export const CH_HTML = `
           ? chartElement.getBoundingClientRect()
           : null;
         if (!chartRect || !(chartRect.width > 0) || !(chartRect.height > 0)) return;
+        var paneMetrics = resolvePrimaryPaneMetrics();
+        var plotLeftOffset = Math.max(0, Math.round(paneMetrics && paneMetrics.leftAxisWidth ? paneMetrics.leftAxisWidth : 0));
+        var plotRightOffset = Math.min(
+          chartRect.width,
+          plotLeftOffset + Math.round(paneMetrics && paneMetrics.paneWidth ? paneMetrics.paneWidth : chartRect.width - plotLeftOffset)
+        );
+        var plotRightScreen = chartRect.left + plotRightOffset;
         _tradeLineMagnifierChartRect = {
           left: chartRect.left,
           top: chartRect.top,
@@ -14854,6 +15042,8 @@ export const CH_HTML = `
           bottom: chartRect.bottom,
           width: chartRect.width,
           height: chartRect.height,
+          plotLeftScreen: chartRect.left + plotLeftOffset,
+          plotRightScreen: plotRightScreen,
         };
         var canvases = chartElement.querySelectorAll('canvas');
         for (var canvasIndex = 0; canvasIndex < canvases.length; canvasIndex++) {
@@ -14877,11 +15067,16 @@ export const CH_HTML = `
           ) {
             continue;
           }
+          // Never sample Lightweight Charts' right price-axis canvas into the circular
+          // loupe; otherwise dragging near the right edge clips digits into "2." / "2.0".
+          if (plotRightScreen > chartRect.left && sourceRect.left >= plotRightScreen - 2) {
+            continue;
+          }
           _tradeLineMagnifierSourceCanvases.push({
             canvas: sourceCanvas,
             left: sourceRect.left,
             top: sourceRect.top,
-            right: sourceRect.right,
+            right: plotRightScreen > chartRect.left ? Math.min(sourceRect.right, plotRightScreen) : sourceRect.right,
             bottom: sourceRect.bottom,
             scaleX: sourceCanvas.width / sourceRect.width,
             scaleY: sourceCanvas.height / sourceRect.height,
@@ -14934,7 +15129,14 @@ export const CH_HTML = `
         var pointerX = typeof activeTradeLineDrag.pointerX === 'number' && isFinite(activeTradeLineDrag.pointerX)
           ? activeTradeLineDrag.pointerX
           : (plotLeft + plotRight) / 2;
-        var sampleX = clampTradeLineMagnifierValue(pointerX, plotLeft, plotRight);
+        // Keep the magnified source window strictly inside the candle plot area so
+        // the lens never extends into the right price axis or clips price digits.
+        var halfSourceSpan = (size / TRADE_LINE_MAGNIFIER_ZOOM) / 2;
+        var minSampleX = plotLeft + halfSourceSpan;
+        var maxSampleX = plotRight - halfSourceSpan - 2;
+        var sampleX = maxSampleX > minSampleX
+          ? clampTradeLineMagnifierValue(pointerX, minSampleX, maxSampleX)
+          : clampTradeLineMagnifierValue(pointerX, plotLeft, plotRight);
         var sampleY = clampTradeLineMagnifierValue(lineY, plotTop, plotBottom);
         var minLeft = Math.max(padding, plotLeft + padding);
         var maxLeft = Math.max(minLeft, Math.min(chartWidth - size - padding, plotRight - size - padding));
@@ -14955,6 +15157,10 @@ export const CH_HTML = `
           sampleX: sampleX,
           sampleY: sampleY,
           size: size,
+          plotLeft: plotLeft,
+          plotRight: plotRight,
+          plotTop: plotTop,
+          plotBottom: plotBottom,
         };
       }
 
@@ -15074,6 +15280,7 @@ export const CH_HTML = `
           magnifier.style.borderColor = activeLine.color || '#2962FF';
           magnifier.style.transform = 'translate3d(' + Math.round(geometry.left) + 'px,' + Math.round(geometry.top) + 'px,0)';
           magnifier.style.display = 'block';
+          renderTradeLineDragPill(layer, geometry, activeLine);
         } catch (_magnifierErr) {
           hideTradeLineMagnifier();
         }
@@ -16761,6 +16968,11 @@ export const CH_HTML = `
             boxEl._rtx5LastTop = boxEl.style.top;
             boxEl.style.width = (positionBoxMetrics ? positionBoxMetrics.axisWidth : Math.min(72, layer.clientWidth || 72)) + 'px';
             boxEl._rtx5LastBoxWidth = boxEl.style.width;
+            var isActivelyDraggedBox = Boolean(
+              activeTradeLineDrag &&
+              box.dragKey &&
+              box.dragKey === activeTradeLineDrag.dragKey
+            );
             boxEl.style.background = lastChartBackgroundColor || '#FFFFFF';
             boxEl.style.color = box.color;
             boxEl.style.border = '1px solid ' + box.color;
@@ -16784,12 +16996,20 @@ export const CH_HTML = `
             boxEl.style.fontVariantNumeric = 'tabular-nums';
             boxEl.style.fontFeatureSettings = '"tnum" 1, "lnum" 1';
             boxEl.style.zIndex = box.pendingDraft ? '20' : '16';
+            if (isActivelyDraggedBox) {
+              boxEl.style.background = box.color;
+              boxEl.style.color = '#FFFFFF';
+              boxEl.style.fontWeight = '700';
+              boxEl.style.zIndex = '26';
+            }
             // Same clip-don't-delete rule as the trade line itself: gate on
             // the RAW price coordinate and dense-overlap de-cluttering so
             // stacked boxes stay crisp until the user zooms prices apart.
-            boxEl.style.visibility = isTradeOverlayYInsidePane(box.y, tradeOverlayPaneBounds) && box.occludedByOverlap !== true
-              ? 'visible'
-              : 'hidden';
+            boxEl.style.visibility =
+              isTradeOverlayYInsidePane(box.y, tradeOverlayPaneBounds) &&
+              (isActivelyDraggedBox || box.occludedByOverlap !== true)
+                ? 'visible'
+                : 'hidden';
             boxEl._rtx5LastVis = boxEl.style.visibility;
           }
           // Drop closed/stale trade nodes only -- never blank the whole layer.

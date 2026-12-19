@@ -96,6 +96,16 @@ import {
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
 } from '../../utils/apiLatency';
+import {
+  hasStableConnectionSucceeded,
+  resolveFullJitterBackoffMs,
+} from './reconnectBackoff';
+
+const HEARTBEAT_PING_INTERVAL_MS = 20_000;
+const HEARTBEAT_PONG_TIMEOUT_MS = 15_000;
+const STABLE_CONNECTION_MS = 10_000;
+const RECONNECT_BASE_DELAY_MS = 2_000;
+const RECONNECT_CAP_DELAY_MS = 30_000;
 
 // ----------------------------------------------------------------------------
 // SECTION 2: MESSAGE TYPES (what the app may send to the server)
@@ -165,12 +175,6 @@ export class WebSocketService {
   // How many reconnect tries were made since the last good connection.
   private reconnectAttempts = 0;
 
-  // After this many tries we stop trying.
-  private readonly maxReconnectAttempts = 10;
-
-  // The wait before the first retry, in milliseconds (2 seconds).
-  private readonly reconnectDelay = 2000;
-
   // True while the socket is open and ready.
   private isConnected = false;
 
@@ -193,6 +197,17 @@ export class WebSocketService {
 
   // The waiting timer for the next retry, or null when none is waiting.
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // Heartbeat interval + pong timeout to detect half-open/NAT-dropped sockets.
+  private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+  private pongTimeout: ReturnType<typeof setTimeout> | null = null;
+
+  // Stable-connection timer & counters so reconnectAttempts resets only after
+  // sustained uptime + valid traffic (never on TCP open alone).
+  private stableConnectionTimer: ReturnType<typeof setTimeout> | null = null;
+  private connectedAt = 0;
+  private lastDataTime = 0;
+  private acceptedPayloadCount = 0;
 
   // The names of all channels the app wants. It is kept while the socket is
   // closed, so the channels can be requested again after a reconnect.
@@ -318,6 +333,14 @@ export class WebSocketService {
       return;
     }
 
+    // Re-verify post-await readyState/identity so concurrent dials never overwrite a live socket.
+    if (
+      (this.ws?.readyState === WebSocket.OPEN || this.ws?.readyState === WebSocket.CONNECTING) &&
+      sameIdentity(this.activeIdentity, identity)
+    ) {
+      return;
+    }
+
     // Close an old socket first, so two sockets never live together.
     if (this.ws) this.teardownSocket();
     try {
@@ -339,12 +362,17 @@ export class WebSocketService {
           return;
         }
 
-        // The connection is ready.
+        // The connection is ready. Do not reset `reconnectAttempts` on TCP open
+        // alone; gate backoff reset on sustained stable uptime + valid traffic.
         this.isConnected = true;
+        this.connectedAt = Date.now();
+        this.lastDataTime = this.connectedAt;
+        this.acceptedPayloadCount = 0;
         reportNetworkSuccess();
+        this.clearNetInfoListener();
 
-        // It worked, so forget the earlier failed tries.
-        this.reconnectAttempts = 0;
+        this.startHeartbeat(identity);
+        this.startStableConnectionTimer(socket, identity);
 
         // Ask the server again for every channel the app wants. The server
         // forgets all channels when a socket closes.
@@ -359,9 +387,25 @@ export class WebSocketService {
         // for a session that is not current any more.
         if (this.ws !== socket || this.isSuspended || !isActiveBrokerSessionCurrent(identity)) return;
         try {
+          this.lastDataTime = Date.now();
+          this.clearPongTimeout();
+
           // The message is text in JSON form. Turn it into an object and
           // hand it to the message handler.
-          this.handleMessage(JSON.parse(event.data as string), identity);
+          const accepted = this.handleMessage(JSON.parse(event.data as string), identity);
+          if (accepted) {
+            this.acceptedPayloadCount += 1;
+            if (
+              hasStableConnectionSucceeded({
+                connectedAt: this.connectedAt,
+                now: this.lastDataTime,
+                acceptedPayloadCount: this.acceptedPayloadCount,
+                stableAfterMs: STABLE_CONNECTION_MS,
+              })
+            ) {
+              this.markConnectionHealthy();
+            }
+          }
         } catch (error) {
           // The text was not valid JSON. Note it and carry on.
           logTradingSocketDiagnostic('[WebSocket] Error parsing message', error);
@@ -373,10 +417,16 @@ export class WebSocketService {
         // A close event of an old socket is not interesting.
         if (this.ws !== socket) return;
 
+        // Stop heartbeat and stable-connection timers before clearing socket state.
+        this.stopHeartbeat();
+        this.clearStableConnectionTimer();
+
         // Forget the socket and mark the service as not connected.
         this.ws = null;
         this.isConnected = false;
         this.activeIdentity = null;
+        this.connectedAt = 0;
+        this.acceptedPayloadCount = 0;
 
         // Did the server close because it rejected our login?
         if (isSocketAuthenticationFailure(event?.code)) {
@@ -545,17 +595,16 @@ export class WebSocketService {
   // SECTION 4.7: RECONNECT AFTER A FAILURE
   // -------------------------------------------------------------------------
 
-  // Plans the next connection try after a failure.
+  // Plans the next connection try after a failure. Never permanently gives up;
+  // caps full-jitter exponential backoff at 30 seconds.
   private attemptReconnect(identity: ActiveBrokerSessionIdentity): void {
     // Do nothing when: no connection is wanted, the app is in the
-    // background, a retry is already waiting, the session changed, or all
-    // allowed tries are used up.
+    // background, a retry is already waiting, or the session changed.
     if (
       !this.shouldReconnect ||
       this.isSuspended ||
       this.reconnectTimer ||
-      !isActiveBrokerSessionCurrent(identity) ||
-      this.reconnectAttempts >= this.maxReconnectAttempts
+      !isActiveBrokerSessionCurrent(identity)
     ) {
       return;
     }
@@ -563,7 +612,7 @@ export class WebSocketService {
     // First ask the phone if it has a network at all. The answer comes later.
     void NetInfo.fetch().then((network) => {
       // The situation may have changed while we waited for the answer.
-      if (this.isSuspended || !this.shouldReconnect || !isActiveBrokerSessionCurrent(identity)) return;
+      if (this.isSuspended || !this.shouldReconnect || this.reconnectTimer || !isActiveBrokerSessionCurrent(identity)) return;
 
       updateNetworkQualityFromNetInfo(network);
 
@@ -597,12 +646,13 @@ export class WebSocketService {
         return;
       }
 
-      // The phone is online: count this try.
+      // Compute capped full-jitter exponential backoff (2s base, 30s cap) without permanent give-up.
+      const delay = resolveFullJitterBackoffMs({
+        attempt: this.reconnectAttempts,
+        baseMs: RECONNECT_BASE_DELAY_MS,
+        capMs: RECONNECT_CAP_DELAY_MS,
+      });
       this.reconnectAttempts += 1;
-
-      // Work out the wait. It grows by half each time:
-      // 2 seconds, 3 seconds, 4.5 seconds, 6.75 seconds, and so on.
-      const delay = this.reconnectDelay * Math.pow(1.5, this.reconnectAttempts - 1);
 
       // Start the waiting timer.
       this.reconnectTimer = setTimeout(() => {
@@ -613,6 +663,100 @@ export class WebSocketService {
         if (!this.isSuspended) void this.connectForIdentity(identity);
       }, delay);
     });
+  }
+
+  // Starts periodic ping + pong timeout mirroring BrokerRealtimeService so
+  // half-open/NAT-dropped connections self-heal instead of sitting OPEN forever.
+  private startHeartbeat(identity: ActiveBrokerSessionIdentity): void {
+    this.stopHeartbeat();
+    this.heartbeatInterval = setInterval(() => {
+      if (
+        this.isSuspended ||
+        AppState.currentState === 'background' ||
+        isTimedFetchBackgroundSuspended() ||
+        isTimedFetchOtaReloadQuiesced()
+      ) {
+        this.stopHeartbeat();
+        return;
+      }
+      if (!sameIdentity(this.activeIdentity, identity) || !isActiveBrokerSessionCurrent(identity)) {
+        this.teardownSocket();
+        return;
+      }
+      const socket = this.ws;
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      const pingTime = Date.now();
+      this.clearPongTimeout();
+      this.send({ type: 'ping' }, identity);
+      this.pongTimeout = setTimeout(() => {
+        this.pongTimeout = null;
+        if (
+          this.ws !== socket ||
+          this.lastDataTime > pingTime ||
+          this.isSuspended ||
+          AppState.currentState === 'background'
+        ) {
+          return;
+        }
+        try {
+          socket.close(4000, 'WebSocket heartbeat timeout');
+        } catch {
+          // Socket already closing.
+        }
+      }, HEARTBEAT_PONG_TIMEOUT_MS);
+    }, HEARTBEAT_PING_INTERVAL_MS);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatInterval) {
+      clearInterval(this.heartbeatInterval);
+      this.heartbeatInterval = null;
+    }
+    this.clearPongTimeout();
+  }
+
+  private clearPongTimeout(): void {
+    if (this.pongTimeout) {
+      clearTimeout(this.pongTimeout);
+      this.pongTimeout = null;
+    }
+  }
+
+  private startStableConnectionTimer(socket: WebSocket, identity: ActiveBrokerSessionIdentity): void {
+    this.clearStableConnectionTimer();
+    this.stableConnectionTimer = setTimeout(() => {
+      this.stableConnectionTimer = null;
+      if (
+        this.ws === socket &&
+        socket.readyState === WebSocket.OPEN &&
+        !this.isSuspended &&
+        isActiveBrokerSessionCurrent(identity) &&
+        hasStableConnectionSucceeded({
+          connectedAt: this.connectedAt,
+          now: Date.now(),
+          acceptedPayloadCount: this.acceptedPayloadCount,
+          stableAfterMs: STABLE_CONNECTION_MS,
+        })
+      ) {
+        this.markConnectionHealthy();
+      }
+    }, STABLE_CONNECTION_MS);
+  }
+
+  private clearStableConnectionTimer(): void {
+    if (this.stableConnectionTimer) {
+      clearTimeout(this.stableConnectionTimer);
+      this.stableConnectionTimer = null;
+    }
+  }
+
+  private markConnectionHealthy(): void {
+    this.reconnectAttempts = 0;
+    this.connectedAt = 0;
+    this.acceptedPayloadCount = 0;
+    this.clearStableConnectionTimer();
   }
 
   // -------------------------------------------------------------------------
@@ -639,6 +783,10 @@ export class WebSocketService {
 
   // Closes the socket quietly, without starting a reconnect.
   private teardownSocket(): void {
+    // Stop heartbeat and stable-connection timers first.
+    this.stopHeartbeat();
+    this.clearStableConnectionTimer();
+
     // Keep a local copy of the socket so we can still close it below.
     const socket = this.ws;
 
@@ -646,6 +794,8 @@ export class WebSocketService {
     this.ws = null;
     this.isConnected = false;
     this.activeIdentity = null;
+    this.connectedAt = 0;
+    this.acceptedPayloadCount = 0;
 
     // There was no socket: nothing to close.
     if (!socket) return;
@@ -666,20 +816,23 @@ export class WebSocketService {
   // -------------------------------------------------------------------------
 
   // Checks one parsed message and stores its data when it is valid.
-  private handleMessage(payload: unknown, identity: ActiveBrokerSessionIdentity): void {
+  // Returns true for any identity-validated server payload (including pong/ack)
+  // so stable-connection gating knows traffic is flowing.
+  private handleMessage(payload: unknown, identity: ActiveBrokerSessionIdentity): boolean {
     // The socket must still belong to this session, and the session must
     // still be the current one. Otherwise drop the message.
-    if (!sameIdentity(this.activeIdentity, identity) || !isActiveBrokerSessionCurrent(identity)) return;
+    if (!sameIdentity(this.activeIdentity, identity) || !isActiveBrokerSessionCurrent(identity)) return false;
 
     // The message itself must not name another broker, account or session.
-    if (!payloadMatchesSocketIdentity(payload, identity)) return;
+    if (!payloadMatchesSocketIdentity(payload, identity)) return false;
 
     // Take the three fields we need out of the message.
     const { type, channel, data } = payload as Record<string, any>;
 
-    // Only real channel messages with a text channel name are handled.
-    // Replies like "subscribed" or "pong" are ignored.
-    if (type !== 'channel_message' || typeof channel !== 'string') return;
+    // Replies like "subscribed" or "pong" confirm connection liveness.
+    if (type !== 'channel_message' || typeof channel !== 'string') {
+      return type === 'pong' || type === 'subscribed' || type === 'unsubscribed';
+    }
 
     // Get the trading store so we can write into it.
     const store = useTradingState.getState();
@@ -689,6 +842,8 @@ export class WebSocketService {
       // Save it. Screens that show the account update by themselves.
       store.setAccount(data);
     }
+
+    return true;
   }
 }
 

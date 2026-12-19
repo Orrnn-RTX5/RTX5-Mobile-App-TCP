@@ -33,6 +33,9 @@ export const usePendingOrderNotifications = create<{ notifications: Notification
 // Bounded LRU-like set of already-shown notification keys (`<cacheNamespace>|<id>`) to prevent duplicate toasts.
 const seen = new Set<string>();
 
+// Active 8,000 ms auto-dismiss timer handles keyed by notification id so manual dismiss cancels them cleanly.
+const dismissTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
 // Publishes a deduplicated pending-order notification for `owner` and auto-dismisses it after 8 seconds.
 export function notifyPendingOrder(owner: ActiveBrokerSessionOwnerStamp, id: string, message: string): void {
   // Drop notifications from stale sessions or prior credential generations.
@@ -46,17 +49,50 @@ export function notifyPendingOrder(owner: ActiveBrokerSessionOwnerStamp, id: str
   // Evict the oldest seen key once the deduplication set exceeds 1,000 entries.
   if (seen.size > 1000) seen.delete(seen.values().next().value!);
 
+  const now = Date.now();
   // UI: Keep only notifications from the active namespace younger than 8 seconds, append the new one, and cap at 3.
-  usePendingOrderNotifications.setState(state => ({
-    notifications: [...state.notifications.filter(row => row.namespace === owner.cacheNamespace && Date.now() - row.createdAt < 8000),
-      { id: key, message, namespace: owner.cacheNamespace, createdAt: Date.now() }].slice(-3),
-  }));
+  usePendingOrderNotifications.setState((state) => {
+    const nextNotifications = [
+      ...state.notifications.filter((row) => row.namespace === owner.cacheNamespace && now - row.createdAt < 8000),
+      { id: key, message, namespace: owner.cacheNamespace, createdAt: now },
+    ].slice(-3);
+
+    const retainedIds = new Set(nextNotifications.map((row) => row.id));
+    for (const [timerId, handle] of dismissTimers) {
+      if (!retainedIds.has(timerId)) {
+        clearTimeout(handle);
+        dismissTimers.delete(timerId);
+      }
+    }
+
+    return { notifications: nextNotifications };
+  });
 
   // UI: Automatically dismiss the banner after 8,000 ms.
-  setTimeout(() => dismissPendingOrderNotification(key), 8000);
+  const existingTimer = dismissTimers.get(key);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+  }
+  const timer = setTimeout(() => {
+    dismissTimers.delete(key);
+    dismissPendingOrderNotification(key);
+  }, 8000);
+  (timer as { unref?: () => void }).unref?.();
+  dismissTimers.set(key, timer);
 }
 
 // UI: Removes the notification with `id` from `usePendingOrderNotifications`.
 export function dismissPendingOrderNotification(id: string): void {
-  usePendingOrderNotifications.setState(state => ({ notifications: state.notifications.filter(row => row.id !== id) }));
+  const timer = dismissTimers.get(id);
+  if (timer) {
+    clearTimeout(timer);
+    dismissTimers.delete(id);
+  }
+
+  usePendingOrderNotifications.setState((state) => {
+    if (!state.notifications.some((row) => row.id === id)) {
+      return state;
+    }
+    return { notifications: state.notifications.filter((row) => row.id !== id) };
+  });
 }

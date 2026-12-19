@@ -130,7 +130,7 @@ test('off-viewport trades are clipped with visibility, never deleted from chart 
 
   assertSourceContains(
     refreshBody,
-    /boxEl\.style\.visibility = isTradeOverlayYInsidePane\(box\.y, tradeOverlayPaneBounds\)/,
+    /boxEl\.style\.visibility\s*=\s*isTradeOverlayYInsidePane\(box\.y, tradeOverlayPaneBounds\)/,
     'right-axis price box must gate on the RAW price coordinate, not the stacked offset',
   );
 

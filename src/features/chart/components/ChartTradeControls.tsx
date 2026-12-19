@@ -222,7 +222,7 @@ export function ChartStepperModal({
   const accessoryCardStyle = typeof StyleSheet.flatten === 'function'
     ? StyleSheet.flatten(styles.stepperModalCard)
     : undefined;
-  const ModalLayer = isIos && typeof KeyboardAvoidingView !== 'undefined' ? KeyboardAvoidingView : View;
+  const ModalLayer = typeof KeyboardAvoidingView !== 'undefined' ? KeyboardAvoidingView : View;
 
   // The current value in the middle: a text field when typing is allowed, plain text otherwise.
   const selectedReadout = editable ? (
@@ -248,72 +248,80 @@ export function ChartStepperModal({
       onRequestClose={onClose}
     >
       {/* Dark layer; a tap outside the card closes the popup. */}
-      <ModalLayer
-        {...(isIos && typeof KeyboardAvoidingView !== 'undefined'
-          ? { behavior: 'padding' as const, enabled: true }
-          : undefined)}
-        style={[
-          styles.stepperModalLayer,
-          isIos && {
-            paddingTop: Math.max(insets.top, 16),
-            paddingBottom: Math.max(insets.bottom, 16),
-            paddingLeft: Math.max(insets.left, 16),
-            paddingRight: Math.max(insets.right, 16),
-          },
-        ]}
-      >
+      <View style={[styles.stepperModalLayer, { padding: 0 }]}>
         <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
+        <ModalLayer
+          {...(typeof KeyboardAvoidingView !== 'undefined'
+            ? { behavior: 'padding' as const, enabled: true }
+            : undefined)}
+          pointerEvents="box-none"
+          style={{ flex: 1, width: '100%' }}
+        >
+          <View
+            pointerEvents="box-none"
+            style={{
+              flex: 1,
+              width: '100%',
+              alignItems: 'center',
+              justifyContent: 'center',
+              paddingTop: Math.max(insets.top, 16),
+              paddingBottom: Math.max(insets.bottom, 16),
+              paddingLeft: Math.max(insets.left, 16),
+              paddingRight: Math.max(insets.right, 16),
+            }}
+          >
+            {/* The card: title, then the minus / value / plus row. */}
+            <View style={styles.stepperModalCard}>
+              {title ? <Text style={styles.stepperModalTitle}>{title}</Text> : null}
+              <View style={styles.stepperModalBody}>
+                {/* Minus button: one step down. */}
+                <Pressable style={styles.stepperModalMinus} onPress={() => bump(-1)} hitSlop={10}>
+                  <Text style={styles.stepperModalMinusText}>−</Text>
+                </Pressable>
+                <View style={styles.stepperModalStack}>
+                  {/* For prices: a scroll wheel; scrolling marks the value as edited, closes the
+                      keyboard and updates the value. */}
+                  {priceReadout ? <PriceScrollWheel label={title} value={value} step={step} decimals={decimals} min={min} max={max}
+                    textStyle={styles.stepperModalGhost} selectionStyle={styles.stepperModalWheelSelection}
+                    onScrollStart={() => { draftEditedRef.current = true; Keyboard.dismiss(); }}
+                    onChange={syncDraftToValue}>{selectedReadout}</PriceScrollWheel> : <>
 
-        {/* The card: title, then the minus / value / plus row. */}
-        <View style={styles.stepperModalCard}>
-          {title ? <Text style={styles.stepperModalTitle}>{title}</Text> : null}
-          <View style={styles.stepperModalBody}>
-            {/* Minus button: one step down. */}
-            <Pressable style={styles.stepperModalMinus} onPress={() => bump(-1)} hitSlop={10}>
-              <Text style={styles.stepperModalMinusText}>−</Text>
-            </Pressable>
-            <View style={styles.stepperModalStack}>
-              {/* For prices: a scroll wheel; scrolling marks the value as edited, closes the
-                  keyboard and updates the value. */}
-              {priceReadout ? <PriceScrollWheel label={title} value={value} step={step} decimals={decimals} min={min} max={max}
-                textStyle={styles.stepperModalGhost} selectionStyle={styles.stepperModalWheelSelection}
-                onScrollStart={() => { draftEditedRef.current = true; Keyboard.dismiss(); }}
-                onChange={syncDraftToValue}>{selectedReadout}</PriceScrollWheel> : <>
+                    {/* For other values: the value below, the current value and the value above, with
+                        lines between. */}
+                    <Text style={styles.stepperModalGhost}>{formatReadout(prev)}</Text>
+                    <View style={styles.stepperModalDivider} />
+                    {selectedReadout}
+                    <View style={styles.stepperModalDivider} />
+                    <Text style={styles.stepperModalGhost}>{formatReadout(next)}</Text>
+                  </>}
+                </View>
 
-                {/* For other values: the value below, the current value and the value above, with
-                    lines between. */}
-                <Text style={styles.stepperModalGhost}>{formatReadout(prev)}</Text>
-                <View style={styles.stepperModalDivider} />
-                {selectedReadout}
-                <View style={styles.stepperModalDivider} />
-                <Text style={styles.stepperModalGhost}>{formatReadout(next)}</Text>
-              </>}
+                {/* Plus button: one step up. */}
+                <Pressable style={styles.stepperModalPlus} onPress={() => bump(1)} hitSlop={10}>
+                  <Text style={styles.stepperModalPlusText}>+</Text>
+                </Pressable>
+              </View>
+
+              {/* Hint under the wheel for prices. */}
+              {priceReadout ? <Text style={styles.stepperModalDragHint}>{t('Scroll up or down to select a price')}</Text> : null}
+
+              {/* Cancel and OK. OK is disabled when the typed price is not a valid positive number. */}
+              <View style={styles.stepperModalActions}>
+                <Pressable onPress={onClose} hitSlop={8}>
+                  <Text style={styles.stepperModalCancel}>{t('Cancel')}</Text>
+                </Pressable>
+                <Pressable
+                  onPress={commitValue}
+                  disabled={editable && priceReadout && parsePositiveDecimalInput(draft) === undefined}
+                  hitSlop={8}
+                >
+                  <Text style={styles.stepperModalOk}>{t('OK')}</Text>
+                </Pressable>
+              </View>
             </View>
-
-            {/* Plus button: one step up. */}
-            <Pressable style={styles.stepperModalPlus} onPress={() => bump(1)} hitSlop={10}>
-              <Text style={styles.stepperModalPlusText}>+</Text>
-            </Pressable>
           </View>
-
-          {/* Hint under the wheel for prices. */}
-          {priceReadout ? <Text style={styles.stepperModalDragHint}>{t('Scroll up or down to select a price')}</Text> : null}
-
-          {/* Cancel and OK. OK is disabled when the typed price is not a valid positive number. */}
-          <View style={styles.stepperModalActions}>
-            <Pressable onPress={onClose} hitSlop={8}>
-              <Text style={styles.stepperModalCancel}>{t('Cancel')}</Text>
-            </Pressable>
-            <Pressable
-              onPress={commitValue}
-              disabled={editable && priceReadout && parsePositiveDecimalInput(draft) === undefined}
-              hitSlop={8}
-            >
-              <Text style={styles.stepperModalOk}>{t('OK')}</Text>
-            </Pressable>
-          </View>
-        </View>
-      </ModalLayer>
+        </ModalLayer>
+      </View>
       {isIos && editable && typeof InputAccessoryView !== 'undefined' ? (
         <InputAccessoryView nativeID={stepperAccessoryId}>
           <View

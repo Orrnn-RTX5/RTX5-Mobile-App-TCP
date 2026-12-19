@@ -66,10 +66,12 @@ export function resolveKeyboardDockOffset({
       ? screenHeight
       : 0;
 
-  const normalizedSafeAreaBottom =
-    Number.isFinite(safeAreaBottom) && safeAreaBottom > 0
-      ? safeAreaBottom
-      : 0;
+  // `platform` and `safeAreaBottom` are retained in the input contract for caller compatibility.
+  // React Native 0.88+ (`ReactRootView.java`) already subtracts `barInsets.bottom` from
+  // Android's `keyboardDidShow` `endCoordinates.height`, so subtracting `safeAreaBottom`
+  // here would double-subtract 48–56 dp on 3-button navigation devices.
+  void platform;
+  void safeAreaBottom;
 
   // No keyboard: nothing is covered.
   if (normalizedKeyboardHeight <= 0) {
@@ -89,12 +91,8 @@ export function resolveKeyboardDockOffset({
     }
   }
 
-  // Fallback: use the keyboard height. On Android the bottom system bar part is taken off, because
-  // the keyboard height there includes it.
-  return Math.max(
-    0,
-    normalizedKeyboardHeight - (platform === 'android' ? normalizedSafeAreaBottom : 0),
-  );
+  // Fallback: use the keyboard height directly on both Android and iOS.
+  return normalizedKeyboardHeight;
 }
 
 /**

@@ -45,7 +45,7 @@ import {
   ActivityIndicator,
   BackHandler,
   FlatList,
-  PixelRatio,
+  KeyboardAvoidingView,
   Platform,
   RefreshControl,
   ScrollView,
@@ -140,11 +140,11 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   const palette = useMemo(() => makeJournalPalette(isDark), [isDark]);
   const styles = useMemo(() => makeStyles(palette), [palette]);
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, fontScale: rawFontScale } = useWindowDimensions();
   const usableWidth = Math.max(0, width - insets.left - insets.right);
   const isWideToolbar = usableWidth >= WIDE_TOOLBAR_MIN_WIDTH_DP;
   const tableMinWidth = Math.max(usableWidth, TABLE_CONTENT_MIN_WIDTH);
-  const fontScale = Math.max(1, PixelRatio.getFontScale());
+  const fontScale = Math.max(1, Number.isFinite(rawFontScale) && rawFontScale > 0 ? rawFontScale : 1);
   const rowHeight = Math.round(TABLE_ROW_HEIGHT * fontScale);
 
   // Filter state: never persisted; every visit starts from the defaults.
@@ -319,9 +319,19 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     }
   }, [isAuthenticated, isScreenFocused, journal.manualRefresh, latencySamples.length]);
 
-  // Jumps the log table to its newest edge without animation so incoming rows stay visible.
+  const autoScrollRef = useRef(autoScroll);
+  autoScrollRef.current = autoScroll;
+  const filteredLogsLengthRef = useRef(filteredLogs.length);
+  filteredLogsLengthRef.current = filteredLogs.length;
+  const lastScrollOffsetYRef = useRef(0);
+  const isUserTouchingScrollRef = useRef(false);
+
+  // Jumps the log table to its newest edge without animation so incoming rows stay visible,
+  // skipping while the user is actively touching/dragging or already scrolled below the top edge.
   const scrollJournalListToNewest = useCallback((newestAtTop = true) => {
+    if (isUserTouchingScrollRef.current) return;
     if (newestAtTop) {
+      if (lastScrollOffsetYRef.current > 2) return;
       listRef.current?.scrollToOffset({ offset: 0, animated: false });
     } else {
       listRef.current?.scrollToEnd({ animated: false });
@@ -351,14 +361,10 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     if (!isScreenFocused) setDetailRow(null);
   }, [isScreenFocused]);
 
-  const autoScrollRef = useRef(autoScroll);
-  autoScrollRef.current = autoScroll;
-  const filteredLogsLengthRef = useRef(filteredLogs.length);
-  filteredLogsLengthRef.current = filteredLogs.length;
-
   // Enables auto-follow when the user is near the top of the table, and pauses it when scrolled down.
   // Compares against a ref first so onScroll never triggers redundant React state updates mid-scroll.
   const syncAutoScrollForOffset = useCallback((offsetY: number) => {
+    lastScrollOffsetYRef.current = offsetY;
     const nearTop = offsetY < AUTO_FOLLOW_THRESHOLD_PX;
     if (autoScrollRef.current !== nearTop) {
       autoScrollRef.current = nearTop;
@@ -366,21 +372,27 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     }
   }, []);
 
+  const handleScrollBeginDrag = useCallback(() => {
+    isUserTouchingScrollRef.current = true;
+  }, []);
+
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     syncAutoScrollForOffset(event.nativeEvent.contentOffset.y);
   }, [syncAutoScrollForOffset]);
 
   const handleScrollSettle = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    isUserTouchingScrollRef.current = false;
     syncAutoScrollForOffset(event.nativeEvent.contentOffset.y);
   }, [syncAutoScrollForOffset]);
 
   const iosScrollPauseHandlers = useIosScrollPauseHandlers({
+    onScrollBeginDrag: handleScrollBeginDrag,
     onScrollEndDrag: handleScrollSettle,
     onMomentumScrollEnd: handleScrollSettle,
   });
 
   const handleContentSizeChange = useCallback(() => {
-    if (autoScrollRef.current && filteredLogsLengthRef.current > 0) {
+    if (autoScrollRef.current && !isUserTouchingScrollRef.current && filteredLogsLengthRef.current > 0) {
       scrollJournalListToNewest(true);
     }
   }, [scrollJournalListToNewest]);
@@ -511,6 +523,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
           horizontal
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="always"
+          canCancelContentTouches={Platform.OS === 'ios'}
           contentContainerStyle={styles.primaryControlsContent}
         >
           {/* Quick time-window selector chips (e.g. All, 1h, 6h, 24h) */}
@@ -720,6 +733,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
         directionalLockEnabled
         nestedScrollEnabled
         keyboardShouldPersistTaps="always"
+        canCancelContentTouches={Platform.OS === 'ios'}
         style={styles.tableHorizontalScroll}
         contentContainerStyle={{ minWidth: tableMinWidth, flexGrow: 1 }}
       >
@@ -738,8 +752,8 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
 
             // Hidden, the retained list keeps only its first screen of rows:
             // enough for a complete reveal, without holding (and re-theming)
-            // seven screens of rows that nobody is looking at.
-            windowSize={isScreenFocused ? 7 : 1}
+            // extra screens of rows that nobody is looking at.
+            windowSize={isScreenFocused ? 4 : 1}
             removeClippedSubviews={false}
             nestedScrollEnabled
             onContentSizeChange={handleContentSizeChange}
@@ -758,7 +772,12 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   }
 
   return (
-    <View style={styles.root} accessibilityState={{ busy }}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      enabled={Platform.OS === 'ios'}
+      style={styles.root}
+      accessibilityState={{ busy }}
+    >
       {header}
       {toolbar}
       <View style={styles.body}>{body}</View>
@@ -767,7 +786,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
       {detailRow ? (
         <JournalRowDetail row={detailRow} onClose={() => setDetailRow(null)} styles={styles} t={t} bottomInset={bottomInset} />
       ) : null}
-    </View>
+    </KeyboardAvoidingView>
   );
 });
 
@@ -953,7 +972,8 @@ function createServerJournalStyles(p: JournalPalette) {
     // --- Filter Chips, Telemetry Counters & Action Buttons ---
     chip: {
       paddingHorizontal: 9,
-      height: 26,
+      paddingVertical: 4,
+      minHeight: 26,
       borderRadius: 4,
       justifyContent: 'center',
       alignItems: 'center',
@@ -979,8 +999,9 @@ function createServerJournalStyles(p: JournalPalette) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
-      height: 26,
+      minHeight: 26,
       paddingHorizontal: 9,
+      paddingVertical: 4,
       borderRadius: 4,
       borderWidth: 1,
       borderColor: p.toolBorder,
@@ -990,8 +1011,9 @@ function createServerJournalStyles(p: JournalPalette) {
     filterToggleBtn: {
       flexDirection: 'row',
       alignItems: 'center',
-      height: 26,
+      minHeight: 26,
       paddingHorizontal: 8,
+      paddingVertical: 4,
       borderRadius: 4,
     },
 
@@ -1007,8 +1029,9 @@ function createServerJournalStyles(p: JournalPalette) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 5,
-      height: 26,
+      minHeight: 26,
       paddingHorizontal: 9,
+      paddingVertical: 4,
       borderRadius: 4,
       borderWidth: 1,
       borderColor: p.toolBorder,
@@ -1037,7 +1060,8 @@ function createServerJournalStyles(p: JournalPalette) {
     optionWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
     option: {
       paddingHorizontal: 9,
-      height: 26,
+      paddingVertical: 4,
+      minHeight: 26,
       borderRadius: 4,
       justifyContent: 'center',
       borderWidth: 1,
@@ -1056,8 +1080,9 @@ function createServerJournalStyles(p: JournalPalette) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      height: 32,
+      minHeight: 32,
       paddingHorizontal: 8,
+      paddingVertical: 4,
       borderRadius: 4,
       borderWidth: 1,
       borderColor: p.inputBorder,
@@ -1097,8 +1122,9 @@ function createServerJournalStyles(p: JournalPalette) {
     tableHead: {
       flexDirection: 'row',
       alignItems: 'center',
-      height: 32,
+      minHeight: 32,
       paddingHorizontal: 6,
+      paddingVertical: 6,
       backgroundColor: p.headBg,
       borderBottomWidth: 1,
       borderBottomColor: p.toolbarBorder,
@@ -1147,7 +1173,7 @@ function createServerJournalStyles(p: JournalPalette) {
     centerText: { color: p.loadingText, fontSize: FONT_SIZE.sm, textAlign: 'center', padding: 24 },
     coldErrorTitle: { color: p.errorText, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, textAlign: 'center' },
     coldErrorDetail: { color: p.loadingText, fontSize: FONT_SIZE.sm, textAlign: 'center' },
-    retryButton: { marginTop: 4, paddingHorizontal: 14, height: 30, borderRadius: 4, justifyContent: 'center', backgroundColor: p.retryBg },
+    retryButton: { marginTop: 4, paddingHorizontal: 14, paddingVertical: 5, minHeight: 30, borderRadius: 4, justifyContent: 'center', backgroundColor: p.retryBg },
     retryText: { color: p.retryText, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold },
     emptyText: { color: p.emptyText, fontSize: FONT_SIZE.sm, fontStyle: 'italic', textAlign: 'center', padding: 24 },
 

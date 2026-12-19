@@ -225,7 +225,20 @@ function getNormalizedLevels(drawing: PersistedChartDrawing) {
     ? drawing.levels
     : getDefaultFibLevels(drawing.kind);
 
-  return sortedLevels(source.map((level, index) => normalizeFibLevel(drawing.kind as FibDrawingKind, level, index)));
+  const seenIds = new Set<string>();
+  const normalized = source.map((level, index) => {
+    const item = normalizeFibLevel(drawing.kind as FibDrawingKind, level, index);
+    let uniqueId = item.id;
+    let suffix = 2;
+    while (seenIds.has(uniqueId)) {
+      uniqueId = `${item.id}_${suffix}`;
+      suffix += 1;
+    }
+    seenIds.add(uniqueId);
+    return uniqueId === item.id ? item : { ...item, id: uniqueId };
+  });
+
+  return sortedLevels(normalized);
 }
 
 /**

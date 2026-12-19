@@ -56,12 +56,12 @@ test('public candle query keys isolate the anonymous namespace, symbol, and time
   assert.equal(resolveOrrnnDemoPublicCandleSelection('EURUSD', 'INVALID'), null);
 });
 
-// Check that public candle query options never garbage-collect cached chart history during the session
-test('public candle histories remain cached for the app session after their chart unmounts', () => {
+// Check that public candle query options retain cached chart history briefly (60s) then allow GC
+test('public candle histories remain cached briefly after their chart unmounts without leaking unbounded RAM', () => {
   const options = getOrrnnDemoPublicCandleQueryOptions('EURUSD', 'M1');
 
-  assert.equal(ORRNN_DEMO_PUBLIC_CANDLE_GC_MS, Number.POSITIVE_INFINITY);
-  assert.equal(options.gcTime, Number.POSITIVE_INFINITY);
+  assert.equal(ORRNN_DEMO_PUBLIC_CANDLE_GC_MS, 60_000);
+  assert.equal(options.gcTime, 60_000);
 });
 
 // Check that simultaneous navigation warm-up and chart mount share a single anonymous network request

@@ -49,7 +49,13 @@ import {
 } from './components/IndicatorConfigPrimitives';
 import { useIndicatorEditState } from './indicatorEditState';
 import { LINE_STYLE_OPTIONS, LineStyle } from './indicatorRegistry';
-import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT } from '../../ui/theme/typography';
+import type { ThemeColors } from '../../ui/theme/glass';
+import {
+  INDICATORS_AVAILABLE,
+  INDICATORS_LOCKED_MESSAGE,
+  INDICATORS_LOCKED_TITLE,
+} from '../../config/indicatorAvailability';
 
 // The line widths the user can pick, in points.
 const WIDTHS = [1, 2, 3, 4, 5];
@@ -78,7 +84,7 @@ export function IndicatorLevelScreen() {
 
   // useMemo remembers the styles and only rebuilds them when the theme colors change.
   const bgColor = T.bg;
-  const styles = useMemo(() => makeStyles(bgColor, isDark, T.text), [bgColor, isDark, T.text]);
+  const styles = useMemo(() => makeStyles(bgColor, isDark, T), [bgColor, isDark, T]);
 
   // The level was not found (for example it was deleted, or the id is missing): show only the top
   // bar with a back button.
@@ -108,6 +114,8 @@ export function IndicatorLevelScreen() {
 
   // Saves what the user typed in the pop-up box, then closes the box.
   const commitEdit = () => {
+    if (!INDICATORS_AVAILABLE) return;
+
     // The box is not open: nothing to save.
     if (!edit) return;
 
@@ -122,6 +130,23 @@ export function IndicatorLevelScreen() {
     }
 
     setEdit(null);
+  };
+
+  // Defensively block level edits and deletions while indicators are locked.
+  const handleOpenEdit = (field: 'value' | 'description', value: string) => {
+    if (!INDICATORS_AVAILABLE) return;
+    setEdit({ field, value });
+  };
+
+  const handleUpdateLevel = (patch: Partial<Pick<typeof level, 'color' | 'style' | 'width'>>) => {
+    if (!INDICATORS_AVAILABLE) return;
+    updateLevel(levelId, patch);
+  };
+
+  const handleRemoveLevel = () => {
+    if (!INDICATORS_AVAILABLE) return;
+    removeLevel(levelId);
+    safeRouterBack(router, '/chart/indicator-config');
   };
 
   return (
@@ -151,16 +176,24 @@ export function IndicatorLevelScreen() {
 
           {/* Red trash button: deletes this level and goes back. */}
           <Pressable
-            onPress={() => {
-              removeLevel(levelId);
-              safeRouterBack(router, '/chart/indicator-config');
-            }}
+            disabled={!INDICATORS_AVAILABLE}
+            onPress={handleRemoveLevel}
             hitSlop={16}
-            style={styles.headerBackBtn}
+            style={[styles.headerBackBtn, !INDICATORS_AVAILABLE && styles.lockedControl]}
           >
             <Ionicons name="trash-outline" size={22} color={T.trading.sell.primary} />
           </Pressable>
         </View>
+
+        {!INDICATORS_AVAILABLE ? (
+          <View style={styles.lockedBanner}>
+            <Ionicons name="lock-closed-outline" size={16} color={T.accent} style={styles.lockedBannerIcon} />
+            <View style={styles.lockedBannerBody}>
+              <Text style={styles.lockedBannerTitle}>{t(INDICATORS_LOCKED_TITLE)}</Text>
+              <Text style={styles.lockedBannerMessage}>{t(INDICATORS_LOCKED_MESSAGE)}</Text>
+            </View>
+          </View>
+        ) : null}
 
         {/* The scrolling list of cards. Taps on rows work even while the keyboard is open. */}
         <ScrollView
@@ -173,7 +206,7 @@ export function IndicatorLevelScreen() {
             <Row
               label={t('Value')}
               rightText={String(level.value)}
-              onPress={() => setEdit({ field: 'value', value: String(level.value) })}
+              onPress={() => handleOpenEdit('value', String(level.value))}
               T={T}
               isDark={isDark}
             />
@@ -185,7 +218,7 @@ export function IndicatorLevelScreen() {
 
               // Show a dash when there is no description.
               rightText={level.description || '—'}
-              onPress={() => setEdit({ field: 'description', value: level.description })}
+              onPress={() => handleOpenEdit('description', level.description)}
               T={T}
               isDark={isDark}
             />
@@ -216,11 +249,13 @@ export function IndicatorLevelScreen() {
                 return (
                   <Pressable
                     key={c}
-                    onPress={() => updateLevel(levelId, { color: c })}
+                    disabled={!INDICATORS_AVAILABLE}
+                    onPress={() => handleUpdateLevel({ color: c })}
                     style={[
                       styles.colorCell,
                       { backgroundColor: c },
                       selected && styles.colorCellSelected,
+                      !INDICATORS_AVAILABLE && styles.lockedControl,
                     ]}
                   >
                     {/* The chosen color shows a check mark, black on light colors and white on dark
@@ -259,7 +294,7 @@ export function IndicatorLevelScreen() {
 
                   // Tapping the row sets this style. No arrow on the right, because the row does
                   // not open a screen.
-                  onPress={() => updateLevel(levelId, { style: opt.value as LineStyle })}
+                  onPress={() => handleUpdateLevel({ style: opt.value as LineStyle })}
                   T={T}
                   isDark={isDark}
                   showChevron={false}
@@ -291,7 +326,7 @@ export function IndicatorLevelScreen() {
                   }
 
                   // Tapping the row sets this width.
-                  onPress={() => updateLevel(levelId, { width: w })}
+                  onPress={() => handleUpdateLevel({ width: w })}
                   T={T}
                   isDark={isDark}
                   showChevron={false}
@@ -315,46 +350,51 @@ export function IndicatorLevelScreen() {
         {...OVERLAY_MODAL_PROPS}
         onRequestClose={() => setEdit(null)}
       >
-        {/* Tapping the dark area around the box closes it without saving. */}
-        <Pressable style={styles.modalBackdrop} onPress={() => setEdit(null)}>
-          {/* The box itself. Taps inside it do not reach the dark area, so they do not close it. */}
-          <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
-            {/* Title: "Value" or "Description". */}
-            <Text style={styles.modalTitle}>
-              {edit?.field === 'value' ? t('Value') : t('Description')}
-            </Text>
+        <KeyboardAvoidingView
+          behavior="padding"
+          style={styles.modalKeyboardAvoid}
+        >
+          {/* Tapping the dark area around the box closes it without saving. */}
+          <Pressable style={styles.modalBackdrop} onPress={() => setEdit(null)}>
+            {/* The box itself. Taps inside it do not reach the dark area, so they do not close it. */}
+            <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
+              {/* Title: "Value" or "Description". */}
+              <Text style={styles.modalTitle}>
+                {edit?.field === 'value' ? t('Value') : t('Description')}
+              </Text>
 
-            {/* The text field. It opens the keyboard at once and selects the old text. For the
-                value it shows a number keyboard. Pressing "done" on the keyboard saves. */}
-            <TextInput
-              style={styles.modalInput}
-              value={edit?.value ?? ''}
+              {/* The text field. It opens the keyboard at once and selects the old text. For the
+                  value it shows a number keyboard. Pressing "done" on the keyboard saves. */}
+              <TextInput
+                style={styles.modalInput}
+                value={edit?.value ?? ''}
 
-              // Keep the typed text in the remembered edit value while the user types.
-              onChangeText={(text) =>
-                setEdit((prev) => (prev ? { ...prev, value: text } : prev))
-              }
-              keyboardType={edit?.field === 'value' ? 'numbers-and-punctuation' : 'default'}
-              autoFocus
-              selectTextOnFocus
-              onSubmitEditing={commitEdit}
-              returnKeyType="done"
-              placeholderTextColor={isDark ? '#475569' : '#94A3B8'}
-            />
+                // Keep the typed text in the remembered edit value while the user types.
+                onChangeText={(text) =>
+                  setEdit((prev) => (prev ? { ...prev, value: text } : prev))
+                }
+                keyboardType={edit?.field === 'value' ? 'numbers-and-punctuation' : 'default'}
+                autoFocus
+                selectTextOnFocus
+                onSubmitEditing={commitEdit}
+                returnKeyType="done"
+                placeholderTextColor={isDark ? '#475569' : '#94A3B8'}
+              />
 
-            {/* Cancel closes without saving. */}
-            <View style={styles.modalActions}>
-              <Pressable style={styles.modalBtn} onPress={() => setEdit(null)}>
-                <Text style={styles.modalBtnText}>{t('Cancel')}</Text>
-              </Pressable>
+              {/* Cancel closes without saving. */}
+              <View style={styles.modalActions}>
+                <Pressable style={styles.modalBtn} onPress={() => setEdit(null)}>
+                  <Text style={styles.modalBtnText}>{t('Cancel')}</Text>
+                </Pressable>
 
-              {/* OK saves and closes. */}
-              <Pressable style={[styles.modalBtn, styles.modalBtnPrimary]} onPress={commitEdit}>
-                <Text style={[styles.modalBtnText, styles.modalBtnTextPrimary]}>{t('OK')}</Text>
-              </Pressable>
-            </View>
+                {/* OK saves and closes. */}
+                <Pressable style={[styles.modalBtn, styles.modalBtnPrimary]} onPress={commitEdit}>
+                  <Text style={[styles.modalBtnText, styles.modalBtnTextPrimary]}>{t('OK')}</Text>
+                </Pressable>
+              </View>
+            </Pressable>
           </Pressable>
-        </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
       ) : null}
     </Screen>
@@ -375,8 +415,9 @@ function isLight(hex: string): boolean {
   return (r * 0.299 + g * 0.587 + b * 0.114) > 186;
 }
 
-// All styles for this screen. They depend on the background color, dark mode and text color.
-function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
+// All styles for this screen. They depend on the background color, dark mode and theme tokens.
+function makeStyles(bgColor: string, isDark: boolean, T: ThemeColors) {
+  const textColor = T.text;
   return StyleSheet.create({
     // The whole screen background.
     screen: {
@@ -414,6 +455,51 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       color: textColor,
       fontSize: FONT_SIZE.titleSm,
       fontWeight: FONT_WEIGHT.medium,
+    },
+
+    lockedControl: {
+      opacity: 0.45,
+    },
+
+    lockedBanner: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+      marginHorizontal: 14,
+      marginTop: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: 12,
+      borderWidth: 1,
+      backgroundColor: isDark ? T.glass2 : '#FFFFFF',
+      borderColor: isDark ? T.border : '#E3E8F0',
+    },
+
+    lockedBannerIcon: {
+      marginTop: 2,
+    },
+
+    lockedBannerBody: {
+      flex: 1,
+      gap: 2,
+    },
+
+    lockedBannerTitle: {
+      color: textColor,
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+      lineHeight: LINE_HEIGHT.sm,
+    },
+
+    lockedBannerMessage: {
+      color: T.textSub,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
+      lineHeight: LINE_HEIGHT.xs,
+    },
+
+    modalKeyboardAvoid: {
+      flex: 1,
     },
 
     // The line sample in the "Preview" card.

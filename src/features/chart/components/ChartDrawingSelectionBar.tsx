@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
@@ -308,18 +309,22 @@ export const ChartDrawingSelectionBar = memo(function ChartDrawingSelectionBar({
   const rrLabel = positionValues ? formatPositionPlanRiskReward(positionValues.riskReward) : '—';
 
   return (
-    <View
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      enabled={Platform.OS === 'ios'}
       pointerEvents="box-none"
       style={[
         styles.overlayHost,
         {
-          bottom: Math.max(8, bottomOffset),
-          left: horizontalInset,
-          right: horizontalInset,
+          paddingLeft: horizontalInset,
+          paddingRight: horizontalInset,
         },
       ]}
     >
-      <View style={styles.columnWrap} pointerEvents="box-none">
+      <View
+        style={[styles.columnWrap, { marginBottom: Math.max(8, bottomOffset) }]}
+        pointerEvents="box-none"
+      >
         {/* Expandable property tray rendered directly above the compact bar */}
         {activePanel === 'position' && positionValues ? (
           <View
@@ -496,6 +501,7 @@ export const ChartDrawingSelectionBar = memo(function ChartDrawingSelectionBar({
               horizontal
               showsHorizontalScrollIndicator={false}
               keyboardShouldPersistTaps="always"
+              canCancelContentTouches={Platform.OS === 'ios'}
               contentContainerStyle={styles.swatchRow}
             >
               {DRAWING_STYLE_COLOR_SWATCHES.map((swatch) => {
@@ -679,6 +685,7 @@ export const ChartDrawingSelectionBar = memo(function ChartDrawingSelectionBar({
             horizontal
             showsHorizontalScrollIndicator={false}
             keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
             contentContainerStyle={styles.barScrollContent}
           >
             {/* Drawing name chip */}
@@ -839,15 +846,15 @@ export const ChartDrawingSelectionBar = memo(function ChartDrawingSelectionBar({
           </ScrollView>
         </View>
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 });
 
 const styles = StyleSheet.create({
   overlayHost: {
-    position: 'absolute',
+    ...StyleSheet.absoluteFillObject,
     zIndex: 45,
-    elevation: 18,
+    justifyContent: 'flex-end',
     alignItems: 'center',
   },
   columnWrap: {
@@ -896,7 +903,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    height: 34,
+    minHeight: 34,
+    paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: 10,
   },
@@ -1000,8 +1008,10 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   stepBtn: {
-    width: 34,
-    height: 34,
+    minWidth: 34,
+    minHeight: 34,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1015,7 +1025,7 @@ const styles = StyleSheet.create({
     minWidth: 108,
     flex: 1,
     maxWidth: 164,
-    height: 34,
+    minHeight: 34,
     borderRadius: 8,
     borderWidth: 1,
     paddingHorizontal: 10,
@@ -1023,7 +1033,7 @@ const styles = StyleSheet.create({
     fontWeight: FONT_WEIGHT.semibold,
     fontVariant: ['tabular-nums'],
     textAlign: 'right',
-    paddingVertical: 0,
+    paddingVertical: 4,
   },
   planMetaRow: {
     flexDirection: 'row',
@@ -1043,7 +1053,7 @@ const styles = StyleSheet.create({
   },
   metaInput: {
     flex: 1,
-    height: 32,
+    minHeight: 32,
     borderRadius: 8,
     borderWidth: 1,
     paddingHorizontal: 8,
@@ -1051,7 +1061,7 @@ const styles = StyleSheet.create({
     fontWeight: FONT_WEIGHT.regular,
     fontVariant: ['tabular-nums'],
     textAlign: 'right',
-    paddingVertical: 0,
+    paddingVertical: 4,
   },
   swatchRow: {
     flexDirection: 'row',

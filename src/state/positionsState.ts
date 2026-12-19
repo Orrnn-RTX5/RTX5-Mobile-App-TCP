@@ -798,7 +798,7 @@ const mergeKnownOpenPositions = (
       const candidate = clonePositionForCache(position);
       const prev = byId.get(id);
       if (prev && arePositionItemsShallowEqual(prev, candidate)) {
-        if (!changed && existing.length < MAX_RETAINED_SESSION_POSITIONS) {
+        if (!changed && existing.length <= MAX_RETAINED_SESSION_POSITIONS) {
           return;
         }
       } else {
@@ -810,7 +810,7 @@ const mergeKnownOpenPositions = (
     }
   });
 
-  if (!changed && existing.length < MAX_RETAINED_SESSION_POSITIONS) {
+  if (!changed && existing.length <= MAX_RETAINED_SESSION_POSITIONS) {
     return existing;
   }
 
@@ -1608,24 +1608,49 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       }
 
       terminalPositionIds.forEach(markPositionOptimisticallyClosing);
+
+      const nextPositionSnapshots = removedPositionIds.size > 0
+        ? Object.fromEntries(
+          Object.entries(state.positionSnapshots).filter(([id]) => !removedPositionIds.has(id)),
+        )
+        : state.positionSnapshots;
+      const nextKnownOpenPositions = mergeKnownOpenPositions(
+        loginChanged ? [] : removeIdsFromKnownOpenPositions(state.knownOpenPositions, removedPositionIds),
+        nextPositions,
+      );
+      const nextRecentlyClosedPositions = loginChanged
+        ? []
+        : upsertRecentlyClosedPositions(state.recentlyClosedPositions, synthesizedClosed);
+      const nextRecentlyClosedDeals = loginChanged
+        ? []
+        : upsertRecentlyClosedDeals(state.recentlyClosedDeals, synthesizedDeals);
+      const nextLastFetchLogin = accountLogin ?? state.lastFetchLogin;
+      const nextHydratedLogin = accountLogin ?? state.hydratedLogin;
+
+      if (
+        !loginChanged &&
+        nextPositions === state.positions &&
+        nextPositionSnapshots === state.positionSnapshots &&
+        nextKnownOpenPositions === state.knownOpenPositions &&
+        nextRecentlyClosedPositions === state.recentlyClosedPositions &&
+        nextRecentlyClosedDeals === state.recentlyClosedDeals &&
+        nextLastFetchLogin === state.lastFetchLogin &&
+        nextHydratedLogin === state.hydratedLogin &&
+        state.lastError === null
+      ) {
+        return state;
+      }
+
       scheduleOpenPositionsCacheWrite(nextLogin, nextPositions);
 
       return {
         positions: nextPositions,
-        positionSnapshots: removedPositionIds.size > 0
-          ? Object.fromEntries(
-            Object.entries(state.positionSnapshots).filter(([id]) => !removedPositionIds.has(id)),
-          )
-          : state.positionSnapshots,
-        knownOpenPositions: mergeKnownOpenPositions(loginChanged ? [] : removeIdsFromKnownOpenPositions(state.knownOpenPositions, removedPositionIds), nextPositions),
-        recentlyClosedPositions: loginChanged
-          ? []
-          : upsertRecentlyClosedPositions(state.recentlyClosedPositions, synthesizedClosed),
-        recentlyClosedDeals: loginChanged
-          ? []
-          : upsertRecentlyClosedDeals(state.recentlyClosedDeals, synthesizedDeals),
-        lastFetchLogin: accountLogin ?? state.lastFetchLogin,
-        hydratedLogin: accountLogin ?? state.hydratedLogin,
+        positionSnapshots: nextPositionSnapshots,
+        knownOpenPositions: nextKnownOpenPositions,
+        recentlyClosedPositions: nextRecentlyClosedPositions,
+        recentlyClosedDeals: nextRecentlyClosedDeals,
+        lastFetchLogin: nextLastFetchLogin,
+        hydratedLogin: nextHydratedLogin,
         lastError: null,
       };
     }),

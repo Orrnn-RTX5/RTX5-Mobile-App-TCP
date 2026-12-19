@@ -42,6 +42,8 @@ import {
 } from '../../utils/accountMetrics';
 import {
   readBackendPositionMargin,
+  resolveLivePositionEquityPnl,
+  resolveLivePositionMargin,
   resolveTradeProfit,
   sumLivePositionEquityPnl,
   sumLivePositionMargin,
@@ -297,6 +299,96 @@ export function resolveTradeUsedMargin(
   return sumLivePositionMargin(positions, quotesBySymbol, leverage);
 }
 
+/**
+ * Combined single-pass resolver for Trade summary live metrics (`floating`, `equityFloating`,
+ * `margin`). Replaces three separate O(N) traversals over `positions` (`resolveTradeFloatingPnl` +
+ * `resolveTradeEquityFloatingPnl` + `resolveTradeUsedMargin`) with one pass while preserving exact
+ * hydration, fallback-margin, and login-fencing semantics.
+ */
+export function resolveTradeLivePositionMetrics({
+  summaryFloating,
+  summaryMargin,
+  fallbackAccountMargin,
+  positions,
+  hydratedLogin,
+  activeLogin,
+  quotesBySymbol = {},
+  leverage,
+  summaryTotalSwap = 0,
+  accountCurrency,
+}: {
+  summaryFloating: number;
+  summaryMargin: number;
+  fallbackAccountMargin: number | undefined;
+  positions: PositionItem[];
+  hydratedLogin: string | null;
+  activeLogin: number | string | null | undefined;
+  quotesBySymbol?: Record<string, Partial<QuoteItem> | undefined>;
+  leverage?: number;
+  summaryTotalSwap?: number;
+  accountCurrency?: string | null;
+}): {
+  floating: number;
+  equityFloating: number;
+  margin: number;
+} {
+  const hasLogin = activeLogin !== null && activeLogin !== undefined;
+  const loginStr = hasLogin ? String(activeLogin) : null;
+  const isHydratedForActive = hasLogin && hydratedLogin === loginStr;
+  const unhydratedSwap = toFiniteNumber(summaryTotalSwap) ?? 0;
+  const safeUnhydratedFloating = Number.isFinite(summaryFloating)
+    ? summaryFloating + unhydratedSwap
+    : 0;
+
+  // Determine whether margin can be resolved in O(1) without summing per-position margins.
+  let resolvedMargin: number | null = null;
+  if (Number.isFinite(summaryMargin) && summaryMargin > 0) {
+    resolvedMargin = summaryMargin;
+  } else if (positions.length === 0) {
+    resolvedMargin = 0;
+  } else if (hasLogin && hydratedLogin !== null && hydratedLogin !== loginStr) {
+    resolvedMargin = Number.isFinite(summaryMargin) ? summaryMargin : 0;
+  } else if (
+    typeof fallbackAccountMargin === 'number' &&
+    Number.isFinite(fallbackAccountMargin) &&
+    fallbackAccountMargin > 0
+  ) {
+    resolvedMargin = fallbackAccountMargin;
+  }
+
+  const needPnlSum = isHydratedForActive;
+  const needMarginSum = resolvedMargin === null;
+
+  if (!needPnlSum && !needMarginSum) {
+    return {
+      floating: safeUnhydratedFloating,
+      equityFloating: safeUnhydratedFloating,
+      margin: resolvedMargin!,
+    };
+  }
+
+  let equityFloatingSum = 0;
+  let marginSum = 0;
+  const now = Date.now();
+  for (let i = 0; i < positions.length; i += 1) {
+    const position = positions[i];
+    const quote = quotesBySymbol[position.symbol];
+    if (needPnlSum) {
+      equityFloatingSum += resolveLivePositionEquityPnl(position, quote, now, accountCurrency);
+    }
+    if (needMarginSum) {
+      marginSum += resolveLivePositionMargin(position, quote, leverage);
+    }
+  }
+
+  const finalFloating = needPnlSum ? equityFloatingSum : safeUnhydratedFloating;
+  return {
+    floating: finalFloating,
+    equityFloating: finalFloating,
+    margin: needMarginSum ? marginSum : resolvedMargin!,
+  };
+}
+
 // Recomputes live Equity and Free Margin from the latest floating P/L and
 // margin while reusing the same object reference when nothing meaningfully changed.
 export function resolveRenderableTradeAccountSummary(
@@ -320,7 +412,7 @@ export function resolveRenderableTradeAccountSummary(
   const moneyDigits = resolveAccountCurrencyDigits({ currency: summary.currency }) ?? 2;
   const moneyThreshold = 0.5 / Math.pow(10, moneyDigits);
   const effectiveEquityFloating = Number.isFinite(equityFloating) ? equityFloating : floating;
-  const floatingChanged = Math.abs(floating - summary.floating) > Number.EPSILON;
+  const floatingChanged = Math.abs(floating - summary.floating) >= moneyThreshold;
   const marginChanged =
     Number.isFinite(margin) &&
     (!Number.isFinite(summary.margin) || Math.abs(margin - summary.margin) >= moneyThreshold);

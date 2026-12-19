@@ -66,7 +66,7 @@ test('ChartScreen WebView disables stale cache and ActionSheet respects live iOS
   assert.match(chartSource, /cacheEnabled=\{Platform\.OS === 'android' \? false : !__DEV__\}/);
   assert.match(
     sheetSource,
-    /keepFullHeightSheet[\s\S]*?Platform\.OS === 'android'[\s\S]*?screenHeight[\s\S]*?windowHeight \|\| currentOverlayHeight \|\| screenHeight/,
+    /keepFullHeightSheet[\s\S]*?Platform\.OS === 'android'[\s\S]*?windowHeight \|\| currentOverlayHeight/,
   );
   // RN 0.88 Fabric: restoring an ActionSheet must explicitly reset native opacity to 1.
   assert.match(

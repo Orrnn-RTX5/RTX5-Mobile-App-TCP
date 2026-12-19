@@ -348,7 +348,8 @@ export const useUIState = create<UIState>((set) => ({
 
   // UI: Chart starts in normal (non-fullscreen) mode.
   isChartFullscreen: false,
-  setChartFullscreen: (open) => set({ isChartFullscreen: open }),
+  setChartFullscreen: (open) =>
+    set((state) => (state.isChartFullscreen === open ? state : { isChartFullscreen: open })),
 
   // UI: Bar Replay starts closed so the bottom menubar stays visible until Replay opens.
   isChartBarReplayActive: false,
@@ -357,25 +358,34 @@ export const useUIState = create<UIState>((set) => ({
 
   // UI: Global search overlay starts inactive.
   isSearchActive: false,
-  setSearchActive: (active) => set({ isSearchActive: active }),
+  setSearchActive: (active) =>
+    set((state) => (state.isSearchActive === active ? state : { isSearchActive: active })),
 
   // UI: Chart inline text editor starts inactive.
   isChartInlineInputActive: false,
-  setChartInlineInputActive: (active) => set({ isChartInlineInputActive: active }),
+  setChartInlineInputActive: (active) =>
+    set((state) => (state.isChartInlineInputActive === active ? state : { isChartInlineInputActive: active })),
 
   // UI: Pixel offset lifting the bottom tab bar when the Android keyboard opens over the chart.
   chartTabBarKeyboardLift: 0,
-  setChartTabBarKeyboardLift: (height) => set({ chartTabBarKeyboardLift: Math.max(0, Math.round(height)) }),
+  setChartTabBarKeyboardLift: (height) => {
+    const nextHeight = Math.max(0, Math.round(height));
+    set((state) => (state.chartTabBarKeyboardLift === nextHeight ? state : { chartTabBarKeyboardLift: nextHeight }));
+  },
 
   // UI: Pending drawing tool queued from the Objects screen for the Chart screen to activate.
   pendingChartDrawingTool: null,
-  queueChartDrawingTool: (tool) => set({ pendingChartDrawingTool: tool }),
-  clearPendingChartDrawingTool: () => set({ pendingChartDrawingTool: null }),
+  queueChartDrawingTool: (tool) =>
+    set((state) => (state.pendingChartDrawingTool === tool ? state : { pendingChartDrawingTool: tool })),
+  clearPendingChartDrawingTool: () =>
+    set((state) => (state.pendingChartDrawingTool === null ? state : { pendingChartDrawingTool: null })),
 
   // UI: Pending one-shot chart viewport command (`scrollToLastBar` | `resetVerticalScale`).
   pendingChartCommand: null,
-  queueChartCommand: (command) => set({ pendingChartCommand: command }),
-  clearPendingChartCommand: () => set({ pendingChartCommand: null }),
+  queueChartCommand: (command) =>
+    set((state) => (state.pendingChartCommand === command ? state : { pendingChartCommand: command })),
+  clearPendingChartCommand: () =>
+    set((state) => (state.pendingChartCommand === null ? state : { pendingChartCommand: null })),
 
   // UI: Shared ActionSheet state and preloaded configurations.
   actionSheet: null,

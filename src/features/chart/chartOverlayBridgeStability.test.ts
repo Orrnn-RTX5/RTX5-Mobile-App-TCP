@@ -1029,10 +1029,10 @@ test('overlay bridge: trade labels follow their price coordinate off screen', ()
   const refreshBody = extractFunctionBody(source, 'refreshOverlayDomLabels');
   const anchoredLineBody = extractFunctionBody(source, 'renderAnchoredTradeLine');
 
-  // Trade lines are thin strokes; only the line is thinned, not its label.
+  // Trade lines are thin strokes driven continuously by --rtx5-hairline-scale (1 / realDpr); only the line is thinned, not its label.
   assertSourceContains(
     anchoredLineBody,
-    /line\.style\.transform = borderStyle === 'dashed' \? 'scaleY\(0\.55\)' : 'scaleY\(0\.65\)'[\s\S]*var effectiveLineWidth = 1/,
+    /(?:line\.style\.transform = borderStyle === 'dashed' \? 'scaleY\(0\.55\)' : 'scaleY\(0\.65\)'|var nextNonOpenTransform = 'scaleY\(var\(--rtx5-hairline-scale, ' \+ \(borderStyle === 'dashed' \? '0\.55' : '0\.65'\) \+ '\)\)')[\s\S]*var effectiveLineWidth = 1/,
     'open-position, pending-order, and SL/TP lines render as thin strokes without scaling their labels',
   );
 

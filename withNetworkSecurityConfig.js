@@ -6,8 +6,7 @@ const withNetworkSecurityConfig = (config) => {
   config = withAndroidManifest(config, (config) => {
     const mainApplication = config.modResults.manifest.application[0];
     mainApplication.$['android:networkSecurityConfig'] = '@xml/network_security_config';
-    mainApplication.$['android:usesCleartextTraffic'] = 'true';
-    mainApplication.$['android:extractNativeLibs'] = 'true';
+    delete mainApplication.$['android:usesCleartextTraffic'];
     return config;
   });
 
@@ -28,7 +27,7 @@ const withNetworkSecurityConfig = (config) => {
       const loopbackAndProductionXml = `<?xml version="1.0" encoding="utf-8"?>
 <!-- Network security config for Android Binary TCP builds (loopback bridge 127.0.0.1:18404). -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
+    <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">127.0.0.1</domain>
         <domain includeSubdomains="false">localhost</domain>

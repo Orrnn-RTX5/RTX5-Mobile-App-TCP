@@ -94,11 +94,11 @@ import { router, useFocusEffect } from 'expo-router';
 // React hooks and React Native building blocks. The lines just above bring icons and navigation
 // (the router and "is this screen focused").
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Alert, AppState, type AppStateStatus, Dimensions, Keyboard, PanResponder, Platform, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, AppState, type AppStateStatus, Dimensions, Keyboard, Platform, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 
 // Calendar for picking a date, gestures, and Reanimated (animations that run on the UI thread).
 import { LightweightCalendar as Calendar } from '../../ui/components/LightweightCalendar';
-import { Gesture } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
   useAnimatedStyle,
@@ -226,7 +226,7 @@ import { resolveBottomTabBarHeight } from '../../ui/layout/bottomTabBar';
 // prices for one time period. Prices arrive over websockets (live connections that push each
 // change). The "ORRNN demo public market" is a price feed for guests who browse a broker without
 // logging in.
-import { useLiveCandles } from '../../domain/candles/hooks/useLiveCandles';
+import { LiveCandlesOptionsProvider, useLiveCandles } from '../../domain/candles/hooks/useLiveCandles';
 import { INITIAL_HISTORY_LIMIT, liveCandlesEngine } from '../../api/ws/liveCandlesEngine';
 import { quotesWsService, type QuoteTickEvent } from '../../api/ws/quotesSocket';
 import { orrnnDemoPublicMarketSocket } from '../../api/ws/orrnnDemoPublicMarketSocket';
@@ -331,10 +331,11 @@ import { hasProtectedPositionsMutation } from '../../state/positionsMutationBarr
 // "bridge"). Next come the live quote (price) hooks. A quote has a bid (sell price) and an ask
 // (buy price); the gap between them is the spread.
 import { WebView, type WebViewProps } from 'react-native-webview';
-import { hasLiveQuoteFeedData, useLiveSymbolQuote } from '../../query/websocket';
+import { getLatestLiveSymbolQuote, hasLiveQuoteFeedData, useLiveSymbolQuote } from '../../query/websocket';
 import {
   getCurrentLiveQuoteSnapshot,
   ingestLiveQuoteVolumeUpdate,
+  subscribeLiveQuoteSnapshots,
   useLiveQuoteSnapshot,
   useWatchlistLiveQuotes,
 } from '../quotes/useLiveQuotes';
@@ -687,37 +688,68 @@ const getSentimentForSymbol = (symbol: string) => {
 
 // Lazy-loaded chart WebView payload: avoids assembling and hashing the 1.5 MB
 // inline HTML/JS chart bundle until `chartSurfaceReady` actually activates.
-const EMPTY_CHART_SOURCE = { html: '', baseUrl: 'about:blank' } as const;
+const EMPTY_CHART_SOURCE = {
+  html: '',
+  baseUrl: Platform.OS === 'android' ? 'https://localhost/' : 'about:blank',
+} as const;
 const IS_DEV_CHART_WEBVIEW = typeof __DEV__ !== 'undefined' && __DEV__;
 let cachedChartWebViewPayload: {
   source: { html: string; baseUrl: string };
   devSourceKey: string;
-  rawHtml?: string;
+  rawHtmlHash?: string;
+  devModuleRef?: unknown;
 } | null = null;
 
+function resolveChartWebViewHtmlModule(): typeof import('./rendering/ChartWebViewHtml') & {
+  buildChartWebViewHtml?: () => string;
+} {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require('./rendering/ChartWebViewHtml') as typeof import('./rendering/ChartWebViewHtml') & {
+    buildChartWebViewHtml?: () => string;
+  };
+}
+
+function resolveChartWebViewRawHtml(
+  mod: ReturnType<typeof resolveChartWebViewHtmlModule> = resolveChartWebViewHtmlModule(),
+): string {
+  return typeof mod.buildChartWebViewHtml === 'function' ? mod.buildChartWebViewHtml() : mod.CH_HTML;
+}
+
 function getChartWebViewPayload() {
-  if (
-    IS_DEV_CHART_WEBVIEW &&
-    cachedChartWebViewPayload &&
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    (require('./rendering/ChartWebViewHtml') as typeof import('./rendering/ChartWebViewHtml')).CH_HTML !==
-      cachedChartWebViewPayload.rawHtml
-  ) {
-    cachedChartWebViewPayload = null;
+  const htmlMod = resolveChartWebViewHtmlModule();
+  let devRawHtml: string | null = null;
+  let devRawHtmlHash: string | undefined;
+  if (IS_DEV_CHART_WEBVIEW && cachedChartWebViewPayload) {
+    if (cachedChartWebViewPayload.devModuleRef !== htmlMod) {
+      devRawHtml = resolveChartWebViewRawHtml(htmlMod);
+      devRawHtmlHash = hashDevRefreshSource(devRawHtml);
+      if (devRawHtmlHash !== cachedChartWebViewPayload.rawHtmlHash) {
+        cachedChartWebViewPayload = null;
+      } else {
+        cachedChartWebViewPayload.devModuleRef = htmlMod;
+      }
+    }
   }
   if (!cachedChartWebViewPayload) {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { CH_HTML } = require('./rendering/ChartWebViewHtml') as typeof import('./rendering/ChartWebViewHtml');
+    const CH_HTML = devRawHtml ?? resolveChartWebViewRawHtml(htmlMod);
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { compactWebViewHtml } = require('./rendering/compactWebViewHtml') as typeof import('./rendering/compactWebViewHtml');
     const html = compactWebViewHtml(CH_HTML);
     cachedChartWebViewPayload = {
-      source: { html, baseUrl: 'about:blank' },
+      source: {
+        html,
+        baseUrl: Platform.OS === 'android' ? 'https://localhost/' : 'about:blank',
+      },
       devSourceKey: getDevRefreshKey(
         'chart-native-webview',
-        typeof __DEV__ !== 'undefined' && __DEV__ ? hashDevRefreshSource(html) : '',
+        IS_DEV_CHART_WEBVIEW ? hashDevRefreshSource(html) : '',
       ),
-      ...(IS_DEV_CHART_WEBVIEW ? { rawHtml: CH_HTML } : {}),
+      ...(IS_DEV_CHART_WEBVIEW
+        ? {
+            rawHtmlHash: devRawHtmlHash ?? hashDevRefreshSource(CH_HTML),
+            devModuleRef: htmlMod,
+          }
+        : {}),
     };
   }
   return cachedChartWebViewPayload;
@@ -1012,6 +1044,21 @@ const EMPTY_CHART_TRADE_HISTORY_SEGMENTS = Object.freeze(
   [],
 ) as unknown as ChartOverlayTradeHistorySegment[];
 
+const EMPTY_PERSISTED_CHART_DRAWINGS = Object.freeze(
+  [],
+) as unknown as PersistedChartDrawing[];
+
+const EMPTY_FROZEN_PROTECTION_VALIDATION = Object.freeze({
+  valid: true as const,
+  message: '' as const,
+});
+
+const EMPTY_FROZEN_PROTECTION_LINES_BY_PANE = Object.freeze(
+  {},
+) as Readonly<Record<string, ChartOverlayPriceLine[]>>;
+
+const CHART_ERROR_RECOVERY_MAX_RETRIES = 3;
+
 // Short text key for a candle series: count, first and last time, and signatures of the last
 // candles. Two equal keys mean the chart does not need new data.
 const getChartSnapshotSignature = (snapshot: ReturnType<typeof buildChartSeriesSnapshot>): string =>
@@ -1090,32 +1137,47 @@ const isChartDrawingRecordForCurrentChart = (
   return true;
 };
 
-// True when every point of a drawing is near the current price range. It guards against old
-// drawings that were saved without a symbol and would land far off screen.
-const isDrawingPriceCompatibleWithCandles = (
-  drawing: PersistedChartDrawing,
+type CandlePriceBounds = Readonly<{
+  minAllowed: number;
+  maxAllowed: number;
+}>;
+
+// WeakMap cache of candle min/max bounds so drawing filtering computes bounds ONCE per candle
+// snapshot instead of rescanning every candle for every drawing (O(N) instead of O(D * N)).
+const chartDrawingCandlePriceBoundsCache = new WeakMap<
+  readonly ChartDrawingPriceCandle[],
+  CandlePriceBounds | null
+>();
+
+const resolveCandlePriceBounds = (
   candles: readonly ChartDrawingPriceCandle[],
-): boolean => {
-  // Zero-point records cannot render on the chart.
-  if (drawing.points.length === 0) {
-    return false;
-  }
-  // No candles yet: nothing to compare against, so keep the drawing.
+): CandlePriceBounds | null => {
   if (candles.length === 0) {
-    return true;
+    return null;
   }
 
-  // Find the lowest and highest price in the candles.
+  const cached = chartDrawingCandlePriceBoundsCache.get(candles);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   let minPrice = Number.POSITIVE_INFINITY;
   let maxPrice = Number.NEGATIVE_INFINITY;
-  candles.forEach((candle) => {
-    minPrice = Math.min(minPrice, candle.open, candle.high, candle.low, candle.close);
-    maxPrice = Math.max(maxPrice, candle.open, candle.high, candle.low, candle.close);
-  });
+  for (let i = 0; i < candles.length; i += 1) {
+    const candle = candles[i];
+    if (candle.open < minPrice) minPrice = candle.open;
+    if (candle.high < minPrice) minPrice = candle.high;
+    if (candle.low < minPrice) minPrice = candle.low;
+    if (candle.close < minPrice) minPrice = candle.close;
+    if (candle.open > maxPrice) maxPrice = candle.open;
+    if (candle.high > maxPrice) maxPrice = candle.high;
+    if (candle.low > maxPrice) maxPrice = candle.low;
+    if (candle.close > maxPrice) maxPrice = candle.close;
+  }
 
-  // Bad candle numbers: keep the drawing.
   if (!Number.isFinite(minPrice) || !Number.isFinite(maxPrice)) {
-    return true;
+    chartDrawingCandlePriceBoundsCache.set(candles, null);
+    return null;
   }
 
   // The allowed distance outside the range: the bigger of 4 times the range or 20% of the price.
@@ -1126,15 +1188,47 @@ const isDrawingPriceCompatibleWithCandles = (
     reference * LEGACY_DRAWING_RELATIVE_PRICE_TOLERANCE,
   );
 
+  const bounds: CandlePriceBounds = {
+    minAllowed: minPrice - tolerance,
+    maxAllowed: maxPrice + tolerance,
+  };
+  chartDrawingCandlePriceBoundsCache.set(candles, bounds);
+  return bounds;
+};
+
+const isDrawingPriceCompatibleWithBounds = (
+  drawing: PersistedChartDrawing,
+  bounds: CandlePriceBounds | null,
+): boolean => {
+  // Zero-point records cannot render on the chart.
+  if (drawing.points.length === 0) {
+    return false;
+  }
+  // Scoped drawings carry their own symbol and timeframe, so skip legacy price-range checks.
+  if (drawing.symbol && drawing.timeframe) {
+    return true;
+  }
+  // No candles yet or invalid bounds: nothing to compare against, so keep the drawing.
+  if (!bounds) {
+    return true;
+  }
+
   // Every point must have a real price inside the widened range.
-  return drawing.points.every((point) => {
-    if (!Number.isFinite(point.price)) {
+  for (let i = 0; i < drawing.points.length; i += 1) {
+    const price = drawing.points[i].price;
+    if (!Number.isFinite(price) || price < bounds.minAllowed || price > bounds.maxAllowed) {
       return false;
     }
-
-    return point.price >= minPrice - tolerance && point.price <= maxPrice + tolerance;
-  });
+  }
+  return true;
 };
+
+// True when every point of a drawing is near the current price range. It guards against old
+// drawings that were saved without a symbol and would land far off screen.
+const isDrawingPriceCompatibleWithCandles = (
+  drawing: PersistedChartDrawing,
+  candles: readonly ChartDrawingPriceCandle[],
+): boolean => isDrawingPriceCompatibleWithBounds(drawing, resolveCandlePriceBounds(candles));
 
 // Keeps only the saved drawings that belong to this chart and fit its prices.
 const filterChartDrawingRecordsForCurrentChart = (
@@ -1143,17 +1237,82 @@ const filterChartDrawingRecordsForCurrentChart = (
   chartTimeframe: string,
   candles: readonly ChartDrawingPriceCandle[] = [],
   chartWindowPaneId?: string,
-): PersistedChartDrawing[] =>
-  drawings.filter(
-    (drawing) =>
-      isChartDrawingRecordForCurrentChart(
+): PersistedChartDrawing[] => {
+  if (drawings.length === 0) {
+    return EMPTY_PERSISTED_CHART_DRAWINGS;
+  }
+  // Only compute candle bounds lazily if a legacy unscoped drawing is actually present.
+  let boundsResolved = false;
+  let cachedBounds: CandlePriceBounds | null = null;
+  return drawings.filter((drawing) => {
+    if (
+      !isChartDrawingRecordForCurrentChart(
         drawing,
         chartSymbol,
         chartTimeframe,
         chartWindowPaneId,
-      ) &&
-      isDrawingPriceCompatibleWithCandles(drawing, candles),
-  );
+      )
+    ) {
+      return false;
+    }
+    if (drawing.points.length === 0) {
+      return false;
+    }
+    if (drawing.symbol && drawing.timeframe) {
+      return true;
+    }
+    if (!boundsResolved) {
+      boundsResolved = true;
+      cachedBounds = resolveCandlePriceBounds(candles);
+    }
+    return isDrawingPriceCompatibleWithBounds(drawing, cachedBounds);
+  });
+};
+
+// WeakMap-cached incremental drawing signature: avoids re-stringifying unchanged drawings on
+// every filter/commit while remaining 100% lossless across all drawing properties.
+const chartDrawingRecordHashCache = new WeakMap<PersistedChartDrawing, string>();
+const chartDrawingArraySignatureCache = new WeakMap<readonly PersistedChartDrawing[], string>();
+
+const hashDrawingStringPair = (input: string): string => {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < input.length; i += 1) {
+    const c = input.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c ^ (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+};
+
+const getChartDrawingRecordFingerprint = (drawing: PersistedChartDrawing): string => {
+  const cached = chartDrawingRecordHashCache.get(drawing);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const fp = `${drawing.id}|${drawing.kind}|${hashDrawingStringPair(JSON.stringify(drawing))}`;
+  chartDrawingRecordHashCache.set(drawing, fp);
+  return fp;
+};
+
+const buildChartDrawingRecordsSignature = (drawings: readonly PersistedChartDrawing[]): string => {
+  if (drawings.length === 0) {
+    return '0';
+  }
+  const cached = chartDrawingArraySignatureCache.get(drawings);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let combined = `${drawings.length}`;
+  for (let i = 0; i < drawings.length; i += 1) {
+    combined += `;${getChartDrawingRecordFingerprint(drawings[i])}`;
+  }
+  const signature = `${drawings.length}:${hashDrawingStringPair(combined)}`;
+  chartDrawingArraySignatureCache.set(drawings, signature);
+  return signature;
+};
 
 // Timing for the chart's start-up work, the safety watchdog, and retries when the chart page does
 // not answer.
@@ -1216,6 +1375,75 @@ const CHART_CONTEXT_ACTIVATION_TIMEOUT_MS = 1_500;
 
 // Grid line color in light mode, close to the MetaTrader 5 (MT5) look.
 const MT5_LIGHT_GRID_COLOR = 'rgba(100,116,139,0.28)';
+
+// Native ChartScreen paints forming-bar ticks directly into the WebView via
+// imperative `paintCanonicalLiveTick` and updates the OHLC row imperatively via
+// `ChartLiveOhlcRow`. Opting into structural-only candle commits eliminates
+// steady-state tick re-renders of the 720-hook ChartScreenInner tree.
+const CHART_SCREEN_LIVE_CANDLES_OPTIONS = Object.freeze({
+  skipTailPriceOnlyRenders: true,
+});
+
+// Stable no-op subscriber so logged-in users never subscribe ChartScreenInner
+// to guest-only public broker context updates.
+const NOOP_PUBLIC_BROKER_SUBSCRIBE = () => () => { };
+
+// WeakMap cache keyed by `positions` / `knownOpenPositions` array identity so
+// Zustand selector evaluations skip re-hashing unchanged position arrays on
+// unrelated store publishes.
+type ChartPositionList = Parameters<typeof buildChartPositionStructuralSignature>[0];
+const chartScreenPositionSignatureWeakCache = new WeakMap<ChartPositionList, string>();
+const getMemoizedPositionStructuralSignature = (positionsList: ChartPositionList): string => {
+  const cached = chartScreenPositionSignatureWeakCache.get(positionsList);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const signature = buildChartPositionStructuralSignature(positionsList);
+  chartScreenPositionSignatureWeakCache.set(positionsList, signature);
+  return signature;
+};
+
+// Exact mirror of `buildCandleSignature` in `liveChartSync.ts` for the O(1)
+// incremental forming-bar tail fast-path inside `paintCanonicalLiveTick`.
+const buildSingleCandleSignature = (candle: {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number;
+  tickVolume?: number;
+  realVolume?: number;
+}): string =>
+  `${candle.time}:${candle.open}:${candle.high}:${candle.low}:${candle.close}:${candle.volume ?? 0}:${candle.tickVolume ?? ''}:${candle.realVolume ?? ''}`;
+
+// Hoisted Reanimated worklet for UI-thread symbol-header drag bounds clamping.
+const clampSymbolHeaderAxisWorklet = (value: number, min: number, max: number): number => {
+  'worklet';
+  return Math.min(max, Math.max(min, value));
+};
+
+// Tiny zero-view headless leaf that owns the route-gated `useLiveSymbolQuote`
+// subscription so steady-state quote ticks update `chartLiveQuoteRef` and feed
+// exact-quote painting without re-rendering the 22k-line `ChartScreenInner`
+// when the trade sheet is closed.
+const ChartLiveQuoteHeadlessBridge = React.memo(function ChartLiveQuoteHeadlessBridge({
+  chartSymbol,
+  chartRuntimeActive,
+  onQuoteUpdate,
+}: {
+  chartSymbol: string;
+  chartRuntimeActive: boolean;
+  onQuoteUpdate: (quote: ReturnType<typeof useLiveSymbolQuote>) => void;
+}) {
+  const liveQuote = useLiveSymbolQuote(chartSymbol, chartRuntimeActive, CHART_SCREEN_QUOTE_COMMIT_INTERVAL_MS);
+  const onQuoteUpdateRef = useRef(onQuoteUpdate);
+  onQuoteUpdateRef.current = onQuoteUpdate;
+  useLayoutEffect(() => {
+    onQuoteUpdateRef.current(liveQuote);
+  }, [liveQuote]);
+  return null;
+});
 
 /**
  * The whole chart screen. This one component holds almost all chart logic: it is many thousands of
@@ -1285,6 +1513,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // True when the chart is visible and live work (queries, quotes, polling) may run. It turns on
   // one animation frame after the Chart tab becomes active and off at once when it leaves.
   const chartRuntimeActive = useDeferredActiveFlag(isChartRouteActive, CHART_RUNTIME_ACTIVE_DELAY_MS);
+  const chartRuntimeActiveRef = useRef(chartRuntimeActive);
+  chartRuntimeActiveRef.current = chartRuntimeActive;
   // Defer heavy trade-history arrow/segment recomputation by 240ms on tab switch so closing
   // many positions on the Trade tab and switching to Chart reveals the chart instantaneously
   // without stalling the JS thread on Frame 0.
@@ -1375,7 +1605,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartOneClickPanelAtBottom,
     chartVerticalScrollingLocked,
     chartAutoScaleEnabled,
-    chartDrawingRecordsBySymbol,
+    activeSymbolChartDrawingRecords,
     tradeVolume,
     chartTradeVolumeDisplayMode,
     setChartTimeframe,
@@ -1413,7 +1643,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       chartOneClickPanelAtBottom: state.chartOneClickPanelAtBottom,
       chartVerticalScrollingLocked: state.chartVerticalScrollingLocked,
       chartAutoScaleEnabled: state.chartAutoScaleEnabled,
-      chartDrawingRecordsBySymbol: state.chartDrawingRecordsBySymbol,
+      activeSymbolChartDrawingRecords:
+        state.chartDrawingRecordsBySymbol[getChartDrawingBucketKey(state.chartSymbol)]
+        ?? EMPTY_PERSISTED_CHART_DRAWINGS,
       tradeVolume: state.tradeVolume,
       chartTradeVolumeDisplayMode: state.chartTradeVolumeDisplayMode,
       setChartTimeframe: state.setChartTimeframe,
@@ -1442,9 +1674,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Server call that removes a symbol from the watchlist.
   const { mutate: removeServerWatchlistSymbol } = useRemoveWatchlistMutation();
 
-  // Redraw when the public broker context changes (the broker a guest is browsing).
+  // Redraw when the public broker context changes (guest users only; logged-in
+  // traders pass a stable no-op subscriber so public context ticks never wake
+  // the 22k-line Chart host).
   useSyncExternalStore(
-    subscribePublicBrokerContext,
+    isLoggedIn ? NOOP_PUBLIC_BROKER_SUBSCRIBE : subscribePublicBrokerContext,
     getPublicBrokerContext,
     getPublicBrokerContext,
   );
@@ -1475,10 +1709,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Prepare the hidden "More" action screens for this symbol ahead of time, so a tap there only
   // has to make them visible.
   useEffect(() => {
+    if (!chartRuntimeActive) {
+      return;
+    }
     // Keep the retained Chart More shells on the exact symbol before any tap;
     // the option press can then be a UI-thread visibility flip only.
     prepareChartActionLaunch(chartSymbol);
-  }, [chartSymbol]);
+  }, [chartRuntimeActive, chartSymbol]);
 
   // A few theme colors used often in this screen.
   const BLUE = T.trading.buy.primary;
@@ -1494,7 +1731,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
   // First run only: compute the signature once.
   if (retainedChartPositionSignatureRef.current === null) {
-    retainedChartPositionSignatureRef.current = buildChartPositionStructuralSignature(retainedChartPositionsRef.current);
+    retainedChartPositionSignatureRef.current = getMemoizedPositionStructuralSignature(retainedChartPositionsRef.current);
   }
 
   // Redraw the chart only when the shape of the positions changes, not when only their profit
@@ -1503,11 +1740,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // geometry only changes when the structural fields below change; live labels
   // are calculated from the separately coalesced quote. Selecting a primitive
   // signature prevents P/L-only arrays from re-rendering the full Chart host.
-  const chartPositionStructuralSignature = usePositionsState((state) => (
-    chartRuntimeActive && !isMarketOrderBurstActive()
-      ? buildChartPositionStructuralSignature(state.positions)
-      : retainedChartPositionSignatureRef.current!
-  ));
+  const selectChartPositionStructuralSignature = useCallback(
+    (state: ReturnType<typeof usePositionsState.getState>) => (
+      chartRuntimeActive && !isMarketOrderBurstActive()
+        ? getMemoizedPositionStructuralSignature(state.positions)
+        : retainedChartPositionSignatureRef.current!
+    ),
+    [chartRuntimeActive],
+  );
+  const chartPositionStructuralSignature = usePositionsState(selectChartPositionStructuralSignature);
 
   // Remember the latest signature while the chart is visible outside active order bursts.
   if (chartRuntimeActive && !isMarketOrderBurstActive()) {
@@ -1535,16 +1776,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const retainedKnownOpenPositionsRef = useRef(usePositionsState.getState().knownOpenPositions);
   const retainedKnownOpenPositionSignatureRef = useRef<string | null>(null);
   if (retainedKnownOpenPositionSignatureRef.current === null) {
-    retainedKnownOpenPositionSignatureRef.current = buildChartPositionStructuralSignature(
+    retainedKnownOpenPositionSignatureRef.current = getMemoizedPositionStructuralSignature(
       retainedKnownOpenPositionsRef.current,
     );
   }
 
-  const chartKnownOpenPositionStructuralSignature = usePositionsState((state) => (
-    chartRuntimeActive && !isMarketOrderBurstActive()
-      ? buildChartPositionStructuralSignature(state.knownOpenPositions)
-      : retainedKnownOpenPositionSignatureRef.current!
-  ));
+  const selectChartKnownOpenPositionStructuralSignature = useCallback(
+    (state: ReturnType<typeof usePositionsState.getState>) => (
+      chartRuntimeActive && !isMarketOrderBurstActive()
+        ? getMemoizedPositionStructuralSignature(state.knownOpenPositions)
+        : retainedKnownOpenPositionSignatureRef.current!
+    ),
+    [chartRuntimeActive],
+  );
+  const chartKnownOpenPositionStructuralSignature = usePositionsState(
+    selectChartKnownOpenPositionStructuralSignature,
+  );
 
   if (chartRuntimeActive && !isMarketOrderBurstActive()) {
     retainedKnownOpenPositionSignatureRef.current = chartKnownOpenPositionStructuralSignature;
@@ -1767,8 +2014,41 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     return targetPaneIds.includes(current.activePaneId);
   }, []);
 
-  // Saved drawings are stored per symbol "bucket". Read the bucket for this symbol.
+  // Saved drawings are stored per symbol "bucket". Subscribe only to the active symbol's bucket
+  // (plus auxiliary pane buckets when split) instead of the entire map so unrelated symbol edits
+  // never re-render ChartScreen.
   const chartDrawingBucketKey = useMemo(() => getChartDrawingBucketKey(chartSymbol), [chartSymbol]);
+  const splitChartDrawingPaneBucketKeys = useMemo(
+    () => (chartWindows.isSplit
+      ? Array.from(new Set(chartWindows.state.panes.map((pane) => getChartDrawingBucketKey(pane.symbol))))
+      : []),
+    [chartWindows.isSplit, chartWindows.state.panes],
+  );
+  const splitChartDrawingBuckets = useUserPreferences(
+    useShallow((state) => {
+      if (splitChartDrawingPaneBucketKeys.length === 0) {
+        return EMPTY_PERSISTED_CHART_DRAWINGS as unknown as readonly PersistedChartDrawing[][];
+      }
+      return splitChartDrawingPaneBucketKeys.map(
+        (key) => state.chartDrawingRecordsBySymbol[key] ?? EMPTY_PERSISTED_CHART_DRAWINGS,
+      );
+    }),
+  );
+  const chartDrawingRecordsBySymbol = useMemo(() => {
+    const scoped: Record<string, PersistedChartDrawing[]> = {
+      [chartDrawingBucketKey]: activeSymbolChartDrawingRecords,
+    };
+    for (let i = 0; i < splitChartDrawingPaneBucketKeys.length; i += 1) {
+      scoped[splitChartDrawingPaneBucketKeys[i]] =
+        splitChartDrawingBuckets[i] ?? EMPTY_PERSISTED_CHART_DRAWINGS;
+    }
+    return scoped;
+  }, [
+    activeSymbolChartDrawingRecords,
+    chartDrawingBucketKey,
+    splitChartDrawingBuckets,
+    splitChartDrawingPaneBucketKeys,
+  ]);
   const persistedChartDrawingRecords = useMemo(
     () => chartDrawingRecordsBySymbol[chartDrawingBucketKey] ?? [],
     [chartDrawingBucketKey, chartDrawingRecordsBySymbol],
@@ -1795,7 +2075,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // When split mode turns on or off, copy drawings to every pane or fold them back to one chart,
   // for every symbol. Only store a bucket when it really changed.
   useEffect(() => {
-    Object.entries(chartDrawingRecordsBySymbol).forEach(([bucketSymbol, records]) => {
+    const allBuckets = useUserPreferences.getState().chartDrawingRecordsBySymbol;
+    Object.entries(allBuckets).forEach(([bucketSymbol, records]) => {
       // Split: give each matching pane its own copy and drop drawings of closed panes. Single:
       // keep only the active pane's drawings, as plain (not pane-bound) drawings.
       const next = chartWindows.isSplit
@@ -1968,8 +2249,138 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // honored. Unknown status never destructively truncates the chart.
   const isChartMarketClosed = chartMarketSessionPolicy.quotePhase === 'closed';
 
-  // The live price for this symbol, updated at most every 400 ms for this big screen.
-  const chartLiveQuote = useLiveSymbolQuote(chartSymbol, chartRuntimeActive, CHART_SCREEN_QUOTE_COMMIT_INTERVAL_MS);
+  // The live price for this symbol. Steady-state ticks are owned by the tiny
+  // zero-view `ChartLiveQuoteHeadlessBridge` leaf (which runs `useLiveSymbolQuote`
+  // at CHART_SCREEN_QUOTE_COMMIT_INTERVAL_MS = 400ms) plus an imperative
+  // `subscribeLiveQuoteSnapshots` ref sync. Parent state commits ONLY when
+  // ChartScreenInner actually renders quote-driven UI (trade sheet open, stepper
+  // open, Ask line enabled, direct protection draft, live/stale availability flip,
+  // or precision/metadata settlement), dropping steady-state parent renders to ~0 Hz.
+  const normalizedChartSymbolForQuote = normalizeSymbol(chartSymbol);
+  const [chartLiveQuoteState, setChartLiveQuoteState] = useState<
+    ReturnType<typeof useLiveSymbolQuote>
+  >(() => (chartRuntimeActive ? getLatestLiveSymbolQuote(chartSymbol) : undefined));
+  const chartLiveQuote =
+    chartRuntimeActive &&
+    chartLiveQuoteState &&
+    normalizeSymbol(chartLiveQuoteState.symbol ?? '') === normalizedChartSymbolForQuote
+      ? chartLiveQuoteState
+      : undefined;
+  const chartLiveQuoteRef = useRef<ReturnType<typeof useLiveSymbolQuote>>(chartLiveQuote);
+  const lastCommittedChartLiveQuoteRef = useRef<ReturnType<typeof useLiveSymbolQuote>>(chartLiveQuote);
+  lastCommittedChartLiveQuoteRef.current = chartLiveQuote;
+  if (
+    chartLiveQuote &&
+    (!chartLiveQuoteRef.current ||
+      normalizeSymbol(chartLiveQuoteRef.current.symbol ?? '') !== normalizedChartSymbolForQuote)
+  ) {
+    chartLiveQuoteRef.current = chartLiveQuote;
+  }
+
+  // Imperatively keep `chartLiveQuoteRef.current` fresh at zero React-render cost
+  // so callbacks, drag handlers, position controls, and CHART_READY always see the
+  // newest quote even when the trade sheet is closed and parent commits are gated.
+  useEffect(() => {
+    if (!chartRuntimeActive || !normalizedChartSymbolForQuote) {
+      return undefined;
+    }
+    const syncRefFromSnapshot = () => {
+      const snap = getCurrentLiveQuoteSnapshot(chartSymbol);
+      if (!snap || snap.stale === true || !hasLiveQuoteFeedData(snap)) {
+        return;
+      }
+      const current = chartLiveQuoteRef.current;
+      const snapTs = snap.lastReceivedAt ?? snap.lastTickAt ?? 0;
+      const currentTs = current?.lastReceivedAt ?? current?.lastTickAt ?? 0;
+      if (
+        !current ||
+        normalizeSymbol(current.symbol ?? '') !== normalizedChartSymbolForQuote ||
+        snapTs >= currentTs
+      ) {
+        chartLiveQuoteRef.current = snap;
+      }
+    };
+    syncRefFromSnapshot();
+    return subscribeLiveQuoteSnapshots([chartSymbol], syncRefFromSnapshot);
+  }, [chartRuntimeActive, chartSymbol, normalizedChartSymbolForQuote]);
+
+  const chartLiveQuoteParentGateRef = useRef({
+    chartRuntimeActive: false,
+    chartSymbol: '',
+    chartTradeDisplayQuoteScopeKey: '',
+    showChartTradeSheet: false,
+    chartStepperEditorOpen: false,
+    showAskPriceLine: false,
+    chartDirectProtectionActive: false,
+    chartVisualType: 'candles' as string,
+    hasAreaDailyChangePct: false,
+    displayDecimalsSettled: false,
+    replayDataFrozen: false,
+  });
+
+  const handleHeadlessChartLiveQuoteUpdate = useCallback(
+    (nextQuote: ReturnType<typeof useLiveSymbolQuote>) => {
+      const gate = chartLiveQuoteParentGateRef.current;
+      chartLiveQuoteRef.current = nextQuote;
+
+      // Feed exact-quote retention and direct canonical live paint without waiting
+      // for a parent ChartScreenInner React re-render.
+      if (nextQuote && !gate.replayDataFrozen) {
+        const nextExact = captureExactChartQuote(
+          gate.chartTradeDisplayQuoteScopeKey,
+          nextQuote as ExactChartQuoteInput | undefined,
+        );
+        if (nextExact) {
+          const currentRetained = retainedChartTradeDisplayQuoteRef.current;
+          const selected = selectNewestExactChartQuote(currentRetained, nextExact);
+          if (selected !== currentRetained) {
+            retainedChartTradeDisplayQuoteRef.current = selected;
+            paintCanonicalLiveTickRef.current(true);
+          }
+        }
+      }
+
+      const prev = lastCommittedChartLiveQuoteRef.current;
+      if (!gate.chartRuntimeActive) {
+        if (prev !== undefined) {
+          setChartLiveQuoteState(undefined);
+        }
+        return;
+      }
+
+      const prevLive = hasLiveQuoteFeedData(prev);
+      const nextLive = hasLiveQuoteFeedData(nextQuote);
+      const prevDigitsSource = (prev as { digitsSource?: string } | undefined)?.digitsSource;
+      const nextDigitsSource = (nextQuote as { digitsSource?: string } | undefined)?.digitsSource;
+      const metadataChanged =
+        prev?.digits !== nextQuote?.digits ||
+        prevDigitsSource !== nextDigitsSource ||
+        prev?.point !== nextQuote?.point ||
+        prev?.tickSize !== nextQuote?.tickSize ||
+        prev?.tickValue !== nextQuote?.tickValue ||
+        prev?.profitCurrency !== nextQuote?.profitCurrency ||
+        prev?.baseCurrency !== nextQuote?.baseCurrency ||
+        prev?.contractSize !== nextQuote?.contractSize;
+
+      const needsParentCommit =
+        gate.showChartTradeSheet ||
+        gate.chartStepperEditorOpen ||
+        gate.showAskPriceLine ||
+        gate.chartDirectProtectionActive ||
+        prevLive !== nextLive ||
+        (prev?.symbol ?? '') !== (nextQuote?.symbol ?? '') ||
+        !gate.displayDecimalsSettled ||
+        metadataChanged ||
+        (gate.chartVisualType === 'area' &&
+          !gate.hasAreaDailyChangePct &&
+          prev?.changePct !== nextQuote?.changePct);
+
+      if (needsParentCommit && prev !== nextQuote) {
+        setChartLiveQuoteState(nextQuote);
+      }
+    },
+    [],
+  );
 
   // Only for the Area chart type: also follow the Quotes screen data for this symbol, which holds
   // the daily change used to color the area green or red.
@@ -2460,6 +2871,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     finishFooterLotEditor,
   ]);
 
+  const footerLotBlurFocusFrameRef = useRef<number | null>(null);
+  const footerLotBlurCommitFrameRef = useRef<number | null>(null);
+
   // The lot field lost focus.
   const handleBlurFooterLotEditor = useCallback(() => {
     // The field is moving to the dock (iOS): give focus back to the new field instead of ending.
@@ -2467,8 +2881,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       footerLotEditorActiveRef.current
       && Date.now() < suppressFooterLotBlurUntilRef.current
     ) {
+      if (footerLotBlurFocusFrameRef.current !== null) {
+        cancelAnimationFrame(footerLotBlurFocusFrameRef.current);
+      }
       // Re-focus the surviving floating TextInput after the inline unmount blur.
-      requestAnimationFrame(() => {
+      footerLotBlurFocusFrameRef.current = requestAnimationFrame(() => {
+        footerLotBlurFocusFrameRef.current = null;
         footerLotEditorInputRef.current?.focus();
       });
 
@@ -2478,7 +2896,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // Wait one frame. If a new field took focus, or the ignore time is still running, keep
     // editing; otherwise end the session and save.
     // Defer one frame so a handoff remount can reclaim focus before we commit.
-    requestAnimationFrame(() => {
+    if (footerLotBlurCommitFrameRef.current !== null) {
+      cancelAnimationFrame(footerLotBlurCommitFrameRef.current);
+    }
+    footerLotBlurCommitFrameRef.current = requestAnimationFrame(() => {
+      footerLotBlurCommitFrameRef.current = null;
       const input = footerLotEditorInputRef.current as (TextInput & { isFocused?: () => boolean }) | null;
       if (footerLotEditorActiveRef.current && input && typeof input.isFocused === 'function' && input.isFocused()) {
         return;
@@ -2880,9 +3302,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   }, [hideActionSheet]);
 
   // Space the keyboard covers above the safe area, plus a small gap. 0 when the keyboard is
-  // hidden.
+  // hidden. On Android (RN 0.88+), `keyboardDidShow` `endCoordinates.height` already excludes
+  // the bottom navigation bar inset, so only iOS needs `safeInsets.bottom` subtracted here.
   const keyboardInset = useMemo(
-    () => (keyboardVisibleHeight > 0 ? Math.max(0, keyboardVisibleHeight - safeInsets.bottom + 12) : 0),
+    () => (
+      keyboardVisibleHeight > 0
+        ? Math.max(
+            0,
+            Platform.OS === 'android'
+              ? keyboardVisibleHeight + 12
+              : keyboardVisibleHeight - safeInsets.bottom + 12,
+          )
+        : 0
+    ),
     [keyboardVisibleHeight, safeInsets.bottom],
   );
 
@@ -3412,8 +3844,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const chartWindowSplitModeRef = useRef(false);
   const chartWindowToolbarTargetPaneIdRef = useRef<string | null>(null);
 
-  // The plot area reported by the chart page. Only the setter is kept; setting it still redraws.
-  const [, setChartPlotArea] = useState<FixedHorizontalGridPlotArea | null>(null);
+  // The plot area reported by the chart page. Kept in a ref so CHART_GEOMETRY
+  // layout messages never trigger full 22k-line ChartScreenInner re-renders.
+  const chartPlotAreaRef = useRef<FixedHorizontalGridPlotArea | null>(null);
+  const setChartPlotArea = useCallback(
+    (
+      next:
+        | FixedHorizontalGridPlotArea
+        | null
+        | ((current: FixedHorizontalGridPlotArea | null) => FixedHorizontalGridPlotArea | null),
+    ) => {
+      chartPlotAreaRef.current =
+        typeof next === 'function' ? next(chartPlotAreaRef.current) : next;
+    },
+    [],
+  );
 
   // The price range now visible on the chart, and the range the user set by hand (if any).
   const chartVisiblePriceRangeRef = useRef<ChartVisiblePriceRange | null>(null);
@@ -3528,6 +3973,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
   // The chart WebView. Code here sends commands to the page with its inject function.
   const webViewRef = useRef<WebView>(null);
+  const webViewReadyRef = useRef(false);
+  const chartSymbolHeaderHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const positionStopDragMoveFrameRef = useRef<number | null>(null);
+  const pendingPositionStopDragMoveRef = useRef<{
+    dragPreviewKey: string;
+    oppositePreviewKey: string;
+    targetPositionId: string;
+    targetKind: 'sl' | 'tp';
+    roundedNextPrice: number;
+  } | null>(null);
 
   // Close the timeframe picker when the user leaves the chart.
   // The retained overlay is independent of ChartScreen state. Clear it when
@@ -3565,6 +4020,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const chartViewportTouchReleaseFrameRef = useRef<number | null>(null);
   const chartViewportTouchPauseUnsubRef = useRef<(() => void) | null>(null);
   const chartViewportTouchFailsafeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chartViewportSyncFrameRef = useRef<number | null>(null);
+  const chartViewportSyncCallbacksRef = useRef<Array<(viewport: ChartTapMenuViewport) => void>>([]);
+  const activeColdStartRecoveryCancelRef = useRef<(() => void) | null>(null);
+  const chartSurfaceNeedsForcedResizeRef = useRef(true);
+  const objectsDrawingSyncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // useSharedValue = a Reanimated value that animations read on the UI thread. How far the trade
   // sheet is pushed down, and where a drag started.
@@ -3584,21 +4044,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
 
     const current = lastChartViewportSizeRef.current;
+    const sizeUnchanged = current.width === pending.width && current.height === pending.height;
 
-    // The page already has this size.
-    if (!force && current.width === pending.width && current.height === pending.height) {
+    // The page already has this size (dedupe forced resizes too unless surface needs recovery).
+    if (sizeUnchanged && (!force || (!chartSurfaceNeedsForcedResizeRef.current && webViewReadyRef.current))) {
       return;
     }
 
     lastChartViewportSizeRef.current = pending;
+    chartSurfaceNeedsForcedResizeRef.current = false;
 
     // Ask the page to resize the chart, if the page has that function yet.
-    webViewRef.current?.injectJavaScript(`
-      if (typeof resizeChartViewport === 'function') {
-        resizeChartViewport(${pending.width}, ${pending.height});
-      }
-      true;
-    `);
+    try {
+      webViewRef.current?.injectJavaScript(`
+        if (typeof resizeChartViewport === 'function') {
+          resizeChartViewport(${pending.width}, ${pending.height});
+        }
+        true;
+      `);
+    } catch (_e) {
+      /* WebView may have been disposed */
+    }
   }, []);
 
   // Asks the page to fully rebuild its drawing surface at this size. Used when a resize was not
@@ -3846,12 +4312,26 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   }, [chartTapMenuViewport]);
 
   // Measures the chart area on screen on the next frame and stores it. If the measure fails, the
-  // last known frame is kept. Calls the callback with the result.
+  // last known frame is kept. Calls the callback with the result. Coalesces concurrent calls in
+  // the same frame and tracks the rAF for unmount cleanup.
   const syncChartViewportFrame = useCallback((onMeasured?: (viewport: ChartTapMenuViewport) => void) => {
-    requestAnimationFrame(() => {
+    if (onMeasured) {
+      chartViewportSyncCallbacksRef.current.push(onMeasured);
+    }
+    if (chartViewportSyncFrameRef.current !== null) {
+      return;
+    }
+    chartViewportSyncFrameRef.current = requestAnimationFrame(() => {
+      chartViewportSyncFrameRef.current = null;
+      const callbacks = chartViewportSyncCallbacksRef.current;
+      chartViewportSyncCallbacksRef.current = [];
+
       // The chart area is not on screen: answer with the last known frame.
       if (!chartViewportRef.current) {
-        onMeasured?.(chartTapMenuViewportRef.current);
+        const fallback = chartTapMenuViewportRef.current;
+        for (let i = 0; i < callbacks.length; i += 1) {
+          callbacks[i](fallback);
+        }
         return;
       }
 
@@ -3877,7 +4357,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             : nextViewport,
         );
 
-        onMeasured?.(nextViewport);
+        for (let i = 0; i < callbacks.length; i += 1) {
+          callbacks[i](nextViewport);
+        }
       });
     });
   }, []);
@@ -3898,7 +4380,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     cancelChartViewportRecovery();
     const token = chartViewportRecoveryTokenRef.current;
-    let passesRemaining = Math.max(0, Math.round(passes));
+    const normalizedPasses = Math.max(0, Math.round(passes));
+    let passesRemaining = normalizedPasses;
+    const minRecoveryDurationMs = normalizedPasses > 1
+      ? Math.max(120, normalizedPasses * 20)
+      : 0;
+    const recoveryDeadlineAt = Date.now() + minRecoveryDurationMs;
 
     // One pass. Stop if a newer recovery has started.
     const runRecoveryPass = () => {
@@ -3921,15 +4408,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           return;
         }
 
-        // Force the resize. On the last pass, rebuild the surface; otherwise plan one more pass.
+        // Force the resize. On the last pass (once both pass floor and wall-clock budget finish),
+        // rebuild the surface; otherwise plan one more pass.
         scheduleChartViewportResize(resizeWidth, resizeHeight, true);
-        if (passesRemaining <= 0) {
+        if (passesRemaining <= 0 && Date.now() >= recoveryDeadlineAt) {
           recoverChartViewportSurface(resizeWidth, resizeHeight);
           chartViewportRecoveryFrameRef.current = null;
           return;
         }
 
-        passesRemaining -= 1;
+        if (passesRemaining > 0) {
+          passesRemaining -= 1;
+        }
         chartViewportRecoveryFrameRef.current = requestAnimationFrame(runRecoveryPass);
       });
     };
@@ -3937,9 +4427,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartViewportRecoveryFrameRef.current = requestAnimationFrame(runRecoveryPass);
   }, [cancelChartViewportRecovery, recoverChartViewportSurface, scheduleChartViewportResize, syncChartViewportFrame]);
 
-  // At start-up the layout can change several times. Run recovery now and again after 0.18, 0.65,
-  // 1.4 and 2.6 seconds. Returns a function that cancels the timers.
+  // At start-up the layout can change several times. Single-flight: cancel any already-running
+  // cold-start recovery pass before scheduling a new one so passes never stack.
   const scheduleChartViewportColdStartRecovery = useCallback(() => {
+    activeColdStartRecoveryCancelRef.current?.();
+    chartSurfaceNeedsForcedResizeRef.current = true;
     requestChartViewportRecovery(6);
     const recoveryTimers = [180, 650, 1400, 2600].map((delayMs) =>
       setTimeout(() => {
@@ -3947,14 +4439,34 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }, delayMs),
     );
 
-    return () => {
+    const cancel = () => {
       recoveryTimers.forEach((timer) => clearTimeout(timer));
+      if (activeColdStartRecoveryCancelRef.current === cancel) {
+        activeColdStartRecoveryCancelRef.current = null;
+      }
     };
+    activeColdStartRecoveryCancelRef.current = cancel;
+    return cancel;
   }, [requestChartViewportRecovery]);
 
   // When the screen is removed, cancel every planned frame and timer.
   useEffect(() => () => {
+    activeColdStartRecoveryCancelRef.current?.();
+    activeColdStartRecoveryCancelRef.current = null;
     cancelChartViewportRecovery();
+    if (chartViewportSyncFrameRef.current !== null) {
+      cancelAnimationFrame(chartViewportSyncFrameRef.current);
+      chartViewportSyncFrameRef.current = null;
+    }
+    chartViewportSyncCallbacksRef.current = [];
+    if (footerLotBlurFocusFrameRef.current !== null) {
+      cancelAnimationFrame(footerLotBlurFocusFrameRef.current);
+      footerLotBlurFocusFrameRef.current = null;
+    }
+    if (footerLotBlurCommitFrameRef.current !== null) {
+      cancelAnimationFrame(footerLotBlurCommitFrameRef.current);
+      footerLotBlurCommitFrameRef.current = null;
+    }
     if (chartViewportResizeFrameRef.current !== null) {
       cancelAnimationFrame(chartViewportResizeFrameRef.current);
       chartViewportResizeFrameRef.current = null;
@@ -3978,11 +4490,41 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       clearTimeout(chartViewportTouchFailsafeTimerRef.current);
       chartViewportTouchFailsafeTimerRef.current = null;
     }
+    if (pendingAndroidOpenCommitTimerRef.current !== null) {
+      clearTimeout(pendingAndroidOpenCommitTimerRef.current);
+      pendingAndroidOpenCommitTimerRef.current = null;
+    }
+    if (pendingAndroidCloseCommitTimerRef.current !== null) {
+      clearTimeout(pendingAndroidCloseCommitTimerRef.current);
+      pendingAndroidCloseCommitTimerRef.current = null;
+    }
+    if (pendingAndroidHideCommitTimerRef.current !== null) {
+      clearTimeout(pendingAndroidHideCommitTimerRef.current);
+      pendingAndroidHideCommitTimerRef.current = null;
+    }
+    if (chartTradeCommentSubmitResetTimerRef.current !== null) {
+      clearTimeout(chartTradeCommentSubmitResetTimerRef.current);
+      chartTradeCommentSubmitResetTimerRef.current = null;
+    }
+    if (chartSymbolHeaderHoldTimerRef.current !== null) {
+      clearTimeout(chartSymbolHeaderHoldTimerRef.current);
+      chartSymbolHeaderHoldTimerRef.current = null;
+    }
+    if (objectsDrawingSyncTimeoutRef.current !== null) {
+      clearTimeout(objectsDrawingSyncTimeoutRef.current);
+      objectsDrawingSyncTimeoutRef.current = null;
+    }
+    if (positionStopDragMoveFrameRef.current !== null) {
+      cancelAnimationFrame(positionStopDragMoveFrameRef.current);
+      positionStopDragMoveFrameRef.current = null;
+    }
+    pendingPositionStopDragMoveRef.current = null;
   }, [cancelChartViewportRecovery]);
 
   // Entering or leaving full screen: drop planned resizes and forget the measured trade area
   // height, so everything is measured again for the new layout.
   useEffect(() => {
+    chartSurfaceNeedsForcedResizeRef.current = true;
     if (chartViewportResizeFrameRef.current !== null) {
       cancelAnimationFrame(chartViewportResizeFrameRef.current);
       chartViewportResizeFrameRef.current = null;
@@ -4422,7 +4964,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
   );
 
-  const chartDrawingSignature = useMemo(() => JSON.stringify(chartDrawingRecords), [chartDrawingRecords]);
+  const chartDrawingSignature = useMemo(
+    () => buildChartDrawingRecordsSignature(chartDrawingRecords),
+    [chartDrawingRecords],
+  );
 
   // Mirror the latest candle's backend volume onto the shared Quotes snapshot so
   // the Quotes screen ("Vol: <value>") immediately displays real volume too.
@@ -4813,6 +5358,73 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   }
 
   const displayDecimals = displayDecimalsLatchRef.current.value;
+
+  // Keep the parent quote-commit gate synced synchronously on every render so the
+  // headless quote bridge knows immediately whether a quote tick needs a parent commit.
+  const chartStepperEditorOpen = chartStepperEditor !== null;
+  chartLiveQuoteParentGateRef.current = {
+    chartRuntimeActive,
+    chartSymbol,
+    chartTradeDisplayQuoteScopeKey,
+    showChartTradeSheet,
+    chartStepperEditorOpen,
+    showAskPriceLine: chartDisplay.showAskPriceLine,
+    chartDirectProtectionActive,
+    chartVisualType,
+    hasAreaDailyChangePct:
+      typeof chartDailyDirectionQuote?.changePct === 'number' &&
+      Number.isFinite(chartDailyDirectionQuote.changePct),
+    displayDecimalsSettled: displayDecimalsLatchRef.current.settled,
+    replayDataFrozen: replayDataFrozenForMainPanel,
+  };
+
+  // Whenever quote-consuming parent UI opens (trade sheet, stepper, Ask line,
+  // direct SL/TP draft) or the active symbol changes, immediately sync the latest
+  // imperative `chartLiveQuoteRef` into parent state on the same layout pass.
+  const needsLiveQuoteInParent =
+    showChartTradeSheet ||
+    chartStepperEditorOpen ||
+    chartDisplay.showAskPriceLine ||
+    chartDirectProtectionActive;
+  useLayoutEffect(() => {
+    if (!chartRuntimeActive) {
+      setChartLiveQuoteState((prev) => (prev === undefined ? prev : undefined));
+      return;
+    }
+
+    const latestRefQuote = chartLiveQuoteRef.current;
+    const latestMatchesSymbol =
+      latestRefQuote &&
+      normalizeSymbol(latestRefQuote.symbol ?? '') === normalizedChartSymbolForQuote
+        ? latestRefQuote
+        : getLatestLiveSymbolQuote(chartSymbol);
+
+    if (latestMatchesSymbol && chartLiveQuoteRef.current !== latestMatchesSymbol) {
+      chartLiveQuoteRef.current = latestMatchesSymbol;
+    }
+
+    if (needsLiveQuoteInParent) {
+      setChartLiveQuoteState((prev) =>
+        prev === latestMatchesSymbol ? prev : latestMatchesSymbol,
+      );
+      return;
+    }
+
+    setChartLiveQuoteState((prev) => {
+      if (
+        prev &&
+        normalizeSymbol(prev.symbol ?? '') === normalizedChartSymbolForQuote
+      ) {
+        return prev;
+      }
+      return latestMatchesSymbol;
+    });
+  }, [
+    chartRuntimeActive,
+    chartSymbol,
+    needsLiveQuoteInParent,
+    normalizedChartSymbolForQuote,
+  ]);
 
   // The cleaned candles, using the shared empty list when there are none.
   const sanitizedCandles = useMemo(
@@ -5336,6 +5948,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // A starting price for a new pending order of the given type.
   const resolveDefaultPendingPrice = useCallback(
     (orderType: ChartOrderType) => {
+      const chartLiveQuote = chartLiveQuoteRef.current;
       const currentQuoteAvailability = resolveSessionQuoteActionAvailability(chartLiveQuote, Date.now());
 
       // No fresh price: 0 (no price).
@@ -5369,13 +5982,29 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           return roundTradePrice(ask);
       }
     },
-    [chartLiveQuote, chartPendingOffset, roundTradePrice, displayDecimals, chartProtectionTickSize, chartInstrumentMeta?.stopsLevel],
+    [chartPendingOffset, roundTradePrice, displayDecimals, chartProtectionTickSize, chartInstrumentMeta?.stopsLevel],
   );
 
-  // Runs a piece of JavaScript inside the chart page. The "true" at the end is required by the
-  // WebView.
-  const injectChartScript = useCallback((script: string) => {
-    webViewRef.current?.injectJavaScript(`${script} true;`);
+  // Runs a piece of JavaScript inside the chart page. Guards readiness/foreground state and wraps
+  // in try/catch so hidden/disposed WebViews are never flooded or crashed.
+  const injectChartScript = useCallback((
+    script: string,
+    options?: { bypassForegroundGuard?: boolean; requireReady?: boolean },
+  ) => {
+    if (!webViewRef.current) {
+      return;
+    }
+    if (!options?.bypassForegroundGuard && !isAppForegroundRef.current) {
+      return;
+    }
+    if (options?.requireReady !== false && !webViewReadyRef.current) {
+      return;
+    }
+    try {
+      webViewRef.current.injectJavaScript(`${script} true;`);
+    } catch (_e) {
+      /* WebView may have been disposed */
+    }
   }, []);
 
   // The user saved new text in the "edit text" popup: close it and give the text to the drawing on
@@ -6152,14 +6781,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // the chart viewport. A plain tap still opens the symbol picker.
   const isSymbolHeaderMovable = chartDisplay.movableSymbolHeader === true;
 
-  // Header drag state: how far the header was moved, whether a drag is armed (after a long press),
-  // the drag start, the hold timer, the header size and height, and a short "ignore taps" time.
-  const [chartSymbolHeaderOffset, setChartSymbolHeaderOffset] = useState({ x: 0, y: 0 });
-  const [isChartSymbolHeaderDragArmed, setIsChartSymbolHeaderDragArmed] = useState(false);
+  // Header drag state: UI-thread Reanimated shared values drive GPU transform +
+  // opacity/scale with zero JS-thread per-move setState calls. Final resting offset
+  // is committed once via `runOnJS` on gesture end.
+  const symbolHeaderDragX = useSharedValue(0);
+  const symbolHeaderDragY = useSharedValue(0);
+  const symbolHeaderDragOriginX = useSharedValue(0);
+  const symbolHeaderDragOriginY = useSharedValue(0);
+  const symbolHeaderDragArmedShared = useSharedValue(0);
+  const symbolHeaderMinXShared = useSharedValue(-100000);
+  const symbolHeaderMaxXShared = useSharedValue(100000);
+  const symbolHeaderMinYShared = useSharedValue(-100000);
+  const symbolHeaderMaxYShared = useSharedValue(100000);
   const chartSymbolHeaderOffsetRef = useRef({ x: 0, y: 0 });
   const chartSymbolHeaderDragArmedRef = useRef(false);
-  const chartSymbolHeaderDragOriginRef = useRef({ x: 0, y: 0 });
-  const chartSymbolHeaderHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chartSymbolHeaderSizeRef = useRef({ width: 0, height: 0 });
   const [chartSymbolHeaderHeight, setChartSymbolHeaderHeight] = useState(0);
   const chartSymbolHeaderTapSuppressUntilRef = useRef(0);
@@ -6170,164 +6805,167 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const CHART_SYMBOL_HEADER_BASE_LEFT = 8;
   const CHART_SYMBOL_HEADER_BASE_TOP = 16;
 
-  // Stops the hold countdown.
-  const clearChartSymbolHeaderHoldTimer = useCallback(() => {
-    if (chartSymbolHeaderHoldTimerRef.current !== null) {
-      clearTimeout(chartSymbolHeaderHoldTimerRef.current);
-      chartSymbolHeaderHoldTimerRef.current = null;
-    }
-  }, []);
-
-  // Ends a drag (or a hold that did not become a drag).
-  const disarmChartSymbolHeaderDrag = useCallback(() => {
-    clearChartSymbolHeaderHoldTimer();
-
-    // A drag was armed: ignore taps for 0.4 s so lifting the finger does not open the symbol
-    // picker.
-    if (chartSymbolHeaderDragArmedRef.current) {
-      // Swallow the tap that ends a hold/drag so it cannot open the picker.
-      chartSymbolHeaderTapSuppressUntilRef.current = Date.now() + 400;
-    }
-
-    chartSymbolHeaderDragArmedRef.current = false;
-    setIsChartSymbolHeaderDragArmed(false);
-  }, [clearChartSymbolHeaderHoldTimer]);
-
-  // Moves the header, but keeps it inside the chart area.
-  const applyChartSymbolHeaderOffset = useCallback((nextX: number, nextY: number) => {
+  // Keeps the UI-thread clamp bounds synced with viewport & header measurements.
+  const syncChartSymbolHeaderDragBounds = useCallback(() => {
     const bounds = chartTapMenuBoundsRef.current;
     const size = chartSymbolHeaderSizeRef.current;
-    let x = nextX;
-    let y = nextY;
 
-    // Limit left and right (only when both sizes are known).
     if (bounds.width > 0 && size.width > 0) {
       const minX = -CHART_SYMBOL_HEADER_BASE_LEFT;
       const maxX = Math.max(minX, bounds.width - size.width - CHART_SYMBOL_HEADER_BASE_LEFT);
-      x = Math.min(maxX, Math.max(minX, x));
+      symbolHeaderMinXShared.value = minX;
+      symbolHeaderMaxXShared.value = maxX;
+      const clampedX = Math.min(maxX, Math.max(minX, chartSymbolHeaderOffsetRef.current.x));
+      if (clampedX !== chartSymbolHeaderOffsetRef.current.x) {
+        chartSymbolHeaderOffsetRef.current = { ...chartSymbolHeaderOffsetRef.current, x: clampedX };
+        symbolHeaderDragX.value = clampedX;
+      }
+    } else {
+      symbolHeaderMinXShared.value = -100000;
+      symbolHeaderMaxXShared.value = 100000;
     }
 
-    // Limit top and bottom.
     if (bounds.height > 0 && size.height > 0) {
       const minY = -CHART_SYMBOL_HEADER_BASE_TOP;
       const maxY = Math.max(minY, bounds.height - size.height - CHART_SYMBOL_HEADER_BASE_TOP);
-      y = Math.min(maxY, Math.max(minY, y));
+      symbolHeaderMinYShared.value = minY;
+      symbolHeaderMaxYShared.value = maxY;
+      const clampedY = Math.min(maxY, Math.max(minY, chartSymbolHeaderOffsetRef.current.y));
+      if (clampedY !== chartSymbolHeaderOffsetRef.current.y) {
+        chartSymbolHeaderOffsetRef.current = { ...chartSymbolHeaderOffsetRef.current, y: clampedY };
+        symbolHeaderDragY.value = clampedY;
+      }
+    } else {
+      symbolHeaderMinYShared.value = -100000;
+      symbolHeaderMaxYShared.value = 100000;
     }
+  }, [
+    symbolHeaderDragX,
+    symbolHeaderDragY,
+    symbolHeaderMaxXShared,
+    symbolHeaderMaxYShared,
+    symbolHeaderMinXShared,
+    symbolHeaderMinYShared,
+  ]);
 
-    // Store the new position; redraw only if it changed.
-    chartSymbolHeaderOffsetRef.current = { x, y };
-    setChartSymbolHeaderOffset((current) => (
-      current.x === x && current.y === y ? current : { x, y }
-    ));
+  // Commits the final resting drag offset once on gesture end (never per move)
+  // and suppresses the trailing tap event so releasing a drag never opens the picker.
+  const commitChartSymbolHeaderDragOffset = useCallback((finalX: number, finalY: number) => {
+    chartSymbolHeaderOffsetRef.current = { x: finalX, y: finalY };
+    chartSymbolHeaderTapSuppressUntilRef.current = Date.now() + 400;
+    chartSymbolHeaderDragArmedRef.current = false;
   }, []);
 
-  // The hold time has passed: the header can now be dragged. It shows this visually (bigger and
-  // dimmed); the chart screen never vibrates the phone.
-  const armChartSymbolHeaderDrag = useCallback(() => {
-    chartSymbolHeaderHoldTimerRef.current = null;
+  const markChartSymbolHeaderDragArmed = useCallback(() => {
     chartSymbolHeaderDragArmedRef.current = true;
+  }, []);
 
-    // Purely visual arm cue (scale + dim) — the chart screen has a
-    // no-device-vibration contract.
-    setIsChartSymbolHeaderDragArmed(true);
+  const markChartSymbolHeaderDragEnded = useCallback(() => {
+    if (chartSymbolHeaderDragArmedRef.current) {
+      chartSymbolHeaderTapSuppressUntilRef.current = Date.now() + 400;
+    }
+    chartSymbolHeaderDragArmedRef.current = false;
   }, []);
 
   // The option was turned off: end any drag and put the header back in its corner.
   useEffect(() => {
     if (!isSymbolHeaderMovable) {
       // Disabling the option parks the header back at its default corner.
-      disarmChartSymbolHeaderDrag();
+      chartSymbolHeaderDragArmedRef.current = false;
       chartSymbolHeaderOffsetRef.current = { x: 0, y: 0 };
-      setChartSymbolHeaderOffset({ x: 0, y: 0 });
+      symbolHeaderDragArmedShared.value = 0;
+      symbolHeaderDragX.value = 0;
+      symbolHeaderDragY.value = 0;
+    } else {
+      syncChartSymbolHeaderDragBounds();
     }
-  }, [disarmChartSymbolHeaderDrag, isSymbolHeaderMovable]);
-
-  // Touch handlers for dragging the header (only when the option is on). PanResponder is React
-  // Native's tool for following a finger.
-  const chartSymbolHeaderPanHandlers = useMemo(() => {
-    if (!isSymbolHeaderMovable) {
-      return {};
-    }
-
-    return PanResponder.create({
-      onStartShouldSetPanResponder: () => false,
-
-      // Each touch starts the hold countdown but does not take the touch, so a quick tap still
-      // opens the symbol picker.
-      onStartShouldSetPanResponderCapture: () => {
-        // Start (or restart) the hold countdown for this touch without
-        // claiming it — a quick tap must keep opening the symbol picker.
-        clearChartSymbolHeaderHoldTimer();
-        chartSymbolHeaderHoldTimerRef.current = setTimeout(armChartSymbolHeaderDrag, CHART_SYMBOL_HEADER_HOLD_MS);
-        return false;
-      },
-
-      // Take over the finger's movement only once the drag is armed.
-      onMoveShouldSetPanResponder: () => chartSymbolHeaderDragArmedRef.current,
-      onMoveShouldSetPanResponderCapture: (_event, gestureState) => {
-        if (chartSymbolHeaderDragArmedRef.current) {
-          return true;
-        }
-
-        // The finger moved before the hold time ended: it is a normal swipe, so cancel the
-        // countdown.
-        if (Math.abs(gestureState.dx) + Math.abs(gestureState.dy) > 12) {
-          // Finger slid before the hold completed — normal press semantics.
-          clearChartSymbolHeaderHoldTimer();
-        }
-
-        return false;
-      },
-
-      // Drag starts: remember where the header was.
-      onPanResponderGrant: () => {
-        chartSymbolHeaderDragOriginRef.current = chartSymbolHeaderOffsetRef.current;
-      },
-
-      // Follow the finger.
-      onPanResponderMove: (_event, gestureState) => {
-        applyChartSymbolHeaderOffset(
-          chartSymbolHeaderDragOriginRef.current.x + gestureState.dx,
-          chartSymbolHeaderDragOriginRef.current.y + gestureState.dy,
-        );
-      },
-
-      // Finger lifted: place the header there and end the drag.
-      onPanResponderRelease: (_event, gestureState) => {
-        applyChartSymbolHeaderOffset(
-          chartSymbolHeaderDragOriginRef.current.x + gestureState.dx,
-          chartSymbolHeaderDragOriginRef.current.y + gestureState.dy,
-        );
-
-        disarmChartSymbolHeaderDrag();
-      },
-
-      // Another view took the touch: end the drag. Once dragging, the header never gives the touch
-      // away.
-      onPanResponderTerminate: () => {
-        disarmChartSymbolHeaderDrag();
-      },
-      onPanResponderTerminationRequest: () => false,
-    }).panHandlers;
   }, [
-    applyChartSymbolHeaderOffset,
-    armChartSymbolHeaderDrag,
-    clearChartSymbolHeaderHoldTimer,
-    disarmChartSymbolHeaderDrag,
     isSymbolHeaderMovable,
+    symbolHeaderDragArmedShared,
+    symbolHeaderDragX,
+    symbolHeaderDragY,
+    syncChartSymbolHeaderDragBounds,
   ]);
 
-  // Finger lifted from the header button.
+  // UI-thread Reanimated gesture: long-press arms the drag (purely visual cue,
+  // honoring the chart no-device-vibration contract), finger movement updates
+  // GPU translateX/translateY at 60/120fps, and final offset commits once via runOnJS.
+  const chartSymbolHeaderDragGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(isSymbolHeaderMovable)
+        .activateAfterLongPress(CHART_SYMBOL_HEADER_HOLD_MS)
+        .onStart(() => {
+          'worklet';
+          symbolHeaderDragArmedShared.value = 1;
+          symbolHeaderDragOriginX.value = symbolHeaderDragX.value;
+          symbolHeaderDragOriginY.value = symbolHeaderDragY.value;
+          runOnJS(markChartSymbolHeaderDragArmed)();
+        })
+        .onUpdate((event) => {
+          'worklet';
+          symbolHeaderDragX.value = clampSymbolHeaderAxisWorklet(
+            symbolHeaderDragOriginX.value + event.translationX,
+            symbolHeaderMinXShared.value,
+            symbolHeaderMaxXShared.value,
+          );
+          symbolHeaderDragY.value = clampSymbolHeaderAxisWorklet(
+            symbolHeaderDragOriginY.value + event.translationY,
+            symbolHeaderMinYShared.value,
+            symbolHeaderMaxYShared.value,
+          );
+        })
+        .onEnd(() => {
+          'worklet';
+          runOnJS(commitChartSymbolHeaderDragOffset)(
+            symbolHeaderDragX.value,
+            symbolHeaderDragY.value,
+          );
+        })
+        .onFinalize(() => {
+          'worklet';
+          if (symbolHeaderDragArmedShared.value !== 0) {
+            symbolHeaderDragArmedShared.value = 0;
+            runOnJS(markChartSymbolHeaderDragEnded)();
+          }
+        }),
+    [
+      commitChartSymbolHeaderDragOffset,
+      isSymbolHeaderMovable,
+      markChartSymbolHeaderDragArmed,
+      markChartSymbolHeaderDragEnded,
+      symbolHeaderDragArmedShared,
+      symbolHeaderDragOriginX,
+      symbolHeaderDragOriginY,
+      symbolHeaderDragX,
+      symbolHeaderDragY,
+      symbolHeaderMaxXShared,
+      symbolHeaderMaxYShared,
+      symbolHeaderMinXShared,
+      symbolHeaderMinYShared,
+    ],
+  );
+
+  const chartSymbolHeaderAnimatedStyle = useAnimatedStyle(() => {
+    'worklet';
+    const armed = symbolHeaderDragArmedShared.value === 1;
+    return {
+      opacity: armed ? 0.75 : 1,
+      transform: [
+        { translateX: symbolHeaderDragX.value },
+        { translateY: symbolHeaderDragY.value },
+        { scale: armed ? 1.04 : 1 },
+      ],
+    };
+  });
+
+  // Finger lifted from the header button (kept as a lightweight no-op cleanup
+  // hook now that RNGH owns the long-press/drag lifecycle on the UI thread).
   const handleChartSymbolHeaderPressOut = useCallback(() => {
-    // Lifted before the hold time: just stop the countdown. Otherwise end the drag.
-    // The inner Pressable owns the touch until a drag steals it; its
-    // press-out is the reliable "finger lifted before arming" signal.
-    if (!chartSymbolHeaderDragArmedRef.current) {
-      clearChartSymbolHeaderHoldTimer();
-    } else {
-      disarmChartSymbolHeaderDrag();
+    if (chartSymbolHeaderDragArmedRef.current) {
+      markChartSymbolHeaderDragEnded();
     }
-  }, [clearChartSymbolHeaderHoldTimer, disarmChartSymbolHeaderDrag]);
+  }, [markChartSymbolHeaderDragEnded]);
 
   // The sheet's push-down distance for each state (expanded, collapsed, hidden).
   const resolveChartTradeSheetTranslateY = useCallback(
@@ -6349,6 +6987,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ],
   );
 
+  // Keep latest trade-sheet visibility & input-focus flags in a ref so focusing/blurring
+  // inputs or opening/closing the trade sheet does not recreate `finalizeChartTradeSheetHide`,
+  // `snapTradeSheet`, or `chartTradeSheetDragGesture` Reanimated worklets (`RetainingSerializableStore` churn).
+  const chartTradeSheetFocusStateRef = useRef({
+    showChartTradeSheet,
+    chartTradeCommentFocused,
+    chartTradeVolumeInputFocused,
+  });
+  chartTradeSheetFocusStateRef.current.showChartTradeSheet = showChartTradeSheet;
+  chartTradeSheetFocusStateRef.current.chartTradeCommentFocused = chartTradeCommentFocused;
+  chartTradeSheetFocusStateRef.current.chartTradeVolumeInputFocused = chartTradeVolumeInputFocused;
+
   // Puts the trade sheet fully away: off screen, mode "hidden", not shown. The next open starts
   // from the collapsed position. Also clears any focused trade-sheet input state and dismisses a
   // lingering iOS/Android keyboard when the footer lot editor is not active.
@@ -6359,23 +7009,23 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartTradeCommentSubmitIntentRef.current = false;
     setChartTradeCommentFocused(false);
     setChartTradeVolumeInputFocused(false);
+    const focusState = chartTradeSheetFocusStateRef.current;
     if (
       !footerLotEditorActiveRef.current &&
-      (showChartTradeSheet || chartTradeCommentFocused || chartTradeVolumeInputFocused)
+      (focusState.showChartTradeSheet ||
+        focusState.chartTradeCommentFocused ||
+        focusState.chartTradeVolumeInputFocused)
     ) {
       Keyboard.dismiss();
     }
     setChartTradeSheetMode('hidden');
     setShowChartTradeSheet(false);
   }, [
-    chartTradeCommentFocused,
     chartTradeSheetCollapsedTranslateY,
     chartTradeSheetDragStartY,
     chartTradeSheetHiddenTranslateY,
     chartTradeSheetLastVisibleOffsetRef,
     chartTradeSheetTranslateY,
-    chartTradeVolumeInputFocused,
-    showChartTradeSheet,
   ]);
 
   // After a drag, store where the sheet stopped. Near the collapsed position counts as
@@ -6389,6 +7039,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const snapTradeSheet = useCallback((mode: 'hidden' | 'collapsed' | 'expanded', instant = false) => {
     const target = resolveChartTradeSheetTranslateY(mode);
     chartTradeSheetDragStartY.value = target;
+    const isSheetCurrentlyShown = chartTradeSheetFocusStateRef.current.showChartTradeSheet;
 
     // Instant (toolbar taps): jump straight to the final place with no animation.
     // Toolbar taps reveal the pre-mounted panel at its final position in the
@@ -6408,7 +7059,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // Hide with a short slide (0.18 s). If the sheet is not shown anyway, just finish at once.
     if (mode === 'hidden') {
-      if (!showChartTradeSheet) {
+      if (!isSheetCurrentlyShown) {
         finalizeChartTradeSheetHide();
         return;
       }
@@ -6428,7 +7079,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // below the screen, then let it spring up.
     // Sheet is pre-mounted while Chart is focused — opening only flips
     // visibility + spring. Avoid an extra rAF so SL/TP lands in the press turn.
-    if (!showChartTradeSheet) {
+    if (!isSheetCurrentlyShown) {
       chartTradeSheetTranslateY.value = chartTradeSheetHiddenTranslateY;
       setShowChartTradeSheet(true);
     }
@@ -6449,18 +7100,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartTradeSheetTranslateY,
     finalizeChartTradeSheetHide,
     resolveChartTradeSheetTranslateY,
-    showChartTradeSheet,
   ]);
 
   // Entry price for an order type: the default pending price, or the ask for a buy and the bid for
-  // a sell.
+  // a sell. Prefer the imperative `chartLiveQuoteRef` so opening drafts never see a stale quote.
   const resolveChartTradeEntryPrice = useCallback((orderType: ChartOrderType) => {
     if (isPendingChartOrderType(orderType)) {
       return resolveDefaultPendingPrice(orderType);
     }
 
     const side = getChartOrderSide(orderType);
-    return roundTradePrice(side === 'buy' ? chartAsk : chartBid);
+    const liveQuote = chartLiveQuoteRef.current;
+    const liveSidePrice =
+      hasLiveQuoteFeedData(liveQuote)
+        ? Number(side === 'buy' ? liveQuote?.ask : liveQuote?.bid)
+        : NaN;
+    const fallbackSidePrice = side === 'buy' ? chartAsk : chartBid;
+    const resolvedPrice =
+      Number.isFinite(liveSidePrice) && liveSidePrice > 0 ? liveSidePrice : fallbackSidePrice;
+    return roundTradePrice(resolvedPrice);
   }, [chartAsk, chartBid, resolveDefaultPendingPrice, roundTradePrice]);
 
   // Fills the trade sheet with fresh prices for an order type: entry price, stop-limit price, SL,
@@ -6482,8 +7140,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // Use the position's side and live closing price (Bid for BUY, Ask for SELL), falling back to open price.
     const side = positionTarget?.side ?? getChartOrderSide(orderType);
+    const liveQuote = chartLiveQuoteRef.current;
     const positionLiveClosePrice = positionTarget
-      ? Number(positionTarget.side === 'buy' ? chartLiveQuote?.bid : chartLiveQuote?.ask)
+      ? Number(positionTarget.side === 'buy' ? liveQuote?.bid : liveQuote?.ask)
       : NaN;
     const entryPrice = positionTarget
       ? roundTradePrice(
@@ -6520,7 +7179,6 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartTradeComment('');
     setChartTradeCommentFocused(false);
   }, [
-    chartLiveQuote,
     chartStopLimitOffset,
     chartStopOffset,
     chartTradeOrderType,
@@ -6741,6 +7399,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
 
       // No fresh live price: block the change, log it, and tell the user.
+      const chartLiveQuote = chartLiveQuoteRef.current;
       const quoteAvailability = resolveSessionQuoteActionAvailability(chartLiveQuote, Date.now());
       if (!quoteAvailability.allowed) {
         recordBlockedPriceAction('chart_native_price_action', quoteAvailability);
@@ -6999,11 +7658,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     },
     [
       accountLogin,
-      chartLiveQuote,
       chartProtectionTickSize,
       chartInstrumentMeta,
       chartSymbol,
-      positions,
       refetchAccountSummary,
       roundTradePrice,
     ],
@@ -7115,8 +7772,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
       // The price SL and TP are measured from: the pending entry, the position's live closing
       // price (Bid for BUY, Ask for SELL — matching backend rules_modify.go), or the current market price.
+      const liveQuote = chartLiveQuoteRef.current;
       const positionLiveClosePrice = positionTarget
-        ? Number(positionTarget.side === 'buy' ? chartLiveQuote?.bid : chartLiveQuote?.ask)
+        ? Number(positionTarget.side === 'buy' ? liveQuote?.bid : liveQuote?.ask)
         : NaN;
       const baseEntry = isPendingChartOrderType(chartTradeOrderType)
         ? pendingEntryPrice(normalizePendingOrderType(chartTradeOrderType) ?? '', chartTradePrice, chartTradeStopLimitPrice)
@@ -7150,7 +7808,6 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       snapTradeSheet('expanded');
     });
   }, [
-    chartLiveQuote,
     chartStopOffset,
     chartDirectProtectionActive,
     chartMatchingPositionCandidates.length,
@@ -7241,8 +7898,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // The price the SL/TP is measured from: the pending order price, the position's live closing
     // price (Bid for BUY, Ask for SELL — matching backend rules_modify.go), or the current market
     // price for a new market order.
+    const liveQuote = chartLiveQuoteRef.current;
     const positionLiveClosePrice = positionTarget
-      ? Number(positionTarget.side === 'buy' ? chartLiveQuote?.bid : chartLiveQuote?.ask)
+      ? Number(positionTarget.side === 'buy' ? liveQuote?.bid : liveQuote?.ask)
       : NaN;
     const baseEntry = isPendingChartOrderType(chartTradeOrderType)
       ? pendingEntryPrice(normalizePendingOrderType(chartTradeOrderType) ?? '', chartTradePrice, chartTradeStopLimitPrice)
@@ -7298,7 +7956,6 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // Inputs this handler reads. React makes a new copy of the handler when one of them changes.
   }, [
-    chartLiveQuote,
     chartStopOffset,
     chartDirectProtectionActive,
     chartMatchingPositionCandidates.length,
@@ -7364,6 +8021,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
 
       // Check that we have a fresh live price (bid/ask = sell/buy price) for this symbol.
+      const chartLiveQuote = chartLiveQuoteRef.current;
       const currentQuoteAvailability = resolveSessionQuoteActionAvailability(chartLiveQuote, Date.now());
 
       // The price is missing or too old (market closed, connection lost): record it and show
@@ -7679,7 +8337,6 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // Values the submit handler reads; it is rebuilt when one of them changes.
   }, [
-    chartLiveQuote,
     chartTradeReceiptStackController,
     chartWindows.activePane.id,
     chartPendingOrderSubmitting,
@@ -7968,8 +8625,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           : resolveSingleChartPositionStopTarget();
 
       // Measure from the pending price, the position's live closing price (Bid for BUY, Ask for SELL), or the market price.
+      const liveQuote = chartLiveQuoteRef.current;
       const positionLiveClosePrice = positionTarget
-        ? Number(positionTarget.side === 'buy' ? chartLiveQuote?.bid : chartLiveQuote?.ask)
+        ? Number(positionTarget.side === 'buy' ? liveQuote?.bid : liveQuote?.ask)
         : NaN;
       const baseEntry = isPendingChartOrderType(chartTradeOrderType)
         ? pendingEntryPrice(normalizePendingOrderType(chartTradeOrderType) ?? '', chartTradePrice, chartTradeStopLimitPrice)
@@ -7996,7 +8654,6 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     runImmediateAction(`chart.tradeSheet.stepper.${kind}`, () => setChartStepperEditor({ kind }));
   }, [
     chartDirectProtectionActive,
-    chartLiveQuote,
     chartTradeOrderType,
     chartTradePrice,
     chartTradeStopLimitPrice,
@@ -8045,8 +8702,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // The level was not set: the first tap places it at a start price near the live closing price.
     if (!enabled || !Number.isFinite(currentPrice) || currentPrice <= 0) {
+      const liveQuote = chartLiveQuoteRef.current;
       const positionLiveClosePrice = positionTarget
-        ? Number(positionTarget.side === 'buy' ? chartLiveQuote?.bid : chartLiveQuote?.ask)
+        ? Number(positionTarget.side === 'buy' ? liveQuote?.bid : liveQuote?.ask)
         : NaN;
       const baseEntry = isPendingChartOrderType(chartTradeOrderType)
         ? pendingEntryPrice(normalizePendingOrderType(chartTradeOrderType) ?? '', chartTradePrice, chartTradeStopLimitPrice)
@@ -8095,7 +8753,6 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // Inputs of the step handler; it is rebuilt when one of them changes.
   }, [
     chartDirectProtectionActive,
-    chartLiveQuote,
     chartPointSize,
     chartProtectionTickSize,
     chartTradeOrderType,
@@ -8457,12 +9114,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     };
   }, [chartTradeCommentFocused, showChartTradeSheet, keyboardVisibleHeight, scrollChartTradeCommentIntoView]);
 
+  // Persist attempt budgets in refs across effect re-runs so layout / keyboardDockOffset
+  // changes never reset retry budgets into prolonged measurement loops.
+  const footerLotFocusAttemptsRef = useRef(0);
+  const keyboardVisibleMeasureDeadlineRef = useRef<number | null>(null);
+  const keyboardDockSettleDeadlineRef = useRef<number | null>(null);
+
   // Puts the keyboard focus into the footer lot box (the lot field between Sell and Buy at the
   // bottom of the chart) when the user starts editing it. Android sometimes ignores the first
   // focus call, so it tries again up to 8 times, 80 ms apart.
   useEffect(() => {
     // Only when the footer lot editor is active and the trade sheet is closed.
     if (!footerLotEditorFocused || showChartTradeSheet) {
+      footerLotFocusAttemptsRef.current = 0;
       return;
     }
 
@@ -8470,12 +9134,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     let cancelled = false;
     let frame: number | null = null;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    let attempts = 0;
     const maxAttempts = 8;
 
     // One focus attempt.
     const focusLotInput = () => {
-      if (cancelled || !footerLotEditorActiveRef.current) {
+      if (cancelled || !footerLotEditorActiveRef.current || footerLotFocusAttemptsRef.current >= maxAttempts) {
         return;
       }
 
@@ -8494,14 +9157,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
 
       // Try to focus and read the keyboard size.
-      attempts += 1;
+      footerLotFocusAttemptsRef.current += 1;
       input?.focus();
       if (!isAndroidGpuGlideMode) {
         syncKeyboardHeightFromMetrics();
       }
 
       // Still not focused: try again a bit later.
-      if (attempts < maxAttempts && !input?.isFocused?.() && footerLotEditorActiveRef.current) {
+      if (footerLotFocusAttemptsRef.current < maxAttempts && !input?.isFocused?.() && footerLotEditorActiveRef.current) {
         timeoutId = setTimeout(focusLotInput, 80);
       }
     };
@@ -8564,24 +9227,37 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       showChartTradeSheet ||
       keyboardDockOffset > 0
     ) {
+      if (!footerLotEditorFocused || showChartTradeSheet || keyboardDockOffset > 0) {
+        keyboardVisibleMeasureDeadlineRef.current = null;
+      }
+      return;
+    }
+
+    if (keyboardVisibleMeasureDeadlineRef.current === null) {
+      keyboardVisibleMeasureDeadlineRef.current = Date.now() + 450;
+    }
+    if (Date.now() >= keyboardVisibleMeasureDeadlineRef.current) {
       return;
     }
 
     // Retry loop state.
     let cancelled = false;
     let rafId: number | null = null;
-    let attempts = 0;
 
-    // Measure the layout and keyboard; stop when the keyboard shows or after 24 tries.
+    // Measure the layout and keyboard; stop when the keyboard shows or the 450ms wall-clock budget elapses.
     const syncUntilKeyboardVisible = () => {
-      if (cancelled) {
+      const deadline = keyboardVisibleMeasureDeadlineRef.current;
+      if (cancelled || deadline === null || Date.now() >= deadline) {
         return;
       }
 
-      attempts += 1;
       measureKeyboardDockAnchors(() => {
+        if (cancelled) {
+          return;
+        }
         const metrics = syncKeyboardHeightFromMetrics();
-        if (metrics.dockOffset > 0 || metrics.height > 0 || attempts >= 24 || cancelled) {
+        const activeDeadline = keyboardVisibleMeasureDeadlineRef.current;
+        if (metrics.dockOffset > 0 || metrics.height > 0 || activeDeadline === null || Date.now() >= activeDeadline) {
           return;
         }
 
@@ -8600,8 +9276,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     };
   }, [footerLotEditorFocused, keyboardDockOffset, measureKeyboardDockAnchors, showChartTradeSheet, syncKeyboardHeightFromMetrics]);
 
-  // Android: once the keyboard is up, keep re-measuring for up to 16 frames until the trade row
-  // position stops changing (the keyboard animation may still be running).
+  // Android: once the keyboard is up, keep re-measuring for up to 350ms wall-clock until the trade
+  // row position stops changing (so 120/144/165Hz displays never expire before OEM IME animations).
   useEffect(() => {
     // Only on Android with the footer lot editor active, the sheet closed and a keyboard that is
     // already visible and has moved the row.
@@ -8613,24 +9289,37 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       keyboardVisibleHeight <= 0 ||
       keyboardDockOffset <= 0
     ) {
+      if (!footerLotEditorFocused || showChartTradeSheet || keyboardVisibleHeight <= 0) {
+        keyboardDockSettleDeadlineRef.current = null;
+      }
+      return;
+    }
+
+    if (keyboardDockSettleDeadlineRef.current === null) {
+      keyboardDockSettleDeadlineRef.current = Date.now() + 350;
+    }
+    if (Date.now() >= keyboardDockSettleDeadlineRef.current) {
       return;
     }
 
     // Retry loop state.
     let cancelled = false;
     let rafId: number | null = null;
-    let attempts = 0;
 
-    // Measure again until the offset is settled or the try limit is reached.
+    // Measure again until the offset is settled or the 350ms wall-clock budget elapses.
     const syncUntilDockSettles = () => {
-      if (cancelled) {
+      const deadline = keyboardDockSettleDeadlineRef.current;
+      if (cancelled || deadline === null || Date.now() >= deadline) {
         return;
       }
 
-      attempts += 1;
       measureKeyboardDockAnchors(() => {
+        if (cancelled) {
+          return;
+        }
         const metrics = syncKeyboardHeightFromMetrics();
-        if (cancelled || metrics.dockOffset <= 0 || attempts >= 16) {
+        const activeDeadline = keyboardDockSettleDeadlineRef.current;
+        if (metrics.dockOffset <= 0 || activeDeadline === null || Date.now() >= activeDeadline) {
           return;
         }
 
@@ -8912,10 +9601,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     : undefined;
 
   // Checks if the SL and TP in the sheet are on the correct side of the entry and far enough away.
-  // When SL/TP is blocked, there is nothing to check, so it counts as valid.
+  // When the sheet is closed or SL/TP is blocked, return the module-level frozen valid constant.
   const chartTradeProtectionValidation = useMemo(() => (
-    chartProtectionBackendLocked
-      ? { valid: true as const, message: '' as const }
+    !showChartTradeSheet || chartProtectionBackendLocked
+      ? EMPTY_FROZEN_PROTECTION_VALIDATION
       : validateChartTradeProtectionLevels({
         side: chartTradeSheetSide,
         entryPrice: chartTradeEntryPrice,
@@ -8934,19 +9623,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartTradeSlPrice,
     chartTradeTpEnabled,
     chartTradeTpPrice,
+    showChartTradeSheet,
   ]);
 
   // Whether the "Place" button for a pending order is on. It is kept "stable" so it does not blink
   // on and off with every small price tick near the limit.
   const [stablePendingTradePlaceButtonEnabled, setStablePendingTradePlaceButtonEnabled] = useState(true);
+  const stablePendingTradePlaceButtonEnabledRef = useRef(true);
   const pendingTradeValidationConfigKeyRef = useRef<string | null>(null);
 
   // Recalculates the stable on/off state of the pending "Place" button when prices change.
   useEffect(() => {
-    // Market order: the pending check does not apply, so reset it.
+    // Market order or hidden trade sheet: reset only if currently false.
     if (!isPendingChartOrder) {
       pendingTradeValidationConfigKeyRef.current = null;
-      setStablePendingTradePlaceButtonEnabled(true);
+      if (!stablePendingTradePlaceButtonEnabledRef.current) {
+        stablePendingTradePlaceButtonEnabledRef.current = true;
+        setStablePendingTradePlaceButtonEnabled(true);
+      }
+      return;
+    }
+    if (!showChartTradeSheet) {
       return;
     }
 
@@ -8954,6 +9651,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // only the market moved, the previous state is kept unless the change is clear.
     const nextConfigKey = `${chartTradeOrderType}:${chartTradePrice}:${chartTradeStopLimitPrice}`;
     const shouldResetFromRawValidity = pendingTradeValidationConfigKeyRef.current !== nextConfigKey;
+    const minDistance = pendingMinimumDistance({
+      digits: displayDecimals,
+      stopsLevel: chartInstrumentMeta?.stopsLevel,
+    });
 
     // Plain check: is the pending price on the allowed side of bid/ask and far enough away?
     const rawValidity = isPendingChartTradeValid({
@@ -8963,25 +9664,31 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       bid: chartPendingLiveBid,
       ask: chartPendingLiveAsk,
       pointSize: chartPointSize,
-      minDistance: pendingMinimumDistance({ digits: displayDecimals, stopsLevel: chartInstrumentMeta?.stopsLevel }),
+      minDistance,
     });
 
-    // Apply the stable rule (with a small tolerance) on top of the previous state.
-    setStablePendingTradePlaceButtonEnabled((previouslyEnabled) =>
-      resolveStablePendingChartTradeEnabled({
-        orderType: chartTradeOrderType,
-        entryPrice: chartTradePrice,
-        stopLimitPrice: chartTradeStopLimitPrice,
-        bid: chartPendingLiveBid,
-        ask: chartPendingLiveAsk,
-        pointSize: chartPointSize,
-        minDistance: pendingMinimumDistance({ digits: displayDecimals, stopsLevel: chartInstrumentMeta?.stopsLevel }),
-        previouslyEnabled: shouldResetFromRawValidity ? rawValidity : previouslyEnabled,
-      }),
-    );
+    // Apply the stable rule (with a small tolerance) on top of the previous state, and only call
+    // setState when the boolean actually flips.
+    const nextEnabled = resolveStablePendingChartTradeEnabled({
+      orderType: chartTradeOrderType,
+      entryPrice: chartTradePrice,
+      stopLimitPrice: chartTradeStopLimitPrice,
+      bid: chartPendingLiveBid,
+      ask: chartPendingLiveAsk,
+      pointSize: chartPointSize,
+      minDistance,
+      previouslyEnabled: shouldResetFromRawValidity
+        ? rawValidity
+        : stablePendingTradePlaceButtonEnabledRef.current,
+    });
 
     // Remember which order setup this result belongs to.
     pendingTradeValidationConfigKeyRef.current = nextConfigKey;
+
+    if (stablePendingTradePlaceButtonEnabledRef.current !== nextEnabled) {
+      stablePendingTradePlaceButtonEnabledRef.current = nextEnabled;
+      setStablePendingTradePlaceButtonEnabled(nextEnabled);
+    }
   }, [
     chartPendingLiveAsk,
     chartPendingLiveBid,
@@ -8992,6 +9699,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     isPendingChartOrder,
     displayDecimals,
     chartInstrumentMeta?.stopsLevel,
+    showChartTradeSheet,
   ]);
 
   // The pending "Place" button is greyed out when: the server does not support the type, an order
@@ -9235,11 +9943,41 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [
       clearChartPositionStopDragPreview,
       commitChartPositionStopLevels,
-      positions,
       revertChartPositionStopOverlayInWebView,
       roundTradePrice,
     ],
   );
+
+  const flushPendingPositionStopDragMove = useCallback(() => {
+    const pending = pendingPositionStopDragMoveRef.current;
+    pendingPositionStopDragMoveRef.current = null;
+    if (!pending) {
+      return;
+    }
+    const { dragPreviewKey, oppositePreviewKey, targetPositionId, targetKind, roundedNextPrice } = pending;
+
+    setChartPositionStopDragPreviews((current) => {
+      const hasOpposite = Object.prototype.hasOwnProperty.call(current, oppositePreviewKey);
+      if (!hasOpposite && current[dragPreviewKey] === roundedNextPrice) {
+        return current;
+      }
+      const next = { ...current, [dragPreviewKey]: roundedNextPrice };
+      if (hasOpposite) {
+        delete next[oppositePreviewKey];
+      }
+      return next;
+    });
+
+    if (chartPositionStopSelectionRef.current.id === targetPositionId) {
+      if (targetKind === 'sl') {
+        setChartTradeSlEnabled((current) => (current === true ? current : true));
+        setChartTradeSlPrice((current) => (current === roundedNextPrice ? current : roundedNextPrice));
+      } else {
+        setChartTradeTpEnabled((current) => (current === true ? current : true));
+        setChartTradeTpPrice((current) => (current === roundedNextPrice ? current : roundedNextPrice));
+      }
+    }
+  }, []);
 
   // Handles drag messages from the chart WebView for an open position's SL or TP line. Returns
   // true when the message was about such a line (handled here), false otherwise.
@@ -9288,8 +10026,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         }
       }
 
-      // Drag cancelled: drop the preview and snap the WebView line back.
+      // Drag cancelled: cancel any queued move commit, drop the preview and snap the WebView line back.
       if (phase === 'cancel') {
+        if (positionStopDragMoveFrameRef.current !== null) {
+          cancelAnimationFrame(positionStopDragMoveFrameRef.current);
+          positionStopDragMoveFrameRef.current = null;
+        }
+        pendingPositionStopDragMoveRef.current = null;
         clearChartPositionStopDragPreview(dragPreviewKey);
         revertChartPositionStopOverlayInWebView(dragPreviewKey);
         if (Object.keys(chartPositionStopPreviewValuesRef.current).length === 0) {
@@ -9321,31 +10064,40 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       // Store the rounded price as the preview, so the line and label show it while dragging.
       const roundedNextPrice = roundTradePrice(nextPrice);
 
-      setChartPositionStopDragPreviews((current) => {
-        const hasOpposite = Object.prototype.hasOwnProperty.call(current, oppositePreviewKey);
-        if (!hasOpposite && current[dragPreviewKey] === roundedNextPrice) {
-          return current;
+      // Update the ref synchronously once (avoiding unconditional spread+delete when unchanged).
+      const prevPreviewMap = chartPositionStopPreviewValuesRef.current;
+      const hadOpposite = Object.prototype.hasOwnProperty.call(prevPreviewMap, oppositePreviewKey);
+      if (hadOpposite || prevPreviewMap[dragPreviewKey] !== roundedNextPrice) {
+        const nextPreviewMap = { ...prevPreviewMap, [dragPreviewKey]: roundedNextPrice };
+        if (hadOpposite) {
+          delete nextPreviewMap[oppositePreviewKey];
         }
-        const next = { ...current, [dragPreviewKey]: roundedNextPrice };
-        if (hasOpposite) {
-          delete next[oppositePreviewKey];
-        }
-        return next;
-      });
+        chartPositionStopPreviewValuesRef.current = nextPreviewMap;
+      }
 
-      const nextPreviewMap = { ...chartPositionStopPreviewValuesRef.current, [dragPreviewKey]: roundedNextPrice };
-      delete nextPreviewMap[oppositePreviewKey];
-      chartPositionStopPreviewValuesRef.current = nextPreviewMap;
+      pendingPositionStopDragMoveRef.current = {
+        dragPreviewKey,
+        oppositePreviewKey,
+        targetPositionId: target.positionId,
+        targetKind: target.kind,
+        roundedNextPrice,
+      };
 
-      // If the trade sheet shows this position, update its SL/TP field live as well.
-      if (String(chartTradePositionStopTarget?.id) === target.positionId) {
-        if (target.kind === 'sl') {
-          setChartTradeSlEnabled(true);
-          setChartTradeSlPrice(roundedNextPrice);
-        } else {
-          setChartTradeTpEnabled(true);
-          setChartTradeTpPrice(roundedNextPrice);
+      if (phase === 'move') {
+        // Coalesce rapid 'move' commits onto a single rAF so React reconciles at most once/frame.
+        if (positionStopDragMoveFrameRef.current === null) {
+          positionStopDragMoveFrameRef.current = requestAnimationFrame(() => {
+            positionStopDragMoveFrameRef.current = null;
+            flushPendingPositionStopDragMove();
+          });
         }
+      } else {
+        // 'start' and 'end' flush synchronously so drag onset and release commit immediately.
+        if (positionStopDragMoveFrameRef.current !== null) {
+          cancelAnimationFrame(positionStopDragMoveFrameRef.current);
+          positionStopDragMoveFrameRef.current = null;
+        }
+        flushPendingPositionStopDragMove();
       }
 
       // Finger lifted: send the new level to the server.
@@ -9357,12 +10109,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return true;
     },
     [
-      chartTradePositionStopTarget?.id,
       clearChartDirectProtectionDraft,
       clearChartPositionStopDragPreview,
       closeChartTapMenu,
       commitChartPositionStopDrag,
       existingPositionModifyBackendLocked,
+      flushPendingPositionStopDragMove,
       handleSelectChartPositionTicket,
       revertChartPositionStopOverlayInWebView,
       roundTradePrice,
@@ -9622,7 +10374,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     },
     [accountCurrency, apiSymbolsData, availableSymbols, chartInstrumentMeta?.profitCurrency, chartLiveQuote?.profitCurrency, chartSymbol],
   );
-  const chartConversionActive = chartRuntimeActive && chartConversionSymbols.length > 0;
+  const chartConversionActive =
+    chartRuntimeActive &&
+    chartConversionSymbols.length > 0 &&
+    (showChartTradeSheet || chartDirectProtectionActive || positions.length > 0);
   useWatchlistLiveQuotes(
     chartConversionSymbols,
     chartConversionActive,
@@ -9657,20 +10412,46 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     return map;
   }, [chartConversionPrimaryQuote, chartConversionSecondaryQuote, chartConversionTertiaryQuote, chartConversionSymbols]);
 
+  const chartProjectionBid = chartLiveQuote?.bid;
+  const chartProjectionAsk = chartLiveQuote?.ask;
+  const chartProjectionClose = chartLiveQuote?.close;
+  const chartProjectionSymbol = chartLiveQuote?.symbol;
+  const chartProjectionTickSize = chartLiveQuote?.tickSize;
+  const chartProjectionTickValue = chartLiveQuote?.tickValue;
+  const chartProjectionProfitCurrency = chartInstrumentMeta?.profitCurrency ?? chartLiveQuote?.profitCurrency;
+  const chartProjectionBaseCurrency = chartInstrumentMeta?.baseCurrency ?? chartLiveQuote?.baseCurrency;
+  const chartProjectionContractSize = chartInstrumentMeta?.contractSize ?? chartLiveQuote?.contractSize;
+  const chartProjectionPoint = chartInstrumentMeta?.point ?? chartLiveQuote?.point;
+  const hasChartProjectionSource = Boolean(chartLiveQuote || chartInstrumentMeta);
+
   const chartProjectionQuote = useMemo(() => {
-    if (!chartLiveQuote && !chartInstrumentMeta) return undefined;
+    if (!hasChartProjectionSource) return undefined;
     return {
-      ...(chartLiveQuote ?? {}),
-      profitCurrency: chartInstrumentMeta?.profitCurrency ?? chartLiveQuote?.profitCurrency,
-      baseCurrency: chartInstrumentMeta?.baseCurrency ?? chartLiveQuote?.baseCurrency,
-      contractSize: chartInstrumentMeta?.contractSize ?? chartLiveQuote?.contractSize,
+      symbol: chartProjectionSymbol,
+      bid: chartProjectionBid,
+      ask: chartProjectionAsk,
+      close: chartProjectionClose,
+      tickSize: chartProjectionTickSize,
+      tickValue: chartProjectionTickValue,
+      profitCurrency: chartProjectionProfitCurrency,
+      baseCurrency: chartProjectionBaseCurrency,
+      contractSize: chartProjectionContractSize,
       digits: displayDecimals,
-      point: chartInstrumentMeta?.point ?? chartLiveQuote?.point,
+      point: chartProjectionPoint,
     };
   }, [
-    chartInstrumentMeta,
-    chartLiveQuote,
+    chartProjectionAsk,
+    chartProjectionBaseCurrency,
+    chartProjectionBid,
+    chartProjectionClose,
+    chartProjectionContractSize,
+    chartProjectionPoint,
+    chartProjectionProfitCurrency,
+    chartProjectionSymbol,
+    chartProjectionTickSize,
+    chartProjectionTickValue,
     displayDecimals,
+    hasChartProjectionSource,
   ]);
 
   // The volume field can show the lot size or the margin needed in money. This picks the text and
@@ -10070,7 +10851,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // Not in direct mode or no SL/TP lines: no pane gets lines.
     if (!chartDirectProtectionActive || protectionLines.length === 0) {
-      return Object.freeze({});
+      return EMPTY_FROZEN_PROTECTION_LINES_BY_PANE;
     }
 
     const ownerPaneId = chartDirectProtectionOwnerPaneIdRef.current;
@@ -10164,6 +10945,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // WebView is created again (for example after a crash), so messages for an old WebView can be
   // told apart.
   const [webViewReady, setWebViewReady] = useState(false);
+  webViewReadyRef.current = webViewReady;
   const [chartWebViewGeneration, setChartWebViewGeneration] = useState(0);
   const chartWebViewGenerationRef = useRef(chartWebViewGeneration);
   chartWebViewGenerationRef.current = chartWebViewGeneration;
@@ -10377,19 +11159,38 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   );
 
   const publishReplayOhlcRef = useRef<((candle: ChartLiveOhlcCandle | null) => void) | null>(null);
+  const lastPublishedReplayOhlcRef = useRef<ChartLiveOhlcCandle | null>(null);
   const handleReplayOhlcUpdate = useCallback((candle: ReplayCandle | null) => {
-    publishReplayOhlcRef.current?.(
-      candle
-        ? {
-          time: candle.time,
-          open: candle.open,
-          high: candle.high,
-          low: candle.low,
-          close: candle.close,
-          volume: candle.volume,
-        }
-        : null,
-    );
+    const prev = lastPublishedReplayOhlcRef.current;
+    if (!candle) {
+      if (prev === null) {
+        return;
+      }
+      lastPublishedReplayOhlcRef.current = null;
+      publishReplayOhlcRef.current?.(null);
+      return;
+    }
+    if (
+      prev !== null
+      && prev.time === candle.time
+      && prev.open === candle.open
+      && prev.high === candle.high
+      && prev.low === candle.low
+      && prev.close === candle.close
+      && prev.volume === candle.volume
+    ) {
+      return;
+    }
+    const next: ChartLiveOhlcCandle = {
+      time: candle.time,
+      open: candle.open,
+      high: candle.high,
+      low: candle.low,
+      close: candle.close,
+      volume: candle.volume,
+    };
+    lastPublishedReplayOhlcRef.current = next;
+    publishReplayOhlcRef.current?.(next);
   }, []);
 
   // Bar Replay is available only when the feature flag is enabled AND the user is logged in.
@@ -10449,7 +11250,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // Safety net: if the WebView does not answer within 700 ms, continue anyway, so the Objects
     // page never waits forever.
-    setTimeout(() => {
+    if (objectsDrawingSyncTimeoutRef.current !== null) {
+      clearTimeout(objectsDrawingSyncTimeoutRef.current);
+    }
+    objectsDrawingSyncTimeoutRef.current = setTimeout(() => {
+      objectsDrawingSyncTimeoutRef.current = null;
       const pendingRequest = pendingObjectsDrawingSyncRef.current;
       if (!pendingRequest || pendingRequest.requestId !== requestId) {
         return;
@@ -11500,15 +12305,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     warmChartContextAndCommit,
   ]);
 
+  // Keep the latest symbol-selection handler in a ref so `symbolPickerActions`
+  // only rebuilds its O(N) row array when `availableSymbols` identity changes.
+  const handleSymbolSelectRef = useRef(handleSymbolSelect);
+  handleSymbolSelectRef.current = handleSymbolSelect;
+
   // One row per available symbol in the picker, with the full name as subtitle (for example
   // "EURUSD" / "Euro vs US Dollar").
   const symbolPickerActions = useMemo(
     () => availableSymbols.map((sym) => ({
       label: sym,
       subtitle: resolveChartSymbolFullName(sym),
-      onPress: () => handleSymbolSelect(sym),
+      onPress: () => handleSymbolSelectRef.current(sym),
     })),
-    [availableSymbols, handleSymbolSelect],
+    [availableSymbols],
   );
 
   // Key that changes when the picker content changes, so the preloaded picker is rebuilt.
@@ -11973,9 +12783,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // shared Chart menus may replace it while visible, so restore Drawing Tools
     // as soon as they close. The dedicated Symbol Picker host is independent.
     return useUIState.subscribe((state, previousState) => {
+      if (state.scopedActionSheets.chart === previousState.scopedActionSheets.chart) {
+        return;
+      }
       if (
-        previousState.scopedActionSheets.chart !== null
-        && state.scopedActionSheets.chart === null
+        previousState.scopedActionSheets.chart !== null &&
+        state.scopedActionSheets.chart === null
       ) {
         preloadScopedActionSheet('chart', drawingToolsActionSheetConfig);
       }
@@ -12819,7 +13632,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       if (typeof window.applyChartVisualTheme === 'function') {
         window.applyChartVisualTheme(${JSON.stringify(payload)});
       }
-    `);
+    `, { bypassForegroundGuard: true });
   }, [
     chartColorScheme,
     chartColors,
@@ -12855,6 +13668,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // always re-fires after a chart (re-)initialization, even when the
   // overlay payload itself hasn't changed.
   const [chartReadyEpoch, setChartReadyEpoch] = useState(0);
+  const chartReadyEpochRef = useRef(chartReadyEpoch);
+  chartReadyEpochRef.current = chartReadyEpoch;
+  const chartErrorRecoveryRetryRef = useRef({ contextKey: '', count: 0 });
+  const lastInjectedOverlayLabelKeyRef = useRef('');
+  const overlayGeometrySignatureRef = useRef('');
+  const overlayLabelSignatureRef = useRef('');
+  const chartOpenPositionLabelPatchContextKeyRef = useRef(chartOpenPositionLabelPatchContextKey);
+  chartOpenPositionLabelPatchContextKeyRef.current = chartOpenPositionLabelPatchContextKey;
 
   // Sends the crosshair settings to the drawing manager inside the WebView whenever they change or
   // the chart (re)starts.
@@ -13173,7 +13994,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         } catch (_clearCacheError) { }
       }
     };
-    const trimIosWebViewMemory = () => trimWebViewMemoryInternal(true);
+    const trimIosWebViewMemory = () =>
+      trimWebViewMemoryInternal(true, {
+        skipWebViewInject: Platform.OS === 'ios' && AppState.currentState !== 'active',
+      });
     trimChartWebViewMemoryRef.current = (aggressive = false) => trimWebViewMemoryInternal(aggressive);
 
     let cancelIdleAndroidCanvasRestore: (() => void) | null = null;
@@ -13272,7 +14096,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             : reason !== 'background'
               ? true
               : !isScreenFocusedRef.current,
-          { skipWebViewInject: reason === 'background' && Platform.OS === 'ios' },
+          {
+            skipWebViewInject:
+              Platform.OS === 'ios' &&
+              (reason === 'background' ||
+                (reason === 'memoryWarning' && AppState.currentState !== 'active')),
+          },
         );
       }
     });
@@ -13759,8 +14588,31 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     lastAckRetryAt: 0,
   });
 
+  // Snapshots captured at inject time for the in-flight paint token so CHART_DATA_PAINTED can
+  // reuse them in O(1) instead of rebuilding snapshots and Renko transforms on acknowledgement.
+  const pendingChartDataPaintSnapshotsRef = useRef<{
+    token: string;
+    seriesSnapshot: ReturnType<typeof buildChartSeriesSnapshot>;
+    renkoSnapshot: ReturnType<typeof buildChartSeriesSnapshot>;
+  } | null>(null);
+
   // Short summary of the candle series last sent, used to send only what changed.
   const renderedSeriesSnapshotRef = useRef(EMPTY_CHART_SERIES_SNAPSHOT);
+  // Tracks the canonical array identity & prefix metadata for the O(1)
+  // incremental live-tick fast-path inside `paintCanonicalLiveTick`.
+  const renderedSeriesTailBaseRef = useRef<{
+    canonicalCandles: readonly unknown[] | null;
+    length: number;
+    firstTime: number | null;
+    lastTime: number | null;
+    previousLastCandle: unknown;
+  }>({
+    canonicalCandles: null,
+    length: 0,
+    firstTime: null,
+    lastTime: null,
+    previousLastCandle: null,
+  });
 
   // One source candle can rebuild or add several Renko bricks without changing
   // candle count. Track the transformed output separately so it reloads fully.
@@ -14186,6 +15038,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // Nothing counts as drawn: series, Renko bricks, context and live price line all start empty.
     renderedSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
+    renderedSeriesTailBaseRef.current.canonicalCandles = null;
     renderedRenkoSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
     renderedDataContextSigRef.current = '';
     lastInjectedLiveQuoteSignatureRef.current = '';
@@ -14224,6 +15077,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // Forget the old page and mark the WebView as not ready.
     resetChartBridgeState();
+    chartSurfaceNeedsForcedResizeRef.current = true;
     setWebViewReady(false);
 
     // Chart tab not visible: wait and rebuild when the user comes back, so we do not load the big
@@ -14448,6 +15302,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Each time new candles arrive, remember them (with the live candle) for this context. In debug
   // builds the counts are also logged.
   useEffect(() => {
+    if (!chartRuntimeActiveRef.current && !hiddenQuotesPreviewRef.current) {
+      return;
+    }
     const { projection } = readCurrentProjectedChartCandles();
     retainCurrentChartCandles(projection.candles);
     if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
@@ -15628,6 +16485,7 @@ useEffect(() => {
 
     // Forget which candles the WebView holds, so the next update sends the full series.
     renderedSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
+    renderedSeriesTailBaseRef.current.canonicalCandles = null;
     renderedRenkoSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
     renderedDataContextSigRef.current = '';
     lastInjectedLiveQuoteSignatureRef.current = '';
@@ -15678,8 +16536,12 @@ useEffect(() => {
   // forget the visible price range.
   lastInjectedDrawingSyncRef.current = { signature: '', epoch: -1 };
   lastWebViewDrawingSignatureRef.current = '';
+  lastInjectedOverlayLabelKeyRef.current = '';
   chartVisiblePriceRangeRef.current = null;
+  chartErrorRecoveryRetryRef.current = { contextKey: chartDataContextSig, count: 0 };
 }, [chartDataContextSig, clearRenderedMarketPriceLines, publishChartLiveOhlc]);
+
+const lastCountdownRuntimeActiveRef = useRef(false);
 
 // Keeps the countdown to the next candle (shown under the live price) in step with the selected
 // timeframe, and turns it on or off.
@@ -15688,10 +16550,14 @@ useEffect(() => {
 // candle countdown cannot keep an old interval. Renko is price-driven, not
 // time-driven, so it deliberately has no expiry time below the live price.
 useEffect(() => {
-  // WebView page not loaded yet or app is backgrounded: nothing to send.
+  // WebView page not loaded yet, app is backgrounded, or chart has stayed hidden: nothing to send.
   if (!webViewRef.current || !webViewReady || !isAppForegroundRef.current) {
     return;
   }
+  if (!chartRuntimeActive && !lastCountdownRuntimeActiveRef.current) {
+    return;
+  }
+  lastCountdownRuntimeActiveRef.current = chartRuntimeActive;
 
   try {
     // Tell the WebView the timeframe; whether the countdown is shown (live price line on, not
@@ -15782,9 +16648,6 @@ useEffect(() => {
 // same init was just sent.
 // Core init function — safe to call repeatedly.
 // The WebView's initChart tears down any existing chart and rebuilds.
-const webViewReadyRef = useRef(false);
-webViewReadyRef.current = webViewReady;
-
 const sendInit = useCallback((force: boolean = false) => {
   // WebView page not loaded yet: wait for its "ready" message.
   if (!webViewRef.current || (!webViewReady && !webViewReadyRef.current)) return;
@@ -15895,8 +16758,8 @@ useEffect(() => {
 // Send the number of price decimals (for example 5 for EURUSD, 2 for XAUUSD) when it changes or
 // when the chart was rebuilt.
 useEffect(() => {
-  // Chart not built yet or app is backgrounded: the init already carries the decimals.
-  if (!webViewRef.current || !chartInitializedRef.current || !chartCanvasReady || !isAppForegroundRef.current) {
+  // Chart not active/built yet or app is backgrounded: the init already carries the decimals.
+  if (!chartRuntimeActive || !webViewRef.current || !chartInitializedRef.current || !chartCanvasReady || !isAppForegroundRef.current) {
     return;
   }
 
@@ -15910,13 +16773,13 @@ useEffect(() => {
   } catch (_e) {
     /* WebView may have been disposed */
   }
-}, [chartCanvasReady, chartReadyEpoch, displayDecimals, isAppForeground]);
+}, [chartCanvasReady, chartReadyEpoch, chartRuntimeActive, displayDecimals, isAppForeground]);
 
 // Instantly update the built-in volume layer (tick / real volumes) without
 // re-fetching candle history or rebuilding the chart.
 useEffect(() => {
-  // Chart not built yet or app is backgrounded: initChart already carries the initial volumeConfig.
-  if (!webViewRef.current || !webViewReady || !chartInitializedRef.current || !chartCanvasReady || !isAppForegroundRef.current) {
+  // Chart not active/built yet or app is backgrounded: initChart already carries the initial volumeConfig.
+  if (!chartRuntimeActive || !webViewRef.current || !webViewReady || !chartInitializedRef.current || !chartCanvasReady || !isAppForegroundRef.current) {
     return;
   }
 
@@ -15937,7 +16800,7 @@ useEffect(() => {
   } catch (_e) {
     /* WebView may have been disposed */
   }
-}, [chartCanvasReady, chartReadyEpoch, isAppForeground, showChartVolumePane, showRealVolumes, showTickVolumes, webViewReady]);
+}, [chartCanvasReady, chartReadyEpoch, chartRuntimeActive, isAppForeground, showChartVolumePane, showRealVolumes, showTickVolumes, webViewReady]);
 
 // Live price painter (see the important note below). It listens to live prices ("quotes") and
 // live candle changes for the selected symbol, and sends the forming candle and the live Bid
@@ -16070,9 +16933,44 @@ useEffect(() => {
     }
 
     // Compare with what the WebView already holds, to choose between a small update and a full
-    // reload.
+    // reload. For steady non-Renko forming-bar ticks where the canonical array & prefix are
+    // unchanged, compute the single tail signature in O(1) instead of rebuilding a full tail slice.
     const previousSnapshot = renderedSeriesSnapshotRef.current;
-    const nextSnapshot = buildChartSeriesSnapshot(renderableCandles);
+    const tailBase = renderedSeriesTailBaseRef.current;
+    const renderableLength = renderableCandles.length;
+    const renderableFirst = renderableCandles[0];
+    const renderableLast = renderableCandles[renderableLength - 1];
+    const renderablePrevLast = renderableLength >= 2 ? renderableCandles[renderableLength - 2] : undefined;
+
+    const canUseIncrementalTailFastPath =
+      chartType !== 'renko' &&
+      previousSnapshot.length > 0 &&
+      renderableLength === previousSnapshot.length &&
+      renderableFirst?.time === previousSnapshot.firstTime &&
+      renderableLast?.time === previousSnapshot.lastTime &&
+      tailBase.canonicalCandles === canonicalCandles &&
+      tailBase.length === renderableLength &&
+      tailBase.firstTime === previousSnapshot.firstTime &&
+      tailBase.lastTime === previousSnapshot.lastTime &&
+      tailBase.previousLastCandle === renderablePrevLast;
+
+    let nextSnapshot: ReturnType<typeof buildChartSeriesSnapshot>;
+    let fastUpdateMode: ReturnType<typeof getChartSeriesUpdateMode> | null = null;
+    if (canUseIncrementalTailFastPath && renderableLast) {
+      const nextLastSignature = buildSingleCandleSignature(renderableLast);
+      nextSnapshot = {
+        length: previousSnapshot.length,
+        firstTime: previousSnapshot.firstTime,
+        lastTime: previousSnapshot.lastTime,
+        lastSignature: nextLastSignature,
+        previousLastSignature: previousSnapshot.previousLastSignature,
+        tailWithoutLastSignature: previousSnapshot.tailWithoutLastSignature,
+      };
+      fastUpdateMode =
+        nextLastSignature === previousSnapshot.lastSignature ? 'noop' : 'incremental';
+    } else {
+      nextSnapshot = buildChartSeriesSnapshot(renderableCandles);
+    }
 
     // Renko only: build the bricks and compare them with the bricks on screen.
     // A single live source candle may create, replace, or remove multiple
@@ -16135,7 +17033,8 @@ useEffect(() => {
 
     // "incremental" = only the last candle changed or one new candle was added; "full_reload" =
     // older candles changed too; "noop" = nothing changed.
-    const updateMode = getChartSeriesUpdateMode(renderedSeriesSnapshotRef.current, nextSnapshot);
+    const updateMode =
+      fastUpdateMode ?? getChartSeriesUpdateMode(renderedSeriesSnapshotRef.current, nextSnapshot);
 
     // Nothing to paint (or an unknown mode), and no forced paint was asked for: stop.
     if (
@@ -16234,9 +17133,14 @@ useEffect(() => {
           true;
         `;
 
-      // Keep the script, so it can be sent again if the WebView does not confirm it.
+      // Keep the script and snapshots, so it can be sent again or reused on ack.
       if (issuedPaintToken) {
         retainChartDataPaintRetryScript(issuedPaintToken, chartPaintTransaction);
+        pendingChartDataPaintSnapshotsRef.current = {
+          token: issuedPaintToken,
+          seriesSnapshot: nextSnapshot,
+          renkoSnapshot: mappedRenkoData ? nextRenkoSnapshot : EMPTY_CHART_SERIES_SNAPSHOT,
+        };
       }
 
       // Send it.
@@ -16254,6 +17158,13 @@ useEffect(() => {
       // Remember what the WebView now shows.
       livePaintRevisionRef.current = revision;
       renderedSeriesSnapshotRef.current = nextSnapshot;
+      renderedSeriesTailBaseRef.current = {
+        canonicalCandles,
+        length: renderableLength,
+        firstTime: renderableFirst?.time ?? null,
+        lastTime: renderableLast?.time ?? null,
+        previousLastCandle: renderablePrevLast,
+      };
       if (mappedRenkoData) {
         renderedRenkoSeriesSnapshotRef.current = nextRenkoSnapshot;
       }
@@ -16535,10 +17446,11 @@ useEffect(() => {
 // or a new symbol/timeframe, by sending the whole candle list. Small live changes are left to
 // the live price painter above.
 useEffect(() => {
-  // Chart not built yet, app is backgrounded, frozen in Bar Replay, or holding an
+  // Chart not active/built yet, app is backgrounded, frozen in Bar Replay, or holding an
   // active hidden Quotes ActionSheet preview for another symbol: skip full data sync.
   if (
-    !webViewRef.current
+    !chartRuntimeActive
+    || !webViewRef.current
     || !chartInitializedRef.current
     || !chartCanvasReady
     || !isAppForegroundRef.current
@@ -16650,6 +17562,7 @@ useEffect(() => {
 
     // The WebView holds no candles now.
     renderedSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
+    renderedSeriesTailBaseRef.current.canonicalCandles = null;
     renderedRenkoSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
 
     return;
@@ -16804,6 +17717,11 @@ useEffect(() => {
         // Keep the script for a resend. The old confirmed chart stops counting, unless Android
         // keeps it shown.
         retainChartDataPaintRetryScript(issuedPaintToken, chartPaintTransaction);
+        pendingChartDataPaintSnapshotsRef.current = {
+          token: issuedPaintToken,
+          seriesSnapshot: nextSnapshot,
+          renkoSnapshot: mappedRenkoData ? nextRenkoSnapshot : EMPTY_CHART_SERIES_SNAPSHOT,
+        };
         if (!retainPreviousChartSurface) lastConfirmedChartSurfaceRef.current = null;
 
         // Send it.
@@ -16860,6 +17778,7 @@ useEffect(() => {
   chartContextReplacementReplayRevision,
   chartPrefetchPaintRevision,
   chartReadyEpoch,
+  chartRuntimeActive,
   chartType,
   buildMappedData,
   chartDataContextSig,
@@ -16911,8 +17830,8 @@ useEffect(() => {
 // Show or hide the "last price" line (a thin line at the forming candle's close, blue or red by
 // candle direction), following the chart display setting.
 useEffect(() => {
-  // Chart not built yet or app is backgrounded.
-  if (!webViewRef.current || !chartInitializedRef.current || !chartCanvasReady || !isAppForegroundRef.current) {
+  // Chart not active/built yet or app is backgrounded.
+  if (!chartRuntimeActive || !webViewRef.current || !chartInitializedRef.current || !chartCanvasReady || !isAppForegroundRef.current) {
     return;
   }
 
@@ -16928,7 +17847,7 @@ useEffect(() => {
   } catch (_e) {
     /* WebView may have been disposed */
   }
-}, [chartCanvasReady, chartDisplay.showLastPriceLine, chartReadyEpoch, isAppForeground]);
+}, [chartCanvasReady, chartDisplay.showLastPriceLine, chartReadyEpoch, chartRuntimeActive, isAppForeground]);
 
 // Watchdog (a repeating safety check while the chart is in use). It resends a chart paint that
 // the WebView never confirmed, rebuilds the chart page when paints keep failing, and resends the
@@ -17201,11 +18120,15 @@ const overlayMarkers = useMemo(() => {
 // Tell the WebView the broker's smallest price step (tick size), used when the user drags price
 // lines, whenever it or the chart changes.
 useEffect(() => {
-  if (!webViewReady || !chartCanvasReady || !webViewRef.current || !isAppForegroundRef.current) return;
-  webViewRef.current.injectJavaScript(
-    `if(typeof setBrokerPriceStep==='function')setBrokerPriceStep(${JSON.stringify(chartProtectionTickSize ?? 0)});true;`,
-  );
-}, [chartCanvasReady, chartProtectionTickSize, chartWebViewGeneration, chartDataContextSig, isAppForeground, webViewReady]);
+  if (!chartRuntimeActive || !webViewReady || !chartCanvasReady || !webViewRef.current || !isAppForegroundRef.current) return;
+  try {
+    webViewRef.current.injectJavaScript(
+      `if(typeof setBrokerPriceStep==='function')setBrokerPriceStep(${JSON.stringify(chartProtectionTickSize ?? 0)});true;`,
+    );
+  } catch (_e) {
+    /* WebView may have been disposed */
+  }
+}, [chartCanvasReady, chartProtectionTickSize, chartRuntimeActive, chartWebViewGeneration, chartDataContextSig, isAppForeground, webViewReady]);
 
 // A counter that goes up every time the context, chart look or WebView instance changes.
 // Position buttons drawn by an older chart can then be recognized and ignored.
@@ -17230,17 +18153,47 @@ const chartPositionControlScope = useMemo(() => ({
   symbol: chartSymbol,
 }), [activeChartSessionCacheNamespace, chartDataContextSig, positionControlGeneration, chartSymbol]);
 
+const injectChartPositionControlsScript = useCallback((script: string) => {
+  if (!webViewRef.current || !isAppForegroundRef.current) return;
+  try {
+    webViewRef.current.injectJavaScript(script);
+  } catch (_e) {
+    /* WebView may have been disposed */
+  }
+}, []);
+
+const showChartPositionControlsFeedback = useCallback((title: string, message: string) => {
+  setTradeFeedback({ visible: true, type: 'error', title, message });
+}, []);
+
 // Handles the controls drawn on open-position lines in the chart (for example close or change
 // SL/TP). The WebView only sends the user's intent; this hook checks it and runs the real trade
 // action in the app, then sends the result back to the line.
 const chartPositionControls = useChartPositionControls({
   scope: chartPositionControlScope, active: isScreenFocused && chartCanvasReady && webViewReady,
-  quote: chartLiveQuote, currency: accountSummary?.currency,
+  get quote() { return chartLiveQuoteRef.current; }, currency: accountSummary?.currency,
   priceDigits: displayDecimals, volumeBounds: tradeVolumeBounds,
   positions,
-  inject: (script) => webViewRef.current?.injectJavaScript(script),
-  feedback: (title, message) => setTradeFeedback({ visible: true, type: 'error', title, message }),
+  inject: injectChartPositionControlsScript,
+  feedback: showChartPositionControlsFeedback,
 });
+
+// Refs holding the latest quote values so structural overlayPriceLines can seed initial P/L when
+// geometry changes without recomputing & re-stringifying 4x on every Bid/Ask tick. Live open-trade
+// P/L labels are patched in place by applyLiveChartTradeOverlayQuote.
+const overlayLiveBidRef = useRef(overlayLiveBid);
+overlayLiveBidRef.current = overlayLiveBid;
+const overlayLiveAskRef = useRef(overlayLiveAsk);
+overlayLiveAskRef.current = overlayLiveAsk;
+const chartProjectionQuoteRef = useRef(chartProjectionQuote);
+chartProjectionQuoteRef.current = chartProjectionQuote;
+const activeOverlayAskLinePrice =
+  chartDisplay.showAskPriceLine && hasLiveChartQuote && overlayLiveAsk !== null && overlayLiveAsk > 0
+    ? overlayLiveAsk
+    : null;
+const overlayProjectionMetaKey = chartProjectionQuote
+  ? `${chartProjectionQuote.profitCurrency ?? ''}:${chartProjectionQuote.baseCurrency ?? ''}:${chartProjectionQuote.contractSize ?? ''}:${chartProjectionQuote.point ?? ''}:${chartProjectionQuote.tickSize ?? ''}:${chartProjectionQuote.tickValue ?? ''}`
+  : '';
 
 // The highest point a position line's label may reach, so it stays below the symbol header at
 // the top of the chart (when that header is shown).
@@ -17260,6 +18213,10 @@ const overlayPriceLines = useMemo(
       return chartTradePreviewLines;
     }
 
+    const seededOverlayBid = overlayLiveBidRef.current;
+    const seededOverlayAsk = overlayLiveAskRef.current;
+    const seededProjectionQuote = chartProjectionQuoteRef.current;
+
     // Build the lines for positions, orders and alerts, with live prices, account currency,
     // decimals and the rules for dragging and disabling actions.
     // Candle/history markers are built by the static memo above. This payload
@@ -17273,12 +18230,12 @@ const overlayPriceLines = useMemo(
       alerts,
       colors: resolvedChartColors,
       sellColor: T.trading.sell.primary,
-      liveBid: hasLiveChartQuote ? overlayLiveBid : null,
-      liveAsk: hasLiveChartQuote ? overlayLiveAsk : null,
+      liveBid: hasLiveChartQuote ? seededOverlayBid : null,
+      liveAsk: hasLiveChartQuote ? seededOverlayAsk : null,
       liveQuote: hasLiveChartQuote
-        ? chartProjectionQuote
-        : (chartProjectionQuote
-            ? { ...chartProjectionQuote, bid: undefined, ask: undefined }
+        ? seededProjectionQuote
+        : (seededProjectionQuote
+            ? { ...seededProjectionQuote, bid: undefined, ask: undefined }
             : undefined),
       conversionQuotes: chartConversionQuotes,
       showOnChart: chartShowOnChart,
@@ -17303,11 +18260,11 @@ const overlayPriceLines = useMemo(
     ));
 
     // "Show Ask line" is on and a live Ask (buy price) is known: add a dashed red Ask line.
-    if (chartDisplay.showAskPriceLine && hasLiveChartQuote && overlayLiveAsk !== null && overlayLiveAsk > 0) {
+    if (activeOverlayAskLinePrice !== null) {
       headerSafePriceLines.push({
-        id: 'live-ask', price: overlayLiveAsk, color: T.trading.sell.primary,
+        id: 'live-ask', price: activeOverlayAskLinePrice, color: T.trading.sell.primary,
         lineWidth: 1, lineStyle: 2, axisLabelVisible: false, labelPlacement: 'line',
-        title: `ASK @ ${overlayLiveAsk.toFixed(displayDecimals)}`
+        title: `ASK @ ${activeOverlayAskLinePrice.toFixed(displayDecimals)}`
       });
     }
 
@@ -17354,9 +18311,9 @@ const overlayPriceLines = useMemo(
         const dragProjectionOptions: TpSlProjectionOptions = {
           accountCurrency,
           position,
-          quote: chartProjectionQuote,
+          quote: seededProjectionQuote,
           digits: displayDecimals,
-          point: chartProjectionQuote?.point,
+          point: seededProjectionQuote?.point,
           conversionQuotes: chartConversionQuotes,
         };
         const dragDetails = calculatePositionTargetPnlDetails({
@@ -17432,9 +18389,9 @@ const overlayPriceLines = useMemo(
       const synthProjectionOptions: TpSlProjectionOptions = {
         accountCurrency,
         position,
-        quote: chartProjectionQuote,
+        quote: seededProjectionQuote,
         digits: displayDecimals,
-        point: chartProjectionQuote?.point,
+        point: seededProjectionQuote?.point,
         conversionQuotes: chartConversionQuotes,
       };
       const synthDetails = calculatePositionTargetPnlDetails({
@@ -17563,18 +18520,16 @@ const overlayPriceLines = useMemo(
     chartPositionControlMinTop,
     accountCurrency,
     accountSummary?.currency,
+    activeOverlayAskLinePrice,
     chartConversionQuotes,
-    chartProjectionQuote,
     displayDecimals,
     tradeVolumeBounds.stepVolume,
     fontScale,
     chartTradePreviewLines,
     existingPositionModifyBackendLocked,
-    chartLiveQuote,
     hasLiveChartQuote,
     orders,
-    overlayLiveAsk,
-    overlayLiveBid,
+    overlayProjectionMetaKey,
     positions,
     preferencesHydrated,
     resolvedChartColors,
@@ -17675,6 +18630,8 @@ const overlayGeometrySignature = useMemo(
     overlayTradeHistoryGeometrySignature,
   ],
 );
+overlayGeometrySignatureRef.current = overlayGeometrySignature;
+overlayLabelSignatureRef.current = overlayLabelSignature;
 
 // Updates only the live profit/loss text on the open-position labels for a new price, without
 // redrawing the lines. Sending the full overlay on every price made the lines blink.
@@ -17746,7 +18703,6 @@ const applyLiveChartTradeOverlayQuote = useCallback((quote: ChartTradeOverlayLiv
   chartConversionQuotes,
   chartShowOnChart,
   chartSymbol,
-  positions,
   resolvedChartColors,
   webViewReady,
 ]);
@@ -17970,6 +18926,7 @@ useEffect(() => {
     if (!webViewRef.current) return;
     lastChartOverlayInjectAtRef.current = Date.now();
     lastInjectedOverlayResyncSigRef.current = `${chartDataContextSig}:${chartReadyEpoch}:${overlayGeometrySignature}`;
+    lastInjectedOverlayLabelKeyRef.current = `${chartDataContextSig}:${chartReadyEpoch}:${overlayLabelSignatureRef.current}:${chartOpenPositionLabelPatchContextKeyRef.current}`;
     lastInjectedOpenPositionLineCountRef.current = countOpenPositionLines(payload);
     lastInjectedTradeHistoryCountRef.current = countTradeHistoryItems(payload);
     const js = `
@@ -18067,6 +19024,14 @@ useEffect(() => {
 
   // Use the kept overlay (it already holds the newest live label texts).
   const latestPayload = overlayPayloadRef.current ?? overlayPayload;
+  const currentOverlayResyncSig = `${chartDataContextSig}:${chartReadyEpoch}:${overlayGeometrySignature}`;
+  if (lastInjectedOverlayResyncSigRef.current === currentOverlayResyncSig) {
+    const resyncInterval = startResyncInterval(latestPayload);
+    if (!resyncInterval) {
+      return;
+    }
+    return () => clearInterval(resyncInterval);
+  }
   const nowMs = Date.now();
   const nextOpenLineCount = countOpenPositionLines(latestPayload);
   const nextTradeHistoryCount = countTradeHistoryItems(latestPayload);
@@ -18141,7 +19106,42 @@ useEffect(() => {
     return;
   }
 
+  // Skip if CHART_READY or setChartOverlays already pushed this exact label state for this epoch.
+  const nextLabelSyncKey = `${chartDataContextSig}:${chartReadyEpoch}:${overlayLabelSignature}:${chartOpenPositionLabelPatchContextKey}`;
+  if (lastInjectedOverlayLabelKeyRef.current === nextLabelSyncKey) {
+    return;
+  }
+  lastInjectedOverlayLabelKeyRef.current = nextLabelSyncKey;
+
   try {
+    const geometryAlreadySynced =
+      lastInjectedOverlayResyncSigRef.current === `${chartDataContextSig}:${chartReadyEpoch}:${overlayGeometrySignatureRef.current}`;
+    const priceLines: ChartOverlayPriceLine[] = Array.isArray(latestPayload.priceLines)
+      ? latestPayload.priceLines
+      : [];
+
+    if (geometryAlreadySynced && priceLines.length > 0) {
+      const labelPatches = priceLines.map((line) => ({
+        id: line.id,
+        title: line.title,
+        labelSideText: line.labelSideText,
+        labelValueText: line.labelValueText,
+        labelSideColor: line.labelSideColor,
+        labelValueColor: line.labelValueColor,
+        color: line.color,
+      }));
+      webViewRef.current.injectJavaScript(`
+        if (typeof updateOverlayTradeLabelValues === 'function') {
+          updateOverlayTradeLabelValues(
+            ${JSON.stringify(labelPatches)},
+            ${JSON.stringify(chartDataContextSig)}
+          );
+        }
+        true;
+      `);
+      return;
+    }
+
     webViewRef.current.injectJavaScript(`
         if (typeof updateOverlayTradeLabels === 'function') {
           updateOverlayTradeLabels(
@@ -18598,252 +19598,361 @@ const renderChartTradeSheetDragHeader = () => (
 // editors/graphs on each SL/TP tap delays the real, already-mounted panel.
 const mountHiddenInlineTradeSheet = false;
 
+// Memoized prop bags for ChartTradeOverlayLayer (React.memo) so unrelated ChartScreen renders
+// bail out in O(1) without allocating fresh components/colors/header/sheet/footer/handlers objects.
+const chartTradeOverlayComponents = useMemo(() => ({
+  LiveQuotePairHeader,
+  LiveTradeButtons: ChartTradeButtons,
+  PendingOrderPreviewChart,
+  ChartTradeVolumeSlider,
+  ChartFooterLotPicker,
+}), []);
+
+const chartTradeOverlayColors = useMemo(() => ({
+  blue: BLUE,
+  textMuted: TEXT_MUTED,
+  sellPrimary: T.trading.sell.primary,
+}), [BLUE, TEXT_MUTED, T.trading.sell.primary]);
+
+const chartTradeOverlaySymbolHeader = useMemo(() => ({
+  displaySymbol,
+  symbolName,
+  chartBid,
+  chartAsk,
+  changePct: chartLiveQuote?.changePct,
+  displayDecimals,
+}), [displaySymbol, symbolName, chartBid, chartAsk, chartLiveQuote?.changePct, displayDecimals]);
+
+const chartTradeMarginEstimateFormatted = fmt.price(chartTradeMarginEstimate);
+const accountFreeMarginFormatted = fmt.price(accountFreeMargin);
+const accountBalanceFormatted = fmt.price(accountBalance);
+const chartTradePortalBottom = Platform.OS === 'ios' ? 0 : Math.max(0, safeInsets.bottom);
+const chartPositionSelectionInvalid = invalidatedChartPositionSymbol === normalizedChartPositionSymbol;
+const showInlineFooterWhileSheetOpenFlag =
+  showInlineFooterWhileChartTradeSheetOpen && !isChartExpanded && showChartTradeSheet;
+
+const chartTradeOverlaySheetBase = useMemo(() => ({
+  __memoToken: {},
+  showChartTradeSheet,
+  chartTradeSheetPortalEnabled,
+  chartTradeSheetPortalKeepMounted: isScreenFocused && chartTradeSheetPortalEnabled,
+  chartTradeSheetPortalVisible:
+    isScreenFocused && chartTradeSheetPortalEnabled && showChartTradeSheet,
+  chartTradeSheetPortalTop: chartTradeSheetHostTopOffset,
+  chartTradeSheetPortalBottom: chartTradePortalBottom,
+  showInlineFooterWhileSheetOpen: showInlineFooterWhileSheetOpenFlag,
+  showInlineFooterDockWhileSheetOpen: false,
+  chartTradeSheetFrozenLayerHeight,
+  chartTradeSheetCollapsedHeight,
+  chartTradeSheetMaxHeight,
+  chartTradeSheetAnimatedStyle,
+  chartTradeSheetContentBottomPadding,
+  chartTradeSheetBottomInset,
+  chartTradeSheetIosCollapsedBottomInset,
+  showChartTradeSheetHeader,
+  chartTradeCommentFocused,
+  chartTradeSheetDragGesture,
+  useMtPendingTradeSheetLayout,
+  chartTradeSheetMode,
+  chartTradeSheetScrollRef,
+  chartTradeTypeTabsOverlayScrollRef,
+  chartTradeTypeTabsInlineScrollRef,
+  chartTradeOrderType,
+  passiveLotDisplay,
+  tradeVolume,
+  tradeVolumeBounds,
+  chartTradeVolumeDisplayMode,
+  chartTradeVolumeInputFocused,
+  chartTradeVolumeDraft,
+  chartTradeVolumePrimaryDisplay,
+  chartTradeVolumeModeLabel,
+  chartTradeMarginEstimate: chartTradeMarginEstimateFormatted,
+  chartTradeMaxVolumeDisplay,
+  accountFreeMargin: accountFreeMarginFormatted,
+  accountBalance: accountBalanceFormatted,
+  accountCurrency,
+  chartTradePrice,
+  chartTradeStopLimitPrice,
+  chartPendingOrderSubmitting,
+  isStopLimitChartOrder,
+  chartTradeSlEnabled,
+  chartTradeSlPrice,
+  chartTradeTpEnabled,
+  chartTradeTpPrice,
+  chartPositionCandidates: chartMatchingPositionCandidates,
+  chartSelectedPositionTicket: selectedChartPositionTicket,
+  chartPositionSelectionInvalid,
+  chartModifyTicketState,
+  chartModifyRateLimited,
+  chartStopsTargetExistingPosition,
+  chartDirectProtectionActive,
+  chartProtectionBackendLocked,
+  newMarketOrderProtectionBackendLocked,
+  directMarketStopLossPrice,
+  directMarketTakeProfitPrice,
+  directMarketProtectionDraftId,
+  chartTradeStopUnitOptions,
+  chartTradeStopUnit,
+  chartTradeSlLocked,
+  chartTradeTpLocked,
+  showChartTradeExpiration,
+  chartTradeExpiration,
+  chartPendingTimeInForce,
+  chartPendingExpiry,
+  showChartTradeComment,
+  showFloatingChartTradeCommentEditor,
+  chartTradeComment,
+  chartTradeCommentInputRef,
+  chartTradeEntryPrice,
+  chartPointSize,
+  chartProtectionTickSize,
+  disablePendingTradePlaceButton,
+  chartPendingPreviewActive,
+  chartTradeCtaColor,
+  candles: sanitizedCandles,
+  chartSymbol,
+  chartWindowPaneId: chartWindows.activePane.id,
+  chartBid,
+  chartAsk,
+  chartTradeTickTimestamp,
+  onTradeResult: handleChartTradeExecutionResult,
+  onTradeQueueEvent: handleChartTradeQueueEvent,
+}), [
+  showChartTradeSheet,
+  chartTradeSheetPortalEnabled,
+  isScreenFocused,
+  chartTradeSheetHostTopOffset,
+  chartTradePortalBottom,
+  showInlineFooterWhileSheetOpenFlag,
+  chartTradeSheetFrozenLayerHeight,
+  chartTradeSheetCollapsedHeight,
+  chartTradeSheetMaxHeight,
+  chartTradeSheetAnimatedStyle,
+  chartTradeSheetContentBottomPadding,
+  chartTradeSheetBottomInset,
+  chartTradeSheetIosCollapsedBottomInset,
+  showChartTradeSheetHeader,
+  chartTradeCommentFocused,
+  chartTradeSheetDragGesture,
+  useMtPendingTradeSheetLayout,
+  chartTradeSheetMode,
+  chartTradeOrderType,
+  passiveLotDisplay,
+  tradeVolume,
+  tradeVolumeBounds,
+  chartTradeVolumeDisplayMode,
+  chartTradeVolumeInputFocused,
+  chartTradeVolumeDraft,
+  chartTradeVolumePrimaryDisplay,
+  chartTradeVolumeModeLabel,
+  chartTradeMarginEstimateFormatted,
+  chartTradeMaxVolumeDisplay,
+  accountFreeMarginFormatted,
+  accountBalanceFormatted,
+  accountCurrency,
+  chartTradePrice,
+  chartTradeStopLimitPrice,
+  chartPendingOrderSubmitting,
+  isStopLimitChartOrder,
+  chartTradeSlEnabled,
+  chartTradeSlPrice,
+  chartTradeTpEnabled,
+  chartTradeTpPrice,
+  chartMatchingPositionCandidates,
+  selectedChartPositionTicket,
+  chartPositionSelectionInvalid,
+  chartModifyTicketState,
+  chartModifyRateLimited,
+  chartStopsTargetExistingPosition,
+  chartDirectProtectionActive,
+  chartProtectionBackendLocked,
+  newMarketOrderProtectionBackendLocked,
+  directMarketStopLossPrice,
+  directMarketTakeProfitPrice,
+  directMarketProtectionDraftId,
+  chartTradeStopUnitOptions,
+  chartTradeStopUnit,
+  chartTradeSlLocked,
+  chartTradeTpLocked,
+  showChartTradeExpiration,
+  chartTradeExpiration,
+  chartPendingTimeInForce,
+  chartPendingExpiry,
+  showChartTradeComment,
+  showFloatingChartTradeCommentEditor,
+  chartTradeComment,
+  chartTradeEntryPrice,
+  chartPointSize,
+  chartProtectionTickSize,
+  disablePendingTradePlaceButton,
+  chartPendingPreviewActive,
+  chartTradeCtaColor,
+  sanitizedCandles,
+  chartSymbol,
+  chartWindows.activePane.id,
+  chartBid,
+  chartAsk,
+  chartTradeTickTimestamp,
+  handleChartTradeExecutionResult,
+  handleChartTradeQueueEvent,
+]);
+
+const chartTradeOverlayFooter = useMemo(() => ({
+  showFloatingFooterTradeRow: effectiveMountFloatingFooterTradeRow,
+  floatingFooterTradeRowVisible: effectiveFloatingFooterTradeRowVisible,
+  footerTradeRowKeyboardOffset,
+  keyboardVisibleHeight,
+  keyboardResizesHost: androidFooterHostResizedForKeyboard,
+  footerKeyboardAvoidanceOffset,
+  showFooterLotPicker,
+  footerLotPickerMode,
+  footerLotEditorFocused,
+  lotInput,
+  footerLotEditorInputRef,
+  floatingChartTradeCommentOffset,
+}), [
+  effectiveMountFloatingFooterTradeRow,
+  effectiveFloatingFooterTradeRowVisible,
+  footerTradeRowKeyboardOffset,
+  keyboardVisibleHeight,
+  androidFooterHostResizedForKeyboard,
+  footerKeyboardAvoidanceOffset,
+  showFooterLotPicker,
+  footerLotPickerMode,
+  footerLotEditorFocused,
+  lotInput,
+  floatingChartTradeCommentOffset,
+]);
+
+const handleDragChartTradePrice = useCallback((price: number) => {
+  if (!chartPendingSubmitLockRef.current) {
+    applyChartTradePreviewDragPrice('entry', price);
+  }
+}, [applyChartTradePreviewDragPrice]);
+
+const handleDragChartTradeStopLimitPrice = useCallback((price: number) => {
+  if (!chartPendingSubmitLockRef.current) {
+    applyChartTradePreviewDragPrice('stopLimit', price);
+  }
+}, [applyChartTradePreviewDragPrice]);
+
+const handleChangePendingExpiration = useCallback((mode: PendingTimeInForce, expiry: number | null) => {
+  setChartPendingTimeInForce(mode);
+  setChartPendingExpiry(expiry);
+}, []);
+
+const chartTradeOverlayHandlers = useMemo(() => ({
+  onOpenSymbolPicker: handleOpenSymbolPicker,
+  onToggleSheetMode: handleToggleChartTradeSheetMode,
+  onToggleStopLevel: handleToggleChartTradeStopLevel,
+  onTradeSheetScroll: handleChartTradeSheetScroll,
+  onSelectOrderType: handleChartTradeOrderTypeSelect,
+  onOpenVolumeStepper: handleOpenChartTradeVolumeStepper,
+  onFocusTradeVolumeInput: handleFocusChartTradeVolumeInput,
+  onChangeTradeVolumeDraft: handleChartTradeVolumeDraftChange,
+  onBlurTradeVolumeDraft: handleBlurChartTradeVolumeDraft,
+  onEndTradeVolumeDraft: handleEndChartTradeVolumeDraft,
+  onSubmitTradeVolumeDraft: handleSubmitChartTradeVolumeDraft,
+  onToggleTradeVolumeDisplayMode: handleToggleChartTradeVolumeDisplayMode,
+  onChangeTradeVolume: updateTradeVolume,
+  onOpenPriceStepper: handleOpenChartTradePriceStepper,
+  onOpenStopLimitPriceStepper: handleOpenChartTradeStopLimitPriceStepper,
+  onDragPrice: handleDragChartTradePrice,
+  onDragStopLimitPrice: handleDragChartTradeStopLimitPrice,
+  onEnableStops: handleEnableChartTradeStops,
+  onSelectPositionTicket: handleSelectChartPositionTicket,
+  onSelectStopUnit: handleSelectChartTradeStopUnit,
+  onOpenSlStepper: handleOpenChartTradeSlStepper,
+  onToggleSlLock: handleToggleChartTradeSlLock,
+  onOpenTpStepper: handleOpenChartTradeTpStepper,
+  onToggleTpLock: handleToggleChartTradeTpLock,
+  onStepStopLevel: handleStepChartTradeStopLevel,
+  onOpenExpirationMenu: handleOpenChartExpirationMenu,
+  onChangePendingExpiration: handleChangePendingExpiration,
+  onChangeComment: handleChangeChartTradeComment,
+  onBlurComment: handleBlurChartTradeComment,
+  onSubmitComment: handleSubmitChartTradeComment,
+  onPrepareCommentSubmit: handlePrepareChartTradeCommentSubmit,
+  onFocusComment: handleFocusChartTradeComment,
+  onCommentContentSizeChange: scrollChartTradeCommentIntoView,
+  onSubmitPendingTrade: handleSubmitPendingTradeFromSheet,
+  onEditLot: handleFocusFooterLotEditor,
+  onOpenLotEditor: handleOpenFooterLotPicker,
+  onLotDraftChange: handleFooterLotDraftChange,
+  onLotDraftBlur: handleBlurFooterLotEditor,
+  onLotDraftEndEditing: handleEndFooterLotEditor,
+  onLotDraftSubmit: handleSubmitFooterLotEditor,
+  onDecreaseLot: handleDecreaseFooterLot,
+  onIncreaseLot: handleIncreaseFooterLot,
+  onCloseFooterLotPicker: handleCloseFooterLotPicker,
+  onSelectFooterLot: handleSelectFooterLot,
+}), [
+  handleOpenSymbolPicker,
+  handleToggleChartTradeSheetMode,
+  handleToggleChartTradeStopLevel,
+  handleChartTradeSheetScroll,
+  handleChartTradeOrderTypeSelect,
+  handleOpenChartTradeVolumeStepper,
+  handleFocusChartTradeVolumeInput,
+  handleChartTradeVolumeDraftChange,
+  handleBlurChartTradeVolumeDraft,
+  handleEndChartTradeVolumeDraft,
+  handleSubmitChartTradeVolumeDraft,
+  handleToggleChartTradeVolumeDisplayMode,
+  updateTradeVolume,
+  handleOpenChartTradePriceStepper,
+  handleOpenChartTradeStopLimitPriceStepper,
+  handleDragChartTradePrice,
+  handleDragChartTradeStopLimitPrice,
+  handleEnableChartTradeStops,
+  handleSelectChartPositionTicket,
+  handleSelectChartTradeStopUnit,
+  handleOpenChartTradeSlStepper,
+  handleToggleChartTradeSlLock,
+  handleOpenChartTradeTpStepper,
+  handleToggleChartTradeTpLock,
+  handleStepChartTradeStopLevel,
+  handleOpenChartExpirationMenu,
+  handleChangePendingExpiration,
+  handleChangeChartTradeComment,
+  handleBlurChartTradeComment,
+  handleSubmitChartTradeComment,
+  handlePrepareChartTradeCommentSubmit,
+  handleFocusChartTradeComment,
+  scrollChartTradeCommentIntoView,
+  handleSubmitPendingTradeFromSheet,
+  handleFocusFooterLotEditor,
+  handleOpenFooterLotPicker,
+  handleFooterLotDraftChange,
+  handleBlurFooterLotEditor,
+  handleEndFooterLotEditor,
+  handleSubmitFooterLotEditor,
+  handleDecreaseFooterLot,
+  handleIncreaseFooterLot,
+  handleCloseFooterLotPicker,
+  handleSelectFooterLot,
+]);
+
 // The trade layer over the chart, built once here and placed in the screen below. It holds the
 // trade sheet (market order with SL/TP, pending orders, changing an existing position's SL/TP),
 // the floating Sell / lot / Buy row and the lot picker. All values and handlers it needs are
-// passed in as grouped props.
+// passed in as grouped memoized props.
 const chartTradeOverlayLayer = (
   <ChartTradeOverlayLayer
-
-    // The building blocks it uses: live price header, Buy/Sell buttons, the small pending-order
-    // preview chart, the volume slider and the footer lot picker.
-    components={{
-      LiveQuotePairHeader,
-      LiveTradeButtons: ChartTradeButtons,
-      PendingOrderPreviewChart,
-      ChartTradeVolumeSlider,
-      ChartFooterLotPicker,
-    }}
-
-    // Shared styles, theme flag and colors (blue for Buy, red for Sell).
+    components={chartTradeOverlayComponents}
     styles={styles}
     isDark={isDark}
-    colors={{
-      blue: BLUE,
-      textMuted: TEXT_MUTED,
-      sellPrimary: T.trading.sell.primary,
-    }}
-
-    // Data for the sheet's symbol header: symbol, full name, live Bid/Ask, daily change and
-    // decimals.
-    symbolHeader={{
-      displaySymbol,
-      symbolName,
-      chartBid,
-      chartAsk,
-      changePct: chartLiveQuote?.changePct,
-      displayDecimals,
-    }}
-
-    // Everything about the trade sheet: whether it is mounted and visible, its size and
-    // animation, the order type and volume, account margin and balance, entry/SL/TP prices and
-    // locks, pending order expiry and comment, the candles for the preview chart, and the result
-    // callbacks.
+    colors={chartTradeOverlayColors}
+    symbolHeader={chartTradeOverlaySymbolHeader}
     sheet={{
-      // Keep the sheet mounted while the chart screen is visible, so it can be shown instantly.
+      ...chartTradeOverlaySheetBase,
       // Keep the Market Execution SL/TP panel warm so the toolbar can reveal
       // it immediately without mounting work on the tap frame.
       mountChartTradeSheet: isScreenFocused,
-      showChartTradeSheet,
-
-      // "Portal" settings: the sheet is drawn in a separate layer above the screen (not when the
-      // chart is expanded to full screen).
-      chartTradeSheetPortalEnabled,
-      chartTradeSheetPortalKeepMounted: isScreenFocused && chartTradeSheetPortalEnabled,
-      chartTradeSheetPortalVisible:
-        isScreenFocused && chartTradeSheetPortalEnabled && showChartTradeSheet,
-      chartTradeSheetPortalTop: chartTradeSheetHostTopOffset,
-      chartTradeSheetPortalBottom: Platform.OS === 'ios' ? 0 : Math.max(0, safeInsets.bottom),
       showHiddenInlineTradeSheet: mountHiddenInlineTradeSheet,
-
-      // Keep the normal Sell / lot / Buy footer visible under the open sheet when this layout
-      // asks for it.
-      showInlineFooterWhileSheetOpen: showInlineFooterWhileChartTradeSheetOpen && !isChartExpanded && showChartTradeSheet,
-      showInlineFooterDockWhileSheetOpen: false,
-
-      // Sheet size, animation, drag gesture and scroll boxes.
-      chartTradeSheetFrozenLayerHeight,
-      chartTradeSheetCollapsedHeight,
-      chartTradeSheetMaxHeight,
-      chartTradeSheetAnimatedStyle,
-      chartTradeSheetContentBottomPadding,
-      chartTradeSheetBottomInset,
-      chartTradeSheetIosCollapsedBottomInset,
-      showChartTradeSheetHeader,
-      chartTradeCommentFocused,
-      chartTradeSheetDragGesture,
-      useMtPendingTradeSheetLayout,
-      chartTradeSheetMode,
-      chartTradeSheetScrollRef,
-      chartTradeTypeTabsOverlayScrollRef,
-      chartTradeTypeTabsInlineScrollRef,
-
-      // Order type and volume: the lot size, its limits and how it is shown (as lots or as the
-      // margin it needs).
-      chartTradeOrderType,
-      passiveLotDisplay,
-      tradeVolume,
-      tradeVolumeBounds,
-      chartTradeVolumeDisplayMode,
-      chartTradeVolumeInputFocused,
-      chartTradeVolumeDraft,
-      chartTradeVolumePrimaryDisplay,
-      chartTradeVolumeModeLabel,
-
-      // Money values shown in the sheet, already formatted: estimated margin (money the broker
-      // holds for the trade), free margin and balance.
-      chartTradeMarginEstimate: fmt.price(chartTradeMarginEstimate),
-      chartTradeMaxVolumeDisplay,
-      accountFreeMargin: fmt.price(accountFreeMargin),
-      accountBalance: fmt.price(accountBalance),
-      accountCurrency,
-
-      // Order prices and SL/TP settings.
-      chartTradePrice,
-      chartTradeStopLimitPrice,
-      chartPendingOrderSubmitting,
-      isStopLimitChartOrder,
-      chartTradeSlEnabled,
-      chartTradeSlPrice,
-      chartTradeTpEnabled,
-      chartTradeTpPrice,
-
-      // For changing the SL/TP of an open position: the open positions on this symbol, the
-      // chosen one, and the state of the change request.
-      chartPositionCandidates: chartMatchingPositionCandidates,
-      chartSelectedPositionTicket: selectedChartPositionTicket,
-
-      // The chosen position is no longer valid for this symbol (for example it was closed).
-      chartPositionSelectionInvalid:
-        invalidatedChartPositionSymbol === normalizedChartPositionSymbol,
-      chartModifyTicketState,
-      chartModifyRateLimited,
-      chartStopsTargetExistingPosition,
-
-      // SL/TP panel for a new market order (opened from the SL/TP toolbar button) and its locks
-      // and prices.
-      chartDirectProtectionActive,
-      chartProtectionBackendLocked,
-      newMarketOrderProtectionBackendLocked,
-      directMarketStopLossPrice,
-      directMarketTakeProfitPrice,
-      directMarketProtectionDraftId,
-
-      // Units for typing SL/TP (price, pips, and for pending orders also money) and the
-      // per-level locks.
-      chartTradeStopUnitOptions,
-      chartTradeStopUnit,
-      chartTradeSlLocked,
-      chartTradeTpLocked,
-
-      // Pending order expiry and comment fields.
-      showChartTradeExpiration,
-      chartTradeExpiration,
-      chartPendingTimeInForce,
-      chartPendingExpiry,
-      showChartTradeComment,
-      showFloatingChartTradeCommentEditor,
-      chartTradeComment,
-      chartTradeCommentInputRef,
-
-      // Price steps, the place button state and its color.
-      chartTradeEntryPrice,
-      chartPointSize,
-      chartProtectionTickSize,
-      disablePendingTradePlaceButton,
-      chartPendingPreviewActive,
-      chartTradeCtaColor,
-
-      // Candles and live prices for the small preview chart inside the sheet.
-      candles: sanitizedCandles,
-      chartSymbol,
-      chartWindowPaneId: chartWindows.activePane.id,
-      chartBid,
-      chartAsk,
-      chartTradeTickTimestamp,
-
-      // Called with the result of a trade sent from the sheet, and with queue events while it is
-      // being sent.
-      onTradeResult: handleChartTradeExecutionResult,
-      onTradeQueueEvent: handleChartTradeQueueEvent,
     }}
-
-    // The floating Sell / lot / Buy row and the lot picker: when they show, how they move above
-    // the keyboard, and the lot being typed.
-    footer={{
-      showFloatingFooterTradeRow: effectiveMountFloatingFooterTradeRow,
-      floatingFooterTradeRowVisible: effectiveFloatingFooterTradeRowVisible,
-      footerTradeRowKeyboardOffset,
-      keyboardVisibleHeight,
-      keyboardResizesHost: androidFooterHostResizedForKeyboard,
-      footerKeyboardAvoidanceOffset,
-      showFooterLotPicker,
-      footerLotPickerMode,
-      footerLotEditorFocused,
-      lotInput,
-      footerLotEditorInputRef,
-      floatingChartTradeCommentOffset,
-    }}
-
-    // Every user action inside the trade layer, linked to the screen's handlers: pick symbol,
-    // expand the sheet, SL/TP on/off, order type, volume input and steppers, price steppers,
-    // dragging prices on the preview chart, SL/TP locks and units, expiry, comment, placing the
-    // pending order, and the footer lot editor.
-    handlers={{
-      onOpenSymbolPicker: handleOpenSymbolPicker,
-      onToggleSheetMode: handleToggleChartTradeSheetMode,
-      onToggleStopLevel: handleToggleChartTradeStopLevel,
-      onTradeSheetScroll: handleChartTradeSheetScroll,
-      onSelectOrderType: handleChartTradeOrderTypeSelect,
-      onOpenVolumeStepper: handleOpenChartTradeVolumeStepper,
-      onFocusTradeVolumeInput: handleFocusChartTradeVolumeInput,
-      onChangeTradeVolumeDraft: handleChartTradeVolumeDraftChange,
-      onBlurTradeVolumeDraft: handleBlurChartTradeVolumeDraft,
-      onEndTradeVolumeDraft: handleEndChartTradeVolumeDraft,
-      onSubmitTradeVolumeDraft: handleSubmitChartTradeVolumeDraft,
-      onToggleTradeVolumeDisplayMode: handleToggleChartTradeVolumeDisplayMode,
-      onChangeTradeVolume: updateTradeVolume,
-      onOpenPriceStepper: handleOpenChartTradePriceStepper,
-      onOpenStopLimitPriceStepper: handleOpenChartTradeStopLimitPriceStepper,
-
-      // Dragging a price line on the preview chart moves the entry price, but not while the
-      // order is being sent.
-      onDragPrice: (price: number) => { if (!chartPendingSubmitLockRef.current) applyChartTradePreviewDragPrice('entry', price); },
-      onDragStopLimitPrice: (price: number) => { if (!chartPendingSubmitLockRef.current) applyChartTradePreviewDragPrice('stopLimit', price); },
-      onEnableStops: handleEnableChartTradeStops,
-      onSelectPositionTicket: handleSelectChartPositionTicket,
-      onSelectStopUnit: handleSelectChartTradeStopUnit,
-      onOpenSlStepper: handleOpenChartTradeSlStepper,
-      onToggleSlLock: handleToggleChartTradeSlLock,
-      onOpenTpStepper: handleOpenChartTradeTpStepper,
-      onToggleTpLock: handleToggleChartTradeTpLock,
-      onStepStopLevel: handleStepChartTradeStopLevel,
-      onOpenExpirationMenu: handleOpenChartExpirationMenu,
-
-      // New expiry choice for a pending order (for example "good till cancelled" or a date).
-      onChangePendingExpiration: (mode: PendingTimeInForce, expiry: number | null) => {
-        setChartPendingTimeInForce(mode); setChartPendingExpiry(expiry);
-      },
-      onChangeComment: handleChangeChartTradeComment,
-      onBlurComment: handleBlurChartTradeComment,
-      onSubmitComment: handleSubmitChartTradeComment,
-      onPrepareCommentSubmit: handlePrepareChartTradeCommentSubmit,
-      onFocusComment: handleFocusChartTradeComment,
-      onCommentContentSizeChange: scrollChartTradeCommentIntoView,
-      onSubmitPendingTrade: handleSubmitPendingTradeFromSheet,
-      onEditLot: handleFocusFooterLotEditor,
-      onOpenLotEditor: handleOpenFooterLotPicker,
-      onLotDraftChange: handleFooterLotDraftChange,
-      onLotDraftBlur: handleBlurFooterLotEditor,
-      onLotDraftEndEditing: handleEndFooterLotEditor,
-      onLotDraftSubmit: handleSubmitFooterLotEditor,
-
-      // Minus and plus buttons change the lot by one step.
-      onDecreaseLot: handleDecreaseFooterLot,
-      onIncreaseLot: handleIncreaseFooterLot,
-      onCloseFooterLotPicker: handleCloseFooterLotPicker,
-      onSelectFooterLot: handleSelectFooterLot,
-    }}
+    footer={chartTradeOverlayFooter}
+    handlers={chartTradeOverlayHandlers}
   />
 );
 
@@ -18901,13 +20010,21 @@ canUseAndroidFooterLotTranslateRef.current =
 // memoryWarning never re-runs `compactWebViewHtml(CH_HTML)` synchronously on an already-mounted
 // WebView and never swaps the `WebView` `source` object identity.
 const mountedChartWebViewPayloadRef = useRef<ReturnType<typeof getChartWebViewPayload> | null>(null);
-const devChartWebViewPayloadChanged =
-  IS_DEV_CHART_WEBVIEW &&
-  chartSurfaceReady &&
-  mountedChartWebViewPayloadRef.current !== null &&
-  mountedChartWebViewPayloadRef.current.rawHtml !==
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    (require('./rendering/ChartWebViewHtml') as typeof import('./rendering/ChartWebViewHtml')).CH_HTML;
+const devChartWebViewPayloadChanged = (() => {
+  if (!IS_DEV_CHART_WEBVIEW || !chartSurfaceReady || mountedChartWebViewPayloadRef.current === null) {
+    return false;
+  }
+  const htmlMod = resolveChartWebViewHtmlModule();
+  if (mountedChartWebViewPayloadRef.current.devModuleRef === htmlMod) {
+    return false;
+  }
+  const nextRawHash = hashDevRefreshSource(resolveChartWebViewRawHtml(htmlMod));
+  if (nextRawHash !== mountedChartWebViewPayloadRef.current.rawHtmlHash) {
+    return true;
+  }
+  mountedChartWebViewPayloadRef.current.devModuleRef = htmlMod;
+  return false;
+})();
 if (chartSurfaceReady && (!mountedChartWebViewPayloadRef.current || devChartWebViewPayloadChanged)) {
   const chartWebViewPayload = chartSurfaceReady ? getChartWebViewPayload() : null;
   if (chartWebViewPayload) {
@@ -18918,6 +20035,1276 @@ const stableChartWebViewPayload = mountedChartWebViewPayloadRef.current;
 const CHART_SOURCE = stableChartWebViewPayload?.source ?? EMPTY_CHART_SOURCE;
 const CHART_DEV_SOURCE_KEY = stableChartWebViewPayload?.devSourceKey ?? '';
 
+// Stable ref-dispatched WebView message handler so `<WebView onMessage={...} />`
+// never receives a fresh 1,200-line closure identity on every render.
+const chartWebViewOnMessageRef = useRef<(event: { nativeEvent: { data: string } }) => void>(() => { });
+const handleChartWebViewMessage = useCallback((event: { nativeEvent: { data: string } }) => {
+  chartWebViewOnMessageRef.current(event);
+}, []);
+chartWebViewOnMessageRef.current = (event) => {
+  try {
+    // Read and check the message; unknown or broken messages are ignored.
+    const msg = parseChartBridgeMessage(event.nativeEvent.data);
+    if (!msg) return;
+
+    // Route Bar Replay bar-pick, ephemeral drawing, pagination, and simulated trade actions first.
+    if (replayBridge.handleReplayWebViewMessage(msg)) {
+      return;
+    }
+
+    // Answer to a warm symbol/timeframe switch (or hidden Quotes ActionSheet preview).
+    if (msg.type === 'CHART_CONTEXT_ACTIVATED') {
+      if (!settleHiddenQuotesPreviewActivation(msg)) {
+        settleChartContextActivation(msg);
+      }
+
+      // The chart page finished loading.
+    } else if (msg.type === 'READY') {
+      // Start from a clean state: forget what was drawn and what drawings
+      // were synced, close any open text edit, then mark the WebView ready.
+      // WebView loaded — reset state and mark ready.
+      // The watchdog + Effect 1 will push initChart as soon as data exists.
+      resetChartBridgeState();
+      chartSurfaceNeedsForcedResizeRef.current = true;
+      lastWebViewDrawingSignatureRef.current = '';
+      lastInjectedDrawingSyncRef.current = { signature: '', epoch: -1 };
+      allowNextEmptyDrawingSyncRef.current = false;
+      hasAcceptedNonEmptyWebViewDrawingsRef.current = drawingRecordsRef.current.length > 0;
+      setTextLevelEditRequest(null);
+      webViewReadyRef.current = true;
+      setWebViewReady(true);
+      // Dispatch initChart immediately on READY without waiting for an
+      // extra full ChartScreen React re-render round-trip.
+      sendInitRef.current();
+
+      // Chart visible: make sure the chart gets its correct size again.
+      if (isScreenFocused) {
+        requestChartViewportRecovery(2);
+      }
+
+      // The chart page says it built the chart (answer to the init call).
+    } else if (msg.type === 'CHART_READY') {
+      // Read which init this answer belongs to.
+      const readyInitSignature = typeof msg.initSignature === 'string' ? msg.initSignature : '';
+      const readyConfigSig = typeof msg.configSig === 'string' ? msg.configSig : '';
+      const readyDataContextSig =
+        typeof msg.dataContextSig === 'string' ? msg.dataContextSig : '';
+      const readyDataContextEpoch = readChartInitContextEpoch(readyInitSignature);
+
+      // Accept the answer only if it matches the current chart look and
+      // context and the last init sent; otherwise it is a late answer to an
+      // older init.
+      const latestInitDispatch = lastInitDispatchRef.current;
+      if (!shouldAcceptChartReady(
+        {
+          initSignature: readyInitSignature,
+          configSig: readyConfigSig,
+          dataContextSig: readyDataContextSig,
+        },
+        {
+          configSig: currentSig,
+          dataContextSig: chartDataContextSigRef.current,
+          dataContextEpoch: chartDataContextEpochRef.current.epoch,
+        },
+        {
+          configSig: latestInitDispatch.configSig,
+          dataContextSig: latestInitDispatch.dataContextSig,
+          dataContextEpoch: latestInitDispatch.dataContextEpoch,
+        },
+      )) {
+        // Developer log for an ignored old answer.
+        if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
+          console.log('[CHART-BRIDGE] ignore_stale_chart_ready', {
+            readyInitSignature,
+            readyConfigSig,
+            readyDataContextSig,
+            readyDataContextEpoch,
+            latestInitSignature: latestInitDispatch.signature,
+            latestConfigSig: latestInitDispatch.configSig,
+            latestDataContextSig: latestInitDispatch.dataContextSig,
+            latestDataContextEpoch: latestInitDispatch.dataContextEpoch,
+            currentSig,
+            chartDataContextSig,
+            currentDataContextEpoch: chartDataContextEpochRef.current.epoch,
+          });
+        }
+
+        return;
+      }
+
+      // The chart is built with the current look; the canvas may now be
+      // used.
+      // WebView shell is ready.  Keep the startup loader
+      // until a non-empty candle series is actually
+      // painted, otherwise slow REST history briefly shows
+      // a false "No market data" screen.
+      const nextChartReadyEpoch = chartReadyEpochRef.current + 1;
+      chartInitializedRef.current = true;
+      lastInitSigRef.current = currentSig;
+      chartSurfaceNeedsForcedResizeRef.current = true;
+      chartErrorRecoveryRetryRef.current = { contextKey: chartDataContextSig, count: 0 };
+      setChartCanvasReady(true);
+
+      // The new chart has no live line yet.
+      lastInjectedLiveQuoteSignatureRef.current = '';
+
+      // Combine drawings + optional candle/bid reload + overlays/live-line
+      // into ONE single `injectJavaScript` transaction so CHART_READY pays
+      // 1 native bridge IPC hop instead of 3.
+      const chartReadyTransactionParts: string[] = [];
+      let stagedDrawingReplaySignature: string | null = null;
+
+      // Stage saved drawings for the freshly built chart.
+      // Recorded under nextChartReadyEpoch so the epoch-bump effect does not
+      // immediately re-inject a duplicate full setSerializedDrawings payload.
+      try {
+        const drawingsToReplay = chartDrawingRecords;
+        if (webViewRef.current) {
+          const drawingReplaySignature = chartDrawingSignature;
+          chartReadyTransactionParts.push(`
+            window.__rtx5ChartWindowPaneId = ${JSON.stringify(chartWindows.activePane.id)};
+            if (typeof setShowObjectDescriptions === 'function') {
+              setShowObjectDescriptions(${chartDisplay.showObjectDescriptions === true});
+            }
+            if (typeof setSerializedDrawings === 'function') {
+              setSerializedDrawings(${JSON.stringify(drawingsToReplay)});
+            }
+          `);
+          stagedDrawingReplaySignature = drawingReplaySignature;
+        }
+      } catch (_) { }
+
+      // Values for the first paint after the chart was built.
+      // Fast path: if initChart already seeded this exact
+      // sanitized series, skip the duplicate full reload.
+      // Otherwise stage retained candles for the READY race.
+      let readyPaintToken = '';
+      let chartReadyConfirmedCurrentSnapshotPaint = false;
+      let readyVisibleLivePrice: number | null = null;
+      let stagedReadyCandleSnapshot: ReturnType<typeof buildChartSeriesSnapshot> | null = null;
+      let stagedReadyHasHistoryCandles = false;
+      let stagedReadyMappedRenkoSnapshot: ReturnType<typeof buildChartSeriesSnapshot> | null = null;
+      const readyLiveRevision = livePaintRevisionRef.current + 1;
+      try {
+        // Read the current candles with the live forming candle.
+        const {
+          exactQuote: readyExactQuote,
+          projection: readyProjection,
+          hasHistoryCandles: readyHasHistoryCandles,
+        } = readCurrentProjectedChartCandles();
+
+        const readyCandles = readyProjection.candles;
+        const readyLastCandle = readyCandles[readyCandles.length - 1] ?? null;
+
+        // Live line price: the forming close, only when the line is on and a
+        // live quote exists.
+        readyVisibleLivePrice =
+          chartDisplay.showLivePriceLine && readyExactQuote && readyLastCandle
+            ? readyLastCandle.close
+            : null;
+
+        // Keep a copy and compare with the live-only start (see the live
+        // painter).
+        retainCurrentChartCandles(readyCandles);
+        const readySnapshot = buildChartSeriesSnapshot(readyCandles);
+        const pendingHistorylessBootstrap = historylessBootstrapViewportRef.current;
+        const resetForHistorylessBootstrap = shouldResetViewportForHistorylessBootstrap(
+          pendingHistorylessBootstrap.contextKey,
+          chartDataContextSig,
+          pendingHistorylessBootstrap.snapshot,
+          readySnapshot,
+          readyHasHistoryCandles,
+        );
+
+        // A full history paint already waits for its reply.
+        const usableHistoryPaintAlreadyPending =
+          resetForHistorylessBootstrap
+          && pendingChartDataPaintRef.current.confirmsUsableChart
+          && pendingChartDataPaintRef.current.dataContextSig === chartDataContextSig
+          && pendingChartDataPaintRef.current.token.length > 0;
+
+        // There are candles to show.
+        if (readyCandles.length > 0 && webViewRef.current) {
+          // READY can race the normal data effect. Prepare the
+          // Renko output here too so its first confirmed paint
+          // and future transformed diff share one baseline.
+          const readyMappedRenkoData = chartType === 'renko'
+            ? buildMappedData(readyCandles)
+            : null;
+          const readyMappedRenkoSnapshot = readyMappedRenkoData
+            ? buildChartSeriesSnapshot(readyMappedRenkoData)
+            : EMPTY_CHART_SERIES_SNAPSHOT;
+
+          // The init key for exactly these candles.
+          const readySnapshotInitSignature = buildChartInitSignature(
+            chartDataContextEpochRef.current.epoch,
+            `${chartDataContextSig}:${currentSig}:${getChartSnapshotSignature(readySnapshot)}`,
+          );
+
+          // Fast path: the init already drew exactly these candles, so no
+          // second paint is needed.
+          if (readyInitSignature === readySnapshotInitSignature) {
+            // Built from live prices only: remember it for the later history
+            // paint; otherwise clear that note.
+            if (!readyHasHistoryCandles) {
+              historylessBootstrapViewportRef.current = {
+                contextKey: chartDataContextSig,
+                snapshot: readySnapshot,
+              };
+            } else {
+              historylessBootstrapViewportRef.current = EMPTY_HISTORYLESS_BOOTSTRAP_VIEWPORT;
+            }
+
+            // The WebView now shows these candles for this context.
+            renderedSeriesSnapshotRef.current = readySnapshot;
+            renderedSeriesTailBaseRef.current.canonicalCandles = null;
+            renderedDataContextSigRef.current = chartDataContextSig;
+
+            // With real history the chart is usable: record it as painted,
+            // clear any warm-switch note for it, reset the rebuild counter
+            // and remove the loading cover.
+            if (readyHasHistoryCandles) {
+              markChartContextPainted(chartDataContextSig);
+              if (
+                preactivatedChartContextRef.current.dataContextSig
+                === chartDataContextSig
+              ) {
+                preactivatedChartContextRef.current = {
+                  dataContextSig: '',
+                  paintToken: '',
+                  generation: -1,
+                  visualShellSig: '',
+                };
+              }
+
+              // The paint worked, so the counter of WebView rebuilds for
+              // this context starts again from zero.
+              chartWebViewPaintStallRecoveryRef.current = {
+                dataContextSig: chartDataContextSig,
+                dataContextEpoch: chartDataContextEpochRef.current.epoch,
+                attemptCount: 0,
+              };
+
+              // Mark the context as painted: this removes the loading cover.
+              setChartSurfaceRecoveryExhausted(false);
+              setHasPaintedChartOnce(true);
+              setLastPaintedChartDataContextSig(chartDataContextSig);
+              setLastPaintedChartDataContextEpoch(
+                chartDataContextEpochRef.current.epoch,
+              );
+
+              chartReadyConfirmedCurrentSnapshotPaint = true;
+            }
+
+            // The init drew other candles (newer data arrived meanwhile): stage
+            // the current candles as a full paint inside the single transaction,
+            // unless a history paint is already on its way.
+          } else if (!usableHistoryPaintAlreadyPending) {
+            const mapped = readyMappedRenkoData ?? buildMappedData(readyCandles);
+
+            // Reset the view when the chart was empty before, or when real
+            // history replaces a live-only start.
+            const resetForReadyEmptyCanvas =
+              renderedSeriesSnapshotRef.current.length === 0
+              && readySnapshot.length > 0;
+
+            const readyResetVisibleRange =
+              resetForHistorylessBootstrap || resetForReadyEmptyCanvas;
+
+            // Paint token for this paint; it confirms a usable chart only
+            // with real history.
+            readyPaintToken = issueChartDataPaintToken(
+              chartDataContextSig,
+              readyHasHistoryCandles,
+            );
+
+            // Script: replace the candles and set the live line in one step.
+            const readyChartPaintBody = `
+               updateChartData(${JSON.stringify(mapped)}, {
+                 preserveVisibleLogicalSpan: ${!readyResetVisibleRange},
+                 resetVisibleRange: ${readyResetVisibleRange},
+                 dataContextSig: ${JSON.stringify(chartDataContextSig)},
+                 paintToken: ${JSON.stringify(readyPaintToken)}
+               });
+               if (typeof setLivePriceLineForContext === 'function') {
+                 setLivePriceLineForContext(
+                   ${readyVisibleLivePrice ?? 'null'},
+                   ${JSON.stringify(chartDataContextSig)},
+                   ${readyLiveRevision}
+                 );
+                }
+            `;
+            const readyChartPaintTransaction = `${readyChartPaintBody}\ntrue;`;
+
+            // Keep the standalone candle+bid script for watchdog resend/ack,
+            // and include its body in the single CHART_READY transaction.
+            retainChartDataPaintRetryScript(
+              readyPaintToken,
+              readyChartPaintTransaction,
+            );
+            pendingChartDataPaintSnapshotsRef.current = {
+              token: readyPaintToken,
+              seriesSnapshot: readySnapshot,
+              renkoSnapshot: readyMappedRenkoSnapshot,
+            };
+
+            chartReadyTransactionParts.push(readyChartPaintBody);
+            stagedReadyCandleSnapshot = readySnapshot;
+            stagedReadyHasHistoryCandles = readyHasHistoryCandles;
+            stagedReadyMappedRenkoSnapshot = readyMappedRenkoSnapshot;
+
+            // Live-only data: remember it so real history later resets the
+            // view.
+            if (!readyHasHistoryCandles) {
+              historylessBootstrapViewportRef.current = {
+                contextKey: chartDataContextSig,
+                snapshot: readySnapshot,
+              };
+            }
+          }
+
+          // Renko: remember the bricks shown, as the base for later
+          // comparisons.
+          renderedRenkoSeriesSnapshotRef.current = readyMappedRenkoSnapshot;
+        }
+
+        // Something failed while preparing candles: drop the waiting paint
+        // token unless it confirms the first usable chart.
+      } catch (_) {
+        if (
+          pendingChartDataPaintRef.current.token === readyPaintToken
+          && !pendingChartDataPaintRef.current.confirmsUsableChart
+        ) {
+          pendingChartDataPaintRef.current = {
+            token: '',
+            dataContextSig: '',
+            confirmsUsableChart: false,
+            retryScript: '',
+            startedAt: 0,
+            ackRetryCount: 0,
+            lastAckRetryAt: 0,
+          };
+        }
+        stagedReadyCandleSnapshot = null;
+      }
+
+      // Timing diagnostics for the fast path.
+      if (chartReadyConfirmedCurrentSnapshotPaint) {
+        recordConfirmedChartFrontendPaint();
+      }
+
+      // Count this chart build, then ask for the chart size to be checked
+      // again a few times.
+      // Bump epoch so the overlay effect always re-fires
+      // after every (re-)initialization, even when the
+      // payload itself hasn't changed.
+      setChartReadyEpoch((c) => c + 1);
+      requestChartViewportRecovery(4);
+
+      // Stage overlays and live price line, then dispatch the entire
+      // CHART_READY transaction (drawings + candles + overlays + live line)
+      // in ONE single `injectJavaScript` call.
+      try {
+        const latestOverlay = overlayPayloadRef.current ?? {
+          priceLines: [],
+          markers: [],
+          tradeHistorySegments: [],
+        };
+
+        // The live line state that is being sent: the price text, "na" (no
+        // price) or "off".
+        const nextMarketLineSignature =
+          readyVisibleLivePrice !== null ? formatBackendPrice(readyVisibleLivePrice) : chartDisplay.showLivePriceLine ? 'na' : 'off';
+        if (webViewRef.current) {
+          chartReadyTransactionParts.push(`
+        if (typeof setChartOverlays === 'function') {
+          setChartOverlays(
+            ${JSON.stringify(latestOverlay)},
+            ${JSON.stringify(chartDataContextSig)}
+          );
+        }
+        if (typeof setLivePriceLineForContext === 'function') {
+          setLivePriceLineForContext(
+            ${readyVisibleLivePrice ?? 'null'},
+            ${JSON.stringify(chartDataContextSig)},
+            ${readyLiveRevision}
+          );
+        }
+      `);
+
+          webViewRef.current.injectJavaScript(
+            `${chartReadyTransactionParts.join('\n')}\ntrue;`,
+          );
+
+          if (stagedDrawingReplaySignature !== null) {
+            lastInjectedDrawingSyncRef.current = {
+              signature: stagedDrawingReplaySignature,
+              epoch: nextChartReadyEpoch,
+            };
+          }
+
+          if (stagedReadyCandleSnapshot !== null) {
+            renderedSeriesSnapshotRef.current = stagedReadyCandleSnapshot;
+            renderedSeriesTailBaseRef.current.canonicalCandles = null;
+            renderedDataContextSigRef.current = chartDataContextSig;
+            if (stagedReadyMappedRenkoSnapshot !== null) {
+              renderedRenkoSeriesSnapshotRef.current = stagedReadyMappedRenkoSnapshot;
+            }
+            if (!stagedReadyHasHistoryCandles) {
+              historylessBootstrapViewportRef.current = {
+                contextKey: chartDataContextSig,
+                snapshot: stagedReadyCandleSnapshot,
+              };
+            }
+          }
+
+          // Remember what was sent and mark overlay/label sync for
+          // nextChartReadyEpoch so the epoch-bump effects skip duplicate pushes.
+          livePaintRevisionRef.current = readyLiveRevision;
+          lastInjectedLiveQuoteSignatureRef.current = nextMarketLineSignature;
+          lastChartOverlayInjectAtRef.current = Date.now();
+          lastInjectedOverlayResyncSigRef.current =
+            `${chartDataContextSig}:${nextChartReadyEpoch}:${overlayGeometrySignatureRef.current}`;
+          lastInjectedOverlayLabelKeyRef.current =
+            `${chartDataContextSig}:${nextChartReadyEpoch}:${overlayLabelSignatureRef.current}:${chartOpenPositionLabelPatchContextKeyRef.current}`;
+          lastInjectedOpenPositionLineCountRef.current =
+            (latestOverlay.priceLines ?? []).reduce(
+              (count: number, line: ChartOverlayPriceLine) =>
+                (line.id.startsWith('open-') ? count + 1 : count),
+              0,
+            );
+          lastInjectedTradeHistoryCountRef.current =
+            (latestOverlay.markers?.length ?? 0)
+            + (latestOverlay.tradeHistorySegments?.length ?? 0);
+        }
+      } catch (_) {
+        if (
+          readyPaintToken &&
+          pendingChartDataPaintRef.current.token === readyPaintToken &&
+          !pendingChartDataPaintRef.current.confirmsUsableChart
+        ) {
+          pendingChartDataPaintRef.current = {
+            token: '',
+            dataContextSig: '',
+            confirmsUsableChart: false,
+            retryScript: '',
+            startedAt: 0,
+            ackRetryCount: 0,
+            lastAckRetryAt: 0,
+          };
+        }
+      }
+
+      // Cold-start ActionSheet prewarm: as soon as the hidden WebView finishes
+      // initChart, pre-paint any active Quotes ActionSheet symbol whose real
+      // committed history is already in RAM.
+      chartCanvasReadyRef.current = true;
+      tryPrepaintHiddenQuotesPreviewRef.current();
+
+      // The chart page confirms it drew a batch of candles (it returns the
+      // paint token it got).
+    } else if (msg.type === 'CHART_DATA_PAINTED') {
+      // Read the context and paint token from the message.
+      const paintedDataContextSig =
+        typeof msg.dataContextSig === 'string' ? msg.dataContextSig : '';
+      const paintToken = typeof msg.paintToken === 'string' ? msg.paintToken : '';
+      const pendingPaint = pendingChartDataPaintRef.current;
+
+      // Ignore confirmations for an older paint or another context.
+      if (!shouldAcceptChartDataPaint(
+        {
+          paintToken,
+          dataContextSig: paintedDataContextSig,
+        },
+        {
+          paintToken: pendingPaint.token,
+          dataContextSig: pendingPaint.dataContextSig,
+        },
+        chartDataContextSigRef.current,
+      )) {
+        // Developer log for an ignored confirmation.
+        if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
+          console.log('[CHART-BRIDGE] ignore_stale_data_paint', {
+            paintToken,
+            paintedDataContextSig,
+            pendingPaintToken: pendingPaint.token,
+            pendingDataContextSig: pendingPaint.dataContextSig,
+            currentDataContextSig: chartDataContextSigRef.current,
+          });
+        }
+
+        return;
+      }
+
+      // This paint did not have real history (an empty chart or live prices
+      // only): accept the confirmation but keep the loading cover.
+      if (!pendingPaint.confirmsUsableChart) {
+        // Empty-series clears and quote-only bootstrap paints
+        // are valid bridge acknowledgements, but neither may
+        // dismiss the loader and reveal a one-candle viewport.
+        pendingChartDataPaintRef.current = {
+          token: '',
+          dataContextSig: '',
+          confirmsUsableChart: false,
+          retryScript: '',
+          startedAt: 0,
+          ackRetryCount: 0,
+          lastAckRetryAt: 0,
+        };
+
+        return;
+      }
+
+      // The candles the app sent for this context.
+      const paintedCandles = candlesRef.current;
+
+      // The app's copy is not up to date yet: keep waiting; the watchdog
+      // asks again later.
+      if (
+        candlesRefContextSigRef.current !== paintedDataContextSig
+        || paintedCandles.length === 0
+      ) {
+        // A React commit can transiently lag the WebView's
+        // synchronous acknowledgement. Retain this exact token
+        // so the watchdog can ask for it again after the current
+        // context's candle ref has caught up.
+        return;
+      }
+
+      // The paint is confirmed: nothing waits any more, and the rebuild
+      // counter starts again from zero.
+      pendingChartDataPaintRef.current = {
+        token: '',
+        dataContextSig: '',
+        confirmsUsableChart: false,
+        retryScript: '',
+        startedAt: 0,
+        ackRetryCount: 0,
+        lastAckRetryAt: 0,
+      };
+
+      chartWebViewPaintStallRecoveryRef.current = {
+        dataContextSig: paintedDataContextSig,
+        dataContextEpoch: chartDataContextEpochRef.current.epoch,
+        attemptCount: 0,
+      };
+
+      // Real history is now shown, so the "live-only start" note is not
+      // needed any more.
+      if (
+        historylessBootstrapViewportRef.current.contextKey
+        === paintedDataContextSig
+      ) {
+        historylessBootstrapViewportRef.current =
+          EMPTY_HISTORYLESS_BOOTSTRAP_VIEWPORT;
+      }
+
+      // Remember what the WebView now shows (reusing inject-time snapshots when
+      // the paint token matches to avoid redundant O(N) snapshot + Renko work).
+      const savedPaintSnapshots =
+        pendingChartDataPaintSnapshotsRef.current?.token === paintToken
+          ? pendingChartDataPaintSnapshotsRef.current
+          : null;
+      pendingChartDataPaintSnapshotsRef.current = null;
+
+      renderedSeriesSnapshotRef.current = savedPaintSnapshots
+        ? savedPaintSnapshots.seriesSnapshot
+        : buildChartSeriesSnapshot(paintedCandles);
+
+      // The acknowledgement reports source-context paint; save
+      // the equivalent transformed snapshot for later Renko diffs.
+      renderedRenkoSeriesSnapshotRef.current = savedPaintSnapshots
+        ? savedPaintSnapshots.renkoSnapshot
+        : chartType === 'renko'
+          ? buildChartSeriesSnapshot(buildMappedData(paintedCandles))
+          : EMPTY_CHART_SERIES_SNAPSHOT;
+
+      // Record the context as painted (for warm switches) and clear any
+      // warm-switch note for it.
+      renderedDataContextSigRef.current = paintedDataContextSig;
+      markChartContextPainted(paintedDataContextSig);
+      if (
+        preactivatedChartContextRef.current.dataContextSig
+        === paintedDataContextSig
+      ) {
+        preactivatedChartContextRef.current = {
+          dataContextSig: '',
+          paintToken: '',
+          generation: -1,
+          visualShellSig: '',
+        };
+      }
+
+      // Mark the chart as painted: this removes the loading cover and shows
+      // the chart.
+      setChartSurfaceRecoveryExhausted(false);
+      setHasPaintedChartOnce(true);
+      setLastPaintedChartDataContextSig(paintedDataContextSig);
+      setLastPaintedChartDataContextEpoch(
+        chartDataContextEpochRef.current.epoch,
+      );
+
+      // Timing diagnostics: how long the paint took.
+      recordConfirmedChartFrontendPaint();
+
+      // The quote can win the cold-load race before candles.
+      // Replay it after the WebView confirms this exact
+      // context, even if a closed market sends no next tick.
+      paintCanonicalLiveTickRef.current(true);
+
+      // The user wants to edit the text of a drawing (for example a level
+      // label): open the text editor for it.
+    } else if (msg.type === 'DRAWING_TEXT_EDIT_REQUEST') {
+      const recordId = typeof msg.recordId === 'string' ? msg.recordId : '';
+
+      // No drawing given: ignore.
+      if (!recordId) {
+        return;
+      }
+
+      setTextLevelEditRequest({
+        recordId,
+        text: typeof msg.text === 'string' ? msg.text : 'Level',
+      });
+
+      // Open the quick actions sheet for drawings (and close the tap menu).
+    } else if (msg.type === 'DRAWING_QUICK_ACTIONS_REQUEST') {
+      if (
+        !chartInitializedRef.current ||
+        !chartCanvasReady ||
+        lastInitSigRef.current !== currentSig ||
+        (
+          chartWindows.isSplit
+          && msg.chartWindowPaneId !== chartWindows.activePane.id
+        )
+      ) {
+        return;
+      }
+      const reportedVisibleCount =
+        typeof msg.visibleDrawingCount === 'number' && Number.isFinite(msg.visibleDrawingCount)
+          ? msg.visibleDrawingCount
+          : typeof msg.drawingCount === 'number' && Number.isFinite(msg.drawingCount)
+            ? msg.drawingCount
+            : 0;
+      if (reportedVisibleCount <= 0 || !hasVisibleChartDrawings) {
+        return;
+      }
+      closeChartTapMenu();
+      openDrawingQuickActionsSheet();
+
+      // Open the action sheet for the selected drawing, with its name and
+      // whether it is locked.
+    } else if (msg.type === 'DRAWING_SELECTION_CHANGED') {
+      if (
+        !chartInitializedRef.current ||
+        !chartCanvasReady ||
+        lastInitSigRef.current !== currentSig ||
+        (
+          chartWindows.isSplit
+          && msg.chartWindowPaneId !== chartWindows.activePane.id
+        )
+      ) {
+        return;
+      }
+
+      const rawDrawing =
+        msg.drawing && typeof msg.drawing === 'object'
+          ? (msg.drawing as { id?: unknown })
+          : null;
+      const nextSelectedId =
+        typeof msg.selectedDrawingId === 'string' && msg.selectedDrawingId
+          ? msg.selectedDrawingId
+          : typeof rawDrawing?.id === 'string' && rawDrawing.id
+            ? rawDrawing.id
+            : null;
+
+      if (nextSelectedId) {
+        closeChartTapMenu();
+      }
+
+      setSelectedDrawingId((previous) =>
+        previous === nextSelectedId ? previous : nextSelectedId,
+      );
+
+      // Open the action sheet for the selected drawing, with its name and
+      // whether it is locked.
+    } else if (msg.type === 'DRAWING_ACTION_MENU_REQUEST') {
+      closeChartTapMenu();
+      openSelectedDrawingActionSheet({
+        label:
+          typeof msg.label === 'string' && msg.label
+            ? msg.label
+            : t('Drawing'),
+        locked: msg.locked === true,
+      });
+
+      // The user added, moved, changed or deleted drawings in the chart page.
+      // Save the new list in the app.
+    } else if (msg.type === 'DRAWINGS_CHANGED') {
+      // Ignore it while the chart is not fully built with the current look,
+      // or when it comes from a pane that is not the active one.
+      if (
+        !chartInitializedRef.current ||
+        !chartCanvasReady ||
+        lastInitSigRef.current !== currentSig ||
+        (
+          chartWindows.isSplit
+          && msg.chartWindowPaneId !== chartWindows.activePane.id
+        )
+      ) {
+        return;
+      }
+
+      // Which drawing is selected now (none if empty).
+      const nextSelectedDrawingId =
+        typeof msg.selectedDrawingId === 'string' && msg.selectedDrawingId
+          ? msg.selectedDrawingId
+          : null;
+
+      setSelectedDrawingId((previous) =>
+        (previous === nextSelectedDrawingId ? previous : nextSelectedDrawingId));
+
+      // Clean the list and keep only drawings that belong to this symbol,
+      // timeframe and pane.
+      const sanitizedNextDrawings = filterChartDrawingRecordsForCurrentChart(
+        sanitizePersistedChartDrawings(msg.drawings),
+        chartSymbol,
+        chartTimeframe,
+        sanitizedBackendCandles,
+        chartWindows.isSplit ? chartWindows.activePane.id : undefined,
+      );
+
+      // With split windows, tag every drawing with the active pane.
+      const nextDrawings = chartWindows.isSplit
+        ? sanitizedNextDrawings.map((drawing) => ({
+          ...drawing,
+          chartWindowPaneId: chartWindows.activePane.id,
+        }))
+        : sanitizedNextDrawings;
+
+      const nextSignature = buildChartDrawingRecordsSignature(nextDrawings);
+
+      // Compare with the drawings the app already has.
+      const nativeDrawingRecords = drawingRecordsRef.current;
+      const nativeDrawingSignature = drawingSignatureRef.current;
+      const hasNativeOrAcceptedDrawings =
+        nativeDrawingRecords.length > 0 ||
+        hasAcceptedNonEmptyWebViewDrawingsRef.current;
+
+      // An empty list while the app has drawings, without the user clearing
+      // them: probably a fresh page that has not loaded them yet.
+      const unexpectedEmptyWebViewPayload =
+        nextDrawings.length === 0 &&
+        hasNativeOrAcceptedDrawings &&
+        !allowNextEmptyDrawingSyncRef.current &&
+        msg.allowEmptySync !== true;
+
+      // Ignore it so saved drawings are not wiped by mistake.
+      if (unexpectedEmptyWebViewPayload) {
+        return;
+      }
+
+      // Split windows: the app keeps the undo/redo history per pane itself.
+      if (chartWindows.isSplit) {
+        const historyKey = getChartWindowDrawingHistoryKey(
+          chartWindows.activePane.id,
+          chartWindows.activePane.symbol,
+          chartWindows.activePane.timeframe,
+        );
+
+        const alignedHistory = reconcileChartWindowDrawingHistory(
+          chartWindowDrawingHistoriesRef.current[historyKey],
+          nativeDrawingRecords,
+        );
+
+        // Add a history step only when the drawings really changed.
+        const history = nextSignature === nativeDrawingSignature
+          ? alignedHistory
+          : recordChartWindowDrawingChange(alignedHistory, nextDrawings);
+
+        chartWindowDrawingHistoriesRef.current[historyKey] = history;
+        pruneChartWindowDrawingHistories(false);
+        setDrawingHistoryState(
+          getChartWindowDrawingHistoryAvailability(history),
+        );
+
+        // Single chart: the chart page keeps the undo/redo history and reports
+        // whether undo or redo is possible.
+      } else {
+        const nextCanUndo = msg.canUndo === true;
+        const nextCanRedo = msg.canRedo === true;
+        setDrawingHistoryState((previous) =>
+        (previous.canUndo === nextCanUndo && previous.canRedo === nextCanRedo
+          ? previous
+          : { canRedo: nextCanRedo, canUndo: nextCanUndo }));
+      }
+
+      // Remember that this list came from the page, so it is not sent back
+      // to it.
+      lastWebViewDrawingSignatureRef.current = nextSignature;
+
+      // Note whether the page has accepted drawings, for the empty-list
+      // guard above.
+      if (nextDrawings.length > 0) {
+        allowNextEmptyDrawingSyncRef.current = false;
+        hasAcceptedNonEmptyWebViewDrawingsRef.current = true;
+      } else {
+        allowNextEmptyDrawingSyncRef.current = false;
+        hasAcceptedNonEmptyWebViewDrawingsRef.current = false;
+        chartTapMenuVisibleDrawingCountRef.current = 0;
+      }
+      if (
+        typeof msg.visibleDrawingCount === 'number'
+        && Number.isFinite(msg.visibleDrawingCount)
+        && msg.visibleDrawingCount <= 0
+      ) {
+        chartTapMenuVisibleDrawingCountRef.current = 0;
+      }
+
+      // Save the changed drawings in the stored settings (for split windows,
+      // only this pane's part of the symbol's list is replaced).
+      if (nextSignature !== nativeDrawingSignature) {
+        if (chartWindows.isSplit) {
+          const currentBucket = useUserPreferences.getState()
+            .chartDrawingRecordsBySymbol[getChartDrawingBucketKey(chartSymbol)] ?? [];
+          setChartDrawingRecordsForSymbol(
+            chartSymbol,
+            replaceChartWindowPaneDrawings(
+              currentBucket,
+              nextDrawings,
+              chartWindows.activePane,
+            ),
+          );
+        } else {
+          setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
+        }
+      }
+
+      // The page sent its newest drawings for the Objects list: run the
+      // waiting callback that opens it.
+    } else if (msg.type === 'DRAWINGS_SYNCED_FOR_OBJECTS') {
+      const pendingRequest = pendingObjectsDrawingSyncRef.current;
+      if (
+        pendingRequest
+        && Number(msg.requestId) === pendingRequest.requestId
+      ) {
+        pendingObjectsDrawingSyncRef.current = null;
+        pendingRequest.onReady();
+      }
+
+      // The page reports a finger down or up on the chart.
+    } else if (msg.type === 'CHART_TOUCH_STATE') {
+      if (msg.active) {
+        handleChartViewportTouchStart();
+      } else {
+        handleChartViewportTouchEnd();
+      }
+
+      // The page changed the active tool (for example a drawing finished):
+      // update the app's tool state.
+    } else if (msg.type === 'TOOL_ACTIVE_CHANGED') {
+      // From a pane that is not the active one: ignore.
+      if (
+        chartWindows.isSplit
+        && msg.chartWindowPaneId !== chartWindows.activePane.id
+      ) {
+        return;
+      }
+
+      const nextActiveTool = typeof msg.tool === 'string'
+        ? msg.tool
+        : CHART_NO_DRAWING_TOOL;
+
+      // No tool: the tool no longer belongs to any pane.
+      if (nextActiveTool === CHART_NO_DRAWING_TOOL) {
+        chartDrawingToolOwnerPaneIdRef.current = null;
+      }
+
+      setActiveTool(nextActiveTool);
+      setChartDrawingInputActive(msg.drawingActive === true);
+
+      // The user tapped the control on a pending order line: open that pending
+      // order's screen.
+    } else if (msg.type === 'CHART_PENDING_ORDER_ACTION') {
+      // Only for a message from the current account, context and chart
+      // build.
+      if (msg.sessionScope !== activeChartSessionCacheNamespace || msg.dataContextSig !== chartDataContextSig
+        || msg.chartGeneration !== positionControlGeneration) return;
+
+      // Find the order by its ticket (order number) on this symbol.
+      const pending = activePendingOrders.find(order => order.ticket === Number(msg.ticket)
+        && normalizeSymbol(order.symbol) === normalizeSymbol(chartSymbol));
+      if (pending) {
+        openModifyPositionModal({
+          kind: 'pending-order',
+          initialMode: 'modify',
+          target: pendingOrderToModifyTarget(pending),
+          sessionScope: activeChartSessionCacheNamespace,
+        });
+      }
+
+      // The user used a control on an open-position line: the position
+      // controls hook checks it and runs it.
+    } else if (msg.type === 'CHART_POSITION_ACTION') {
+      chartPositionControls.handle(msg);
+
+      // The user drags a trade line (an SL/TP of a position or a preview line
+      // of a new order).
+    } else if (msg.type === 'CHART_TRADE_LINE_DRAG') {
+      // From an older chart context: ignore.
+      if (msg.dataContextSig !== chartDataContextSigRef.current) return;
+
+      // Dragging a position's SL/TP is not allowed now: if the message
+      // really belongs to this line and chart, remove its drag preview, then
+      // stop.
+      if (typeof msg.dragKey === 'string' && msg.dragKey.startsWith('position-stop:')
+        && !chartPositionControls.validateDrag(msg)) {
+        const target = parseChartPositionStopDragKey(msg.dragKey);
+        if (target && msg.positionId === target.positionId && msg.levelRole === target.kind
+          && msg.dataContextSig === chartPositionControlScope.dataContextSig
+          && msg.chartGeneration === chartPositionControlScope.chartGeneration
+          && msg.sessionScope === chartPositionControlScope.sessionScope) {
+          clearChartPositionStopDragPreview(msg.dragKey);
+          revertChartPositionStopOverlayInWebView(msg.dragKey);
+        }
+
+        return;
+      }
+
+      // Position SL/TP drag first; otherwise it is a new-order preview line
+      // drag.
+      if (!handleChartPositionStopDragMessage(msg)) {
+        handleChartTradePreviewDragMessage(msg);
+      }
+
+      // The user scrolled to the oldest candle: load older history.
+    } else if (msg.type === 'ON_PAGINATE_HISTORY') {
+      paginate();
+
+      // A single tap on the chart: open or close the round tap menu at that
+      // spot.
+    } else if (msg.type === 'CHART_TAP') {
+      // From an older chart context: ignore.
+      if (msg.dataContextSig !== chartDataContextSigRef.current) {
+        return;
+      }
+
+      // Split windows: a single tap selects the pane after a short wait (it
+      // may be the start of a double tap).
+      // Undivided charts keep their established single-tap
+      // radial. In divided mode the full pane waits for the
+      // explicit CHART_DOUBLE_TAP emitted by its WebView.
+      if (chartWindows.isSplit) {
+        scheduleFullPaneSelection(msg.dataContextSig);
+        return;
+      }
+
+      // Do not open the menu while a drawing tool or the lot editor is in
+      // use, or just after the menu was closed.
+      if (shouldSuppressChartTapMenu({
+        activeTool,
+        footerLotEditorFocused,
+        footerLotEditorOpening,
+        footerLotPickerOpen: footerLotPickerMode !== null,
+        suppressUntil: chartTapMenuSuppressUntilRef.current,
+      })) {
+        setChartTapMenuAnchor(null);
+        return;
+      }
+
+      // Tap position inside the chart; ignore broken values.
+      const x = typeof msg.x === 'number' ? msg.x : NaN;
+      const y = typeof msg.y === 'number' ? msg.y : NaN;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        return;
+      }
+
+      // Where the menu opens, and the chart price at that point (empty when
+      // the page sent none).
+      // CHART_TAP coordinates are already viewport-local.
+      // Use them immediately without a measure/rAF delay, so
+      // taps anywhere open at their own clamped position.
+      const nextAnchor = {
+        x,
+        y,
+        price: typeof msg.price === 'number' && Number.isFinite(msg.price) ? msg.price : null,
+        time: typeof msg.time === 'number' && Number.isFinite(msg.time) ? Math.floor(msg.time) : null,
+      };
+
+      // Remember when the menu opened and whether the WebView actually had at
+      // least one drawing rendered inside the visible chart viewport on tap 1.
+      chartTapMenuVisibleDrawingCountRef.current =
+        typeof msg.visibleDrawingCount === 'number' && Number.isFinite(msg.visibleDrawingCount)
+          ? Math.max(0, Math.floor(msg.visibleDrawingCount))
+          : 0;
+      chartTapMenuOpenedAtRef.current = Date.now();
+
+      // A valid tap opens the hidden radial here; the next
+      // valid chart tap toggles the already-open radial off.
+      if (chartTapMenuAnchor === null) {
+        // WebView sends touch-release immediately after
+        // CHART_TAP. Apply both changes together so another
+        // render cannot interrupt the radial entrance.
+        settleChartViewportTouchForRadialOpen();
+
+        // Show the ring and start its opening on the native side now;
+        // this screen's redraw for the open follows.
+        chartTapRadialMenuRef.current?.showNow(nextAnchor);
+      }
+
+      setChartTapMenuAnchor((currentAnchor) => (
+        currentAnchor ? null : nextAnchor
+      ));
+
+      // A double tap on the chart: only used with split windows.
+    } else if (msg.type === 'CHART_DOUBLE_TAP') {
+      // From an older chart context, or not split: ignore.
+      if (msg.dataContextSig !== chartDataContextSigRef.current) {
+        return;
+      }
+
+      if (!chartWindows.isSplit) {
+        return;
+      }
+
+      // Cancel the waiting single-tap selection and make this pane the
+      // toolbar target.
+      cancelPendingFullPaneSelection();
+
+      // Double tap owns the pane for every radial action as
+      // well. Previously the full engine could retain null
+      // (broadcast) ownership while the auxiliary path was
+      // correctly pane-scoped.
+      chartWindows.claimToolbarTarget(
+        chartWindowsStateRef.current.activePaneId,
+      );
+
+      // Do not open the menu while a drawing tool or the lot editor is in
+      // use, or just after the menu was closed.
+      if (shouldSuppressChartTapMenu({
+        activeTool,
+        footerLotEditorFocused,
+        footerLotEditorOpening,
+        footerLotPickerOpen: footerLotPickerMode !== null,
+        suppressUntil: chartTapMenuSuppressUntilRef.current,
+      })) {
+        setChartTapMenuAnchor(null);
+        return;
+      }
+
+      // Tap position inside the chart; ignore broken values.
+      const x = typeof msg.x === 'number' ? msg.x : NaN;
+      const y = typeof msg.y === 'number' ? msg.y : NaN;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        return;
+      }
+
+      // Where the menu opens and the chart price at that point.
+      const nextAnchor = {
+        x,
+        y,
+        price: typeof msg.price === 'number' && Number.isFinite(msg.price)
+          ? msg.price
+          : null,
+      };
+
+      // Update the stored chart position on screen first, then open the
+      // menu.
+      chartTapMenuVisibleDrawingCountRef.current = 0;
+      chartTapMenuOpenedAtRef.current = Date.now();
+      syncChartViewportFrame(() => {
+        setChartTapMenuAnchor(nextAnchor);
+      });
+
+      // The chart page reports its layout: the visible price range, a price
+      // range the user fixed by dragging the price axis, and the plot area
+      // (the part where candles are drawn).
+    } else if (msg.type === 'CHART_GEOMETRY') {
+      // Price values only count for the current context.
+      if (msg.dataContextSig === chartDataContextSigRef.current) {
+        const rangeFrom = msg.priceRange?.from;
+        const rangeTo = msg.priceRange?.to;
+
+        // Keep the visible price range (lowest and highest price on screen),
+        // or nothing when the values are broken.
+        chartVisiblePriceRangeRef.current =
+          typeof rangeFrom === 'number'
+            && Number.isFinite(rangeFrom)
+            && typeof rangeTo === 'number'
+            && Number.isFinite(rangeTo)
+            && rangeFrom !== rangeTo
+            ? {
+              from: Math.min(rangeFrom, rangeTo),
+              to: Math.max(rangeFrom, rangeTo),
+            }
+            : null;
+
+        // The price range the user set by hand, kept so it can be put back
+        // after the chart is rebuilt.
+        const manualRangeFrom = msg.manualPriceScale?.from;
+        const manualRangeTo = msg.manualPriceScale?.to;
+        const manualReferenceSpan = msg.manualPriceScale?.referenceSpan;
+
+        // A valid manual range: keep it, with its reference span (its size
+        // when it was set).
+        if (
+          typeof manualRangeFrom === 'number'
+          && Number.isFinite(manualRangeFrom)
+          && typeof manualRangeTo === 'number'
+          && Number.isFinite(manualRangeTo)
+          && manualRangeFrom !== manualRangeTo
+        ) {
+          const from = Math.min(manualRangeFrom, manualRangeTo);
+          const to = Math.max(manualRangeFrom, manualRangeTo);
+          chartManualPriceScaleRef.current = {
+            from,
+            to,
+            referenceSpan:
+              typeof manualReferenceSpan === 'number'
+                && Number.isFinite(manualReferenceSpan)
+                && manualReferenceSpan > 0
+                ? manualReferenceSpan
+                : to - from,
+          };
+
+          // No manual range (auto scale is on).
+        } else {
+          chartManualPriceScaleRef.current = null;
+        }
+      }
+
+      // The plot area in pixels, only when all four numbers are valid.
+      const nextPlotArea =
+        msg.plotArea
+          && typeof msg.plotArea.left === 'number'
+          && Number.isFinite(msg.plotArea.left)
+          && typeof msg.plotArea.top === 'number'
+          && Number.isFinite(msg.plotArea.top)
+          && typeof msg.plotArea.width === 'number'
+          && Number.isFinite(msg.plotArea.width)
+          && msg.plotArea.width > 0
+          && typeof msg.plotArea.height === 'number'
+          && Number.isFinite(msg.plotArea.height)
+          && msg.plotArea.height > 0
+          ? {
+            left: msg.plotArea.left,
+            top: msg.plotArea.top,
+            width: msg.plotArea.width,
+            height: msg.plotArea.height,
+          }
+          : null;
+
+      // Store it, but keep the old object when nothing changed, so the
+      // screen does not redraw for nothing.
+      setChartPlotArea((current) => {
+        if (
+          current
+          && nextPlotArea
+          && current.left === nextPlotArea.left
+          && current.top === nextPlotArea.top
+          && current.width === nextPlotArea.width
+          && current.height === nextPlotArea.height
+        ) {
+          return current;
+        }
+
+        return nextPlotArea;
+      });
+
+    } else if (msg.type === 'CHART_CROSSHAIR_CANDLE') {
+      const rawCandle =
+        msg.active === true && msg.candle && typeof msg.candle === 'object'
+          ? (msg.candle as Record<string, unknown>)
+          : null;
+      if (
+        rawCandle &&
+        typeof rawCandle.time === 'number' &&
+        Number.isFinite(rawCandle.time) &&
+        typeof rawCandle.open === 'number' &&
+        Number.isFinite(rawCandle.open) &&
+        typeof rawCandle.high === 'number' &&
+        Number.isFinite(rawCandle.high) &&
+        typeof rawCandle.low === 'number' &&
+        Number.isFinite(rawCandle.low) &&
+        typeof rawCandle.close === 'number' &&
+        Number.isFinite(rawCandle.close)
+      ) {
+        publishChartCrosshairOhlc({
+          time: rawCandle.time,
+          open: rawCandle.open,
+          high: rawCandle.high,
+          low: rawCandle.low,
+          close: rawCandle.close,
+          volume:
+            typeof rawCandle.volume === 'number' && Number.isFinite(rawCandle.volume)
+              ? rawCandle.volume
+              : undefined,
+          tickVolume:
+            typeof rawCandle.tickVolume === 'number' && Number.isFinite(rawCandle.tickVolume)
+              ? rawCandle.tickVolume
+              : undefined,
+          realVolume:
+            typeof rawCandle.realVolume === 'number' && Number.isFinite(rawCandle.realVolume)
+              ? rawCandle.realVolume
+              : undefined,
+        });
+      } else {
+        publishChartCrosshairOhlc(null);
+      }
+
+      // Memory diagnostics from the chart WebView (on-demand probe).
+    } else if (msg.type === 'WEBVIEW_MEMORY_STATS') {
+      publishChartWebViewMemoryStats(msg);
+
+      // The chart page reported an error.
+    } else if (msg.type === 'ERROR') {
+      // Recoverable: the watchdog auto-retries, so this is a
+      // dev-only diagnostic (console.log, no LogBox toast).
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.log('[CHART WEBVIEW ERROR]', msg.message);
+      }
+
+      // Errors while building or filling the chart: mark it as not built,
+      // forget what was drawn, check the size again and send the init again
+      // at once (bounded per context to prevent infinite retry storms).
+      const bridgeErrorMessage = typeof msg.message === 'string' ? msg.message : '';
+      if (/initChart|updateChartData|flushPendingTick|series not initialized|recoverChartSurface/.test(bridgeErrorMessage)) {
+        const retryState = chartErrorRecoveryRetryRef.current;
+        const nextRetryCount = retryState.contextKey === chartDataContextSigRef.current
+          ? retryState.count + 1
+          : 1;
+        chartErrorRecoveryRetryRef.current = {
+          contextKey: chartDataContextSigRef.current,
+          count: nextRetryCount,
+        };
+        if (nextRetryCount <= CHART_ERROR_RECOVERY_MAX_RETRIES) {
+          chartInitializedRef.current = false;
+          lastInitSigRef.current = '';
+          pendingChartDataPaintRef.current = {
+            token: '',
+            dataContextSig: '',
+            confirmsUsableChart: false,
+            retryScript: '',
+            startedAt: 0,
+            ackRetryCount: 0,
+            lastAckRetryAt: 0,
+          };
+
+          renderedSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
+          renderedSeriesTailBaseRef.current.canonicalCandles = null;
+          renderedRenkoSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
+          setChartCanvasReady(false);
+          chartSurfaceNeedsForcedResizeRef.current = true;
+          requestChartViewportRecovery(2);
+          sendInit(true);
+        }
+      }
+    }
+
+    // A broken message must never crash the screen.
+  } catch (_e) { }
+};
+
 // What the chart screen draws, from top to bottom: the header (menu button and toolbar), a
 // broker feed warning, then the chart area. The chart area holds the inline Sell / lot / Buy
 // row, the chart windows with the drawing tools sidebar and the chart WebView (plus loading and
@@ -18925,6 +21312,16 @@ const CHART_DEV_SOURCE_KEY = stableChartWebViewPayload?.devSourceKey ?? '';
 // pickers and confirmations on top.
 return (
   <Screen style={styles.screen} noBottomInset>
+    {/* Headless quote bridge: owns the 400ms symbol quote subscription so steady-state
+          quote ticks update `chartLiveQuoteRef` and live paint without re-rendering this
+          22k-line screen while the trade sheet is closed. */}
+    <ChartLiveQuoteHeadlessBridge
+      key={`live-quote:${chartTradeDisplayQuoteScopeKey}`}
+      chartSymbol={chartSymbol}
+      chartRuntimeActive={chartRuntimeActive}
+      onQuoteUpdate={handleHeadlessChartLiveQuoteUpdate}
+    />
+
     {/* Invisible helper: on every live price it updates the profit/loss text on the open-position
           lines, without redrawing this big screen. The key resets it when the account or symbol
           changes. */}
@@ -19339,8 +21736,15 @@ return (
                     return;
                   }
 
-                  // Store the size for the tap menu and resize the chart in the WebView.
-                  setChartTapMenuBounds({ width, height });
+                  // Store the size for the tap menu (equality-guarded) and resize the chart in the WebView.
+                  if (
+                    chartTapMenuBoundsRef.current.width !== width
+                    || chartTapMenuBoundsRef.current.height !== height
+                  ) {
+                    chartTapMenuBoundsRef.current = { width, height };
+                    syncChartSymbolHeaderDragBounds();
+                    setChartTapMenuBounds({ width, height });
+                  }
                   scheduleChartViewportResize(width, height, true);
 
                   // Also update the stored chart position on screen.
@@ -19537,1177 +21941,7 @@ return (
                     // type; the main ones say: warm switch done, page loaded, chart built,
                     // candles drawn, drawing changes, chart taps and gestures, and
                     // position/order line actions.
-                    onMessage={(event) => {
-                      try {
-                        // Read and check the message; unknown or broken messages are ignored.
-                        const msg = parseChartBridgeMessage(event.nativeEvent.data);
-                        if (!msg) return;
-
-                        // Route Bar Replay bar-pick, ephemeral drawing, pagination, and simulated trade actions first.
-                        if (replayBridge.handleReplayWebViewMessage(msg)) {
-                          return;
-                        }
-
-                        // Answer to a warm symbol/timeframe switch (or hidden Quotes ActionSheet preview).
-                        if (msg.type === 'CHART_CONTEXT_ACTIVATED') {
-                          if (!settleHiddenQuotesPreviewActivation(msg)) {
-                            settleChartContextActivation(msg);
-                          }
-
-                          // The chart page finished loading.
-                        } else if (msg.type === 'READY') {
-                          // Start from a clean state: forget what was drawn and what drawings
-                          // were synced, close any open text edit, then mark the WebView ready.
-                          // WebView loaded — reset state and mark ready.
-                          // The watchdog + Effect 1 will push initChart as soon as data exists.
-                          resetChartBridgeState();
-                          lastWebViewDrawingSignatureRef.current = '';
-                          lastInjectedDrawingSyncRef.current = { signature: '', epoch: -1 };
-                          allowNextEmptyDrawingSyncRef.current = false;
-                          hasAcceptedNonEmptyWebViewDrawingsRef.current = drawingRecordsRef.current.length > 0;
-                          setTextLevelEditRequest(null);
-                          webViewReadyRef.current = true;
-                          setWebViewReady(true);
-                          // Dispatch initChart immediately on READY without waiting for an
-                          // extra full ChartScreen React re-render round-trip.
-                          sendInitRef.current();
-
-                          // Chart visible: make sure the chart gets its correct size again.
-                          if (isScreenFocused) {
-                            requestChartViewportRecovery(2);
-                          }
-
-                          // The chart page says it built the chart (answer to the init call).
-                        } else if (msg.type === 'CHART_READY') {
-                          // Read which init this answer belongs to.
-                          const readyInitSignature = typeof msg.initSignature === 'string' ? msg.initSignature : '';
-                          const readyConfigSig = typeof msg.configSig === 'string' ? msg.configSig : '';
-                          const readyDataContextSig =
-                            typeof msg.dataContextSig === 'string' ? msg.dataContextSig : '';
-                          const readyDataContextEpoch = readChartInitContextEpoch(readyInitSignature);
-
-                          // Accept the answer only if it matches the current chart look and
-                          // context and the last init sent; otherwise it is a late answer to an
-                          // older init.
-                          const latestInitDispatch = lastInitDispatchRef.current;
-                          if (!shouldAcceptChartReady(
-                            {
-                              initSignature: readyInitSignature,
-                              configSig: readyConfigSig,
-                              dataContextSig: readyDataContextSig,
-                            },
-                            {
-                              configSig: currentSig,
-                              dataContextSig: chartDataContextSigRef.current,
-                              dataContextEpoch: chartDataContextEpochRef.current.epoch,
-                            },
-                            {
-                              configSig: latestInitDispatch.configSig,
-                              dataContextSig: latestInitDispatch.dataContextSig,
-                              dataContextEpoch: latestInitDispatch.dataContextEpoch,
-                            },
-                          )) {
-                            // Developer log for an ignored old answer.
-                            if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
-                              console.log('[CHART-BRIDGE] ignore_stale_chart_ready', {
-                                readyInitSignature,
-                                readyConfigSig,
-                                readyDataContextSig,
-                                readyDataContextEpoch,
-                                latestInitSignature: latestInitDispatch.signature,
-                                latestConfigSig: latestInitDispatch.configSig,
-                                latestDataContextSig: latestInitDispatch.dataContextSig,
-                                latestDataContextEpoch: latestInitDispatch.dataContextEpoch,
-                                currentSig,
-                                chartDataContextSig,
-                                currentDataContextEpoch: chartDataContextEpochRef.current.epoch,
-                              });
-                            }
-
-                            return;
-                          }
-
-                          // The chart is built with the current look; the canvas may now be
-                          // used.
-                          // WebView shell is ready.  Keep the startup loader
-                          // until a non-empty candle series is actually
-                          // painted, otherwise slow REST history briefly shows
-                          // a false "No market data" screen.
-                          chartInitializedRef.current = true;
-                          lastInitSigRef.current = currentSig;
-                          setChartCanvasReady(true);
-
-                          // The new chart has no live line yet.
-                          lastInjectedLiveQuoteSignatureRef.current = '';
-
-                          // Send the saved drawings to the freshly built chart right away.
-                          try {
-                            const drawingsToReplay = chartDrawingRecords;
-                            if (webViewRef.current) {
-                              const drawingReplaySignature = chartDrawingSignature;
-                              webViewRef.current.injectJavaScript(`
-                                window.__rtx5ChartWindowPaneId = ${JSON.stringify(chartWindows.activePane.id)};
-                                if (typeof setShowObjectDescriptions === 'function') {
-                                  setShowObjectDescriptions(${chartDisplay.showObjectDescriptions === true});
-                                }
-                                if (typeof setSerializedDrawings === 'function') {
-                                  setSerializedDrawings(${JSON.stringify(drawingsToReplay)});
-                                }
-                                true;
-                              `);
-
-                              lastInjectedDrawingSyncRef.current = {
-                                signature: drawingReplaySignature,
-                                epoch: chartReadyEpoch,
-                              };
-                            }
-                          } catch (_) { }
-
-                          // Values for the first paint after the chart was built.
-                          // Fast path: if initChart already seeded this exact
-                          // sanitized series, skip the duplicate full reload.
-                          // Otherwise paint retained candles for the READY race.
-                          let readyPaintToken = '';
-                          let chartReadyConfirmedCurrentSnapshotPaint = false;
-                          let readyVisibleLivePrice: number | null = null;
-                          const readyLiveRevision = livePaintRevisionRef.current + 1;
-                          try {
-                            // Read the current candles with the live forming candle.
-                            const {
-                              exactQuote: readyExactQuote,
-                              projection: readyProjection,
-                              hasHistoryCandles: readyHasHistoryCandles,
-                            } = readCurrentProjectedChartCandles();
-
-                            const readyCandles = readyProjection.candles;
-                            const readyLastCandle = readyCandles[readyCandles.length - 1] ?? null;
-
-                            // Live line price: the forming close, only when the line is on and a
-                            // live quote exists.
-                            readyVisibleLivePrice =
-                              chartDisplay.showLivePriceLine && readyExactQuote && readyLastCandle
-                                ? readyLastCandle.close
-                                : null;
-
-                            // Keep a copy and compare with the live-only start (see the live
-                            // painter).
-                            retainCurrentChartCandles(readyCandles);
-                            const readySnapshot = buildChartSeriesSnapshot(readyCandles);
-                            const pendingHistorylessBootstrap = historylessBootstrapViewportRef.current;
-                            const resetForHistorylessBootstrap = shouldResetViewportForHistorylessBootstrap(
-                              pendingHistorylessBootstrap.contextKey,
-                              chartDataContextSig,
-                              pendingHistorylessBootstrap.snapshot,
-                              readySnapshot,
-                              readyHasHistoryCandles,
-                            );
-
-                            // A full history paint already waits for its reply.
-                            const usableHistoryPaintAlreadyPending =
-                              resetForHistorylessBootstrap
-                              && pendingChartDataPaintRef.current.confirmsUsableChart
-                              && pendingChartDataPaintRef.current.dataContextSig === chartDataContextSig
-                              && pendingChartDataPaintRef.current.token.length > 0;
-
-                            // There are candles to show.
-                            if (readyCandles.length > 0 && webViewRef.current) {
-                              // READY can race the normal data effect. Prepare the
-                              // Renko output here too so its first confirmed paint
-                              // and future transformed diff share one baseline.
-                              const readyMappedRenkoData = chartType === 'renko'
-                                ? buildMappedData(readyCandles)
-                                : null;
-
-                              // The init key for exactly these candles.
-                              const readySnapshotInitSignature = buildChartInitSignature(
-                                chartDataContextEpochRef.current.epoch,
-                                `${chartDataContextSig}:${currentSig}:${getChartSnapshotSignature(readySnapshot)}`,
-                              );
-
-                              // Fast path: the init already drew exactly these candles, so no
-                              // second paint is needed.
-                              if (readyInitSignature === readySnapshotInitSignature) {
-                                // Built from live prices only: remember it for the later history
-                                // paint; otherwise clear that note.
-                                if (!readyHasHistoryCandles) {
-                                  historylessBootstrapViewportRef.current = {
-                                    contextKey: chartDataContextSig,
-                                    snapshot: readySnapshot,
-                                  };
-                                } else {
-                                  historylessBootstrapViewportRef.current = EMPTY_HISTORYLESS_BOOTSTRAP_VIEWPORT;
-                                }
-
-                                // The WebView now shows these candles for this context.
-                                renderedSeriesSnapshotRef.current = readySnapshot;
-                                renderedDataContextSigRef.current = chartDataContextSig;
-
-                                // With real history the chart is usable: record it as painted,
-                                // clear any warm-switch note for it, reset the rebuild counter
-                                // and remove the loading cover.
-                                if (readyHasHistoryCandles) {
-                                  markChartContextPainted(chartDataContextSig);
-                                  if (
-                                    preactivatedChartContextRef.current.dataContextSig
-                                    === chartDataContextSig
-                                  ) {
-                                    preactivatedChartContextRef.current = {
-                                      dataContextSig: '',
-                                      paintToken: '',
-                                      generation: -1,
-                                      visualShellSig: '',
-                                    };
-                                  }
-
-                                  // The paint worked, so the counter of WebView rebuilds for
-                                  // this context starts again from zero.
-                                  chartWebViewPaintStallRecoveryRef.current = {
-                                    dataContextSig: chartDataContextSig,
-                                    dataContextEpoch: chartDataContextEpochRef.current.epoch,
-                                    attemptCount: 0,
-                                  };
-
-                                  // Mark the context as painted: this removes the loading cover.
-                                  setChartSurfaceRecoveryExhausted(false);
-                                  setHasPaintedChartOnce(true);
-                                  setLastPaintedChartDataContextSig(chartDataContextSig);
-                                  setLastPaintedChartDataContextEpoch(
-                                    chartDataContextEpochRef.current.epoch,
-                                  );
-
-                                  chartReadyConfirmedCurrentSnapshotPaint = true;
-                                }
-
-                                // The init drew other candles (newer data arrived meanwhile): send
-                                // the current candles as a full paint, unless a history paint is
-                                // already on its way.
-                              } else if (!usableHistoryPaintAlreadyPending) {
-                                const mapped = readyMappedRenkoData ?? buildMappedData(readyCandles);
-
-                                // Reset the view when the chart was empty before, or when real
-                                // history replaces a live-only start.
-                                const resetForReadyEmptyCanvas =
-                                  renderedSeriesSnapshotRef.current.length === 0
-                                  && readySnapshot.length > 0;
-
-                                const readyResetVisibleRange =
-                                  resetForHistorylessBootstrap || resetForReadyEmptyCanvas;
-
-                                // Paint token for this paint; it confirms a usable chart only
-                                // with real history.
-                                readyPaintToken = issueChartDataPaintToken(
-                                  chartDataContextSig,
-                                  readyHasHistoryCandles,
-                                );
-
-                                // Script: replace the candles and set the live line in one step.
-                                const readyChartPaintTransaction = `
-                                   updateChartData(${JSON.stringify(mapped)}, {
-                                     preserveVisibleLogicalSpan: ${!readyResetVisibleRange},
-                                     resetVisibleRange: ${readyResetVisibleRange},
-                                     dataContextSig: ${JSON.stringify(chartDataContextSig)},
-                                     paintToken: ${JSON.stringify(readyPaintToken)}
-                                   });
-                                   if (typeof setLivePriceLineForContext === 'function') {
-                                     setLivePriceLineForContext(
-                                       ${readyVisibleLivePrice ?? 'null'},
-                                       ${JSON.stringify(chartDataContextSig)},
-                                       ${readyLiveRevision}
-                                     );
-                                    }
-                                    true;
-                                  `;
-
-                                // Keep the script for a resend, then send it.
-                                retainChartDataPaintRetryScript(
-                                  readyPaintToken,
-                                  readyChartPaintTransaction,
-                                );
-
-                                webViewRef.current.injectJavaScript(readyChartPaintTransaction);
-
-                                // Live-only data: remember it so real history later resets the
-                                // view.
-                                if (!readyHasHistoryCandles) {
-                                  historylessBootstrapViewportRef.current = {
-                                    contextKey: chartDataContextSig,
-                                    snapshot: readySnapshot,
-                                  };
-                                }
-
-                                // Remember what the WebView now shows.
-                                livePaintRevisionRef.current = readyLiveRevision;
-                                renderedSeriesSnapshotRef.current = readySnapshot;
-                                renderedDataContextSigRef.current = chartDataContextSig;
-                              }
-
-                              // Renko: remember the bricks shown, as the base for later
-                              // comparisons.
-                              renderedRenkoSeriesSnapshotRef.current = readyMappedRenkoData
-                                ? buildChartSeriesSnapshot(readyMappedRenkoData)
-                                : EMPTY_CHART_SERIES_SNAPSHOT;
-                            }
-
-                            // Something failed: drop the waiting paint token unless it confirms
-                            // the first usable chart.
-                          } catch (_) {
-                            if (
-                              pendingChartDataPaintRef.current.token === readyPaintToken
-                              && !pendingChartDataPaintRef.current.confirmsUsableChart
-                            ) {
-                              pendingChartDataPaintRef.current = {
-                                token: '',
-                                dataContextSig: '',
-                                confirmsUsableChart: false,
-                                retryScript: '',
-                                startedAt: 0,
-                                ackRetryCount: 0,
-                                lastAckRetryAt: 0,
-                              };
-                            }
-                          }
-
-                          // Timing diagnostics for the fast path.
-                          if (chartReadyConfirmedCurrentSnapshotPaint) {
-                            recordConfirmedChartFrontendPaint();
-                          }
-
-                          // Count this chart build, then ask for the chart size to be checked
-                          // again a few times.
-                          // Bump epoch so the overlay effect always re-fires
-                          // after every (re-)initialization, even when the
-                          // payload itself hasn't changed.
-                          setChartReadyEpoch((c) => c + 1);
-                          requestChartViewportRecovery(4);
-
-                          // Send the overlay (price lines, markers) and the live line straight
-                          // away.
-                          // Immediately push the latest overlay so lines appear
-                          // without waiting for the next React effect cycle.
-                          try {
-                            const latestOverlay = overlayPayloadRef.current ?? {
-                              priceLines: [],
-                              markers: [],
-                              tradeHistorySegments: [],
-                            };
-
-                            // The live line state that is being sent: the price text, "na" (no
-                            // price) or "off".
-                            const nextMarketLineSignature =
-                              readyVisibleLivePrice !== null ? formatBackendPrice(readyVisibleLivePrice) : chartDisplay.showLivePriceLine ? 'na' : 'off';
-                            if (webViewRef.current) {
-                              // Overlay and live line script.
-                              webViewRef.current.injectJavaScript(`
-                            if (typeof setChartOverlays === 'function') {
-                              setChartOverlays(
-                                ${JSON.stringify(latestOverlay)},
-                                ${JSON.stringify(chartDataContextSig)}
-                              );
-                            }
-                            if (typeof setLivePriceLineForContext === 'function') {
-                              setLivePriceLineForContext(
-                                ${readyVisibleLivePrice ?? 'null'},
-                                ${JSON.stringify(chartDataContextSig)},
-                                ${readyLiveRevision}
-                              );
-                            }
-                            true;
-                          `);
-
-                              // Remember what was sent.
-                              livePaintRevisionRef.current = readyLiveRevision;
-                              lastInjectedLiveQuoteSignatureRef.current = nextMarketLineSignature;
-                            }
-                          } catch (_) { }
-
-                          // Cold-start ActionSheet prewarm: as soon as the hidden WebView finishes
-                          // initChart, pre-paint any active Quotes ActionSheet symbol whose real
-                          // committed history is already in RAM.
-                          chartCanvasReadyRef.current = true;
-                          tryPrepaintHiddenQuotesPreviewRef.current();
-
-                          // The chart page confirms it drew a batch of candles (it returns the
-                          // paint token it got).
-                        } else if (msg.type === 'CHART_DATA_PAINTED') {
-                          // Read the context and paint token from the message.
-                          const paintedDataContextSig =
-                            typeof msg.dataContextSig === 'string' ? msg.dataContextSig : '';
-                          const paintToken = typeof msg.paintToken === 'string' ? msg.paintToken : '';
-                          const pendingPaint = pendingChartDataPaintRef.current;
-
-                          // Ignore confirmations for an older paint or another context.
-                          if (!shouldAcceptChartDataPaint(
-                            {
-                              paintToken,
-                              dataContextSig: paintedDataContextSig,
-                            },
-                            {
-                              paintToken: pendingPaint.token,
-                              dataContextSig: pendingPaint.dataContextSig,
-                            },
-                            chartDataContextSigRef.current,
-                          )) {
-                            // Developer log for an ignored confirmation.
-                            if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
-                              console.log('[CHART-BRIDGE] ignore_stale_data_paint', {
-                                paintToken,
-                                paintedDataContextSig,
-                                pendingPaintToken: pendingPaint.token,
-                                pendingDataContextSig: pendingPaint.dataContextSig,
-                                currentDataContextSig: chartDataContextSigRef.current,
-                              });
-                            }
-
-                            return;
-                          }
-
-                          // This paint did not have real history (an empty chart or live prices
-                          // only): accept the confirmation but keep the loading cover.
-                          if (!pendingPaint.confirmsUsableChart) {
-                            // Empty-series clears and quote-only bootstrap paints
-                            // are valid bridge acknowledgements, but neither may
-                            // dismiss the loader and reveal a one-candle viewport.
-                            pendingChartDataPaintRef.current = {
-                              token: '',
-                              dataContextSig: '',
-                              confirmsUsableChart: false,
-                              retryScript: '',
-                              startedAt: 0,
-                              ackRetryCount: 0,
-                              lastAckRetryAt: 0,
-                            };
-
-                            return;
-                          }
-
-                          // The candles the app sent for this context.
-                          const paintedCandles = candlesRef.current;
-
-                          // The app's copy is not up to date yet: keep waiting; the watchdog
-                          // asks again later.
-                          if (
-                            candlesRefContextSigRef.current !== paintedDataContextSig
-                            || paintedCandles.length === 0
-                          ) {
-                            // A React commit can transiently lag the WebView's
-                            // synchronous acknowledgement. Retain this exact token
-                            // so the watchdog can ask for it again after the current
-                            // context's candle ref has caught up.
-                            return;
-                          }
-
-                          // The paint is confirmed: nothing waits any more, and the rebuild
-                          // counter starts again from zero.
-                          pendingChartDataPaintRef.current = {
-                            token: '',
-                            dataContextSig: '',
-                            confirmsUsableChart: false,
-                            retryScript: '',
-                            startedAt: 0,
-                            ackRetryCount: 0,
-                            lastAckRetryAt: 0,
-                          };
-
-                          chartWebViewPaintStallRecoveryRef.current = {
-                            dataContextSig: paintedDataContextSig,
-                            dataContextEpoch: chartDataContextEpochRef.current.epoch,
-                            attemptCount: 0,
-                          };
-
-                          // Real history is now shown, so the "live-only start" note is not
-                          // needed any more.
-                          if (
-                            historylessBootstrapViewportRef.current.contextKey
-                            === paintedDataContextSig
-                          ) {
-                            historylessBootstrapViewportRef.current =
-                              EMPTY_HISTORYLESS_BOOTSTRAP_VIEWPORT;
-                          }
-
-                          // Remember what the WebView now shows (candles, and the bricks for
-                          // Renko).
-                          renderedSeriesSnapshotRef.current =
-                            buildChartSeriesSnapshot(paintedCandles);
-
-                          // The acknowledgement reports source-context paint; save
-                          // the equivalent transformed snapshot for later Renko diffs.
-                          renderedRenkoSeriesSnapshotRef.current = chartType === 'renko'
-                            ? buildChartSeriesSnapshot(buildMappedData(paintedCandles))
-                            : EMPTY_CHART_SERIES_SNAPSHOT;
-
-                          // Record the context as painted (for warm switches) and clear any
-                          // warm-switch note for it.
-                          renderedDataContextSigRef.current = paintedDataContextSig;
-                          markChartContextPainted(paintedDataContextSig);
-                          if (
-                            preactivatedChartContextRef.current.dataContextSig
-                            === paintedDataContextSig
-                          ) {
-                            preactivatedChartContextRef.current = {
-                              dataContextSig: '',
-                              paintToken: '',
-                              generation: -1,
-                              visualShellSig: '',
-                            };
-                          }
-
-                          // Mark the chart as painted: this removes the loading cover and shows
-                          // the chart.
-                          setChartSurfaceRecoveryExhausted(false);
-                          setHasPaintedChartOnce(true);
-                          setLastPaintedChartDataContextSig(paintedDataContextSig);
-                          setLastPaintedChartDataContextEpoch(
-                            chartDataContextEpochRef.current.epoch,
-                          );
-
-                          // Timing diagnostics: how long the paint took.
-                          recordConfirmedChartFrontendPaint();
-
-                          // The quote can win the cold-load race before candles.
-                          // Replay it after the WebView confirms this exact
-                          // context, even if a closed market sends no next tick.
-                          paintCanonicalLiveTickRef.current(true);
-
-                          // The user wants to edit the text of a drawing (for example a level
-                          // label): open the text editor for it.
-                        } else if (msg.type === 'DRAWING_TEXT_EDIT_REQUEST') {
-                          const recordId = typeof msg.recordId === 'string' ? msg.recordId : '';
-
-                          // No drawing given: ignore.
-                          if (!recordId) {
-                            return;
-                          }
-
-                          setTextLevelEditRequest({
-                            recordId,
-                            text: typeof msg.text === 'string' ? msg.text : 'Level',
-                          });
-
-                          // Open the quick actions sheet for drawings (and close the tap menu).
-                        } else if (msg.type === 'DRAWING_QUICK_ACTIONS_REQUEST') {
-                          if (
-                            !chartInitializedRef.current ||
-                            !chartCanvasReady ||
-                            lastInitSigRef.current !== currentSig ||
-                            (
-                              chartWindows.isSplit
-                              && msg.chartWindowPaneId !== chartWindows.activePane.id
-                            )
-                          ) {
-                            return;
-                          }
-                          const reportedVisibleCount =
-                            typeof msg.visibleDrawingCount === 'number' && Number.isFinite(msg.visibleDrawingCount)
-                              ? msg.visibleDrawingCount
-                              : typeof msg.drawingCount === 'number' && Number.isFinite(msg.drawingCount)
-                                ? msg.drawingCount
-                                : 0;
-                          if (reportedVisibleCount <= 0 || !hasVisibleChartDrawings) {
-                            return;
-                          }
-                          closeChartTapMenu();
-                          openDrawingQuickActionsSheet();
-
-                          // Open the action sheet for the selected drawing, with its name and
-                          // whether it is locked.
-                        } else if (msg.type === 'DRAWING_SELECTION_CHANGED') {
-                          if (
-                            !chartInitializedRef.current ||
-                            !chartCanvasReady ||
-                            lastInitSigRef.current !== currentSig ||
-                            (
-                              chartWindows.isSplit
-                              && msg.chartWindowPaneId !== chartWindows.activePane.id
-                            )
-                          ) {
-                            return;
-                          }
-
-                          const rawDrawing =
-                            msg.drawing && typeof msg.drawing === 'object'
-                              ? (msg.drawing as { id?: unknown })
-                              : null;
-                          const nextSelectedId =
-                            typeof msg.selectedDrawingId === 'string' && msg.selectedDrawingId
-                              ? msg.selectedDrawingId
-                              : typeof rawDrawing?.id === 'string' && rawDrawing.id
-                                ? rawDrawing.id
-                                : null;
-
-                          if (nextSelectedId) {
-                            closeChartTapMenu();
-                          }
-
-                          setSelectedDrawingId((previous) =>
-                            previous === nextSelectedId ? previous : nextSelectedId,
-                          );
-
-                          // Open the action sheet for the selected drawing, with its name and
-                          // whether it is locked.
-                        } else if (msg.type === 'DRAWING_ACTION_MENU_REQUEST') {
-                          closeChartTapMenu();
-                          openSelectedDrawingActionSheet({
-                            label:
-                              typeof msg.label === 'string' && msg.label
-                                ? msg.label
-                                : t('Drawing'),
-                            locked: msg.locked === true,
-                          });
-
-                          // The user added, moved, changed or deleted drawings in the chart page.
-                          // Save the new list in the app.
-                        } else if (msg.type === 'DRAWINGS_CHANGED') {
-                          // Ignore it while the chart is not fully built with the current look,
-                          // or when it comes from a pane that is not the active one.
-                          if (
-                            !chartInitializedRef.current ||
-                            !chartCanvasReady ||
-                            lastInitSigRef.current !== currentSig ||
-                            (
-                              chartWindows.isSplit
-                              && msg.chartWindowPaneId !== chartWindows.activePane.id
-                            )
-                          ) {
-                            return;
-                          }
-
-                          // Which drawing is selected now (none if empty).
-                          const nextSelectedDrawingId =
-                            typeof msg.selectedDrawingId === 'string' && msg.selectedDrawingId
-                              ? msg.selectedDrawingId
-                              : null;
-
-                          setSelectedDrawingId((previous) =>
-                            (previous === nextSelectedDrawingId ? previous : nextSelectedDrawingId));
-
-                          // Clean the list and keep only drawings that belong to this symbol,
-                          // timeframe and pane.
-                          const sanitizedNextDrawings = filterChartDrawingRecordsForCurrentChart(
-                            sanitizePersistedChartDrawings(msg.drawings),
-                            chartSymbol,
-                            chartTimeframe,
-                            sanitizedBackendCandles,
-                            chartWindows.isSplit ? chartWindows.activePane.id : undefined,
-                          );
-
-                          // With split windows, tag every drawing with the active pane.
-                          const nextDrawings = chartWindows.isSplit
-                            ? sanitizedNextDrawings.map((drawing) => ({
-                              ...drawing,
-                              chartWindowPaneId: chartWindows.activePane.id,
-                            }))
-                            : sanitizedNextDrawings;
-
-                          const nextSignature = JSON.stringify(nextDrawings);
-
-                          // Compare with the drawings the app already has.
-                          const nativeDrawingRecords = drawingRecordsRef.current;
-                          const nativeDrawingSignature = drawingSignatureRef.current;
-                          const hasNativeOrAcceptedDrawings =
-                            nativeDrawingRecords.length > 0 ||
-                            hasAcceptedNonEmptyWebViewDrawingsRef.current;
-
-                          // An empty list while the app has drawings, without the user clearing
-                          // them: probably a fresh page that has not loaded them yet.
-                          const unexpectedEmptyWebViewPayload =
-                            nextDrawings.length === 0 &&
-                            hasNativeOrAcceptedDrawings &&
-                            !allowNextEmptyDrawingSyncRef.current &&
-                            msg.allowEmptySync !== true;
-
-                          // Ignore it so saved drawings are not wiped by mistake.
-                          if (unexpectedEmptyWebViewPayload) {
-                            return;
-                          }
-
-                          // Split windows: the app keeps the undo/redo history per pane itself.
-                          if (chartWindows.isSplit) {
-                            const historyKey = getChartWindowDrawingHistoryKey(
-                              chartWindows.activePane.id,
-                              chartWindows.activePane.symbol,
-                              chartWindows.activePane.timeframe,
-                            );
-
-                            const alignedHistory = reconcileChartWindowDrawingHistory(
-                              chartWindowDrawingHistoriesRef.current[historyKey],
-                              nativeDrawingRecords,
-                            );
-
-                            // Add a history step only when the drawings really changed.
-                            const history = nextSignature === nativeDrawingSignature
-                              ? alignedHistory
-                              : recordChartWindowDrawingChange(alignedHistory, nextDrawings);
-
-                            chartWindowDrawingHistoriesRef.current[historyKey] = history;
-        pruneChartWindowDrawingHistories(false);
-                            setDrawingHistoryState(
-                              getChartWindowDrawingHistoryAvailability(history),
-                            );
-
-                            // Single chart: the chart page keeps the undo/redo history and reports
-                            // whether undo or redo is possible.
-                          } else {
-                            const nextCanUndo = msg.canUndo === true;
-                            const nextCanRedo = msg.canRedo === true;
-                            setDrawingHistoryState((previous) =>
-                            (previous.canUndo === nextCanUndo && previous.canRedo === nextCanRedo
-                              ? previous
-                              : { canRedo: nextCanRedo, canUndo: nextCanUndo }));
-                          }
-
-                          // Remember that this list came from the page, so it is not sent back
-                          // to it.
-                          lastWebViewDrawingSignatureRef.current = nextSignature;
-
-                          // Note whether the page has accepted drawings, for the empty-list
-                          // guard above.
-                          if (nextDrawings.length > 0) {
-                            allowNextEmptyDrawingSyncRef.current = false;
-                            hasAcceptedNonEmptyWebViewDrawingsRef.current = true;
-                          } else {
-                            allowNextEmptyDrawingSyncRef.current = false;
-                            hasAcceptedNonEmptyWebViewDrawingsRef.current = false;
-                            chartTapMenuVisibleDrawingCountRef.current = 0;
-                          }
-                          if (
-                            typeof msg.visibleDrawingCount === 'number'
-                            && Number.isFinite(msg.visibleDrawingCount)
-                            && msg.visibleDrawingCount <= 0
-                          ) {
-                            chartTapMenuVisibleDrawingCountRef.current = 0;
-                          }
-
-                          // Save the changed drawings in the stored settings (for split windows,
-                          // only this pane's part of the symbol's list is replaced).
-                          if (nextSignature !== nativeDrawingSignature) {
-                            if (chartWindows.isSplit) {
-                              const currentBucket = useUserPreferences.getState()
-                                .chartDrawingRecordsBySymbol[getChartDrawingBucketKey(chartSymbol)] ?? [];
-                              setChartDrawingRecordsForSymbol(
-                                chartSymbol,
-                                replaceChartWindowPaneDrawings(
-                                  currentBucket,
-                                  nextDrawings,
-                                  chartWindows.activePane,
-                                ),
-                              );
-                            } else {
-                              setChartDrawingRecordsForSymbol(chartSymbol, nextDrawings);
-                            }
-                          }
-
-                          // The page sent its newest drawings for the Objects list: run the
-                          // waiting callback that opens it.
-                        } else if (msg.type === 'DRAWINGS_SYNCED_FOR_OBJECTS') {
-                          const pendingRequest = pendingObjectsDrawingSyncRef.current;
-                          if (
-                            pendingRequest
-                            && Number(msg.requestId) === pendingRequest.requestId
-                          ) {
-                            pendingObjectsDrawingSyncRef.current = null;
-                            pendingRequest.onReady();
-                          }
-
-                          // The page reports a finger down or up on the chart.
-                        } else if (msg.type === 'CHART_TOUCH_STATE') {
-                          if (msg.active) {
-                            handleChartViewportTouchStart();
-                          } else {
-                            handleChartViewportTouchEnd();
-                          }
-
-                          // The page changed the active tool (for example a drawing finished):
-                          // update the app's tool state.
-                        } else if (msg.type === 'TOOL_ACTIVE_CHANGED') {
-                          // From a pane that is not the active one: ignore.
-                          if (
-                            chartWindows.isSplit
-                            && msg.chartWindowPaneId !== chartWindows.activePane.id
-                          ) {
-                            return;
-                          }
-
-                          const nextActiveTool = typeof msg.tool === 'string'
-                            ? msg.tool
-                            : CHART_NO_DRAWING_TOOL;
-
-                          // No tool: the tool no longer belongs to any pane.
-                          if (nextActiveTool === CHART_NO_DRAWING_TOOL) {
-                            chartDrawingToolOwnerPaneIdRef.current = null;
-                          }
-
-                          setActiveTool(nextActiveTool);
-                          setChartDrawingInputActive(msg.drawingActive === true);
-
-                          // The user tapped the control on a pending order line: open that pending
-                          // order's screen.
-                        } else if (msg.type === 'CHART_PENDING_ORDER_ACTION') {
-                          // Only for a message from the current account, context and chart
-                          // build.
-                          if (msg.sessionScope !== activeChartSessionCacheNamespace || msg.dataContextSig !== chartDataContextSig
-                            || msg.chartGeneration !== positionControlGeneration) return;
-
-                          // Find the order by its ticket (order number) on this symbol.
-                          const pending = activePendingOrders.find(order => order.ticket === Number(msg.ticket)
-                            && normalizeSymbol(order.symbol) === normalizeSymbol(chartSymbol));
-                          if (pending) {
-                            openModifyPositionModal({
-                              kind: 'pending-order',
-                              initialMode: 'modify',
-                              target: pendingOrderToModifyTarget(pending),
-                              sessionScope: activeChartSessionCacheNamespace,
-                            });
-                          }
-
-                          // The user used a control on an open-position line: the position
-                          // controls hook checks it and runs it.
-                        } else if (msg.type === 'CHART_POSITION_ACTION') {
-                          chartPositionControls.handle(msg);
-
-                          // The user drags a trade line (an SL/TP of a position or a preview line
-                          // of a new order).
-                        } else if (msg.type === 'CHART_TRADE_LINE_DRAG') {
-                          // From an older chart context: ignore.
-                          if (msg.dataContextSig !== chartDataContextSigRef.current) return;
-
-                          // Dragging a position's SL/TP is not allowed now: if the message
-                          // really belongs to this line and chart, remove its drag preview, then
-                          // stop.
-                          if (typeof msg.dragKey === 'string' && msg.dragKey.startsWith('position-stop:')
-                            && !chartPositionControls.validateDrag(msg)) {
-                            const target = parseChartPositionStopDragKey(msg.dragKey);
-                            if (target && msg.positionId === target.positionId && msg.levelRole === target.kind
-                              && msg.dataContextSig === chartPositionControlScope.dataContextSig
-                              && msg.chartGeneration === chartPositionControlScope.chartGeneration
-                              && msg.sessionScope === chartPositionControlScope.sessionScope) {
-                              clearChartPositionStopDragPreview(msg.dragKey);
-                              revertChartPositionStopOverlayInWebView(msg.dragKey);
-                            }
-
-                            return;
-                          }
-
-                          // Position SL/TP drag first; otherwise it is a new-order preview line
-                          // drag.
-                          if (!handleChartPositionStopDragMessage(msg)) {
-                            handleChartTradePreviewDragMessage(msg);
-                          }
-
-                          // The user scrolled to the oldest candle: load older history.
-                        } else if (msg.type === 'ON_PAGINATE_HISTORY') {
-                          paginate();
-
-                          // A single tap on the chart: open or close the round tap menu at that
-                          // spot.
-                        } else if (msg.type === 'CHART_TAP') {
-                          // From an older chart context: ignore.
-                          if (msg.dataContextSig !== chartDataContextSigRef.current) {
-                            return;
-                          }
-
-                          // Split windows: a single tap selects the pane after a short wait (it
-                          // may be the start of a double tap).
-                          // Undivided charts keep their established single-tap
-                          // radial. In divided mode the full pane waits for the
-                          // explicit CHART_DOUBLE_TAP emitted by its WebView.
-                          if (chartWindows.isSplit) {
-                            scheduleFullPaneSelection(msg.dataContextSig);
-                            return;
-                          }
-
-                          // Do not open the menu while a drawing tool or the lot editor is in
-                          // use, or just after the menu was closed.
-                          if (shouldSuppressChartTapMenu({
-                            activeTool,
-                            footerLotEditorFocused,
-                            footerLotEditorOpening,
-                            footerLotPickerOpen: footerLotPickerMode !== null,
-                            suppressUntil: chartTapMenuSuppressUntilRef.current,
-                          })) {
-                            setChartTapMenuAnchor(null);
-                            return;
-                          }
-
-                          // Tap position inside the chart; ignore broken values.
-                          const x = typeof msg.x === 'number' ? msg.x : NaN;
-                          const y = typeof msg.y === 'number' ? msg.y : NaN;
-                          if (!Number.isFinite(x) || !Number.isFinite(y)) {
-                            return;
-                          }
-
-                          // Where the menu opens, and the chart price at that point (empty when
-                          // the page sent none).
-                          // CHART_TAP coordinates are already viewport-local.
-                          // Use them immediately without a measure/rAF delay, so
-                          // taps anywhere open at their own clamped position.
-                          const nextAnchor = {
-                            x,
-                            y,
-                            price: typeof msg.price === 'number' && Number.isFinite(msg.price) ? msg.price : null,
-                            time: typeof msg.time === 'number' && Number.isFinite(msg.time) ? Math.floor(msg.time) : null,
-                          };
-
-                          // Remember when the menu opened and whether the WebView actually had at
-                          // least one drawing rendered inside the visible chart viewport on tap 1.
-                          chartTapMenuVisibleDrawingCountRef.current =
-                            typeof msg.visibleDrawingCount === 'number' && Number.isFinite(msg.visibleDrawingCount)
-                              ? Math.max(0, Math.floor(msg.visibleDrawingCount))
-                              : 0;
-                          chartTapMenuOpenedAtRef.current = Date.now();
-
-                          // A valid tap opens the hidden radial here; the next
-                          // valid chart tap toggles the already-open radial off.
-                          if (chartTapMenuAnchor === null) {
-                            // WebView sends touch-release immediately after
-                            // CHART_TAP. Apply both changes together so another
-                            // render cannot interrupt the radial entrance.
-                            settleChartViewportTouchForRadialOpen();
-
-                            // Show the ring and start its opening on the native side now;
-                            // this screen's redraw for the open follows.
-                            chartTapRadialMenuRef.current?.showNow(nextAnchor);
-                          }
-
-                          setChartTapMenuAnchor((currentAnchor) => (
-                            currentAnchor ? null : nextAnchor
-                          ));
-
-                          // A double tap on the chart: only used with split windows.
-                        } else if (msg.type === 'CHART_DOUBLE_TAP') {
-                          // From an older chart context, or not split: ignore.
-                          if (msg.dataContextSig !== chartDataContextSigRef.current) {
-                            return;
-                          }
-
-                          if (!chartWindows.isSplit) {
-                            return;
-                          }
-
-                          // Cancel the waiting single-tap selection and make this pane the
-                          // toolbar target.
-                          cancelPendingFullPaneSelection();
-
-                          // Double tap owns the pane for every radial action as
-                          // well. Previously the full engine could retain null
-                          // (broadcast) ownership while the auxiliary path was
-                          // correctly pane-scoped.
-                          chartWindows.claimToolbarTarget(
-                            chartWindowsStateRef.current.activePaneId,
-                          );
-
-                          // Do not open the menu while a drawing tool or the lot editor is in
-                          // use, or just after the menu was closed.
-                          if (shouldSuppressChartTapMenu({
-                            activeTool,
-                            footerLotEditorFocused,
-                            footerLotEditorOpening,
-                            footerLotPickerOpen: footerLotPickerMode !== null,
-                            suppressUntil: chartTapMenuSuppressUntilRef.current,
-                          })) {
-                            setChartTapMenuAnchor(null);
-                            return;
-                          }
-
-                          // Tap position inside the chart; ignore broken values.
-                          const x = typeof msg.x === 'number' ? msg.x : NaN;
-                          const y = typeof msg.y === 'number' ? msg.y : NaN;
-                          if (!Number.isFinite(x) || !Number.isFinite(y)) {
-                            return;
-                          }
-
-                          // Where the menu opens and the chart price at that point.
-                          const nextAnchor = {
-                            x,
-                            y,
-                            price: typeof msg.price === 'number' && Number.isFinite(msg.price)
-                              ? msg.price
-                              : null,
-                          };
-
-                          // Update the stored chart position on screen first, then open the
-                          // menu.
-                          chartTapMenuVisibleDrawingCountRef.current = 0;
-                          chartTapMenuOpenedAtRef.current = Date.now();
-                          syncChartViewportFrame(() => {
-                            setChartTapMenuAnchor(nextAnchor);
-                          });
-
-                          // The chart page reports its layout: the visible price range, a price
-                          // range the user fixed by dragging the price axis, and the plot area
-                          // (the part where candles are drawn).
-                        } else if (msg.type === 'CHART_GEOMETRY') {
-                          // Price values only count for the current context.
-                          if (msg.dataContextSig === chartDataContextSigRef.current) {
-                            const rangeFrom = msg.priceRange?.from;
-                            const rangeTo = msg.priceRange?.to;
-
-                            // Keep the visible price range (lowest and highest price on screen),
-                            // or nothing when the values are broken.
-                            chartVisiblePriceRangeRef.current =
-                              typeof rangeFrom === 'number'
-                                && Number.isFinite(rangeFrom)
-                                && typeof rangeTo === 'number'
-                                && Number.isFinite(rangeTo)
-                                && rangeFrom !== rangeTo
-                                ? {
-                                  from: Math.min(rangeFrom, rangeTo),
-                                  to: Math.max(rangeFrom, rangeTo),
-                                }
-                                : null;
-
-                            // The price range the user set by hand, kept so it can be put back
-                            // after the chart is rebuilt.
-                            const manualRangeFrom = msg.manualPriceScale?.from;
-                            const manualRangeTo = msg.manualPriceScale?.to;
-                            const manualReferenceSpan = msg.manualPriceScale?.referenceSpan;
-
-                            // A valid manual range: keep it, with its reference span (its size
-                            // when it was set).
-                            if (
-                              typeof manualRangeFrom === 'number'
-                              && Number.isFinite(manualRangeFrom)
-                              && typeof manualRangeTo === 'number'
-                              && Number.isFinite(manualRangeTo)
-                              && manualRangeFrom !== manualRangeTo
-                            ) {
-                              const from = Math.min(manualRangeFrom, manualRangeTo);
-                              const to = Math.max(manualRangeFrom, manualRangeTo);
-                              chartManualPriceScaleRef.current = {
-                                from,
-                                to,
-                                referenceSpan:
-                                  typeof manualReferenceSpan === 'number'
-                                    && Number.isFinite(manualReferenceSpan)
-                                    && manualReferenceSpan > 0
-                                    ? manualReferenceSpan
-                                    : to - from,
-                              };
-
-                              // No manual range (auto scale is on).
-                            } else {
-                              chartManualPriceScaleRef.current = null;
-                            }
-                          }
-
-                          // The plot area in pixels, only when all four numbers are valid.
-                          const nextPlotArea =
-                            msg.plotArea
-                              && typeof msg.plotArea.left === 'number'
-                              && Number.isFinite(msg.plotArea.left)
-                              && typeof msg.plotArea.top === 'number'
-                              && Number.isFinite(msg.plotArea.top)
-                              && typeof msg.plotArea.width === 'number'
-                              && Number.isFinite(msg.plotArea.width)
-                              && msg.plotArea.width > 0
-                              && typeof msg.plotArea.height === 'number'
-                              && Number.isFinite(msg.plotArea.height)
-                              && msg.plotArea.height > 0
-                              ? {
-                                left: msg.plotArea.left,
-                                top: msg.plotArea.top,
-                                width: msg.plotArea.width,
-                                height: msg.plotArea.height,
-                              }
-                              : null;
-
-                          // Store it, but keep the old object when nothing changed, so the
-                          // screen does not redraw for nothing.
-                          setChartPlotArea((current) => {
-                            if (
-                              current
-                              && nextPlotArea
-                              && current.left === nextPlotArea.left
-                              && current.top === nextPlotArea.top
-                              && current.width === nextPlotArea.width
-                              && current.height === nextPlotArea.height
-                            ) {
-                              return current;
-                            }
-
-                            return nextPlotArea;
-                          });
-
-                        } else if (msg.type === 'CHART_CROSSHAIR_CANDLE') {
-                          const rawCandle =
-                            msg.active === true && msg.candle && typeof msg.candle === 'object'
-                              ? (msg.candle as Record<string, unknown>)
-                              : null;
-                          if (
-                            rawCandle &&
-                            typeof rawCandle.time === 'number' &&
-                            Number.isFinite(rawCandle.time) &&
-                            typeof rawCandle.open === 'number' &&
-                            Number.isFinite(rawCandle.open) &&
-                            typeof rawCandle.high === 'number' &&
-                            Number.isFinite(rawCandle.high) &&
-                            typeof rawCandle.low === 'number' &&
-                            Number.isFinite(rawCandle.low) &&
-                            typeof rawCandle.close === 'number' &&
-                            Number.isFinite(rawCandle.close)
-                          ) {
-                            publishChartCrosshairOhlc({
-                              time: rawCandle.time,
-                              open: rawCandle.open,
-                              high: rawCandle.high,
-                              low: rawCandle.low,
-                              close: rawCandle.close,
-                              volume:
-                                typeof rawCandle.volume === 'number' && Number.isFinite(rawCandle.volume)
-                                  ? rawCandle.volume
-                                  : undefined,
-                              tickVolume:
-                                typeof rawCandle.tickVolume === 'number' && Number.isFinite(rawCandle.tickVolume)
-                                  ? rawCandle.tickVolume
-                                  : undefined,
-                              realVolume:
-                                typeof rawCandle.realVolume === 'number' && Number.isFinite(rawCandle.realVolume)
-                                  ? rawCandle.realVolume
-                                  : undefined,
-                            });
-                          } else {
-                            publishChartCrosshairOhlc(null);
-                          }
-
-                          // Memory diagnostics from the chart WebView (on-demand probe).
-                        } else if (msg.type === 'WEBVIEW_MEMORY_STATS') {
-                          publishChartWebViewMemoryStats(msg);
-
-                          // The chart page reported an error.
-                        } else if (msg.type === 'ERROR') {
-                          // Recoverable: the watchdog auto-retries, so this is a
-                          // dev-only diagnostic (console.log, no LogBox toast).
-                          if (typeof __DEV__ !== 'undefined' && __DEV__) {
-                            console.log('[CHART WEBVIEW ERROR]', msg.message);
-                          }
-
-                          // Errors while building or filling the chart: mark it as not built,
-                          // forget what was drawn, check the size again and send the init again
-                          // at once.
-                          const bridgeErrorMessage = typeof msg.message === 'string' ? msg.message : '';
-                          if (/initChart|updateChartData|flushPendingTick|series not initialized|recoverChartSurface/.test(bridgeErrorMessage)) {
-                            chartInitializedRef.current = false;
-                            lastInitSigRef.current = '';
-                            pendingChartDataPaintRef.current = {
-                              token: '',
-                              dataContextSig: '',
-                              confirmsUsableChart: false,
-                              retryScript: '',
-                              startedAt: 0,
-                              ackRetryCount: 0,
-                              lastAckRetryAt: 0,
-                            };
-
-                            renderedSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
-                            renderedRenkoSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
-                            setChartCanvasReady(false);
-                            requestChartViewportRecovery(2);
-                            sendInit(true);
-                          }
-                        }
-
-                        // A broken message must never crash the screen.
-                      } catch (_e) { }
-                    }}
+                    onMessage={handleChartWebViewMessage}
                   />
                 ) : null}
 
@@ -20716,40 +21950,23 @@ return (
                       O/H/L/C row. Always keep the active symbol ticker + chevron visible so
                       traders never lose sight of the active symbol, while `showTicker` toggles
                       the extended category badge and full instrument description. */}
-                <View
+                <GestureDetector gesture={chartSymbolHeaderDragGesture}>
+                <Animated.View
                   collapsable={false}
                   style={[
                     styles.chartOverlaySymbolSection,
 
-                    // Move the header by the offset the user dragged it to.
-                    isSymbolHeaderMovable && {
-                      transform: [
-                        { translateX: chartSymbolHeaderOffset.x },
-                        { translateY: chartSymbolHeaderOffset.y },
-                      ],
-                    },
-
-                    // While a drag is armed (after a long press), the header is a bit
-                    // see-through and slightly bigger.
-                    isChartSymbolHeaderDragArmed && {
-                      opacity: 0.75,
-                      transform: [
-                        { translateX: chartSymbolHeaderOffset.x },
-                        { translateY: chartSymbolHeaderOffset.y },
-                        { scale: 1.04 },
-                      ],
-                    },
+                    // UI-thread Reanimated GPU transform + visual arm cue (zero per-move setState).
+                    isSymbolHeaderMovable && chartSymbolHeaderAnimatedStyle,
                   ]}
 
-                  // Remember the header size; position line labels stay below it.
+                  // Remember the header size; position line labels stay below it and drag bounds update.
                   onLayout={(event) => {
                     const { width, height } = event.nativeEvent.layout;
                     chartSymbolHeaderSizeRef.current = { width, height };
+                    syncChartSymbolHeaderDragBounds();
                     setChartSymbolHeaderHeight((current) => current === height ? current : height);
                   }}
-
-                  // Touch handlers that let the user drag the header.
-                  {...chartSymbolHeaderPanHandlers}
                 >
                   <View collapsable={false} style={[styles.symbolSection, { minHeight: 0 }]}>
                     {/* Tap target that opens the symbol picker. When the header can be moved,
@@ -20844,7 +22061,8 @@ return (
                       </View>
                     </Pressable>
                   </View>
-                </View>
+                </Animated.View>
+                </GestureDetector>
 
                 {/* Round tap menu that opens where the user tapped the chart. It offers
                       timeframes, chart windows, objects (drawings list), drawing tools, indicators,
@@ -21637,9 +22855,9 @@ return (
           )}
 
           {/* Bottom Sell / lot / Buy row kept visible while the trade sheet is open (panel at the
-                bottom, quick trading on, and this layout asks for it). It has no floating keyboard
-                copy. */}
-          {!replayBridge.isReplayActive && !isChartExpanded && chartDisplay.showQuickTradingButtons && chartOneClickPanelAtBottom && showChartTradeSheet && showInlineFooterWhileChartTradeSheetOpen ? (
+                bottom, quick trading on, and this layout asks for it). Guarded against duplicating
+                the primary bottom/split footer above. */}
+          {!replayBridge.isReplayActive && !isChartExpanded && chartDisplay.showQuickTradingButtons && chartOneClickPanelAtBottom && showChartTradeSheet && showInlineFooterWhileChartTradeSheetOpen && !(showChartMarketExecutionFooter && (chartWindows.isSplit || chartOneClickPanelAtBottom)) ? (
             <ChartTradeInlineFooter
               LiveTradeButtons={ChartTradeButtons}
               executionDisabled={chartPendingPreviewActive}
@@ -22126,11 +23344,13 @@ export function ChartScreen() {
   const deferredScreenFocused = useNextFrameValue(isScreenFocused && marketDemandAllowed);
 
   return (
-    <ChartScreenInner
-      isChartRouteActive={marketDemandAllowed && deferredScreenFocused}
-      isTradeExecutionFocused={isTradeExecutionFocused}
-      marketDemandAllowed={marketDemandAllowed}
-    />
+    <LiveCandlesOptionsProvider value={CHART_SCREEN_LIVE_CANDLES_OPTIONS}>
+      <ChartScreenInner
+        isChartRouteActive={marketDemandAllowed && deferredScreenFocused}
+        isTradeExecutionFocused={isTradeExecutionFocused}
+        marketDemandAllowed={marketDemandAllowed}
+      />
+    </LiveCandlesOptionsProvider>
   );
 }
 

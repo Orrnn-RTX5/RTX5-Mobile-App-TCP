@@ -478,10 +478,10 @@ test('Modify Position screen: iPhone uses New Order layout fed by the same SL/TP
   assert.match(screen, /\{MODIFY_POSITION_IOS_LAYOUT \? \(\s*iosOrderMode === 'modify' \? \(\s*<ModifyPositionIosLayout/);
   assert.match(screen, /<EmbeddedOrderTicketScreen[\s\S]*initialOrderType=\{iosOrderMode\}[\s\S]*onSelectModifyPosition=\{\(\) => setIosOrderMode\('modify'\)\}/);
 
-  // iOS Modify Position includes the full New Order dropdown (Modify Position + Market + all 6 Pending types) and volume row.
+  // iOS Modify Position includes the full order-type dropdown (Modify Position + Market + all 6 Pending types) and locked volume summary pill.
   assert.match(iosLayout, /<IosOptionSelector[\s\S]*testID="modify-position-ios-order-type"/);
   assert.match(iosLayout, /CHART_ORDER_TYPES\.map/);
-  assert.match(iosLayout, /VOLUME_STEPS_DOWN/);
+  assert.match(iosLayout, /volumeLockedPill/);
 
   // iOS layout receives the exact same validation, stepper, input, picker, and coordinator submit handlers.
   const iosProps = screen.slice(
@@ -501,12 +501,12 @@ test('Modify Position screen: iPhone uses New Order layout fed by the same SL/TP
   assert.match(iosProps, /onModify=\{handleModify\}/);
   assert.match(iosProps, /canModify=\{canModifyPosition\}/);
 
-  // Pure presentational iOS layout matching New Order screen (glass back, split MT5 prices, edge-to-edge Modify button, LiveOrderTickExecutionGraph).
+  // Pure presentational enterprise iOS layout (glass back, split live prices, rounded Modify Position CTA, graph removed).
   assert.doesNotMatch(iosLayout, /positionsApi|submitModifyPosition/);
   assert.doesNotMatch(iosLayout, /#12151C|#10B981/);
   assert.match(iosLayout, /IosGlassSurface/);
   assert.match(iosLayout, /splitIosTicketPrice/);
-  assert.match(iosLayout, /<LiveOrderTickExecutionGraph/);
+  assert.doesNotMatch(iosLayout, /<LiveOrderTickExecutionGraph/);
   assert.match(iosLayout, /testID="modify-position-submit"/);
   assert.match(iosLayout, /latencyBudgetMs=\{CRITICAL_TRADE_ACTION_MAX_LATENCY_MS\}/);
 

@@ -31,6 +31,8 @@ function mountGuestDrawerAction(pathname = '/quotes') {
     },
   ).outputText, {
     useCallback: (callback: unknown) => callback,
+    Platform: { OS: 'ios' },
+    navigateIosSidebarRoute: () => {},
     navigationLockedRef: locked,
     pathnameRef: { current: pathname },
     normalizeSidebarPath: (path: string) => path.replace(/\/\([^)]*\)/g, '') || '/',

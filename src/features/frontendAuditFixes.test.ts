@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Deal, DealHistoryResult } from '../api/deals';
-import { getChartDealsRefreshFrom, mergeChartDealHistory } from '../query/chartDealRefresh';
+import { MAX_CHART_MERGED_DEALS, getChartDealsRefreshFrom, mergeChartDealHistory } from '../query/chartDealRefresh';
 import { createCoalescedWriter } from '../utils/coalescedWriter';
 import { createOtaReloadCoordinator } from '../utils/otaReload';
 import { allowLocalChartNavigation, parseChartBridgeMessage } from './chart/chartWebViewBoundary';
@@ -41,12 +41,13 @@ test('chart merging preserves older deals, replaces corrected tickets, and retai
   assert.equal(partial.complete,false); assert.equal(partial.reason,'legacy-fallback');
 });
 
-// Verify the chart deal cache caps at 50,000 rows so long-running sessions never exhaust memory
+// Verify the chart deal cache caps at MAX_CHART_MERGED_DEALS (4,000) rows so long-running sessions never exhaust mobile RAM
 test('chart incremental cache cannot grow without a bound',()=>{
-  const previous=result(Array.from({length:50_000},(_,i)=>row(i+1,i+1)));
-  const merged=mergeChartDealHistory(previous,result([row(50_001,50_001)]));
-  assert.equal(merged.deals.length,50_000); assert.equal(merged.complete,false);
-  assert.equal(merged.reason,'page-limit'); assert.equal(merged.deals[0].ticket,50_001);
+  assert.equal(MAX_CHART_MERGED_DEALS,4_000);
+  const previous=result(Array.from({length:MAX_CHART_MERGED_DEALS},(_,i)=>row(i+1,i+1)));
+  const merged=mergeChartDealHistory(previous,result([row(MAX_CHART_MERGED_DEALS+1,MAX_CHART_MERGED_DEALS+1)]));
+  assert.equal(merged.deals.length,MAX_CHART_MERGED_DEALS); assert.equal(merged.complete,false);
+  assert.equal(merged.reason,'page-limit'); assert.equal(merged.deals[0].ticket,MAX_CHART_MERGED_DEALS+1);
 });
 
 // Verify the embedded chart web view only permits local blank navigation and blocks web, file, or script URLs

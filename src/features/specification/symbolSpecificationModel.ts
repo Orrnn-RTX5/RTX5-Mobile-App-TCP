@@ -80,6 +80,7 @@ export interface SymbolSpecificationMarginSpread {
 // Internal bundle returned by the margin-rate parser before being flattened into the snapshot.
 interface SymbolSpecificationMarginRateSection {
   rates: SymbolSpecificationMarginRate[];
+  truncatedCount: number;
   mode: string | null;
   basis: string | null;
   currency: string | null;
@@ -160,6 +161,9 @@ export interface SymbolSpecificationSnapshot {
   optionStrike: number | null;
   commissionSchedules: SymbolSpecificationCommissionSchedule[];
   marginSpreads: SymbolSpecificationMarginSpread[];
+  marginRatesTruncatedCount?: number;
+  commissionSchedulesTruncatedCount?: number;
+  marginSpreadsTruncatedCount?: number;
 }
 
 // One formatted label/value row rendered in the specification table UI.
@@ -191,35 +195,85 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
+const MAX_SPEC_SECTION_ITEMS = 100;
+const NORMALIZED_KEY_CACHE_MAX = 512;
+const TITLE_CASE_CACHE_MAX = 256;
+
+const normalizedSpecKeyCache = new Map<string, string>();
+const normalizedAliasKeyCache = new Map<string, string>();
+const titleCaseCache = new Map<string, string>();
+
 // Strips "symbol_" prefixes, punctuation, and case so "SYMBOL_SWAP_LONG" and
 // "swapLong" compare equal during loose field lookup.
-const normalizeSpecificationKey = (value: string): string =>
-  value
+const normalizeSpecificationKey = (value: string): string => {
+  const cached = normalizedSpecKeyCache.get(value);
+  if (cached !== undefined) return cached;
+  const normalized = value
     .trim()
     .toLowerCase()
     .replace(/^symbol[_-]?/, '')
     .replace(/[^a-z0-9]/g, '');
+  if (normalizedSpecKeyCache.size >= NORMALIZED_KEY_CACHE_MAX) {
+    const oldest = normalizedSpecKeyCache.keys().next().value;
+    if (oldest !== undefined) normalizedSpecKeyCache.delete(oldest);
+  }
+  normalizedSpecKeyCache.set(value, normalized);
+  return normalized;
+};
+
+const normalizeAliasKey = (value: string): string => {
+  const cached = normalizedAliasKeyCache.get(value);
+  if (cached !== undefined) return cached;
+  const normalized = value.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (normalizedAliasKeyCache.size >= NORMALIZED_KEY_CACHE_MAX) {
+    const oldest = normalizedAliasKeyCache.keys().next().value;
+    if (oldest !== undefined) normalizedAliasKeyCache.delete(oldest);
+  }
+  normalizedAliasKeyCache.set(value, normalized);
+  return normalized;
+};
+
+interface IndexedSpecificationRecord {
+  raw: Record<string, unknown>;
+  normalized: Map<string, unknown>;
+}
+
+const buildIndexedSpecificationRecord = (
+  record: Record<string, unknown>,
+): IndexedSpecificationRecord => {
+  const normalized = new Map<string, unknown>();
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    const value = record[key];
+    if (value === undefined || value === null || value === '') continue;
+    const normKey = normalizeSpecificationKey(key);
+    if (!normalized.has(normKey)) {
+      normalized.set(normKey, value);
+    }
+  }
+  return { raw: record, normalized };
+};
 
 // Walks up to 3 levels into known wrapper sub-objects (like `contract` or
 // `tradingConditions`), collecting deeper child objects first so more specific
 // broker fields take precedence over outer summary fields.
-const collectSpecificationRecords = (value: unknown): Record<string, unknown>[] => {
+const collectSpecificationRecords = (value: unknown): IndexedSpecificationRecord[] => {
   const root = asRecord(value);
   if (!root) return [];
 
-  const records: Record<string, unknown>[] = [];
+  const records: IndexedSpecificationRecord[] = [];
   const seen = new Set<Record<string, unknown>>([root]);
   const visit = (record: Record<string, unknown>, depth: number) => {
     if (depth < 3) {
-      NESTED_SPECIFICATION_KEYS.forEach(key => {
-        const nested = asRecord(record[key]);
-        if (!nested || seen.has(nested)) return;
+      for (let i = 0; i < NESTED_SPECIFICATION_KEYS.length; i += 1) {
+        const nested = asRecord(record[NESTED_SPECIFICATION_KEYS[i]]);
+        if (!nested || seen.has(nested)) continue;
         seen.add(nested);
         visit(nested, depth + 1);
-      });
+      }
     }
 
-    records.push(record);
+    records.push(buildIndexedSpecificationRecord(record));
   };
 
   visit(root, 0);
@@ -228,21 +282,21 @@ const collectSpecificationRecords = (value: unknown): Record<string, unknown>[] 
 };
 
 // Searches collected specification records for the first non-empty field
-// matching any candidate key (trying exact key matches first, then normalized matches).
+// matching any candidate key (trying exact key matches first, then pre-indexed normalized matches).
 const readRaw = (
-  records: readonly Record<string, unknown>[],
+  records: readonly IndexedSpecificationRecord[],
   keys: readonly string[],
 ): unknown => {
-  for (const record of records) {
-    for (const key of keys) {
-      const value = record[key];
+  for (let i = 0; i < records.length; i += 1) {
+    const { raw, normalized } = records[i];
+    for (let k = 0; k < keys.length; k += 1) {
+      const value = raw[keys[k]];
       if (value !== undefined && value !== null && value !== '') return value;
     }
 
-    const normalizedKeys = new Set(keys.map(normalizeSpecificationKey));
-    for (const [key, value] of Object.entries(record)) {
-      if (value === undefined || value === null || value === '') continue;
-      if (normalizedKeys.has(normalizeSpecificationKey(key))) return value;
+    for (let k = 0; k < keys.length; k += 1) {
+      const value = normalized.get(normalizeSpecificationKey(keys[k]));
+      if (value !== undefined && value !== null && value !== '') return value;
     }
   }
 
@@ -251,7 +305,7 @@ const readRaw = (
 
 // Reads a trimmed non-empty text field from the specification records.
 const readString = (
-  records: readonly Record<string, unknown>[],
+  records: readonly IndexedSpecificationRecord[],
   keys: readonly string[],
 ): string | null => {
   const value = readRaw(records, keys);
@@ -263,7 +317,7 @@ const readString = (
 
 // Reads a finite numeric field (accepting both numbers and numeric strings).
 const readNumber = (
-  records: readonly Record<string, unknown>[],
+  records: readonly IndexedSpecificationRecord[],
   keys: readonly string[],
 ): number | null => {
   const value = readRaw(records, keys);
@@ -288,14 +342,16 @@ const parseBoolean = (value: unknown): boolean | null => {
 
 // Reads a boolean flag from the specification records using any of the candidate keys.
 const readBoolean = (
-  records: readonly Record<string, unknown>[],
+  records: readonly IndexedSpecificationRecord[],
   keys: readonly string[],
 ): boolean | null => parseBoolean(readRaw(records, keys));
 
 // Converts raw broker enum names (like "SYMBOL_TRADE_CALC_MODE_CFD_LEVERAGE")
 // into readable UI labels (like "CFD Leverage") while preserving known acronyms.
-export const titleCase = (value: string): string =>
-  value
+export const titleCase = (value: string): string => {
+  const cached = titleCaseCache.get(value);
+  if (cached !== undefined) return cached;
+  const formatted = value
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/^SYMBOL_/i, '')
     .replace(
@@ -316,11 +372,18 @@ export const titleCase = (value: string): string =>
     .replace(/\bIoc\b/g, 'IOC')
     .replace(/\bBoc\b/g, 'BOC')
     .replace(/\bCloseby\b/g, 'Close By');
+  if (titleCaseCache.size >= TITLE_CASE_CACHE_MAX) {
+    const oldest = titleCaseCache.keys().next().value;
+    if (oldest !== undefined) titleCaseCache.delete(oldest);
+  }
+  titleCaseCache.set(value, formatted);
+  return formatted;
+};
 
 // Reads an enum mode field that may arrive as either an integer code (looked up
 // in `numericLabels`) or a descriptive string (cleaned up with `titleCase`).
 const readMode = (
-  records: readonly Record<string, unknown>[],
+  records: readonly IndexedSpecificationRecord[],
   keys: readonly string[],
   numericLabels: Readonly<Record<number, string>>,
 ): string | null => {
@@ -372,14 +435,33 @@ const decodeFlags = (
   return values.length > 0 ? values.join(', ') : String(numeric);
 };
 
-// Looks up a key inside a single object ignoring case and punctuation.
-const findRecordValue = (record: Record<string, unknown>, aliases: readonly string[]): unknown => {
-  const normalizedAliases = new Set(
-    aliases.map(alias => alias.toLowerCase().replace(/[^a-z0-9]/g, '')),
-  );
+const buildNormalizedAliasMap = (record: Record<string, unknown>): Map<string, unknown> => {
+  const map = new Map<string, unknown>();
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    const norm = normalizeAliasKey(key);
+    if (!map.has(norm)) {
+      map.set(norm, record[key]);
+    }
+  }
+  return map;
+};
 
-  for (const [key, value] of Object.entries(record)) {
-    if (normalizedAliases.has(key.toLowerCase().replace(/[^a-z0-9]/g, ''))) return value;
+// Looks up a key inside a single object ignoring case and punctuation.
+const findRecordValue = (
+  record: Record<string, unknown>,
+  aliases: readonly string[],
+  preindexed?: Map<string, unknown>,
+): unknown => {
+  for (let i = 0; i < aliases.length; i += 1) {
+    const exact = record[aliases[i]];
+    if (exact !== undefined) return exact;
+  }
+
+  const index = preindexed ?? buildNormalizedAliasMap(record);
+  for (let i = 0; i < aliases.length; i += 1) {
+    const hit = index.get(normalizeAliasKey(aliases[i]));
+    if (hit !== undefined) return hit;
   }
 
   return undefined;
@@ -410,13 +492,14 @@ const normalizeWeekday = (value: unknown): WeekdayKey | null => {
 const readDayValue = (
   record: Record<string, unknown>,
   day: (typeof WEEKDAYS)[number],
-): unknown => findRecordValue(record, [day.key, day.label, ...day.aliases]);
+  preindexed?: Map<string, unknown>,
+): unknown => findRecordValue(record, [day.key, day.label, ...day.aliases], preindexed);
 
 // Extracts daily overnight swap multipliers (Monday-Sunday) from either a map,
 // an array, flat per-day fields, or a single triple-swap rollover day setting
 // (e.g. Wednesday = 3x, other weekdays = 1x).
 const buildSwapRates = (
-  records: readonly Record<string, unknown>[],
+  records: readonly IndexedSpecificationRecord[],
 ): Partial<Record<WeekdayKey, number | string>> => {
   const rates: Partial<Record<WeekdayKey, number | string>> = {};
   const candidate = readRaw(records, [
@@ -430,8 +513,9 @@ const buildSwapRates = (
 
   // 1) Read from a structured object or array of per-day multipliers when present.
   if (candidateRecord) {
+    const candidateIndex = buildNormalizedAliasMap(candidateRecord);
     WEEKDAYS.forEach(day => {
-      const value = readDayValue(candidateRecord, day);
+      const value = readDayValue(candidateRecord, day, candidateIndex);
       const numeric =
         typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN;
       if (Number.isFinite(numeric)) rates[day.key] = numeric;
@@ -586,18 +670,48 @@ const formatSessionPairRange = (rawStart: unknown, rawEnd: unknown): string | nu
   return `${start}-${end}`;
 };
 
-const appendUniqueRanges = (target: string[], additions: readonly string[]): void => {
-  for (const entry of additions) {
-    if (entry && !target.includes(entry)) {
+interface DaySessionBucket {
+  quotes: string[];
+  quotesSet: Set<string>;
+  trade: string[];
+  tradeSet: Set<string>;
+}
+
+const appendUniqueRanges = (
+  target: string[],
+  seen: Set<string>,
+  additions: readonly string[],
+): void => {
+  for (let i = 0; i < additions.length; i += 1) {
+    const entry = additions[i];
+    if (entry && !seen.has(entry)) {
+      seen.add(entry);
       target.push(entry);
     }
+  }
+};
+
+const replaceBucketRanges = (
+  bucket: DaySessionBucket,
+  kind: 'quotes' | 'trade',
+  next: string[],
+): void => {
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  appendUniqueRanges(deduped, seen, next);
+  if (kind === 'quotes') {
+    bucket.quotes = deduped;
+    bucket.quotesSet = seen;
+  } else {
+    bucket.trade = deduped;
+    bucket.tradeSet = seen;
   }
 };
 
 // Merges either a weekday-keyed object or an array of day entries into the
 // Sunday-Saturday sessions map (targeting quotes, trade, or both).
 const populateSessionsByDay = (
-  target: Map<WeekdayKey, { quotes: string[]; trade: string[] }>,
+  target: Map<WeekdayKey, DaySessionBucket>,
   value: unknown,
   kind?: 'quotes' | 'trade',
 ): void => {
@@ -605,29 +719,31 @@ const populateSessionsByDay = (
 
   // Branch A: payload is keyed by day name (for example `{ monday: ... }`).
   if (record) {
+    const recordIndex = buildNormalizedAliasMap(record);
     WEEKDAYS.forEach(day => {
-      const dayValue = readDayValue(record, day);
+      const dayValue = readDayValue(record, day, recordIndex);
       if (dayValue === undefined) return;
       const row = target.get(day.key)!;
       const dayRecord = asRecord(dayValue);
       if (kind) {
-        row[kind] = formatSessionRanges(dayValue);
+        replaceBucketRanges(row, kind, formatSessionRanges(dayValue));
       } else {
+        const dayIndex = dayRecord ? buildNormalizedAliasMap(dayRecord) : undefined;
         const quotesValue = dayRecord
-          ? findRecordValue(dayRecord, ['quotes', 'quote', 'quote_sessions', 'quoteSessions'])
+          ? findRecordValue(dayRecord, ['quotes', 'quote', 'quote_sessions', 'quoteSessions'], dayIndex)
           : undefined;
 
         const tradeValue = dayRecord
-          ? findRecordValue(dayRecord, ['trade', 'trading', 'trade_sessions', 'tradeSessions'])
+          ? findRecordValue(dayRecord, ['trade', 'trading', 'trade_sessions', 'tradeSessions'], dayIndex)
           : undefined;
 
         if (quotesValue !== undefined || tradeValue !== undefined) {
-          row.quotes = formatSessionRanges(quotesValue);
-          row.trade = formatSessionRanges(tradeValue);
+          replaceBucketRanges(row, 'quotes', formatSessionRanges(quotesValue));
+          replaceBucketRanges(row, 'trade', formatSessionRanges(tradeValue));
         } else {
           const ranges = formatSessionRanges(dayValue);
-          row.quotes = ranges;
-          row.trade = ranges;
+          replaceBucketRanges(row, 'quotes', ranges);
+          replaceBucketRanges(row, 'trade', ranges);
         }
       }
     });
@@ -651,6 +767,8 @@ const populateSessionsByDay = (
     if (!day) return;
     const row = target.get(day)!;
     if (kind) {
+      const targetList = kind === 'quotes' ? row.quotes : row.trade;
+      const targetSet = kind === 'quotes' ? row.quotesSet : row.tradeSet;
       const pairRange =
         kind === 'quotes'
           ? formatSessionPairRange(
@@ -662,11 +780,12 @@ const populateSessionsByDay = (
               entryRecord.trade_to ?? entryRecord.tradeTo,
             );
       if (pairRange) {
-        appendUniqueRanges(row[kind], [pairRange]);
+        appendUniqueRanges(targetList, targetSet, [pairRange]);
         return;
       }
       appendUniqueRanges(
-        row[kind],
+        targetList,
+        targetSet,
         formatSessionRanges(
           entryRecord.sessions ??
             entryRecord.ranges ??
@@ -686,8 +805,8 @@ const populateSessionsByDay = (
       );
 
       if (quotePair || tradePair) {
-        if (quotePair) appendUniqueRanges(row.quotes, [quotePair]);
-        if (tradePair) appendUniqueRanges(row.trade, [tradePair]);
+        if (quotePair) appendUniqueRanges(row.quotes, row.quotesSet, [quotePair]);
+        if (tradePair) appendUniqueRanges(row.trade, row.tradeSet, [tradePair]);
         return;
       }
 
@@ -704,12 +823,12 @@ const populateSessionsByDay = (
         entryRecord.tradeSessions;
 
       if (quotesValue !== undefined || tradeValue !== undefined) {
-        appendUniqueRanges(row.quotes, formatSessionRanges(quotesValue));
-        appendUniqueRanges(row.trade, formatSessionRanges(tradeValue));
+        appendUniqueRanges(row.quotes, row.quotesSet, formatSessionRanges(quotesValue));
+        appendUniqueRanges(row.trade, row.tradeSet, formatSessionRanges(tradeValue));
       } else {
         const ranges = formatSessionRanges(entryRecord);
-        appendUniqueRanges(row.quotes, ranges);
-        appendUniqueRanges(row.trade, ranges);
+        appendUniqueRanges(row.quotes, row.quotesSet, ranges);
+        appendUniqueRanges(row.trade, row.tradeSet, ranges);
       }
     }
   });
@@ -718,10 +837,13 @@ const populateSessionsByDay = (
 // Builds the full 7-day Sunday-Saturday session schedule by merging combined
 // `sessions` first and then applying separate `quote_sessions` / `trade_sessions`.
 const buildSessions = (
-  records: readonly Record<string, unknown>[],
+  records: readonly IndexedSpecificationRecord[],
 ): SymbolSpecificationSession[] => {
-  const byDay = new Map<WeekdayKey, { quotes: string[]; trade: string[] }>(
-    WEEKDAYS.map(day => [day.key, { quotes: [], trade: [] }]),
+  const byDay = new Map<WeekdayKey, DaySessionBucket>(
+    WEEKDAYS.map(day => [
+      day.key,
+      { quotes: [], quotesSet: new Set<string>(), trade: [], tradeSet: new Set<string>() },
+    ]),
   );
 
   populateSessionsByDay(
@@ -751,7 +873,10 @@ const buildSessions = (
     'trade',
   );
 
-  return WEEKDAYS.map(day => ({ day: day.key, label: day.label, ...byDay.get(day.key)! }));
+  return WEEKDAYS.map(day => {
+    const bucket = byDay.get(day.key)!;
+    return { day: day.key, label: day.label, quotes: bucket.quotes, trade: bucket.trade };
+  });
 };
 
 // Parses a standalone number or numeric string into a finite number, or null.
@@ -952,18 +1077,25 @@ const MARGIN_RATE_METADATA_KEYS = new Set(
 );
 
 // Recursively flattens arrays, grouped tiers, or keyed order-type maps (such as
-// `{ market_buy: ..., buy_limit: ... }`) into one list of margin rate rows.
-const collectMarginRates = (
+// `{ market_buy: ..., buy_limit: ... }`) into a bounded list of margin rate rows.
+const collectMarginRatesInto = (
   value: unknown,
   fallbackLabel: string,
   inheritedCurrency: string | null,
-): SymbolSpecificationMarginRate[] => {
+  acc: { items: SymbolSpecificationMarginRate[]; truncatedCount: number },
+  depth = 0,
+): void => {
+  if (depth > 8) return;
+
   if (Array.isArray(value)) {
-    return value.flatMap(entry => collectMarginRates(entry, fallbackLabel, inheritedCurrency));
+    for (let i = 0; i < value.length; i += 1) {
+      collectMarginRatesInto(value[i], fallbackLabel, inheritedCurrency, acc, depth + 1);
+    }
+    return;
   }
 
   const record = asRecord(value);
-  if (!record) return [];
+  if (!record) return;
   const recordCurrencyValue =
     record.currency ??
     record.currency_code ??
@@ -978,7 +1110,14 @@ const collectMarginRates = (
 
   // If this object itself has numeric margin columns, treat it as a leaf row.
   const direct = buildMarginRate(value, fallbackLabel, recordCurrency);
-  if (direct) return [direct];
+  if (direct) {
+    if (acc.items.length < MAX_SPEC_SECTION_ITEMS) {
+      acc.items.push(direct);
+    } else {
+      acc.truncatedCount += 1;
+    }
+    return;
+  }
 
   // Otherwise descend into nested tier arrays or child properties keyed by order type.
   const explicitLabel =
@@ -995,30 +1134,32 @@ const collectMarginRates = (
     record.entries;
 
   if (nestedRates !== undefined) {
-    return collectMarginRates(nestedRates, nestedLabel, recordCurrency);
+    collectMarginRatesInto(nestedRates, nestedLabel, recordCurrency, acc, depth + 1);
+    return;
   }
 
-  return Object.entries(record).flatMap(([key, entry]) =>
-    MARGIN_RATE_METADATA_KEYS.has(normalizeSpecificationKey(key))
-      ? []
-      : collectMarginRates(entry, key, recordCurrency),
-  );
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    if (MARGIN_RATE_METADATA_KEYS.has(normalizeSpecificationKey(key))) continue;
+    collectMarginRatesInto(record[key], key, recordCurrency, acc, depth + 1);
+  }
 };
 
 // Reads a margin-rate metadata descriptor (mode, basis, or currency) from the
 // nested margin container first, falling back to top-level specification fields.
 const readMarginRateDescriptor = (
-  container: Record<string, unknown> | null,
+  containerRecords: readonly IndexedSpecificationRecord[] | null,
   containerKeys: readonly string[],
-  records: readonly Record<string, unknown>[],
+  records: readonly IndexedSpecificationRecord[],
   rootKeys: readonly string[],
 ): string | null =>
-  (container ? readString([container], containerKeys) : null) ?? readString(records, rootKeys);
+  (containerRecords ? readString(containerRecords, containerKeys) : null) ??
+  readString(records, rootKeys);
 
 // Extracts the full Margin Rates table plus its header metadata (floating/fixed
 // mode, calculation basis, shared currency, and effective timestamp).
 const buildMarginRateSection = (
-  records: readonly Record<string, unknown>[],
+  records: readonly IndexedSpecificationRecord[],
 ): SymbolSpecificationMarginRateSection => {
   const value = readRaw(records, [
     'margin_rates',
@@ -1029,20 +1170,21 @@ const buildMarginRateSection = (
 
   // Read container-level descriptors (floating vs fixed mode, basis, currency, and as-of date).
   const container = asRecord(value);
+  const containerRecords = container ? [buildIndexedSpecificationRecord(container)] : null;
   const explicitMode = readMarginRateDescriptor(
-    container,
+    containerRecords,
     ['mode', 'margin_mode', 'marginMode', 'rate_mode', 'rateMode', 'schedule_mode', 'scheduleMode'],
     records,
     ['margin_rates_mode', 'marginRatesMode', 'margin_rate_mode', 'marginRateMode'],
   );
 
-  const floating = container
-    ? readBoolean([container], ['floating', 'is_floating', 'isFloating'])
+  const floating = containerRecords
+    ? readBoolean(containerRecords, ['floating', 'is_floating', 'isFloating'])
     : readBoolean(records, ['margin_rates_floating', 'marginRatesFloating']);
 
   const mode = explicitMode ?? (floating === null ? null : floating ? 'floating' : 'fixed');
   const basis = readMarginRateDescriptor(
-    container,
+    containerRecords,
     [
       'basis',
       'margin_basis',
@@ -1059,16 +1201,16 @@ const buildMarginRateSection = (
   );
 
   const currency = readMarginRateDescriptor(
-    container,
+    containerRecords,
     ['currency', 'currency_code', 'currencyCode', 'margin_currency', 'marginCurrency'],
     records,
     ['margin_rates_currency', 'marginRatesCurrency', 'margin_rate_currency', 'marginRateCurrency'],
   );
 
   const rawAsOf =
-    (container
+    (containerRecords
       ? readRaw(
-          [container],
+          containerRecords,
           [
             'as_of',
             'asOf',
@@ -1091,8 +1233,13 @@ const buildMarginRateSection = (
       'marginRatesEffectiveAt',
     ]);
 
-  // Collect all margin rows and infer a single shared currency if every row agrees.
-  let rates = collectMarginRates(value, 'Rate', currency);
+  // Collect all margin rows (capped at MAX_SPEC_SECTION_ITEMS) and infer a single shared currency if every row agrees.
+  const acc: { items: SymbolSpecificationMarginRate[]; truncatedCount: number } = {
+    items: [],
+    truncatedCount: 0,
+  };
+  collectMarginRatesInto(value, 'Rate', currency, acc);
+  let rates = acc.items;
   if (rates.length === 0) {
     const flatOrderCols: ReadonlyArray<readonly [string, string, string]> = [
       ['Buy', 'margin_rate_buy', 'margin_rate_maintenance_buy'],
@@ -1134,6 +1281,7 @@ const buildMarginRateSection = (
       resolvedCurrency === currency
         ? rates
         : rates.map(rate => ({ ...rate, currency: rate.currency ?? resolvedCurrency })),
+    truncatedCount: acc.truncatedCount,
     mode,
     basis,
     currency: resolvedCurrency,
@@ -1186,9 +1334,10 @@ const buildCommissionTier = (value: unknown): SymbolSpecificationCommissionTier 
 
 // Builds grouped commission schedules from structured schedule arrays/objects,
 // falling back to a single flat `commission_per_lot` field if present.
+// Capped at MAX_SPEC_SECTION_ITEMS tiers total so pathological payloads stay bounded.
 const buildCommissionSchedules = (
-  records: readonly Record<string, unknown>[],
-): SymbolSpecificationCommissionSchedule[] => {
+  records: readonly IndexedSpecificationRecord[],
+): { schedules: SymbolSpecificationCommissionSchedule[]; truncatedCount: number } => {
   const raw = readRaw(records, [
     'commission_schedules',
     'commissionSchedules',
@@ -1198,27 +1347,55 @@ const buildCommissionSchedules = (
   ]);
 
   const scheduleValues = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
-  const schedules = scheduleValues.flatMap((entry, index) => {
+  const schedules: SymbolSpecificationCommissionSchedule[] = [];
+  let totalTiers = 0;
+  let truncatedCount = 0;
+
+  for (let index = 0; index < scheduleValues.length; index += 1) {
+    const entry = scheduleValues[index];
     const record = asRecord(entry);
     if (!record) {
       const tier = buildCommissionTier(entry);
-      return tier ? [{ title: 'Commission', description: null, tiers: [tier] }] : [];
+      if (tier) {
+        if (totalTiers < MAX_SPEC_SECTION_ITEMS) {
+          schedules.push({ title: 'Commission', description: null, tiers: [tier] });
+          totalTiers += 1;
+        } else {
+          truncatedCount += 1;
+        }
+      }
+      continue;
     }
 
     const nested = record.tiers ?? record.ranges ?? record.rows ?? record.entries;
     const tierValues = Array.isArray(nested) ? nested : nested === undefined ? [record] : [nested];
-    const tiers = tierValues.flatMap(tierValue => {
+    const tiers: SymbolSpecificationCommissionTier[] = [];
+    for (let t = 0; t < tierValues.length; t += 1) {
+      const tierValue = tierValues[t];
       if (Array.isArray(tierValue)) {
-        return tierValue
-          .map(buildCommissionTier)
-          .filter((tier): tier is SymbolSpecificationCommissionTier => Boolean(tier));
+        for (let k = 0; k < tierValue.length; k += 1) {
+          const tier = buildCommissionTier(tierValue[k]);
+          if (!tier) continue;
+          if (totalTiers < MAX_SPEC_SECTION_ITEMS) {
+            tiers.push(tier);
+            totalTiers += 1;
+          } else {
+            truncatedCount += 1;
+          }
+        }
+      } else {
+        const tier = buildCommissionTier(tierValue);
+        if (!tier) continue;
+        if (totalTiers < MAX_SPEC_SECTION_ITEMS) {
+          tiers.push(tier);
+          totalTiers += 1;
+        } else {
+          truncatedCount += 1;
+        }
       }
+    }
 
-      const tier = buildCommissionTier(tierValue);
-      return tier ? [tier] : [];
-    });
-
-    if (tiers.length === 0) return [];
+    if (tiers.length === 0) continue;
     const title =
       displayScalar(record.title ?? record.name ?? record.label) ??
       (index === 0 ? 'Commission' : `Commission ${index + 1}`);
@@ -1233,20 +1410,24 @@ const buildCommissionSchedules = (
       .map(part => titleCase(part).toLowerCase())
       .join(', ');
 
-    return [{ title, description: explicitDescription ?? (descriptor || null), tiers }];
-  });
+    schedules.push({ title, description: explicitDescription ?? (descriptor || null), tiers });
+  }
 
-  if (schedules.length > 0) return schedules;
+  if (schedules.length > 0) return { schedules, truncatedCount };
   const scalar = readRaw(records, ['commission', 'commission_per_lot', 'commissionPerLot']);
   const tier = buildCommissionTier(scalar);
 
-  return tier ? [{ title: 'Commission', description: null, tiers: [tier] }] : [];
+  return {
+    schedules: tier ? [{ title: 'Commission', description: null, tiers: [tier] }] : [],
+    truncatedCount: 0,
+  };
 };
 
-// Parses paired spread-margin definitions (Leg A vs Leg B with optional margin rule).
+// Parses paired spread-margin definitions (Leg A vs Leg B with optional margin rule),
+// capped at MAX_SPEC_SECTION_ITEMS entries.
 const buildMarginSpreads = (
-  records: readonly Record<string, unknown>[],
-): SymbolSpecificationMarginSpread[] => {
+  records: readonly IndexedSpecificationRecord[],
+): { spreads: SymbolSpecificationMarginSpread[]; truncatedCount: number } => {
   const raw = readRaw(records, [
     'margin_spreads',
     'marginSpreads',
@@ -1264,9 +1445,12 @@ const buildMarginSpreads = (
         ? container.entries
         : [];
 
-  return values.flatMap((entry, index) => {
-    const record = asRecord(entry);
-    if (!record) return [];
+  const spreads: SymbolSpecificationMarginSpread[] = [];
+  let truncatedCount = 0;
+
+  for (let index = 0; index < values.length; index += 1) {
+    const record = asRecord(values[index]);
+    if (!record) continue;
     const legA = displayList(
       record.leg_a ?? record.legA ?? record.a ?? record.first_leg ?? record.firstLeg,
     );
@@ -1275,7 +1459,12 @@ const buildMarginSpreads = (
       record.leg_b ?? record.legB ?? record.b ?? record.second_leg ?? record.secondLeg,
     );
 
-    if (!legA || !legB) return [];
+    if (!legA || !legB) continue;
+    if (spreads.length >= MAX_SPEC_SECTION_ITEMS) {
+      truncatedCount += 1;
+      continue;
+    }
+
     const explicitMargin = displayScalar(
       record.margin_display ?? record.marginDisplay ?? record.margin,
     );
@@ -1295,18 +1484,18 @@ const buildMarginSpreads = (
         ? [initial ?? '', maintenance ?? '', currency].filter(Boolean).join(' / ')
         : null;
 
-    return [
-      {
-        name: displayScalar(record.name ?? record.label ?? record.title) ?? `Spread ${index + 1}`,
-        legA,
-        legB,
-        margin:
-          explicitMargin ??
-          ([marginType ? titleCase(marginType) : null, valuesText].filter(Boolean).join(': ') ||
-            null),
-      },
-    ];
-  });
+    spreads.push({
+      name: displayScalar(record.name ?? record.label ?? record.title) ?? `Spread ${index + 1}`,
+      legA,
+      legB,
+      margin:
+        explicitMargin ??
+        ([marginType ? titleCase(marginType) : null, valuesText].filter(Boolean).join(': ') ||
+          null),
+    });
+  }
+
+  return { spreads, truncatedCount };
 };
 
 // Standard MT5-compatible numeric codes for how profit and margin are calculated.
@@ -1345,7 +1534,7 @@ const SWAP_MODES: Readonly<Record<number, string>> = {
 // Resolves the swap calculation unit (for example "In points" or the concrete
 // currency code like "USD" when the broker specifies currency-based swaps).
 const readSwapMode = (
-  records: readonly Record<string, unknown>[],
+  records: readonly IndexedSpecificationRecord[],
   currencies: {
     base: string | null;
     margin: string | null;
@@ -1393,7 +1582,7 @@ const readSwapMode = (
 };
 
 // Reads which day of the week charges the 3-day rollover swap (often Wednesday).
-const readSwapRolloverDay = (records: readonly Record<string, unknown>[]): string | null => {
+const readSwapRolloverDay = (records: readonly IndexedSpecificationRecord[]): string | null => {
   const value = readRaw(records, [
     'swap_rollover3days',
     'swapRollover3Days',
@@ -1424,47 +1613,48 @@ const readSwapRolloverDay = (records: readonly Record<string, unknown>[]): strin
 // Extracts a clean human-readable description (for example "Euro vs US Dollar")
 // while filtering out placeholders that just repeat the raw ticker code.
 const readSpecificationDescription = (
-  records: readonly Record<string, unknown>[],
+  records: readonly IndexedSpecificationRecord[],
 ): string | null => {
   const symbolFromRecords = readString(records, ['symbol', 'id']) ?? '';
   const keys = ['description', 'display_name', 'displayName', 'full_name', 'fullName'] as const;
-  const normalizedKeys = new Set(keys.map(normalizeSpecificationKey));
 
-  for (const record of records) {
+  for (let i = 0; i < records.length; i += 1) {
+    const { raw, normalized } = records[i];
     const recordSymbol =
-      typeof record.symbol === 'string' && record.symbol.trim()
-        ? record.symbol.trim()
+      typeof raw.symbol === 'string' && raw.symbol.trim()
+        ? raw.symbol.trim()
         : symbolFromRecords;
 
-    for (const key of keys) {
-      const value = record[key];
+    for (let k = 0; k < keys.length; k += 1) {
+      const value = raw[keys[k]];
       if (typeof value !== 'string') continue;
-      const normalized = normalizeSymbolDescriptionText(recordSymbol, value);
-      if (normalized) return normalized;
+      const result = normalizeSymbolDescriptionText(recordSymbol, value);
+      if (result) return result;
     }
 
-    for (const [key, value] of Object.entries(record)) {
-      if (typeof value !== 'string' || !normalizedKeys.has(normalizeSpecificationKey(key))) {
-        continue;
-      }
-
-      const normalized = normalizeSymbolDescriptionText(recordSymbol, value);
-      if (normalized) return normalized;
+    for (let k = 0; k < keys.length; k += 1) {
+      const value = normalized.get(normalizeSpecificationKey(keys[k]));
+      if (typeof value !== 'string') continue;
+      const result = normalizeSymbolDescriptionText(recordSymbol, value);
+      if (result) return result;
     }
 
-    if (recordSymbol && typeof record.name === 'string') {
-      const normalized = normalizeSymbolDescriptionText(recordSymbol, record.name);
-      if (normalized) return normalized;
+    if (recordSymbol && typeof raw.name === 'string') {
+      const result = normalizeSymbolDescriptionText(recordSymbol, raw.name);
+      if (result) return result;
     }
   }
 
   return null;
 };
 
-// Master normalizer: converts any broker's raw instrument specification payload
-// into one predictable SymbolSpecificationSnapshot. Fallback catalog metadata is
-// only used for identity fields (description and webpage URL), never for trading rules.
-export const buildSymbolSpecificationSnapshot = (
+const NO_SPEC_OBJECT_SENTINEL: object = Object.freeze({});
+const snapshotCacheByInstrument = new WeakMap<
+  object,
+  WeakMap<object, SymbolSpecificationSnapshot>
+>();
+
+const buildUncachedSymbolSpecificationSnapshot = (
   instrument?: unknown,
   fallbackInstrument?: unknown,
 ): SymbolSpecificationSnapshot => {
@@ -1529,6 +1719,8 @@ export const buildSymbolSpecificationSnapshot = (
   const rawStartTime = readRaw(records, ['start_time', 'startTime']);
   const rawExpirationTime = readRaw(records, ['expiration_time', 'expirationTime']);
   const marginRateSection = buildMarginRateSection(records);
+  const commissionSection = buildCommissionSchedules(records);
+  const marginSpreadSection = buildMarginSpreads(records);
   const baseCurrency = readString(records, [
     'currency_base',
     'currencyBase',
@@ -1865,20 +2057,103 @@ export const buildSymbolSpecificationSnapshot = (
       'underlyingSymbol',
     ]),
     optionStrike: readNumber(records, ['option_strike', 'optionStrike']),
-    commissionSchedules: buildCommissionSchedules(records),
-    marginSpreads: buildMarginSpreads(records),
+    commissionSchedules: commissionSection.schedules,
+    marginSpreads: marginSpreadSection.spreads,
+    ...(marginRateSection.truncatedCount > 0
+      ? { marginRatesTruncatedCount: marginRateSection.truncatedCount }
+      : {}),
+    ...(commissionSection.truncatedCount > 0
+      ? { commissionSchedulesTruncatedCount: commissionSection.truncatedCount }
+      : {}),
+    ...(marginSpreadSection.truncatedCount > 0
+      ? { marginSpreadsTruncatedCount: marginSpreadSection.truncatedCount }
+      : {}),
   };
+};
+
+export const EMPTY_SPECIFICATION_SNAPSHOT: SymbolSpecificationSnapshot =
+  buildUncachedSymbolSpecificationSnapshot(undefined, undefined);
+
+// Master normalizer: converts any broker's raw instrument specification payload
+// into one predictable SymbolSpecificationSnapshot. WeakMap-cached by
+// (instrument, fallbackInstrument) object identity so prefetched & repeated opens
+// avoid recomputing the snapshot.
+export const buildSymbolSpecificationSnapshot = (
+  instrument?: unknown,
+  fallbackInstrument?: unknown,
+): SymbolSpecificationSnapshot => {
+  const instObj = asRecord(instrument);
+  const fallbackObj = asRecord(fallbackInstrument);
+  if (!instObj && !fallbackObj) {
+    return EMPTY_SPECIFICATION_SNAPSHOT;
+  }
+
+  const primaryKey: object = instObj ?? NO_SPEC_OBJECT_SENTINEL;
+  const secondaryKey: object = fallbackObj ?? NO_SPEC_OBJECT_SENTINEL;
+  let byFallback = snapshotCacheByInstrument.get(primaryKey);
+  const cached = byFallback?.get(secondaryKey);
+  if (cached) return cached;
+
+  const built = buildUncachedSymbolSpecificationSnapshot(instrument, fallbackInstrument);
+  if (!byFallback) {
+    byFallback = new WeakMap();
+    snapshotCacheByInstrument.set(primaryKey, byFallback);
+  }
+  byFallback.set(secondaryKey, built);
+  return built;
+};
+
+const specNumberFormatterCache = new Map<number, Intl.NumberFormat>();
+const specGroupedFormatterCache = new Map<string, Intl.NumberFormat>();
+let cachedSpecDateFormatter: Intl.DateTimeFormat | null = null;
+
+const getSpecNumberFormatter = (maximumFractionDigits: number): Intl.NumberFormat => {
+  let formatter = specNumberFormatterCache.get(maximumFractionDigits);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', {
+      useGrouping: false,
+      maximumFractionDigits,
+    });
+    specNumberFormatterCache.set(maximumFractionDigits, formatter);
+  }
+  return formatter;
+};
+
+const getSpecGroupedNumberFormatter = (
+  minimumFractionDigits: number,
+  maximumFractionDigits: number,
+): Intl.NumberFormat => {
+  const key = `${minimumFractionDigits}:${maximumFractionDigits}`;
+  let formatter = specGroupedFormatterCache.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', {
+      useGrouping: true,
+      minimumFractionDigits,
+      maximumFractionDigits,
+    });
+    specGroupedFormatterCache.set(key, formatter);
+  }
+  return formatter;
+};
+
+const getSpecDateFormatter = (): Intl.DateTimeFormat => {
+  if (!cachedSpecDateFormatter) {
+    cachedSpecDateFormatter = new Intl.DateTimeFormat('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  }
+  return cachedSpecDateFormatter;
 };
 
 // Formats a plain decimal number without thousands commas (used for lot steps,
 // stop levels, and raw contract decimals).
 export const formatSpecNumber = (value: number | null, maximumFractionDigits = 12): string | null =>
-  value === null
-    ? null
-    : new Intl.NumberFormat('en-US', {
-        useGrouping: false,
-        maximumFractionDigits,
-      }).format(value);
+  value === null ? null : getSpecNumberFormatter(maximumFractionDigits).format(value);
 
 // Formats a number with thousands commas and optional fixed decimals (used for
 // large contract sizes and margin rate columns).
@@ -1889,11 +2164,7 @@ export const formatSpecGroupedNumber = (
 ): string | null =>
   value === null
     ? null
-    : new Intl.NumberFormat('en-US', {
-        useGrouping: true,
-        minimumFractionDigits,
-        maximumFractionDigits,
-      }).format(value);
+    : getSpecGroupedNumberFormatter(minimumFractionDigits, maximumFractionDigits).format(value);
 
 // Formats a Unix timestamp (seconds or milliseconds) or ISO date string into a
 // compact 24-hour date-time label (for example "Nov 19, 2026, 14:30").
@@ -1911,14 +2182,7 @@ export const formatSpecDate = (value: number | string | null): string | null => 
   // Values above 1e12 are already milliseconds; smaller positive values are Unix seconds.
   const timestamp = numeric > 1_000_000_000_000 ? numeric : numeric * 1000;
 
-  return new Intl.DateTimeFormat('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date(timestamp));
+  return getSpecDateFormatter().format(new Date(timestamp));
 };
 
 // Formats the symbol's Spread row (either "floating" for variable spreads, the
@@ -1961,35 +2225,45 @@ export const formatSpecContractSize = (snapshot: SymbolSpecificationSnapshot): s
   return `${formatted}${unit ? ` ${unit}` : ''}`;
 };
 
+const PUBLIC_SPEC_VOLATILE_KEYS = [
+  'bid',
+  'ask',
+  'last',
+  'spread',
+  'open',
+  'high',
+  'low',
+  'close',
+  'volume',
+  'dailyChange',
+  'daily_change',
+  'time',
+  'timestamp',
+  'has_quote',
+  'hasQuote',
+] as const;
+
+const publicSpecificationSourceCache = new WeakMap<object, Record<string, unknown>>();
+
 // Strips volatile live quote fields (bid, ask, last, spread, OHLC, timestamps)
 // from a cached catalog object so only static contract properties remain when
-// used as a guest/fallback specification source.
+// used as a guest/fallback specification source. WeakMap-cached by source identity.
 export const getPublicSpecificationSource = (instrument: unknown): unknown => {
   if (!instrument || typeof instrument !== 'object' || Array.isArray(instrument)) return instrument;
   const brokerSpec = (instrument as Record<string, unknown>).brokerSpecification;
   const source =
     brokerSpec && typeof brokerSpec === 'object' && !Array.isArray(brokerSpec)
-      ? brokerSpec
-      : instrument;
+      ? (brokerSpec as Record<string, unknown>)
+      : (instrument as Record<string, unknown>);
 
-  const specification = { ...(source as Record<string, unknown>) };
-  [
-    'bid',
-    'ask',
-    'last',
-    'spread',
-    'open',
-    'high',
-    'low',
-    'close',
-    'volume',
-    'dailyChange',
-    'daily_change',
-    'time',
-    'timestamp',
-    'has_quote',
-    'hasQuote',
-  ].forEach(key => delete specification[key]);
+  const cached = publicSpecificationSourceCache.get(source);
+  if (cached) return cached;
 
+  const specification = { ...source };
+  for (let i = 0; i < PUBLIC_SPEC_VOLATILE_KEYS.length; i += 1) {
+    delete specification[PUBLIC_SPEC_VOLATILE_KEYS[i]];
+  }
+
+  publicSpecificationSourceCache.set(source, specification);
   return specification;
 };

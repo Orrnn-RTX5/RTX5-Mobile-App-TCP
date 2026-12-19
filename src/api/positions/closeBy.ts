@@ -221,20 +221,46 @@ export async function executeCloseByMultiple(
       let totalProfit = 0;
       let firstError: unknown = null;
 
-      // Play at most one close confirmation sound across the entire sequential pair fallback.
+      // Play at most one close confirmation sound across the bounded-concurrency pair fallback.
+      const CLOSE_BY_FALLBACK_CONCURRENCY = 2;
       const releaseSoundBatch = beginTradeSoundBatch('close');
+      type PairFallbackOutcome =
+        | { ok: true; singleRes: CloseByResponse }
+        | { ok: false; error: unknown };
+      const outcomes = new Array<PairFallbackOutcome>(validFallbackPairs.length);
       try {
-        for (const pair of validFallbackPairs) {
-          try {
-            const singleRes = await executeCloseBy(
-              {
-                account_login: body.account_login,
-                ticket: pair.ticket,
-                other_ticket: pair.other_ticket,
-              },
-              options,
-            );
+        let nextIndex = 0;
+        const workerCount = Math.min(CLOSE_BY_FALLBACK_CONCURRENCY, validFallbackPairs.length);
+        const workers = Array.from({ length: workerCount }, async () => {
+          while (true) {
+            const pairIndex = nextIndex;
+            nextIndex += 1;
+            if (pairIndex >= validFallbackPairs.length) return;
+            const pair = validFallbackPairs[pairIndex];
+            try {
+              const singleRes = await executeCloseBy(
+                {
+                  account_login: body.account_login,
+                  ticket: pair.ticket,
+                  other_ticket: pair.other_ticket,
+                },
+                options,
+              );
+              outcomes[pairIndex] = { ok: true, singleRes };
+            } catch (pairError) {
+              outcomes[pairIndex] = { ok: false, error: pairError };
+            }
+          }
+        });
+        await Promise.all(workers);
+
+        // Merge outcomes in original pair order for deterministic closed/remaining ticket lists.
+        for (let i = 0; i < validFallbackPairs.length; i += 1) {
+          const pair = validFallbackPairs[i];
+          const outcome = outcomes[i];
+          if (outcome?.ok) {
             closedPairs += 1;
+            const { singleRes } = outcome;
             if (Array.isArray(singleRes.closed_tickets) && singleRes.closed_tickets.length > 0) {
               singleRes.closed_tickets.forEach((id) => closedTickets.add(id));
             } else {
@@ -247,9 +273,9 @@ export async function executeCloseByMultiple(
             if (typeof singleRes.profit === 'number' && Number.isFinite(singleRes.profit)) {
               totalProfit += singleRes.profit;
             }
-          } catch (pairError) {
+          } else {
             if (!firstError) {
-              firstError = pairError;
+              firstError = outcome?.error ?? null;
             }
             remainingTickets.add(pair.ticket);
             remainingTickets.add(pair.other_ticket);

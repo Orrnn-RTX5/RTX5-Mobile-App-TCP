@@ -1055,15 +1055,17 @@ const placeMarketOrderAttempt = async (
         break;
       }
 
-      // Refused: log it and remember it.
-      logOrderDiagnostic(
-        '[RTX5 Order] attempt failed',
-        JSON.stringify({
-          symbol: candidate,
-          status: attempt.status,
-          body: attempt.body,
-        }),
-      );
+      // Refused: log it (only serialize when diagnostics are enabled) and remember it.
+      if (ORDER_DIAGNOSTICS_ENABLED) {
+        logOrderDiagnostic(
+          '[RTX5 Order] attempt failed',
+          JSON.stringify({
+            symbol: candidate,
+            status: attempt.status,
+            body: attempt.body,
+          }),
+        );
+      }
 
       lastBad = attempt;
 
@@ -1087,14 +1089,16 @@ const placeMarketOrderAttempt = async (
           accepted = attempt;
           logOrderDiagnostic('[RTX5 Order] symbol accepted after /instruments fallback:', catalogSymbol);
         } else {
-          logOrderDiagnostic(
-            '[RTX5 Order] /instruments fallback failed',
-            JSON.stringify({
-              symbol: catalogSymbol,
-              status: attempt.status,
-              body: attempt.body,
-            }),
-          );
+          if (ORDER_DIAGNOSTICS_ENABLED) {
+            logOrderDiagnostic(
+              '[RTX5 Order] /instruments fallback failed',
+              JSON.stringify({
+                symbol: catalogSymbol,
+                status: attempt.status,
+                body: attempt.body,
+              }),
+            );
+          }
 
           lastBad = attempt;
         }

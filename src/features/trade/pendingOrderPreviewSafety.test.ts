@@ -190,6 +190,8 @@ test('retained quote-strip callbacks and scheduled execution recheck the latest 
       let scheduled: (() => unknown) | undefined;
       const executeTrade = evaluate(execute.getText(file), {
         executionDisabledRef,
+        isLiveTradingBlockedByReplay: () => false,
+        REPLAY_TRADING_DISABLED_TOOLTIP: 'Trading is disabled during replay',
         getChartTradeAction: (actionSide: string) => ({ side: actionSide }),
         useUserPreferences: { getState: () => ({ chartSymbol: 'EURUSD' }) },
         resolveSymbolExecutionOwnership: () => true,
@@ -199,6 +201,8 @@ test('retained quote-strip callbacks and scheduled execution recheck the latest 
 
       const handleTrade = evaluate(handle.getText(file), {
         executionDisabledRef, executeTrade, variant: 'compact',
+        isLiveTradingBlockedByReplay: () => false,
+        REPLAY_TRADING_DISABLED_TOOLTIP: 'Trading is disabled during replay',
         markTradeIntent: () => effects.push('intent'),
         runCriticalTradeAction: (_label: string, action: () => unknown) => { scheduled = action; },
       });
@@ -241,7 +245,7 @@ test('compact and expanded quote-strip buttons remove press callbacks while bloc
   const presses: ts.JsxAttribute[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isJsxAttribute(node) && node.name.getText(file) === 'onPress'
-      && node.getText(file).includes('handleTrade(')) presses.push(node);
+      && /(?:handleTrade\(|handleSellPress|handleBuyPress)/.test(node.getText(file))) presses.push(node);
 
     ts.forEachChild(node, visit);
   };
@@ -255,10 +259,16 @@ test('compact and expanded quote-strip buttons remove press callbacks while bloc
       throw new Error('Expected JSX expression onPress');
     }
     const expression = init.expression.getText(file);
-    assert.equal(evaluate(expression, { tradeButtonDisabled: true, tradeBlocked: true }), undefined);
+    assert.equal(evaluate(expression, {
+      tradeButtonDisabled: true, tradeBlocked: true,
+      handleSellPress: () => {}, handleBuyPress: () => {},
+    }), undefined);
     let invokedSide = '';
     const callback = evaluate(expression, {
-      tradeButtonDisabled: false, tradeBlocked: false, handleTrade: (side: string) => { invokedSide = side; },
+      tradeButtonDisabled: false, tradeBlocked: false,
+      handleTrade: (side: string) => { invokedSide = side; },
+      handleSellPress: () => { invokedSide = 'sell'; },
+      handleBuyPress: () => { invokedSide = 'buy'; },
     });
 
     callback();

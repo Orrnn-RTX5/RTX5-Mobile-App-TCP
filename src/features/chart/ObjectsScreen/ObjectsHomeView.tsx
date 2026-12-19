@@ -32,7 +32,7 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
  */
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
-import { Text, View } from 'react-native';
+import { FlatList, Platform, Text, View, useWindowDimensions, type ListRenderItem, type StyleProp, type ViewStyle } from 'react-native';
 import { TvText, TvTrendLine } from '../components/ChartToolbarIcons';
 import type { ChartDrawingKind, PersistedChartDrawing } from '../drawingPersistence';
 import {
@@ -42,6 +42,126 @@ import {
 } from './drawingMeta';
 import { ActionRow, ToggleRow } from './rows';
 import type { ObjectsScreenStyles } from './styles';
+
+// Guard React.memo for VM sandbox source tests where `react` is stubbed as `{}`.
+const safeMemo: typeof React.memo =
+  typeof React?.memo === 'function'
+    ? React.memo
+    : (((component: any) => component) as typeof React.memo);
+
+// Fixed row height matching `styles.objectRow.minHeight` (70) for O(1) FlatList getItemLayout.
+const OBJECT_ROW_ITEM_HEIGHT = 70;
+
+const extractDrawingRowKey = (item: DisplayDrawing) => item.id;
+
+const getDrawingRowItemLayout = (_data: ArrayLike<DisplayDrawing> | null | undefined, index: number) => ({
+  length: OBJECT_ROW_ITEM_HEIGHT,
+  offset: OBJECT_ROW_ITEM_HEIGHT * index,
+  index,
+});
+
+const ObjectDrawingRow = safeMemo(function ObjectDrawingRow({
+  drawing,
+  isFirst,
+  isLast,
+  showDivider,
+  virtualized,
+  isDark,
+  styles,
+  t,
+  onSelectDrawing,
+}: {
+  drawing: DisplayDrawing;
+  isFirst: boolean;
+  isLast: boolean;
+  showDivider: boolean;
+  virtualized: boolean;
+  isDark: boolean;
+  styles: ObjectsScreenStyles;
+  t: Translate;
+  onSelectDrawing: (drawingId: string) => void;
+}) {
+  // Icon and colour of the tool (a grey trend line icon for old name-only drawings).
+  const meta = drawing.kind ? DRAWING_TOOL_META[drawing.kind] : null;
+  const Icon = meta?.Icon ?? TvTrendLine;
+  const accent = meta?.accent ?? '#64748B';
+
+  const handlePress = React.useCallback(
+    () => onSelectDrawing(drawing.id),
+    [drawing.id, onSelectDrawing],
+  );
+
+  const rowContent = (
+    <>
+      {/* Tapping a row opens the actions for that drawing. */}
+      <Pressable
+        style={({ pressed }) => [styles.objectRow, pressed && styles.rowPressed]}
+        onPress={handlePress}
+      >
+        {/* Left side: tool icon, drawing name and description. */}
+        <View style={styles.rowLeft}>
+          <View style={[styles.rowIconWrap, { backgroundColor: `${accent}18` }]}>
+            <Icon color={accent} />
+          </View>
+          <View style={styles.rowCopy}>
+            <Text style={styles.rowTitle} numberOfLines={1} maxFontSizeMultiplier={1.35}>{drawing.label}</Text>
+            <Text style={styles.rowSubtitle} numberOfLines={1} maxFontSizeMultiplier={1.35}>{drawing.description}</Text>
+          </View>
+        </View>
+
+        {/* Right side: "Hidden" and "Locked" pills when they apply. */}
+        <View style={styles.objectRowRight}>
+          {drawing.hidden ? (
+            <View style={styles.hiddenPill}>
+              <Text style={styles.hiddenPillText} maxFontSizeMultiplier={1.35}>{t('Hidden')}</Text>
+            </View>
+          ) : null}
+          {drawing.locked ? (
+            <View style={styles.lockedPill}>
+              <Text style={styles.lockedPillText} maxFontSizeMultiplier={1.35}>{t('Locked')}</Text>
+            </View>
+          ) : null}
+
+          {/* State icon: a lock when locked, a crossed eye when hidden, otherwise an open
+              eye. */}
+          <Ionicons
+            name={drawing.locked ? 'lock-closed-outline' : (drawing.hidden ? 'eye-off-outline' : 'eye-outline')}
+            size={18}
+            color={isDark ? '#64748B' : '#94A3B8'}
+          />
+
+          {/* Arrow on the right. */}
+          <Ionicons name="chevron-forward" size={18} color={isDark ? '#475569' : '#94A3B8'} />
+        </View>
+      </Pressable>
+
+      {/* A thin divider between rows (not after the last one). */}
+      {showDivider ? <View style={styles.panelDivider} /> : null}
+    </>
+  );
+
+  if (!virtualized) {
+    return rowContent;
+  }
+
+  return (
+    <View
+      style={[
+        styles.panel,
+        {
+          borderTopLeftRadius: isFirst ? 14 : 0,
+          borderTopRightRadius: isFirst ? 14 : 0,
+          borderBottomLeftRadius: isLast ? 14 : 0,
+          borderBottomRightRadius: isLast ? 14 : 0,
+          borderTopWidth: isFirst ? 1 : 0,
+          borderBottomWidth: isLast ? 1 : 0,
+        },
+      ]}
+    >
+      {rowContent}
+    </View>
+  );
+});
 
 // The translate function: gives the text in the user's language.
 type Translate = (key: string) => string;
@@ -79,15 +199,21 @@ export function buildObjectsDisplayDrawings(
   chartWindowScoped: boolean,
   t: Translate,
 ): DisplayDrawing[] {
-  // Normal case: one row per saved drawing.
+  // Normal case: one row per saved drawing, deduplicated by `drawing.id` so list keys never collide.
   if (chartDrawings.length > 0) {
-    return chartDrawings.map((drawing) => {
+    const seenIds = new Set<string>();
+    const rows: DisplayDrawing[] = [];
+    for (const drawing of chartDrawings) {
+      if (!drawing?.id || seenIds.has(drawing.id)) {
+        continue;
+      }
+      seenIds.add(drawing.id);
       const meta = DRAWING_TOOL_META[drawing.kind];
 
       // Text drawings also show their text after the description.
       const extraText = (drawing.kind === 'text' || drawing.kind === 'textLevel') && drawing.text ? ` | ${drawing.text}` : '';
 
-      return {
+      rows.push({
         id: drawing.id,
         label: drawing.label,
         description: `${t(meta.description)}${extraText}`,
@@ -96,27 +222,44 @@ export function buildObjectsDisplayDrawings(
         kind: drawing.kind,
         text: drawing.text,
         supportsVisibility: true,
-      };
-    });
+      });
+    }
+    return rows;
   }
 
   // Old name-only drawings: they cannot be hidden, locked or edited one by one.
-  return (chartWindowScoped ? [] : legacyChartDrawings).map((label) => ({
-    id: label,
-    label,
-    description: t(buildLegacyDrawingDescription(label)),
-    hidden: false,
-    locked: false,
-    kind: null,
-    supportsVisibility: false,
-  }));
+  // Keep `id: label` for the first occurrence and suffix duplicates with `#count` so keys stay unique.
+  const legacyLabels = chartWindowScoped ? [] : legacyChartDrawings;
+  const labelCounts = new Map<string, number>();
+  const usedLegacyIds = new Set<string>();
+  return legacyLabels.map((label) => {
+    const count = (labelCounts.get(label) ?? 0) + 1;
+    labelCounts.set(label, count);
+    let id = count === 1 ? label : `${label}#${count}`;
+    let extra = count;
+    while (usedLegacyIds.has(id)) {
+      extra += 1;
+      id = `${label}#${extra}`;
+    }
+    usedLegacyIds.add(id);
+
+    return {
+      id,
+      label,
+      description: t(buildLegacyDrawingDescription(label)),
+      hidden: false,
+      locked: false,
+      kind: null,
+      supportsVisibility: false,
+    };
+  });
 }
 
 /**
  * The top bar of the Objects page: back arrow, centred title, an action button and a subtitle. The
  * action is "+" (open the Add object list) or a check mark (close the open editor).
  */
-export function ObjectsScreenHeader({
+export const ObjectsScreenHeader = safeMemo(function ObjectsScreenHeader({
   title,
   subtitle,
   action,
@@ -176,13 +319,13 @@ export function ObjectsScreenHeader({
       </Text>
     </View>
   );
-}
+});
 
 /**
  * The three sections of the Objects page: Actions, Controls and the list of drawings ("Main
  * chart"). All taps are sent to the parent through the callback props.
  */
-export function ObjectsHomeSections({
+export const ObjectsHomeSections = safeMemo(function ObjectsHomeSections({
   displayDrawings,
   chartLockAll,
   chartHideAll,
@@ -194,6 +337,8 @@ export function ObjectsHomeSections({
   onSetLockAll,
   onSetHideAll,
   onSelectDrawing,
+  virtualized = false,
+  contentContainerStyle,
 }: {
   displayDrawings: DisplayDrawing[];
   chartLockAll: boolean;
@@ -206,8 +351,16 @@ export function ObjectsHomeSections({
   onSetLockAll: (value: boolean) => void;
   onSetHideAll: (value: boolean) => void;
   onSelectDrawing: (drawingId: string) => void;
+  virtualized?: boolean;
+  contentContainerStyle?: StyleProp<ViewStyle>;
 }) {
-  return (
+  const rawFontScale = typeof useWindowDimensions === 'function' ? useWindowDimensions()?.fontScale : 1;
+  const fontScale = typeof rawFontScale === 'number' && Number.isFinite(rawFontScale) && rawFontScale > 0 ? rawFontScale : 1;
+  const useUniformLayout = fontScale <= 1.05;
+  const handleSelectTextTool = React.useCallback(() => onSelectTool('text'), [onSelectTool]);
+  const handleSelectTextLevelTool = React.useCallback(() => onSelectTool('textLevel'), [onSelectTool]);
+
+  const headerSections = (
     <>
       {/* "Actions" section. */}
       <Text style={styles.sectionLabel}>{t('Actions')}</Text>
@@ -230,7 +383,7 @@ export function ObjectsHomeSections({
           description={t('Place a text label on the chart')}
           accent="#1D4ED8"
           Icon={TvText}
-          onPress={() => onSelectTool('text')}
+          onPress={handleSelectTextTool}
           showDivider
           styles={styles}
           isDark={isDark}
@@ -242,7 +395,7 @@ export function ObjectsHomeSections({
           description={t('Mark a horizontal price level')}
           accent="#2962FF"
           Icon={TvText}
-          onPress={() => onSelectTool('textLevel')}
+          onPress={handleSelectTextLevelTool}
           styles={styles}
           isDark={isDark}
         />
@@ -280,81 +433,92 @@ export function ObjectsHomeSections({
           <Text style={styles.countText}>{displayDrawings.length}</Text>
         </View>
       </View>
+    </>
+  );
+
+  const emptySection = (
+    <View style={[styles.panel, styles.emptyPanel]}>
+      <Ionicons name="layers-outline" size={36} color={isDark ? '#334155' : '#94A3B8'} />
+      <Text style={styles.emptyTitle}>{t('No objects on this chart')}</Text>
+      <Text style={styles.emptySubtitle}>{t('Use Add object or Add text to place a new chart object.')}</Text>
+    </View>
+  );
+
+  const footerSection = displayDrawings.length > 0 ? (
+    <Text style={styles.footerHint}>
+      {t('Tap an object row for rename, lock, clone, hide, or delete.')}
+    </Text>
+  ) : null;
+
+  const drawingCount = displayDrawings.length;
+  const renderVirtualizedRow = React.useCallback<ListRenderItem<DisplayDrawing>>(
+    ({ item, index }) => (
+      <ObjectDrawingRow
+        drawing={item}
+        isFirst={index === 0}
+        isLast={index === drawingCount - 1}
+        showDivider={index < drawingCount - 1}
+        virtualized
+        isDark={isDark}
+        styles={styles}
+        t={t}
+        onSelectDrawing={onSelectDrawing}
+      />
+    ),
+    [drawingCount, isDark, onSelectDrawing, styles, t],
+  );
+
+  if (virtualized) {
+    return (
+      <FlatList
+        data={displayDrawings}
+        keyExtractor={extractDrawingRowKey}
+        renderItem={renderVirtualizedRow}
+        getItemLayout={useUniformLayout ? getDrawingRowItemLayout : undefined}
+        ListHeaderComponent={headerSections}
+        ListEmptyComponent={emptySection}
+        ListFooterComponent={footerSection}
+        contentContainerStyle={contentContainerStyle}
+        keyboardShouldPersistTaps="always"
+        canCancelContentTouches={Platform.OS === 'ios'}
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === 'android' && useUniformLayout}
+      />
+    );
+  }
+
+  return (
+    <>
+      {headerSections}
 
       {/* No drawings yet: show an empty message with a layers icon. */}
       {displayDrawings.length === 0 ? (
-        <View style={[styles.panel, styles.emptyPanel]}>
-          <Ionicons name="layers-outline" size={36} color={isDark ? '#334155' : '#94A3B8'} />
-          <Text style={styles.emptyTitle}>{t('No objects on this chart')}</Text>
-          <Text style={styles.emptySubtitle}>{t('Use Add object or Add text to place a new chart object.')}</Text>
-        </View>
+        emptySection
       ) : (
-        // One row per drawing.
+        // One memoized row per drawing (display-only launch copy inside non-scrolling container).
         <View style={styles.panel}>
-          {displayDrawings.map((drawing, index) => {
-            // Icon and colour of the tool (a grey trend line icon for old name-only drawings).
-            const meta = drawing.kind ? DRAWING_TOOL_META[drawing.kind] : null;
-            const Icon = meta?.Icon ?? TvTrendLine;
-            const accent = meta?.accent ?? '#64748B';
-
-            return (
-              <React.Fragment key={drawing.id}>
-                {/* Tapping a row opens the actions for that drawing. */}
-                <Pressable
-                  style={({ pressed }) => [styles.objectRow, pressed && styles.rowPressed]}
-                  onPress={() => onSelectDrawing(drawing.id)}
-                >
-                  {/* Left side: tool icon, drawing name and description. */}
-                  <View style={styles.rowLeft}>
-                    <View style={[styles.rowIconWrap, { backgroundColor: `${accent}18` }]}>
-                      <Icon color={accent} />
-                    </View>
-                    <View style={styles.rowCopy}>
-                      <Text style={styles.rowTitle} numberOfLines={1}>{drawing.label}</Text>
-                      <Text style={styles.rowSubtitle} numberOfLines={1}>{drawing.description}</Text>
-                    </View>
-                  </View>
-
-                  {/* Right side: "Hidden" and "Locked" pills when they apply. */}
-                  <View style={styles.objectRowRight}>
-                    {drawing.hidden ? (
-                      <View style={styles.hiddenPill}>
-                        <Text style={styles.hiddenPillText}>{t('Hidden')}</Text>
-                      </View>
-                    ) : null}
-                    {drawing.locked ? (
-                      <View style={styles.lockedPill}>
-                        <Text style={styles.lockedPillText}>{t('Locked')}</Text>
-                      </View>
-                    ) : null}
-
-                    {/* State icon: a lock when locked, a crossed eye when hidden, otherwise an open
-                        eye. */}
-                    <Ionicons
-                      name={drawing.locked ? 'lock-closed-outline' : (drawing.hidden ? 'eye-off-outline' : 'eye-outline')}
-                      size={18}
-                      color={isDark ? '#64748B' : '#94A3B8'}
-                    />
-
-                    {/* Arrow on the right. */}
-                    <Ionicons name="chevron-forward" size={18} color={isDark ? '#475569' : '#94A3B8'} />
-                  </View>
-                </Pressable>
-
-                {/* A thin divider between rows (not after the last one). */}
-                {index < displayDrawings.length - 1 ? <View style={styles.panelDivider} /> : null}
-              </React.Fragment>
-            );
-          })}
+          {displayDrawings.map((drawing, index) => (
+            <ObjectDrawingRow
+              key={drawing.id}
+              drawing={drawing}
+              isFirst={index === 0}
+              isLast={index === drawingCount - 1}
+              showDivider={index < drawingCount - 1}
+              virtualized={false}
+              isDark={isDark}
+              styles={styles}
+              t={t}
+              onSelectDrawing={onSelectDrawing}
+            />
+          ))}
         </View>
       )}
 
       {/* Hint under the list, only when there are drawings. */}
-      {displayDrawings.length > 0 ? (
-        <Text style={styles.footerHint}>
-          {t('Tap an object row for rename, lock, clone, hide, or delete.')}
-        </Text>
-      ) : null}
+      {footerSection}
     </>
   );
-}
+});

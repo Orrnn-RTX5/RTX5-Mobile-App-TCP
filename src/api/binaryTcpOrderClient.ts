@@ -42,11 +42,67 @@ import { interactionLifecycle } from '../utils/interactionLifecycle';
 import {
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
+  subscribeTimedFetchLifecycle,
   timedFetch,
 } from '../utils/apiLatency';
 
 // Tier-1 Bar Replay kill-switch: must throw immediately so callers never fall back to HTTP during replay
 import { assertLiveOrdersAllowed } from '../features/bar-replay/liveOrderGuard';
+
+// Lazy AppState shape used only to check background state without a top-level react-native import
+type LazyBinaryOrderAppState = {
+  currentState?: string;
+};
+
+let cachedBinaryOrderAppState: LazyBinaryOrderAppState | null | undefined;
+
+const loadBinaryOrderAppStateSafe = (): LazyBinaryOrderAppState | null => {
+  if (cachedBinaryOrderAppState !== undefined) {
+    return cachedBinaryOrderAppState;
+  }
+  try {
+    // Lazy require keeps pure-Node binary order tests free of react-native imports.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as { AppState?: LazyBinaryOrderAppState };
+    cachedBinaryOrderAppState = rn?.AppState ?? null;
+  } catch {
+    cachedBinaryOrderAppState = null;
+  }
+  return cachedBinaryOrderAppState;
+};
+
+/**
+ * Returns true when binary order work must not open or write to the persistent
+ * fast-lane WebSocket because the app is background-suspended or quiesced for
+ * an OTA reload. Checking this first keeps a reclaimed background socket from
+ * being written to after iOS suspends the app.
+ */
+export function isBinaryOrderLifecycleSuspended(): boolean {
+  if (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced()) {
+    return true;
+  }
+  const AppState = loadBinaryOrderAppStateSafe();
+  return AppState?.currentState === 'background';
+}
+
+let binaryOrderLifecycleSubscribed = false;
+
+// Subscribes once, on first fast-lane use, so background suspension or OTA
+// quiesce immediately resets any open fast-lane socket and fails pending
+// requests fast for HTTP fallback or caller retry.
+const ensureBinaryOrderLifecycleSubscription = (): void => {
+  if (binaryOrderLifecycleSubscribed) return;
+  binaryOrderLifecycleSubscribed = true;
+  try {
+    subscribeTimedFetchLifecycle(() => {
+      if (isBinaryOrderLifecycleSuspended()) {
+        resetBinaryOrderFastLaneSocket();
+      }
+    });
+  } catch {
+    binaryOrderLifecycleSubscribed = false;
+  }
+};
 
 // Fixed byte length of the 0x38 request header before the JWT token trailer
 export const BINARY_ORDER_REQ_HEADER_SIZE = 128;
@@ -476,9 +532,10 @@ export function buildBinaryOrderExtrasTrailer(req: BinaryOrderFastRequestInput):
 export function encodeBinaryOrderFastReq(
   req: BinaryOrderFastRequestInput,
   rawToken: string,
+  precomputedExtrasTrailer?: Uint8Array,
 ): Uint8Array {
   const { tokenBytes } = getCachedTokenUtf8(rawToken);
-  const extrasTrailer = buildBinaryOrderExtrasTrailer(req);
+  const extrasTrailer = precomputedExtrasTrailer ?? buildBinaryOrderExtrasTrailer(req);
   const totalLen = BINARY_ORDER_REQ_HEADER_SIZE + 2 + tokenBytes.byteLength + extrasTrailer.byteLength;
   const buf = new Uint8Array(totalLen);
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -663,6 +720,11 @@ type NativeBinaryWebSocketConstructor = new (
 // send an auto-generated non-loopback Origin, while keeping standard 1-arg
 // construction on web browsers and pure-Node test doubles.
 const openBinaryOrderWebSocket = (wsUrl: string): WebSocket => {
+  // Never dial a new fast-lane socket while lifecycle-suspended; getOrOpen
+  // treats this throw as unavailable and fails pending work fast.
+  if (isBinaryOrderLifecycleSuspended()) {
+    throw new Error('binary order fast lane suspended');
+  }
   const isNativeRnWebSocket =
     typeof document === 'undefined' &&
     typeof WebSocket === 'function' &&
@@ -700,6 +762,9 @@ const allocateBinaryOrderReqId = (): number => {
 };
 
 const flushPendingBinaryOrderFrames = (state: PersistentBinaryOrderSocketState) => {
+  // Never write queued frames into a socket after lifecycle suspension; the
+  // lifecycle listener resets the socket and fails pending requests fast.
+  if (isBinaryOrderLifecycleSuspended()) return;
   const ws = state.ws;
   if (!ws || ws.readyState !== 1) return;
   for (const entry of state.pendingByReqId.values()) {
@@ -726,9 +791,26 @@ const failAllPendingBinaryOrderFrames = (state: PersistentBinaryOrderSocketState
   }
 };
 
+// Fail already-dispatched (`sent === true`) orders immediately when replacing a
+// closed/dead socket on the same URL so callers do not hang until the 30s timeout,
+// while preserving unsent queued entries for `flushPendingBinaryOrderFrames`.
+const failSentPendingBinaryOrderFrames = (state: PersistentBinaryOrderSocketState) => {
+  for (const [reqId, entry] of [...state.pendingByReqId.entries()]) {
+    if (!entry.sent) continue;
+    state.pendingByReqId.delete(reqId);
+    entry.wsFrame = null;
+    entry.finish(null);
+  }
+};
+
 const getOrOpenPersistentBinaryOrderSocket = (
   wsUrl: string,
 ): PersistentBinaryOrderSocketState | null => {
+  ensureBinaryOrderLifecycleSubscription();
+  if (isBinaryOrderLifecycleSuspended()) {
+    return null;
+  }
+
   if (typeof WebSocket === 'undefined') {
     return null;
   }
@@ -767,6 +849,20 @@ const getOrOpenPersistentBinaryOrderSocket = (
       };
 
   clearPersistentConnectTimer(state);
+  if (state.ws) {
+    const staleWs = state.ws;
+    state.ws = null;
+    staleWs.onopen = null;
+    staleWs.onmessage = null;
+    staleWs.onerror = null;
+    staleWs.onclose = null;
+    try {
+      staleWs.close();
+    } catch {
+      // ignore
+    }
+  }
+  failSentPendingBinaryOrderFrames(state);
   state.syncedAuthToken = null;
   persistentOrderSocket = state;
 
@@ -886,6 +982,10 @@ export function prewarmBinaryOrderFastLane(): void {
   if (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced()) {
     return;
   }
+  ensureBinaryOrderLifecycleSubscription();
+  if (isBinaryOrderLifecycleSuspended()) {
+    return;
+  }
   try {
     const capture = captureActiveBrokerSession();
     if (!capture?.credentials.accessToken) return;
@@ -909,6 +1009,11 @@ export function prewarmBinaryOrderFastLane(): void {
  * Resets the persistent Binary TCP order WebSocket (used on session transition or in tests).
  */
 export function resetBinaryOrderFastLaneSocket(): void {
+  // Always scrub cached JWT string & UTF-8 bytes on logout/broker-switch even
+  // if no fast-lane socket was opened yet so stale tokens never linger in heap.
+  cachedCleanToken = '';
+  cachedTokenUtf8 = null;
+
   if (!persistentOrderSocket) return;
   const current = persistentOrderSocket;
   persistentOrderSocket = null;
@@ -944,8 +1049,9 @@ export const encodeWsBinaryOrderFrame = (
   reqId: number,
   input: BinaryOrderFastRequestInput,
   tokenBytes: Uint8Array | null,
+  precomputedExtrasTrailer?: Uint8Array,
 ): Uint8Array => {
-  const extrasTrailer = buildBinaryOrderExtrasTrailer(input);
+  const extrasTrailer = precomputedExtrasTrailer ?? buildBinaryOrderExtrasTrailer(input);
   const hasToken = tokenBytes !== null;
   const hasExtras = extrasTrailer.byteLength > 0;
   const needsTokenLenSlot = hasToken || hasExtras;
@@ -1012,6 +1118,7 @@ const sendViaWebSocketOnce = (
   forceFullToken: boolean,
   timeoutMs: number,
   signal?: AbortSignal,
+  precomputedExtrasTrailer?: Uint8Array,
 ): Promise<{
   resp: BinaryOrderFastResponseDecoded | null;
   usedModeA: boolean;
@@ -1064,7 +1171,8 @@ const sendViaWebSocketOnce = (
       return;
     }
 
-    const hasExtras = buildBinaryOrderExtrasTrailer(input).byteLength > 0;
+    const extrasTrailer = precomputedExtrasTrailer ?? buildBinaryOrderExtrasTrailer(input);
+    const hasExtras = extrasTrailer.byteLength > 0;
     const canSendZeroAllocModeA = isWsOpen && useModeA && !hasExtras;
 
     entry = {
@@ -1074,7 +1182,7 @@ const sendViaWebSocketOnce = (
       sentWithCachedToken: useModeA,
       wsFrame: canSendZeroAllocModeA
         ? null
-        : encodeWsBinaryOrderFrame(reqId, input, useModeA ? null : tokenBytes),
+        : encodeWsBinaryOrderFrame(reqId, input, useModeA ? null : tokenBytes, extrasTrailer),
       sent: false,
       finish,
     };
@@ -1085,7 +1193,7 @@ const sendViaWebSocketOnce = (
       if (canSendZeroAllocModeA) {
         try {
           fastWsTxView.setUint32(0, reqId, true);
-          writeBinaryOrderReqHeader(fastWsTxPacket, fastWsTxView, 4, input);
+          writeBinaryOrderReqHeader(fastWsTxPacket, fastWsTxView, 4, input, false);
           entry.sent = true;
           state.ws.send(fastWsTxPacket);
         } catch {
@@ -1263,7 +1371,9 @@ export async function executeBinaryOrderFast(
     return null;
   }
 
-  const hasExtras = buildBinaryOrderExtrasTrailer(input).byteLength > 0;
+  // Build extras trailer once per order and thread through WS + HTTP fallback encoders.
+  const extrasTrailer = buildBinaryOrderExtrasTrailer(input);
+  const hasExtras = extrasTrailer.byteLength > 0;
   if (hasExtras && originsWithoutBinaryExtrasSupport.has(httpOrigin)) {
     return null;
   }
@@ -1289,6 +1399,7 @@ export async function executeBinaryOrderFast(
     false,
     Math.max(1, deadlineAt - Date.now()),
     options?.signal,
+    extrasTrailer,
   );
 
   if (options?.signal?.aborted) {
@@ -1311,6 +1422,7 @@ export async function executeBinaryOrderFast(
         true,
         retryRemainingMs,
         options?.signal,
+        extrasTrailer,
       );
     }
   }
@@ -1358,8 +1470,9 @@ export async function executeBinaryOrderFast(
       ? Math.max(deadlineAt, Date.now() + minFallbackGraceMs)
       : deadlineAt;
 
-  // Fallback to HTTP POST /__rtx5_binary_order (preferring dedicated fast-order port 18414 when available)
-  const reqBytes = encodeBinaryOrderFastReq(input, capture.credentials.accessToken);
+  // Fallback to HTTP POST /__rtx5_binary_order (preferring dedicated fast-order port 18414 when available).
+  // Go `binary_order_bridge.go` extracts the JWT directly from the binary 0x38 body, so omit redundant header JWT.
+  const reqBytes = encodeBinaryOrderFastReq(input, cleanToken, extrasTrailer);
   const fallbackOrigins = dedicatedFastHttpOrigin
     ? [dedicatedFastHttpOrigin, httpOrigin]
     : [httpOrigin];
@@ -1397,7 +1510,6 @@ export async function executeBinaryOrderFast(
           headers: {
             'Content-Type': 'application/octet-stream',
             Accept: 'application/octet-stream',
-            Authorization: `Bearer ${capture.credentials.accessToken}`,
           },
           body: reqBytes as unknown as BodyInit,
           signal: controller.signal,

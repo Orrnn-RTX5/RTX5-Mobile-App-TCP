@@ -109,9 +109,9 @@ export const BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER = 1.6;
 const isCompactViewport = (isLandscape: boolean, viewportHeight?: number) =>
   isLandscape || (viewportHeight !== undefined && viewportHeight < 600);
 
-// Resolves the floating centered Liquid Glass pill dimensions for all iOS devices (iPhone SE, Face ID iPhones, Pro Max, landscape, iPad, Dynamic Type).
+// Resolves the floating centered Liquid Glass pill dimensions continuously from viewport geometry, safe-area insets, and Dynamic Type scale.
 export function resolveIosFloatingTabBarMetrics({
-  availableWidth = 393,
+  availableWidth,
   safeAreaBottom,
   isLandscape = false,
   viewportHeight,
@@ -133,15 +133,12 @@ export function resolveIosFloatingTabBarMetrics({
 
   const pillHeight = Math.ceil(Math.max(basePillHeight, scaledContentHeight, 48));
 
-  // Position the floating capsule cleanly above the iOS Home Indicator:
-  // - Native iOS 26 `UITabBarController` child `SafeAreaProvider` (>48pt): UIKit already
-  //   includes the full native tab bar height inside `safeAreaBottom` (~83-90pt), so preserve
-  //   that exact footprint instead of double-adding `pillHeight` on top of it.
-  // - Face ID iPhone portrait (34pt): 22pt bottom float (Home Indicator sits centered below the pill)
-  // - Face ID iPhone landscape (21pt): 10pt compact float
-  // - iPad (20pt): 14pt bottom float
-  // - iPhone SE / non-notched (0pt): 10pt portrait / 8pt compact
-  const includesNativeTabBar = safeBottom > 48;
+  // Position the floating capsule cleanly above the bottom safe-area inset:
+  // - When a native iOS `UITabBarController` child `SafeAreaProvider` already bakes the
+  //   native tab bar height into `safeAreaBottom` (>48pt portrait, or >=28pt compact landscape),
+  //   preserve that measured footprint instead of double-adding `pillHeight` on top of it.
+  // - Otherwise float the pill cleanly above the measured bottom safe-area inset.
+  const includesNativeTabBar = safeBottom > 48 || (compact && safeBottom >= 28);
   const bottomOffset = includesNativeTabBar
     ? Math.max(Math.ceil(safeBottom) - pillHeight, 8)
     : compact
@@ -152,15 +149,23 @@ export function resolveIosFloatingTabBarMetrics({
           ? Math.max(safeBottom - 6, 12)
           : 10;
 
-  const normalizedWidth = Math.max(0, Number.isFinite(availableWidth) ? availableWidth : 0);
-  const horizontalMargin = normalizedWidth < 360 || compact
-    ? 12
-    : IOS_FLOATING_TAB_BAR_HORIZONTAL_MARGIN;
-  const maxUsableWidth = Math.max(0, normalizedWidth - horizontalMargin * 2);
+  const hasExplicitWidth =
+    typeof availableWidth === 'number' && Number.isFinite(availableWidth);
+  const normalizedWidth = hasExplicitWidth ? Math.max(0, availableWidth) : 0;
+  const horizontalMargin =
+    (hasExplicitWidth && normalizedWidth < 360) || compact
+      ? 12
+      : IOS_FLOATING_TAB_BAR_HORIZONTAL_MARGIN;
+  const maxUsableWidth = hasExplicitWidth
+    ? Math.max(0, normalizedWidth - horizontalMargin * 2)
+    : IOS_FLOATING_TAB_BAR_MAX_WIDTH;
   const pillWidth = Math.min(maxUsableWidth, IOS_FLOATING_TAB_BAR_MAX_WIDTH);
+  const nativeTabBarHeight = compact
+    ? Math.max(Math.ceil(safeBottom), IOS_BOTTOM_TAB_BAR_LANDSCAPE_BASE_HEIGHT)
+    : Math.max(Math.ceil(safeBottom), pillHeight + 8);
 
   return {
-    height: includesNativeTabBar ? Math.max(Math.ceil(safeBottom), pillHeight + 8) : pillHeight + bottomOffset,
+    height: includesNativeTabBar ? nativeTabBarHeight : pillHeight + bottomOffset,
     pillHeight,
     pillWidth,
     pillRadius: pillHeight / 2,

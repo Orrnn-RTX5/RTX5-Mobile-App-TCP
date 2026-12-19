@@ -8,7 +8,7 @@
 //   After iOS/Android suspends the Go bridge listener, dialing WebSockets or
 //   HTTP endpoints immediately can race `EnsureMobileBridgeActive()` and hit
 //   `ECONNREFUSED`, triggering multi-second reconnect backoff. Polling
-//   `http://127.0.0.1:18404/api/tcp-client/status` for up to ~500ms resolves
+//   `http://127.0.0.1:18404/api/tcp-client/status` for up to ~1200ms resolves
 //   in ~2-50ms once the listener rebinds, and returns in 0ms for any remote
 //   (non-loopback) URL.
 //
@@ -31,11 +31,12 @@ import {
 const LOOPBACK_BRIDGE_READY_PROBE_URL = 'http://127.0.0.1:18404/api/tcp-client/status';
 const LOOPBACK_BRIDGE_URL_PATTERN = /^(?:https?|wss?):\/\/127\.0\.0\.1:18404(?:\/|\?|$)/i;
 
-const DEFAULT_MAX_WAIT_MS = 500;
+const DEFAULT_MAX_WAIT_MS = 1200;
 const DEFAULT_POLL_INTERVAL_MS = 80;
 const DEFAULT_PROBE_TIMEOUT_MS = 150;
 const DISCONNECTED_FIRST_BACKOFF_MS = 120;
 const DISCONNECTED_STEADY_BACKOFF_MS = 200;
+const DISCONNECTED_EXTENDED_BACKOFF_MS = 450;
 
 export interface WaitForLoopbackBridgeReadyOptions {
   maxWaitMs?: number;
@@ -297,7 +298,9 @@ async function runProbeLoop(record: ActiveProbeRecord, options: ResolvedProbeOpt
         ? options.pollIntervalMs
         : disconnectedStreak === 1
           ? Math.max(options.pollIntervalMs, DISCONNECTED_FIRST_BACKOFF_MS)
-          : DISCONNECTED_STEADY_BACKOFF_MS;
+          : disconnectedStreak === 2
+            ? DISCONNECTED_STEADY_BACKOFF_MS
+            : DISCONNECTED_EXTENDED_BACKOFF_MS;
     } else {
       sleepMs = options.pollIntervalMs;
     }

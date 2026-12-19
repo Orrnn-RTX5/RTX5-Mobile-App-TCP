@@ -157,7 +157,10 @@ export const LIVE_CHART_PREVIEW_RIGHT_PRICE_AXIS_SCRIPT = String.raw`
         previewRightPriceAxisLayer.className = 'rtx5-preview-right-price-axis';
         previewRightPriceAxisLayer.setAttribute('aria-hidden', 'true');
         previewRightPriceAxisLayer.style.position = 'absolute';
-        previewRightPriceAxisLayer.style.inset = '0px';
+        previewRightPriceAxisLayer.style.top = '0px';
+        previewRightPriceAxisLayer.style.right = '0px';
+        previewRightPriceAxisLayer.style.bottom = '0px';
+        previewRightPriceAxisLayer.style.left = '0px';
         previewRightPriceAxisLayer.style.pointerEvents = 'none';
         previewRightPriceAxisLayer.style.overflow = 'hidden';
         previewRightPriceAxisLayer.style.zIndex = '10';
@@ -166,6 +169,9 @@ export const LIVE_CHART_PREVIEW_RIGHT_PRICE_AXIS_SCRIPT = String.raw`
       }
 
       function clearPreviewRightPriceAxis() {
+        if (typeof window.__rtx5CancelPreviewFrame === 'function') {
+          try { window.__rtx5CancelPreviewFrame('rightPriceAxis'); } catch (_error) {}
+        }
         if (previewRightPriceAxisRaf) {
           try { cancelAnimationFrame(previewRightPriceAxisRaf); } catch (_error) {}
           previewRightPriceAxisRaf = 0;
@@ -295,7 +301,12 @@ export const LIVE_CHART_PREVIEW_RIGHT_PRICE_AXIS_SCRIPT = String.raw`
       }
 
       function schedulePreviewRightPriceAxisRefresh() {
-        if (!window._fullChartParity || previewRightPriceAxisRaf) return;
+        if (!window._fullChartParity) return;
+        if (typeof window.__rtx5SchedulePreviewFrame === 'function') {
+          window.__rtx5SchedulePreviewFrame('rightPriceAxis', renderPreviewRightPriceAxis);
+          return;
+        }
+        if (previewRightPriceAxisRaf) return;
         previewRightPriceAxisRaf = requestAnimationFrame(function() {
           previewRightPriceAxisRaf = 0;
           renderPreviewRightPriceAxis();

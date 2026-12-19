@@ -159,10 +159,11 @@ test('animated action sheets start from the visible window height to match overl
   );
 });
 
-// Checks that Android bottom safe-area padding caps transient oversized navigation-bar values
-test('android action sheets ignore transient oversized bottom safe-area values', () => {
-  assert.equal(resolveActionSheetBottomInset(91, 'android'), 24);
-  assert.equal(resolveActionSheetBottomInset(21, 'android'), 24);
+// Checks that Android bottom safe-area padding preserves 3-button nav bar insets (48-56dp) while capping transient oversized values (>80dp)
+test('android action sheets preserve 3-button nav insets and cap transient oversized bottom safe-area values', () => {
+  assert.equal(resolveActionSheetBottomInset(91, 'android'), 80);
+  assert.equal(resolveActionSheetBottomInset(48, 'android'), 48);
+  assert.equal(resolveActionSheetBottomInset(21, 'android'), 21);
   assert.equal(resolveActionSheetBottomInset(0, 'android'), 12);
 });
 

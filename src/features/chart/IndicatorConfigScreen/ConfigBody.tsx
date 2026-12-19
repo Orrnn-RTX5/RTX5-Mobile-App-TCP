@@ -34,7 +34,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import {
-  KeyboardAvoidingView, Modal, Platform, ScrollView, Switch, Text, TextInput, View } from 'react-native';
+  KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import type { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet } from '../../../ui/components/ActionSheet';
 import { Screen } from '../../../ui/components/Screen';
@@ -537,41 +537,62 @@ export function ConfigBody({
         {...OVERLAY_MODAL_PROPS}
         onRequestClose={() => setNumberEdit(null)}
       >
-        {/* Dark background: a tap outside the card closes the box without saving. */}
-        <Pressable style={styles.modalBackdrop} onPress={() => setNumberEdit(null)}>
-          {/* The card. Taps on it do not reach the background, so they do not close the box. */}
-          <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
-            <Text style={styles.modalTitle}>{numberEdit?.label}</Text>
+        <View style={[styles.modalBackdrop, { padding: 0 }]}>
+          {/* Dark background: a tap outside the card closes the box without saving. */}
+          <Pressable style={StyleSheet.absoluteFillObject} onPress={() => setNumberEdit(null)} />
+          <KeyboardAvoidingView
+            behavior="padding"
+            enabled
+            pointerEvents="box-none"
+            style={{ flex: 1, width: '100%' }}
+          >
+            <View
+              pointerEvents="box-none"
+              style={{
+                flex: 1,
+                alignItems: 'center',
+                justifyContent: 'center',
+                paddingTop: Math.max(insets.top, 20),
+                paddingBottom: Math.max(insets.bottom, 20),
+                paddingLeft: Math.max(insets.left, 20),
+                paddingRight: Math.max(insets.right, 20),
+              }}
+            >
+              {/* The card. Taps on it do not reach the background, so they do not close the box. */}
+              <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
+                <Text style={styles.modalTitle}>{numberEdit?.label}</Text>
 
-            {/* Number field with a decimal keyboard. It opens focused with the text selected; the
-                keyboard's done key saves. */}
-            <TextInput
-              style={styles.modalInput}
-              value={numberEdit?.value ?? ''}
+                {/* Number field with a decimal keyboard. It opens focused with the text selected; the
+                    keyboard's done key saves. */}
+                <TextInput
+                  style={styles.modalInput}
+                  value={numberEdit?.value ?? ''}
 
-              // Keep the typed text in the number box state as the user types.
-              onChangeText={(text) =>
-                setNumberEdit((prev) => (prev ? { ...prev, value: text } : prev))
-              }
-              keyboardType="decimal-pad"
-              autoFocus
-              selectTextOnFocus
-              onSubmitEditing={commitNumber}
-              returnKeyType="done"
-              placeholderTextColor={isDark ? '#475569' : '#94A3B8'}
-            />
+                  // Keep the typed text in the number box state as the user types.
+                  onChangeText={(text) =>
+                    setNumberEdit((prev) => (prev ? { ...prev, value: text } : prev))
+                  }
+                  keyboardType="decimal-pad"
+                  autoFocus
+                  selectTextOnFocus
+                  onSubmitEditing={commitNumber}
+                  returnKeyType="done"
+                  placeholderTextColor={isDark ? '#475569' : '#94A3B8'}
+                />
 
-            {/* Cancel (close without saving) and OK (save). */}
-            <View style={styles.modalActions}>
-              <Pressable style={styles.modalBtn} onPress={() => setNumberEdit(null)}>
-                <Text style={styles.modalBtnText}>Cancel</Text>
-              </Pressable>
-              <Pressable style={[styles.modalBtn, styles.modalBtnPrimary]} onPress={commitNumber}>
-                <Text style={[styles.modalBtnText, styles.modalBtnTextPrimary]}>OK</Text>
+                {/* Cancel (close without saving) and OK (save). */}
+                <View style={styles.modalActions}>
+                  <Pressable style={styles.modalBtn} onPress={() => setNumberEdit(null)}>
+                    <Text style={styles.modalBtnText}>Cancel</Text>
+                  </Pressable>
+                  <Pressable style={[styles.modalBtn, styles.modalBtnPrimary]} onPress={commitNumber}>
+                    <Text style={[styles.modalBtnText, styles.modalBtnTextPrimary]}>OK</Text>
+                  </Pressable>
+                </View>
               </Pressable>
             </View>
-          </Pressable>
-        </Pressable>
+          </KeyboardAvoidingView>
+        </View>
       </Modal>
       ) : null}
 

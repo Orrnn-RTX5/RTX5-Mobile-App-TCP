@@ -105,7 +105,10 @@ test('help screen and route are wired as a real settings destination', () => {
   assert.match(screenSource, /<AppMenuIcon color=\{menuIconColor\}/);
   assert.match(screenSource, /accessibilityState=\{\{ expanded \}\}/);
   assert.doesNotMatch(screenSource, /<SidebarDrawer \/>/);
-  assert.doesNotMatch(screenSource, /latencyLabel="help\.back"/);
+  // Settings-stack navigation renders the shared back button when opened from Settings,
+  // while direct sidebar/drawer navigation renders the menu trigger; legacy arrow-back/safeRouterBack remain removed.
+  assert.match(screenSource, /const showIosSettingsBack = \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\) && routeParams\.from === 'settings'/);
+  assert.match(screenSource, /\{showIosSettingsBack \? \(\s*<IosSettingsStackBackButton[\s\S]*latencyLabel="help\.back"[\s\S]*\) : \(\s*<FastPressable[\s\S]*latencyLabel="help\.menu"/);
   assert.doesNotMatch(screenSource, /name="arrow-back"/);
   assert.doesNotMatch(screenSource, /safeRouterBack/);
   assert.doesNotMatch(screenSource, /getConfiguredSupportEmail\(\)/);

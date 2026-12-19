@@ -86,15 +86,20 @@ export const buildChartPositionStructuralSignature = (
  * lets the host retain one marker-input array while the forming candle's OHLC
  * body changes tick by tick.
  */
+const chartMarkerCandleTimeSignatureCache = new WeakMap<readonly ChartOverlayCandle[], string>();
+
 export const buildChartMarkerCandleTimeSignature = (
   candles: readonly ChartOverlayCandle[],
 ): string => {
+  const cached = chartMarkerCandleTimeSignatureCache.get(candles);
+  if (cached !== undefined) return cached;
+
   // A quick fingerprint of all candle times (a well-known simple hash called FNV-1a). Each time is
   // split into its low and high 32-bit parts, and both parts are mixed into the hash.
   let hash = 2_166_136_261;
-  for (const candle of candles) {
+  for (let index = 0; index < candles.length; index += 1) {
     // Read the time; a broken time counts as 0.
-    const time = Number(candle.time);
+    const time = Number(candles[index].time);
     const low = Number.isFinite(time) ? time >>> 0 : 0;
     const high = Number.isFinite(time) ? Math.floor(time / 0x1_0000_0000) >>> 0 : 0;
     hash = Math.imul(hash ^ low, 16_777_619) >>> 0;
@@ -102,5 +107,7 @@ export const buildChartMarkerCandleTimeSignature = (
   }
 
   // The signature: number of candles, first time, last time, and the fingerprint.
-  return `${candles.length}:${candles[0]?.time ?? ''}:${candles[candles.length - 1]?.time ?? ''}:${hash}`;
+  const signature = `${candles.length}:${candles[0]?.time ?? ''}:${candles[candles.length - 1]?.time ?? ''}:${hash}`;
+  chartMarkerCandleTimeSignatureCache.set(candles, signature);
+  return signature;
 };

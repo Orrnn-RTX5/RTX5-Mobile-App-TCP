@@ -125,8 +125,10 @@ test('the cover is a display-only copy that is cheap to reveal and never left be
   assert.match(cover, /if \(getAuthFlowState\(\)\.screen !== 'demo'\) \{\s*demoAccountLaunchCoverController\.hide\(\);/);
   assert.match(cover, /accessibilityElementsHidden\s+importantForAccessibility="no-hide-descendants"/);
 
-  // The dialog host feeds the copy and releases it once the dialog is shown.
-  assert.match(host, /<DemoAccountLaunchCover available=\{Boolean\(context\)\}/);
+  // GuestFlowHost keeps idle RAM at zero by not pre-mounting dormant launch covers
+  // or hidden native Modals, while still releasing any active launch covers onShow.
+  assert.doesNotMatch(host, /<DemoAccountLaunchCover\b/);
+  assert.match(host, /if \(!guestModalOpen\) \{\s*return null;\s*\}/);
   assert.match(host, /onShow=\{releaseLaunchCoversAfterPresented\}/);
   assert.match(host, /function releaseLaunchCoversAfterPresented\(\) \{\s*releaseDemoAccountLaunchCoverAfterPresented\(\);/);
 

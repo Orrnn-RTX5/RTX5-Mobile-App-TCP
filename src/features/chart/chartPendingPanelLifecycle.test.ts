@@ -127,6 +127,8 @@ const createPanel = (
     chartProtectionAwaitingTicketRef: { current: null },
     chartDirectProtectionOwnerPaneIdRef: { current: null },
     footerLotEditorFocused: false,
+    footerLotEditorActiveRef: { current: false },
+    pendingAndroidCloseDraftRef: { current: null as string | null },
     isPendingChartOrderType,
     isChartTradePanelBackendLocked: () => isChartTradePanelBackendLocked(capabilities),
     resolveChartSltpToolbarTapMode,

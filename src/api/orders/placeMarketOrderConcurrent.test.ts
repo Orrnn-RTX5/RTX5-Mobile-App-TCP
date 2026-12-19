@@ -40,6 +40,7 @@ import { assertTradeSide } from '../../domain/tradeSide';
 import { confirmedPositionFill } from './confirmedPositionFill';
 import { buildMarketOrderSymbolCandidates, getAcceptedSymbolCacheKey } from './placeMarketOrderCandidates';
 import { createMarketOrderIntentId, createOrderRequestRegistry, marketOrderRequestKey } from './marketOrderInFlight';
+import { canEncodeBinaryOrderComment, canEncodeBinaryOrderTrailing } from '../binaryTcpOrderClient';
 import type { PlaceOrderPayload, PlaceOrderResponse } from './types';
 
 // Read placeMarketOrder.ts, drop its import lines, and convert the rest to JavaScript. The fakes
@@ -85,7 +86,7 @@ const createHarness = () => {
   const moduleExports = {} as { placeMarketOrder: (payload: PlaceOrderPayload) => Promise<PlaceOrderResponse> };
 
   // A fake that does nothing.
-  const noop = () => {};
+  const noop = () => { };
 
   // A fake that must never be called before the order answer; it throws an error.
   const unexpected = () => { throw new Error('Unexpected network lookup/reconciliation before order response'); };
@@ -97,10 +98,13 @@ const createHarness = () => {
     // The session is always the same fake owner.
     captureActiveBrokerSessionOwnerStamp: () => owner,
     isActiveBrokerSessionOwnerStampCurrent: (stamp: unknown) => stamp === owner,
-    StaleBrokerSessionError: class StaleBrokerSessionError extends Error {},
+    StaleBrokerSessionError: class StaleBrokerSessionError extends Error { },
 
-    // Stop Loss / Take Profit is always allowed.
+    // Stop Loss / Take Profit and live-order replay guard are always allowed.
     assertActiveMarketProtectionAllowed: noop,
+    assertLiveOrdersAllowed: noop,
+    canEncodeBinaryOrderComment,
+    canEncodeBinaryOrderTrailing,
     playTradeSound: noop,
 
     // Real helpers for errors, order IDs, request keys and symbol candidates.

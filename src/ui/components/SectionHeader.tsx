@@ -10,8 +10,8 @@
 // =============================================================================
 
 
-// Import core React Native layout (`View`), text (`Text`), and stylesheet (`StyleSheet`) primitives.
-import { StyleSheet, Text, View } from 'react-native';
+// Import core React Native layout (`View`), text (`Text`), stylesheet (`StyleSheet`), and accessibility types.
+import { type AccessibilityRole, StyleSheet, Text, View } from 'react-native';
 
 // Import active theme hook for glass fill, border, and text colors.
 import { useTheme } from '../theme/useTheme';
@@ -26,10 +26,17 @@ type SectionHeaderProps = {
 
   // Optional secondary text or indicator displayed on the right side (defaults to `'•••'`).
   rightLabel?: string;
+
+  // Optional accessibility role override for the heading text (defaults to `'header'`).
+  accessibilityRole?: AccessibilityRole;
 };
 
 // Render a bordered horizontal section header bar with a left title and right label.
-export function SectionHeader({ title, rightLabel = '•••' }: SectionHeaderProps) {
+export function SectionHeader({
+  title,
+  rightLabel = '•••',
+  accessibilityRole,
+}: SectionHeaderProps) {
   // Read the active theme color palette.
   const T = useTheme();
 
@@ -37,7 +44,7 @@ export function SectionHeader({ title, rightLabel = '•••' }: SectionHeader
   return (
     <View style={[styles.wrap, { backgroundColor: T.glass1, borderColor: T.border }]}>
       {/* Left-aligned section title */}
-      <Text style={[styles.title, { color: T.text }]}>{title}</Text>
+      <Text accessibilityRole={accessibilityRole ?? 'header'} style={[styles.title, { color: T.text }]}>{title}</Text>
 
       {/* Right-aligned muted label or three-dot indicator */}
       <Text style={[styles.dots, { color: T.textMuted }]}>{rightLabel}</Text>

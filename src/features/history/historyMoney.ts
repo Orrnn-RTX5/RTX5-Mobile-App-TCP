@@ -136,15 +136,24 @@ function pickFiniteNumber(source: JsonRecord, keys: string[]): number | undefine
 }
 
 // Joins the values of the given fields into one lower-case text, for word searches. Empty values
-// are skipped.
+// are skipped without intermediate array allocations.
 function pickText(source: JsonRecord, keys: string[]): string {
-  return keys
-    .map((key) => source[key])
-    .filter((value) => typeof value === 'string' || typeof value === 'number')
-    .map((value) => String(value).trim().toLowerCase())
-    .filter(Boolean)
-    .join(' ');
+  let out = '';
+  for (let i = 0; i < keys.length; i += 1) {
+    const value = source[keys[i]];
+    if (typeof value === 'string') {
+      const trimmed = value.trim().toLowerCase();
+      if (trimmed) out = out ? `${out} ${trimmed}` : trimmed;
+    } else if (typeof value === 'number' && Number.isFinite(value)) {
+      const str = String(value);
+      out = out ? `${out} ${str}` : str;
+    }
+  }
+  return out;
 }
+
+// Per-object verdict cache so mapping rows and computing money totals classify each deal once.
+const dealBalanceOperationCache = new WeakMap<object, DealBalanceOperation | null>();
 
 // Reads net P/L, swap and commission for one closed trade.
 function resolveClosedPositionMoney(position: ClosedPosition): {
@@ -197,11 +206,16 @@ export function resolveDealBalanceOperation(deal: unknown): DealBalanceOperation
     return null;
   }
 
+  const cached = dealBalanceOperationCache.get(deal);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   // A plain buy/sell that opened or closed a trade, with no extra type fields, is clearly a trade.
   // Skip it early.
   if (
     (deal.action === 'deal_buy' || deal.action === 'deal_sell') &&
-    (deal.entry === 'entry_in' || deal.entry === 'entry_out') &&
+    (deal.entry === 'entry_in' || deal.entry === 'entry_out' || deal.entry === 'entry_inout' || deal.entry === 'entry_out_by') &&
     deal.type === undefined &&
     deal.deal_type === undefined &&
     deal.dealType === undefined &&
@@ -209,6 +223,7 @@ export function resolveDealBalanceOperation(deal: unknown): DealBalanceOperation
     deal.category === undefined &&
     deal.reason === undefined
   ) {
+    dealBalanceOperationCache.set(deal, null);
     return null;
   }
 
@@ -223,6 +238,7 @@ export function resolveDealBalanceOperation(deal: unknown): DealBalanceOperation
 
   // No balance word found: this is not a deposit or withdrawal.
   if (!isBalanceOperation) {
+    dealBalanceOperationCache.set(deal, null);
     return null;
   }
 
@@ -231,43 +247,71 @@ export function resolveDealBalanceOperation(deal: unknown): DealBalanceOperation
 
   // A balance row without a readable amount is ignored.
   if (amount === undefined) {
+    dealBalanceOperationCache.set(deal, null);
     return null;
   }
 
   // Some servers mark a withdrawal by its type word but send a positive amount. Make it negative
   // so it lowers the total.
+  let result: DealBalanceOperation;
   if (WITHDRAWAL_PATTERN.test(operationText) && amount > 0) {
-    return {
+    result = {
       amount: -amount,
       kind: 'withdrawal',
     };
+  } else {
+    // Otherwise the sign decides: above 0 is a deposit, below 0 a withdrawal, 0 a plain balance row.
+    result = {
+      amount,
+      kind: amount > 0 ? 'deposit' : amount < 0 ? 'withdrawal' : 'balance',
+    };
   }
-
-  // Otherwise the sign decides: above 0 is a deposit, below 0 a withdrawal, 0 a plain balance row.
-  return {
-    amount,
-    kind: amount > 0 ? 'deposit' : amount < 0 ? 'withdrawal' : 'balance',
-  };
+  dealBalanceOperationCache.set(deal, result);
+  return result;
 }
 
-// Adds up all positive balance rows (money put into the account). Returns null when the deals hold
-// no balance rows at all, so the caller can use an estimate.
-function calculateDepositFromBalanceOperations(deals: Deal[]): number | null {
+/**
+ * Sums swap, commission, and net P/L over a list of closed positions without coupling to live balance.
+ */
+export function calculateClosedPositionsMoneyTotals(closedPositions: readonly ClosedPosition[]): {
+  closedSwap: number;
+  closedCommission: number;
+  totalClosedPnl: number;
+} {
+  let closedSwap = 0;
+  let closedCommission = 0;
+  let totalClosedPnl = 0;
+
+  for (let i = 0; i < closedPositions.length; i += 1) {
+    const money = resolveClosedPositionMoney(closedPositions[i]);
+    closedSwap += money.swap;
+    closedCommission += money.commission;
+    totalClosedPnl += money.netProfit;
+  }
+
+  return { closedSwap, closedCommission, totalClosedPnl };
+}
+
+/**
+ * Adds up all positive balance rows (money put into the account). Returns null when the deals hold
+ * no balance rows at all, so the caller can compute `balance - totalClosedPnl` in O(1).
+ */
+export function calculateDepositFromBalanceOperations(deals: readonly Deal[]): number | null {
   let sawBalanceOperation = false;
   let depositTotal = 0;
 
   // Check every deal; skip trades, count only money paid in.
-  deals.forEach((deal) => {
-    const operation = resolveDealBalanceOperation(deal);
+  for (let i = 0; i < deals.length; i += 1) {
+    const operation = resolveDealBalanceOperation(deals[i]);
     if (operation === null) {
-      return;
+      continue;
     }
 
     sawBalanceOperation = true;
     if (operation.amount > 0) {
       depositTotal += operation.amount;
     }
-  });
+  }
 
   // At least one balance row was found: return the total (even if it is 0).
   return sawBalanceOperation ? depositTotal : null;
@@ -286,17 +330,7 @@ export function calculateHistoryMoneySummary({
   deals: Deal[];
   balance: number;
 }): HistoryMoneySummary {
-  let closedSwap = 0;
-  let closedCommission = 0;
-  let totalClosedPnl = 0;
-
-  // Add up the money values of every closed trade.
-  closedPositions.forEach((position) => {
-    const money = resolveClosedPositionMoney(position);
-    closedSwap += money.swap;
-    closedCommission += money.commission;
-    totalClosedPnl += money.netProfit;
-  });
+  const { closedSwap, closedCommission, totalClosedPnl } = calculateClosedPositionsMoneyTotals(closedPositions);
 
   // Try to find the deposit from real deposit rows in the deals.
   const depositFromDeals = calculateDepositFromBalanceOperations(deals);

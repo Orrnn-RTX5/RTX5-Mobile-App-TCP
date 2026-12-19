@@ -457,7 +457,8 @@ function resolveStateMoneyDigits(
 
 function roundAccountMetric(value: number, digits: number): number {
   const factor = Math.pow(10, digits);
-  return Math.round(value * factor) / factor;
+  const rounded = Math.round(value * factor) / factor;
+  return rounded === 0 ? 0 : rounded;
 }
 
 function halfUnitForDigits(digits: number): number {
@@ -761,7 +762,8 @@ function mergeMetrics(
     };
   }
 
-  // Clamp negative margin sentinels to `0` and set `metricsStatus = 'ok'` when validity fields were present.
+  // Clamp negative margin sentinels to `0`, round valuation metrics to currency digits
+  // so sub-cent jitter doesn't churn state, and set `metricsStatus = 'ok'` when validity fields were present.
   const normalizedData: Partial<LiveAccountData> = { ...data };
   delete (normalizedData as Record<string, unknown>).totalSwap;
   delete (normalizedData as Record<string, unknown>).swap;
@@ -773,6 +775,24 @@ function mergeMetrics(
   }
   if (typeof normalizedData.margin === 'number' && normalizedData.margin < 0) {
     normalizedData.margin = 0;
+  }
+
+  const baseCurrencyState = loginChanged ? initialState : state;
+  const moneyDigits = resolveStateMoneyDigits({
+    currency: normalizedData.currency ?? baseCurrencyState.currency,
+    currency_digits: normalizedData.currency_digits ?? baseCurrencyState.currency_digits,
+  });
+  if (typeof normalizedData.equity === 'number' && Number.isFinite(normalizedData.equity)) {
+    normalizedData.equity = roundAccountMetric(normalizedData.equity, moneyDigits);
+  }
+  if (typeof normalizedData.floating === 'number' && Number.isFinite(normalizedData.floating)) {
+    normalizedData.floating = roundAccountMetric(normalizedData.floating, moneyDigits);
+  }
+  if (typeof normalizedData.margin === 'number' && Number.isFinite(normalizedData.margin)) {
+    normalizedData.margin = roundAccountMetric(normalizedData.margin, moneyDigits);
+  }
+  if (typeof normalizedData.margin_free === 'number' && Number.isFinite(normalizedData.margin_free)) {
+    normalizedData.margin_free = roundAccountMetric(normalizedData.margin_free, moneyDigits);
   }
 
   const hasIncomingValuationMetric =

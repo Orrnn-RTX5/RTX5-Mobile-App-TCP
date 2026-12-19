@@ -31,17 +31,36 @@ export type EdgeInsetsLike = Readonly<{
 
 /**
  * Resolves stable safe-area insets for a freshly mounted Modal so a transient
- * `0` inset emission on Frame 0–2 never shrinks the bottom sheet padding.
+ * all-zero inset emission on Frame 0–2 never shrinks the bottom sheet padding.
+ * Only falls back to `initial` when every edge of `current` is 0 so portrait
+ * boot metrics (e.g. 59pt top Dynamic Island) never leak into landscape.
  */
 export const resolveStableChoiceSheetInsets = (
   current: EdgeInsetsLike,
   initial: EdgeInsetsLike | null | undefined,
-): EdgeInsetsLike => ({
-  top: current.top > 0 ? current.top : (initial?.top ?? 0),
-  right: current.right > 0 ? current.right : (initial?.right ?? 0),
-  bottom: current.bottom > 0 ? current.bottom : (initial?.bottom ?? 0),
-  left: current.left > 0 ? current.left : (initial?.left ?? 0),
-});
+): EdgeInsetsLike => {
+  if (
+    current.top === 0 &&
+    current.right === 0 &&
+    current.bottom === 0 &&
+    current.left === 0 &&
+    initial
+  ) {
+    return {
+      top: initial.top,
+      right: initial.right,
+      bottom: initial.bottom,
+      left: initial.left,
+    };
+  }
+
+  return {
+    top: current.top,
+    right: current.right,
+    bottom: current.bottom,
+    left: current.left,
+  };
+};
 
 /**
  * Computes the offscreen starting `translateY` distance so the sheet emerges

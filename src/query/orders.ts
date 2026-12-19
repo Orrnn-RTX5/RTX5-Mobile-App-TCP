@@ -44,7 +44,13 @@ import { hasProtectedPositionsMutation } from '../state/positionsMutationBarrier
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 // Import order API methods and request/response DTO types.
-import { ordersApi, type LoginOrder, type PlaceOrderPayload, type PlaceOrderResponse } from '../api/orders';
+import {
+  ordersApi,
+  type AccountOrder,
+  type LoginOrder,
+  type PlaceOrderPayload,
+  type PlaceOrderResponse,
+} from '../api/orders';
 
 // Import typed error thrown when a broker session changes while an order is in flight.
 import { StaleBrokerSessionError } from '../api/brokerApi';
@@ -201,6 +207,36 @@ export function reuseUnchangedLoginOrders(
   return previous;
 }
 
+// Reuses the previous AccountOrder array reference when a poll returns identical rows,
+// compensating for `structuralSharing: false` on `useAccountOrdersQuery`.
+export function reuseUnchangedAccountOrders(
+  previous: AccountOrder[] | undefined,
+  next: AccountOrder[],
+): AccountOrder[] {
+  if (!previous || previous.length !== next.length) return next;
+  for (let i = 0; i < next.length; i += 1) {
+    const a = previous[i];
+    const b = next[i];
+    if (a === b) continue;
+    if (
+      a.ticket !== b.ticket ||
+      a.account_login !== b.account_login ||
+      a.symbol !== b.symbol ||
+      a.type !== b.type ||
+      a.side !== b.side ||
+      a.volume !== b.volume ||
+      a.price !== b.price ||
+      a.status !== b.status ||
+      a.comment !== b.comment ||
+      a.time_create !== b.time_create ||
+      a.magic !== b.magic
+    ) {
+      return next;
+    }
+  }
+  return previous;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // TanStack Query hook for login-based order history.
 // Uses GET /api/v2/orders/{login} — returns orders for a specific MT5 account.
@@ -292,6 +328,8 @@ export function useOrdersByLoginQuery(
  * Polls every 10 seconds (orders change less frequently than positions/deals).
  */
 export function useAccountOrdersQuery(options: PollingQueryOptions = {}) {
+  const queryClient = useQueryClient();
+
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
 
@@ -300,17 +338,23 @@ export function useAccountOrdersQuery(options: PollingQueryOptions = {}) {
 
   // Enable only when a session is active and the caller allows execution.
   const enabled = Boolean(session) && (options.enabled ?? true);
+  const queryKey = getAccountOrdersQueryKey(cacheNamespace);
 
   // Register and return the TanStack Query observer.
   return useQuery({
-    queryKey: getAccountOrdersQueryKey(cacheNamespace),
+    queryKey,
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
-      () => ordersApi.getAccountOrders(),
+      async () => {
+        const existing = queryClient.getQueryData?.<AccountOrder[]>(queryKey);
+        const fetched = await ordersApi.getAccountOrders();
+        return reuseUnchangedAccountOrders(existing, fetched);
+      },
     ),
     enabled,
     structuralSharing: false,
     subscribed: options.subscribed,
+    staleTime: options.staleTime ?? 25_000,
     refetchInterval: resolvePollingRefetchInterval(enabled, 30_000, options.refetchInterval),
     refetchIntervalInBackground: false,
   });
@@ -433,6 +477,8 @@ export const usePlaceOrderMutation = () => {
   const cacheNamespace = getSessionQueryCacheNamespace(session);
 
   return useMutation({
+    // Non-idempotent market order placement: never retry automatically.
+    retry: false,
     mutationFn: (payload: PlaceOrderPayload) => {
       logPlaceOrderPayload(payload);
 

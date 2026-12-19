@@ -34,17 +34,6 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from '../../i18n/useTranslation';
 import {
-  buildMemoryDiagnosticsReportText,
-  collectLiveRamSample,
-  collectMemoryDiagnosticsSnapshot,
-  formatDurationMs,
-  formatLiveClockTime,
-  formatMemoryBytes,
-  formatMemoryPercent,
-  getLastMemoryDiagnosticsSnapshot,
-  getLiveRamSessionStats,
-  optimizeAppMemoryAndMeasure,
-  subscribeMemoryDiagnosticsSnapshot,
   type MemoryDiagnosticsSnapshot,
   type MemoryHealthLevel,
   type MemoryOptimizationResult,
@@ -57,6 +46,40 @@ import { Screen } from '../../ui/components/Screen';
 import { GDark, GLight } from '../../ui/theme/glass';
 import { FONT_SIZE, FONT_WEIGHT, TABULAR_NUMS } from '../../ui/theme/typography';
 import { isIosScrollPaused, useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
+
+type MemoryDiagnosticsModule = typeof import('../../services/memoryDiagnostics');
+
+let cachedMemoryDiagnosticsModule: MemoryDiagnosticsModule | null = null;
+function getMemoryDiagnostics(): MemoryDiagnosticsModule {
+  if (!cachedMemoryDiagnosticsModule) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedMemoryDiagnosticsModule = require('../../services/memoryDiagnostics') as MemoryDiagnosticsModule;
+  }
+  return cachedMemoryDiagnosticsModule;
+}
+
+const buildMemoryDiagnosticsReportText: MemoryDiagnosticsModule['buildMemoryDiagnosticsReportText'] = (...args) =>
+  getMemoryDiagnostics().buildMemoryDiagnosticsReportText(...args);
+const collectLiveRamSample: MemoryDiagnosticsModule['collectLiveRamSample'] = (...args) =>
+  getMemoryDiagnostics().collectLiveRamSample(...args);
+const collectMemoryDiagnosticsSnapshot: MemoryDiagnosticsModule['collectMemoryDiagnosticsSnapshot'] = (...args) =>
+  getMemoryDiagnostics().collectMemoryDiagnosticsSnapshot(...args);
+const formatDurationMs: MemoryDiagnosticsModule['formatDurationMs'] = (...args) =>
+  getMemoryDiagnostics().formatDurationMs(...args);
+const formatLiveClockTime: MemoryDiagnosticsModule['formatLiveClockTime'] = (...args) =>
+  getMemoryDiagnostics().formatLiveClockTime(...args);
+const formatMemoryBytes: MemoryDiagnosticsModule['formatMemoryBytes'] = (...args) =>
+  getMemoryDiagnostics().formatMemoryBytes(...args);
+const formatMemoryPercent: MemoryDiagnosticsModule['formatMemoryPercent'] = (...args) =>
+  getMemoryDiagnostics().formatMemoryPercent(...args);
+const getLastMemoryDiagnosticsSnapshot: MemoryDiagnosticsModule['getLastMemoryDiagnosticsSnapshot'] = (...args) =>
+  getMemoryDiagnostics().getLastMemoryDiagnosticsSnapshot(...args);
+const getLiveRamSessionStats: MemoryDiagnosticsModule['getLiveRamSessionStats'] = (...args) =>
+  getMemoryDiagnostics().getLiveRamSessionStats(...args);
+const optimizeAppMemoryAndMeasure: MemoryDiagnosticsModule['optimizeAppMemoryAndMeasure'] = (...args) =>
+  getMemoryDiagnostics().optimizeAppMemoryAndMeasure(...args);
+const subscribeMemoryDiagnosticsSnapshot: MemoryDiagnosticsModule['subscribeMemoryDiagnosticsSnapshot'] = (...args) =>
+  getMemoryDiagnostics().subscribeMemoryDiagnosticsSnapshot(...args);
 
 // Live polling interval (2 seconds) for real-time running App RAM & Hermes monitoring.
 const LIVE_POLLING_INTERVAL_MS = 2000;

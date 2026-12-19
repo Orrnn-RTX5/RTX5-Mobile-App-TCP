@@ -145,15 +145,15 @@ test('quotes tab owns the full watchlist live feed snapshot path', () => {
   const eagerUrlIndex = serviceSource.indexOf("private url = ''");
   assert.ok(eagerUrlIndex > -1, 'quote socket URL should start empty and resolve from the authenticated broker session');
 
-  // Subscribing adds the listener, updates the per-symbol user counts and then syncs the server
-  // subscription once, instead of sending a message for every listener.
+  // Subscribing adds the listener, updates the per-symbol user counts in place and then syncs
+  // the server subscription only when membership changed or disconnected.
   const subscribeToSymbolSource = serviceSource.slice(subscribeToSymbolStart, unsubscribeStart);
   assert.match(
     subscribeToSymbolSource,
-    /for \(const key of listenerKeys\) \{[\s\S]*bucket\.add\(listener\);[\s\S]*this\.symbolConsumerCounts = applyQuoteSubscriptionDelta/,
+    /for \(const key of listenerKeys\) \{[\s\S]*bucket\.add\(listener\);[\s\S]*applyQuoteSubscriptionDeltaInPlace\(this\.symbolConsumerCounts, transportSymbols, 1\)/,
   );
 
-  assert.match(subscribeToSymbolSource, /this\.symbolConsumerCounts = applyQuoteSubscriptionDelta/);
+  assert.match(subscribeToSymbolSource, /applyQuoteSubscriptionDeltaInPlace\(this\.symbolConsumerCounts, transportSymbols, 1\)/);
   assert.match(subscribeToSymbolSource, /this\.syncActiveSymbols\(\)/);
   assert.doesNotMatch(subscribeToSymbolSource, /this\.send\(\{ type: 'subscribe', symbols: transportSymbols \}\)/);
 
@@ -164,8 +164,11 @@ test('quotes tab owns the full watchlist live feed snapshot path', () => {
     /public emitSymbolTick\(symbol: string, tick: QuoteTickEvent\): void \{[\s\S]*const listenerKeys = new Set\(\[[\s\S]*resolveQuoteListenerKeys\(symbol\)[\s\S]*resolveQuoteListenerKeys\(tick\.symbol\)[\s\S]*tick\.rawSymbol \? resolveQuoteListenerKeys\(tick\.rawSymbol\) : \[\][\s\S]*const listeners = new Set<SymbolTickListener>\(\)/,
   );
 
-  assert.match(tickProcessorSource, /bridge\.emitSymbolTick\(normalizedUpdate\.rawSymbol \|\| normalizedUpdate\.symbol, tickEvent\)/);
-  assert.doesNotMatch(tickProcessorSource, /if \(normalizedUpdate\.rawSymbol !== normalizedUpdate\.symbol\) \{[\s\S]*bridge\.emitSymbolTick\(normalizedUpdate\.symbol, tickEvent\)/);
+  assert.match(
+    tickProcessorSource,
+    /const quoteSymbolForMarkup = normalizedUpdate\.rawSymbol \|\| normalizedUpdate\.symbol;[\s\S]*const shapedTickEvent = applyAccountSpreadMarkup\(quoteSymbolForMarkup, tickEvent\);[\s\S]*bridge\.emitSymbolTick\(quoteSymbolForMarkup, shapedTickEvent\)/,
+  );
+  assert.doesNotMatch(tickProcessorSource, /if \(normalizedUpdate\.rawSymbol !== normalizedUpdate\.symbol\) \{[\s\S]*bridge\.emitSymbolTick\(normalizedUpdate\.symbol, (?:tickEvent|shapedTickEvent)\)/);
 
   // The tick processor keeps the broker's raw symbol name, marks ticks as live, and drops ticks
   // the socket rejects.
@@ -211,8 +214,8 @@ test('quotes tab owns the full watchlist live feed snapshot path', () => {
   // stay quiet.
   assert.match(queryWebsocketSource, /directTickAnchors: Map<LiveSymbolQuoteListener, LiveSymbolDirectTickAnchor>/);
   assert.match(queryWebsocketSource, /const subscribeLiveSymbolRestQuoteFallback = \([\s\S]*getDirectTickAt\?: LiveSymbolDirectTickAnchor/);
-  assert.match(queryWebsocketSource, /const wsListener: LiveSymbolQuoteListener = \(tick\) => \{[\s\S]*directQuoteTickAtRef\.current = Date\.now\(\);[\s\S]*transport: 'websocket'/);
-  assert.match(queryWebsocketSource, /const restListener: LiveSymbolQuoteListener = applyQuoteTick/);
+  assert.match(queryWebsocketSource, /const wsListener: LiveSymbolQuoteListener = \(tick\) => \{[\s\S]*directQuoteTickAtRef\.current = Date\.now\(\);[\s\S]*applyQuoteTick\(tick, 'websocket'\)/);
+  assert.match(queryWebsocketSource, /const restListener: LiveSymbolQuoteListener = \(tick\) => applyQuoteTick\(tick\)/);
   assert.match(queryWebsocketSource, /subscribeLiveSymbolRestQuoteFallback\([\s\S]*\(\) => directQuoteTickAtRef\.current/);
 
   // Live price store: symbol keys are unique, a tick can notify at once or grouped, and the
@@ -221,7 +224,7 @@ test('quotes tab owns the full watchlist live feed snapshot path', () => {
   assert.match(liveQuotesSource, /const notifySymbolImmediately = \(symbol: string\): void => \{[\s\S]*pendingNotifySymbols\.delete\(symbol\);[\s\S]*notifySymbol\(symbol\);[\s\S]*\}/);
   assert.match(liveQuotesSource, /export const ingestLiveQuoteTick = \(tick: QuoteTickEvent, notifyImmediately = true\): void =>/);
   assert.match(liveQuotesSource, /scheduleSymbolNotification\(scopedKey, notifyImmediately\)/);
-  assert.match(liveQuotesSource, /export function useLiveQuoteSubscription\(symbol: string, active: boolean\): void \{[\s\S]*const socket = cacheNamespace === ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE[\s\S]*socket\.subscribeToSymbol\(symbol, \(tick\) => \{[\s\S]*transport: tick\.transport \?\? 'websocket'/);
+  assert.match(liveQuotesSource, /export function useLiveQuoteSubscription\(symbol: string, active: boolean\): void \{[\s\S]*const socket = cacheNamespace === ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE[\s\S]*socket\.subscribeToSymbol\(symbol, \(tick\) => \{[\s\S]*tick\.transport \? tick : \{ \.\.\.tick, transport: 'websocket' \}/);
 
   // The watchlist hook: subscribes every symbol on the right socket, removes all subscriptions on
   // cleanup, saves each tick at once, repairs missing prices with one-off requests only when
@@ -243,7 +246,7 @@ test('quotes tab owns the full watchlist live feed snapshot path', () => {
   );
 
   assert.match(watchlistHookSource, /unsubscribers\.forEach\(\(unsubscribe\) => unsubscribe\(\)\)/);
-  assert.match(watchlistHookSource, /ingestLiveQuoteTick\(\{ \.\.\.tick, transport: tick\.transport \?\? 'websocket' \}, true\)/);
+  assert.match(watchlistHookSource, /ingestLiveQuoteTick\(\{ \.\.\.tick, transport: tick\.transport \?\? 'websocket' \}, false\)/);
   assert.match(watchlistHookSource, /useRestQuoteSnapshotRepair\([\s\S]*normalizedSymbols,[\s\S]*cacheNamespace === ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE[\s\S]*false[\s\S]*options\?\.restFallbackActive \?\? active,[\s\S]*cacheNamespace/);
   assert.match(watchlistHookSource, /return active && cacheNamespace \? subscriptionSymbols : \[\]/);
   assert.doesNotMatch(watchlistHookSource, /addTickListener/);
@@ -295,7 +298,7 @@ test('quotes tab owns the full watchlist live feed snapshot path', () => {
   );
 
   assert.match(liveQuotesSource, /const ingestRestQuoteVolumeOnly = \(requestedSymbol: string, payload: unknown\): void =>/);
-  assert.match(liveQuotesSource, /return !hasBackendQuoteVolume\(resolveSnapshot\(symbol\)\)/);
+  assert.match(liveQuotesSource, /const snapshot = resolveSnapshot\(symbol\);[\s\S]*return !hasBackendQuoteVolume\(snapshot\)/);
 
   // No requests without login, no repeating timers, no mock prices, and one-off prices are never
   // tradable.
@@ -305,9 +308,9 @@ test('quotes tab owns the full watchlist live feed snapshot path', () => {
   assert.doesNotMatch(queryWebsocketSource, /quotes as mockQuotes/);
   assert.match(liveQuotesSource, /transport: 'rest_snapshot'[\s\S]*tradable: false/);
 
-  // Notifications are grouped every 16 ms (about one frame) and can be paused; while paused,
-  // changed symbols are remembered and sent later.
-  assert.match(liveQuotesSource, /WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS = 16/);
+  // Notifications coalesce bursts at ~30Hz (33 ms, with leading-edge commit after idle)
+  // and can be paused; while paused, changed symbols are remembered and sent later.
+  assert.match(liveQuotesSource, /WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS = 33/);
   assert.match(liveQuotesSource, /let snapshotNotificationPauseDepth = 0/);
   assert.match(liveQuotesSource, /export const areLiveQuoteSnapshotNotificationsPaused = \(\): boolean =>/);
   assert.match(liveQuotesSource, /export const pauseLiveQuoteSnapshotNotifications = \(/);

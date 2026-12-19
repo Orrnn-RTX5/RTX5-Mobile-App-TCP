@@ -76,6 +76,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
   },
 
   // Vertical padding override when `compact` mode is enabled.
@@ -87,6 +88,7 @@ const styles = StyleSheet.create({
   label: {
     ...TYPE.rowTitle,
     fontWeight: FONT_WEIGHT.regular,
+    flexShrink: 1,
   },
 
   // Compact caption typography for the left-side metric label.
@@ -100,6 +102,8 @@ const styles = StyleSheet.create({
   // Default tabular-numeral typography for the right-side metric value so digits align vertically across rows.
   value: {
     ...TYPE.rowValue,
+    flexShrink: 1,
+    textAlign: 'right',
   },
 
   // Compact tabular-numeral typography for the right-side metric value.

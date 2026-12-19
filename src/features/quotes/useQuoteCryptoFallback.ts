@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCachedInstrumentMeta } from '../../api/instruments';
 import { isCryptoSymbol, normalizeQuoteSymbolKey } from '../../domain/symbols';
 import {
+  buildQuoteFallbackContext,
   CRYPTO_PROBE_DELAY_MS,
   DEFAULT_CRYPTO_FALLBACK_MAX_COUNT,
   isCryptoQuoteSymbol,
@@ -86,20 +87,32 @@ export const __resetQuoteCryptoFallbackSessionCacheForTests = (): void => {
 };
 
 const EMPTY_SYMBOLS: readonly string[] = Object.freeze([]);
+const CRYPTO_FALLBACK_EVALUATE_THROTTLE_MS = 300;
 
 type ScopedFallbackState = Readonly<{
   scopeKey: string;
   state: QuoteCryptoFallbackState;
 }>;
 
-const serializeFallbackState = (scopeKey: string, state: QuoteCryptoFallbackState): string =>
-  [
-    scopeKey,
-    state.mode,
-    state.displaySymbols.join('\x1f'),
-    state.extraDisplaySymbols.join('\x1f'),
-    state.subscriptionExtraFeedSymbols.join('\x1f'),
-  ].join('\x1e');
+const stringArraysEqual = (a: readonly string[], b: readonly string[]): boolean => {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+};
+
+const isScopedFallbackStateEqual = (
+  prev: ScopedFallbackState,
+  nextScopeKey: string,
+  nextState: QuoteCryptoFallbackState,
+): boolean =>
+  prev.scopeKey === nextScopeKey &&
+  prev.state.mode === nextState.mode &&
+  stringArraysEqual(prev.state.displaySymbols, nextState.displaySymbols) &&
+  stringArraysEqual(prev.state.extraDisplaySymbols, nextState.extraDisplaySymbols) &&
+  stringArraysEqual(prev.state.subscriptionExtraFeedSymbols, nextState.subscriptionExtraFeedSymbols);
 
 /**
  * Resolves the Quotes screen's displayed symbols and any supplemental 24x7
@@ -184,6 +197,20 @@ export function useQuoteCryptoFallback({
   const watchlistSymbolsKey = watchlistSymbols.join('\x1f');
   const fallbackCandidatesKey = fallbackCryptoCandidates.join('\x1f');
 
+  // Precompute watchlist partition, normalized keysets, and candidate pools once
+  // per watchlist/candidate/dismissal change so throttled evaluations stay O(pool).
+  const precomputedFallbackContext = useMemo(
+    () =>
+      buildQuoteFallbackContext({
+        watchlistSymbols,
+        catalogSymbols: fallbackCryptoCandidates,
+        dismissedSymbols,
+        maxFallbackCryptoCount: DEFAULT_CRYPTO_FALLBACK_MAX_COUNT,
+        isCrypto,
+      }),
+    [watchlistSymbols, fallbackCryptoCandidates, dismissedSymbols, isCrypto],
+  );
+
   const computeCurrentState = useCallback(
     (
       cryptoGraceElapsed: boolean,
@@ -209,11 +236,15 @@ export function useQuoteCryptoFallback({
         dismissedSymbols,
         maxFallbackCryptoCount: DEFAULT_CRYPTO_FALLBACK_MAX_COUNT,
         isCrypto,
+        precomputedContext: precomputedFallbackContext,
       });
 
-      const subscriptionExtraFeedSymbols = decision.subscriptionExtraSymbols.map(
-        (symbol) => fallbackCryptoFeedByDisplay.get(symbol) ?? symbol,
-      );
+      const subscriptionExtraFeedSymbols =
+        decision.subscriptionExtraSymbols.length === 0
+          ? EMPTY_SYMBOLS
+          : decision.subscriptionExtraSymbols.map(
+              (symbol) => fallbackCryptoFeedByDisplay.get(symbol) ?? symbol,
+            );
 
       const nextState: QuoteCryptoFallbackState = {
         mode: decision.mode,
@@ -229,6 +260,7 @@ export function useQuoteCryptoFallback({
       fallbackCryptoCandidates,
       fallbackCryptoFeedByDisplay,
       isCrypto,
+      precomputedFallbackContext,
       sessionScopeKey,
       watchlistFeedByDisplay,
       watchlistSymbols,
@@ -250,18 +282,16 @@ export function useQuoteCryptoFallback({
     };
   });
 
-  const lastSerializedRef = useRef<string>(
-    serializeFallbackState(scopedFallback.scopeKey, scopedFallback.state),
-  );
+  const lastCommittedRef = useRef<ScopedFallbackState>(scopedFallback);
 
   useEffect(() => {
     const commitIfChanged = (nextState: QuoteCryptoFallbackState) => {
-      const serialized = serializeFallbackState(sessionScopeKey, nextState);
-      if (serialized === lastSerializedRef.current) {
+      if (isScopedFallbackStateEqual(lastCommittedRef.current, sessionScopeKey, nextState)) {
         return;
       }
-      lastSerializedRef.current = serialized;
-      setScopedFallback({ scopeKey: sessionScopeKey, state: nextState });
+      const nextScoped: ScopedFallbackState = { scopeKey: sessionScopeKey, state: nextState };
+      lastCommittedRef.current = nextScoped;
+      setScopedFallback(nextScoped);
     };
 
     if (!active) {
@@ -290,6 +320,8 @@ export function useQuoteCryptoFallback({
     let cryptoGraceTimer: ReturnType<typeof setTimeout> | null = null;
     let probeGraceTimer: ReturnType<typeof setTimeout> | null = null;
     let mainExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+    let trailingEvaluateTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastEvaluateAt = 0;
 
     const clearCryptoGraceTimer = () => {
       if (cryptoGraceTimer !== null) {
@@ -312,12 +344,22 @@ export function useQuoteCryptoFallback({
       }
     };
 
+    const clearTrailingEvaluateTimer = () => {
+      if (trailingEvaluateTimer !== null) {
+        clearTimeout(trailingEvaluateTimer);
+        trailingEvaluateTimer = null;
+      }
+    };
+
     const evaluate = () => {
       if (cancelled) return;
+      lastEvaluateAt = Date.now();
+      clearTrailingEvaluateTimer();
 
       const { decision, nextState } = computeCurrentState(
         cryptoGraceElapsed,
         probeGraceElapsed,
+        lastEvaluateAt,
       );
 
       if (decision.hasActiveMainData) {
@@ -359,9 +401,8 @@ export function useQuoteCryptoFallback({
           // When the watchlist has main symbols and no live crypto ticks yet,
           // schedule a one-shot probe delay so watchlists without any crypto
           // symbols still discover 24x7 broker crypto feeds on weekends.
-          const hasMainSymbols = watchlistSymbols.some((sym) => !isCrypto(sym));
           if (
-            hasMainSymbols &&
+            precomputedFallbackContext.hasMainSymbols &&
             !decision.hasActiveCryptoData &&
             !probeGraceElapsed &&
             probeGraceTimer === null &&
@@ -380,11 +421,31 @@ export function useQuoteCryptoFallback({
       commitIfChanged(nextState);
     };
 
+    // Leading + trailing coalescing (300 ms) so multi-symbol tick bursts and
+    // pause-release flushes never run O(watchlist) checks on every tick.
+    const scheduleEvaluate = () => {
+      if (cancelled) return;
+      const now = Date.now();
+      const elapsed = now - lastEvaluateAt;
+      if (elapsed >= CRYPTO_FALLBACK_EVALUATE_THROTTLE_MS) {
+        evaluate();
+        return;
+      }
+      if (trailingEvaluateTimer !== null) {
+        return;
+      }
+      trailingEvaluateTimer = setTimeout(() => {
+        trailingEvaluateTimer = null;
+        evaluate();
+      }, Math.max(1, CRYPTO_FALLBACK_EVALUATE_THROTTLE_MS - elapsed));
+      (trailingEvaluateTimer as { unref?: () => void }).unref?.();
+    };
+
     evaluate();
 
     const unsubscribe =
       monitoredFeedSymbols.length > 0
-        ? subscribeLiveQuoteSnapshots(monitoredFeedSymbols, evaluate)
+        ? subscribeLiveQuoteSnapshots(monitoredFeedSymbols, scheduleEvaluate)
         : () => {};
 
     return () => {
@@ -392,6 +453,7 @@ export function useQuoteCryptoFallback({
       clearCryptoGraceTimer();
       clearProbeGraceTimer();
       clearMainExpiryTimer();
+      clearTrailingEvaluateTimer();
       unsubscribe();
     };
   }, [
@@ -400,9 +462,9 @@ export function useQuoteCryptoFallback({
     credentialScopeKey,
     fallbackCandidatesKey,
     fallbackCryptoCandidates.length,
-    isCrypto,
     monitoredFeedSymbols,
     monitoredFeedSymbolsKey,
+    precomputedFallbackContext.hasMainSymbols,
     sessionScopeKey,
     watchlistSymbols,
     watchlistSymbolsKey,

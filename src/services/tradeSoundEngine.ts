@@ -38,6 +38,7 @@ export interface PlayTradeSoundOptions {
 }
 
 const DEDUPE_WINDOW_MS = 2_000;
+const MAX_DEDUPE_KEYS = 64;
 const CLOSE_BURST_COALESCE_MS = 260;
 const OPEN_BURST_COALESCE_MS = 110;
 const QUEUED_SOUND_TTL_MS = 2_500;
@@ -46,6 +47,7 @@ const MAX_QUEUED_SOUNDS = 3;
 let soundsEnabled = true;
 let deviceSilent = false;
 let deviceSilentResolver: (() => boolean) | null = null;
+let registeredNativeAudioPlayer: ((kind: TradeSoundKind) => void) | null = null;
 let activeNativeHost: TradeSoundHostController | null = null;
 const wakeupListeners = new Set<() => void>();
 const recentKeys = new Map<string, number>();
@@ -97,6 +99,77 @@ function triggerOptionalSuccessHaptic(): void {
   }
 }
 
+interface Rtx5NativeTradeSoundModule {
+  readonly playTradeSound?: (kind: TradeSoundKind) => void;
+}
+
+function getNativeTradeSoundModule(): Rtx5NativeTradeSoundModule | null {
+  try {
+    const g = globalThis as Record<string, any>;
+    const globalMod = g?.NativeModules?.Rtx5DeviceAudio ?? null;
+    if (globalMod && typeof globalMod.playTradeSound === 'function') {
+      return globalMod as Rtx5NativeTradeSoundModule;
+    }
+    // Keep pure Node unit tests free of React Native module resolution unless running inside RN.
+    if (
+      typeof process !== 'undefined' &&
+      process?.versions?.node &&
+      !g?.__fbBatchedBridge &&
+      !g?.nativeModuleProxy
+    ) {
+      return null;
+    }
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as { NativeModules?: Record<string, unknown> };
+    const mod = rn?.NativeModules?.Rtx5DeviceAudio as Rtx5NativeTradeSoundModule | undefined;
+    return mod && typeof mod.playTradeSound === 'function' ? mod : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Registers an optional direct native playback callback (e.g. bound from
+ * `NativeModules.Rtx5DeviceAudio.playTradeSound`) so confirmed trade cues
+ * play on Android AudioTrack / iOS native audio with zero WebView overhead.
+ */
+export function setNativeTradeSoundPlayer(
+  player: ((kind: TradeSoundKind) => void) | null,
+): void {
+  registeredNativeAudioPlayer = typeof player === 'function' ? player : null;
+}
+
+/**
+ * Returns true when the native binary exposes `NativeModules.Rtx5DeviceAudio.playTradeSound`,
+ * allowing zero-latency native playback without ever mounting the hidden audio WebView.
+ */
+export function hasNativeTradeSoundPlayback(): boolean {
+  if (registeredNativeAudioPlayer) return true;
+  const mod = getNativeTradeSoundModule();
+  return typeof mod?.playTradeSound === 'function';
+}
+
+function playViaNativeAudioModule(kind: TradeSoundKind): boolean {
+  if (registeredNativeAudioPlayer) {
+    try {
+      registeredNativeAudioPlayer(kind);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const mod = getNativeTradeSoundModule();
+  if (typeof mod?.playTradeSound === 'function') {
+    try {
+      mod.playTradeSound(kind);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function playViaBrowserAudio(kind: TradeSoundKind): boolean {
   try {
     const AudioCtor = (globalThis as { Audio?: new (src: string) => { volume?: number; play?: () => Promise<void> | void } }).Audio;
@@ -114,11 +187,17 @@ function playViaBrowserAudio(kind: TradeSoundKind): boolean {
 }
 
 function pruneStaleDedupeKeys(now: number): void {
-  if (recentKeys.size <= 16) return;
-  for (const [key, ts] of recentKeys) {
-    if (now - ts > DEDUPE_WINDOW_MS) {
-      recentKeys.delete(key);
+  if (recentKeys.size > 16) {
+    for (const [key, ts] of recentKeys) {
+      if (now - ts > DEDUPE_WINDOW_MS) {
+        recentKeys.delete(key);
+      }
     }
+  }
+  while (recentKeys.size > MAX_DEDUPE_KEYS) {
+    const oldestKey = recentKeys.keys().next().value;
+    if (oldestKey === undefined) break;
+    recentKeys.delete(oldestKey);
   }
 }
 
@@ -286,7 +365,12 @@ export function playTradeSound(
       if (prevKeyTs !== undefined && now - prevKeyTs < DEDUPE_WINDOW_MS) {
         return false;
       }
+      recentKeys.delete(normalizedKey);
       recentKeys.set(normalizedKey, now);
+      if (recentKeys.size > MAX_DEDUPE_KEYS) {
+        const oldestKey = recentKeys.keys().next().value;
+        if (oldestKey !== undefined) recentKeys.delete(oldestKey);
+      }
     }
   }
 
@@ -309,7 +393,13 @@ export function playTradeSound(
     triggerOptionalSuccessHaptic();
   }
 
-  // 3. Deliver to warm native WebView audio host if ready.
+  // 3. Deliver directly to native AudioTrack / AVAudioPlayer module when available
+  //    (0 ms latency, 0 WebView renderer processes, 100% OTA-safe fallback).
+  if (playViaNativeAudioModule(kind)) {
+    return true;
+  }
+
+  // 4. Deliver to warm native WebView audio host if ready.
   if (activeNativeHost && activeNativeHost.isReady()) {
     try {
       activeNativeHost.play(kind);
@@ -319,7 +409,7 @@ export function playTradeSound(
     }
   }
 
-  // 4. Web browser playback when native host is absent.
+  // 5. Web browser playback when native host is absent.
   if (wakeupListeners.size === 0 && !activeNativeHost) {
     if (playViaBrowserAudio(kind)) {
       return true;
@@ -327,7 +417,7 @@ export function playTradeSound(
     return false;
   }
 
-  // 5. Native runtime whose hidden audio WebView is waking up: queue briefly & wake host.
+  // 6. Native runtime whose hidden audio WebView is waking up: queue briefly & wake host.
   pendingQueue = pendingQueue
     .filter((entry) => now - entry.queuedAt <= QUEUED_SOUND_TTL_MS)
     .slice(-(MAX_QUEUED_SOUNDS - 1));
@@ -349,6 +439,7 @@ export function resetTradeSoundEngineForTests(): void {
   soundsEnabled = true;
   deviceSilent = false;
   deviceSilentResolver = null;
+  registeredNativeAudioPlayer = null;
   activeNativeHost = null;
   wakeupListeners.clear();
   recentKeys.clear();

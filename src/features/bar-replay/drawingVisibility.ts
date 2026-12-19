@@ -162,6 +162,30 @@ export function isLiveDrawingVisibleAtCursor(
 }
 
 /**
+ * Computes the earliest cursor timestamp (in Unix seconds) at which a drawing becomes visible.
+ * Returns `-Infinity` when the drawing has no time anchors (always visible).
+ */
+function resolveDrawingVisibleFromSec(drawing: ReplayDrawingRecordLike): number {
+  const anchorTimes = extractDrawingAnchorTimesSec(drawing);
+  if (anchorTimes.length === 0) {
+    return Number.NEGATIVE_INFINITY;
+  }
+  if (isPositionBoxDrawing(drawing)) {
+    return anchorTimes[0];
+  }
+  let maxTime = anchorTimes[0];
+  for (let i = 1; i < anchorTimes.length; i += 1) {
+    if (anchorTimes[i] > maxTime) maxTime = anchorTimes[i];
+  }
+  return maxTime;
+}
+
+interface IndexedDrawingEntry<T extends ReplayDrawingRecordLike> {
+  record: T;
+  visibleFromSec: number;
+}
+
+/**
  * Pure manager tracking pre-existing live drawings (immutable during replay) and
  * ephemeral drawings created while replay is active.
  */
@@ -169,12 +193,66 @@ export class ReplayDrawingIsolationManager<
   T extends ReplayDrawingRecordLike = ReplayDrawingRecordLike,
 > {
   private liveSnapshot: T[];
+  private liveIndexed: IndexedDrawingEntry<T>[];
   private readonly liveIds: Set<string>;
-  private ephemeralMap = new Map<string, EphemeralReplayDrawingEntry<T>>();
+  private ephemeralMap = new Map<
+    string,
+    EphemeralReplayDrawingEntry<T> & { visibleFromSec: number }
+  >();
+  private sortedBoundaries: number[] = [];
+  private cachedBoundaryBucket: number | null = null;
+  private cachedVisibleDrawings: T[] | null = null;
 
   constructor(liveDrawings: readonly T[] = []) {
     this.liveSnapshot = liveDrawings.map((d) => ({ ...d }));
     this.liveIds = new Set(this.liveSnapshot.map((d) => String(d.id)));
+    this.liveIndexed = this.liveSnapshot.map((d) => ({
+      record: d,
+      visibleFromSec: resolveDrawingVisibleFromSec(d),
+    }));
+    this.rebuildBoundaries();
+  }
+
+  private rebuildBoundaries(): void {
+    const unique = new Set<number>();
+    for (let i = 0; i < this.liveIndexed.length; i += 1) {
+      const t = this.liveIndexed[i].visibleFromSec;
+      if (Number.isFinite(t)) unique.add(t);
+    }
+    for (const entry of this.ephemeralMap.values()) {
+      if (Number.isFinite(entry.visibleFromSec)) unique.add(entry.visibleFromSec);
+    }
+    this.sortedBoundaries = Array.from(unique).sort((a, b) => a - b);
+    this.cachedBoundaryBucket = null;
+    this.cachedVisibleDrawings = null;
+  }
+
+  /** Returns the count of precomputed visibility boundaries <= `safeCursor` via binary search. */
+  private findBoundaryBucket(safeCursor: number): number {
+    const arr = this.sortedBoundaries;
+    let lo = 0;
+    let hi = arr.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (arr[mid] <= safeCursor) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  /**
+   * O(log B) check: returns true when `cursorSec` falls in the same visibility boundary
+   * interval as the last computed visible list (meaning zero drawings toggled visibility).
+   */
+  isCursorInCachedVisibilityBucket(cursorSec: number): boolean {
+    if (this.cachedVisibleDrawings === null || this.cachedBoundaryBucket === null) {
+      return false;
+    }
+    if (!Number.isFinite(cursorSec)) return false;
+    return this.findBoundaryBucket(Math.floor(cursorSec)) === this.cachedBoundaryBucket;
   }
 
   getLiveDrawingsSnapshot(): T[] {
@@ -197,27 +275,40 @@ export class ReplayDrawingIsolationManager<
    * - Pre-existing live drawings passing `isLiveDrawingVisibleAtCursor`
    * - Ephemeral replay-created drawings whose `createdAtCursorSec <= cursorSec`
    *   AND whose own anchors pass `isLiveDrawingVisibleAtCursor`.
+   *
+   * Uses precomputed anchor boundary timestamps to short-circuit in O(log B) whenever
+   * the replay cursor has not crossed a visibility boundary.
    */
   getVisibleDrawingsAtCursor(cursorSec: number): T[] {
     const safeCursor = Math.floor(cursorSec);
+    const bucket = Number.isFinite(safeCursor) ? this.findBoundaryBucket(safeCursor) : null;
+    if (
+      bucket !== null &&
+      this.cachedVisibleDrawings !== null &&
+      this.cachedBoundaryBucket === bucket
+    ) {
+      return this.cachedVisibleDrawings;
+    }
+
     const visible: T[] = [];
 
-    for (let i = 0; i < this.liveSnapshot.length; i += 1) {
-      const d = this.liveSnapshot[i];
-      if (isLiveDrawingVisibleAtCursor(d, safeCursor)) {
-        visible.push({ ...d });
+    for (let i = 0; i < this.liveIndexed.length; i += 1) {
+      const item = this.liveIndexed[i];
+      if (!Number.isFinite(safeCursor) || item.visibleFromSec <= safeCursor) {
+        visible.push({ ...item.record });
       }
     }
 
     for (const entry of this.ephemeralMap.values()) {
-      if (
-        entry.createdAtCursorSec <= safeCursor &&
-        isLiveDrawingVisibleAtCursor(entry.record, safeCursor)
-      ) {
+      if (!Number.isFinite(safeCursor) || entry.visibleFromSec <= safeCursor) {
         visible.push({ ...entry.record });
       }
     }
 
+    if (bucket !== null) {
+      this.cachedBoundaryBucket = bucket;
+      this.cachedVisibleDrawings = visible;
+    }
     return visible;
   }
 
@@ -230,6 +321,7 @@ export class ReplayDrawingIsolationManager<
   syncFromReplayChartDrawings(nextChartDrawings: readonly T[], cursorSec: number): void {
     const safeCursor = Math.floor(cursorSec);
     const seenEphemeralIds = new Set<string>();
+    let mutated = false;
 
     for (let i = 0; i < nextChartDrawings.length; i += 1) {
       const item = nextChartDrawings[i];
@@ -242,12 +334,21 @@ export class ReplayDrawingIsolationManager<
       seenEphemeralIds.add(id);
       const existing = this.ephemeralMap.get(id);
       if (existing) {
-        existing.record = { ...item };
+        const cloned = { ...item };
+        existing.record = cloned;
+        existing.visibleFromSec = Math.max(
+          existing.createdAtCursorSec,
+          resolveDrawingVisibleFromSec(cloned),
+        );
+        mutated = true;
       } else {
+        const cloned = { ...item };
         this.ephemeralMap.set(id, {
-          record: { ...item },
+          record: cloned,
           createdAtCursorSec: safeCursor,
+          visibleFromSec: Math.max(safeCursor, resolveDrawingVisibleFromSec(cloned)),
         });
+        mutated = true;
       }
     }
 
@@ -255,21 +356,34 @@ export class ReplayDrawingIsolationManager<
     for (const [id, entry] of Array.from(this.ephemeralMap.entries())) {
       if (entry.createdAtCursorSec <= safeCursor && !seenEphemeralIds.has(id)) {
         this.ephemeralMap.delete(id);
+        mutated = true;
       }
+    }
+
+    if (mutated) {
+      this.rebuildBoundaries();
     }
   }
 
   addEphemeralDrawing(drawing: T, cursorSec: number): void {
     const id = String(drawing.id);
     if (this.liveIds.has(id)) return;
+    const safeCursor = Math.floor(cursorSec);
+    const cloned = { ...drawing };
     this.ephemeralMap.set(id, {
-      record: { ...drawing },
-      createdAtCursorSec: Math.floor(cursorSec),
+      record: cloned,
+      createdAtCursorSec: safeCursor,
+      visibleFromSec: Math.max(safeCursor, resolveDrawingVisibleFromSec(cloned)),
     });
+    this.rebuildBoundaries();
   }
 
   removeEphemeralDrawing(id: string): boolean {
-    return this.ephemeralMap.delete(String(id));
+    const deleted = this.ephemeralMap.delete(String(id));
+    if (deleted) {
+      this.rebuildBoundaries();
+    }
+    return deleted;
   }
 
   /**
@@ -278,6 +392,7 @@ export class ReplayDrawingIsolationManager<
    */
   exitAndRestoreLiveDrawings(): T[] {
     this.ephemeralMap.clear();
+    this.rebuildBoundaries();
     return this.getLiveDrawingsSnapshot();
   }
 }

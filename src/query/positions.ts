@@ -257,6 +257,7 @@ export function usePositionsQuery(
       () => positionsApi.getPositions(login!),
     ),
     enabled,
+    staleTime: options.staleTime ?? 4_000,
     refetchInterval: resolvePollingRefetchInterval(enabled, 5000, options.refetchInterval),
     refetchIntervalInBackground: false,
     select: selectPositionItems,
@@ -363,20 +364,26 @@ export function useClosePositionMutation() {
 
   // Register and return the mutation hook.
   return useMutation({
+    // Non-idempotent position close: never retry automatically.
+    retry: false,
     mutationFn: (ticketId: string | number) => runSessionBoundQuery(
       cacheNamespace,
       () => positionsApi.closePosition(ticketId),
     ),
     onSuccess: () => {
-      // Invalidate all caches that could be affected by closing a position
+      // Immediately refresh active Trade/Account summary caches, and mark bulky historical
+      // roots stale lazily (`refetchType: 'none'`) so closing a position never triggers a
+      // 6-endpoint background history waterfall while the user is still on the Trade screen.
       void invalidateSessionQueryRoots(queryClient, cacheNamespace, [
         POSITIONS_KEY,
-        POSITION_HISTORY_KEY,
-        'deals',
-        'accountDeals',
         'accountSummary',
-        'transactions',
       ]);
+      void invalidateSessionQueryRoots(
+        queryClient,
+        cacheNamespace,
+        [POSITION_HISTORY_KEY, 'deals', 'accountDeals', 'transactions'],
+        { refetchType: 'none' },
+      );
     },
   });
 }

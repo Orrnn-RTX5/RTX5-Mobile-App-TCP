@@ -2,76 +2,116 @@
 // FILE: src/i18n/translations.ts
 //
 // WHAT THIS FILE DOES (in simple words):
-// Master translation dictionary for all 15 supported app languages (English,
+// Master translation engine for all 15 supported app languages (English,
 // Spanish, Portuguese, French, German, Italian, Russian, Turkish, Arabic,
 // Hindi, Bengali, Chinese, Japanese, Korean, Indonesian).
 //
 // HOW IT WORKS:
 // - Every UI label uses its English text as the lookup key (e.g. `t('Login')`).
-// - Combines core translations in this file with feature-specific translation
-//   tables from `src/i18n/surfaces/*.ts`.
+// - Each non-English locale lives in its own standalone module under
+//   `src/i18n/locales/<lang>.ts` and is loaded lazily via a static require map,
+//   so non-English sessions execute and retain ONLY the single active locale
+//   (~965 keys) instead of all 14 locales (~13,980 keys).
+// - English sessions hit a zero-allocation fast path (`en[key] ?? key`) and
+//   never load any locale module.
 // - If a phrase has no translation yet, `t(...)` falls back cleanly to English.
 // =============================================================================
 
 /**
- * Lightweight lazy i18n dictionary.
+ * Lightweight per-locale lazy i18n dictionary.
  *
  * Keys are stable English strings; values are translations per language code.
- * `t(key)` falls back to the English key when a translation is missing so
- * adding a new screen never crashes the UI.
+ * `t(key, params?)` falls back to the English key when a translation is missing
+ * so adding a new screen never crashes the UI.
  *
  * MEMORY & STARTUP OPTIMIZATION:
  * - English sessions hit a zero-allocation fast path (`en[key] ?? key`) and
- *   never evaluate the ~455 KB of external surface modules or merge all 15
- *   dictionaries on cold start.
- * - Non-English languages lazily `require()` external surface tables once and
- *   merge ONLY the active language on demand, evicting inactive language caches
- *   under memory pressure.
+ *   never evaluate any non-English locale module on cold start.
+ * - Non-English sessions lazily `require()` ONLY the shared ordered key table
+ *   (`./locales/keys`) and the single active locale's compact value table
+ *   (`./locales/<lang>`) on demand, zipping them via `zipLocaleDictionary` to
+ *   avoid ~14x duplicate English key strings in the bundle and heap.
+ * - Calling `evictUnusedTranslationDictionaries(...)` drops cached zipped
+ *   dictionaries so Hermes GC can reclaim evicted locale tables on language
+ *   switch or memory pressure.
  */
 import type { LanguageCode } from '../state/userPreferences';
 import { registerMemoryPressureListener } from '../utils/memoryPressure';
 
-type ExternalTranslationSurfaces = Readonly<{
-  otaSurface: Record<LanguageCode, Dictionary>;
-  chartToolsSurface: Record<LanguageCode, Dictionary>;
-  marketInfoSurface: Record<LanguageCode, Dictionary>;
-  settingsInfoSurface: Record<LanguageCode, Dictionary>;
-  tradeScreensSurface: Record<LanguageCode, Dictionary>;
-  bugReportSurface: Record<LanguageCode, Dictionary>;
-}>;
-
-let cachedExternalSurfaces: ExternalTranslationSurfaces | null = null;
-
-function getExternalTranslationSurfaces(): ExternalTranslationSurfaces {
-  if (!cachedExternalSurfaces) {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { otaSurface } = require('./surfaces/otaSurface') as typeof import('./surfaces/otaSurface');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { chartToolsSurface } = require('./surfaces/chartToolsSurface') as typeof import('./surfaces/chartToolsSurface');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { marketInfoSurface } = require('./surfaces/marketInfoSurface') as typeof import('./surfaces/marketInfoSurface');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { settingsInfoSurface } = require('./surfaces/settingsInfoSurface') as typeof import('./surfaces/settingsInfoSurface');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { tradeScreensSurface } = require('./surfaces/tradeScreensSurface') as typeof import('./surfaces/tradeScreensSurface');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { bugReportSurface } = require('./surfaces/bugReportSurface') as typeof import('./surfaces/bugReportSurface');
-
-    cachedExternalSurfaces = {
-      otaSurface,
-      chartToolsSurface,
-      marketInfoSurface,
-      settingsInfoSurface,
-      tradeScreensSurface,
-      bugReportSurface,
-    };
-  }
-  return cachedExternalSurfaces;
-}
-
 export type TranslationKey = string;
 
 export type Dictionary = Partial<Record<string, string>>;
+
+export type TranslationParams = Readonly<Record<string, string | number>>;
+
+export type LocaleValueTable = readonly (string | 0)[];
+
+type NonEnglishLanguageCode = Exclude<LanguageCode, 'en'>;
+type LocaleKeysModule = { LOCALE_KEYS: readonly string[] };
+type LocaleValuesModule = { VALUES: LocaleValueTable };
+
+let cachedLocaleKeys: readonly string[] | null = null;
+
+function loadLocaleKeys(): readonly string[] {
+  if (cachedLocaleKeys) {
+    return cachedLocaleKeys;
+  }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  cachedLocaleKeys = (require('./locales/keys') as LocaleKeysModule).LOCALE_KEYS;
+  return cachedLocaleKeys;
+}
+
+/**
+ * Zips the shared ordered English key array with a compact per-locale value
+ * array into a lookup dictionary, omitting absent/fallback (`0` or `''`) slots.
+ */
+export function zipLocaleDictionary(
+  keys: readonly string[],
+  values: LocaleValueTable,
+): Dictionary {
+  const dictionary: Dictionary = {};
+  const length = Math.min(keys.length, values.length);
+  for (let i = 0; i < length; i += 1) {
+    const value = values[i];
+    if (typeof value === 'string' && value.length > 0) {
+      dictionary[keys[i]] = value;
+    }
+  }
+  return dictionary;
+}
+
+// Static literal require map required by Metro bundler so each locale compiles
+// into its own lazy module and only the active language executes at runtime.
+const LOCALE_LOADERS: Record<NonEnglishLanguageCode, () => Dictionary> = {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  es: () => zipLocaleDictionary(loadLocaleKeys(), (require('./locales/es') as LocaleValuesModule).VALUES),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  pt: () => zipLocaleDictionary(loadLocaleKeys(), (require('./locales/pt') as LocaleValuesModule).VALUES),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  fr: () => zipLocaleDictionary(loadLocaleKeys(), (require('./locales/fr') as LocaleValuesModule).VALUES),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  de: () => zipLocaleDictionary(loadLocaleKeys(), (require('./locales/de') as LocaleValuesModule).VALUES),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  it: () => zipLocaleDictionary(loadLocaleKeys(), (require('./locales/it') as LocaleValuesModule).VALUES),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  ru: () => zipLocaleDictionary(loadLocaleKeys(), (require('./locales/ru') as LocaleValuesModule).VALUES),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  tr: () => zipLocaleDictionary(loadLocaleKeys(), (require('./locales/tr') as LocaleValuesModule).VALUES),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  ar: () => zipLocaleDictionary(loadLocaleKeys(), (require('./locales/ar') as LocaleValuesModule).VALUES),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  hi: () => zipLocaleDictionary(loadLocaleKeys(), (require('./locales/hi') as LocaleValuesModule).VALUES),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  bn: () => zipLocaleDictionary(loadLocaleKeys(), (require('./locales/bn') as LocaleValuesModule).VALUES),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  zh: () => zipLocaleDictionary(loadLocaleKeys(), (require('./locales/zh') as LocaleValuesModule).VALUES),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  ja: () => zipLocaleDictionary(loadLocaleKeys(), (require('./locales/ja') as LocaleValuesModule).VALUES),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  ko: () => zipLocaleDictionary(loadLocaleKeys(), (require('./locales/ko') as LocaleValuesModule).VALUES),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  id: () => zipLocaleDictionary(loadLocaleKeys(), (require('./locales/id') as LocaleValuesModule).VALUES),
+};
 
 export const SUPPORTED_LANGUAGES: { code: LanguageCode; nativeName: string; englishName: string }[] = [
   { code: 'en', nativeName: 'English', englishName: 'English' },
@@ -136,42 +176,41 @@ function resolveLanguageDictionary(code: LanguageCode): Dictionary {
     activeNonEnglishLanguage = code;
     return existing;
   }
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { getCoreNonEnglishSurfaceEntries } = require('./coreTranslations') as typeof import('./coreTranslations');
-  const core = getCoreNonEnglishSurfaceEntries(code);
-  const external = getExternalTranslationSurfaces();
-  const merged: Dictionary = {
-    ...core.base,
-    ...core.analytics,
-    ...core.chartProperties,
-    ...external.tradeScreensSurface[code],
-    ...external.chartToolsSurface[code],
-    ...external.marketInfoSurface[code],
-    ...external.settingsInfoSurface[code],
-    ...core.app,
-    ...core.screen,
-    ...core.languagePreference,
-    ...core.accountAndHistoryDetail,
-    ...core.calculator,
-    ...core.liveUi,
-    ...core.chartRuntime,
-    ...core.accountAccess,
-  };
-  mergedDictionaryCache[code] = merged;
+  const loaded = LOCALE_LOADERS[code]();
+  mergedDictionaryCache[code] = loaded;
   activeNonEnglishLanguage = code;
-  return merged;
+  return loaded;
 }
 
 /**
- * Drops merged translation dictionaries for languages other than `keepLanguage`
- * to free Hermes heap RAM under memory pressure or after switching languages.
+ * Preloads the single active non-English locale dictionary into the cache on
+ * an idle turn (no-op for English).
+ */
+export function prewarmTranslationDictionary(language: unknown): void {
+  const normalized = normalizeLanguageCode(language);
+  if (normalized === 'en') {
+    return;
+  }
+  resolveLanguageDictionary(normalized);
+}
+
+/**
+ * Drops cached non-English locale dictionaries other than `keepLanguage` so
+ * Hermes GC can reclaim evicted language tables on language switch or memory
+ * pressure. Passing `null` or `'en'` clears all cached non-English locales.
  */
 export function evictUnusedTranslationDictionaries(keepLanguage?: LanguageCode | null): void {
-  const retained = keepLanguage ?? activeNonEnglishLanguage;
+  const retained = keepLanguage === undefined ? activeNonEnglishLanguage : keepLanguage;
   for (const key of Object.keys(mergedDictionaryCache) as LanguageCode[]) {
     if (key !== retained) {
       delete mergedDictionaryCache[key];
     }
+  }
+  if (keepLanguage !== undefined) {
+    activeNonEnglishLanguage =
+      keepLanguage && keepLanguage !== 'en' && mergedDictionaryCache[keepLanguage]
+        ? keepLanguage
+        : null;
   }
 }
 
@@ -187,7 +226,7 @@ registerMemoryPressureListener((reason) => {
 });
 
 // Lazy getter-backed map preserving `DICTIONARIES[code]` and `Object.keys(DICTIONARIES)`
-// without eagerly allocating all 15 merged language tables on cold startup.
+// without eagerly allocating all 15 language tables on cold startup.
 export const DICTIONARIES: Record<LanguageCode, Dictionary> = {} as Record<LanguageCode, Dictionary>;
 for (const { code } of SUPPORTED_LANGUAGES) {
   Object.defineProperty(DICTIONARIES, code, {
@@ -199,16 +238,35 @@ for (const { code } of SUPPORTED_LANGUAGES) {
 
 export const isRTL = (lang: LanguageCode) => lang === 'ar';
 
-export function translate(key: TranslationKey | string, language: unknown): string {
-  const normalizedLanguage = normalizeLanguageCode(language);
-  if (normalizedLanguage === 'en') {
-    return en[key] ?? key;
-  }
-  const external = getExternalTranslationSurfaces();
-  return (
-    external.otaSurface[normalizedLanguage]?.[key]
-    ?? resolveLanguageDictionary(normalizedLanguage)[key]
-    ?? external.bugReportSurface[normalizedLanguage]?.[key]
-    ?? key
-  );
+const PLACEHOLDER_RE = /\{(\w+)\}/g;
+
+function interpolateTranslationParams(template: string, params: TranslationParams): string {
+  return template.replace(PLACEHOLDER_RE, (match, name: string) => {
+    const value = params[name];
+    return value === undefined ? match : String(value);
+  });
+}
+
+/**
+ * Fast-path translation when `language` has already been validated as a
+ * `LanguageCode` (used by `useTranslation` to avoid redundant `Set.has`).
+ */
+export function translateNormalized(
+  key: TranslationKey | string,
+  language: LanguageCode,
+  params?: TranslationParams,
+): string {
+  const raw =
+    language === 'en'
+      ? (en[key] ?? key)
+      : (resolveLanguageDictionary(language)[key] ?? key);
+  return params ? interpolateTranslationParams(raw, params) : raw;
+}
+
+export function translate(
+  key: TranslationKey | string,
+  language: unknown,
+  params?: TranslationParams,
+): string {
+  return translateNormalized(key, normalizeLanguageCode(language), params);
 }

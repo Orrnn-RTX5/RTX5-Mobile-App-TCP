@@ -195,17 +195,25 @@ import {
   CHART_PRICE_SCALE_LABEL_HEIGHT,
 } from "../chartPriceScaleTypography";
 
+// Cross-platform memory-pressure bus so the compatibility `CH_HTML` getter can
+// release its cached string on backgrounding / memory warnings.
+import { registerMemoryPressureListener } from "../../../utils/memoryPressure";
+
+let cachedChartWebViewHtml: string | null = null;
+
 /**
- * The full HTML page for the chart WebView, built once when this module loads.
- * ChartScreen.native.tsx uses it as the WebView source. See the file header for a map of the page.
+ * Builds the full HTML page for the chart WebView on demand so callers can
+ * construct the document without pinning a second permanent copy in Hermes RAM.
+ * See the file header for a map of the page.
  */
-export const CH_HTML = `
+export function buildChartWebViewHtml(): string {
+  return `
 <!DOCTYPE html>
 <html>
 <head>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
     <meta name="color-scheme" content="light dark">
-    <script>(function(){try{var d=window.devicePixelRatio;if(typeof d==='number'&&d>2){Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:function(){return 2;}});}}catch(_dprErr){}try{var blockIosPageZoom=function(e){if(e&&typeof e.preventDefault==='function')e.preventDefault();};document.addEventListener('gesturestart',blockIosPageZoom,{passive:false});document.addEventListener('gesturechange',blockIosPageZoom,{passive:false});}catch(_gErr){}})();</script>
+    <script>(function(){try{if(typeof window.queueMicrotask!=='function'){window.queueMicrotask=function(fn){Promise.resolve().then(fn);};}}catch(_qmErr){}try{if(typeof String.prototype.padStart!=='function'){String.prototype.padStart=function(len,pad){var s=String(this);len=len>>0;if(s.length>=len)return s;pad=String(typeof pad!=='undefined'?pad:' ');if(!pad)return s;var needed=len-s.length;while(pad.length<needed){pad+=pad;}return pad.slice(0,needed)+s;};}}catch(_psErr){}try{var d=window.devicePixelRatio;var realDpr=(typeof d==='number'&&isFinite(d)&&d>0)?d:1;window.__rtx5RealDpr=realDpr;var hairlineScale=Math.max(0.5,Math.min(1,1/realDpr));var dottedScale=Math.max(0.5,Math.min(1,0.5+0.5*hairlineScale));if(document.documentElement){if(document.documentElement.style&&typeof document.documentElement.style.setProperty==='function'){document.documentElement.style.setProperty('--rtx5-hairline-scale',hairlineScale.toFixed(4));document.documentElement.style.setProperty('--rtx5-dotted-hairline-scale',dottedScale.toFixed(4));}if(realDpr<2){document.documentElement.className=(document.documentElement.className?document.documentElement.className+' ':'')+'rtx5-low-dpr';}}var MAX_CANVAS_BACKING_PIXELS=2400000;var computeEffectiveDpr=function(){var vw=Math.max(1,(window.innerWidth||0)||(document.documentElement&&document.documentElement.clientWidth)||390);var vh=Math.max(1,(window.innerHeight||0)||(document.documentElement&&document.documentElement.clientHeight)||720);return Math.max(1,Math.min(realDpr,Math.sqrt(MAX_CANVAS_BACKING_PIXELS/Math.max(1,vw*vh))));};Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:computeEffectiveDpr});}catch(_dprErr){}try{var blockIosPageZoom=function(e){if(e&&typeof e.preventDefault==='function')e.preventDefault();};document.addEventListener('gesturestart',blockIosPageZoom,{passive:false});document.addEventListener('gesturechange',blockIosPageZoom,{passive:false});}catch(_gErr){}})();</script>
     <script>${VALUE_BASED_PRICE_WEBVIEW_JS}</script>
     <script>${LIGHTWEIGHT_CHARTS_JS}</script>
     <script>${RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS}</script>
@@ -233,12 +241,14 @@ export const CH_HTML = `
         background-size: 8px 1px !important;
         transform-origin: top left !important;
         transform: scaleY(0.55) !important;
+        transform: scaleY(var(--rtx5-hairline-scale, 0.55)) !important;
       }
       .rtx5-anchored-trade-line[data-rtx5-open-position="true"][data-rtx5-line-style="dashed"] {
         height: 1px !important;
         background-size: 10px 1px !important;
         transform-origin: top left !important;
         transform: scaleY(0.55) !important;
+        transform: scaleY(var(--rtx5-hairline-scale, 0.55)) !important;
       }
       .rtx5-anchored-trade-line[data-rtx5-line-style="dotted"] {
         border-top-width: 0px !important;
@@ -251,6 +261,13 @@ export const CH_HTML = `
         background-size: 6px 2px !important;
         transform-origin: center left !important;
         transform: scaleY(0.85) !important;
+        transform: scaleY(var(--rtx5-dotted-hairline-scale, 0.85)) !important;
+      }
+      html.rtx5-low-dpr .rtx5-anchored-trade-line,
+      html.rtx5-low-dpr .rtx5-anchored-trade-line[data-rtx5-line-style="dashed"],
+      html.rtx5-low-dpr .rtx5-anchored-trade-line[data-rtx5-open-position="true"][data-rtx5-line-style="dashed"],
+      html.rtx5-low-dpr .rtx5-anchored-trade-line[data-rtx5-line-style="dotted"] {
+        transform: scaleY(var(--rtx5-hairline-scale, 1)) !important;
       }
       .rtx5-overlay-trade-label {
         -webkit-font-smoothing: antialiased;
@@ -456,6 +473,19 @@ export const CH_HTML = `
       // price window from leaking into a newer init request.
       var appliedChartDataContextSig = '';
       var appliedChartDataDisplayDecimals = null;
+      var appliedInitSignature = '';
+      var appliedInitConfigSig = '';
+      var appliedInitChartType = '';
+      var appliedInitDisplayDecimals = null;
+      var appliedInitShowLowerPane = null;
+      var _cachedChartEl = null;
+      function getChartEl() {
+        if (_cachedChartEl && _cachedChartEl.isConnected !== false) {
+          return _cachedChartEl;
+        }
+        _cachedChartEl = document.getElementById('chart');
+        return _cachedChartEl;
+      }
       var previousDisplayDecimalsBeforeChange = null;
       var lastRequestedDisplayDecimals = 2;
       var lastLivePrice = null;
@@ -676,6 +706,8 @@ export const CH_HTML = `
       var FRESH_SERIES_VERTICAL_CENTER_PADDING_RATIO = 0.04;
       var FRESH_SERIES_ANCHOR_EDGE_MARGIN_RATIO = 0.12;
       var RIGHT_PRICE_SCALE_LAYOUT_RECOVERY_MAX_ATTEMPTS = 6;
+      var RIGHT_PRICE_SCALE_LAYOUT_RECOVERY_MIN_MS = 120;
+      var PRICE_SCALE_HEALTH_CHECK_MIN_MS = 100;
       var ACTIVE_SCROLL_PRICE_SCALE_CHECK_INTERVAL_MS = 48;
       var ACTIVE_SCROLL_PRICE_SCALE_SPAN_MULTIPLE = 8;
       var ACTIVE_SCROLL_PRICE_SCALE_GESTURE_GRACE_MS = 160;
@@ -715,7 +747,7 @@ export const CH_HTML = `
         if (_framePrimaryPaneMetricsCache) {
           return _framePrimaryPaneMetricsCache;
         }
-        var chartElement = document.getElementById('chart');
+        var chartElement = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
         var paneSize = chart && typeof chart.paneSize === 'function' ? chart.paneSize(0) : null;
         var timeScaleApi =
           chart && typeof chart.timeScale === 'function'
@@ -815,8 +847,22 @@ export const CH_HTML = `
         });
       }
 
+      function getCachedHostViewportWidth(fallbackEl) {
+        if (typeof lastHostViewportSize !== 'undefined' && lastHostViewportSize && lastHostViewportSize.width > 0) {
+          return lastHostViewportSize.width;
+        }
+        return fallbackEl && fallbackEl.clientWidth ? fallbackEl.clientWidth : 0;
+      }
+
+      function getCachedHostViewportHeight(fallbackEl) {
+        if (typeof lastHostViewportSize !== 'undefined' && lastHostViewportSize && lastHostViewportSize.height > 0) {
+          return lastHostViewportSize.height;
+        }
+        return fallbackEl && fallbackEl.clientHeight ? fallbackEl.clientHeight : 0;
+      }
+
       function resolveChartElementSize() {
-        var chartElement = document.getElementById('chart');
+        var chartElement = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
         if (!chartElement) {
           return { width: 0, height: 0 };
         }
@@ -878,7 +924,7 @@ export const CH_HTML = `
       }
 
       function ensureChartPaneBackgroundLayer() {
-        var chartElement = document.getElementById('chart');
+        var chartElement = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
         if (!chartElement) {
           return null;
         }
@@ -962,7 +1008,7 @@ export const CH_HTML = `
           healthyCount: 0,
         };
         try {
-          var chartElement = document.getElementById('chart');
+          var chartElement = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
           if (!chartElement || typeof chartElement.querySelectorAll !== 'function') {
             return emptyStatus;
           }
@@ -1142,7 +1188,7 @@ export const CH_HTML = `
         };
         try {
           var resolvedMetrics = metrics || resolvePrimaryPaneMetrics();
-          var chartElement = document.getElementById('chart');
+          var chartElement = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
           if (!chartElement || typeof chartElement.querySelectorAll !== 'function' || !resolvedMetrics) {
             return emptyStatus;
           }
@@ -1425,7 +1471,7 @@ export const CH_HTML = `
       }
 
       function ensureRightPriceScaleFallbackLayer() {
-        var chartElement = document.getElementById('chart');
+        var chartElement = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
         if (!chartElement) {
           return null;
         }
@@ -2299,14 +2345,33 @@ export const CH_HTML = `
         } catch (_e) {}
       }
 
-      function scheduleRightPriceScaleLayoutRecovery(reason, attempts) {
+      var chartReadyPriceScaleRetryRaf = 0;
+      var chartReadyPriceScaleRetryTimer = null;
+
+      function clearChartReadyPriceScaleRetryTimers() {
+        if (chartReadyPriceScaleRetryRaf) {
+          cancelAnimationFrame(chartReadyPriceScaleRetryRaf);
+          chartReadyPriceScaleRetryRaf = 0;
+        }
+        if (chartReadyPriceScaleRetryTimer !== null) {
+          clearTimeout(chartReadyPriceScaleRetryTimer);
+          chartReadyPriceScaleRetryTimer = null;
+        }
+      }
+
+      function scheduleRightPriceScaleLayoutRecovery(reason, attempts, deadlineAt) {
         if (rightPriceScaleLayoutRecoveryRaf) {
           cancelAnimationFrame(rightPriceScaleLayoutRecoveryRaf);
+          rightPriceScaleLayoutRecoveryRaf = 0;
         }
         var remainingAttempts =
           typeof attempts === 'number' && isFinite(attempts)
             ? Math.max(1, Math.round(attempts))
             : RIGHT_PRICE_SCALE_LAYOUT_RECOVERY_MAX_ATTEMPTS;
+        var hasExplicitDeadline = typeof deadlineAt === 'number' && isFinite(deadlineAt) && deadlineAt > 0;
+        var resolvedDeadline = hasExplicitDeadline
+          ? deadlineAt
+          : (Date.now() + (remainingAttempts > 1 ? Math.max(RIGHT_PRICE_SCALE_LAYOUT_RECOVERY_MIN_MS, remainingAttempts * 20) : 0));
         rightPriceScaleLayoutRecoveryRaf = requestAnimationFrame(function() {
           rightPriceScaleLayoutRecoveryRaf = 0;
           if (isRightPriceScaleLayoutHealthy()) {
@@ -2315,8 +2380,9 @@ export const CH_HTML = `
             return;
           }
           recoverRightPriceScaleLayout(reason);
-          if (remainingAttempts > 1 && !isRightPriceScaleLayoutHealthy()) {
-            scheduleRightPriceScaleLayoutRecovery(reason, remainingAttempts - 1);
+          var withinBudget = remainingAttempts > 1 || Date.now() < resolvedDeadline;
+          if (withinBudget && !isRightPriceScaleLayoutHealthy()) {
+            scheduleRightPriceScaleLayoutRecovery(reason, Math.max(1, remainingAttempts - 1), resolvedDeadline);
           }
         });
       }
@@ -2327,15 +2393,21 @@ export const CH_HTML = `
         generation,
         initSignature,
         configSig,
-        dataContextSig
+        dataContextSig,
+        startedAt
       ) {
         if (typeof generation === 'number' && generation !== chartReadyPostGeneration) {
           return;
         }
+        clearChartReadyPriceScaleRetryTimers();
         var currentAttempt =
           typeof attempt === 'number' && isFinite(attempt)
             ? Math.max(0, Math.round(attempt))
             : 0;
+        var startedAtMs =
+          typeof startedAt === 'number' && isFinite(startedAt) && startedAt > 0
+            ? startedAt
+            : Date.now();
         if (isRightPriceScaleLayoutHealthy()) {
           if (!lastRawSeriesData || lastRawSeriesData.length === 0 || renderFallbackRightPriceScaleLabels()) {
             postChartGeometry();
@@ -2349,7 +2421,10 @@ export const CH_HTML = `
           postChartReady(initSignature, configSig, dataContextSig);
           return;
         }
-        if (currentAttempt >= RIGHT_PRICE_SCALE_LAYOUT_RECOVERY_MAX_ATTEMPTS) {
+        if (
+          currentAttempt >= RIGHT_PRICE_SCALE_LAYOUT_RECOVERY_MAX_ATTEMPTS &&
+          Date.now() - startedAtMs >= RIGHT_PRICE_SCALE_LAYOUT_RECOVERY_MIN_MS
+        ) {
           scheduleRightPriceScaleFallbackRefresh();
           scheduleRightPriceScaleLayoutRecovery(reason || 'chart_ready', 2);
           postChartGeometry();
@@ -2362,17 +2437,19 @@ export const CH_HTML = `
             return;
           }
           retryDispatched = true;
+          clearChartReadyPriceScaleRetryTimers();
           postChartReadyWhenPriceScaleHealthy(
             reason,
             currentAttempt + 1,
             generation,
             initSignature,
             configSig,
-            dataContextSig
+            dataContextSig,
+            startedAtMs
           );
         };
-        requestAnimationFrame(runPriceScaleHealthRetry);
-        setTimeout(runPriceScaleHealthRetry, 16);
+        chartReadyPriceScaleRetryRaf = requestAnimationFrame(runPriceScaleHealthRetry);
+        chartReadyPriceScaleRetryTimer = setTimeout(runPriceScaleHealthRetry, 16);
       }
 
       function isTransparentChartColor(color) {
@@ -4486,16 +4563,37 @@ export const CH_HTML = `
       function schedulePriceScaleHealthCheck(reason, allowManualReset, attempts) {
         if (priceScaleHealthRaf) {
           cancelAnimationFrame(priceScaleHealthRaf);
+          priceScaleHealthRaf = 0;
         }
         var remainingAttempts =
           typeof attempts === 'number' && isFinite(attempts)
             ? Math.max(1, Math.round(attempts))
             : 1;
+        var minBudgetMs = typeof PRICE_SCALE_HEALTH_CHECK_MIN_MS === 'number'
+          ? PRICE_SCALE_HEALTH_CHECK_MIN_MS
+          : 100;
+        if (!schedulePriceScaleHealthCheck._inRetry) {
+          schedulePriceScaleHealthCheck._deadlineAt =
+            Date.now() + (remainingAttempts > 1 ? Math.max(minBudgetMs, remainingAttempts * 20) : 0);
+        }
+        var deadlineAt = schedulePriceScaleHealthCheck._deadlineAt || 0;
         priceScaleHealthRaf = requestAnimationFrame(function() {
           priceScaleHealthRaf = 0;
           healCollapsedPriceScaleRange(reason, allowManualReset);
           if (remainingAttempts > 1) {
-            schedulePriceScaleHealthCheck(reason, allowManualReset, remainingAttempts - 1);
+            schedulePriceScaleHealthCheck._inRetry = true;
+            try {
+              schedulePriceScaleHealthCheck(reason, allowManualReset, remainingAttempts - 1);
+            } finally {
+              schedulePriceScaleHealthCheck._inRetry = false;
+            }
+          } else if (deadlineAt > 0 && Date.now() < deadlineAt) {
+            schedulePriceScaleHealthCheck._inRetry = true;
+            try {
+              schedulePriceScaleHealthCheck(reason, allowManualReset, 1);
+            } finally {
+              schedulePriceScaleHealthCheck._inRetry = false;
+            }
           }
         });
       }
@@ -5554,6 +5652,27 @@ export const CH_HTML = `
           try { detachChartTapListeners(); } catch (_e) {}
         }
 
+        var _pointerMovePointScratch = { x: 0, y: 0 };
+        var _lastPointerMoveTarget = null;
+        var _lastPointerMoveIgnored = false;
+        var getClientPointInto = function(event, out) {
+          if (!event) return null;
+          if (typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+            out.x = event.clientX;
+            out.y = event.clientY;
+            return out;
+          }
+          var touch =
+            (event.changedTouches && event.changedTouches[0]) ||
+            (event.touches && event.touches[0]);
+          if (touch && typeof touch.clientX === 'number' && typeof touch.clientY === 'number') {
+            out.x = touch.clientX;
+            out.y = touch.clientY;
+            return out;
+          }
+          return null;
+        };
+
         var getClientPoint = function(event) {
           if (!event) return null;
           if (typeof event.clientX === 'number' && typeof event.clientY === 'number') {
@@ -5828,7 +5947,9 @@ export const CH_HTML = `
         var VERT_PAN_GLIDE_MAX_VELOCITY_PX_MS = 6;
         var VERT_PAN_GLIDE_DECAY_PER_FRAME = 0.968;
         var VERT_PAN_GLIDE_STOP_VELOCITY_PX_MS = 0.015;
-        var VERT_PAN_VEL_BUFFER_SIZE = 8;
+        var VERT_PAN_EMA_TAU_MS = 20.87;
+        var VERT_PAN_GLIDE_REF_MS = 1000 / 60;
+        var VERT_PAN_VEL_BUFFER_SIZE = 32;
         var vertPanGlide = null; // { vy, vx, lastAt, pricePerPixel, logicalPerPixel, range, logicalRange, raf }
         var vertPanPending = null; // { startX, startY } - waiting for threshold
         var rightPriceScaleGestureActive = false;
@@ -6060,7 +6181,7 @@ export const CH_HTML = `
           var range = resolveVerticalPanStartPriceRange();
           if (!isValidPriceRange(range)) return false;
           var metrics = resolvePrimaryPaneMetrics();
-          var chartElement = document.getElementById('chart');
+          var chartElement = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
           // Cache the drawable candle-pane height once per gesture. Measuring
           // the DOM on every move was a big part of the vertical stutter.
           var chartHeight =
@@ -6397,9 +6518,11 @@ export const CH_HTML = `
             var moveDt = moveNow - vertPanState.lastMoveAt;
             if (moveDt > 0 && moveDt < 120) {
               var instantVelocity = (clientY - vertPanState.lastMoveY) / moveDt;
+              var emaTauMs = typeof VERT_PAN_EMA_TAU_MS === 'number' ? VERT_PAN_EMA_TAU_MS : 20.87;
+              var emaAlpha = 1 - Math.exp(-Math.max(1, moveDt) / emaTauMs);
               vertPanState.velocityPxMs =
                 typeof vertPanState.velocityPxMs === 'number'
-                  ? 0.55 * instantVelocity + 0.45 * vertPanState.velocityPxMs
+                  ? emaAlpha * instantVelocity + (1 - emaAlpha) * vertPanState.velocityPxMs
                   : instantVelocity;
             } else if (moveDt >= 120) {
               // The finger paused -- a lift now is a place, not a fling.
@@ -6523,7 +6646,7 @@ export const CH_HTML = `
           var state = {
             v: clampedVelocityY,
             vx: clampedVelocityX,
-            lastAt: 0,
+            lastAt: nowHiResMs(),
             pricePerPixel: pricePerPixel,
             logicalPerPixel: logicalPerPixel > 0 ? logicalPerPixel : 0,
             range: { from: startRange.from, to: startRange.to },
@@ -6548,12 +6671,14 @@ export const CH_HTML = `
               }
               return;
             }
-            var now = (typeof frameTs === 'number' && isFinite(frameTs) && frameTs > 0)
-              ? frameTs
-              : nowHiResMs();
-            var dt = state.lastAt > 0
-              ? Math.max(1, Math.min(34, now - state.lastAt))
-              : 16.6667;
+            var hasValidFrameTs =
+              typeof frameTs === 'number' &&
+              isFinite(frameTs) &&
+              frameTs > 0 &&
+              frameTs > state.lastAt &&
+              (frameTs - state.lastAt) < 1000;
+            var now = hasValidFrameTs ? frameTs : nowHiResMs();
+            var dt = Math.max(1, Math.min(34, now - state.lastAt));
             state.lastAt = now;
             if (
               state.vx !== 0 &&
@@ -6596,7 +6721,7 @@ export const CH_HTML = `
               to: state.range.to + priceShift,
             };
             renderVerticalPanRange(state.range);
-            var decay = Math.pow(VERT_PAN_GLIDE_DECAY_PER_FRAME, dt / 16.6667);
+            var decay = Math.pow(VERT_PAN_GLIDE_DECAY_PER_FRAME, dt / VERT_PAN_GLIDE_REF_MS);
             state.v *= decay;
             state.vx *= decay;
             if (Math.abs(state.vx) <= VERT_PAN_GLIDE_STOP_VELOCITY_PX_MS) {
@@ -7068,11 +7193,17 @@ export const CH_HTML = `
               if (typeof finalPrice === 'number' && isFinite(finalPrice) && finalPrice > 0) {
                 drag.lastPrice = finalPrice;
                 updateDraggedOverlayLinePreview(drag.dragKey, finalPrice);
+                if (typeof syncOverlayPayloadDragLinePrice === 'function') {
+                  syncOverlayPayloadDragLinePrice(drag.dragKey, finalPrice, true);
+                }
               }
             }
           } else if (typeof drag.startPrice === 'number' && isFinite(drag.startPrice) && drag.startPrice > 0) {
             drag.lastPrice = drag.startPrice;
             updateDraggedOverlayLinePreview(drag.dragKey, drag.startPrice);
+            if (typeof syncOverlayPayloadDragLinePrice === 'function') {
+              syncOverlayPayloadDragLinePrice(drag.dragKey, drag.startPrice, true);
+            }
           }
 
           var committedDragPrice = roundOverlayDragPrice(drag.lastPrice) || drag.lastPrice;
@@ -7087,6 +7218,9 @@ export const CH_HTML = `
             // Immediately snap the WebView line back to its valid pre-drag price so the
             // SL/TP line never stays rendered on the wrong side while the error popup shows.
             updateDraggedOverlayLinePreview(drag.dragKey, drag.startPrice);
+            if (typeof syncOverlayPayloadDragLinePrice === 'function') {
+              syncOverlayPayloadDragLinePrice(drag.dragKey, drag.startPrice, true);
+            }
           }
 
           cancelChartTradeLineDragMove();
@@ -7629,6 +7763,7 @@ export const CH_HTML = `
         };
 
         var onPointerDown = function(event) {
+          if (typeof _lastPointerMoveTarget !== 'undefined') { _lastPointerMoveTarget = null; _lastPointerMoveIgnored = false; }
           if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-pending-order]')) return;
           if (event.target && typeof event.target.closest === 'function' && event.target.closest('.rtx5-overlay-trade-label button')) return;
           lastRealPointerEventAt = Date.now();
@@ -7768,18 +7903,33 @@ export const CH_HTML = `
 
         var onPointerMove = function(event) {
           lastRealPointerEventAt = Date.now();
-          if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-pending-order]')) return;
-          if (event.target && typeof event.target.closest === 'function' && event.target.closest('.rtx5-overlay-trade-label button')) return;
+          var moveTarget = event && event.target;
+          if (moveTarget) {
+            if (typeof _lastPointerMoveTarget !== 'undefined' && moveTarget === _lastPointerMoveTarget) {
+              if (_lastPointerMoveIgnored) return;
+            } else {
+              var moveTargetIgnored = typeof moveTarget.closest === 'function' && Boolean(moveTarget.closest('[data-pending-order]') || moveTarget.closest('.rtx5-overlay-trade-label button'));
+              if (typeof _lastPointerMoveTarget !== 'undefined') { _lastPointerMoveTarget = moveTarget; _lastPointerMoveIgnored = moveTargetIgnored; }
+              if (moveTargetIgnored) return;
+            }
+          }
+          var point = null;
           if (pendingPositionStopHold) {
-            var holdPoint = getClientPoint(event);
-            if (!holdPoint || isScaleGestureEvent(event) || Math.hypot(holdPoint.x - pendingPositionStopHold.x, holdPoint.y - pendingPositionStopHold.y) > 8) cancelPositionStopHold();
+            point = typeof getClientPointInto === 'function'
+              ? getClientPointInto(event, _pointerMovePointScratch)
+              : getClientPoint(event);
+            if (!point || isScaleGestureEvent(event) || Math.hypot(point.x - pendingPositionStopHold.x, point.y - pendingPositionStopHold.y) > 8) cancelPositionStopHold();
           }
           if (pendingOpenPositionHold) {
-            var openHoldPoint = getClientPoint(event);
+            if (!point) {
+              point = typeof getClientPointInto === 'function'
+                ? getClientPointInto(event, _pointerMovePointScratch)
+                : getClientPoint(event);
+            }
             if (
-              !openHoldPoint ||
+              !point ||
               isScaleGestureEvent(event) ||
-              Math.hypot(openHoldPoint.x - pendingOpenPositionHold.startX, openHoldPoint.y - pendingOpenPositionHold.startY) > OPEN_POSITION_HOLD_MOVE_CANCEL_PX
+              Math.hypot(point.x - pendingOpenPositionHold.startX, point.y - pendingOpenPositionHold.startY) > OPEN_POSITION_HOLD_MOVE_CANCEL_PX
             ) {
               cancelPendingOpenPositionHold();
             }
@@ -7813,8 +7963,12 @@ export const CH_HTML = `
             return;
           }
           if (rightPriceScaleGestureActive) {
-            var rightScalePoint = getClientPoint(event);
-            if (!rightScalePoint || !applyRightPriceScaleGestureAt(rightScalePoint.y)) {
+            if (!point) {
+              point = typeof getClientPointInto === 'function'
+                ? getClientPointInto(event, _pointerMovePointScratch)
+                : getClientPoint(event);
+            }
+            if (!point || !applyRightPriceScaleGestureAt(point.y)) {
               deferVerticalGestureDomWork();
             }
             // The custom MT5-style axis owns the whole gesture, including the
@@ -7823,7 +7977,11 @@ export const CH_HTML = `
             return;
           }
           // Check if we should start or continue a vertical / 2D pan
-          var point = getClientPoint(event);
+          if (!point) {
+            point = typeof getClientPointInto === 'function'
+              ? getClientPointInto(event, _pointerMovePointScratch)
+              : getClientPoint(event);
+          }
           if (point) {
             lastVertPanClientX = point.x;
           }
@@ -7899,6 +8057,7 @@ export const CH_HTML = `
         };
 
         var onPointerUp = function(event) {
+          if (typeof _lastPointerMoveTarget !== 'undefined') { _lastPointerMoveTarget = null; _lastPointerMoveIgnored = false; }
           cancelTouchEndOrphanRecovery();
           lastRealPointerEventAt = Date.now();
           cancelPendingOpenPositionHold();
@@ -8040,6 +8199,10 @@ export const CH_HTML = `
         var onPointerCancel = function(event) {
           if (suppressingSyntheticLwcTouchCancel) {
             return;
+          }
+          if (typeof _lastPointerMoveTarget !== 'undefined') {
+            _lastPointerMoveTarget = null;
+            _lastPointerMoveIgnored = false;
           }
           cancelTouchEndOrphanRecovery();
           cancelPositionStopHold();
@@ -8506,6 +8669,8 @@ export const CH_HTML = `
           window.removeEventListener('pagehide', clearStrandedPointerGestureState);
           cancelQueuedVerticalPanFrame();
           cachedChartElRect = null;
+          _lastPointerMoveTarget = null;
+          _lastPointerMoveIgnored = false;
           cancelPositionStopHold();
           cancelPendingOpenPositionHold();
           if (supportsPointerEvents) {
@@ -8574,7 +8739,7 @@ export const CH_HTML = `
 
       function getChartViewportWidth() {
         try {
-          var chartElement = document.getElementById('chart');
+          var chartElement = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
           if (chartElement && typeof chartElement.clientWidth === 'number' && chartElement.clientWidth > 0) {
             return chartElement.clientWidth;
           }
@@ -8604,20 +8769,20 @@ export const CH_HTML = `
         if (!(viewportWidth > 0)) {
           return Math.min(
             Math.round(length),
-            visibleBarMax,
+            visibleBarMax
           );
         }
         var usableWidth = Math.max(
           viewportWidth - 28,
-          visibleBarTargetPx,
+          visibleBarTargetPx
         );
         var targetVisibleBars = Math.round(usableWidth / visibleBarTargetPx);
         return Math.min(
           Math.round(length),
           Math.max(
             visibleBarMin,
-            Math.min(visibleBarMax, targetVisibleBars),
-          ),
+            Math.min(visibleBarMax, targetVisibleBars)
+          )
         );
       }
 
@@ -8638,8 +8803,8 @@ export const CH_HTML = `
           ${CHART_DEFAULT_RESET_BAR_SPACING_MAX},
           Math.max(
             minimumBarSpacing,
-            usableWidth / visibleBars,
-          ),
+            usableWidth / visibleBars
+          )
         );
       }
 
@@ -8965,8 +9130,8 @@ export const CH_HTML = `
           HISTORY_PAGINATION_MIN_LEFT_BARS,
           Math.min(
             HISTORY_PAGINATION_MAX_LEFT_BARS,
-            Math.ceil(visibleSpan * HISTORY_PAGINATION_VIEWPORT_MULTIPLIER),
-          ),
+            Math.ceil(visibleSpan * HISTORY_PAGINATION_VIEWPORT_MULTIPLIER)
+          )
         );
         return range.from <= leftPrefetchBars;
       }
@@ -9238,7 +9403,7 @@ export const CH_HTML = `
           var chartBackgroundColor = resolveChartBackgroundColor(safeOpts);
           var chartTextColor = resolveChartTextColor(safeOpts);
           var customColors = safeOpts.customColors || {};
-          var chartElement = document.getElementById('chart');
+          var chartElement = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
 
           lastChartBackgroundColor = chartBackgroundColor;
           lastChartAxisBackgroundColor = resolveChartAxisBackgroundColor(safeOpts, chartBackgroundColor);
@@ -9459,8 +9624,11 @@ export const CH_HTML = `
       // on the first attempt (common on Android light theme first load).
       var _pendingInit = null;
       var _pendingInitRaf = null;
+      var _pendingInitTimer = null;
       var _pendingInitRetryCount = 0;
+      var _pendingInitStartedAt = 0;
       var MAX_PENDING_INIT_RAF_RETRIES = 60;
+      var MAX_PENDING_INIT_MS = 1200;
       var lastHostViewportSize = { width: 0, height: 0 };
 
       function normalizePositiveViewportSize(width, height) {
@@ -9481,7 +9649,7 @@ export const CH_HTML = `
       }
 
       function resolveChartViewportSize(preferredWidth, preferredHeight) {
-        var chartElement = document.getElementById('chart');
+        var chartElement = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
         var preferred = normalizePositiveViewportSize(preferredWidth, preferredHeight);
         var elementWidth = chartElement && chartElement.clientWidth ? chartElement.clientWidth : 0;
         var elementHeight = chartElement && chartElement.clientHeight ? chartElement.clientHeight : 0;
@@ -9527,7 +9695,7 @@ export const CH_HTML = `
           !!appliedChartDataContextSig &&
           !!resolvedDataContextSig &&
           appliedChartDataContextSig !== resolvedDataContextSig;
-        var el = document.getElementById('chart');
+        var el = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
         var viewportSize = resolveChartViewportSize();
         var w = viewportSize.width;
         var h = viewportSize.height;
@@ -9538,6 +9706,7 @@ export const CH_HTML = `
         if (w === 0 || h === 0) {
           if (!_pendingInit) {
             _pendingInitRetryCount = 0;
+            _pendingInitStartedAt = Date.now();
           }
           _pendingInit = {
             opts: opts,
@@ -9550,40 +9719,54 @@ export const CH_HTML = `
             dataContextSig: resolvedDataContextSig,
             initRequestGeneration: resolvedInitRequestGeneration,
           };
-          // Keep this single-flight and bounded. A hidden/zero-sized Android
-          // WebView previously created an endless animation-frame recursion
-          // that could starve React Navigation and continuously allocate.
+          var pendingInitElapsedMs = _pendingInitStartedAt > 0 ? (Date.now() - _pendingInitStartedAt) : 0;
+          var withinPendingInitTimeBudget = pendingInitElapsedMs < MAX_PENDING_INIT_MS;
+          if (withinPendingInitTimeBudget && _pendingInitRetryCount >= MAX_PENDING_INIT_RAF_RETRIES) {
+            _pendingInitRetryCount = MAX_PENDING_INIT_RAF_RETRIES - 1;
+          }
+          // Keep this single-flight and wall-clock bounded (1200ms) so 120/144/165Hz
+          // displays never expire early while hidden/zero-sized WebViews stay bounded.
           if (_pendingInitRaf === null && _pendingInitRetryCount < MAX_PENDING_INIT_RAF_RETRIES) {
-            _pendingInitRetryCount += 1;
-            var pendingInitDispatched = false;
-            var flushPendingInit = function() {
-              if (pendingInitDispatched) {
-                return;
-              }
-              pendingInitDispatched = true;
-              if (_pendingInitRaf !== null) {
-                cancelAnimationFrame(_pendingInitRaf);
-                _pendingInitRaf = null;
-              }
-              if (_pendingInit) {
-                var pending = _pendingInit;
-                _doInitChart(
-                  pending.opts,
-                  pending.chartType,
-                  pending.data,
-                  pending.displayDecimals,
-                  pending.showLowerPane,
-                  pending.initSignature,
-                  pending.configSig,
-                  pending.dataContextSig,
-                  pending.initRequestGeneration
-                );
-              }
-            };
-            _pendingInitRaf = requestAnimationFrame(flushPendingInit);
-            setTimeout(flushPendingInit, 16);
+            if (withinPendingInitTimeBudget) {
+              _pendingInitRetryCount += 1;
+              var pendingInitDispatched = false;
+              var flushPendingInit = function() {
+                if (pendingInitDispatched) {
+                  return;
+                }
+                pendingInitDispatched = true;
+                if (_pendingInitRaf !== null) {
+                  cancelAnimationFrame(_pendingInitRaf);
+                  _pendingInitRaf = null;
+                }
+                if (_pendingInitTimer !== null) {
+                  clearTimeout(_pendingInitTimer);
+                  _pendingInitTimer = null;
+                }
+                if (_pendingInit) {
+                  var pending = _pendingInit;
+                  _doInitChart(
+                    pending.opts,
+                    pending.chartType,
+                    pending.data,
+                    pending.displayDecimals,
+                    pending.showLowerPane,
+                    pending.initSignature,
+                    pending.configSig,
+                    pending.dataContextSig,
+                    pending.initRequestGeneration
+                  );
+                }
+              };
+              _pendingInitRaf = requestAnimationFrame(flushPendingInit);
+              _pendingInitTimer = setTimeout(flushPendingInit, 16);
+            }
           }
           return;
+        }
+        if (_pendingInitTimer !== null) {
+          clearTimeout(_pendingInitTimer);
+          _pendingInitTimer = null;
         }
         if (_pendingInitRaf !== null) {
           cancelAnimationFrame(_pendingInitRaf);
@@ -9591,6 +9774,7 @@ export const CH_HTML = `
         }
         _pendingInit = null;
         _pendingInitRetryCount = 0;
+        _pendingInitStartedAt = 0;
 
         if (window._drawingManager) {
           try { window._drawingManager.remove(); } catch (_e) {}
@@ -9668,6 +9852,7 @@ export const CH_HTML = `
           try { cancelAnimationFrame(rightPriceScaleLayoutRecoveryRaf); } catch (_) {}
           rightPriceScaleLayoutRecoveryRaf = 0;
         }
+        clearChartReadyPriceScaleRetryTimers();
         clearChartPaneBackgroundLayer();
         clearRightPriceScaleFallbackLayer();
         clearFreshSeriesVerticalCenterState();
@@ -10063,6 +10248,11 @@ export const CH_HTML = `
 
         appliedChartDataContextSig = resolvedDataContextSig;
         appliedChartDataDisplayDecimals = lastDisplayDecimals;
+        appliedInitSignature = resolvedInitSignature;
+        appliedInitConfigSig = resolvedConfigSig;
+        appliedInitChartType = seriesType;
+        appliedInitDisplayDecimals = lastDisplayDecimals;
+        appliedInitShowLowerPane = shouldShowLowerPane;
         applyOverlayPayload(_overlayPayload);
         setLivePriceLine(lastLivePrice);
         if (lastLivePrice > 0) {
@@ -10096,16 +10286,55 @@ export const CH_HTML = `
         showLowerPane,
         initSignature,
         configSig,
-        dataContextSig
+        dataContextSig,
+        force
       ) {
         try {
           var requestHostOptions = cloneSerializableValue(opts || {}, {});
           var requestChartType = chartType || 'candles';
           var requestShowLowerPane = showLowerPane !== false;
           var requestDisplayDecimals = lastRequestedDisplayDecimals;
+          if (typeof displayDecimals === 'number' && isFinite(displayDecimals) && displayDecimals >= 0) {
+            requestDisplayDecimals = displayDecimals;
+          }
           var requestInitSignature = typeof initSignature === 'string' ? initSignature : '';
           var requestConfigSig = typeof configSig === 'string' ? configSig : '';
           var requestDataContextSig = typeof dataContextSig === 'string' ? dataContextSig : '';
+          var forceRebuild = force === true;
+          var hasMatchingAppliedInit =
+            !forceRebuild &&
+            !!chart &&
+            !!series &&
+            !_pendingInit &&
+            requestInitSignature !== '' &&
+            requestConfigSig !== '' &&
+            requestDataContextSig !== '' &&
+            requestInitSignature === appliedInitSignature &&
+            requestConfigSig === appliedInitConfigSig &&
+            requestDataContextSig === appliedChartDataContextSig &&
+            requestChartType === appliedInitChartType &&
+            requestDisplayDecimals === appliedInitDisplayDecimals &&
+            requestShowLowerPane === appliedInitShowLowerPane;
+          if (hasMatchingAppliedInit) {
+            lastInitHostOptions = requestHostOptions;
+            lastRequestedDisplayDecimals = requestDisplayDecimals;
+            if (Array.isArray(data) && data.length > 0 && typeof updateChartData === 'function') {
+              updateChartData(data, {
+                dataContextSig: requestDataContextSig,
+                preserveVisibleLogicalSpan: true,
+              });
+            }
+            chartReadyPostGeneration += 1;
+            postChartReadyWhenPriceScaleHealthy(
+              'init_short_circuit',
+              0,
+              chartReadyPostGeneration,
+              requestInitSignature,
+              requestConfigSig,
+              requestDataContextSig
+            );
+            return;
+          }
           chartInitRequestGeneration += 1;
           var requestInitGeneration = chartInitRequestGeneration;
           discardPendingChartDataReplacementOutsideContext(requestDataContextSig);
@@ -10172,7 +10401,7 @@ export const CH_HTML = `
           var h = viewportSize.height;
           if (w <= 0 || h <= 0) return;
 
-          var chartElement = document.getElementById('chart');
+          var chartElement = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
           if (chartElement) {
             // Keep the host element container-fill based instead of pinning it
             // to one explicit pixel size. During fullscreen exit the native
@@ -10219,7 +10448,7 @@ export const CH_HTML = `
 
       function recoverChartSurface(width, height) {
         try {
-          var chartElement = document.getElementById('chart');
+          var chartElement = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
           if (!chartElement) return;
 
           chartElement.style.width = '100%';
@@ -10401,8 +10630,47 @@ export const CH_HTML = `
             }
           }
         });
-        var chartElForResize = document.getElementById('chart');
+        var chartElForResize = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
         if (chartElForResize) _resizeObserver.observe(chartElForResize);
+        } else {
+          window.addEventListener('resize', function() {
+            if (!chartRuntimeActive && !_pendingInit) {
+              _pendingResizeOnResume = true;
+              return;
+            }
+            var chartElForWindowResize = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
+            var rawW = (chartElForWindowResize && chartElForWindowResize.clientWidth) || window.innerWidth || 0;
+            var rawH = (chartElForWindowResize && chartElForWindowResize.clientHeight) || window.innerHeight || 0;
+            var viewportSize = resolveChartViewportSize(rawW, rawH);
+            var w = viewportSize.width;
+            var h = viewportSize.height;
+            if (w > 0 && h > 0) {
+              if (_pendingInit) {
+                _doInitChart(
+                  _pendingInit.opts,
+                  _pendingInit.chartType,
+                  _pendingInit.data,
+                  _pendingInit.displayDecimals,
+                  _pendingInit.showLowerPane,
+                  _pendingInit.initSignature,
+                  _pendingInit.configSig,
+                  _pendingInit.dataContextSig,
+                  _pendingInit.initRequestGeneration
+                );
+              } else if (chart) {
+                try {
+                  chart.resize(w, h);
+                  updateChartPaneBackgroundLayer();
+                  syncVolumeSeriesPresentation();
+                  schedulePeriodSeparatorsUpdate();
+                  schedulePriceScaleHealthCheck('window_resize', false);
+                  scheduleRightPriceScaleLayoutRecovery('window_resize', 4);
+                  refreshOverlayDomLabels(_overlayPayload);
+                  postChartGeometry();
+                } catch (_) {}
+              }
+            }
+          });
         }
         window.addEventListener('orientationchange', function() {
           discardTradeLineMagnifierSources();
@@ -11824,6 +12092,11 @@ export const CH_HTML = `
       }
 
       function schedulePendingTickFlush() {
+        // Retained behind another tab on Android, document.hidden can stay
+        // false while chartRuntimeActive is false. Never schedule rAF or
+        // fallback repaint work then; the newest pending tick is kept and
+        // flushed by syncChartRuntimeTimers when the chart becomes active.
+        if (!chartRuntimeActive || document.hidden) return;
         if (tickFlushHandle || tickFlushFallbackHandle) return;
         // Android WebView can postpone or drop a requested animation frame
         // during tab/background transitions. Keep rAF as the fast paint path,
@@ -11845,6 +12118,9 @@ export const CH_HTML = `
           // Whichever scheduler won cancels the other. A callback that was
           // already queued may still run, but pendingTick will then be empty.
           cancelPendingTickFlush();
+          // A frame/timer queued just before a tab switch fired late: keep the
+          // newest pending tick for the clean flush on chart reactivation.
+          if (!chartRuntimeActive || document.hidden) return;
           var pending = pendingTick;
           pendingTick = null;
           if (!pending) return;
@@ -11977,7 +12253,11 @@ export const CH_HTML = `
         if (candleCountdownActive && candleCountdownTimeframe && candleCountdownTimer === null) {
           scheduleNextCandleCountdownTick();
         }
-        if (!document.hidden) {
+        if (!chartRuntimeActive || document.hidden) {
+          // Deferred while this retained chart is behind another tab (or the
+          // app is backgrounded). pendingTick above stays queued and is
+          // flushed when setChartRuntimeActive(true) resyncs the timers.
+        } else {
           schedulePendingTickFlush();
         }
       }
@@ -12371,7 +12651,9 @@ export const CH_HTML = `
         var delay = Math.max(50, 1000 - (Date.now() % 1000) + 16);
         candleCountdownTimer = setTimeout(function() {
           candleCountdownTimer = null;
-          if (!document.hidden) {
+          if (!chartRuntimeActive || document.hidden) {
+            // Paused while retained behind another tab: no DOM repaint work.
+          } else {
             scheduleMarketPriceScaleDomOnly();
           }
           scheduleNextCandleCountdownTick();
@@ -13065,7 +13347,7 @@ export const CH_HTML = `
       }
 
       function ensureOverlayLabelLayer() {
-        var el = document.getElementById('chart');
+        var el = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
         if (!el) return null;
         if (_overlayLabelLayer && _overlayLabelLayer.parentNode === el) {
           syncOverlayLabelLayerPaneClip(_overlayLabelLayer);
@@ -14497,25 +14779,76 @@ export const CH_HTML = `
         if (!dragKey || typeof price !== 'number' || !isFinite(price) || price <= 0) {
           return;
         }
-        var lines = Array.isArray(_overlayPayload && _overlayPayload.priceLines)
-          ? _overlayPayload.priceLines
-          : [];
-        var nextLines = lines.map(function(line) {
-          if (line && line.dragKey === dragKey) {
-            return withDraggedOverlayLinePrice(line, price);
+        var rebuildCopy = arguments[2] === true;
+        var mutateLineInPlace = function(line) {
+          if (!line) return;
+          line.price = price;
+          if (!isTradeStopDragKey(line.dragKey)) return;
+          var role = line.dragKey === 'sl' || /^position-stop:sl:/.test(line.dragKey) ? 'SL' : 'TP';
+          var projection = typeof computeDraggedStopProjection === 'function'
+            ? computeDraggedStopProjection(line, price)
+            : null;
+          if (projection) {
+            line.title = role + ', ' + projection.valueLabel;
+            line.labelSideText = role;
+            line.labelValueText = projection.valueLabel;
+            return;
           }
-          return line;
-        });
-        _overlayPayload = Object.assign({}, _overlayPayload || {}, { priceLines: nextLines });
-        if (_appliedOverlayPayload && Array.isArray(_appliedOverlayPayload.priceLines)) {
-          _appliedOverlayPayload = Object.assign({}, _appliedOverlayPayload, {
-            priceLines: _appliedOverlayPayload.priceLines.map(function(line) {
-              if (line && line.dragKey === dragKey) {
-                return withDraggedOverlayLinePrice(line, price);
-              }
-              return line;
-            }),
+          if (typeof line.labelValueText === 'string' && line.labelValueText.indexOf('points') !== -1) {
+            line.labelSideText = role;
+            return;
+          }
+          var value = formatChartBrokerPrice(price);
+          line.title = role + ' ' + value;
+          line.labelSideText = role;
+          line.labelValueText = value;
+        };
+        if (rebuildCopy === true) {
+          var linesCopySrc = Array.isArray(_overlayPayload && _overlayPayload.priceLines)
+            ? _overlayPayload.priceLines
+            : [];
+          var nextLines = linesCopySrc.map(function(line) {
+            if (line && line.dragKey === dragKey) {
+              return withDraggedOverlayLinePrice(line, price);
+            }
+            return line;
           });
+          _overlayPayload = Object.assign({}, _overlayPayload || {}, { priceLines: nextLines });
+          if (_appliedOverlayPayload && Array.isArray(_appliedOverlayPayload.priceLines)) {
+            _appliedOverlayPayload = Object.assign({}, _appliedOverlayPayload, {
+              priceLines: _appliedOverlayPayload.priceLines.map(function(line) {
+                if (line && line.dragKey === dragKey) {
+                  return withDraggedOverlayLinePrice(line, price);
+                }
+                return line;
+              }),
+            });
+          }
+        } else {
+          var mutatedRef = null;
+          var lines = Array.isArray(_overlayPayload && _overlayPayload.priceLines)
+            ? _overlayPayload.priceLines
+            : null;
+          if (lines) {
+            for (var i = 0; i < lines.length; i++) {
+              var line = lines[i];
+              if (line && line.dragKey === dragKey) {
+                mutateLineInPlace(line);
+                mutatedRef = line;
+              }
+            }
+          }
+          var appliedLines = Array.isArray(_appliedOverlayPayload && _appliedOverlayPayload.priceLines)
+            ? _appliedOverlayPayload.priceLines
+            : null;
+          if (appliedLines) {
+            for (var j = 0; j < appliedLines.length; j++) {
+              var appliedLine = appliedLines[j];
+              if (appliedLine && appliedLine.dragKey === dragKey && appliedLine !== mutatedRef) {
+                mutateLineInPlace(appliedLine);
+              }
+            }
+          }
         }
         var entry = _overlayPriceLinesByDragKey[dragKey];
         if (entry && entry.line) {
@@ -14943,7 +15276,9 @@ export const CH_HTML = `
       function withDraggedOverlayLinePrice(line, price) {
         if (!isTradeStopDragKey(line.dragKey)) return Object.assign({}, line, { price: price });
         var role = line.dragKey === 'sl' || /^position-stop:sl:/.test(line.dragKey) ? 'SL' : 'TP';
-        var projection = computeDraggedStopProjection(line, price);
+        var projection = typeof computeDraggedStopProjection === 'function'
+          ? computeDraggedStopProjection(line, price)
+          : null;
         if (projection) {
           return Object.assign({}, line, {
             price: price,
@@ -15302,7 +15637,7 @@ export const CH_HTML = `
           hideTradeLineMagnifier();
           return;
         }
-        var chartElement = document.getElementById('chart');
+        var chartElement = typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart');
         if (!chartElement || typeof chartElement.querySelectorAll !== 'function') return;
         var chartRect = typeof chartElement.getBoundingClientRect === 'function'
           ? chartElement.getBoundingClientRect()
@@ -15402,8 +15737,18 @@ export const CH_HTML = `
 
       function resolveTradeLineMagnifierGeometry(layer, lineY) {
         if (!layer || !activeTradeLineDrag) return null;
-        var chartWidth = Math.max(0, layer.clientWidth || 0);
-        var chartHeight = Math.max(0, layer.clientHeight || 0);
+        var chartWidth = Math.max(
+          0,
+          typeof getCachedHostViewportWidth === 'function'
+            ? getCachedHostViewportWidth(layer)
+            : (layer.clientWidth || 0)
+        );
+        var chartHeight = Math.max(
+          0,
+          typeof getCachedHostViewportHeight === 'function'
+            ? getCachedHostViewportHeight(layer)
+            : (layer.clientHeight || 0)
+        );
         var padding = TRADE_LINE_MAGNIFIER_EDGE_PADDING;
         if (chartWidth < padding * 2 + 40 || chartHeight < padding * 2 + 28) return null;
 
@@ -15564,12 +15909,20 @@ export const CH_HTML = `
         var context = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
         if (!context) return false;
         var cssSize = geometry.size;
-        var pixelRatio = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
-        var backingSize = Math.max(1, Math.round(cssSize * pixelRatio));
+        var realDpr =
+          typeof window !== 'undefined' &&
+          typeof window.__rtx5RealDpr === 'number' &&
+          isFinite(window.__rtx5RealDpr) &&
+          window.__rtx5RealDpr > 0
+            ? window.__rtx5RealDpr
+            : (window.devicePixelRatio || 1);
+        var rawPixelRatio = Math.max(1, Math.min(3, realDpr));
+        var backingSize = Math.max(1, Math.round(cssSize * rawPixelRatio));
         if (canvas.width !== backingSize || canvas.height !== backingSize) {
           canvas.width = backingSize;
           canvas.height = backingSize;
         }
+        var pixelRatio = cssSize > 0 ? backingSize / cssSize : rawPixelRatio;
         context.setTransform(1, 0, 0, 1, 0, 0);
         context.clearRect(0, 0, canvas.width, canvas.height);
         context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
@@ -15703,7 +16056,9 @@ export const CH_HTML = `
           magnifier.style.borderColor = activeLine.color || '#2962FF';
           magnifier.style.transform = 'translate3d(' + Math.round(geometry.left) + 'px,' + Math.round(geometry.top) + 'px,0)';
           magnifier.style.display = 'block';
-          renderTradeLineDragPill(layer, geometry, activeLine);
+          if (typeof renderTradeLineDragPill === 'function') {
+            renderTradeLineDragPill(layer, geometry, activeLine);
+          }
         } catch (_magnifierErr) {
           hideTradeLineMagnifier();
         }
@@ -15848,7 +16203,11 @@ export const CH_HTML = `
 
       function resolveAnchoredOverlayLabelLane(layer, leftBiased) {
         var metrics = resolvePrimaryPaneMetrics();
-        var layerWidth = Math.max(0, Math.round((layer && layer.clientWidth) || metrics.chartWidth || 0));
+        var cachedHostWidth =
+          typeof lastHostViewportSize !== 'undefined' && lastHostViewportSize && lastHostViewportSize.width > 0
+            ? lastHostViewportSize.width
+            : 0;
+        var layerWidth = Math.max(0, Math.round(metrics.chartWidth || cachedHostWidth || (layer && layer.clientWidth) || 0));
         var paneLeft = Math.max(0, Math.min(layerWidth, Math.round(metrics.leftAxisWidth || 0)));
         var axisMetrics = resolveMarketPriceScaleAxisMetrics(layer);
         var paneRight = axisMetrics
@@ -15940,7 +16299,7 @@ export const CH_HTML = `
         var edge = upsertOverlayDomNode(layer, edgeKey, 'rtx5-pending-order-edge-label');
         if (!edge) return;
         var above = !bounds || y < bounds.top;
-        edge.textContent = (line.title || 'STOP LIMIT PRICE') + (above ? ' \\u25B2' : ' \\u25BC');
+        edge.textContent = (line.title || 'STOP LIMIT PRICE') + (above ? ' ' + String.fromCharCode(0x25B2) : ' ' + String.fromCharCode(0x25BC));
         edge.style.position = 'absolute';
         edge.style.left = paneLeft + 'px';
         edge.style.width = Math.max(0, paneWidth - 3) + 'px';
@@ -16000,13 +16359,19 @@ export const CH_HTML = `
       // write the exact same top coordinate without tick-to-tick jumping.
       function snapOverlayLineY(rawY) {
         if (typeof rawY !== 'number' || !isFinite(rawY)) return 0;
-        var dpr =
+        var rawDpr =
           typeof window !== 'undefined' &&
-          typeof window.devicePixelRatio === 'number' &&
-          isFinite(window.devicePixelRatio) &&
-          window.devicePixelRatio > 0
-            ? Math.min(4, window.devicePixelRatio)
-            : 1;
+          typeof window.__rtx5RealDpr === 'number' &&
+          isFinite(window.__rtx5RealDpr) &&
+          window.__rtx5RealDpr > 0
+            ? window.__rtx5RealDpr
+            : (typeof window !== 'undefined' &&
+              typeof window.devicePixelRatio === 'number' &&
+              isFinite(window.devicePixelRatio) &&
+              window.devicePixelRatio > 0
+                ? window.devicePixelRatio
+                : 1);
+        var dpr = Math.min(4, rawDpr);
         var snapped = Math.round(rawY * dpr) / dpr;
         return snapped === 0 ? 0 : snapped;
       }
@@ -16440,12 +16805,11 @@ export const CH_HTML = `
               'repeating-linear-gradient(to right, ' + lineColor + ' 0px, ' + lineColor + ' 6px, transparent 6px, transparent 10px)';
           }
         } else {
-          // Scale down both dashed (SL/TP) and solid trade
-          // lines vertically so they render as a crisp, thinner stroke on high-DPI screens.
-          var nextNonOpenTransform = borderStyle === 'dashed' ? 'scaleY(0.55)' : 'scaleY(0.65)';
+          // Scale trade lines continuously from --rtx5-hairline-scale (1 / realDpr clamped to [0.5, 1]).
+          var nextNonOpenTransform = 'scaleY(var(--rtx5-hairline-scale, ' + (borderStyle === 'dashed' ? '0.55' : '0.65') + '))';
           if (line._rtx5LastTransform !== nextNonOpenTransform) {
             line._rtx5LastTransform = nextNonOpenTransform;
-            line.style.transform = borderStyle === 'dashed' ? 'scaleY(0.55)' : 'scaleY(0.65)';
+            line.style.transform = nextNonOpenTransform;
           }
           var effectiveLineWidth = 1;
           var nonOpenStrokeKey = borderStyle + '|' + lineColor;
@@ -16514,7 +16878,14 @@ export const CH_HTML = `
         var metrics = resolvePrimaryPaneMetrics();
         var axisLeft = Math.round((metrics.leftAxisWidth || 0) + (metrics.paneWidth || 0));
         var axisWidth = Math.max(0, Math.round(metrics.rightAxisWidth || 0));
-        var chartWidth = Math.max(0, Math.round(metrics.chartWidth || layer.clientWidth || 0));
+        var chartWidth = Math.max(
+          0,
+          Math.round(
+            metrics.chartWidth ||
+            (typeof getCachedHostViewportWidth === 'function' ? getCachedHostViewportWidth(layer) : (layer.clientWidth || 0)) ||
+            0
+          )
+        );
         if (axisWidth <= 0 || chartWidth <= axisLeft) {
           return;
         }
@@ -16591,7 +16962,14 @@ export const CH_HTML = `
 
       function resolveMarketPriceScaleAxisMetrics(layer) {
         var metrics = resolvePrimaryPaneMetrics();
-        var chartWidth = Math.max(0, Math.round(metrics.chartWidth || (layer && layer.clientWidth) || 0));
+        var chartWidth = Math.max(
+          0,
+          Math.round(
+            metrics.chartWidth ||
+            (typeof getCachedHostViewportWidth === 'function' ? getCachedHostViewportWidth(layer) : (layer && layer.clientWidth)) ||
+            0
+          )
+        );
         var axisMetrics = resolveRightPriceScaleFallbackAxisMetrics(Object.assign({}, metrics, {
           chartWidth: chartWidth,
         }));
@@ -16961,6 +17339,10 @@ export const CH_HTML = `
             }
           }
 
+          var cachedOverlayLayerWidth =
+            typeof getCachedHostViewportWidth === 'function'
+              ? getCachedHostViewportWidth(layer)
+              : ((layer && layer.clientWidth) || 0);
           var renderLabel = function(item, top, labelKey) {
             var key = labelKey || ('label:' + (item.id || item.text || top));
             liveOverlayKeys.push(key);
@@ -16981,13 +17363,12 @@ export const CH_HTML = `
             var labelLeft = isAnchoredTradeLabel
               ? activeAnchoredLabelLane.left
               : OVERLAY_ANCHORED_LABEL_LEFT;
-            var labelMaxWidth = Math.max(
-              80,
-              (layer.clientWidth || 0) - labelLeft - OVERLAY_ANCHORED_LABEL_RIGHT_PADDING
-            );
-            if (isAnchoredTradeLabel) {
-              labelMaxWidth = activeAnchoredLabelLane.width;
-            }
+            var labelMaxWidth = isAnchoredTradeLabel
+              ? activeAnchoredLabelLane.width
+              : Math.max(
+                  80,
+                  cachedOverlayLayerWidth - labelLeft - OVERLAY_ANCHORED_LABEL_RIGHT_PADDING
+                );
             if (hasSplitTradeLabel) {
               var sideSpan = label.childNodes[0];
               var separatorSpan = label.childNodes[1];
@@ -17385,11 +17766,11 @@ export const CH_HTML = `
             // MT5 keeps open trade price markers owned by the right price
             // scale, not floating beside it. Use the same measured axis strip
             // as the bid/ask badges so panning the chart cannot detach them.
-            boxEl.style.left = (positionBoxMetrics ? positionBoxMetrics.axisLeft : Math.max(0, (layer.clientWidth || 0) - 72)) + 'px';
+            boxEl.style.left = (positionBoxMetrics ? positionBoxMetrics.axisLeft : Math.max(0, cachedOverlayLayerWidth - 72)) + 'px';
             boxEl._rtx5LastBoxLeft = boxEl.style.left;
             boxEl.style.top = Math.round(box.pendingDraft ? box.y - renderedBoxHeight / 2 : box.top) + 'px';
             boxEl._rtx5LastTop = boxEl.style.top;
-            boxEl.style.width = (positionBoxMetrics ? positionBoxMetrics.axisWidth : Math.min(72, layer.clientWidth || 72)) + 'px';
+            boxEl.style.width = (positionBoxMetrics ? positionBoxMetrics.axisWidth : Math.min(72, cachedOverlayLayerWidth || 72)) + 'px';
             boxEl._rtx5LastBoxWidth = boxEl.style.width;
             var isActivelyDraggedBox = Boolean(
               activeTradeLineDrag &&
@@ -17554,6 +17935,9 @@ export const CH_HTML = `
 
           // Step 2: Create ALL price lines from scratch
           var lines = Array.isArray(payload.priceLines) ? payload.priceLines : [];
+          if (typeof pruneClosedPositionControlStates === 'function') {
+            pruneClosedPositionControlStates(lines);
+          }
           var created = 0;
           for (var i = 0; i < lines.length; i++) {
             var ln = lines[i];
@@ -18079,6 +18463,7 @@ export const CH_HTML = `
       function startOverlayResync() {
         if (!chartRuntimeActive || document.hidden || _overlayResyncTimer !== null) return;
         _overlayResyncTimer = setInterval(function() {
+          if (!chartRuntimeActive || document.hidden) return;
           // Stranded-gesture watchdog. A dropped pointerup/pointercancel
           // (Android WebView can tear down a touch stream mid-gesture) leaves
           // the gesture flags that defer overlay DOM work set forever. Every
@@ -18353,7 +18738,10 @@ export const CH_HTML = `
           var domNodeCount = document.getElementsByTagName('*').length;
           var drawingCount = (window._drawingManager && Array.isArray(window._drawingManager._records)) ? window._drawingManager._records.length : 0;
           var undoSnapshotCount = (window._drawingManager && Array.isArray(window._drawingManager._undoSnapshots)) ? window._drawingManager._undoSnapshots.length : 0;
-          var dpr = typeof window.devicePixelRatio === 'number' ? window.devicePixelRatio : null;
+          var dpr =
+            typeof window.__rtx5RealDpr === 'number' && isFinite(window.__rtx5RealDpr) && window.__rtx5RealDpr > 0
+              ? window.__rtx5RealDpr
+              : (typeof window.devicePixelRatio === 'number' ? window.devicePixelRatio : null);
 
           window.ReactNativeWebView.postMessage(JSON.stringify({
             type: 'WEBVIEW_MEMORY_STATS',
@@ -18467,6 +18855,20 @@ export const CH_HTML = `
           }
         }
         syncChartRuntimeTimers();
+        // Flush a tick deferred while this chart was retained behind another
+        // tab. No canvas collapse happens here on foreground tab switches:
+        // collapse stays reserved for true background trims, so the intact
+        // canvas can paint the latest tick on the very first frame back.
+        if (
+          nextActive &&
+          typeof schedulePendingTickFlush === 'function' &&
+          typeof pendingTick !== 'undefined' &&
+          pendingTick &&
+          typeof document !== 'undefined' &&
+          !document.hidden
+        ) {
+          schedulePendingTickFlush();
+        }
       }
       document.addEventListener('visibilitychange', function() {
         syncChartRuntimeTimers();
@@ -18501,7 +18903,7 @@ export const CH_HTML = `
       function queryReplayTimeAtX(x, requestId, commit) {
         try {
           var timeSec = resolveChartTimeAtCoordinate(x);
-          var container = document.getElementById('chart') || document.getElementById('chart-container');
+          var container = (typeof getChartEl === 'function' ? getChartEl() : document.getElementById('chart')) || document.getElementById('chart-container');
           var plotWidth = container ? container.clientWidth : window.innerWidth || 0;
           var plotHeight = container ? container.clientHeight : window.innerHeight || 0;
           if (commit === true && typeof timeSec === 'number' && isFinite(timeSec) && timeSec > 0) {
@@ -18780,3 +19182,45 @@ export const CH_HTML = `
 </body>
 </html>
 `;
+}
+
+/**
+ * Releases the lazily populated `CH_HTML` compatibility cache so Hermes can
+ * reclaim the string after backgrounding or OS memory warnings.
+ */
+export function releaseCachedChartWebViewHtml(): void {
+  cachedChartWebViewHtml = null;
+}
+
+registerMemoryPressureListener((reason) => {
+  if (reason === 'memoryWarning' || reason === 'background') {
+    cachedChartWebViewHtml = null;
+  }
+});
+
+/**
+ * Backwards-compatible lazy getter for the full chart WebView HTML.
+ * Constructs the HTML on first read instead of pinning an extra ~1.5 MB copy
+ * eagerly at module evaluation time.
+ */
+export declare const CH_HTML: string;
+
+const chartWebViewHtmlExports =
+  typeof module !== 'undefined' && module && module.exports
+    ? module.exports
+    : typeof exports !== 'undefined' && exports
+      ? exports
+      : null;
+
+if (chartWebViewHtmlExports) {
+  Object.defineProperty(chartWebViewHtmlExports, 'CH_HTML', {
+    enumerable: true,
+    configurable: true,
+    get(): string {
+      if (cachedChartWebViewHtml === null) {
+        cachedChartWebViewHtml = buildChartWebViewHtml();
+      }
+      return cachedChartWebViewHtml;
+    },
+  });
+}

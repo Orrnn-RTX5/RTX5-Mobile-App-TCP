@@ -477,12 +477,13 @@ export function useChartDealsQuery(
         // Periodic full reconciliation covers backdated or corrected executions.
         const from = getChartDealsRefreshFrom(previous);
         if (from === undefined || !previous) {
-          return fetchAccountDealsWithLoginFallback(login);
+          const fetched = await fetchAccountDealsWithLoginFallback(login);
+          return reuseUnchangedDealHistoryResult(previous, fetched);
         }
 
         const incoming = await fetchAccountDealsWithLoginFallback(login, from);
 
-        return mergeChartDealHistory(previous, incoming);
+        return reuseUnchangedDealHistoryResult(previous, mergeChartDealHistory(previous, incoming));
       },
     ),
     enabled,
@@ -506,6 +507,8 @@ export function useDealsQuery(
   login: number | undefined,
   options: PollingQueryOptions = {},
 ) {
+  const queryClient = useQueryClient();
+
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
 
@@ -518,18 +521,23 @@ export function useDealsQuery(
   // Read optional explicit Unix second bounds passed by callers such as the Journal screen.
   const from = options.from;
   const to = options.to;
+  const queryKey = getDealsQueryKey(cacheNamespace, login, from, to);
   const query = useQuery({
-    queryKey: getDealsQueryKey(cacheNamespace, login, from, to),
+    queryKey,
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
-      () => fetchAccountDealsWithLoginFallback(login, from, to),
+      async () => {
+        const existing = queryClient.getQueryData?.<DealHistoryResult>(queryKey);
+        const fetched = await fetchAccountDealsWithLoginFallback(login, from, to);
+        return reuseUnchangedDealHistoryResult(existing, fetched);
+      },
     ),
     enabled,
     structuralSharing: false,
     refetchInterval: resolvePollingRefetchInterval(enabled, 30_000, options.refetchInterval),
     refetchIntervalInBackground: false,
     refetchOnMount: options.refetchOnMount,
-    staleTime: options.staleTime,
+    staleTime: options.staleTime ?? 25_000,
     subscribed: options.subscribed,
   });
 

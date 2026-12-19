@@ -21,6 +21,20 @@ const AUTHORITY_CREDENTIALS_REGEX = /^https?:\/\/[^/?#]*@/i;
 /** Strict scheme pre-check rejecting relative, protocol-relative, and non-http(s) URLs. */
 const HTTP_SCHEME_PREFIX_REGEX = /^https?:\/\//i;
 
+const SANITIZE_CACHE_MAX_ENTRIES = 64;
+const sanitizeUrlCache = new Map<string, string | null>();
+
+function cacheSanitizedCompanyUrl(key: string, result: string | null): string | null {
+  if (sanitizeUrlCache.size >= SANITIZE_CACHE_MAX_ENTRIES) {
+    const oldestKey = sanitizeUrlCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      sanitizeUrlCache.delete(oldestKey);
+    }
+  }
+  sanitizeUrlCache.set(key, result);
+  return result;
+}
+
 export interface CompanyBrokerConfigLike {
   company_url?: string | null;
   website_url?: string | null;
@@ -68,54 +82,59 @@ export function sanitizeCompanyUrl(value: unknown): string | null {
     return null;
   }
 
+  const cached = sanitizeUrlCache.get(trimmed);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   // Reject ASCII control characters / embedded whitespace inside URL
   if (/[\u0000-\u001F\u007F\s]/.test(trimmed)) {
-    return null;
+    return cacheSanitizedCompanyUrl(trimmed, null);
   }
 
   // Reject relative paths (`/about`), protocol-relative (`//orrnn.com`), and non-http(s) schemes
   if (!HTTP_SCHEME_PREFIX_REGEX.test(trimmed)) {
-    return null;
+    return cacheSanitizedCompanyUrl(trimmed, null);
   }
 
   // Hermes-safe credential check before parsing
   if (AUTHORITY_CREDENTIALS_REGEX.test(trimmed)) {
-    return null;
+    return cacheSanitizedCompanyUrl(trimmed, null);
   }
 
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return null;
+    return cacheSanitizedCompanyUrl(trimmed, null);
   }
 
   const protocol = (parsed.protocol || '').toLowerCase();
   if (protocol !== 'https:' && protocol !== 'http:') {
-    return null;
+    return cacheSanitizedCompanyUrl(trimmed, null);
   }
 
   // Standard WHATWG credential check (defense in depth alongside authority regex)
   if (Boolean(parsed.username || parsed.password)) {
-    return null;
+    return cacheSanitizedCompanyUrl(trimmed, null);
   }
 
   const hostname = (parsed.hostname || '').trim();
   if (hostname.length === 0) {
-    return null;
+    return cacheSanitizedCompanyUrl(trimmed, null);
   }
 
   const normalized = parsed.href;
   if (!normalized || normalized.length > MAX_COMPANY_URL_LENGTH) {
-    return null;
+    return cacheSanitizedCompanyUrl(trimmed, null);
   }
 
   // Final defense-in-depth check on normalized output
   if (AUTHORITY_CREDENTIALS_REGEX.test(normalized)) {
-    return null;
+    return cacheSanitizedCompanyUrl(trimmed, null);
   }
 
-  return normalized;
+  return cacheSanitizedCompanyUrl(trimmed, normalized);
 }
 
 /**

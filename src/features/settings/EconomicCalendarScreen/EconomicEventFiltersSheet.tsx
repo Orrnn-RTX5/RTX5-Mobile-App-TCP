@@ -387,12 +387,14 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
             collapsable={false}
             style={[
               styles.modalCard,
-              Platform.OS === 'ios' && {
+              {
                 width: '100%',
                 maxWidth: 520,
                 alignSelf: 'center',
                 maxHeight: Math.max(220, windowHeight - insets.top - 24),
                 paddingBottom: Math.max(insets.bottom, 16) + 12,
+                paddingLeft: 20 + insets.left,
+                paddingRight: 20 + insets.right,
               },
               { transform: [{ translateY }] },
             ]}

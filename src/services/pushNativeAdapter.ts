@@ -70,8 +70,48 @@ const REQUIRED_EXPO_NOTIFICATION_NATIVE_MODULES = [
   'ExpoPushTokenManager',
 ] as const;
 
+export function isRunningInExpoGo(
+  constants?: { executionEnvironment?: unknown; appOwnership?: unknown } | null,
+): boolean {
+  return constants?.executionEnvironment === 'storeClient' || constants?.appOwnership === 'expo';
+}
+
+const defaultIsExpoGo = (): boolean => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const constantsMod = require('expo-constants') as {
+      default?: { executionEnvironment?: unknown; appOwnership?: unknown };
+      executionEnvironment?: unknown;
+      appOwnership?: unknown;
+    } | undefined;
+    const root = constantsMod?.default ?? constantsMod;
+    if (isRunningInExpoGo(root)) {
+      return true;
+    }
+  } catch {
+    // Fall through to native ExpoGo module probe when expo-constants is unavailable.
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const expoCore = require('expo-modules-core') as { requireOptionalNativeModule?: (name: string) => unknown } | undefined;
+    if (typeof expoCore?.requireOptionalNativeModule === 'function' && expoCore.requireOptionalNativeModule('ExpoGo')) {
+      return true;
+    }
+  } catch {
+    // Non-Expo runtime (Node tests / web).
+  }
+  return false;
+};
+
 const defaultLoadNotifications = (): ExpoNotificationsModule | null => {
   try {
+    // Expo Go (SDK 53+) still registers native ExpoNotifications stub modules, so
+    // requiring `expo-notifications` triggers noisy startup warnings even though remote
+    // push notifications are removed from Expo Go. Skip strictly in Expo Go while keeping
+    // full push & notification support in bare/dev-client and standalone builds.
+    if (defaultIsExpoGo()) {
+      return null;
+    }
     // OTA safety for shipped binaries (Play Store #102 / App Store #43) that do not
     // statically link ExpoNotifications: verify all required native modules optionally
     // before evaluating `expo-notifications` side-effect imports.
@@ -376,10 +416,15 @@ export async function syncAuthenticatedPushDeviceRegistration(
   return promise;
 }
 
+/** Clears cached per-session push registration keys on logout / session invalidation so re-login re-registers cleanly. */
+export function clearSyncedPushSessions(): void {
+  syncedSessionKeys.clear();
+  inFlightSyncBySessionKey.clear();
+}
+
 export function resetNativePushInstallerForTests(): void {
   nativePushInstalled = false;
   foregroundHandlerConfigured = false;
-  syncedSessionKeys.clear();
-  inFlightSyncBySessionKey.clear();
+  clearSyncedPushSessions();
   registerPushTokenAdapter(null);
 }

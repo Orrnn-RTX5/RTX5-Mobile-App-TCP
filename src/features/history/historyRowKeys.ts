@@ -13,6 +13,12 @@
 // Used by: the History screen.
 // =============================================================================
 
+// Collision-free listKey formatter without per-row JSON.stringify overhead.
+// Length-prefixing `id` guarantees two distinct `(id, occurrence)` pairs never collide
+// regardless of punctuation (`-`, `#`, `:`, `[...]`) inside broker-supplied IDs.
+export const formatHistoryListKey = (id: string, occurrence = 0): string =>
+  `${id.length}:${id}#${occurrence}`;
+
 // Returns a copy of each row with an extra "listKey" field.
 /** Assign identities before sorting so a sort moves existing native rows. */
 export const keyHistoryRows = <Row extends { id: string }>(
@@ -26,9 +32,8 @@ export const keyHistoryRows = <Row extends { id: string }>(
     const occurrence = occurrences.get(row.id) ?? 0;
     occurrences.set(row.id, occurrence + 1);
 
-    // The key joins the id and that count, so two rows with the same id still get different keys.
-    // Brokers can return repeated ticket IDs. Keep every row and disambiguate
-    // against source order rather than the user-selected display order.
-    return { ...row, listKey: JSON.stringify([row.id, occurrence]) };
+    // The key joins the length-prefixed id and that count, so two rows with the same id still get
+    // different keys and opaque broker punctuation can never collide.
+    return { ...row, listKey: formatHistoryListKey(row.id, occurrence) };
   });
 };

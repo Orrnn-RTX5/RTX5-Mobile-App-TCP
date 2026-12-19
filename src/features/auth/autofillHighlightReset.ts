@@ -23,7 +23,6 @@
 // =============================================================================
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useAppForeground } from '../../hooks/useAppForeground';
 
 // Immediate synchronous reset (0 ms) so React batches the fresh native
 // TextInput mount into the very same commit as the autofilled onChangeText
@@ -37,7 +36,7 @@ export const AUTOFILL_HIGHLIGHT_RESET_DELAY_MS = 0;
 // ~280 ms Google Password Manager AutofillTransparentActivity transition.
 export const ANDROID_EMPTY_AUTOFILL_SHIELD_OPACITY = 0.005;
 
-const FALLBACK_CARET_BLINK_MS = 530;
+export const FALLBACK_CARET_BLINK_MS = 530;
 
 /**
  * Returns true when an `onChangeText` transition looks like an OS saved-password
@@ -222,7 +221,6 @@ export function useAutofillHighlightReset<K extends string>({
 }: UseAutofillHighlightResetOptions<K>) {
   const [generations, setGenerations] = useState<Partial<Record<K, number>>>({});
   const [focusedField, setFocusedField] = useState<K | null>(null);
-  const [caretVisible, setCaretVisible] = useState(true);
   const blurFieldRef = useRef(blurField);
   blurFieldRef.current = blurField;
   const disabledRef = useRef(disabled);
@@ -251,23 +249,6 @@ export function useAutofillHighlightReset<K extends string>({
   }
 
   controllerRef.current.syncValues(values);
-
-  const appForeground = useAppForeground();
-  const focusedFieldValue = focusedField !== null ? (values[focusedField] ?? '') : '';
-  const needsFallbackCaret =
-    enableEmptyShield && !disabled && appForeground && focusedField !== null && focusedFieldValue.length === 0;
-
-  useEffect(() => {
-    if (!needsFallbackCaret) {
-      setCaretVisible(true);
-      return;
-    }
-    setCaretVisible(true);
-    const interval = setInterval(() => {
-      setCaretVisible((prev) => !prev);
-    }, FALLBACK_CARET_BLINK_MS);
-    return () => clearInterval(interval);
-  }, [needsFallbackCaret]);
 
   useEffect(() => {
     if (disabled) {
@@ -319,6 +300,6 @@ export function useAutofillHighlightReset<K extends string>({
     getFieldShieldStyle: (field: K) =>
       isFieldShielded(field) ? { opacity: ANDROID_EMPTY_AUTOFILL_SHIELD_OPACITY } : undefined,
     showFieldFallbackCaret: (field: K) =>
-      isFieldShielded(field) && focusedField === field && caretVisible,
+      isFieldShielded(field) && focusedField === field,
   };
 }

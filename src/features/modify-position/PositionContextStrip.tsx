@@ -1,6 +1,6 @@
-// Hero summary card shown at the top of the Modify Position sheet.
-// It gives the trader instant context about the active position (or pending
-// order) before they change the Stop Loss / Take Profit levels.
+// Executive position summary card shown at the top of the Modify Position sheet.
+// Gives the trader immediate institutional context: direction, volume, ticket,
+// floating P&L, entry-to-live market progression, and active protection levels.
 
 import React, { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -26,6 +26,8 @@ export interface PositionContextStripProps {
   liveMarketPrice: number | null;
   hasSl: boolean;
   hasTp: boolean;
+  slPrice?: number | null;
+  tpPrice?: number | null;
   palette: ModifyPositionPalette;
   isDark: boolean;
   compact?: boolean;
@@ -50,71 +52,75 @@ export const PositionContextStrip = memo(function PositionContextStrip({
   liveMarketPrice,
   hasSl,
   hasTp,
+  slPrice = null,
+  tpPrice = null,
   palette,
   isDark,
   compact = false,
 }: PositionContextStripProps) {
+  void isDark;
   const isBuy = position.side === 'BUY';
   const isPending = kind === 'pending-order';
 
   // Pending orders show their full order type; open positions show BUY/SELL.
-  const sideLabel = isPending && position.orderType
-    ? position.orderType.replace(/_/g, ' ').toUpperCase()
-    : position.side;
+  const sideLabel =
+    isPending && position.orderType
+      ? position.orderType.replace(/_/g, ' ').toUpperCase()
+      : position.side;
 
   // Live P&L only for open positions with a broker-reported finite value.
-  const livePnl: number | null = kind === 'position'
-    && position.pnlReported !== false
-    && typeof position.pnl === 'number'
-    && Number.isFinite(position.pnl)
-    ? position.pnl
-    : null;
+  const livePnl: number | null =
+    kind === 'position' &&
+    position.pnlReported !== false &&
+    typeof position.pnl === 'number' &&
+    Number.isFinite(position.pnl)
+      ? position.pnl
+      : null;
 
-  const livePrice: number | null = liveMarketPrice !== null && liveMarketPrice > 0
-    ? liveMarketPrice
-    : null;
+  const livePrice: number | null =
+    liveMarketPrice !== null && liveMarketPrice > 0 ? liveMarketPrice : null;
   const hasLivePrice = livePrice !== null;
 
-  const isFavorable = livePrice !== null && (isBuy
-    ? livePrice > position.openPrice
-    : livePrice < position.openPrice);
-  const livePriceColor = kind === 'position'
-    && livePrice !== null
-    && livePrice !== position.openPrice
-    ? (isFavorable ? palette.profitText : palette.lossText)
-    : palette.metaText;
+  const isFavorable =
+    livePrice !== null &&
+    (isBuy ? livePrice > position.openPrice : livePrice < position.openPrice);
+  const livePriceColor =
+    kind === 'position' && livePrice !== null && livePrice !== position.openPrice
+      ? isFavorable
+        ? palette.profitText
+        : palette.lossText
+      : palette.metaText;
 
-  // Signed points from the open price, favour-positive for the position side.
-  const signedPts: number | null = !compact
-    && kind === 'position'
-    && livePrice !== null
-    && digits !== null
-    && position.openPrice > 0
-    ? Math.round(
-      (isBuy ? livePrice - position.openPrice : position.openPrice - livePrice)
-      * Math.pow(10, digits),
-    )
-    : null;
+  // Signed points from the entry price, favor-positive for the position side.
+  const signedPts: number | null =
+    kind === 'position' &&
+    livePrice !== null &&
+    digits !== null &&
+    position.openPrice > 0
+      ? Math.round(
+          (isBuy ? livePrice - position.openPrice : position.openPrice - livePrice) *
+            Math.pow(10, digits),
+        )
+      : null;
   const showDelta = signedPts !== null && signedPts !== 0;
 
+  const resolvedSlText =
+    hasSl && slPrice !== null && slPrice > 0
+      ? formatPriceWithDigits(slPrice, digits)
+      : null;
+  const resolvedTpText =
+    hasTp && tpPrice !== null && tpPrice > 0
+      ? formatPriceWithDigits(tpPrice, digits)
+      : null;
+
   return (
-    <View
-      style={[
-        styles.shadowWrapper,
-        {
-          shadowOpacity: isDark ? 0 : 0.06,
-          elevation: isDark ? 0 : 2,
-          backgroundColor: isDark ? 'transparent' : palette.cardBg,
-        },
-      ]}
-    >
-      <View
-        style={[styles.container, { borderColor: palette.heroBorder }]}
-      >
+    <View style={[styles.container, { borderColor: palette.heroBorder }]}>
       <LinearGradient
-        colors={isBuy
-          ? [palette.heroBuyGradientStart, palette.heroBuyGradientEnd]
-          : [palette.heroSellGradientStart, palette.heroSellGradientEnd]}
+        colors={
+          isBuy
+            ? [palette.heroBuyGradientStart, palette.heroBuyGradientEnd]
+            : [palette.heroSellGradientStart, palette.heroSellGradientEnd]
+        }
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
       >
@@ -130,12 +136,12 @@ export const PositionContextStrip = memo(function PositionContextStrip({
           style={[
             styles.content,
             {
-              paddingVertical: compact ? 8 : 10,
-              gap: compact ? 6 : 8,
+              paddingVertical: compact ? 10 : 12,
+              gap: compact ? 8 : 10,
             },
           ]}
         >
-          {/* Top row: identity on the left, live P&L or status on the right. */}
+          {/* Top row: directional identity + lot size + ticket on left, Floating P&L on right. */}
           <View style={styles.topRow}>
             <View style={styles.topLeft}>
               <View
@@ -148,13 +154,10 @@ export const PositionContextStrip = memo(function PositionContextStrip({
                 ]}
               >
                 <Text
+                  maxFontSizeMultiplier={1.35}
                   style={[
                     styles.sidePillText,
-                    {
-                      color: isBuy ? palette.sideBuyText : palette.sideSellText,
-                      fontSize: FONT_SIZE.micro,
-                      fontWeight: FONT_WEIGHT.bold,
-                    },
+                    { color: isBuy ? palette.sideBuyText : palette.sideSellText },
                   ]}
                   numberOfLines={1}
                 >
@@ -163,15 +166,8 @@ export const PositionContextStrip = memo(function PositionContextStrip({
               </View>
 
               <Text
-                style={[
-                  styles.volumeText,
-                  {
-                    color: palette.titleText,
-                    fontSize: FONT_SIZE.sm,
-                    fontWeight: FONT_WEIGHT.semibold,
-                    fontFamily: FONT_FAMILY.mono,
-                  },
-                ]}
+                maxFontSizeMultiplier={1.35}
+                style={[styles.volumeText, { color: palette.titleText }]}
                 numberOfLines={1}
               >
                 {`${formatVolumeShort(position.volume)} lots`}
@@ -187,14 +183,8 @@ export const PositionContextStrip = memo(function PositionContextStrip({
                 ]}
               >
                 <Text
-                  style={[
-                    styles.ticketText,
-                    {
-                      color: palette.metaText,
-                      fontSize: FONT_SIZE.micro,
-                      fontFamily: FONT_FAMILY.mono,
-                    },
-                  ]}
+                  maxFontSizeMultiplier={1.35}
+                  style={[styles.ticketText, { color: palette.metaText }]}
                   numberOfLines={1}
                 >
                   {`#${position.id}`}
@@ -205,29 +195,19 @@ export const PositionContextStrip = memo(function PositionContextStrip({
             <View style={styles.rightGroup}>
               {livePnl !== null ? (
                 <View style={styles.pnlStack}>
-                  {!compact ? (
-                    <Text
-                      style={[
-                        styles.pnlLabel,
-                        {
-                          color: palette.unitText,
-                          fontSize: FONT_SIZE.nano,
-                          fontWeight: FONT_WEIGHT.semibold,
-                        },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      P&L
-                    </Text>
-                  ) : null}
                   <Text
+                    maxFontSizeMultiplier={1.35}
+                    style={[styles.pnlLabel, { color: palette.unitText }]}
+                    numberOfLines={1}
+                  >
+                    FLOATING P&L
+                  </Text>
+                  <Text
+                    maxFontSizeMultiplier={1.3}
                     style={[
                       styles.pnlValue,
                       {
                         color: livePnl >= 0 ? palette.profitText : palette.lossText,
-                        fontSize: FONT_SIZE.md,
-                        fontWeight: FONT_WEIGHT.bold,
-                        fontFamily: FONT_FAMILY.mono,
                       },
                     ]}
                     numberOfLines={1}
@@ -245,16 +225,10 @@ export const PositionContextStrip = memo(function PositionContextStrip({
                     },
                   ]}
                 >
-                  <Ionicons name="time-outline" size={11} color={palette.metaText} />
+                  <Ionicons name="time-outline" size={12} color={palette.metaText} />
                   <Text
-                    style={[
-                      styles.pendingText,
-                      {
-                        color: palette.metaText,
-                        fontSize: FONT_SIZE.micro,
-                        fontWeight: FONT_WEIGHT.semibold,
-                      },
-                    ]}
+                    maxFontSizeMultiplier={1.35}
+                    style={[styles.pendingText, { color: palette.metaText }]}
                     numberOfLines={1}
                   >
                     PENDING
@@ -264,40 +238,22 @@ export const PositionContextStrip = memo(function PositionContextStrip({
             </View>
           </View>
 
-          {/* Hairline divider between identity and price telemetry. */}
-          <View
-            style={[
-              styles.divider,
-              { backgroundColor: palette.heroDivider },
-            ]}
-          />
+          {/* Hairline divider between position identity and market telemetry. */}
+          <View style={[styles.divider, { backgroundColor: palette.heroDivider }]} />
 
-          {/* Bottom row: open price progression and SL/TP status pills. */}
+          {/* Bottom telemetry bar: Entry -> Live market + signed pts delta on left, Stop Loss & Take Profit status on right. */}
           <View style={styles.bottomRow}>
             <View style={styles.bottomLeft}>
               <Text
-                style={[
-                  styles.microLabel,
-                  {
-                    color: palette.unitText,
-                    fontSize: FONT_SIZE.nano,
-                    fontWeight: FONT_WEIGHT.semibold,
-                  },
-                ]}
+                maxFontSizeMultiplier={1.35}
+                style={[styles.microLabel, { color: palette.unitText }]}
                 numberOfLines={1}
               >
-                {isPending ? 'TRIGGER' : 'OPEN'}
+                {isPending ? 'TRIGGER' : 'ENTRY'}
               </Text>
               <Text
-                style={[
-                  styles.priceText,
-                  {
-                    color: palette.titleText,
-                    fontSize: FONT_SIZE.xs,
-                    fontWeight: FONT_WEIGHT.semibold,
-                    fontFamily: FONT_FAMILY.mono,
-                  },
-                ]}
+                maxFontSizeMultiplier={1.35}
+                style={[styles.priceText, { color: palette.titleText }]}
                 numberOfLines={1}
               >
                 {formatPriceWithDigits(position.openPrice, digits)}
@@ -306,34 +262,35 @@ export const PositionContextStrip = memo(function PositionContextStrip({
                 <>
                   <Ionicons name="arrow-forward" size={11} color={palette.unitText} />
                   <Text
-                    style={[
-                      styles.priceText,
-                      {
-                        color: livePriceColor,
-                        fontSize: FONT_SIZE.xs,
-                        fontWeight: FONT_WEIGHT.semibold,
-                        fontFamily: FONT_FAMILY.mono,
-                      },
-                    ]}
+                    maxFontSizeMultiplier={1.35}
+                    style={[styles.priceText, { color: livePriceColor }]}
                     numberOfLines={1}
                   >
                     {formatPriceWithDigits(livePrice, digits)}
                   </Text>
                   {showDelta && signedPts !== null ? (
-                    <Text
+                    <View
                       style={[
-                        styles.deltaText,
+                        styles.deltaChip,
                         {
-                          color: signedPts >= 0 ? palette.profitText : palette.lossText,
-                          fontSize: FONT_SIZE.nano,
-                          fontWeight: FONT_WEIGHT.semibold,
-                          fontFamily: FONT_FAMILY.mono,
+                          backgroundColor:
+                            signedPts >= 0 ? palette.tpSoftBadgeBg : palette.slSoftBadgeBg,
                         },
                       ]}
-                      numberOfLines={1}
                     >
-                      {`${signedPts >= 0 ? '+' : ''}${signedPts}p`}
-                    </Text>
+                      <Text
+                        maxFontSizeMultiplier={1.3}
+                        style={[
+                          styles.deltaText,
+                          {
+                            color: signedPts >= 0 ? palette.profitText : palette.lossText,
+                          },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {`${signedPts >= 0 ? '+' : ''}${signedPts} pts`}
+                      </Text>
+                    </View>
                   ) : null}
                 </>
               ) : null}
@@ -359,17 +316,14 @@ export const PositionContextStrip = memo(function PositionContextStrip({
                   ]}
                 />
                 <Text
+                  maxFontSizeMultiplier={1.35}
                   style={[
                     styles.protectionText,
-                    {
-                      color: hasSl ? palette.slSoftBadgeText : palette.unitText,
-                      fontSize: FONT_SIZE.micro,
-                      fontWeight: FONT_WEIGHT.bold,
-                    },
+                    { color: hasSl ? palette.slSoftBadgeText : palette.unitText },
                   ]}
                   numberOfLines={1}
                 >
-                  SL
+                  {resolvedSlText ? `Stop ${resolvedSlText}` : 'Stop Loss'}
                 </Text>
               </View>
 
@@ -392,37 +346,27 @@ export const PositionContextStrip = memo(function PositionContextStrip({
                   ]}
                 />
                 <Text
+                  maxFontSizeMultiplier={1.35}
                   style={[
                     styles.protectionText,
-                    {
-                      color: hasTp ? palette.tpSoftBadgeText : palette.unitText,
-                      fontSize: FONT_SIZE.micro,
-                      fontWeight: FONT_WEIGHT.bold,
-                    },
+                    { color: hasTp ? palette.tpSoftBadgeText : palette.unitText },
                   ]}
                   numberOfLines={1}
                 >
-                  TP
+                  {resolvedTpText ? `Target ${resolvedTpText}` : 'Take Profit'}
                 </Text>
               </View>
             </View>
           </View>
         </View>
       </LinearGradient>
-      </View>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
-  shadowWrapper: {
-    borderRadius: 16,
-    shadowColor: '#0F172A',
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
-  },
   container: {
-    borderRadius: 16,
+    borderRadius: 14,
     borderWidth: 1,
     overflow: 'hidden',
   },
@@ -435,20 +379,21 @@ const styles = StyleSheet.create({
     zIndex: 1,
   },
   content: {
-    paddingHorizontal: 12,
+    paddingLeft: 15,
+    paddingRight: 13,
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 10,
   },
   topLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
     flexShrink: 1,
-    flexWrap: 'nowrap',
+    flexWrap: 'wrap',
     minWidth: 0,
   },
   rightGroup: {
@@ -457,14 +402,19 @@ const styles = StyleSheet.create({
   },
   pnlStack: {
     alignItems: 'flex-end',
-    gap: 1,
+    gap: 2,
   },
   pnlLabel: {
-    letterSpacing: 0.6,
+    fontSize: FONT_SIZE.nano,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: 0.7,
     textTransform: 'uppercase',
     includeFontPadding: false,
   },
   pnlValue: {
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.bold,
+    fontFamily: FONT_FAMILY.mono,
     fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
   },
@@ -474,10 +424,12 @@ const styles = StyleSheet.create({
     gap: 4,
     borderWidth: 1,
     borderRadius: 999,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
   pendingText: {
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0.6,
     textTransform: 'uppercase',
     includeFontPadding: false,
@@ -491,11 +443,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   sidePillText: {
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.bold,
     textTransform: 'uppercase',
     letterSpacing: 0.6,
     includeFontPadding: false,
   },
   volumeText: {
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontFamily: FONT_FAMILY.mono,
     fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
     flexShrink: 1,
@@ -509,6 +466,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   ticketText: {
+    fontSize: FONT_SIZE.micro,
+    fontFamily: FONT_FAMILY.mono,
     fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
   },
@@ -517,54 +476,77 @@ const styles = StyleSheet.create({
   },
   bottomRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    columnGap: 10,
+    rowGap: 7,
   },
   bottomLeft: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 5,
-    flex: 1,
+    flexShrink: 1,
     minWidth: 0,
   },
   microLabel: {
-    letterSpacing: 0.6,
+    fontSize: FONT_SIZE.nano,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: 0.7,
     textTransform: 'uppercase',
     includeFontPadding: false,
   },
   priceText: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontFamily: FONT_FAMILY.mono,
     fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
     flexShrink: 1,
   },
+  deltaChip: {
+    borderRadius: 5,
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+  },
   deltaText: {
+    fontSize: FONT_SIZE.nano,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontFamily: FONT_FAMILY.mono,
     fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
   },
   bottomRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    flexShrink: 0,
+    flexWrap: 'wrap',
+    gap: 6,
+    flexShrink: 1,
   },
   protectionPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
     borderWidth: 1,
     borderRadius: 999,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    flexShrink: 1,
   },
   protectionDot: {
     width: 5,
     height: 5,
     borderRadius: 2.5,
+    flexShrink: 0,
   },
   protectionText: {
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontFamily: FONT_FAMILY.mono,
+    fontVariant: TABULAR_NUMS,
+    letterSpacing: 0.2,
     includeFontPadding: false,
+    flexShrink: 1,
   },
 });

@@ -123,13 +123,38 @@ export function formatDate(d: Date): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`;
 }
 
+const MAX_INTL_FORMATTER_CACHE_SIZE = 32;
+const localizedDateFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const monthYearFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const weekdayLabelsCache = new Map<string, string[]>();
+
+function getCachedFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const existing = cache.get(locale);
+  if (existing) return existing;
+  if (cache.size >= MAX_INTL_FORMATTER_CACHE_SIZE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  const formatter = new Intl.DateTimeFormat(locale, options);
+  cache.set(locale, formatter);
+  return formatter;
+}
+
 /**
  * Date text in the user's language, for example "8 May 2024" or "8 mai 2024". Falls back to the
  * English text if the phone does not support that language.
  */
 export function formatLocalizedDate(d: Date, locale: string): string {
   try {
-    return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric' }).format(d);
+    return getCachedFormatter(localizedDateFormatterCache, locale, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }).format(d);
   } catch {
     return formatDate(d);
   }
@@ -141,7 +166,10 @@ export function formatLocalizedDate(d: Date, locale: string): string {
  */
 export function formatMonthYear(year: number, month: number, locale: string): string {
   try {
-    return new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(new Date(year, month, 1));
+    return getCachedFormatter(monthYearFormatterCache, locale, {
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date(year, month, 1));
   } catch {
     return `${MONTHS[month]} ${year}`;
   }
@@ -152,17 +180,25 @@ export function formatMonthYear(year: number, month: number, locale: string): st
  * back to the English names if the language is not supported.
  */
 export function getWeekdayLabels(locale: string): string[] {
+  const cached = weekdayLabelsCache.get(locale);
+  if (cached) return cached;
   try {
     const formatter = new Intl.DateTimeFormat(locale, { weekday: 'short' });
 
     // 2 August 2021 was a Monday; starting there and adding 0 to 6 days gives Monday to Sunday.
     const monday = new Date(2021, 7, 2);
 
-    return DAYS.map((_, offset) => {
+    const labels = DAYS.map((_, offset) => {
       const day = new Date(monday);
       day.setDate(monday.getDate() + offset);
       return formatter.format(day);
     });
+    if (weekdayLabelsCache.size >= MAX_INTL_FORMATTER_CACHE_SIZE) {
+      const oldest = weekdayLabelsCache.keys().next().value;
+      if (oldest !== undefined) weekdayLabelsCache.delete(oldest);
+    }
+    weekdayLabelsCache.set(locale, labels);
+    return labels;
   } catch {
     return DAYS;
   }

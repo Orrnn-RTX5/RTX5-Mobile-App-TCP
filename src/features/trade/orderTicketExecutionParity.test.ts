@@ -9,6 +9,8 @@ import {
   BIN_SIDE_BUY,
   BIN_SIDE_SELL,
   BIN_SUBTYPE_MARKET,
+  canEncodeBinaryOrderComment,
+  canEncodeBinaryOrderTrailing,
 } from '../../api/binaryTcpOrderClient';
 import { assertTradeSide } from '../../domain/tradeSide';
 import { resolveBrokerExecutionEvidence } from '../../api/orders/executionEvidence';
@@ -79,6 +81,7 @@ test('placeMarketOrder forwards price + deviation on 0x38 fast-lane for instant 
       isActiveBrokerSessionOwnerStampCurrent: (stamp: unknown) => stamp === owner,
       StaleBrokerSessionError: class StaleBrokerSessionError extends Error {},
       assertActiveMarketProtectionAllowed: noop,
+      assertLiveOrdersAllowed: noop,
       assertTradeSide,
       createTradingApiError,
       getTradingErrorCode,
@@ -95,6 +98,8 @@ test('placeMarketOrder forwards price + deviation on 0x38 fast-lane for instant 
       BIN_SIDE_BUY,
       BIN_SIDE_SELL,
       BIN_SUBTYPE_MARKET,
+      canEncodeBinaryOrderComment,
+      canEncodeBinaryOrderTrailing,
       ORDER_FILL_POLICY_CODES: { FOK: 1, IOC: 2, RETURN: 3, BOC: 4 },
       executeBinaryOrderFast: async (input: unknown) => {
         binaryInputs.push(input);
@@ -229,6 +234,9 @@ test('OrderTicketScreen handlePlaceOrder forwards instant mode price/deviation, 
       symbol: 'EURUSD',
       volume: 0.1,
       volumeInput: '0.10',
+      volumeRef: { current: typeof overrides.volume === 'number' ? overrides.volume : 0.1 },
+      volumeInputRef: { current: typeof overrides.volumeInput === 'string' ? overrides.volumeInput : '0.10' },
+      setTradeVolume() {},
       BID: 1.095,
       ASK: 1.0952,
       priceDecimals: 5,

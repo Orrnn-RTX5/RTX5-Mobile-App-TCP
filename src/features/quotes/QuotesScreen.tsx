@@ -39,15 +39,16 @@
 // Imports. First: icons, navigation, safe-area sizes, React hooks and the basic React Native
 // building blocks (views, text, lists, animation, modal, keyboard and back-button handling).
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { useIsFocused } from '@react-navigation/native';
 import { useAuthMarketDemandAllowed } from '../trade/useAuthMarketVisibility';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import React, {
-  useCallback, useDeferredValue, useEffect, useRef, useMemo, useState, useSyncExternalStore,
+  useCallback, useContext, useDeferredValue, useEffect, useRef, useMemo, useState, useSyncExternalStore,
 } from 'react';
 import {
-  AccessibilityInfo, Animated, AppState, BackHandler, Easing, FlatList, Keyboard, StyleSheet, Text, TextInput, View, Modal, Platform, useWindowDimensions,
+  AccessibilityInfo, Animated, AppState, BackHandler, Easing, FlatList, Keyboard, KeyboardAvoidingView, StyleSheet, Text, TextInput, View, Modal, Platform, useWindowDimensions,
   type GestureResponderEvent,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -145,7 +146,10 @@ import {
   requestChartSurfacePrewarm,
 } from '../chart/chartSurfacePrewarmController';
 import { candleMemoryCache } from '../../domain/candles/stream/candleMemoryCache';
-import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../utils/devicePerformanceTier';
 import {
   showFastTabVisual,
 } from '../../ui/navigation/fastTabVisualController';
@@ -242,6 +246,7 @@ import {
   showQuotesAddSymbolHost,
 } from './quotesAddSymbolHostController';
 
+import { scheduleIdleWork } from '../../utils/startupScheduler';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 import { isLowBandwidthNetwork, isOfflineNetwork, subscribeNetworkQuality } from '../../utils/networkQuality';
@@ -775,12 +780,14 @@ const QuoteInitialSkeletonRows = React.memo(function QuoteInitialSkeletonRows({
   cardBackground,
   viewMode,
   layout,
+  active = true,
 }: {
   isDark: boolean;
   palette: QuotesPalette;
   cardBackground: AnimatedColorValue | string;
   viewMode: 'list' | 'table' | 'edit';
   layout: QuoteCardLayout;
+  active?: boolean;
 }) {
   const { t } = useTranslation();
   const appForeground = useAppForeground();
@@ -832,8 +839,8 @@ const QuoteInitialSkeletonRows = React.memo(function QuoteInitialSkeletonRows({
   useEffect(() => {
     pulse.stopAnimation();
 
-    // The user wants less motion or app is backgrounded: keep the bars at a steady opacity and do not pulse.
-    if (reduceMotionEnabled || !appForeground) {
+    // The user wants less motion, screen is unfocused, or app is backgrounded: keep the bars at a steady opacity and do not pulse.
+    if (!active || reduceMotionEnabled || !appForeground) {
       pulse.setValue(0.72);
       return;
     }
@@ -879,7 +886,7 @@ const QuoteInitialSkeletonRows = React.memo(function QuoteInitialSkeletonRows({
       animation.stop();
       pulse.stopAnimation();
     };
-  }, [appForeground, pulse, reduceMotionEnabled]);
+  }, [active, appForeground, pulse, reduceMotionEnabled]);
 
   return (
     // The wrapper. Screen readers hear one item, "Quotes: Loading...", marked as busy.
@@ -1000,6 +1007,46 @@ const QuoteInitialSkeletonRows = React.memo(function QuoteInitialSkeletonRows({
   );
 });
 
+const QUOTE_CARD_HIGHLIGHT_START = { x: 0, y: 0 } as const;
+const QUOTE_CARD_HIGHLIGHT_END = { x: 1, y: 1 } as const;
+// Persistent fixed-width caret slot styles toggled via opacity (zero mount/unmount thrash per tick).
+const QUOTE_CARD_CARET_VISIBLE_STYLE = {
+  marginLeft: 3,
+  width: 9,
+  textAlign: 'center' as const,
+  opacity: 1,
+} as const;
+const QUOTE_CARD_CARET_HIDDEN_STYLE = {
+  marginLeft: 3,
+  width: 9,
+  textAlign: 'center' as const,
+  opacity: 0,
+} as const;
+const QUOTES_BLUR_SOCKET_UNSUBSCRIBE_DELAY_MS = 4_000;
+const QUOTE_CARD_NO_DATA_ROW_STYLE = {
+  flexDirection: 'row' as const,
+  alignItems: 'center' as const,
+  flexWrap: 'wrap' as const,
+  gap: 8,
+};
+const QUOTE_CARD_NO_DATA_DOT_BASE = {
+  width: 8,
+  height: 8,
+  borderRadius: 4,
+  marginRight: 8,
+  opacity: 0.5,
+} as const;
+const QUOTE_CARD_NO_DATA_SYMBOL_BASE = {
+  fontSize: FONT_SIZE.xl,
+  fontWeight: FONT_WEIGHT.semibold,
+} as const;
+const QUOTE_CARD_NO_DATA_STATUS_BASE = {
+  fontSize: FONT_SIZE.md,
+  marginLeft: 'auto' as const,
+  fontStyle: 'italic' as const,
+} as const;
+const QUOTE_CARD_HIGHLIGHT_OVERLAY_STYLE = [StyleSheet.absoluteFillObject, { borderRadius: 16 }];
+
 /**
  * One row of the watchlist. It shows the symbol name, the daily change in percent, volume and
  * spread (Advanced view only), and the BID price (the price you can sell at) and ASK price (the
@@ -1058,6 +1105,17 @@ const QuoteCard = React.memo(function QuoteCard({
 }) {
   const { t } = useTranslation();
 
+  // Memoize static translated labels once per locale instead of calling `t()` 4x per tick.
+  const quoteLabels = useMemo(
+    () => ({
+      vol: t('Vol'),
+      spread: t('Spread'),
+      bid: t('BID'),
+      ask: t('ASK'),
+    }),
+    [t],
+  );
+
   // On iOS, disable CoreText binary-search `adjustsFontSizeToFit` on high-frequency
   // numeric price/vol/spread fields when not stacked and at normal text scale.
   const shouldAdjustFontSize = Platform.OS !== 'ios' || layout.stacked || fontScale > 1.15;
@@ -1067,6 +1125,65 @@ const QuoteCard = React.memo(function QuoteCard({
   // The symbol name in a clean, standard form.
   const normalizedSymbol = useMemo(() => normalizeSymbol(symbol), [symbol]);
 
+  // Memoize layout/theme-dependent base style arrays so 30Hz price ticks avoid
+  // reallocating fresh style objects on every row render.
+  const cardBorder = isDark ? QUOTES_DARK_BORDER : T.border;
+  const primaryText = isDark ? QUOTES_DARK_PRIMARY_TEXT : T.text;
+  const mutedText = isDark ? QUOTES_DARK_MUTED_TEXT : T.textMuted;
+  const secondaryText = isDark ? QUOTES_DARK_SUBTLE_TEXT : T.textSub;
+  const isSimpleMode = viewMode === 'table';
+
+  const cardBaseStyle = useMemo(
+    () => [
+      sc.card,
+      isSimpleMode && sc.cardSimple,
+      {
+        paddingLeft: layout.horizontalPadding,
+        paddingRight: layout.horizontalPadding,
+        borderColor: cardBorder,
+        ...(isStaticCardBackground ? { backgroundColor: cardBackground as string } : null),
+      },
+      !QUOTES_IOS_PLAIN_ROWS && Platform.OS !== 'ios' && !isDark && sc.cardShadowLight,
+      !QUOTES_IOS_PLAIN_ROWS && Platform.OS !== 'ios' && isDark && sc.cardShadowDark,
+      QUOTES_IOS_PLAIN_ROWS && sc.cardPlain,
+    ],
+    [cardBackground, cardBorder, isDark, isSimpleMode, isStaticCardBackground, layout.horizontalPadding],
+  );
+  const cardInnerStyle = useMemo(
+    () => [
+      sc.cardInner,
+      isSimpleMode && sc.cardInnerSimple,
+      layout.stacked && sc.cardInnerStacked,
+      { gap: layout.columnGap },
+    ],
+    [isSimpleMode, layout.columnGap, layout.stacked],
+  );
+  const symbolColStyle = useMemo(
+    () => (layout.stacked ? [sc.symbolCol, sc.symbolColStacked] : sc.symbolCol),
+    [layout.stacked],
+  );
+  const cardRow1Style = useMemo(
+    () => (isSimpleMode ? [sc.cardRow1, sc.cardRowSimple] : sc.cardRow1),
+    [isSimpleMode],
+  );
+  const pricesRowStyle = useMemo(
+    () => [
+      sc.pricesRow,
+      isSimpleMode && sc.pricesRowSimple,
+      layout.stacked && sc.pricesRowStacked,
+      { gap: layout.priceGap },
+    ],
+    [isSimpleMode, layout.priceGap, layout.stacked],
+  );
+  const priceBlockStyle = useMemo(
+    () => [sc.priceBlock, { width: layout.priceColumnWidth }],
+    [layout.priceColumnWidth],
+  );
+  const symbolTextStyle = useMemo(() => [sc.symbolText, { color: primaryText }], [primaryText]);
+  const statValueStyle = useMemo(() => [sc.statValue, { color: primaryText }], [primaryText]);
+  const priceLabelStyle = useMemo(() => [sc.priceLabel, { color: mutedText }], [mutedText]);
+  const lowHighTextStyle = useMemo(() => [sc.lowHighText, { color: mutedText }], [mutedText]);
+
   // Small wrappers that pass this row's symbol to the screen's touch handlers. useCallback = keeps
   // the same function between redraws so children do not redraw for nothing.
   // Stable symbol-aware handlers let memoized cards skip unrelated list and
@@ -1075,9 +1192,6 @@ const QuoteCard = React.memo(function QuoteCard({
   const handlePressIn = useCallback((event: GestureResponderEvent) => onPressIn?.(symbol, event), [onPressIn, symbol]);
   const handlePressOut = useCallback(() => onPressOut?.(symbol), [onPressOut, symbol]);
   const handleLongPress = useCallback(() => onLongPress(symbol), [onLongPress, symbol]);
-
-  // The 'table' view mode is the Simple view.
-  const isSimpleMode = viewMode === 'table';
 
   // The name to look up in the price store: the broker's name when known.
   const liveSymbol = feedSymbol ?? symbol;
@@ -1196,11 +1310,7 @@ const QuoteCard = React.memo(function QuoteCard({
   // No price yet (for example right after the app starts): draw a simple row with the symbol name
   // and a status text such as "Connecting..." instead of prices.
   if (noData && (!liveItem || typeof liveItem.bid !== 'number' || typeof liveItem.ask !== 'number')) {
-    // Colors for the current theme.
-    const cardBorder = isDark ? QUOTES_DARK_BORDER : T.border;
     const cardHighlight = isDark ? QUOTES_DARK_CARD_HIGHLIGHT : QUOTES_LIGHT_CARD_HIGHLIGHT;
-    const primaryText = isDark ? QUOTES_DARK_PRIMARY_TEXT : T.text;
-    const mutedText = isDark ? QUOTES_DARK_MUTED_TEXT : T.textMuted;
 
     return (
       // The whole row is a button.
@@ -1255,29 +1365,20 @@ const QuoteCard = React.memo(function QuoteCard({
           <LinearGradient
             pointerEvents="none"
             colors={cardHighlight}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
+            start={QUOTE_CARD_HIGHLIGHT_START}
+            end={QUOTE_CARD_HIGHLIGHT_END}
+            style={QUOTE_CARD_HIGHLIGHT_OVERLAY_STYLE}
           />
         ) : null}
 
         {/* One line: a grey dot, the symbol name and a status text on the right. */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+        <View style={QUOTE_CARD_NO_DATA_ROW_STYLE}>
           {/* The small grey dot. */}
-          <View
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: 4,
-              backgroundColor: mutedText,
-              marginRight: 8,
-              opacity: 0.5,
-            }}
-          />
+          <View style={[QUOTE_CARD_NO_DATA_DOT_BASE, { backgroundColor: mutedText }]} />
 
           {/* The symbol name. The text shrinks a little if it does not fit. */}
           <Text
-            style={{ color: primaryText, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold }}
+            style={[QUOTE_CARD_NO_DATA_SYMBOL_BASE, { color: primaryText }]}
             numberOfLines={1}
             adjustsFontSizeToFit={shouldAdjustFontSize}
             minimumFontScale={0.82}
@@ -1287,14 +1388,7 @@ const QuoteCard = React.memo(function QuoteCard({
 
           {/* The feed status (Connecting..., Reconnecting..., Delayed or Unavailable), in italics.
               "false" tells the helper that there is no fresh tick. */}
-          <Text
-            style={{
-              color: mutedText,
-              fontSize: FONT_SIZE.md,
-              marginLeft: 'auto',
-              fontStyle: 'italic',
-            }}
-          >
+          <Text style={[QUOTE_CARD_NO_DATA_STATUS_BASE, { color: mutedText }]}>
             {t(resolveCompactFeedStatusLabel(feedHealthStatus, false))}
           </Text>
         </View>
@@ -1325,15 +1419,6 @@ const QuoteCard = React.memo(function QuoteCard({
 
   // Main row color: green when up today, red when down, grey when unknown.
   const color = hasDailyChange ? (isUp ? POSITIVE : NEGATIVE) : T.textMuted;
-
-  // Card border, shine and text colors for the current theme.
-  // Card chrome always uses the Quotes surface palette (light #FFFFFF / dark #1E1E1E
-  // via cardBackground + normal border). Quote freshness remains an execution and
-  // tick-direction concern, but the row always presents the daily percentage change.
-  const cardBorder = isDark ? QUOTES_DARK_BORDER : T.border;
-  const primaryText = isDark ? QUOTES_DARK_PRIMARY_TEXT : T.text;
-  const mutedText = isDark ? QUOTES_DARK_MUTED_TEXT : T.textMuted;
-  const secondaryText = isDark ? QUOTES_DARK_SUBTLE_TEXT : T.textSub;
 
   // There is a price, but it is delayed or stale (not live).
   const hasDelayedPrice = !noData && rowFreshness.status !== 'live';
@@ -1404,15 +1489,15 @@ const QuoteCard = React.memo(function QuoteCard({
   const highText = !isSimpleMode && !noData && item.high > 0
     ? formatBackendPrice(item.high, '--', quotePriceDigits)
     : null;
-  const volLabelText = t('Vol');
-  const spreadLabelText = t('Spread');
   const volDisplayText = !isSimpleMode ? volumeLabel(item.volume ?? item.cachedVolume) : '';
   const spreadDisplayText = !isSimpleMode ? (item.spread || 0).toFixed(1) : '';
   const availableSymbolColWidth =
     (QUOTES_IOS_PLAIN_ROWS ? layout.contentWidth + layout.horizontalPadding * 2 + 2 : layout.contentWidth) -
     (layout.stacked ? 0 : layout.priceColumnWidth * 2 + layout.priceGap + layout.columnGap);
   const estimatedMetaRowWidth =
-    (volLabelText.length + volDisplayText.length + spreadLabelText.length + spreadDisplayText.length + 6) * 6.6;
+    (quoteLabels.vol.length + volDisplayText.length + quoteLabels.spread.length + spreadDisplayText.length + 6) *
+    6.6 *
+    Math.max(1, fontScale);
   const shouldFitMetaRow = shouldAdjustFontSize || estimatedMetaRowWidth > availableSymbolColWidth - 4;
 
   return (
@@ -1422,14 +1507,7 @@ const QuoteCard = React.memo(function QuoteCard({
       // Card styles: Simple or Advanced size, opaque background directly on card when static,
       // and skip clipped iOS shadow overhead (card has overflow: 'hidden').
       style={({ pressed }) => [
-        sc.card,
-        isSimpleMode && sc.cardSimple,
-        { paddingLeft: layout.horizontalPadding, paddingRight: layout.horizontalPadding },
-        { borderColor: cardBorder },
-        isStaticCardBackground && { backgroundColor: cardBackground },
-        !QUOTES_IOS_PLAIN_ROWS && Platform.OS !== 'ios' && !isDark && sc.cardShadowLight,
-        !QUOTES_IOS_PLAIN_ROWS && Platform.OS !== 'ios' && isDark && sc.cardShadowDark,
-        QUOTES_IOS_PLAIN_ROWS && sc.cardPlain,
+        cardBaseStyle,
         pressed && !suppressPressFeedback && sc.cardPressed,
         pressed && suppressPressFeedback && sc.cardPressedNoShrink,
       ]}
@@ -1457,16 +1535,17 @@ const QuoteCard = React.memo(function QuoteCard({
 
       {/* Card content: symbol column on the left, prices on the right. On narrow screens (or with
           large text) the prices go under the symbol instead. */}
-      <View style={[sc.cardInner, isSimpleMode && sc.cardInnerSimple, layout.stacked && sc.cardInnerStacked, { gap: layout.columnGap }]}>
+      <View style={cardInnerStyle}>
         {/* Left column. */}
-        <View style={[sc.symbolCol, layout.stacked && sc.symbolColStacked]}>
+        <View style={symbolColStyle}>
           {/* First line: the symbol name and, in the Advanced view, the daily change. */}
-          <View style={[sc.cardRow1, isSimpleMode && sc.cardRowSimple]}>
+          <View style={cardRow1Style}>
             <Text
-              style={[sc.symbolText, { color: primaryText }]}
+              style={symbolTextStyle}
               numberOfLines={1}
               adjustsFontSizeToFit={shouldAdjustFontSize || displaySymbol.length > 10}
               minimumFontScale={0.82}
+              maxFontSizeMultiplier={1.3}
             >
               {displaySymbol}
             </Text>
@@ -1479,6 +1558,7 @@ const QuoteCard = React.memo(function QuoteCard({
                     sc.changePillText,
                     { color: noData ? mutedText : color },
                   ]}
+                  maxFontSizeMultiplier={1.3}
                 >
                   {noData ? '--' : pct}
                 </Text>
@@ -1495,42 +1575,43 @@ const QuoteCard = React.memo(function QuoteCard({
                 ellipsizeMode="tail"
                 adjustsFontSizeToFit={shouldFitMetaRow}
                 minimumFontScale={0.62}
+                maxFontSizeMultiplier={1.3}
               >
-                {volLabelText}:{' '}
-                <Text style={[sc.statValue, { color: primaryText }]}>{volDisplayText}</Text>
+                {quoteLabels.vol}:{' '}
+                <Text style={statValueStyle}>{volDisplayText}</Text>
                 {'  '}
-                {spreadLabelText}:{' '}
-                <Text style={[sc.statValue, { color: primaryText }]}>{spreadDisplayText}</Text>
+                {quoteLabels.spread}:{' '}
+                <Text style={statValueStyle}>{spreadDisplayText}</Text>
               </Text>
             </View>
           )}
         </View>
 
         {/* Right side: the BID and ASK columns. */}
-        <View style={[sc.pricesRow, isSimpleMode && sc.pricesRowSimple, layout.stacked && sc.pricesRowStacked, { gap: layout.priceGap }]}>
+        <View style={pricesRowStyle}>
           {/* BID column: label with arrow, the price, and today's low (Advanced view). */}
-          <View style={[sc.priceBlock, { width: layout.priceColumnWidth }]}>
+          <View style={priceBlockStyle}>
             <View style={sc.labelWithTick}>
-              <Text style={[sc.priceLabel, { color: mutedText }]}>{t('BID')}</Text>
-              {showBidCaret && (
-                <Ionicons
-                  name={bidCaret === 'up' ? 'caret-up' : 'caret-down'}
-                  size={9}
-                  color={bidCaret === 'up' ? POSITIVE : NEGATIVE}
-                  style={{ marginLeft: 3 }}
-                />
-              )}
+              <Text style={priceLabelStyle} maxFontSizeMultiplier={1.3}>{quoteLabels.bid}</Text>
+              <Ionicons
+                name={bidCaret === 'up' ? 'caret-up' : 'caret-down'}
+                size={9}
+                color={bidCaret === 'up' ? POSITIVE : NEGATIVE}
+                style={showBidCaret ? QUOTE_CARD_CARET_VISIBLE_STYLE : QUOTE_CARD_CARET_HIDDEN_STYLE}
+              />
             </View>
 
-            {/* The bid price, shrunk to fit if needed (84pt column fits standard prices natively;
-                only engage CoreText shrinking on iOS for extra-long 9+ char prices or narrow stacked/zoomed rows). */}
+            {/* The bid price, shrunk to fit if needed (88pt column fits short prices natively;
+                engage CoreText shrinking on iOS for 7+ char prices or narrow stacked/zoomed rows). */}
             <Text
               style={[sc.priceValue, { color: bidColor }]}
               numberOfLines={1}
               adjustsFontSizeToFit={
                 shouldAdjustFontSize ||
-                (!noData && bidText.length > 8)
+                (!noData && bidText.length > 6)
               }
+              minimumFontScale={0.78}
+              maxFontSizeMultiplier={1.3}
             >
               {bidText}
             </Text>
@@ -1538,12 +1619,14 @@ const QuoteCard = React.memo(function QuoteCard({
             {/* Today's lowest price, shown under the bid. */}
             {lowText !== null && (
               <Text
-                style={[sc.lowHighText, { color: mutedText }]}
+                style={lowHighTextStyle}
                 numberOfLines={1}
                 adjustsFontSizeToFit={
                   shouldAdjustFontSize ||
-                  lowText.length > 8
+                  lowText.length > 6
                 }
+                minimumFontScale={0.78}
+                maxFontSizeMultiplier={1.3}
               >
                 L: {lowText}
               </Text>
@@ -1551,17 +1634,15 @@ const QuoteCard = React.memo(function QuoteCard({
           </View>
 
           {/* ASK column: label with arrow, the price, and today's high (Advanced view). */}
-          <View style={[sc.priceBlock, { width: layout.priceColumnWidth }]}>
+          <View style={priceBlockStyle}>
             <View style={sc.labelWithTick}>
-              <Text style={[sc.priceLabel, { color: mutedText }]}>{t('ASK')}</Text>
-              {showAskCaret && (
-                <Ionicons
-                  name={askCaret === 'up' ? 'caret-up' : 'caret-down'}
-                  size={9}
-                  color={askCaret === 'up' ? POSITIVE : NEGATIVE}
-                  style={{ marginLeft: 3 }}
-                />
-              )}
+              <Text style={priceLabelStyle} maxFontSizeMultiplier={1.3}>{quoteLabels.ask}</Text>
+              <Ionicons
+                name={askCaret === 'up' ? 'caret-up' : 'caret-down'}
+                size={9}
+                color={askCaret === 'up' ? POSITIVE : NEGATIVE}
+                style={showAskCaret ? QUOTE_CARD_CARET_VISIBLE_STYLE : QUOTE_CARD_CARET_HIDDEN_STYLE}
+              />
             </View>
 
             {/* The ask price, shrunk to fit if needed. */}
@@ -1570,8 +1651,10 @@ const QuoteCard = React.memo(function QuoteCard({
               numberOfLines={1}
               adjustsFontSizeToFit={
                 shouldAdjustFontSize ||
-                (!noData && askText.length > 8)
+                (!noData && askText.length > 6)
               }
+              minimumFontScale={0.78}
+              maxFontSizeMultiplier={1.3}
             >
               {askText}
             </Text>
@@ -1579,12 +1662,14 @@ const QuoteCard = React.memo(function QuoteCard({
             {/* Today's highest price, shown under the ask. */}
             {highText !== null && (
               <Text
-                style={[sc.lowHighText, { color: mutedText }]}
+                style={lowHighTextStyle}
                 numberOfLines={1}
                 adjustsFontSizeToFit={
                   shouldAdjustFontSize ||
-                  highText.length > 8
+                  highText.length > 6
                 }
+                minimumFontScale={0.78}
+                maxFontSizeMultiplier={1.3}
               >
                 H: {highText}
               </Text>
@@ -1688,236 +1773,6 @@ function EditQuoteRow({
         </Pressable>
       </View>
     </View>
-  );
-}
-
-// An older, simpler "Add Asset" picker: one flat, searchable list of all broker symbols. Nothing
-// in the app uses it now; the full-screen "Add symbol" screen further below replaced it.
-/**
- * Fallback modal for adding symbols to the watchlist, showing a nested folder structure of available market instruments.
- */
-function LegacyAddSymbolModal({
-  visible,
-  onClose,
-  onAdd,
-  T,
-  isDark,
-  existingSymbols,
-  cardBackground,
-}: any) {
-  // The broker's symbol list. It is only loaded while the picker is open.
-  const { data: apiSymbols, isLoading } = useMarketSymbols(visible);
-  const { t } = useTranslation();
-
-  // The search text, and the colors for the current theme.
-  const [query, setQuery] = useState('');
-  const palette = useMemo(() => getQuotesPalette(T, isDark), [T, isDark]);
-
-  // Lower-case names of the symbols already in the watchlist, for a quick "already added?" check.
-  // Build the existing-symbols set so we can mark already-added items in the
-  // list (instead of filtering them out — that left the picker empty when the
-  // initial seed populated the watchlist with every symbol the backend offers).
-  const existingBasesSet = useMemo(
-    () => new Set((existingSymbols || []).map((s: string) => s.toLowerCase())),
-    [existingSymbols],
-  );
-
-  // The symbols to list: all of them, or only those whose name contains the search text.
-  const available = useMemo(() => {
-    const all = apiSymbols || [];
-    const q = query.trim().toLowerCase();
-    if (!q) return all;
-
-    return all.filter((sym) => sym.toLowerCase().includes(q));
-  }, [query, apiSymbols]);
-
-  // Closed: draw nothing.
-  if (!visible) return null;
-
-  // The picker itself: a dark see-through backdrop with a panel at the bottom.
-  const content = (
-    <View
-      style={{
-        flex: 1,
-        backgroundColor: isDark ? 'rgba(2, 6, 13, 0.80)' : 'rgba(15, 23, 42, 0.44)',
-        justifyContent: 'flex-end',
-        alignItems: 'center',
-      }}
-    >
-      {/* The bottom panel, 80% of the screen high (at most 430 wide on the web). */}
-      <View
-        style={{
-          width: '100%',
-          maxWidth: Platform.OS === 'web' ? 430 : '100%',
-          height: '80%',
-          backgroundColor: palette.shellBg,
-          borderTopLeftRadius: 24,
-          borderTopRightRadius: 24,
-          padding: 16,
-          borderWidth: 1,
-          borderColor: palette.shellBorder,
-          overflow: 'hidden',
-        }}
-      >
-        {/* The faint shine over the panel. */}
-        <LinearGradient
-          colors={palette.shellHighlight}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={StyleSheet.absoluteFillObject}
-        />
-
-        {/* Header: the "Add Asset" title and a close button. */}
-        <View
-          style={{
-            flexDirection: 'row',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: 16,
-          }}
-        >
-          <Text style={{ fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.semibold, color: T.text }}>{t('Add Asset')}</Text>
-
-          {/* The round close (X) button. */}
-          <FastPressable
-            onPress={onClose}
-            latencyLabel="quotes.addAsset.close"
-            style={[
-              s.headerActionButton,
-              { backgroundColor: palette.actionBg, borderColor: palette.actionBorder },
-            ]}
-          >
-            <Ionicons name="close" size={18} color={T.text} />
-          </FastPressable>
-        </View>
-
-        {/* The search box. */}
-        <View
-          style={[
-            s.searchBar,
-            { borderColor: palette.searchBorder, backgroundColor: palette.searchBg },
-          ]}
-        >
-          <Ionicons name="search" size={18} color={T.textMuted} />
-
-          {/* Search text field. It types capital letters, like symbol names. */}
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder={isLoading ? t('Loading assets...') : t('Search available assets...')}
-            placeholderTextColor={palette.searchPlaceholder}
-            style={[s.searchInput, { color: T.text }, { outlineStyle: 'none' } as any]}
-            autoCapitalize="characters"
-          />
-        </View>
-
-        {/* The list of symbols. FlatList only draws the rows that are near the screen. Taps on rows
-            work even while the keyboard is open. */}
-        <FlatList
-          keyboardShouldPersistTaps="always"
-          initialNumToRender={10}
-          maxToRenderPerBatch={8}
-          windowSize={5}
-          data={available}
-          keyExtractor={(sym) => sym}
-
-          // Draws one symbol row.
-          renderItem={({ item: sym }) => {
-            // Is this symbol already in the watchlist?
-            const alreadyAdded = existingBasesSet.has(sym.toLowerCase());
-
-            return (
-              // The row button. A tap adds the symbol, unless it is already added (then the row is
-              // faded).
-              <Pressable
-                onPress={() => { if (!alreadyAdded) onAdd(sym); }}
-                style={{
-                  flexDirection: 'row',
-                  justifyContent: 'space-between',
-                  paddingVertical: 14,
-                  paddingHorizontal: 12,
-                  marginBottom: 8,
-                  borderWidth: 1,
-                  borderRadius: 18,
-                  borderColor: palette.cardBorder,
-                  overflow: 'hidden',
-                  opacity: alreadyAdded ? 0.55 : 1,
-                }}
-              >
-                {/* Row background color and shine. */}
-                <Animated.View
-                  pointerEvents="none"
-                  style={[
-                    StyleSheet.absoluteFillObject,
-                    { backgroundColor: cardBackground },
-                  ]}
-                />
-                <LinearGradient
-                  pointerEvents="none"
-                  colors={isDark ? QUOTES_DARK_CARD_HIGHLIGHT : QUOTES_LIGHT_CARD_HIGHLIGHT}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={StyleSheet.absoluteFillObject}
-                />
-
-                {/* The symbol name and a short note under it. */}
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                  <View>
-                    <Text style={{ fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, color: T.text }}>
-                      {fmt.symbol(sym)}
-                    </Text>
-                    <Text style={{ fontSize: FONT_SIZE.sm, color: palette.secondaryText }}>
-                      {alreadyAdded ? t('Already in your watchlist') : t('Add to live quotes desk')}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* A check mark when already added, otherwise a green plus. */}
-                <Ionicons
-                  name={alreadyAdded ? 'checkmark-circle' : 'add-circle'}
-                  size={26}
-                  color={alreadyAdded ? T.textMuted : T.trading.profit}
-                />
-              </Pressable>
-            );
-          }}
-
-          // Shown when the list is empty: "Fetching markets..." while loading, otherwise "no
-          // match".
-          ListEmptyComponent={
-            <Text
-              style={{
-                textAlign: 'center',
-                color: palette.secondaryText,
-                marginTop: 40,
-                fontSize: FONT_SIZE.lg,
-              }}
-            >
-              {isLoading ? t('Fetching markets...') : t('No matching assets available.')}
-            </Text>
-          }
-        />
-      </View>
-    </View>
-  );
-
-  // On the web: draw the picker as a layer on top of the page.
-  if (Platform.OS === 'web') {
-    return <View style={[StyleSheet.absoluteFill, { zIndex: 1000 }]}>{content}</View>;
-  }
-
-  // On phones: a see-through native Modal window with no animation. The Android back button closes
-  // it.
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="none"
-      {...OVERLAY_MODAL_PROPS}
-      onRequestClose={onClose}
-    >
-      {content}
-    </Modal>
   );
 }
 
@@ -2786,18 +2641,32 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
     return groupedSymbols[folder];
   }, [allSymbols, folder, groupedSymbols, quoteBranchSymbols]);
 
+  // Precompute lowercase search haystacks once per folder/catalog change so typing
+  // never re-runs `fmt.symbol` + `describeMarketSymbol` across all broker symbols per keystroke.
+  const currentScopeSearchIndex = useMemo(
+    () =>
+      currentScopeSymbols.map((symbol) => ({
+        symbol,
+        haystack: `${fmt.symbol(symbol).toLowerCase()}\u0000${describeMarketSymbol(symbol).toLowerCase()}`,
+      })),
+    [currentScopeSymbols],
+  );
+
   // The folder's symbols that match the search text, by name or by description.
   const visibleSymbols = useMemo(() => {
     // No search text: show the whole folder.
     const q = query.trim().toLowerCase();
     if (!q) return currentScopeSymbols;
 
-    return currentScopeSymbols.filter((symbol) => {
-      const label = fmt.symbol(symbol).toLowerCase();
-      const description = describeMarketSymbol(symbol).toLowerCase();
-      return label.includes(q) || description.includes(q);
-    });
-  }, [currentScopeSymbols, query]);
+    const matched: string[] = [];
+    for (let i = 0; i < currentScopeSearchIndex.length; i += 1) {
+      const entry = currentScopeSearchIndex[i];
+      if (entry.haystack.includes(q)) {
+        matched.push(entry.symbol);
+      }
+    }
+    return matched;
+  }, [currentScopeSearchIndex, currentScopeSymbols, query]);
 
   // Counts how many of the given symbols are already in the watchlist.
   const countAdded = useCallback(
@@ -2857,7 +2726,12 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
   );
 
   // Pause background live quote commits on iOS while scrolling the Add Symbol catalog.
-  const addSymbolIosScrollPauseHandlers = useIosScrollPauseHandlers();
+  const {
+    onScrollBeginDrag: handleAddSymbolScrollBeginDrag,
+    onScrollEndDrag: handleAddSymbolScrollEndDrag,
+    onMomentumScrollBegin: handleAddSymbolMomentumScrollBegin,
+    onMomentumScrollEnd: handleAddSymbolMomentumScrollEnd,
+  } = useIosScrollPauseHandlers();
 
   const handleSelectAddSymbolFolder = useCallback((nextFolder: AddSymbolFolderKey) => {
     setFolder(nextFolder);
@@ -3086,7 +2960,10 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
           showsVerticalScrollIndicator={false}
-          {...addSymbolIosScrollPauseHandlers}
+          onScrollBeginDrag={handleAddSymbolScrollBeginDrag}
+          onScrollEndDrag={handleAddSymbolScrollEndDrag}
+          onMomentumScrollBegin={handleAddSymbolMomentumScrollBegin}
+          onMomentumScrollEnd={handleAddSymbolMomentumScrollEnd}
 
           // Draw 14 rows at a time while open, but only 3 while hidden and prewarmed, to save work.
           // On Android, rows far off screen are detached to save memory.
@@ -3115,8 +2992,14 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
     return <View style={[StyleSheet.absoluteFill, { zIndex: 1000 }]}>{content}</View>;
   }
 
+  // Never keep a dormant native Modal mounted while closed.
+  if (!visible) {
+    return null;
+  }
+
   // On phones without a host: a native Modal window with no system animation. The Android back
-  // button acts like the Back button.
+  // button acts like the Back button. Wrap content in KeyboardAvoidingView on both iOS and
+  // Android since native Modal dialog windows live outside AndroidKeyboardInsetHost.
   return (
     <Modal
       visible={visible}
@@ -3124,7 +3007,13 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
       {...OVERLAY_MODAL_PROPS}
       onRequestClose={handleHeaderBack}
     >
-      {content}
+      <KeyboardAvoidingView
+        style={addSymbolStyles.root}
+        behavior="padding"
+        enabled
+      >
+        {content}
+      </KeyboardAvoidingView>
     </Modal>
   );
 });
@@ -3158,10 +3047,16 @@ const quotesAddSymbolHostStyles = StyleSheet.create({
   },
 });
 
-// Active-only body for QuotesAddSymbolHost so watchlist/mutation/theme hooks
-// never stay subscribed while the "Add symbol" layer is closed.
-const QuotesAddSymbolHostActiveBody = React.memo(function QuotesAddSymbolHostActiveBody() {
-  const hostThemeMode = useActiveOrDeferredThemeMode(true, 440);
+// Active-or-prewarmed body for QuotesAddSymbolHost so watchlist/mutation/theme hooks
+// never stay subscribed while closed on memory-conserving devices.
+const QuotesAddSymbolHostActiveBody = React.memo(function QuotesAddSymbolHostActiveBody({
+  visible,
+  prewarmed,
+}: {
+  visible: boolean;
+  prewarmed: boolean;
+}) {
+  const hostThemeMode = useActiveOrDeferredThemeMode(visible, 440);
   const isDark = hostThemeMode === 'dark';
   const T = isDark ? GDark : GLight;
 
@@ -3185,8 +3080,8 @@ const QuotesAddSymbolHostActiveBody = React.memo(function QuotesAddSymbolHostAct
   return (
     <AddSymbolModal
       hosted
-      prewarmed={false}
-      visible
+      prewarmed={prewarmed}
+      visible={visible}
       onClose={handleClose}
       onAdd={handleAddSymbol}
       T={T}
@@ -3214,7 +3109,29 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
     quotesAddSymbolHostController.getSnapshot,
   );
 
+  // Becomes true once the hidden screen has been drawn in advance on non-constrained devices.
+  const [prewarmed, setPrewarmed] = useState(false);
   const active = snapshot.visible;
+
+  // Draw the hidden screen once during idle on devices with headroom; skip prewarming when
+  // conserving device memory so low-RAM hardware mounts AddSymbolModal strictly on demand.
+  useEffect(() => {
+    if (prewarmed || shouldConserveDeviceMemory()) return undefined;
+
+    return scheduleIdleWork(() => {
+      setPrewarmed(true);
+    }, { delayMs: 320 });
+  }, [prewarmed]);
+
+  // Release the hidden prewarmed AddSymbolModal React tree under OS memory pressure or backgrounding.
+  useEffect(() => registerMemoryPressureListener((reason) => {
+    if (
+      (reason === 'memoryWarning' || reason === 'background') &&
+      !quotesAddSymbolHostController.getSnapshot().visible
+    ) {
+      setPrewarmed(false);
+    }
+  }), []);
 
   // Shows or hides the layer by changing the native view directly, without waiting for React. It
   // also hides the layer from screen readers and from touches while hidden.
@@ -3264,8 +3181,10 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
         ]}
         testID="quotes-add-symbol-host-layer"
       >
-        {/* Mount the heavy AddSymbolModal body + subscriptions strictly on demand when opened. */}
-        {active ? <QuotesAddSymbolHostActiveBody /> : null}
+        {/* Mount the AddSymbolModal body when open or when prewarmed on devices with memory headroom. */}
+        {active || prewarmed ? (
+          <QuotesAddSymbolHostActiveBody visible={active} prewarmed={prewarmed} />
+        ) : null}
       </View>
     </View>
   );
@@ -3320,7 +3239,8 @@ const QuoteListRow = React.memo(function QuoteListRow({
   );
 
   useEffect(() => {
-    setVisibleQuoteSymbols(visibilityStore.getVisibleSymbols());
+    const current = visibilityStore.getVisibleSymbols();
+    setVisibleQuoteSymbols((prev) => (prev === current ? prev : current));
     return visibilityStore.subscribeSymbol(sym, () => {
       setVisibleQuoteSymbols(visibilityStore.getVisibleSymbols());
     });
@@ -3369,9 +3289,24 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     quoteVisibilityStore.setVisibleSymbols(symbols);
   }).current;
 
-  // Screen width, the phone's text size setting and the safe-area edges.
+  // Screen width, the phone's text size setting, safe-area edges, and dynamic tab-bar clearance.
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const safeInsets = useSafeAreaInsets();
+  const bottomTabBarHeight = useContext(BottomTabBarHeightContext);
+  const listBottomPadding = useMemo(() => {
+    const measuredTabBarHeight =
+      typeof bottomTabBarHeight === 'number' && Number.isFinite(bottomTabBarHeight) && bottomTabBarHeight > 0
+        ? bottomTabBarHeight
+        : 0;
+    if (Platform.OS === 'ios') {
+      return Math.ceil(measuredTabBarHeight > 0 ? measuredTabBarHeight + 20 : safeInsets.bottom + 82);
+    }
+    return Math.max(24, Math.round(measuredTabBarHeight > 0 ? measuredTabBarHeight * 0.35 : safeInsets.bottom + 24));
+  }, [bottomTabBarHeight, safeInsets.bottom]);
+  const listContentContainerStyle = useMemo(
+    () => [s.listPad, { paddingBottom: listBottomPadding }],
+    [listBottomPadding],
+  );
 
   // Column widths for the cards, from the usable width and the text size.
   const quoteCardLayout = useMemo(
@@ -3442,12 +3377,34 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   );
 
   // Use the feed health only when it belongs to this account. Otherwise use an empty "unknown"
-  // state, so the status of another broker is never shown here.
-  const scopedFeedHealth = useMemo(() => (
+  // state, so the status of another broker is never shown here. Dedupe by discrete UI fields
+  // in a ref so timestamp-only health store updates keep referential stability.
+  const rawScopedFeedHealth = useMemo(() => (
     activeFeedIdentity && feedHealthStateMatchesIdentity(feedHealthSnapshot, activeFeedIdentity)
       ? feedHealthSnapshot
       : unavailableFeedStateForIdentity(activeFeedIdentity)
   ), [activeFeedIdentity, feedHealthSnapshot]);
+  const scopedFeedHealthRef = useRef(rawScopedFeedHealth);
+  const scopedFeedHealth = useMemo(() => {
+    const prev = scopedFeedHealthRef.current;
+    if (
+      prev.status === rawScopedFeedHealth.status &&
+      prev.reasonCategory === rawScopedFeedHealth.reasonCategory &&
+      prev.transportConfigured === rawScopedFeedHealth.transportConfigured &&
+      prev.credentialApproved === rawScopedFeedHealth.credentialApproved &&
+      prev.marketSchedule === rawScopedFeedHealth.marketSchedule &&
+      prev.serverVerdict === rawScopedFeedHealth.serverVerdict &&
+      prev.transportInterrupted === rawScopedFeedHealth.transportInterrupted &&
+      prev.localTickAcceptable === rawScopedFeedHealth.localTickAcceptable &&
+      prev.identity?.brokerId === rawScopedFeedHealth.identity?.brokerId &&
+      prev.identity?.accountLogin === rawScopedFeedHealth.identity?.accountLogin &&
+      prev.identity?.sessionEpoch === rawScopedFeedHealth.identity?.sessionEpoch
+    ) {
+      return prev;
+    }
+    scopedFeedHealthRef.current = rawScopedFeedHealth;
+    return rawScopedFeedHealth;
+  }, [rawScopedFeedHealth]);
 
   // May the prices be used for trade actions? The public demo is display only, so it always says
   // yes. For a broker account, only when fresh ticks are arriving.
@@ -3480,10 +3437,11 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   // then.
   const quoteLiveProofGenerationKey = useActiveBrokerCredentialScopeKey();
 
-  // This effect has no list of inputs, so it runs after every redraw of the screen and counts it.
+  // Dev-only commit counter: avoids post-commit effect overhead on every render in release builds.
   // Aggregate-only proof that row updates remain isolated: this effect counts
   // committed parent-list renders without subscribing the list to tick metrics.
   useEffect(() => {
+    if (!__DEV__) return;
     recordQuoteListCommit(quoteLatencySessionKey);
   });
 
@@ -3529,6 +3487,12 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
 
   // Background colors of the screen and the cards (the rotation only runs while visible and foregrounded).
   const appForeground = useAppForeground();
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+  const androidLowMemoryListThrottling = Platform.OS === 'android' && conserveMemory;
   const {
     animatedFullscreenBackground,
     animatedCardBackground: themedCardBackground,
@@ -3886,6 +3850,16 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
 
+  // Reset reported viewability on search filter changes so the new top screenful
+  // activates live prices immediately before FlatList fires its next viewability event.
+  const prevDeferredSearchRef = useRef(deferredSearch);
+  useEffect(() => {
+    if (prevDeferredSearchRef.current !== deferredSearch) {
+      prevDeferredSearchRef.current = deferredSearch;
+      quoteVisibilityStore.resetViewability();
+    }
+  }, [deferredSearch, quoteVisibilityStore]);
+
   // True while the search field covers the top bar. The search button opens it. The X button (or
   // the Android back button) closes it and clears the text, so the full watchlist shows again.
   const [quoteSearchOpen, setQuoteSearchOpen] = useState(false);
@@ -4033,18 +4007,45 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   // One text built from the names, used to notice when the list really changed.
   const quoteFeedSymbolsKey = quoteFeedSymbols.join('|');
 
-  // Tell the broker socket which symbols to stream. Avoid clearing sticky subscriptions
-  // on every dependency change (which caused needless unsubscribe/resubscribe churn on
-  // unchanged watchlist symbols); clear only when inactive/empty or on actual unmount.
-  useEffect(() => {
-    // Logged out, hidden, or no symbols: stream nothing.
-    if (!authenticatedQuoteStickyFeedActive || quoteFeedSymbols.length === 0) {
+  // Debounce underlying broker socket unsubscribe by 4 s on active tab blurs while
+  // immediately pausing UI/row subscriptions on blur (cancelled on refocus, immediate
+  // teardown on background AppState !== 'active', logout, empty watchlist, or unmount).
+  const blurUnsubscribeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearBlurTimer = useCallback(() => {
+    if (blurUnsubscribeTimerRef.current !== null) {
+      clearTimeout(blurUnsubscribeTimerRef.current);
+      blurUnsubscribeTimerRef.current = null;
+    }
+  }, []);
+  const tearDownSocket = useCallback((immediate: boolean) => {
+    clearBlurTimer();
+    if (immediate) {
       quotesWsService.setSubscriptions([]);
       return;
     }
+    blurUnsubscribeTimerRef.current = setTimeout(() => {
+      blurUnsubscribeTimerRef.current = null;
+      quotesWsService.setSubscriptions([]);
+    }, QUOTES_BLUR_SOCKET_UNSUBSCRIBE_DELAY_MS);
+  }, [clearBlurTimer]);
+  const immediateSocketTeardown = !isLoggedIn || !appForeground || quoteFeedSymbols.length === 0;
 
+  useEffect(() => clearBlurTimer, [clearBlurTimer]);
+
+  // Tell the broker socket which symbols to stream. Avoid clearing sticky subscriptions
+  // on every dependency change (which caused needless unsubscribe/resubscribe churn on
+  // unchanged watchlist symbols); debounce active tab blurs by 4 s and tear down immediately
+  // on background/logout/empty state or actual unmount.
+  useEffect(() => {
+    // Logged out, hidden, or no symbols: pause UI immediately and debounce or tear down socket.
+    if (!authenticatedQuoteStickyFeedActive || quoteFeedSymbols.length === 0) {
+      tearDownSocket(immediateSocketTeardown);
+      return;
+    }
+
+    clearBlurTimer();
     quotesWsService.setSubscriptions(quoteFeedSymbols);
-  }, [authenticatedQuoteStickyFeedActive, quoteFeedSymbols, quoteFeedSymbolsKey]);
+  }, [authenticatedQuoteStickyFeedActive, clearBlurTimer, immediateSocketTeardown, quoteFeedSymbols, quoteFeedSymbolsKey, tearDownSocket]);
 
   useEffect(() => () => {
     quotesWsService.setSubscriptions([]);
@@ -4230,7 +4231,18 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     // the backend altogether (e.g. weekends when LP/SuperAdmin turns off
     // Forex/Metals), `cryptoFallbackState.displaySymbols` cleanly narrows the
     // Quotes list to 24x7 crypto symbols while preserving the saved watchlist.
-    return activeQuoteDisplaySymbols.filter((sym) => sym.toLowerCase().includes(q));
+    // Deduplicate symbols so FlatList's `quoteSymbolKeyExtractor` can never emit
+    // duplicate React keys if persisted or server watchlist entries overlap.
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (let i = 0; i < activeQuoteDisplaySymbols.length; i += 1) {
+      const sym = activeQuoteDisplaySymbols[i];
+      if (!sym || seen.has(sym)) continue;
+      if (q && !sym.toLowerCase().includes(q)) continue;
+      seen.add(sym);
+      result.push(sym);
+    }
+    return result;
   }, [activeQuoteDisplaySymbols, deferredSearch]);
 
   // The saved view mode: 'list' = Advanced view, 'table' = Simple view.
@@ -5019,15 +5031,24 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     setSearch(text);
   }, []);
 
-  // Coordinate iOS scroll-pause state alongside existing sheet-preview cancellation
-  // so live quote commits pause cleanly across drags and momentum deceleration.
-  const quotesIosScrollPauseHandlers = useIosScrollPauseHandlers({
-    onScrollBeginDrag: () => cancelSymbolSheetPreview(),
-    onMomentumScrollBegin: () => cancelSymbolSheetPreview(),
-  }) as Partial<Pick<
-    React.ComponentProps<typeof FlatList<string>>,
-    'onScrollBeginDrag' | 'onScrollEndDrag' | 'onMomentumScrollBegin' | 'onMomentumScrollEnd'
-  >>;
+  // Hoist FlatList scroll handlers so QuotesScreenInner passes referentially stable callbacks
+  // without allocating inline closures or spreading a fresh handler object on every render.
+  const handleQuotesScrollCancelPreview = useCallback(() => {
+    cancelSymbolSheetPreview();
+  }, [cancelSymbolSheetPreview]);
+  const quotesIosScrollPauseOptions = useMemo(
+    () => ({
+      onScrollBeginDrag: handleQuotesScrollCancelPreview,
+      onMomentumScrollBegin: handleQuotesScrollCancelPreview,
+    }),
+    [handleQuotesScrollCancelPreview],
+  );
+  const {
+    onScrollBeginDrag: handleQuotesScrollBeginDrag,
+    onScrollEndDrag: handleQuotesScrollEndDrag,
+    onMomentumScrollBegin: handleQuotesMomentumScrollBegin,
+    onMomentumScrollEnd: handleQuotesMomentumScrollEnd,
+  } = useIosScrollPauseHandlers(quotesIosScrollPauseOptions);
 
   // Memoize empty / loading state so FlatList doesn't re-reconcile its empty slot on every render.
   const showCatalogEmptyRetry = shouldShowQuotesCatalogRetry({
@@ -5050,6 +5071,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           cardBackground={animatedCardBackground}
           viewMode={quoteViewMode}
           layout={quoteCardLayout}
+          active={isScreenFocused}
         />
       ) : (
         <View
@@ -5115,6 +5137,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       isDark,
       isEditing,
       isNetworkOffline,
+      isScreenFocused,
       palette,
       quoteCardLayout,
       quoteViewMode,
@@ -5339,13 +5362,13 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             keyExtractor={quoteSymbolKeyExtractor}
 
             // A text made of every outside value the rows depend on (theme, edit mode, view mode,
-            // layout, feed health, loading). When it changes, the list draws its rows again.
-            extraData={`${rowIsDark ? 'dark' : 'light'}:${isEditing ? 'edit' : 'view'}:${quoteViewMode}:${stackedQuoteLayout ? 'stacked' : 'inline'}:${scopedFeedHealth.status}:${scopedFeedHealth.reasonCategory}:${scopedFeedActionsAllowed ? 'live' : 'blocked'}:${showInitialQuotesSkeleton ? 'initial-loading' : 'ready'}`}
+            // layout, feed health reason/actions, loading). When it changes, the list draws its rows again.
+            extraData={`${rowIsDark ? 'dark' : 'light'}:${isEditing ? 'edit' : 'view'}:${quoteViewMode}:${stackedQuoteLayout ? 'stacked' : 'inline'}:${scopedFeedHealth.reasonCategory}:${scopedFeedActionsAllowed ? 'live' : 'blocked'}:${showInitialQuotesSkeleton ? 'initial-loading' : 'ready'}`}
             renderItem={renderQuoteItem}
 
             // Text and metadata can grow: let FlatList measure real row heights.
             style={s.list}
-            contentContainerStyle={s.listPad}
+            contentContainerStyle={listContentContainerStyle}
             showsVerticalScrollIndicator={false}
 
             // No scrolling while the loading rows show.
@@ -5359,26 +5382,31 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={Platform.OS === 'ios'}
 
-            // When the list starts to scroll (by finger or by momentum), give up any row press, so
+            // When the list starts to scroll (by finger or by momentum), give up any row press so
             // no sheet opens by mistake, and pause live quote commits on iOS until scroll settles.
-            onScrollBeginDrag={() => cancelSymbolSheetPreview()}
-            onMomentumScrollBegin={() => cancelSymbolSheetPreview()}
-            {...quotesIosScrollPauseHandlers}
+            // Hoisted from legacy inline `onScrollBeginDrag={() => cancelSymbolSheetPreview()}` and
+            // `onMomentumScrollBegin={() => cancelSymbolSheetPreview()}` props into memoized
+            // `useIosScrollPauseHandlers` callbacks with zero per-render object spreads.
+            onScrollBeginDrag={handleQuotesScrollBeginDrag}
+            onScrollEndDrag={handleQuotesScrollEndDrag}
+            onMomentumScrollBegin={handleQuotesMomentumScrollBegin}
+            onMomentumScrollEnd={handleQuotesMomentumScrollEnd}
 
             // Rows far off screen are detached on Android to save work (disabled on iOS to avoid Fabric clipping bugs).
             removeClippedSubviews={Platform.OS === 'android'}
 
-            // First draw: 8 rows when the screen is visible, 4 when hidden.
-            initialNumToRender={isScreenFocused ? QUOTE_INITIAL_LIVE_ROW_COUNT : 4}
+            // First draw: keep initial render count constant across focus toggles to avoid remount churn.
+            initialNumToRender={QUOTE_INITIAL_LIVE_ROW_COUNT}
 
             // Tell the screen which rows are on screen (those rows get live redraws).
             viewabilityConfig={QUOTE_ROW_VIEWABILITY_CONFIG}
             onViewableItemsChanged={handleViewableQuoteRowsChanged}
 
-            // Draw bounded batches per cycle while visible, and trim offscreen window when hidden.
-            maxToRenderPerBatch={Platform.OS === 'ios' ? 6 : 8}
-            updateCellsBatchingPeriod={16}
-            windowSize={isScreenFocused ? 7 : 2}
+            // Draw bounded batches per cycle (throttled further on low-RAM Android to avoid starving
+            // UI touch dispatch) and keep windowSize constant across tab switches to avoid remount churn.
+            maxToRenderPerBatch={Platform.OS === 'ios' ? 6 : (androidLowMemoryListThrottling ? 4 : 8)}
+            updateCellsBatchingPeriod={androidLowMemoryListThrottling ? 50 : 16}
+            windowSize={androidLowMemoryListThrottling ? 3 : 5}
 
             // Shown when the list has no rows: the grey loading rows during the first load,
             // otherwise a message card.
@@ -5474,9 +5502,9 @@ const addSymbolStyles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
 
-  // Refined institutional search bar (46dp height, crisp border, active blue focus state).
+  // Refined institutional search bar (46dp minHeight, crisp border, active blue focus state).
   searchRow: {
-    height: 46,
+    minHeight: 46,
     marginHorizontal: 16,
     marginTop: 12,
     marginBottom: 10,
@@ -5485,6 +5513,7 @@ const addSymbolStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 13,
+    paddingVertical: 4,
     gap: 9,
   },
 
@@ -5504,8 +5533,8 @@ const addSymbolStyles = StyleSheet.create({
   searchInput: {
     flex: 1,
     minWidth: 0,
-    height: 42,
-    paddingVertical: 0,
+    minHeight: 38,
+    paddingVertical: 4,
     fontSize: FONT_SIZE.base,
     fontWeight: FONT_WEIGHT.medium,
     letterSpacing: -0.1,
@@ -5513,10 +5542,11 @@ const addSymbolStyles = StyleSheet.create({
 
   searchResultBadge: {
     minWidth: 24,
-    height: 22,
+    minHeight: 22,
     borderRadius: 11,
     borderWidth: 1,
     paddingHorizontal: 7,
+    paddingVertical: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -5724,7 +5754,7 @@ const s = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 10,
-    borderWidth: 0.5,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -5848,9 +5878,9 @@ const s = StyleSheet.create({
   // The text field inside that search box.
   searchInput: { flex: 1, minWidth: 0, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.regular },
 
-  // The list and the space under its last row (clears the floating iOS Liquid Glass tab pill).
+  // The list and its base content container (bottom clearance is applied dynamically from BottomTabBarHeightContext).
   list: { flex: 1, paddingHorizontal: 16 },
-  listPad: { paddingBottom: Platform.OS === 'ios' ? 116 : 32 },
+  listPad: { paddingBottom: 0 },
 
   // The message card shown when the list is empty, with its title and text.
   emptyWrap: {
@@ -6189,18 +6219,20 @@ function BrokerQuoteUpdatedTime({ style, active, symbols }: { style: any; active
     if (!active || !appForeground) return;
 
     const isAndroid = Platform.OS === 'android';
-    const androidSnapshotBuffer = isAndroid
+    // Reuse a single pre-allocated snapshot buffer on both iOS and Android so the
+    // 1s/2s Server Time read never allocates a fresh array every tick.
+    const snapshotBuffer = symbolList.length > 0
       ? new Array<ReturnType<typeof getCurrentLiveQuoteSnapshot>>(symbolList.length)
       : null;
 
     // Reads the newest broker tick time of the watchlist symbols from the price store.
     const readServerTime = () => {
       if (Platform.OS === 'ios' && isIosScrollPaused()) return;
-      if (androidSnapshotBuffer) {
+      if (snapshotBuffer) {
         for (let i = 0; i < symbolList.length; i += 1) {
-          androidSnapshotBuffer[i] = getCurrentLiveQuoteSnapshot(symbolList[i]);
+          snapshotBuffer[i] = getCurrentLiveQuoteSnapshot(symbolList[i]);
         }
-        setUpdatedTime(formatQuoteUpdatedTime(androidSnapshotBuffer));
+        setUpdatedTime(formatQuoteUpdatedTime(snapshotBuffer));
         return;
       }
       setUpdatedTime(formatQuoteUpdatedTime(
@@ -6213,8 +6245,8 @@ function BrokerQuoteUpdatedTime({ style, active, symbols }: { style: any; active
 
     return () => {
       clearInterval(id);
-      if (androidSnapshotBuffer) {
-        androidSnapshotBuffer.length = 0;
+      if (snapshotBuffer) {
+        snapshotBuffer.length = 0;
       }
     };
   }, [active, appForeground, symbolList]);

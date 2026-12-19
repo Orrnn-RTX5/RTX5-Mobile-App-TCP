@@ -29,12 +29,19 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo } from 'react';
-import { Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  INDICATORS_AVAILABLE,
+  INDICATORS_LOCKED_MESSAGE,
+  INDICATORS_LOCKED_TITLE,
+} from '../../../config/indicatorAvailability';
 import { Screen } from '../../../ui/components/Screen';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { useTheme } from '../../../ui/theme/useTheme';
+import type { ThemeColors } from '../../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT } from '../../../ui/theme/typography';
 import { useUserPreferences } from '../../../state/userPreferences';
 import { safeRouterBack } from '../../../utils/navigation';
 import { useIndicatorEditState } from '../indicatorEditState';
@@ -77,6 +84,7 @@ export function IndicatorConfigScreen() {
   // Build the styles from the theme; rebuilt only when the theme changes.
   const bgColor = T.bg;
   const styles = useMemo(() => makeIndicatorConfigStyles(bgColor, isDark, T), [bgColor, isDark, T]);
+  const lockedStyles = useMemo(() => makeLockedBannerStyles(T, isDark), [T, isDark]);
 
   // Unknown indicator id (for example an old link): show only a top bar with back and "Unknown".
   if (!meta) {
@@ -105,25 +113,81 @@ export function IndicatorConfigScreen() {
     );
   }
 
+  // Defensively block chart indicator mutations while the feature flag is locked.
+  const applyIndicatorChanges = () => {
+    if (!INDICATORS_AVAILABLE) return;
+    if (meta.id === 'volumes') {
+      const prefs = useUserPreferences.getState();
+      prefs.setChartDisplaySetting('showTickVolumes', true);
+      prefs.setChartDisplaySetting('showRealVolumes', false);
+    }
+  };
+
   // Known indicator: show the full settings body.
   return (
-    <ConfigBody
-      metaId={meta.id}
-      styles={styles}
-      isDark={isDark}
-      insets={insets}
-      T={T}
+    <View style={styles.screen}>
+      <ConfigBody
+        metaId={meta.id}
+        styles={styles}
+        isDark={isDark}
+        insets={insets}
+        T={T}
 
-      // Done / back: enable built-in chart volume for `'volumes'`, clear edit store, and return.
-      onDone={() => {
-        if (meta.id === 'volumes') {
-          const prefs = useUserPreferences.getState();
-          prefs.setChartDisplaySetting('showTickVolumes', true);
-          prefs.setChartDisplaySetting('showRealVolumes', false);
-        }
-        clear();
-        safeRouterBack(router, '/(tabs)/chart');
-      }}
-    />
+        // Done / back: enable built-in chart volume for `'volumes'` when unlocked, clear edit store, and return.
+        onDone={() => {
+          applyIndicatorChanges();
+          clear();
+          safeRouterBack(router, '/(tabs)/chart');
+        }}
+      />
+      {!INDICATORS_AVAILABLE ? (
+        <View
+          style={[
+            lockedStyles.banner,
+            { paddingBottom: Math.max(insets.bottom, 12) },
+          ]}
+        >
+          <Ionicons name="lock-closed-outline" size={16} color={T.accent} style={lockedStyles.bannerIcon} />
+          <View style={lockedStyles.bannerBody}>
+            <Text style={lockedStyles.bannerTitle}>{t(INDICATORS_LOCKED_TITLE)}</Text>
+            <Text style={lockedStyles.bannerMessage}>{t(INDICATORS_LOCKED_MESSAGE)}</Text>
+          </View>
+        </View>
+      ) : null}
+    </View>
   );
+}
+
+function makeLockedBannerStyles(T: ThemeColors, isDark: boolean) {
+  return StyleSheet.create({
+    banner: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: isDark ? T.border : '#E3E8F0',
+      backgroundColor: isDark ? T.glass2 : '#FFFFFF',
+    },
+    bannerIcon: {
+      marginTop: 2,
+    },
+    bannerBody: {
+      flex: 1,
+      gap: 2,
+    },
+    bannerTitle: {
+      color: T.text,
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+      lineHeight: LINE_HEIGHT.sm,
+    },
+    bannerMessage: {
+      color: T.textSub,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
+      lineHeight: LINE_HEIGHT.xs,
+    },
+  });
 }

@@ -165,6 +165,50 @@ function normalizeTriggeredOverrides(value: unknown): Record<number, AlertTrigge
   return out;
 }
 
+const MAX_ALERT_METADATA_ENTRIES = 200;
+const MAX_TIME_ALERTS = 100;
+const MAX_TRIGGERED_OVERRIDES = 200;
+const MAX_ALERT_ID_LIST = 200;
+const ALERT_BUCKET_PERSIST_DEBOUNCE_MS = 150;
+
+function capRecordByInsertionOrder<T>(
+  record: Record<number, T>,
+  maxEntries: number,
+): Record<number, T> {
+  const entries = Object.entries(record);
+  if (entries.length <= maxEntries) return record;
+  const kept = entries.slice(entries.length - maxEntries);
+  const out: Record<number, T> = {};
+  for (const [k, v] of kept) {
+    out[Number(k)] = v;
+  }
+  return out;
+}
+
+function capAlertParityBucket(bucket: ScopedAlertParityBucket): ScopedAlertParityBucket {
+  const metadataKeys = Object.keys(bucket.metadataById);
+  const overrideKeys = Object.keys(bucket.triggeredOverrides);
+  const needsMetaCap = metadataKeys.length > MAX_ALERT_METADATA_ENTRIES;
+  const needsTimeCap = bucket.timeAlerts.length > MAX_TIME_ALERTS;
+  const needsDisabledCap = bucket.disabledIds.length > MAX_ALERT_ID_LIST;
+  const needsExpiredCap = bucket.expiredIds.length > MAX_ALERT_ID_LIST;
+  const needsOverrideCap = overrideKeys.length > MAX_TRIGGERED_OVERRIDES;
+
+  if (!needsMetaCap && !needsTimeCap && !needsDisabledCap && !needsExpiredCap && !needsOverrideCap) {
+    return bucket;
+  }
+
+  return {
+    metadataById: needsMetaCap ? capRecordByInsertionOrder(bucket.metadataById, MAX_ALERT_METADATA_ENTRIES) : bucket.metadataById,
+    timeAlerts: needsTimeCap ? bucket.timeAlerts.slice(-MAX_TIME_ALERTS) : bucket.timeAlerts,
+    disabledIds: needsDisabledCap ? bucket.disabledIds.slice(-MAX_ALERT_ID_LIST) : bucket.disabledIds,
+    expiredIds: needsExpiredCap ? bucket.expiredIds.slice(-MAX_ALERT_ID_LIST) : bucket.expiredIds,
+    triggeredOverrides: needsOverrideCap
+      ? capRecordByInsertionOrder(bucket.triggeredOverrides, MAX_TRIGGERED_OVERRIDES)
+      : bucket.triggeredOverrides,
+  };
+}
+
 export function normalizeScopedAlertParityBucket(raw: unknown): ScopedAlertParityBucket {
   const record = asPlainRecord(raw);
   const metadataById: Record<number, AlertExtendedMetadata> = {};
@@ -183,13 +227,13 @@ export function normalizeScopedAlertParityBucket(raw: unknown): ScopedAlertParit
       });
     }
   }
-  return {
+  return capAlertParityBucket({
     metadataById,
     timeAlerts,
     disabledIds: normalizeIdArray(record.disabledIds),
     expiredIds: normalizeIdArray(record.expiredIds),
     triggeredOverrides: normalizeTriggeredOverrides(record.triggeredOverrides),
-  };
+  });
 }
 
 interface PriceAlertMetadataStoreState {
@@ -206,13 +250,66 @@ export const usePriceAlertMetadataStore = create<PriceAlertMetadataStoreState>((
 
 const hydrationInFlight = new Map<string, Promise<void>>();
 const dirtyNamespaces = new Set<string>();
+const pendingBucketWrites = new Map<string, ScopedAlertParityBucket>();
+const pendingBucketDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const pendingBucketMicrotaskScheduled = new Set<string>();
+const bucketWriteChains = new Map<string, Promise<void>>();
 let lastAccessedNamespace = '';
+
+function flushBucketWriteNow(cacheNamespace: string): void {
+  const timer = pendingBucketDebounceTimers.get(cacheNamespace);
+  if (timer) {
+    clearTimeout(timer);
+    pendingBucketDebounceTimers.delete(cacheNamespace);
+  }
+  pendingBucketMicrotaskScheduled.delete(cacheNamespace);
+
+  const latestBucket = pendingBucketWrites.get(cacheNamespace);
+  if (!latestBucket) return;
+  pendingBucketWrites.delete(cacheNamespace);
+
+  const storage = resolveStorageAdapter();
+  const key = getAlertMetadataStorageKey(cacheNamespace);
+  const runWrite = async () => {
+    // If a newer write arrived while waiting for the previous write to settle,
+    // skip serializing this superseded snapshot; the latest flush will persist it.
+    if (pendingBucketWrites.has(cacheNamespace)) return;
+    await storage.setItem(key, JSON.stringify(latestBucket));
+  };
+  const prevChain = bucketWriteChains.get(cacheNamespace);
+  const nextChain = (prevChain ? prevChain.catch(() => {}).then(runWrite) : runWrite())
+    .catch(() => {})
+    .finally(() => {
+      if (bucketWriteChains.get(cacheNamespace) === nextChain) {
+        bucketWriteChains.delete(cacheNamespace);
+      }
+    });
+  bucketWriteChains.set(cacheNamespace, nextChain);
+}
 
 function persistBucket(cacheNamespace: string, bucket: ScopedAlertParityBucket): void {
   if (!cacheNamespace) return;
-  const storage = resolveStorageAdapter();
-  const key = getAlertMetadataStorageKey(cacheNamespace);
-  void storage.setItem(key, JSON.stringify(bucket)).catch(() => {});
+  pendingBucketWrites.set(cacheNamespace, bucket);
+
+  // In unit tests injecting a custom storage override, coalesce synchronously on a single microtask
+  // so rapid mutations in one turn still collapse to one serialized write while honoring `await Promise.resolve()`.
+  if (customStorageOverride) {
+    if (!pendingBucketMicrotaskScheduled.has(cacheNamespace)) {
+      pendingBucketMicrotaskScheduled.add(cacheNamespace);
+      void Promise.resolve().then(() => flushBucketWriteNow(cacheNamespace));
+    }
+    return;
+  }
+
+  const existingTimer = pendingBucketDebounceTimers.get(cacheNamespace);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+  }
+  const timer = setTimeout(() => {
+    flushBucketWriteNow(cacheNamespace);
+  }, ALERT_BUCKET_PERSIST_DEBOUNCE_MS);
+  (timer as { unref?: () => void }).unref?.();
+  pendingBucketDebounceTimers.set(cacheNamespace, timer);
 }
 
 function getBucket(cacheNamespace: string): ScopedAlertParityBucket {
@@ -232,9 +329,13 @@ function updateBucket(
   let didChange = false;
   usePriceAlertMetadataStore.setState((state) => {
     const current = state.buckets[cacheNamespace] ?? EMPTY_ALERT_PARITY_BUCKET;
-    const computed = updater(current);
+    const rawComputed = updater(current);
+    if (rawComputed === current) {
+      nextBucket = current;
+      return state;
+    }
+    const computed = capAlertParityBucket(rawComputed);
     nextBucket = computed;
-    if (computed === current) return state;
     didChange = true;
     return {
       buckets: {
@@ -570,6 +671,13 @@ export function setPriceAlertMetadataStorageForTests(storage: AlertParityStorage
 }
 
 export function resetPriceAlertMetadataStoreForTests(): void {
+  for (const timer of pendingBucketDebounceTimers.values()) {
+    clearTimeout(timer);
+  }
+  pendingBucketDebounceTimers.clear();
+  pendingBucketWrites.clear();
+  pendingBucketMicrotaskScheduled.clear();
+  bucketWriteChains.clear();
   memoryFallbackMap.clear();
   hydrationInFlight.clear();
   dirtyNamespaces.clear();
@@ -618,6 +726,12 @@ registerMemoryPressureListener((reason) => {
     for (const ns of Array.from(dirtyNamespaces)) {
       if (ns !== activeNamespace) {
         dirtyNamespaces.delete(ns);
+        const timer = pendingBucketDebounceTimers.get(ns);
+        if (timer) {
+          clearTimeout(timer);
+          pendingBucketDebounceTimers.delete(ns);
+        }
+        pendingBucketWrites.delete(ns);
       }
     }
 

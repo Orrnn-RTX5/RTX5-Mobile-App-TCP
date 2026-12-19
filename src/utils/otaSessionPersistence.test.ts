@@ -310,7 +310,7 @@ test('saved passwords survive OTA updates across quiesce, AsyncStorage hydration
     accountsScreenSource,
     /existingPassword = await getSavedAccountPassword\(candidate\.brokerId, candidate\.login\);[\s\S]*?catch \{[\s\S]*?continue;[\s\S]*?checkedCredentialHealKeysRef\.current\.add\(accountKey\);/,
   );
-  assert.match(accountsScreenSource, /const recoveredPassword = await getSavedAccountPassword\(row\.brokerId, row\.login\);/);
+  assert.match(accountsScreenSource, /(?:const )?recoveredPassword = await getSavedAccountPassword\(row\.brokerId, row\.login\);/);
   assert.match(accountsScreenSource, /registerPendingPostAuthCredentialWork\(\s*persistSwitchedAccountCredentials/);
 
   // 5) Login & BrokerDetail screens register their deferred post-login credential persistence for OTA flush.

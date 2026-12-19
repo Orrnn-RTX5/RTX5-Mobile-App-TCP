@@ -215,20 +215,14 @@ export function ChartColorsScreen() {
         visible
         animationType="none"
         {...OVERLAY_MODAL_PROPS}
-
-        // See ChartPropertiesScreen: the first translucent-nav modal of an
-        // Android process lays out under the opaque nav bar. Non-translucent
-        // keeps every open at identical geometry.
-        navigationBarTranslucent={false}
-        statusBarTranslucent={false}
         onRequestClose={() => setActiveKey(null)}
       >
         {/* Dark background. Tapping it closes the panel without a change. */}
         <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }} onPress={() => setActiveKey(null)}>
-          {/* The panel at the bottom with rounded top corners. On iPhone the bottom space grows
-              with the home bar. Taps on the panel do not reach the background, so they do not close
-              it. */}
-          <Pressable style={{ backgroundColor: isDark ? '#1E1E1E' : '#FFFFFF', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: Platform.OS === 'ios' ? Math.max(48, 24 + insets.bottom) : 48 }} onPress={(e) => e.stopPropagation()}>
+          {/* The panel at the bottom with rounded top corners. Bottom and side safe-area insets
+              keep the sheet clear of the Home Indicator, Android 3-button/gesture nav bar, and
+              landscape cutouts. Taps on the panel do not reach the background. */}
+          <Pressable style={{ backgroundColor: isDark ? '#1E1E1E' : '#FFFFFF', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: Math.max(18, insets.bottom + 12), paddingLeft: 20 + insets.left, paddingRight: 20 + insets.right }} onPress={(e) => e.stopPropagation()}>
             {/* Panel title "Select Color". */}
             <Text style={{ fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, color: isDark ? '#FFFFFF' : '#000000', marginBottom: 16, textAlign: 'center' }}>{t('Select Color')}</Text>
 

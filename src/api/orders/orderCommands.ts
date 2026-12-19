@@ -43,8 +43,24 @@ import {
   type TradingApiError,
 } from '../tradingErrors';
 
-// Wait 500 ms between two questions.
+// Wait 500 ms between two questions (deterministic fallback interval).
 export const ORDER_COMMAND_POLL_INTERVAL_MS = 500;
+
+// Adaptive exponential backoff bounds (250 ms -> 2 s with jitter) for live HTTP polling.
+const ORDER_COMMAND_POLL_INITIAL_BACKOFF_MS = 250;
+const ORDER_COMMAND_POLL_MAX_BACKOFF_MS = 2_000;
+
+const computeAdaptivePollDelayMs = (attempt: number): number => {
+  const base = Math.min(
+    ORDER_COMMAND_POLL_MAX_BACKOFF_MS,
+    ORDER_COMMAND_POLL_INITIAL_BACKOFF_MS * (2 ** Math.min(attempt, 4)),
+  );
+  const jitterFactor = 0.75 + Math.random() * 0.5;
+  return Math.max(
+    ORDER_COMMAND_POLL_INITIAL_BACKOFF_MS,
+    Math.min(ORDER_COMMAND_POLL_MAX_BACKOFF_MS, Math.round(base * jitterFactor)),
+  );
+};
 
 // Stop asking after 30 seconds (30_000 ms; the "_" only makes the number easier to read).
 export const ORDER_COMMAND_POLL_TIMEOUT_MS = 30_000;
@@ -435,7 +451,7 @@ export type PollOrderCommandOptions = Readonly<{
   assertCurrent?: () => void;
 
   // Optional: a custom function that does one polling request.
-  fetchCommand?: (path: string) => Promise<OrderCommandPollResponse>;
+  fetchCommand?: (path: string, signal?: AbortSignal) => Promise<OrderCommandPollResponse>;
 
   // Optional: a custom "wait" function.
   sleep?: (ms: number) => Promise<void>;
@@ -464,12 +480,16 @@ export const buildOrderCommandPath = (
   `/order-commands/${encodeURIComponent(clientOrderId)}?account_login=${encodeURIComponent(String(accountLogin))}`;
 
 // The normal way to ask the server once.
-const defaultFetchCommand = async (path: string): Promise<OrderCommandPollResponse> => {
+const defaultFetchCommand = async (
+  path: string,
+  signal?: AbortSignal,
+): Promise<OrderCommandPollResponse> => {
   // Send a GET request with the 10-second limit.
   const response = await apiClient(path, {
     method: 'GET',
     headers: { accept: 'application/json' },
     timeoutMs: ORDER_COMMAND_POLL_REQUEST_TIMEOUT_MS,
+    ...(signal ? { signal } : {}),
   });
 
   // Read the body as JSON. If the body is not valid JSON, use null.
@@ -508,6 +528,15 @@ export const pollOrderCommand = async (
   const now = options.now ?? Date.now;
   const intervalMs = options.intervalMs ?? ORDER_COMMAND_POLL_INTERVAL_MS;
   const timeoutMs = options.timeoutMs ?? ORDER_COMMAND_POLL_TIMEOUT_MS;
+  const useAdaptiveBackoff =
+    options.intervalMs === undefined && !options.sleep && !options.now;
+  let pollAttempt = 0;
+  let activeRequestController: AbortController | null = null;
+  const nextPollDelayMs = (): number => {
+    const delay = useAdaptiveBackoff ? computeAdaptivePollDelayMs(pollAttempt) : intervalMs;
+    pollAttempt += 1;
+    return delay;
+  };
 
   // The address to ask.
   const path = buildOrderCommandPath(options.clientOrderId, options.accountLogin);
@@ -547,7 +576,12 @@ export const pollOrderCommand = async (
         return cachedRealtime;
       }
 
-      const fetchPromise = fetchCommand(path);
+      const requestController =
+        typeof AbortController !== 'undefined' ? new AbortController() : null;
+      activeRequestController = requestController;
+      const fetchPromise = requestController
+        ? fetchCommand(path, requestController.signal)
+        : fetchCommand(path);
 
       // Ignore late rejection if the WebSocket confirms the order first.
       fetchPromise.catch(() => undefined);
@@ -562,6 +596,7 @@ export const pollOrderCommand = async (
           realtimeWaiter.promise.then((outcome) => ({ source: 'realtime' as const, outcome })),
         ]);
       } catch (error) {
+        activeRequestController = null;
         // The request failed (for example there is no network). First check the session again...
         options.assertCurrent?.();
 
@@ -574,7 +609,7 @@ export const pollOrderCommand = async (
         const remaining = deadline - now();
         if (remaining > 0) {
           const sleepOutcome = await Promise.race([
-            sleep(Math.min(intervalMs, remaining)).then(() => null),
+            sleep(Math.min(nextPollDelayMs(), remaining)).then(() => null),
             realtimeWaiter.promise,
           ]);
 
@@ -588,10 +623,14 @@ export const pollOrderCommand = async (
       }
 
       // There is an answer. Check the session again first.
-      options.assertCurrent?.();
       if (settled.source === 'realtime') {
+        requestController?.abort();
+        activeRequestController = null;
+        options.assertCurrent?.();
         return settled.outcome;
       }
+      activeRequestController = null;
+      options.assertCurrent?.();
 
       // Only an explicit order_filled / order_rejected body is final, whatever
       // the HTTP status; everything else (404 not yet visible, 5xx) keeps polling.
@@ -602,7 +641,7 @@ export const pollOrderCommand = async (
       const remaining = deadline - now();
       if (remaining > 0) {
         const sleepOutcome = await Promise.race([
-          sleep(Math.min(intervalMs, remaining)).then(() => null),
+          sleep(Math.min(nextPollDelayMs(), remaining)).then(() => null),
           realtimeWaiter.promise,
         ]);
 
@@ -616,6 +655,8 @@ export const pollOrderCommand = async (
     // Time is up without a final answer: return "pending".
     return Object.freeze({ kind: 'pending' });
   } finally {
+    activeRequestController?.abort();
+    activeRequestController = null;
     realtimeWaiter.dispose();
   }
 };

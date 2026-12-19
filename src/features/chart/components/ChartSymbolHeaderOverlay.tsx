@@ -93,7 +93,7 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
   const ohlcTotalChars = ohlcItems.reduce((sum, item) => sum + item.label.length + 1 + item.value.length, 0);
   const ohlcFittedTextStyle =
     ohlcTotalChars > 44
-      ? { fontSize: 8.5, lineHeight: 11 }
+      ? { fontSize: FONT_SIZE.nano, lineHeight: LINE_HEIGHT.nano, letterSpacing: -0.3 }
       : ohlcTotalChars > 38
         ? { fontSize: FONT_SIZE.nano, lineHeight: LINE_HEIGHT.nano }
         : null;

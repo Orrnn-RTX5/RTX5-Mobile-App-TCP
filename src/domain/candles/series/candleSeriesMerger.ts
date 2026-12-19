@@ -166,9 +166,33 @@ export const mergeCandleIntoMap = (
 // Drops invalid candles, merges duplicates sharing the same timestamp, and
 // returns a fresh array sorted chronologically from oldest to newest.
 export const sortAndDedupeCandles = <TCandle extends Candle>(candles: readonly TCandle[]): TCandle[] => {
+  const len = candles.length;
+  if (len === 0) {
+    return [];
+  }
+
+  // Single-pass fast path: if every candle is structurally valid and timestamps
+  // are strictly increasing (the common case for history, sanitized arrays, and
+  // merged series), return a shallow array copy without Map allocation, per-bar
+  // cloning, or O(N log N) sorting.
+  let strictlySortedValid = true;
+  let prevTime = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < len; i += 1) {
+    const candle = candles[i];
+    if (!validateCandle(candle) || candle.time <= prevTime) {
+      strictlySortedValid = false;
+      break;
+    }
+    prevTime = candle.time;
+  }
+  if (strictlySortedValid) {
+    return candles.slice() as TCandle[];
+  }
+
   const byTime = new Map<number, TCandle>();
 
-  for (const candle of candles) {
+  for (let i = 0; i < len; i += 1) {
+    const candle = candles[i];
     if (!validateCandle(candle)) {
       continue;
     }
@@ -212,49 +236,79 @@ const materializeMapCandle = (
   candle: MutableCandle,
   options: MaterializeCandleMapOptions,
 ): Candle => {
-  const publicCandle: Candle = {
+  const out: Candle & Partial<MutableCandle> = {
     time: candle.time,
     open: candle.open,
     high: candle.high,
     low: candle.low,
     close: candle.close,
     volume: candle.volume ?? 0,
-    ...(typeof candle.tickVolume === 'number' && Number.isFinite(candle.tickVolume)
-      ? { tickVolume: candle.tickVolume }
-      : {}),
-    ...(typeof candle.realVolume === 'number' && Number.isFinite(candle.realVolume)
-      ? { realVolume: candle.realVolume }
-      : {}),
   };
-
-  if (!options.preserveMetadata) {
-    return publicCandle;
+  if (typeof candle.tickVolume === 'number' && Number.isFinite(candle.tickVolume)) {
+    out.tickVolume = candle.tickVolume;
+  }
+  if (typeof candle.realVolume === 'number' && Number.isFinite(candle.realVolume)) {
+    out.realVolume = candle.realVolume;
   }
 
-  const withMetadata = { ...publicCandle } as Candle & Partial<MutableCandle>;
-  if (candle.source !== undefined) withMetadata.source = candle.source;
-  if (candle.closed !== undefined) withMetadata.closed = candle.closed;
-  if (candle.firstUpdateTime !== undefined) withMetadata.firstUpdateTime = candle.firstUpdateTime;
-  if (candle.lastUpdateTime !== undefined) withMetadata.lastUpdateTime = candle.lastUpdateTime;
-  if (candle.lastBackendUpdateTime !== undefined) withMetadata.lastBackendUpdateTime = candle.lastBackendUpdateTime;
-  if (candle.lastQuoteTime !== undefined) withMetadata.lastQuoteTime = candle.lastQuoteTime;
+  if (options.preserveMetadata) {
+    if (candle.source !== undefined) out.source = candle.source;
+    if (candle.closed !== undefined) out.closed = candle.closed;
+    if (candle.firstUpdateTime !== undefined) out.firstUpdateTime = candle.firstUpdateTime;
+    if (candle.lastUpdateTime !== undefined) out.lastUpdateTime = candle.lastUpdateTime;
+    if (candle.lastBackendUpdateTime !== undefined) out.lastBackendUpdateTime = candle.lastBackendUpdateTime;
+    if (candle.lastQuoteTime !== undefined) out.lastQuoteTime = candle.lastQuoteTime;
+  }
 
-  return withMetadata;
+  return out;
 };
 
 // Exports a timestamp-keyed Map as a sorted array of validated public candles,
-// optionally trimming to the most recent `limit` bars.
+// optionally trimming to the most recent `limit` bars without materializing
+// discarded bars or re-sorting already chronological maps.
 export const materializeCandleMap = (
   candleMap: Map<number, MutableCandle>,
   limit?: number,
   options: MaterializeCandleMapOptions = {},
 ): Candle[] => {
-  const candles = Array.from(candleMap.values())
-    .filter(validateCandle)
-    .map((candle) => materializeMapCandle(candle, options))
-    .sort((left, right) => left.time - right.time);
+  if (candleMap.size === 0) {
+    return [];
+  }
 
-  return typeof limit === 'number' && limit > 0 ? candles.slice(-limit) : candles;
+  const valid: MutableCandle[] = [];
+  let isStrictlySorted = true;
+  let prevTime = Number.NEGATIVE_INFINITY;
+
+  for (const candle of candleMap.values()) {
+    if (!validateCandle(candle)) {
+      continue;
+    }
+    if (candle.time <= prevTime) {
+      isStrictlySorted = false;
+    }
+    prevTime = candle.time;
+    valid.push(candle);
+  }
+
+  if (valid.length === 0) {
+    return [];
+  }
+
+  if (!isStrictlySorted) {
+    valid.sort((left, right) => left.time - right.time);
+  }
+
+  const startIndex =
+    typeof limit === 'number' && limit > 0 && valid.length > limit
+      ? valid.length - limit
+      : 0;
+  const outLen = valid.length - startIndex;
+  const result = new Array<Candle>(outLen);
+  for (let i = 0; i < outLen; i += 1) {
+    result[i] = materializeMapCandle(valid[startIndex + i], options);
+  }
+
+  return result;
 };
 
 import { getBucketStart } from '../core/timeframeUtils';

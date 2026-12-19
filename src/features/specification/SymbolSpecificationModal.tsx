@@ -24,7 +24,7 @@
 //      - Trading Sessions (7-day Quotes & Trade schedule highlighting Today)
 // =============================================================================
 
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Linking,
   Modal,
@@ -34,11 +34,12 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTranslation } from '../../i18n/useTranslation';
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
-import { MODAL_SUPPORTED_ORIENTATIONS } from '../../ui/overlayModalProps';
+import { MODAL_SUPPORTED_ORIENTATIONS, OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useTheme, type ThemeColors } from '../../ui/theme/useTheme';
 import {
@@ -51,10 +52,12 @@ import {
 } from '../../ui/theme/typography';
 import {
   buildSymbolSpecificationSnapshot,
+  EMPTY_SPECIFICATION_SNAPSHOT,
   type DisplayRow,
 } from './symbolSpecificationModel';
 import {
   buildSpecificationPresentation,
+  EMPTY_SPECIFICATION_PRESENTATION,
   type ExecutiveKpiItem,
   type FormattedMarginRateItem,
   type FormattedSessionDay,
@@ -200,7 +203,7 @@ const ExecutiveKpiGrid = React.memo(({
           <Text
             style={styles.kpiDualLine}
             numberOfLines={1}
-            adjustsFontSizeToFit
+            adjustsFontSizeToFit={Platform.OS === 'ios'}
             minimumFontScale={0.75}
           >
             <Text style={styles.kpiDualTag}>L </Text>
@@ -217,7 +220,7 @@ const ExecutiveKpiGrid = React.memo(({
           <Text
             style={[styles.kpiValue, { color: primaryToneColor }]}
             numberOfLines={1}
-            adjustsFontSizeToFit
+            adjustsFontSizeToFit={Platform.OS === 'ios'}
             minimumFontScale={0.8}
           >
             {item.value}
@@ -401,6 +404,7 @@ const MarginRatesBlock = React.memo(({
   rates,
   meta,
   asOf,
+  truncatedCount = 0,
   hasTopDivider,
   styles,
   t,
@@ -408,6 +412,7 @@ const MarginRatesBlock = React.memo(({
   rates: readonly FormattedMarginRateItem[];
   meta: string | null;
   asOf: string | null;
+  truncatedCount?: number;
   hasTopDivider: boolean;
   styles: SpecStyles;
   t: TranslateFn;
@@ -475,8 +480,7 @@ const MarginRatesBlock = React.memo(({
                     initialPrimary === '—' && styles.textMuted,
                   ]}
                   numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.82}
+                  ellipsizeMode="tail"
                 >
                   {initialPrimary}
                 </Text>
@@ -497,8 +501,7 @@ const MarginRatesBlock = React.memo(({
                     maintPrimary === '—' && styles.textMuted,
                   ]}
                   numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.82}
+                  ellipsizeMode="tail"
                 >
                   {maintPrimary}
                 </Text>
@@ -512,6 +515,14 @@ const MarginRatesBlock = React.memo(({
           </View>
         );
       })}
+
+      {truncatedCount > 0 ? (
+        <View style={[styles.kvRow, styles.subBlockTopDivider]}>
+          <Text style={styles.kvLabel} numberOfLines={1}>
+            {`+${truncatedCount} ${t('more')}`}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 });
@@ -637,33 +648,74 @@ const InstitutionalSpecificationSurface: React.FC<SymbolSpecificationSurfaceProp
     useState<SpecificationSectionId>('contract');
   const activeSectionId = controlledActiveSectionId ?? internalActiveSectionId;
 
-  // Merge live broker contract details with fallback catalog identity fields once per payload.
-  const snapshot = useMemo(
-    () => buildSymbolSpecificationSnapshot(instrument, fallbackInstrument),
-    [fallbackInstrument, instrument],
-  );
-
-  // Build the structured institutional presentation model.
-  const model = useMemo(
-    () => buildSpecificationPresentation(symbol, snapshot),
-    [snapshot, symbol],
-  );
-
   const isRequestPending = requestStatus === 'loading' || requestStatus === 'idle';
   const isDegraded = requestStatus === 'error' || requestStatus === 'unavailable';
   const canJumpToSections = showQuickNav && (scrollable || Boolean(onJumpToOffset));
 
-  const registerSectionOffset = useCallback(
-    (id: SpecificationSectionId) => (event: { nativeEvent: { layout: { y: number } } }) => {
-      sectionOffsetsRef.current[id] = event.nativeEvent.layout.y;
-      onSectionOffsetsChange?.({ ...sectionOffsetsRef.current });
-    },
-    [onSectionOffsetsChange],
+  // Defer below-fold sections past the first paint frame so modal/screen open stays 60fps.
+  const [belowFoldReady, setBelowFoldReady] = useState(false);
+
+  useEffect(() => {
+    if (isRequestPending) {
+      setBelowFoldReady(false);
+      return undefined;
+    }
+    let cancelled = false;
+    const rafId = requestAnimationFrame(() => {
+      if (!cancelled) {
+        setBelowFoldReady(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [isRequestPending, symbol]);
+
+  // Skip snapshot + presentation work while the loading skeleton is displayed.
+  const snapshot = useMemo(
+    () =>
+      isRequestPending
+        ? EMPTY_SPECIFICATION_SNAPSHOT
+        : buildSymbolSpecificationSnapshot(instrument, fallbackInstrument),
+    [fallbackInstrument, instrument, isRequestPending],
   );
+
+  // Build the structured institutional presentation model (WeakMap-cached).
+  const model = useMemo(
+    () =>
+      isRequestPending
+        ? EMPTY_SPECIFICATION_PRESENTATION
+        : buildSpecificationPresentation(symbol, snapshot),
+    [isRequestPending, snapshot, symbol],
+  );
+
+  const sectionLayoutHandlers = useMemo(() => {
+    const makeHandler =
+      (id: SpecificationSectionId) =>
+      (event: { nativeEvent: { layout: { y: number } } }) => {
+        const y = event.nativeEvent.layout.y;
+        if (sectionOffsetsRef.current[id] === y) return;
+        sectionOffsetsRef.current[id] = y;
+        onSectionOffsetsChange?.({ ...sectionOffsetsRef.current });
+      };
+    return {
+      contract: makeHandler('contract'),
+      execution: makeHandler('execution'),
+      volume: makeHandler('volume'),
+      swaps: makeHandler('swaps'),
+      commissions: makeHandler('commissions'),
+      margin: makeHandler('margin'),
+      sessions: makeHandler('sessions'),
+    };
+  }, [onSectionOffsetsChange]);
 
   const handleJumpToSection = useCallback(
     (id: SpecificationSectionId) => {
       setInternalActiveSectionId(id);
+      if (!belowFoldReady) {
+        setBelowFoldReady(true);
+      }
       const offsetY = sectionOffsetsRef.current[id];
       if (offsetY === undefined) return;
       if (onJumpToOffset) {
@@ -674,7 +726,7 @@ const InstitutionalSpecificationSurface: React.FC<SymbolSpecificationSurfaceProp
         internalScrollRef.current?.scrollTo({ y: Math.max(0, offsetY - 8), animated: true });
       }
     },
-    [onJumpToOffset, scrollable],
+    [belowFoldReady, onJumpToOffset, scrollable],
   );
 
   const longSwapColor =
@@ -806,7 +858,7 @@ const InstitutionalSpecificationSurface: React.FC<SymbolSpecificationSurfaceProp
           ) : null}
 
           {/* 3. Contract & Pricing Section */}
-          <View onLayout={registerSectionOffset('contract')}>
+          <View onLayout={sectionLayoutHandlers.contract}>
             <SectionOverline
               title={t('Contract & Pricing')}
               meta={
@@ -830,319 +882,336 @@ const InstitutionalSpecificationSurface: React.FC<SymbolSpecificationSurfaceProp
             ) : null}
           </View>
 
-          {/* 4. Execution & Orders Section */}
-          <View onLayout={registerSectionOffset('execution')}>
-            <SectionOverline title={t('Execution & Orders')} styles={styles} />
-            <View style={styles.card}>
-              <SpecKeyValueList rows={model.executionRows} styles={styles} t={t} />
-            </View>
-
-            {model.instrumentExtraRows.length > 0 ? (
-              <>
-                <SectionOverline title={t('Contract Lifecycle')} styles={styles} />
+          {belowFoldReady ? (
+            <>
+              {/* 4. Execution & Orders Section */}
+              <View onLayout={sectionLayoutHandlers.execution}>
+                <SectionOverline title={t('Execution & Orders')} styles={styles} />
                 <View style={styles.card}>
-                  <SpecKeyValueList rows={model.instrumentExtraRows} styles={styles} t={t} />
-                </View>
-              </>
-            ) : null}
-          </View>
-
-          {/* 5. Volume & Lot Limits Section */}
-          <View onLayout={registerSectionOffset('volume')}>
-            <SectionOverline title={t('Volume & Lot Limits')} meta={t('Lots')} styles={styles} />
-            <View style={styles.card}>
-              <View style={styles.volumeStrip}>
-                <View style={styles.volumeCell}>
-                  <Text style={styles.volumeLabel}>{t('Min Lot')}</Text>
-                  <Text
-                    style={[
-                      styles.volumeVal,
-                      model.volume.minVolume === '—' && styles.textMuted,
-                    ]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.8}
-                  >
-                    {model.volume.minVolume}
-                  </Text>
+                  <SpecKeyValueList rows={model.executionRows} styles={styles} t={t} />
                 </View>
 
-                <View style={styles.volumeDivider} />
+                {model.instrumentExtraRows.length > 0 ? (
+                  <>
+                    <SectionOverline title={t('Contract Lifecycle')} styles={styles} />
+                    <View style={styles.card}>
+                      <SpecKeyValueList rows={model.instrumentExtraRows} styles={styles} t={t} />
+                    </View>
+                  </>
+                ) : null}
+              </View>
 
-                <View style={styles.volumeCell}>
-                  <Text style={styles.volumeLabel}>{t('Step')}</Text>
-                  <Text
-                    style={[
-                      styles.volumeVal,
-                      model.volume.stepVolume === '—' && styles.textMuted,
-                    ]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.8}
-                  >
-                    {model.volume.stepVolume}
-                  </Text>
-                </View>
+              {/* 5. Volume & Lot Limits Section */}
+              <View onLayout={sectionLayoutHandlers.volume}>
+                <SectionOverline title={t('Volume & Lot Limits')} meta={t('Lots')} styles={styles} />
+                <View style={styles.card}>
+                  <View style={styles.volumeStrip}>
+                    <View style={styles.volumeCell}>
+                      <Text style={styles.volumeLabel}>{t('Min Lot')}</Text>
+                      <Text
+                        style={[
+                          styles.volumeVal,
+                          model.volume.minVolume === '—' && styles.textMuted,
+                        ]}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                      >
+                        {model.volume.minVolume}
+                      </Text>
+                    </View>
 
-                <View style={styles.volumeDivider} />
+                    <View style={styles.volumeDivider} />
 
-                <View style={styles.volumeCell}>
-                  <Text style={styles.volumeLabel}>{t('Max Lot')}</Text>
-                  <Text
-                    style={[
-                      styles.volumeVal,
-                      model.volume.maxVolume === '—' && styles.textMuted,
-                    ]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.8}
-                  >
-                    {model.volume.maxVolume}
-                  </Text>
+                    <View style={styles.volumeCell}>
+                      <Text style={styles.volumeLabel}>{t('Step')}</Text>
+                      <Text
+                        style={[
+                          styles.volumeVal,
+                          model.volume.stepVolume === '—' && styles.textMuted,
+                        ]}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                      >
+                        {model.volume.stepVolume}
+                      </Text>
+                    </View>
+
+                    <View style={styles.volumeDivider} />
+
+                    <View style={styles.volumeCell}>
+                      <Text style={styles.volumeLabel}>{t('Max Lot')}</Text>
+                      <Text
+                        style={[
+                          styles.volumeVal,
+                          model.volume.maxVolume === '—' && styles.textMuted,
+                        ]}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                      >
+                        {model.volume.maxVolume}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {model.volume.volumeLimit !== null ? (
+                    <View style={[styles.kvRow, styles.subBlockTopDivider]}>
+                      <Text style={styles.kvLabel} numberOfLines={1}>
+                        {t('Volume limit')}
+                      </Text>
+                      <Text style={styles.kvValue} numberOfLines={1}>
+                        {model.volume.volumeLimit}
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
               </View>
 
-              {model.volume.volumeLimit !== null ? (
-                <View style={[styles.kvRow, styles.subBlockTopDivider]}>
-                  <Text style={styles.kvLabel} numberOfLines={1}>
-                    {t('Volume limit')}
-                  </Text>
-                  <Text style={styles.kvValue} numberOfLines={1}>
-                    {model.volume.volumeLimit}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-          </View>
-
-          {/* 6. Overnight Swaps & Rollover Section */}
-          <View onLayout={registerSectionOffset('swaps')} accessibilityLabel="Swap rates">
-            <SectionOverline title={t('Overnight Swaps')} styles={styles} />
-            <View style={styles.card}>
-              {hasSwapRates && !isSwapChargeDisabled ? (
-                <>
-                  <View style={styles.kvRow}>
-                    <Text style={styles.kvLabel} numberOfLines={1}>
-                      {t('Long')}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.kvValue,
-                        { color: longSwapColor },
-                        model.swaps.swapLong === '—' && styles.textMuted,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {model.swaps.swapLong}
-                      {swapValueUnit && model.swaps.swapLong !== '—' ? (
-                        <Text style={styles.swapUnit}>{` ${swapValueUnit}`}</Text>
-                      ) : null}
-                    </Text>
-                  </View>
-                  <View style={[styles.kvRow, styles.subBlockTopDivider]}>
-                    <Text style={styles.kvLabel} numberOfLines={1}>
-                      {t('Short')}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.kvValue,
-                        { color: shortSwapColor },
-                        model.swaps.swapShort === '—' && styles.textMuted,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {model.swaps.swapShort}
-                      {swapValueUnit && model.swaps.swapShort !== '—' ? (
-                        <Text style={styles.swapUnit}>{` ${swapValueUnit}`}</Text>
-                      ) : null}
-                    </Text>
-                  </View>
-                </>
-              ) : (
-                <View style={styles.kvRow}>
-                  <Text style={styles.kvLabel} numberOfLines={1}>
-                    {`${t('Long')} / ${t('Short')}`}
-                  </Text>
-                  <Text
-                    style={[styles.kvValue, !isSwapChargeDisabled && styles.textMuted]}
-                    numberOfLines={1}
-                  >
-                    {isSwapChargeDisabled ? t('Not charged') : t('Not provided')}
-                  </Text>
-                </View>
-              )}
-
-              {showSwapTypeRow ? (
-                <View style={[styles.kvRow, styles.subBlockTopDivider]}>
-                  <Text style={styles.kvLabel} numberOfLines={1}>
-                    {t('Swap type')}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.kvValue,
-                      model.swaps.swapMode === '—' && styles.textMuted,
-                    ]}
-                    numberOfLines={2}
-                  >
-                    {t(model.swaps.swapMode)}
-                  </Text>
-                </View>
-              ) : null}
-
-              {showSwapRollover ? (
-                <View style={[styles.swapRolloverBlock, styles.subBlockTopDivider]}>
-                  <View style={styles.swapRolloverHead}>
-                    <Text style={styles.kvLabel} numberOfLines={1}>
-                      {t('Triple swap')}
-                    </Text>
-                    <Text
-                      style={[styles.kvValue, !model.swaps.tripleSwapDay && styles.textMuted]}
-                      numberOfLines={1}
-                    >
-                      {model.swaps.tripleSwapDay ? t(model.swaps.tripleSwapDay) : '—'}
-                    </Text>
-                  </View>
-                  <SwapScheduleStrip days={model.swaps.days} styles={styles} t={t} />
-                </View>
-              ) : null}
-            </View>
-          </View>
-
-          {/* 7. Commissions Section (only when broker supplies commissions) */}
-          {model.commissions.hasContent ? (
-            <View onLayout={registerSectionOffset('commissions')} accessibilityLabel="Commission">
-              <SectionOverline title={t('Commissions')} styles={styles} />
-              <View style={styles.card}>
-                {model.commissions.schedules.map((schedule, sIdx) => (
-                  <View
-                    key={`${schedule.title}-${sIdx}`}
-                    style={sIdx > 0 ? styles.subBlockTopDivider : undefined}
-                  >
-                    <View style={styles.subHeaderBar}>
-                      <View style={styles.subHeaderLeft}>
-                        <Text style={styles.subHeaderTitle} numberOfLines={1}>
-                          {schedule.title}
+              {/* 6. Overnight Swaps & Rollover Section */}
+              <View onLayout={sectionLayoutHandlers.swaps} accessibilityLabel="Swap rates">
+                <SectionOverline title={t('Overnight Swaps')} styles={styles} />
+                <View style={styles.card}>
+                  {hasSwapRates && !isSwapChargeDisabled ? (
+                    <>
+                      <View style={styles.kvRow}>
+                        <Text style={styles.kvLabel} numberOfLines={1}>
+                          {t('Long')}
                         </Text>
-                        {schedule.description ? (
-                          <Text style={styles.subHeaderSub} numberOfLines={1}>
-                            {schedule.description}
-                          </Text>
+                        <Text
+                          style={[
+                            styles.kvValue,
+                            { color: longSwapColor },
+                            model.swaps.swapLong === '—' && styles.textMuted,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {model.swaps.swapLong}
+                          {swapValueUnit && model.swaps.swapLong !== '—' ? (
+                            <Text style={styles.swapUnit}>{` ${swapValueUnit}`}</Text>
+                          ) : null}
+                        </Text>
+                      </View>
+                      <View style={[styles.kvRow, styles.subBlockTopDivider]}>
+                        <Text style={styles.kvLabel} numberOfLines={1}>
+                          {t('Short')}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.kvValue,
+                            { color: shortSwapColor },
+                            model.swaps.swapShort === '—' && styles.textMuted,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {model.swaps.swapShort}
+                          {swapValueUnit && model.swaps.swapShort !== '—' ? (
+                            <Text style={styles.swapUnit}>{` ${swapValueUnit}`}</Text>
+                          ) : null}
+                        </Text>
+                      </View>
+                    </>
+                  ) : (
+                    <View style={styles.kvRow}>
+                      <Text style={styles.kvLabel} numberOfLines={1}>
+                        {`${t('Long')} / ${t('Short')}`}
+                      </Text>
+                      <Text
+                        style={[styles.kvValue, !isSwapChargeDisabled && styles.textMuted]}
+                        numberOfLines={1}
+                      >
+                        {isSwapChargeDisabled ? t('Not charged') : t('Not provided')}
+                      </Text>
+                    </View>
+                  )}
+
+                  {showSwapTypeRow ? (
+                    <View style={[styles.kvRow, styles.subBlockTopDivider]}>
+                      <Text style={styles.kvLabel} numberOfLines={1}>
+                        {t('Swap type')}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.kvValue,
+                          model.swaps.swapMode === '—' && styles.textMuted,
+                        ]}
+                        numberOfLines={2}
+                      >
+                        {t(model.swaps.swapMode)}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {showSwapRollover ? (
+                    <View style={[styles.swapRolloverBlock, styles.subBlockTopDivider]}>
+                      <View style={styles.swapRolloverHead}>
+                        <Text style={styles.kvLabel} numberOfLines={1}>
+                          {t('Triple swap')}
+                        </Text>
+                        <Text
+                          style={[styles.kvValue, !model.swaps.tripleSwapDay && styles.textMuted]}
+                          numberOfLines={1}
+                        >
+                          {model.swaps.tripleSwapDay ? t(model.swaps.tripleSwapDay) : '—'}
+                        </Text>
+                      </View>
+                      <SwapScheduleStrip days={model.swaps.days} styles={styles} t={t} />
+                    </View>
+                  ) : null}
+                </View>
+              </View>
+
+              {/* 7. Commissions Section (only when broker supplies commissions) */}
+              {model.commissions.hasContent ? (
+                <View onLayout={sectionLayoutHandlers.commissions} accessibilityLabel="Commission">
+                  <SectionOverline title={t('Commissions')} styles={styles} />
+                  <View style={styles.card}>
+                    {model.commissions.schedules.map((schedule, sIdx) => (
+                      <View
+                        key={`${schedule.title}-${sIdx}`}
+                        style={sIdx > 0 ? styles.subBlockTopDivider : undefined}
+                      >
+                        <View style={styles.subHeaderBar}>
+                          <View style={styles.subHeaderLeft}>
+                            <Text style={styles.subHeaderTitle} numberOfLines={1}>
+                              {schedule.title}
+                            </Text>
+                            {schedule.description ? (
+                              <Text style={styles.subHeaderSub} numberOfLines={1}>
+                                {schedule.description}
+                              </Text>
+                            ) : null}
+                          </View>
+                        </View>
+                        {schedule.tiers.map((tier, tIdx) => {
+                          const label = tier.range ?? tier.label ?? t('Commission');
+                          const isLastTier = tIdx === schedule.tiers.length - 1;
+                          return (
+                            <View
+                              key={`${label}-${tIdx}`}
+                              style={[styles.kvRow, !isLastTier && styles.kvRowDivider]}
+                            >
+                              <Text style={styles.kvLabel} numberOfLines={1}>
+                                {label}
+                              </Text>
+                              <Text style={styles.kvValue} numberOfLines={2}>
+                                {tier.value}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    ))}
+
+                    {model.commissions.flatCommission !== null ? (
+                      <View style={styles.kvRow}>
+                        <Text style={styles.kvLabel} numberOfLines={1}>
+                          {t('Commission')}
+                        </Text>
+                        <Text style={styles.kvValue} numberOfLines={1}>
+                          {model.commissions.flatCommission}
+                        </Text>
+                      </View>
+                    ) : null}
+
+                    {model.commissions.truncatedCount > 0 ? (
+                      <View style={[styles.kvRow, styles.subBlockTopDivider]}>
+                        <Text style={styles.kvLabel} numberOfLines={1}>
+                          {`+${model.commissions.truncatedCount} ${t('more')}`}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* 8. Margin & Collateral Section */}
+              {model.margin.hasContent ? (
+                <View onLayout={sectionLayoutHandlers.margin}>
+                  <SectionOverline
+                    title={t('Margin & Collateral')}
+                    meta={model.margin.ratesMeta}
+                    styles={styles}
+                  />
+                  <View style={styles.card}>
+                    {model.margin.summaryRows.length > 0 ? (
+                      <SpecKeyValueList rows={model.margin.summaryRows} styles={styles} t={t} />
+                    ) : null}
+
+                    <MarginRatesBlock
+                      rates={model.margin.rates}
+                      meta={model.margin.ratesMeta}
+                      asOf={model.margin.ratesAsOf}
+                      truncatedCount={model.margin.ratesTruncatedCount}
+                      hasTopDivider={model.margin.summaryRows.length > 0}
+                      styles={styles}
+                      t={t}
+                    />
+
+                    {model.margin.spreads.length > 0 ? (
+                      <View
+                        style={
+                          model.margin.summaryRows.length > 0 || model.margin.rates.length > 0
+                            ? styles.subBlockTopDivider
+                            : undefined
+                        }
+                        accessibilityLabel="Spreads"
+                      >
+                        <View style={styles.subHeaderBar}>
+                          <Text style={styles.subHeaderTitle}>{t('Margin Spreads')}</Text>
+                          <Text style={styles.subHeaderAsOf}>{t('Margin')}</Text>
+                        </View>
+                        {model.margin.spreads.map((spread, index) => {
+                          const isLast = index === model.margin.spreads.length - 1;
+                          return (
+                            <View
+                              key={`${spread.name}-${index}`}
+                              style={[styles.kvRow, !isLast && styles.kvRowDivider]}
+                            >
+                              <View style={styles.spreadCopy}>
+                                <Text style={styles.marginRateLabel} numberOfLines={1}>
+                                  {spread.name}
+                                </Text>
+                                <Text style={styles.marginColSub} numberOfLines={1}>
+                                  {spread.legA} ↔ {spread.legB}
+                                </Text>
+                              </View>
+                              <Text
+                                style={[styles.kvValue, !spread.margin && styles.textMuted]}
+                                numberOfLines={1}
+                              >
+                                {spread.margin ?? '—'}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                        {model.margin.spreadsTruncatedCount > 0 ? (
+                          <View style={[styles.kvRow, styles.subBlockTopDivider]}>
+                            <Text style={styles.kvLabel} numberOfLines={1}>
+                              {`+${model.margin.spreadsTruncatedCount} ${t('more')}`}
+                            </Text>
+                          </View>
                         ) : null}
                       </View>
-                    </View>
-                    {schedule.tiers.map((tier, tIdx) => {
-                      const label = tier.range ?? tier.label ?? t('Commission');
-                      const isLastTier = tIdx === schedule.tiers.length - 1;
-                      return (
-                        <View
-                          key={`${label}-${tIdx}`}
-                          style={[styles.kvRow, !isLastTier && styles.kvRowDivider]}
-                        >
-                          <Text style={styles.kvLabel} numberOfLines={1}>
-                            {label}
-                          </Text>
-                          <Text style={styles.kvValue} numberOfLines={2}>
-                            {tier.value}
-                          </Text>
-                        </View>
-                      );
-                    })}
+                    ) : null}
                   </View>
-                ))}
+                </View>
+              ) : null}
 
-                {model.commissions.flatCommission !== null ? (
-                  <View style={styles.kvRow}>
-                    <Text style={styles.kvLabel} numberOfLines={1}>
-                      {t('Commission')}
-                    </Text>
-                    <Text style={styles.kvValue} numberOfLines={1}>
-                      {model.commissions.flatCommission}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-            </View>
-          ) : null}
-
-          {/* 8. Margin & Collateral Section */}
-          {model.margin.hasContent ? (
-            <View onLayout={registerSectionOffset('margin')}>
-              <SectionOverline
-                title={t('Margin & Collateral')}
-                meta={model.margin.ratesMeta}
-                styles={styles}
-              />
-              <View style={styles.card}>
-                {model.margin.summaryRows.length > 0 ? (
-                  <SpecKeyValueList rows={model.margin.summaryRows} styles={styles} t={t} />
-                ) : null}
-
-                <MarginRatesBlock
-                  rates={model.margin.rates}
-                  meta={model.margin.ratesMeta}
-                  asOf={model.margin.ratesAsOf}
-                  hasTopDivider={model.margin.summaryRows.length > 0}
+              {/* 9. Trading Sessions Section (7-day schedule highlighting Today) */}
+              <View onLayout={sectionLayoutHandlers.sessions}>
+                <SectionOverline
+                  title={t('Trading Sessions')}
+                  meta={model.sessions.timeZone ?? t('Server time')}
+                  styles={styles}
+                />
+                <SessionsCard
+                  days={model.sessions.days}
+                  hasAnySchedule={model.sessions.hasAnySchedule}
                   styles={styles}
                   t={t}
                 />
-
-                {model.margin.spreads.length > 0 ? (
-                  <View
-                    style={
-                      model.margin.summaryRows.length > 0 || model.margin.rates.length > 0
-                        ? styles.subBlockTopDivider
-                        : undefined
-                    }
-                    accessibilityLabel="Spreads"
-                  >
-                    <View style={styles.subHeaderBar}>
-                      <Text style={styles.subHeaderTitle}>{t('Margin Spreads')}</Text>
-                      <Text style={styles.subHeaderAsOf}>{t('Margin')}</Text>
-                    </View>
-                    {model.margin.spreads.map((spread, index) => {
-                      const isLast = index === model.margin.spreads.length - 1;
-                      return (
-                        <View
-                          key={`${spread.name}-${index}`}
-                          style={[styles.kvRow, !isLast && styles.kvRowDivider]}
-                        >
-                          <View style={styles.spreadCopy}>
-                            <Text style={styles.marginRateLabel} numberOfLines={1}>
-                              {spread.name}
-                            </Text>
-                            <Text style={styles.marginColSub} numberOfLines={1}>
-                              {spread.legA} ↔ {spread.legB}
-                            </Text>
-                          </View>
-                          <Text
-                            style={[styles.kvValue, !spread.margin && styles.textMuted]}
-                            numberOfLines={1}
-                          >
-                            {spread.margin ?? '—'}
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </View>
-                ) : null}
               </View>
-            </View>
+            </>
           ) : null}
-
-          {/* 9. Trading Sessions Section (7-day schedule highlighting Today) */}
-          <View onLayout={registerSectionOffset('sessions')}>
-            <SectionOverline
-              title={t('Trading Sessions')}
-              meta={model.sessions.timeZone ?? t('Server time')}
-              styles={styles}
-            />
-            <SessionsCard
-              days={model.sessions.days}
-              hasAnySchedule={model.sessions.hasAnySchedule}
-              styles={styles}
-              t={t}
-            />
-          </View>
         </>
       )}
     </View>
@@ -1197,8 +1266,41 @@ export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProp
   return <InstitutionalSpecificationSurface {...props} />;
 });
 
+// Inner overlay frame that merges modal-window insets with root insets so Android
+// translucent modals never collapse padding to 0 under status/navigation bars or cutouts.
+const SymbolSpecificationOverlayFrame: React.FC<{
+  rootInsets: { top: number; bottom: number; left: number; right: number };
+  backdropStyle: ReturnType<typeof makeStyles>['backdrop'];
+  dialogStyle: ReturnType<typeof makeStyles>['dialogContainer'];
+  children: React.ReactNode;
+}> = ({ rootInsets, backdropStyle, dialogStyle, children }) => {
+  const modalInsets = useSafeAreaInsets();
+  const topInset = Math.max(modalInsets.top, rootInsets.top);
+  const bottomInset = Math.max(modalInsets.bottom, rootInsets.bottom);
+  const leftInset = Math.max(modalInsets.left, rootInsets.left);
+  const rightInset = Math.max(modalInsets.right, rootInsets.right);
+
+  return (
+    <View
+      style={[
+        backdropStyle,
+        {
+          paddingTop: topInset + 12,
+          paddingBottom: bottomInset + 12,
+          paddingLeft: leftInset + 12,
+          paddingRight: rightInset + 12,
+        },
+      ]}
+    >
+      <View style={dialogStyle} testID="symbol-specification-dialog">
+        {children}
+      </View>
+    </View>
+  );
+};
+
 // Full-screen slide-up dialog wrapper around SymbolSpecificationSurface.
-export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> = ({
+export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> = React.memo(({
   isOpen,
   symbol,
   instrument,
@@ -1209,6 +1311,8 @@ export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> =
   const { t } = useTranslation();
   const T = useTheme();
   const isDark = useIsDarkTheme();
+  const router = useRouter();
+  const rootInsets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
 
   if (!isOpen) return null;
@@ -1221,9 +1325,8 @@ export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> =
           <Pressable
             accessibilityLabel="Symbol specification help"
             onPress={() => {
-              void Linking.openURL(
-                'https://www.metatrader5.com/en/terminal/help/trading/market_watch#specification',
-              );
+              onClose();
+              router.push('/settings/user-guide');
             }}
             style={styles.modalHeaderBtn}
           >
@@ -1284,23 +1387,24 @@ export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> =
 
   return (
     <Modal
+      {...OVERLAY_MODAL_PROPS}
       visible={isOpen}
       animationType={Platform.OS === 'ios' ? 'none' : 'slide'}
       transparent
-      presentationStyle="overFullScreen"
       onRequestClose={onClose}
-      supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
     >
       <SafeAreaProvider>
-        <SafeAreaView style={styles.backdrop} edges={['top', 'bottom', 'left', 'right']}>
-          <View style={styles.dialogContainer} testID="symbol-specification-dialog">
-            {modalContent}
-          </View>
-        </SafeAreaView>
+        <SymbolSpecificationOverlayFrame
+          rootInsets={rootInsets}
+          backdropStyle={styles.backdrop}
+          dialogStyle={styles.dialogContainer}
+        >
+          {modalContent}
+        </SymbolSpecificationOverlayFrame>
       </SafeAreaProvider>
     </Modal>
   );
-};
+});
 
 const cachedSpecDarkStyles = new WeakMap<ThemeColors, ReturnType<typeof createSpecStyles>>();
 const cachedSpecLightStyles = new WeakMap<ThemeColors, ReturnType<typeof createSpecStyles>>();
@@ -1493,8 +1597,9 @@ function createSpecStyles(T: ThemeColors, isDark: boolean) {
       paddingRight: 8,
     },
     jumpPill: {
-      height: 30,
+      minHeight: 30,
       paddingHorizontal: 12,
+      paddingVertical: 5,
       borderRadius: 999,
       alignItems: 'center',
       justifyContent: 'center',
@@ -1967,7 +2072,7 @@ function createSpecStyles(T: ThemeColors, isDark: boolean) {
       overflow: 'hidden',
     },
     modalHeader: {
-      height: 48,
+      minHeight: 48,
       backgroundColor: panelBg,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: hairline,
@@ -1975,6 +2080,7 @@ function createSpecStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingHorizontal: 14,
+      paddingVertical: 8,
     },
     modalHeaderTitle: {
       color: T.text,
@@ -2002,17 +2108,18 @@ function createSpecStyles(T: ThemeColors, isDark: boolean) {
       paddingTop: 12,
     },
     modalFooter: {
-      height: 54,
+      minHeight: 54,
       backgroundColor: panelBg,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: hairline,
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: 14,
+      paddingVertical: 9,
     },
     closeFooterBtn: {
       minWidth: 120,
-      height: 36,
+      minHeight: 36,
       backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#F1F5F9',
       borderWidth: 1,
       borderColor: cardBorder,
@@ -2020,6 +2127,7 @@ function createSpecStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: 20,
+      paddingVertical: 8,
     },
     closeFooterBtnText: {
       color: T.text,

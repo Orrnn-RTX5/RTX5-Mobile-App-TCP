@@ -153,21 +153,28 @@ export const normalizeSubscriptionItem = (raw: unknown): TraderSubscription => {
 };
 
 export const normalizeActiveSubscriptionsResponse = (raw: unknown): ActiveSubscriptionsResponse => {
-  if (Array.isArray(raw)) {
-    return {
-      subscriptions: raw.map(normalizeSubscriptionItem).filter((item) => Boolean(item.subscriptionId || item.productId)),
-    };
-  }
-  const record = asRecord(raw);
-  const list = Array.isArray(record.subscriptions)
-    ? record.subscriptions
-    : Array.isArray(record.data)
-      ? record.data
-      : [];
+  const list = Array.isArray(raw)
+    ? raw
+    : (() => {
+        const record = asRecord(raw);
+        if (Array.isArray(record.subscriptions)) return record.subscriptions;
+        if (Array.isArray(record.data)) return record.data;
+        return [];
+      })();
 
-  return {
-    subscriptions: list.map(normalizeSubscriptionItem).filter((item) => Boolean(item.subscriptionId || item.productId)),
-  };
+  const seenSubscriptionIds = new Set<string>();
+  const subscriptions: TraderSubscription[] = [];
+  for (const rawItem of list) {
+    const item = normalizeSubscriptionItem(rawItem);
+    if (!item.subscriptionId && !item.productId) continue;
+    if (item.subscriptionId) {
+      if (seenSubscriptionIds.has(item.subscriptionId)) continue;
+      seenSubscriptionIds.add(item.subscriptionId);
+    }
+    subscriptions.push(item);
+  }
+
+  return { subscriptions };
 };
 
 export async function fetchActiveSubscriptions(

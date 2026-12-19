@@ -113,13 +113,19 @@ export const LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT = String.raw`
 
       function snapPreviewOverlayLineY(rawY) {
         if (typeof rawY !== 'number' || !isFinite(rawY)) return 0;
-        var dpr =
+        var rawDpr =
           typeof window !== 'undefined' &&
-          typeof window.devicePixelRatio === 'number' &&
-          isFinite(window.devicePixelRatio) &&
-          window.devicePixelRatio > 0
-            ? Math.min(4, window.devicePixelRatio)
-            : 1;
+          typeof window.__rtx5RealDpr === 'number' &&
+          isFinite(window.__rtx5RealDpr) &&
+          window.__rtx5RealDpr > 0
+            ? window.__rtx5RealDpr
+            : (typeof window !== 'undefined' &&
+              typeof window.devicePixelRatio === 'number' &&
+              isFinite(window.devicePixelRatio) &&
+              window.devicePixelRatio > 0
+                ? window.devicePixelRatio
+                : 1);
+        var dpr = Math.min(4, rawDpr);
         var snapped = Math.round(rawY * dpr) / dpr;
         return snapped === 0 ? 0 : snapped;
       }
@@ -167,7 +173,10 @@ export const LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT = String.raw`
         previewTradeOverlayLayer.className = 'rtx5-preview-trade-overlay-layer';
         previewTradeOverlayLayer.setAttribute('aria-hidden', 'true');
         previewTradeOverlayLayer.style.position = 'absolute';
-        previewTradeOverlayLayer.style.inset = '0px';
+        previewTradeOverlayLayer.style.top = '0px';
+        previewTradeOverlayLayer.style.right = '0px';
+        previewTradeOverlayLayer.style.bottom = '0px';
+        previewTradeOverlayLayer.style.left = '0px';
         previewTradeOverlayLayer.style.overflow = 'hidden';
         previewTradeOverlayLayer.style.pointerEvents = 'none';
         previewTradeOverlayLayer.style.zIndex = '22';
@@ -377,7 +386,22 @@ export const LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT = String.raw`
           }
           var nextLineY = rows[renderIndex].isOpenPosition ? rows[renderIndex].rawY : rowCenter;
           var nextLineTop = snapPreviewOverlayLineY(nextLineY) + 'px';
-          var nextLineTransform = isPreviewOpenPositionLine(item) ? 'scaleY(0.5)' : 'none';
+          var previewRealDpr =
+            typeof window !== 'undefined' &&
+            typeof window.__rtx5RealDpr === 'number' &&
+            isFinite(window.__rtx5RealDpr) &&
+            window.__rtx5RealDpr > 0
+              ? window.__rtx5RealDpr
+              : (typeof window !== 'undefined' &&
+                typeof window.devicePixelRatio === 'number' &&
+                isFinite(window.devicePixelRatio) &&
+                window.devicePixelRatio > 0
+                  ? window.devicePixelRatio
+                  : null);
+          var isLowDprPreview = previewRealDpr !== null && previewRealDpr < 2;
+          var nextLineTransform = isPreviewOpenPositionLine(item)
+            ? (isLowDprPreview ? 'scaleY(1)' : 'scaleY(0.5)')
+            : 'none';
           var nextBorderWidth = Math.max(1, Number(item.lineWidth) || 1) + 'px';
           var nextBorderStyle = item.lineStyle === 1 || item.lineStyle === 4
             ? 'dotted'
@@ -463,6 +487,10 @@ export const LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT = String.raw`
       }
 
       function schedulePreviewTradeOverlayRefresh() {
+        if (typeof window.__rtx5SchedulePreviewFrame === 'function') {
+          window.__rtx5SchedulePreviewFrame('tradeOverlay', renderPreviewTradeOverlays);
+          return;
+        }
         if (previewTradeOverlayRaf) return;
         previewTradeOverlayRaf = requestAnimationFrame(function() {
           previewTradeOverlayRaf = 0;
@@ -478,6 +506,9 @@ export const LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT = String.raw`
       }
 
       function clearPreviewTradeOverlayRenderer() {
+        if (typeof window.__rtx5CancelPreviewFrame === 'function') {
+          try { window.__rtx5CancelPreviewFrame('tradeOverlay'); } catch (_error) {}
+        }
         if (previewTradeOverlayRaf) {
           try { cancelAnimationFrame(previewTradeOverlayRaf); } catch (_error) {}
           previewTradeOverlayRaf = 0;

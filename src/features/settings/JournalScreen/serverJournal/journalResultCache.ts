@@ -10,8 +10,8 @@
 // Implements an LRU (Least Recently Used) eviction policy using a JavaScript
 // `Map`: reading a key moves it to the most-recent position, and writing evicts
 // the oldest cached filter responses whenever the cache exceeds 8 entries
-// (`JOURNAL_CACHE_MAX_ENTRIES`) or 20,000 total rows (`JOURNAL_CACHE_MAX_ROWS`).
-// Oversized single responses (>20,000 rows) are skipped from caching instead of
+// (`JOURNAL_CACHE_MAX_ENTRIES`) or 4,000 total rows (`JOURNAL_CACHE_MAX_ROWS`).
+// Oversized single responses (>4,000 rows) are skipped from caching instead of
 // being truncated so the screen always displays the complete response.
 // =============================================================================
 

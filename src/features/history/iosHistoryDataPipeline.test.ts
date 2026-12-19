@@ -195,6 +195,9 @@ function loadAppProvidersInIosSandbox(overrides?: {
         isIosScrollPaused: overrides?.isIosScrollPaused ?? (() => false),
         subscribeIosScrollPause: overrides?.subscribeIosScrollPause ?? (() => () => undefined),
       },
+      '../../utils/loopbackBridgeReady': {
+        abortInFlightLoopbackBridgeReadyProbe: () => {},
+      },
       '../../ui/components/AndroidKeyboardInsetHost': {
         AndroidKeyboardInsetHost: () => null,
       },

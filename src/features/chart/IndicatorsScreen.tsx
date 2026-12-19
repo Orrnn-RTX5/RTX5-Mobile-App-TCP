@@ -40,7 +40,12 @@ import {
   getVisibleChartActionLaunchRevision,
   scheduleChartActionLaunchCovered,
 } from './chartActionLaunchController';
-import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT } from '../../ui/theme/typography';
+import {
+  INDICATORS_AVAILABLE,
+  INDICATORS_LOCKED_MESSAGE,
+  INDICATORS_LOCKED_TITLE,
+} from '../../config/indicatorAvailability';
 
 // One group on the screen: its title and the indicator names in it.
 type IndicatorSection = {
@@ -153,6 +158,8 @@ export function IndicatorsScreen() {
   // Selecting built-in "Volumes" enables chart tick volumes directly instead of
   // opening a duplicate sub-pane.
   const handleSelectIndicator = useCallback((name: string) => {
+    if (!INDICATORS_AVAILABLE) return;
+
     const id = INDICATOR_ID_BY_NAME[name];
 
     // The name has no matching indicator id (not built yet): do nothing.
@@ -237,6 +244,19 @@ function IndicatorsPage({
         <Text style={s.headerTitle} numberOfLines={1}>{t('Indicators')}</Text>
       </View>
 
+      {/* Locked notice shown while indicator backend support is unavailable. */}
+      {!INDICATORS_AVAILABLE ? (
+        <View style={s.lockedBanner}>
+          <View style={s.lockedBannerIconWrap}>
+            <Ionicons name="lock-closed-outline" size={18} color={T.accent} />
+          </View>
+          <View style={s.lockedBannerBody}>
+            <Text style={s.lockedBannerTitle}>{t(INDICATORS_LOCKED_TITLE)}</Text>
+            <Text style={s.lockedBannerMessage}>{t(INDICATORS_LOCKED_MESSAGE)}</Text>
+          </View>
+        </View>
+      ) : null}
+
       {/* The scrolling list of groups. */}
       <ScrollView
         pointerEvents={displayOnly ? 'none' : 'auto'}
@@ -259,15 +279,20 @@ function IndicatorsPage({
             {section.items.map((item, idx) => (
               <Pressable
                 key={item}
+                disabled={!INDICATORS_AVAILABLE}
                 onPress={() => onSelect(item)}
                 style={({ pressed }) => [
                   s.itemRow,
                   idx !== 0 && s.itemDivider,
-                  pressed && s.itemRowPressed,
+                  !INDICATORS_AVAILABLE && s.itemRowLocked,
+                  INDICATORS_AVAILABLE && pressed && s.itemRowPressed,
                 ]}
               >
                 {/* The indicator name in the user's language. */}
                 <Text style={s.itemText}>{t(item)}</Text>
+                {!INDICATORS_AVAILABLE ? (
+                  <Ionicons name="lock-closed-outline" size={16} color={T.textMuted} />
+                ) : null}
               </Pressable>
             ))}
           </View>
@@ -311,6 +336,49 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginLeft: 8,
     },
 
+    // Theme-aware locked banner shown while indicator backend functionality is offline.
+    lockedBanner: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 12,
+      marginHorizontal: 16,
+      marginBottom: 8,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      borderRadius: 12,
+      borderWidth: 1,
+      backgroundColor: isDark ? T.glass2 : '#FFFFFF',
+      borderColor: isDark ? T.border : '#E3E8F0',
+    },
+
+    lockedBannerIconWrap: {
+      width: 34,
+      height: 34,
+      borderRadius: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: T.accentGlow,
+    },
+
+    lockedBannerBody: {
+      flex: 1,
+      gap: 3,
+    },
+
+    lockedBannerTitle: {
+      color: T.text,
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+      lineHeight: LINE_HEIGHT.base,
+    },
+
+    lockedBannerMessage: {
+      color: T.textSub,
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
+      lineHeight: LINE_HEIGHT.sm,
+    },
+
     // Space at the bottom of the list, and space above each group.
     scrollContent: {
       paddingBottom: 40,
@@ -341,10 +409,18 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginHorizontal: 20,
     },
 
-    // One indicator row, its pressed look, and its (empty) divider style.
+    // One indicator row, its pressed look, locked muted state, and its (empty) divider style.
     itemRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 12,
       paddingHorizontal: 20,
       paddingVertical: 14,
+    },
+
+    itemRowLocked: {
+      opacity: 0.52,
     },
 
     itemRowPressed: {
@@ -357,6 +433,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // The indicator name text.
     itemText: {
+      flex: 1,
       color: T.text,
       fontSize: FONT_SIZE.lg,
       fontWeight: FONT_WEIGHT.regular,

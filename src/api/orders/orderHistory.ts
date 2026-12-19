@@ -158,7 +158,8 @@ const isOrderHistoryFallbackStatus = (status: number): boolean =>
 // "to").
 /** Gateway pending-order history, always addressed to the selected account. */
 export async function fetchPendingOrderHistory(
-  login: number, range: { from?: number; to?: number; maxPages?: number } = {},
+  login: number,
+  range: { from?: number; to?: number; maxPages?: number; signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<LoginOrder[]> {
   // The account number must be a whole number above 0.
   if (!Number.isSafeInteger(login) || login <= 0) throw new Error('Invalid order-history account login.');
@@ -184,18 +185,38 @@ export async function fetchPendingOrderHistory(
       : ACCOUNT_ORDERS_MAX_PAGES;
   const legacyOrdersLimit = fallbackMaxPages === 1 ? 200 : 1000;
 
+  const requestOptions =
+    range.signal || Number.isFinite(range.timeoutMs)
+      ? {
+          ...(range.signal ? { signal: range.signal } : {}),
+          ...(Number.isFinite(range.timeoutMs) ? { timeoutMs: range.timeoutMs } : {}),
+        }
+      : undefined;
+
   const fetchViaAccountOrdersFallback = async (): Promise<LoginOrder[] | null> => {
     try {
       // WAY 2: read bounded pages of the account-orders endpoint (`/api/v2/account/orders`)...
-      const accountOrders = await fetchAllAccountOrders({ maxPages: fallbackMaxPages });
+      const accountOrders = await fetchAllAccountOrders({
+        maxPages: fallbackMaxPages,
+        ...(range.signal ? { signal: range.signal } : {}),
+        ...(Number.isFinite(range.timeoutMs) ? { timeoutMs: range.timeoutMs } : {}),
+      });
 
       // ...and keep only the rows of this account (a row without an account number is kept too).
       return accountOrders.filter(
         (order) => order.account_login == null || Number(order.account_login) === login,
       );
     } catch {
+      if (range.signal?.aborted) {
+        const abortError = new Error('Order history request aborted.');
+        abortError.name = 'AbortError';
+        throw abortError;
+      }
       // WAY 2 failed. WAY 3: ask `/orders/{login}?limit=...` (includes RAM overlay on gateway).
-      const fallbackResp = await apiClient(`/orders/${login}?limit=${legacyOrdersLimit}`);
+      const fallbackResp = await apiClient(
+        `/orders/${login}?limit=${legacyOrdersLimit}`,
+        requestOptions,
+      );
 
       if (fallbackResp.ok) {
         const fallbackJson = await fallbackResp.json().catch(() => []);
@@ -218,7 +239,7 @@ export async function fetchPendingOrderHistory(
   }
 
   // WAY 1: ask the main history endpoint (skipped on subsequent polls once 404/405 is observed).
-  const response = await apiClient(`/orders/history/${login}?from=${from}&to=${to}`);
+  const response = await apiClient(`/orders/history/${login}?from=${from}&to=${to}`, requestOptions);
 
   // The request failed...
   if (!response.ok) {
@@ -266,9 +287,13 @@ export async function fetchPendingOrderHistory(
 export const fetchAccountOrdersPage = async (
   limit: number = ACCOUNT_ORDERS_PAGE_SIZE,
   offset = 0,
+  requestOptions?: Readonly<{ signal?: AbortSignal; timeoutMs?: number }>,
 ): Promise<unknown[]> => {
   // Ask for one page.
-  const response = await apiClient(`/account/orders?limit=${limit}&offset=${offset}`);
+  const response = await apiClient(
+    `/account/orders?limit=${limit}&offset=${offset}`,
+    requestOptions,
+  );
 
   // On an error status: read the error body (an empty object when it is not JSON) and throw it
   // together with the status.
@@ -291,7 +316,11 @@ export const fetchAccountOrdersPage = async (
 };
 
 // The type of a "read one page" function. Tests pass a fake one.
-export type AccountOrdersPageFetcher = (limit: number, offset: number) => Promise<unknown[]>;
+export type AccountOrdersPageFetcher = (
+  limit: number,
+  offset: number,
+  requestOptions?: Readonly<{ signal?: AbortSignal; timeoutMs?: number }>,
+) => Promise<unknown[]>;
 
 // -------------------------------------------------------------------------------------------------
 // Reading ALL pages of the account-orders endpoint
@@ -300,11 +329,23 @@ export type AccountOrdersPageFetcher = (limit: number, offset: number) => Promis
 // was already read (some servers ignore the offset and send the same page again).
 /** Walks /account/orders pages until a short, empty, or repeated page. */
 export const fetchAllAccountOrders = async (
-  options: Readonly<{ maxPages?: number; fetchPage?: AccountOrdersPageFetcher }> = {},
+  options: Readonly<{
+    maxPages?: number;
+    fetchPage?: AccountOrdersPageFetcher;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  }> = {},
 ): Promise<LoginOrder[]> => {
   // Use the given page reader (tests), or the real one.
   const fetchPage: AccountOrdersPageFetcher =
     options.fetchPage ?? fetchAccountOrdersPage;
+  const pageRequestOptions =
+    options.signal || Number.isFinite(options.timeoutMs)
+      ? {
+          ...(options.signal ? { signal: options.signal } : {}),
+          ...(Number.isFinite(options.timeoutMs) ? { timeoutMs: options.timeoutMs } : {}),
+        }
+      : undefined;
 
   // The page limit: the given value or 50, at least 1.
   const maxPages = Math.max(1, Math.floor(options.maxPages ?? ACCOUNT_ORDERS_MAX_PAGES));
@@ -320,6 +361,11 @@ export const fetchAllAccountOrders = async (
 
   // Read at most "maxPages" pages.
   for (let page = 0; page < maxPages; page += 1) {
+    if (options.signal?.aborted) {
+      const abortError = new Error('Account orders request aborted.');
+      abortError.name = 'AbortError';
+      throw abortError;
+    }
     // Stop immediately before launching another 1,000-row loopback page during
     // iOS inactive/background suspension or OTA reload quiesce (`RTX5-MOBILE-3`).
     if (isTimedFetchOtaReloadQuiesced()) {
@@ -330,7 +376,9 @@ export const fetchAllAccountOrders = async (
     }
 
     // Read the next page.
-    const rows = await fetchPage(ACCOUNT_ORDERS_PAGE_SIZE, offset);
+    const rows = pageRequestOptions
+      ? await fetchPage(ACCOUNT_ORDERS_PAGE_SIZE, offset, pageRequestOptions)
+      : await fetchPage(ACCOUNT_ORDERS_PAGE_SIZE, offset);
 
     // An empty page: the end.
     if (rows.length === 0) break;

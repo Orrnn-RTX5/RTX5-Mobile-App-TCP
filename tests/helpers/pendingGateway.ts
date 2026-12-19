@@ -71,6 +71,7 @@ import { ORDER_TIME_SPECIFIED_DAY, pendingExpiry, pendingTimeTypeCode } from '..
 
 // Production fill-policy codes for binary TCP pending order placement.
 import { ORDER_FILL_POLICY_CODES } from '../../src/features/trade/fillPolicy';
+import { canEncodeBinaryOrderComment, canEncodeBinaryOrderTrailing } from '../../src/api/binaryTcpOrderClient';
 
 // Production validator that checks positive safe integers for URL path segments and numeric IDs.
 import { normalizePositiveSafeIntegerPathSegment } from '../../src/api/positions/modifyPositionWire';
@@ -293,8 +294,8 @@ export function makePendingGatewayHarness() {
     // Session owner-stamp capture and currency check bound to the harness's mutable `owner` variable.
     captureActiveBrokerSessionOwnerStamp: () => owner, isActiveBrokerSessionOwnerStampCurrent: isCurrent,
 
-    // Stale-session error class, simulated HTTP client, and permissive SL/TP capability guard.
-    StaleBrokerSessionError, apiClient, assertActivePendingProtectionAllowed: () => {},
+    // Stale-session error class, simulated HTTP client, and permissive SL/TP & replay capability guards.
+    StaleBrokerSessionError, apiClient, assertActivePendingProtectionAllowed: () => {}, assertLiveOrdersAllowed: () => {},
 
     // Real idempotency, error, path-segment, type-normalization, expiry, and Zustand store helpers.
     createTradeIdempotencyKey, createUuidV4, createTradingApiError, normalizePositiveSafeIntegerPathSegment,
@@ -306,6 +307,8 @@ export function makePendingGatewayHarness() {
 
     // Stub binary sub-type encoder and return `null` from binary TCP transport so all calls fall back to `apiClient`.
     encodePendingOrderSubType: () => 2,
+    canEncodeBinaryOrderComment,
+    canEncodeBinaryOrderTrailing,
 
     // Return `null` so `placePendingOrder`, `modifyPendingOrder`, and `cancelPendingOrder` use HTTPS `apiClient`.
     executeBinaryOrderAsHttpResponse: async () => null,

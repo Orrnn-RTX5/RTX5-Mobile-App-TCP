@@ -8,7 +8,7 @@
  *   and clean `AbortController` teardown on blur/unmount.
  */
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { appQueryClient } from '../../state/providers/AppProviders';
 import { useTradingState } from '../../state/tradingState';
 import {
@@ -18,11 +18,12 @@ import {
 } from '../../utils/networkQuality';
 import {
   buildNewsChartSeries,
+  buildNewsInstrumentIndex,
   fetchNewsBrokerInstruments,
   fetchNewsSymbolCandles,
   getCachedNewsChartSeries,
   normalizeNewsChartCandles,
-  resolveNewsArticleSymbol,
+  resolveNewsArticleSymbolWithIndex,
   type NewsBrokerInstrument,
   type NewsChartSeries,
 } from './newsMarketChart';
@@ -30,6 +31,7 @@ import type { NewsItem } from './types';
 
 const MAX_SYMBOLS_TO_HYDRATE = 16;
 const CONCURRENT_CANDLE_REQUESTS = 2;
+const STORE_INVENTORY_THROTTLE_MS = 500;
 const EMPTY_INSTRUMENTS: NewsBrokerInstrument[] = [];
 
 function shouldSkipSpeculativeNewsNetwork(): boolean {
@@ -99,17 +101,21 @@ export function useNewsMarketCharts({
   );
 
   // Subscribe only to symbol-inventory count changes while News is actively visible;
-  // reading `useTradingState.getState()` imperatively prevents tick-driven re-renders
-  // of NewsScreen and its ~80-node SVG cards on every incoming price tick.
+  // throttled so high-frequency trading-store mutations do not scan both maps per tick.
   useEffect(() => {
     if (!active || !enabled) return undefined;
 
     const initialState = useTradingState.getState();
+    let lastQuotesRef = initialState.quotes;
+    let lastCandlesRef = initialState.candles;
     let lastQuoteCount = countRecordKeys(initialState.quotes);
     let lastCandleCount = countRecordKeys(initialState.candles);
+    let throttleTimer: ReturnType<typeof setTimeout> | null = null;
     setStoreSymbolVersion((version) => version + 1);
 
-    return useTradingState.subscribe((state) => {
+    const checkInventory = () => {
+      throttleTimer = null;
+      const state = useTradingState.getState();
       const nextQuoteCount = countRecordKeys(state.quotes);
       const nextCandleCount = countRecordKeys(state.candles);
       if (nextQuoteCount !== lastQuoteCount || nextCandleCount !== lastCandleCount) {
@@ -117,7 +123,26 @@ export function useNewsMarketCharts({
         lastCandleCount = nextCandleCount;
         setStoreSymbolVersion((version) => version + 1);
       }
+    };
+
+    const unsubscribe = useTradingState.subscribe((state) => {
+      if (state.quotes === lastQuotesRef && state.candles === lastCandlesRef) {
+        return;
+      }
+      lastQuotesRef = state.quotes;
+      lastCandlesRef = state.candles;
+      if (throttleTimer === null) {
+        throttleTimer = setTimeout(checkInventory, STORE_INVENTORY_THROTTLE_MS);
+      }
     });
+
+    return () => {
+      unsubscribe();
+      if (throttleTimer !== null) {
+        clearTimeout(throttleTimer);
+        throttleTimer = null;
+      }
+    };
   }, [active, enabled]);
 
   // Fetch the active broker's live instrument catalog when News is visible,
@@ -183,6 +208,13 @@ export function useNewsMarketCharts({
     return merged;
   }, [active, enabled, remoteInstruments, storeSymbolVersion]);
 
+  // Build the broker instrument index once per `instruments` change (O(instruments)),
+  // avoiding per-article map rebuilds and O(items * instruments) scans during render.
+  const instrumentIndex = useMemo(
+    () => buildNewsInstrumentIndex(instruments),
+    [instruments],
+  );
+
   // Resolve each visible news article to a real broker wire symbol (or null).
   const { symbolByItemId, uniqueSymbols } = useMemo(() => {
     const map = new Map<number, string>();
@@ -191,7 +223,7 @@ export function useNewsMarketCharts({
 
     for (let i = 0; i < items.length; i += 1) {
       const item = items[i];
-      const sym = resolveNewsArticleSymbol(item, instruments, selectedSymbol);
+      const sym = resolveNewsArticleSymbolWithIndex(item, instrumentIndex, selectedSymbol);
       if (!sym) continue;
       map.set(item.id, sym);
       const upper = sym.toUpperCase();
@@ -202,21 +234,26 @@ export function useNewsMarketCharts({
     }
 
     return { symbolByItemId: map, uniqueSymbols: unique };
-  }, [instruments, items, selectedSymbol]);
+  }, [instrumentIndex, items, selectedSymbol]);
 
   const symbolListKey = uniqueSymbols.join('|');
+  const uniqueSymbolsRef = useRef<string[]>(uniqueSymbols);
+  uniqueSymbolsRef.current = uniqueSymbols;
 
   // Hydrate missing real H1 OHLCV candles for deduplicated matched broker symbols.
+  // Keyed on `symbolListKey` (not `storeSymbolVersion`) so unrelated store inventory
+  // bumps never abort in-flight candle fetches, and worker results commit in batches.
   useEffect(() => {
-    if (!active || !enabled || uniqueSymbols.length === 0) return undefined;
+    const symbolsToHydrate = uniqueSymbolsRef.current;
+    if (!active || !enabled || symbolsToHydrate.length === 0) return undefined;
 
     const storeCandles = useTradingState.getState().candles;
     const controller = new AbortController();
     const toFetch: string[] = [];
     const immediateHits: Record<string, NewsChartSeries> = {};
 
-    for (let i = 0; i < uniqueSymbols.length; i += 1) {
-      const sym = uniqueSymbols[i];
+    for (let i = 0; i < symbolsToHydrate.length; i += 1) {
+      const sym = symbolsToHydrate[i];
       const upper = sym.toUpperCase();
 
       // 1. Check live in-memory store candles first (prefer H1, then M15/H4/D1/any)
@@ -246,23 +283,15 @@ export function useNewsMarketCharts({
       toFetch.push(sym);
     }
 
-    if (Object.keys(immediateHits).length > 0) {
-      setFetchedSeriesBySymbol((prev) => ({ ...prev, ...immediateHits }));
-    }
-
-    if (toFetch.length === 0 || skipSpeculativeNetwork || shouldSkipSpeculativeNewsNetwork()) {
-      return () => controller.abort();
-    }
-
-    let cursor = 0;
-    const worker = async () => {
-      while (!controller.signal.aborted && cursor < toFetch.length) {
-        const sym = toFetch[cursor];
-        cursor += 1;
-        const series = await fetchNewsSymbolCandles(sym, controller.signal);
-        if (controller.signal.aborted || !series) continue;
-        const upper = sym.toUpperCase();
-        setFetchedSeriesBySymbol((prev) => {
+    const mergeSeriesBatch = (batch: Record<string, NewsChartSeries>) => {
+      const keys = Object.keys(batch);
+      if (keys.length === 0) return;
+      setFetchedSeriesBySymbol((prev) => {
+        let changed = false;
+        let next = prev;
+        for (let i = 0; i < keys.length; i += 1) {
+          const upper = keys[i];
+          const series = batch[upper];
           const existing = prev[upper];
           if (
             existing &&
@@ -272,22 +301,74 @@ export function useNewsMarketCharts({
             existing.candles[existing.candles.length - 1]?.close ===
               series.candles[series.candles.length - 1]?.close
           ) {
-            return prev;
+            continue;
           }
-          return { ...prev, [upper]: series };
-        });
+          if (!changed) {
+            next = { ...prev };
+            changed = true;
+          }
+          next[upper] = series;
+        }
+        return changed ? next : prev;
+      });
+    };
+
+    if (Object.keys(immediateHits).length > 0) {
+      mergeSeriesBatch(immediateHits);
+    }
+
+    if (toFetch.length === 0 || skipSpeculativeNetwork || shouldSkipSpeculativeNewsNetwork()) {
+      return () => controller.abort();
+    }
+
+    let cursor = 0;
+    let pendingBatch: Record<string, NewsChartSeries> = {};
+    let batchFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const flushPendingBatch = () => {
+      if (batchFlushTimer !== null) {
+        clearTimeout(batchFlushTimer);
+        batchFlushTimer = null;
+      }
+      if (controller.signal.aborted) {
+        pendingBatch = {};
+        return;
+      }
+      const snapshot = pendingBatch;
+      pendingBatch = {};
+      mergeSeriesBatch(snapshot);
+    };
+
+    const worker = async () => {
+      while (!controller.signal.aborted && cursor < toFetch.length) {
+        const sym = toFetch[cursor];
+        cursor += 1;
+        const series = await fetchNewsSymbolCandles(sym, controller.signal);
+        if (controller.signal.aborted || !series) continue;
+        pendingBatch[sym.toUpperCase()] = series;
+        if (batchFlushTimer === null) {
+          batchFlushTimer = setTimeout(flushPendingBatch, 60);
+        }
       }
     };
 
     const workerCount = Math.min(CONCURRENT_CANDLE_REQUESTS, toFetch.length);
+    const workers: Promise<void>[] = [];
     for (let w = 0; w < workerCount; w += 1) {
-      void worker();
+      workers.push(worker());
     }
+    void Promise.all(workers).then(() => {
+      flushPendingBatch();
+    });
 
     return () => {
+      if (batchFlushTimer !== null) {
+        clearTimeout(batchFlushTimer);
+        batchFlushTimer = null;
+      }
       controller.abort();
     };
-  }, [active, enabled, skipSpeculativeNetwork, symbolListKey, storeSymbolVersion]);
+  }, [active, enabled, skipSpeculativeNetwork, symbolListKey]);
 
   // Produce a stable `itemId -> NewsChartSeries` map containing strictly real series.
   const seriesByItemId = useMemo<ReadonlyMap<number, NewsChartSeries>>(() => {

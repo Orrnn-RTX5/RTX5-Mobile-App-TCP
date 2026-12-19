@@ -20,7 +20,7 @@
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { usePathname, useRouter } from 'expo-router';
 import type { NativeTabs as NativeTabsComponent } from 'expo-router/native-tabs';
-import { memo, useCallback, useEffect, useMemo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ViewStyle } from 'react-native';
 
 import {
@@ -74,6 +74,91 @@ const IosNativeTabsPathnameSync = memo(function IosNativeTabsPathnameSync() {
   return null;
 });
 
+type TradeTabPnlDisplay = {
+  text: string | null;
+  sign: -1 | 0 | 1;
+};
+
+const IOS_NATIVE_TRADE_PNL_MIN_COMMIT_INTERVAL_MS = 250;
+
+/**
+ * Isolates live floating-P/L subscription outside `IosNativeLiquidGlassTabs`
+ * and throttles/dedupes commits to formatted display changes (max ~4 Hz while
+ * active, immediate on open/flat transitions) so high-frequency ticks never
+ * re-render all 5 `<NativeTabs.Trigger>` elements per tick.
+ */
+const IosNativeTradeTabPnlSubscriber = memo(function IosNativeTradeTabPnlSubscriber({
+  onDisplayChange,
+}: {
+  onDisplayChange: (next: TradeTabPnlDisplay) => void;
+}) {
+  const floatingPnl = useTradeTabFloatingPnlValue();
+  const nextText = floatingPnl !== null ? fmt.pnlPrecise(floatingPnl) : null;
+  const nextSign: -1 | 0 | 1 = floatingPnl === null ? 0 : floatingPnl >= 0 ? 1 : -1;
+
+  const lastCommittedRef = useRef<TradeTabPnlDisplay>({ text: null, sign: 0 });
+  const lastCommittedAtRef = useRef(0);
+  const pendingDisplayRef = useRef<TradeTabPnlDisplay | null>(null);
+  const throttleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onDisplayChangeRef = useRef(onDisplayChange);
+  onDisplayChangeRef.current = onDisplayChange;
+
+  useEffect(() => {
+    const prev = lastCommittedRef.current;
+    if (prev.text === nextText && prev.sign === nextSign) {
+      pendingDisplayRef.current = null;
+      return;
+    }
+
+    const nextDisplay: TradeTabPnlDisplay = { text: nextText, sign: nextSign };
+    const isStructuralTransition = (prev.text === null) !== (nextText === null);
+    const now = Date.now();
+    const elapsed = now - lastCommittedAtRef.current;
+
+    if (isStructuralTransition || elapsed >= IOS_NATIVE_TRADE_PNL_MIN_COMMIT_INTERVAL_MS) {
+      if (throttleTimerRef.current !== null) {
+        clearTimeout(throttleTimerRef.current);
+        throttleTimerRef.current = null;
+      }
+      pendingDisplayRef.current = null;
+      lastCommittedRef.current = nextDisplay;
+      lastCommittedAtRef.current = now;
+      onDisplayChangeRef.current(nextDisplay);
+      return;
+    }
+
+    pendingDisplayRef.current = nextDisplay;
+    if (throttleTimerRef.current === null) {
+      const waitMs = Math.max(16, IOS_NATIVE_TRADE_PNL_MIN_COMMIT_INTERVAL_MS - elapsed);
+      throttleTimerRef.current = setTimeout(() => {
+        throttleTimerRef.current = null;
+        const pending = pendingDisplayRef.current;
+        pendingDisplayRef.current = null;
+        if (!pending) return;
+        const currentCommitted = lastCommittedRef.current;
+        if (currentCommitted.text === pending.text && currentCommitted.sign === pending.sign) {
+          return;
+        }
+        lastCommittedRef.current = pending;
+        lastCommittedAtRef.current = Date.now();
+        onDisplayChangeRef.current(pending);
+      }, waitMs);
+    }
+  }, [nextSign, nextText]);
+
+  useEffect(
+    () => () => {
+      if (throttleTimerRef.current !== null) {
+        clearTimeout(throttleTimerRef.current);
+        throttleTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  return null;
+});
+
 export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
   NativeTabs,
   isLiquidGlass = true,
@@ -87,7 +172,10 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
   labels,
 }: IosNativeLiquidGlassTabsProps) {
   const router = useRouter();
-  const floatingPnl = useTradeTabFloatingPnlValue();
+  const [tradePnlDisplay, setTradePnlDisplay] = useState<TradeTabPnlDisplay>({
+    text: null,
+    sign: 0,
+  });
 
   // Mark native iOS UITabBarController active while mounted so SidebarDrawer dispatches
   // tab switches cleanly against Apple's built-in UITabBarController.
@@ -154,13 +242,80 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
   // MT5 parity: show live floating P/L on the Trade tab while positions are open;
   // restore the localized "Trade" label when flat. Derive the sign color first so
   // `tradeSelectedLabelStyle` only changes on profit/loss/flat transitions and never
-  // rebuilds `UITabBarAppearance` on every 500ms price tick.
-  const tradeLabel = floatingPnl !== null ? fmt.pnlPrecise(floatingPnl) : labels.trade;
+  // rebuilds `UITabBarAppearance` on every price tick.
+  const tradeLabel = tradePnlDisplay.text !== null ? tradePnlDisplay.text : labels.trade;
   const tradePnlColor =
-    floatingPnl === null ? undefined : floatingPnl >= 0 ? profitColor : TAB_PNL_DOWN_COLOR;
+    tradePnlDisplay.sign === 0
+      ? undefined
+      : tradePnlDisplay.sign > 0
+        ? profitColor
+        : TAB_PNL_DOWN_COLOR;
   const tradeSelectedLabelStyle = useMemo(
     () => (tradePnlColor ? { color: tradePnlColor } : undefined),
     [tradePnlColor],
+  );
+
+  // Memoize the 4 non-Trade triggers and Trade icon so throttled P/L commits never
+  // allocate fresh element subtrees for Quotes, Chart, History, or Settings.
+  const quotesTrigger = useMemo(
+    () => (
+      <NativeTabs.Trigger name="quotes" disableAutomaticContentInsets>
+        <NativeTabs.Trigger.Icon
+          sf={{ default: 'arrow.up.arrow.down', selected: 'arrow.up.arrow.down' }}
+        />
+        <NativeTabs.Trigger.Label>{labels.quotes}</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+    ),
+    [NativeTabs, labels.quotes],
+  );
+
+  const chartTrigger = useMemo(
+    () => (
+      <NativeTabs.Trigger
+        name="chart"
+        disableAutomaticContentInsets
+        contentStyle={chartContentStyle}
+      >
+        <NativeTabs.Trigger.Icon
+          sf={{ default: 'chart.bar', selected: 'chart.bar.fill' }}
+        />
+        <NativeTabs.Trigger.Label>{labels.chart}</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+    ),
+    [NativeTabs, chartContentStyle, labels.chart],
+  );
+
+  const tradeIcon = useMemo(
+    () => (
+      <NativeTabs.Trigger.Icon
+        sf={{ default: 'chart.line.uptrend.xyaxis', selected: 'chart.line.uptrend.xyaxis' }}
+      />
+    ),
+    [NativeTabs],
+  );
+
+  const historyTrigger = useMemo(
+    () => (
+      <NativeTabs.Trigger name="history" disableAutomaticContentInsets>
+        <NativeTabs.Trigger.Icon
+          sf={{ default: 'clock', selected: 'clock.fill' }}
+        />
+        <NativeTabs.Trigger.Label>{labels.history}</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+    ),
+    [NativeTabs, labels.history],
+  );
+
+  const settingsTrigger = useMemo(
+    () => (
+      <NativeTabs.Trigger name="settings" disableAutomaticContentInsets>
+        <NativeTabs.Trigger.Icon
+          sf={{ default: 'gearshape', selected: 'gearshape.fill' }}
+        />
+        <NativeTabs.Trigger.Label>{labels.settings}</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+    ),
+    [NativeTabs, labels.settings],
   );
 
   // Omit static `iconColor` / `labelStyle` overrides so Apple's built-in iOS 26 Liquid Glass
@@ -169,6 +324,7 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
   return (
     <BottomTabBarHeightContext.Provider value={tabBarHeight}>
       <IosNativeTabsPathnameSync />
+      <IosNativeTradeTabPnlSubscriber onDisplayChange={setTradePnlDisplay} />
       <NativeTabs
         backBehavior="initialRoute"
         tintColor={activeColor}
@@ -183,46 +339,18 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
         screenListeners={screenListeners}
         unstable_nativeProps={unstableNativeProps}
       >
-        <NativeTabs.Trigger name="quotes" disableAutomaticContentInsets>
-          <NativeTabs.Trigger.Icon
-            sf={{ default: 'arrow.up.arrow.down', selected: 'arrow.up.arrow.down' }}
-          />
-          <NativeTabs.Trigger.Label>{labels.quotes}</NativeTabs.Trigger.Label>
-        </NativeTabs.Trigger>
-
-        <NativeTabs.Trigger
-          name="chart"
-          disableAutomaticContentInsets
-          contentStyle={chartContentStyle}
-        >
-          <NativeTabs.Trigger.Icon
-            sf={{ default: 'chart.bar', selected: 'chart.bar.fill' }}
-          />
-          <NativeTabs.Trigger.Label>{labels.chart}</NativeTabs.Trigger.Label>
-        </NativeTabs.Trigger>
+        {quotesTrigger}
+        {chartTrigger}
 
         <NativeTabs.Trigger name="trade" disableAutomaticContentInsets>
-          <NativeTabs.Trigger.Icon
-            sf={{ default: 'chart.line.uptrend.xyaxis', selected: 'chart.line.uptrend.xyaxis' }}
-          />
+          {tradeIcon}
           <NativeTabs.Trigger.Label selectedStyle={tradeSelectedLabelStyle}>
             {tradeLabel}
           </NativeTabs.Trigger.Label>
         </NativeTabs.Trigger>
 
-        <NativeTabs.Trigger name="history" disableAutomaticContentInsets>
-          <NativeTabs.Trigger.Icon
-            sf={{ default: 'clock', selected: 'clock.fill' }}
-          />
-          <NativeTabs.Trigger.Label>{labels.history}</NativeTabs.Trigger.Label>
-        </NativeTabs.Trigger>
-
-        <NativeTabs.Trigger name="settings" disableAutomaticContentInsets>
-          <NativeTabs.Trigger.Icon
-            sf={{ default: 'gearshape', selected: 'gearshape.fill' }}
-          />
-          <NativeTabs.Trigger.Label>{labels.settings}</NativeTabs.Trigger.Label>
-        </NativeTabs.Trigger>
+        {historyTrigger}
+        {settingsTrigger}
       </NativeTabs>
     </BottomTabBarHeightContext.Provider>
   );

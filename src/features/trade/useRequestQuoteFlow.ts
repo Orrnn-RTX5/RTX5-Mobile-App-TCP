@@ -47,6 +47,8 @@ export interface RequestQuoteFlowResult {
   isExpired: boolean;
   busy: boolean;
   error: unknown | null;
+  subscribeCountdown: (listener: () => void) => () => void;
+  getRemainingMs: () => number;
   requestSideQuote: (side: TradeSide, overrideParams?: { volume?: number; sl?: number; tp?: number }) => Promise<QuoteRequestRecord>;
   confirmActiveQuote: () => Promise<ConfirmRequestQuoteResponse>;
   resetQuote: () => void;
@@ -68,7 +70,7 @@ export function useRequestQuoteFlow({
 }: UseRequestQuoteFlowParams): RequestQuoteFlowResult {
   const [phase, setPhase] = useState<RequestQuoteFlowPhase>('idle');
   const [quote, setQuote] = useState<QuoteRequestRecord | null>(null);
-  const [remainingMs, setRemainingMs] = useState(0);
+  const [expired, setExpired] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
 
   const mountedRef = useRef(true);
@@ -76,9 +78,45 @@ export function useRequestQuoteFlow({
   const countdownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const quoteRef = useRef<QuoteRequestRecord | null>(null);
   const phaseRef = useRef<RequestQuoteFlowPhase>('idle');
+  // Keep 10 Hz countdown ticks outside React state so host screens only re-render on
+  // structural phase/expiry transitions while leaf countdown labels subscribe directly.
+  const remainingMsRef = useRef(0);
+  const expiresAtMsRef = useRef<number | null>(null);
+  const countdownListenersRef = useRef<Set<() => void>>(new Set());
+  const scheduleTimerRef = useRef<() => void>(() => {});
 
   quoteRef.current = quote;
   phaseRef.current = phase;
+
+  const notifyCountdownListeners = useCallback(() => {
+    countdownListenersRef.current.forEach((listener) => listener());
+  }, []);
+
+  const setCountdownRemaining = useCallback(
+    (nextRemaining: number) => {
+      if (remainingMsRef.current === nextRemaining) return;
+      remainingMsRef.current = nextRemaining;
+      notifyCountdownListeners();
+    },
+    [notifyCountdownListeners],
+  );
+
+  const getRemainingMs = useCallback(() => remainingMsRef.current, []);
+
+  const subscribeCountdown = useCallback((listener: () => void) => {
+    const listeners = countdownListenersRef.current;
+    const hadListeners = listeners.size > 0;
+    listeners.add(listener);
+    if (!hadListeners && expiresAtMsRef.current !== null && phaseRef.current === 'quoted') {
+      scheduleTimerRef.current();
+    }
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0 && expiresAtMsRef.current !== null && phaseRef.current === 'quoted') {
+        scheduleTimerRef.current();
+      }
+    };
+  }, []);
 
   const clearCountdownTimer = useCallback(() => {
     if (countdownTimerRef.current !== null) {
@@ -89,18 +127,21 @@ export function useRequestQuoteFlow({
 
   const resetQuote = useCallback(() => {
     flowEpochRef.current += 1;
+    expiresAtMsRef.current = null;
     clearCountdownTimer();
+    setCountdownRemaining(0);
     if (!mountedRef.current) return;
     setPhase('idle');
     setQuote(null);
-    setRemainingMs(0);
+    setExpired(false);
     setError(null);
-  }, [clearCountdownTimer]);
+  }, [clearCountdownTimer, setCountdownRemaining]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      expiresAtMsRef.current = null;
       clearCountdownTimer();
     };
   }, [clearCountdownTimer]);
@@ -110,9 +151,12 @@ export function useRequestQuoteFlow({
     resetQuote();
   }, [enabled, symbol, volume, accountLogin, orderType, executionMode, resetQuote]);
 
-  // Schedule smooth recursive `setTimeout` ticks while holding a priced `TA_PRICE` quote.
+  // Drive isolated 10 Hz leaf countdown updates via recursive `setTimeout` when subscribers
+  // are attached, or a single exact-expiry timeout otherwise (zero 10 Hz host re-renders).
   useEffect(() => {
     clearCountdownTimer();
+    expiresAtMsRef.current = null;
+    scheduleTimerRef.current = () => {};
     if (!enabled || phase !== 'quoted' || !quote || quote.state !== 'TA_PRICE') {
       return;
     }
@@ -122,25 +166,35 @@ export function useRequestQuoteFlow({
       return;
     }
 
+    expiresAtMsRef.current = expiresAtMs;
+
     const scheduleTick = () => {
+      clearCountdownTimer();
       const nextRemaining = Math.max(0, expiresAtMs - Date.now());
       if (!mountedRef.current) return;
-      setRemainingMs(nextRemaining);
+      setCountdownRemaining(nextRemaining);
       if (nextRemaining <= 0) {
-        countdownTimerRef.current = null;
+        expiresAtMsRef.current = null;
+        setExpired(true);
         return;
       }
 
-      const delay = Math.min(COUNTDOWN_TICK_MS, nextRemaining);
+      const delay =
+        countdownListenersRef.current.size > 0
+          ? Math.min(COUNTDOWN_TICK_MS, nextRemaining)
+          : nextRemaining;
       countdownTimerRef.current = setTimeout(scheduleTick, delay);
     };
 
+    scheduleTimerRef.current = scheduleTick;
     scheduleTick();
 
     return () => {
+      expiresAtMsRef.current = null;
+      scheduleTimerRef.current = () => {};
       clearCountdownTimer();
     };
-  }, [clearCountdownTimer, enabled, phase, quote]);
+  }, [clearCountdownTimer, enabled, phase, quote, setCountdownRemaining]);
 
   const requestSideQuote = useCallback(
     async (
@@ -158,12 +212,14 @@ export function useRequestQuoteFlow({
 
       const requestEpoch = flowEpochRef.current + 1;
       flowEpochRef.current = requestEpoch;
+      expiresAtMsRef.current = null;
       clearCountdownTimer();
+      setCountdownRemaining(0);
 
       if (mountedRef.current) {
         setPhase('requesting');
         setQuote(null);
-        setRemainingMs(0);
+        setExpired(false);
         setError(null);
       }
 
@@ -213,7 +269,8 @@ export function useRequestQuoteFlow({
           );
           setPhase('error');
           setQuote(null);
-          setRemainingMs(0);
+          setCountdownRemaining(0);
+          setExpired(false);
           setError(stateError);
           throw stateError;
         }
@@ -228,7 +285,8 @@ export function useRequestQuoteFlow({
           );
           setPhase('error');
           setQuote(null);
-          setRemainingMs(0);
+          setCountdownRemaining(0);
+          setExpired(false);
           setError(expiredError);
           throw expiredError;
         }
@@ -239,7 +297,8 @@ export function useRequestQuoteFlow({
         };
 
         setQuote(normalizedQuote);
-        setRemainingMs(nextRemaining);
+        setCountdownRemaining(nextRemaining);
+        setExpired(false);
         setPhase('quoted');
         setError(null);
         return normalizedQuote;
@@ -247,13 +306,14 @@ export function useRequestQuoteFlow({
         if (mountedRef.current && flowEpochRef.current === requestEpoch) {
           setPhase('error');
           setQuote(null);
-          setRemainingMs(0);
+          setCountdownRemaining(0);
+          setExpired(false);
           setError(err);
         }
         throw err;
       }
     },
-    [accountLogin, clearCountdownTimer, comment, enabled, executionMode, executionPolicy, sl, symbol, tp, volume],
+    [accountLogin, clearCountdownTimer, comment, enabled, executionMode, executionPolicy, setCountdownRemaining, sl, symbol, tp, volume],
   );
 
   const confirmActiveQuote = useCallback(async (): Promise<ConfirmRequestQuoteResponse> => {
@@ -281,15 +341,18 @@ export function useRequestQuoteFlow({
         'The quoted price expired before execution. Request a fresh quote and try again.',
         { error: 'QUOTE_EXPIRED' },
       );
+      expiresAtMsRef.current = null;
       clearCountdownTimer();
+      setCountdownRemaining(0);
       if (mountedRef.current) {
-        setRemainingMs(0);
+        setExpired(true);
         setError(expiredError);
       }
       throw expiredError;
     }
 
     const confirmEpoch = flowEpochRef.current;
+    expiresAtMsRef.current = null;
     clearCountdownTimer();
     if (mountedRef.current) {
       setPhase('confirming');
@@ -305,7 +368,8 @@ export function useRequestQuoteFlow({
       if (mountedRef.current && flowEpochRef.current === confirmEpoch) {
         setPhase('idle');
         setQuote(null);
-        setRemainingMs(0);
+        setCountdownRemaining(0);
+        setExpired(false);
         setError(null);
       }
 
@@ -322,21 +386,24 @@ export function useRequestQuoteFlow({
         ]);
         if (code && terminalErrorCodes.has(code)) {
           setQuote(null);
-          setRemainingMs(0);
+          setCountdownRemaining(0);
+          setExpired(false);
           setPhase('error');
         } else {
           // Keep idle/error state clean so user does not confirm a stale request twice.
           setQuote(null);
-          setRemainingMs(0);
+          setCountdownRemaining(0);
+          setExpired(false);
           setPhase('error');
         }
         setError(err);
       }
       throw err;
     }
-  }, [accountLogin, clearCountdownTimer, enabled, executionMode]);
+  }, [accountLogin, clearCountdownTimer, enabled, executionMode, setCountdownRemaining]);
 
-  const isExpired = quote !== null && remainingMs <= 0;
+  const remainingMs = remainingMsRef.current;
+  const isExpired = quote !== null && (expired || remainingMs <= 0);
   const busy = phase === 'requesting' || phase === 'confirming';
 
   return {
@@ -346,6 +413,8 @@ export function useRequestQuoteFlow({
     isExpired,
     busy,
     error,
+    subscribeCountdown,
+    getRemainingMs,
     requestSideQuote,
     confirmActiveQuote,
     resetQuote,

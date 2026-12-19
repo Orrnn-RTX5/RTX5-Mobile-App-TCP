@@ -156,7 +156,7 @@ test('MemoryPerformanceScreen exposes Live Floating RAM Monitor native Switch, R
   // Floating overlay short-circuits before timers/hooks when disabled, is draggable + non-blocking,
   // and pauses in background or during iOS scroll.
   assert.match(overlaySource, /if \(!enabled\) \{\s*return null;\s*\}/);
-  assert.match(overlaySource, /LIVE_OVERLAY_POLL_INTERVAL_MS = 2000/);
+  assert.match(overlaySource, /LIVE_OVERLAY_POLL_INTERVAL_MS = 4000/);
   assert.match(overlaySource, /pointerEvents="box-none"/);
   assert.match(overlaySource, /PanResponder\.create\(/);
   assert.match(overlaySource, /isIosScrollPaused\(\)/);

@@ -8,6 +8,7 @@ import {
 } from './pushRegistration.ts';
 import {
   installExpoPushTokenAdapter,
+  isRunningInExpoGo,
   resetNativePushInstallerForTests,
   subscribeExpoNotificationResponses,
   syncAuthenticatedPushDeviceRegistration,
@@ -186,4 +187,15 @@ test('subscribeExpoNotificationResponses navigates to /mail and /chart/alerts on
 
   unsubscribe();
   assert.equal(removed, true);
+});
+
+test('isRunningInExpoGo identifies Expo Go while allowing bare and standalone builds', () => {
+  assert.equal(isRunningInExpoGo({ executionEnvironment: 'storeClient' }), true);
+  assert.equal(isRunningInExpoGo({ appOwnership: 'expo' }), true);
+  assert.equal(isRunningInExpoGo({ executionEnvironment: 'storeClient', appOwnership: 'expo' }), true);
+  assert.equal(isRunningInExpoGo({ executionEnvironment: 'bare', appOwnership: null }), false);
+  assert.equal(isRunningInExpoGo({ executionEnvironment: 'standalone', appOwnership: null }), false);
+  assert.equal(isRunningInExpoGo(null), false);
+  assert.equal(isRunningInExpoGo(undefined), false);
+  assert.equal(isRunningInExpoGo({}), false);
 });

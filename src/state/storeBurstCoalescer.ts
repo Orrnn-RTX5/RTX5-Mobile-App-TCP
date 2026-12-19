@@ -68,6 +68,7 @@ type StoreApi<S> = {
 export type BurstCoalescedSubscribeOptions<S> = {
   fallbackMs?: number;
   maxDeferMs?: number;
+  minNotifyIntervalMs?: number;
   isDeferred?: (state: S, prevState: S) => boolean;
 };
 
@@ -75,6 +76,8 @@ export type BurstCoalescedSubscribeOptions<S> = {
 export type BurstCoalescedSubscribeController = {
   reset: () => void;
 };
+
+const DEFAULT_STEADY_STATE_MIN_NOTIFY_INTERVAL_MS = 33;
 
 // Wraps a store's `subscribe` method so UI listeners are coalesced during active
 // market-order bursts while keeping direct `getState()` reads immediately up to date.
@@ -84,12 +87,19 @@ export function installBurstCoalescedSubscribe<S>(
 ): BurstCoalescedSubscribeController {
   const fallbackMs = options.fallbackMs ?? 750;
   const maxDeferMs = Math.max(fallbackMs, options.maxDeferMs ?? 2500);
+  const minNotifyIntervalMs = Math.max(
+    0,
+    options.minNotifyIntervalMs ?? DEFAULT_STEADY_STATE_MIN_NOTIFY_INTERVAL_MS,
+  );
   const listeners = new Set<(state: S, prevState: S) => void>();
   let deferredPrevState: S | null = null;
   let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+  let flushScheduled = false;
+  let timerKind: 'busy' | 'throttle' | 'deferred' | null = null;
   let burstUnsubscribe: (() => void) | null = null;
   let iosScrollUnsubscribe: (() => void) | null = null;
   let deferStartedAtMs = 0;
+  let lastNotifiedAtMs = 0;
 
   // Unsubscribes from burst and iOS scroll-pause watchers when no flush is pending.
   const clearWakeup = () => {
@@ -109,6 +119,23 @@ export function installBurstCoalescedSubscribe<S>(
       clearTimeout(notifyTimer);
       notifyTimer = null;
     }
+    flushScheduled = false;
+    timerKind = null;
+  };
+
+  const deliverNow = (latestState: S, prevState: S) => {
+    if (listeners.size === 0) {
+      lastNotifiedAtMs = 0;
+      return;
+    }
+    lastNotifiedAtMs = Date.now();
+    listeners.forEach((listener) => {
+      try {
+        listener(latestState, prevState);
+      } catch {
+        // Isolate listener failures so one screen never breaks another.
+      }
+    });
   };
 
   // Delivers the latest merged state to all UI listeners once the burst clears
@@ -139,6 +166,8 @@ export function installBurstCoalescedSubscribe<S>(
               iosScrollUnsubscribe?.();
               iosScrollUnsubscribe = null;
               clearTimer();
+              flushScheduled = true;
+              timerKind = 'busy';
               // Stagger store flush 1 frame behind QuoteRow live commits to avoid a single-frame scroll-end hitch.
               notifyTimer = setTimeout(flush, 16);
               (notifyTimer as { unref?: () => void }).unref?.();
@@ -149,6 +178,8 @@ export function installBurstCoalescedSubscribe<S>(
       const nextDelayMs = isMarketOrderBurstActive()
         ? Math.max(80, Math.min(250, getMarketOrderBurstRemainingMs() + 50))
         : 120;
+      flushScheduled = true;
+      timerKind = 'busy';
       notifyTimer = setTimeout(flush, nextDelayMs);
       (notifyTimer as { unref?: () => void }).unref?.();
 
@@ -159,19 +190,12 @@ export function installBurstCoalescedSubscribe<S>(
     clearWakeup();
     deferStartedAtMs = 0;
     deferredPrevState = null;
-    const latestState = api.getState();
-    listeners.forEach((listener) => {
-      try {
-        listener(latestState, prevState);
-      } catch {
-        // Isolate listener failures so one screen never breaks another.
-      }
-    });
+    deliverNow(api.getState(), prevState);
   };
 
   // Arms both an immediate burst-end wakeup listener and a backup delay timer
   // so deferred notifications always flush cleanly even if burst state lingers.
-  const schedule = () => {
+  const schedule = (deferredByPredicate: boolean) => {
     if (deferStartedAtMs === 0) {
       deferStartedAtMs = Date.now();
     }
@@ -202,6 +226,8 @@ export function installBurstCoalescedSubscribe<S>(
             iosScrollUnsubscribe?.();
             iosScrollUnsubscribe = null;
             clearTimer();
+            flushScheduled = true;
+            timerKind = 'busy';
             notifyTimer = setTimeout(flush, 16);
             (notifyTimer as { unref?: () => void }).unref?.();
           }
@@ -216,37 +242,84 @@ export function installBurstCoalescedSubscribe<S>(
       deferUntilAndroidKeyboardGlideSettled(flush);
     }
 
-    if (notifyTimer && busy) {
+    if (busy) {
+      if (flushScheduled && timerKind === 'busy') {
+        return;
+      }
+      clearTimer();
+      const delayMs = marketBusy
+        ? Math.min(fallbackMs, Math.max(20, getMarketOrderBurstRemainingMs() + 15))
+        : Math.min(fallbackMs, 480);
+      flushScheduled = true;
+      timerKind = 'busy';
+      notifyTimer = setTimeout(flush, delayMs);
+      (notifyTimer as { unref?: () => void }).unref?.();
       return;
     }
 
-    clearTimer();
-    const delayMs = marketBusy
-      ? Math.max(fallbackMs, getMarketOrderBurstRemainingMs() + 50)
-      : keyboardBusy || iosScrollBusy
-        ? Math.min(fallbackMs, 480)
+    if (flushScheduled) {
+      return;
+    }
+
+    const remainingThrottleMs =
+      minNotifyIntervalMs > 0 && lastNotifiedAtMs > 0 && listeners.size > 0
+        ? Math.max(0, minNotifyIntervalMs - (Date.now() - lastNotifiedAtMs))
         : 0;
-    notifyTimer = setTimeout(flush, delayMs);
+    if (!deferredByPredicate && remainingThrottleMs === 0) {
+      flush();
+      return;
+    }
+
+    flushScheduled = true;
+    timerKind = remainingThrottleMs > 0 ? 'throttle' : 'deferred';
+    notifyTimer = setTimeout(flush, remainingThrottleMs);
     (notifyTimer as { unref?: () => void }).unref?.();
   };
 
   // Intercept every raw Zustand update: defer while a market-order burst, an
   // active Android keyboard glide, an active iOS scroll deceleration, or a
-  // custom deferral predicate is active, otherwise forward synchronously right away.
+  // custom deferral predicate is active; otherwise apply the steady-state
+  // trailing throttle (leading-edge immediate, coalesced within `minNotifyIntervalMs`).
   const rawSubscribe = api.subscribe;
   rawSubscribe((state, prevState) => {
-    if (
+    const busy =
       isMarketOrderBurstActive() ||
       isAndroidKeyboardGlidePaused() ||
-      isIosScrollBusy() ||
-      options.isDeferred?.(state, prevState)
-    ) {
+      isIosScrollBusy();
+    const deferredByPredicate = !busy && options.isDeferred?.(state, prevState) === true;
+
+    if (busy || deferredByPredicate) {
       if (!deferredPrevState) {
         deferredPrevState = prevState;
       }
 
-      schedule();
+      schedule(deferredByPredicate);
       return;
+    }
+
+    if (listeners.size === 0) {
+      clearTimer();
+      clearWakeup();
+      deferStartedAtMs = 0;
+      deferredPrevState = null;
+      lastNotifiedAtMs = 0;
+      return;
+    }
+
+    if (minNotifyIntervalMs > 0 && lastNotifiedAtMs > 0) {
+      const elapsedMs = Date.now() - lastNotifiedAtMs;
+      if (elapsedMs < minNotifyIntervalMs) {
+        if (!deferredPrevState) {
+          deferredPrevState = prevState;
+        }
+        if (!flushScheduled) {
+          flushScheduled = true;
+          timerKind = 'throttle';
+          notifyTimer = setTimeout(flush, Math.max(1, minNotifyIntervalMs - elapsedMs));
+          (notifyTimer as { unref?: () => void }).unref?.();
+        }
+        return;
+      }
     }
 
     clearTimer();
@@ -254,9 +327,7 @@ export function installBurstCoalescedSubscribe<S>(
     deferStartedAtMs = 0;
     const effectivePrevState = deferredPrevState ?? prevState;
     deferredPrevState = null;
-    listeners.forEach((listener) => {
-      listener(state, effectivePrevState);
-    });
+    deliverNow(state, effectivePrevState);
   });
 
   // Replace the store's public `subscribe` with our coalesced listener registry.
@@ -265,6 +336,9 @@ export function installBurstCoalescedSubscribe<S>(
 
     return () => {
       listeners.delete(listener);
+      if (listeners.size === 0) {
+        lastNotifiedAtMs = 0;
+      }
     };
   };
 
@@ -275,6 +349,7 @@ export function installBurstCoalescedSubscribe<S>(
       clearWakeup();
       deferStartedAtMs = 0;
       deferredPrevState = null;
+      lastNotifiedAtMs = 0;
     },
   };
 }

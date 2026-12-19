@@ -621,11 +621,13 @@ function startBootstrapRequest(
     marketStatusPromise,
   ]).then(([me, accounts, positions, orders, instruments, marketStatus]) => {
     // Schedule idle background prewarming of full deals, closed positions, and orders for the History UI.
+    // Disk snapshot was already hydrated at the start of bootstrap above.
     hydrateAndPrewarmTradeHistory(
       sessionCapture.session.brokerId,
       accountLogin,
       cacheNamespace,
       activeProvenance,
+      { skipDiskHydrate: true },
     );
 
     // Record completion telemetry with the count of non-null snapshots received.

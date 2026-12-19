@@ -262,6 +262,180 @@ export type ChartPropertiesScreenProps = Readonly<{
   onHostedBack?: () => void;
 }>;
 
+/**
+ * Isolated memoized live-quote header owning `useLiveSymbolQuote` so live price
+ * ticks update only the Bid/Ask/Spread tiles and OHLC bar instead of reconciling
+ * the entire ~150-view ChartProperties ScrollView.
+ */
+const LiveChartPropertiesHeader = React.memo(function LiveChartPropertiesHeader({
+  chartSymbol,
+  chartTimeframe,
+  chartVisualType,
+  priceSource,
+  quoteActive,
+  showTicker,
+  showOHLC,
+  previewLastCandle,
+  candlesUptrend,
+  candlesDowntrend,
+  isDark,
+  handleOpenTimeframePicker,
+  styles,
+  t,
+}: {
+  chartSymbol: string;
+  chartTimeframe: string;
+  chartVisualType: string;
+  priceSource: 'bid' | 'ask';
+  quoteActive: boolean;
+  showTicker: boolean;
+  showOHLC: boolean;
+  previewLastCandle: { open: number; high: number; low: number; close: number } | null;
+  candlesUptrend: string;
+  candlesDowntrend: string;
+  isDark: boolean;
+  handleOpenTimeframePicker: () => void;
+  styles: ReturnType<typeof makeStyles>;
+  t: (key: string) => string;
+}) {
+  // Direct per-symbol ticks keep the Bid and Spread preview cards live without waiting on the delayed chart preview.
+  const liveQuote = useLiveSymbolQuote(chartSymbol, quoteActive, 0);
+
+  const snapshot = useMemo(() => {
+    const liveSpreadPoints = calculateQuoteSpreadPoints(liveQuote?.bid, liveQuote?.ask, liveQuote?.digits);
+    return [
+      {
+        label: priceSource === 'bid' ? t('Bid') : t('Ask'),
+        value: formatQuote(priceSource === 'bid' ? liveQuote?.bid : liveQuote?.ask),
+      },
+      {
+        label: t('Spread'),
+        value: Number.isFinite(liveSpreadPoints)
+          ? Number(liveSpreadPoints).toFixed(1)
+          : Number.isFinite(liveQuote?.spread)
+            ? Number(liveQuote?.spread).toFixed(1)
+            : '--',
+      },
+    ];
+  }, [liveQuote?.ask, liveQuote?.bid, liveQuote?.digits, liveQuote?.spread, priceSource, t]);
+
+  const livePreviewPrice = useMemo(() => {
+    const primaryPrice = priceSource === 'ask' ? liveQuote?.ask : liveQuote?.bid;
+    const fallbackPrice = priceSource === 'ask' ? liveQuote?.bid : liveQuote?.ask;
+    if (typeof primaryPrice === 'number' && Number.isFinite(primaryPrice) && primaryPrice > 0) {
+      return primaryPrice;
+    }
+    if (typeof fallbackPrice === 'number' && Number.isFinite(fallbackPrice) && fallbackPrice > 0) {
+      return fallbackPrice;
+    }
+    return undefined;
+  }, [liveQuote?.ask, liveQuote?.bid, priceSource]);
+
+  // Blend the immediate live quote into the current preview candle so OHLC stays in sync with ticks.
+  const previewLiveCandle = useMemo(() => {
+    if (!previewLastCandle) {
+      if (livePreviewPrice === undefined) {
+        return previewLastCandle;
+      }
+      return {
+        open: livePreviewPrice,
+        high: livePreviewPrice,
+        low: livePreviewPrice,
+        close: livePreviewPrice,
+      };
+    }
+    if (livePreviewPrice === undefined) return previewLastCandle;
+    return {
+      ...previewLastCandle,
+      high: Math.max(previewLastCandle.high, livePreviewPrice),
+      low: Math.min(previewLastCandle.low, livePreviewPrice),
+      close: livePreviewPrice,
+    };
+  }, [livePreviewPrice, previewLastCandle]);
+
+  const previewIsUp = previewLiveCandle ? previewLiveCandle.close >= previewLiveCandle.open : true;
+  const previewOhlcItems = useMemo(() => {
+    const previewOhlcItems = previewLiveCandle
+      ? [
+          { label: 'O', value: formatQuote(previewLiveCandle.open) },
+          { label: 'H', value: formatQuote(previewLiveCandle.high) },
+          { label: 'L', value: formatQuote(previewLiveCandle.low) },
+          { label: 'C', value: formatQuote(previewLiveCandle.close) },
+        ]
+      : [];
+    return previewOhlcItems;
+  }, [previewLiveCandle]);
+
+  const ohlcValueColor = previewIsUp ? candlesUptrend : candlesDowntrend;
+  const showOhlcRow = showOHLC && chartVisualType !== 'renko' && Boolean(previewLastCandle);
+
+  return (
+    <>
+      <View style={styles.snapshotRow}>
+        {snapshot.map((item) => (
+          <View key={item.label} style={styles.snapshotCard}>
+            <Text style={styles.snapshotLabel}>{item.label}</Text>
+            <Text style={styles.snapshotValue}>{item.value}</Text>
+          </View>
+        ))}
+      </View>
+
+      {/* Renko boxes are price-driven and may combine several source
+          candles, so a standard one-candle OHLC summary would be false. */}
+      {(showTicker || showOhlcRow) && (
+        <View style={styles.previewMetaRow}>
+          {showTicker && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('Select Timeframe')}
+              accessibilityHint={t('Opens timeframe options')}
+              accessibilityValue={{ text: chartTimeframe }}
+              onPress={handleOpenTimeframePicker}
+              activateOnPressIn
+              unstable_pressDelay={0}
+              latencyLabel="chartProperties.timeframePicker.open"
+              hitSlop={{ top: 6, right: 4, bottom: 6, left: 4 }}
+              style={({ pressed }) => [
+                styles.previewMetaTickerButton,
+                pressed && styles.previewMetaTickerButtonPressed,
+              ]}
+            >
+              <Text style={styles.previewMetaTicker}>
+                {chartSymbol.replace(/\//g, '')},{chartTimeframe}
+              </Text>
+              <Ionicons
+                name="chevron-down"
+                size={12}
+                color={isDark ? '#94A3B8' : '#64748B'}
+              />
+            </Pressable>
+          )}
+
+          {/* Repeat the Renko guard at the value row so ticker-only mode
+              can remain visible without accidentally restoring OHLC. */}
+          {showOhlcRow && (
+            <View style={styles.previewMetaOhlc}>
+              {previewOhlcItems.map((item) => (
+                <View key={item.label} style={styles.previewMetaPair}>
+                  <Text numberOfLines={1} style={styles.previewMetaLabel}>{item.label}</Text>
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    style={[styles.previewMetaValue, { color: ohlcValueColor }]}
+                  >
+                    {item.value}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
+      )}
+    </>
+  );
+});
+
 // Main Chart Schema & Colors screen allowing live previewing and editing of chart themes and colors.
 export function ChartPropertiesScreen({
   hosted = false,
@@ -475,8 +649,6 @@ export function ChartPropertiesScreen({
     }
   }, []);
 
-  // Direct per-symbol ticks keep the Bid and Spread preview cards live without waiting on the delayed chart preview.
-  const liveQuote = useLiveSymbolQuote(chartSymbol, quoteActive, 0);
   const { candles } = useLiveCandles(chartSymbol, chartTimeframe, previewActive);
 
   // Clear the reported visible candle count whenever the symbol, timeframe, or chart style changes.
@@ -557,98 +729,37 @@ export function ChartPropertiesScreen({
     return '#000000';
   }, [activeColorKey, draftColor, resolvedChartColors]);
 
-  // Build the two top stat tiles (active Bid/Ask price and live Spread in points).
-  const liveSpreadPoints = calculateQuoteSpreadPoints(liveQuote?.bid, liveQuote?.ask, liveQuote?.digits);
-  const snapshot = [
-    {
-      label: priceSource === 'bid' ? t('Bid') : t('Ask'),
-      value: formatQuote(priceSource === 'bid' ? liveQuote?.bid : liveQuote?.ask),
-    },
-    {
-      label: t('Spread'),
-      value: Number.isFinite(liveSpreadPoints)
-        ? Number(liveSpreadPoints).toFixed(1)
-        : Number.isFinite(liveQuote?.spread)
-          ? Number(liveQuote?.spread).toFixed(1)
-          : '--',
-    },
-  ];
-
-  // Select the current Bid or Ask live tick price (falling back to the opposite side if one is unavailable).
+  // Select the latest candle for the isolated live OHLC preview header.
   const previewLastCandle = candles.length > 0 ? candles[candles.length - 1] : null;
-  const livePreviewPrice = useMemo(() => {
-    const primaryPrice = priceSource === 'ask' ? liveQuote?.ask : liveQuote?.bid;
-    const fallbackPrice = priceSource === 'ask' ? liveQuote?.bid : liveQuote?.ask;
-    if (typeof primaryPrice === 'number' && Number.isFinite(primaryPrice) && primaryPrice > 0) {
-      return primaryPrice;
-    }
-
-    if (typeof fallbackPrice === 'number' && Number.isFinite(fallbackPrice) && fallbackPrice > 0) {
-      return fallbackPrice;
-    }
-
-    return undefined;
-  }, [liveQuote?.ask, liveQuote?.bid, priceSource]);
-
-  // Synthesize the live OHLC candle summary by blending the latest tick into the most recent historical candle.
-  const previewLiveCandle = useMemo(() => {
-    if (!previewLastCandle && livePreviewPrice === undefined) return null;
-    if (!previewLastCandle && livePreviewPrice !== undefined) {
-      return {
-        open: livePreviewPrice,
-        high: livePreviewPrice,
-        low: livePreviewPrice,
-        close: livePreviewPrice,
-      };
-    }
-
-    if (!previewLastCandle || livePreviewPrice === undefined) return previewLastCandle;
-
-    // Blend the immediate live quote into the current preview candle between candle-stream updates.
-    return {
-      ...previewLastCandle,
-      high: Math.max(previewLastCandle.high, livePreviewPrice),
-      low: Math.min(previewLastCandle.low, livePreviewPrice),
-      close: livePreviewPrice,
-    };
-  }, [livePreviewPrice, previewLastCandle]);
-
-  // Format the four O/H/L/C labels and the interactive footer pills under the preview chart.
-  const previewIsUp = previewLiveCandle ? previewLiveCandle.close >= previewLiveCandle.open : true;
-  const previewOhlcItems = previewLiveCandle
-    ? [
-        { label: 'O', value: formatQuote(previewLiveCandle.open) },
-        { label: 'H', value: formatQuote(previewLiveCandle.high) },
-        { label: 'L', value: formatQuote(previewLiveCandle.low) },
-        { label: 'C', value: formatQuote(previewLiveCandle.close) },
-      ]
-    : [];
 
   const resolvedVisibleCandleCount =
     visibleCandleCount !== null && visibleCandleCount > 0
       ? visibleCandleCount
       : candles.length;
 
-  const previewFooterItems = [
-    {
-      key: 'scheme',
-      label: `${t('Scheme')}: ${t(SCHEME_OPTIONS.find((option) => option.key === effectiveColorScheme)?.label ?? 'Custom')}`,
-      showChevron: true,
-      onPress: () => setSchemeModalOpen(true),
-    },
-    {
-      key: 'source',
-      label: `${t('Source')}: ${priceSource === 'bid' ? t('Bid price') : t('Ask price')}`,
-      showChevron: true,
-      onPress: () => setSourceModalOpen(true),
-    },
-    {
-      key: 'candles',
-      label: `${t('Candles')}: ${resolvedVisibleCandleCount}`,
-      showChevron: false,
-      onPress: handleResetPreviewViewport,
-    },
-  ];
+  const previewFooterItems = useMemo(
+    () => [
+      {
+        key: 'scheme',
+        label: `${t('Scheme')}: ${t(SCHEME_OPTIONS.find((option) => option.key === effectiveColorScheme)?.label ?? 'Custom')}`,
+        showChevron: true,
+        onPress: () => setSchemeModalOpen(true),
+      },
+      {
+        key: 'source',
+        label: `${t('Source')}: ${priceSource === 'bid' ? t('Bid price') : t('Ask price')}`,
+        showChevron: true,
+        onPress: () => setSourceModalOpen(true),
+      },
+      {
+        key: 'candles',
+        label: `${t('Candles')}: ${resolvedVisibleCandleCount}`,
+        showChevron: false,
+        onPress: handleResetPreviewViewport,
+      },
+    ],
+    [effectiveColorScheme, handleResetPreviewViewport, priceSource, resolvedVisibleCandleCount, t],
+  );
 
   // Combine global chart display flags with the preview's volume-pane preference.
   const previewDisplay = useMemo(
@@ -805,67 +916,22 @@ export function ChartPropertiesScreen({
             </View>
           </View>
 
-          <View style={styles.snapshotRow}>
-            {snapshot.map((item) => (
-              <View key={item.label} style={styles.snapshotCard}>
-                <Text style={styles.snapshotLabel}>{item.label}</Text>
-                <Text style={styles.snapshotValue}>{item.value}</Text>
-              </View>
-            ))}
-          </View>
-
-          {/* Renko boxes are price-driven and may combine several source
-              candles, so a standard one-candle OHLC summary would be false. */}
-          {(chartDisplay.showTicker || (chartDisplay.showOHLC && chartVisualType !== 'renko' && previewLastCandle)) && (
-            <View style={styles.previewMetaRow}>
-              {chartDisplay.showTicker && (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={t('Select Timeframe')}
-                  accessibilityHint={t('Opens timeframe options')}
-                  accessibilityValue={{ text: chartTimeframe }}
-                  onPress={handleOpenTimeframePicker}
-                  activateOnPressIn
-                  unstable_pressDelay={0}
-                  latencyLabel="chartProperties.timeframePicker.open"
-                  hitSlop={{ top: 6, right: 4, bottom: 6, left: 4 }}
-                  style={({ pressed }) => [
-                    styles.previewMetaTickerButton,
-                    pressed && styles.previewMetaTickerButtonPressed,
-                  ]}
-                >
-                  <Text style={styles.previewMetaTicker}>
-                    {chartSymbol.replace(/\//g, '')},{chartTimeframe}
-                  </Text>
-                  <Ionicons
-                    name="chevron-down"
-                    size={12}
-                    color={isDark ? '#94A3B8' : '#64748B'}
-                  />
-                </Pressable>
-              )}
-
-              {/* Repeat the Renko guard at the value row so ticker-only mode
-                  can remain visible without accidentally restoring OHLC. */}
-              {chartDisplay.showOHLC && chartVisualType !== 'renko' && previewLastCandle && (
-                <View style={styles.previewMetaOhlc}>
-                  {previewOhlcItems.map((item) => (
-                    <View key={item.label} style={styles.previewMetaPair}>
-                      <Text numberOfLines={1} style={styles.previewMetaLabel}>{item.label}</Text>
-                      <Text
-                        numberOfLines={1}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.75}
-                        style={[styles.previewMetaValue, { color: previewIsUp ? resolvedChartColors.candlesUptrend : resolvedChartColors.candlesDowntrend }]}
-                      >
-                        {item.value}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              )}
-            </View>
-          )}
+          <LiveChartPropertiesHeader
+            chartSymbol={chartSymbol}
+            chartTimeframe={chartTimeframe}
+            chartVisualType={chartVisualType}
+            priceSource={priceSource}
+            quoteActive={quoteActive}
+            showTicker={Boolean(chartDisplay.showTicker)}
+            showOHLC={Boolean(chartDisplay.showOHLC)}
+            previewLastCandle={previewLastCandle}
+            candlesUptrend={resolvedChartColors.candlesUptrend}
+            candlesDowntrend={resolvedChartColors.candlesDowntrend}
+            isDark={isDark}
+            handleOpenTimeframePicker={handleOpenTimeframePicker}
+            styles={styles}
+            t={t}
+          />
 
           <View style={[styles.previewChart, { backgroundColor: resolvedChartColors.background }]} onTouchStart={lockOuterScroll} onTouchEnd={unlockOuterScroll} onTouchCancel={unlockOuterScroll}>
             {previewContentReady && isScreenFocused ? (
@@ -1104,14 +1170,6 @@ export function ChartPropertiesScreen({
           visible
           animationType="none"
           {...OVERLAY_MODAL_PROPS}
-
-          // The very FIRST translucent-nav modal of an Android app process lays
-          // out extending under the opaque nav bar (later opens get the proper
-          // inset), which read as the sheet "dropping" on fresh app starts.
-          // Keeping this window out of the nav-bar area gives every open —
-          // first or later — identical geometry.
-          navigationBarTranslucent={false}
-          statusBarTranslucent={false}
           onRequestClose={() => applyDraftColor(draftColor)}
         >
           <KeyboardAvoidingView behavior="padding" style={styles.modalBackdropBottom}>
@@ -1120,7 +1178,11 @@ export function ChartPropertiesScreen({
             <View
               style={[
                 styles.bottomSheet,
-                { paddingBottom: Platform.OS === 'ios' ? 18 + insets.bottom : 18 },
+                {
+                  paddingBottom: 18 + insets.bottom,
+                  paddingLeft: 18 + insets.left,
+                  paddingRight: 18 + insets.right,
+                },
               ]}
             >
               <ScrollView
@@ -1862,7 +1924,9 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     doneButton: {
       marginTop: 18,
-      height: 50,
+      minHeight: 50,
+      paddingVertical: 12,
+      paddingHorizontal: 16,
       borderRadius: 14,
       alignItems: 'center',
       justifyContent: 'center',

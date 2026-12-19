@@ -126,28 +126,48 @@ export const markTrustedHistoryCandle = (
   };
 };
 
-/** 
- * Applies `markTrustedHistoryCandle` across a whole array of candles,
- * filtering out any live or unclosed candles.
+/**
+ * Applies `markTrustedHistoryCandle` across a whole array of candles in a single
+ * pass, filtering out any live or unclosed candles, deduplicating/sorting once,
+ * and normalizing the timeframe only once per series.
  */
 export const markTrustedHistorySeries = (
   candles: Candle[],
   timeframe: string,
   priceBasis: CandlePriceBasis,
-): TrustedHistoryCandle[] =>
-  // First exclude any bar tagged as `'live'` / `'live_candle'` or explicitly `closed: false`, then sort and deduplicate by time.
-  sortAndDedupeCandles(
-    candles.filter((candle) => {
-      const record = candle as Record<string, unknown>;
-      return record.source !== 'live' && record.source !== 'live_candle' && record.closed !== false;
-    }),
-  )
+): TrustedHistoryCandle[] => {
+  if (candles.length === 0) {
+    return [];
+  }
 
-    // Stamp each remaining valid, bucket-aligned bar as a `TrustedHistoryCandle`.
-    .map((candle) => markTrustedHistoryCandle(candle, timeframe, priceBasis))
+  const normalizedTimeframe = normalizeTimeframe(timeframe);
+  const filtered: Candle[] = [];
+  for (let i = 0; i < candles.length; i += 1) {
+    const candle = candles[i];
+    const record = candle as Record<string, unknown>;
+    if (record.source !== 'live' && record.source !== 'live_candle' && record.closed !== false) {
+      filtered.push(candle);
+    }
+  }
 
-    // Drop any bar that failed structural or bucket-alignment validation (`null`).
-    .filter((candle): candle is TrustedHistoryCandle => candle !== null);
+  const ordered = sortAndDedupeCandles(filtered);
+  const result: TrustedHistoryCandle[] = [];
+  for (let i = 0; i < ordered.length; i += 1) {
+    const candle = ordered[i];
+    if (!isStructurallyValidCandle(candle) || !isBucketAlignedCandle(candle, normalizedTimeframe)) {
+      continue;
+    }
+    result.push({
+      ...candle,
+      source: 'rest',
+      closed: true,
+      priceBasis,
+      serverTimeframe: normalizedTimeframe,
+    });
+  }
+
+  return result;
+};
 
 /** Removes all internal tracking metadata from a candle, leaving only pure OHLCV data. */
 export const stripCandleProvenance = (candle: Candle): Candle => toPublicCandle(candle);
@@ -199,8 +219,9 @@ export const buildRestHistorySeedCandles = (
 };
 
 /**
- * Separates a raw array of fetched REST candles into two distinct groups:
- * 1. Fully closed historical candles (trusted).
+ * Separates a raw array of fetched REST candles into two distinct groups in a
+ * single fused pass (avoiding 3× validate/sort/clone per bar):
+ * 1. Fully closed historical candles (trusted, sorted, deduped, bucket-aligned).
  * 2. The single active, still-forming candle at the tip of the series (if present).
  */
 export const splitRestHistoryCandles = (
@@ -208,54 +229,91 @@ export const splitRestHistoryCandles = (
   timeframe: string,
   priceBasis: CandlePriceBasis,
 ): { closedHistory: TrustedHistoryCandle[]; currentCandle: Candle | null } => {
-  // Keep only structurally valid candles and sort them in ascending chronological order (`left.time - right.time`).
-  const normalizedCandles = candles
-    .filter(isStructurallyValidCandle)
-    .sort((left, right) => left.time - right.time);
+  if (candles.length === 0) {
+    return { closedHistory: [], currentCandle: null };
+  }
 
-  // Accumulator for validated closed history bars.
-  const closedHistory: TrustedHistoryCandle[] = [];
+  // Normalize timeframe once for the entire batch.
+  const normalizedTimeframe = normalizeTimeframe(timeframe);
 
-  // Holder for the latest forming/unclosed candle (if any).
+  // Filter structurally valid candles and detect if already sorted non-decreasingly.
+  const validCandles: Candle[] = [];
+  let isSorted = true;
+  let prevTime = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < candles.length; i += 1) {
+    const candle = candles[i];
+    if (!isStructurallyValidCandle(candle)) {
+      continue;
+    }
+    if (candle.time < prevTime) {
+      isSorted = false;
+    }
+    prevTime = candle.time;
+    validCandles.push(candle);
+  }
+
+  if (!isSorted) {
+    validCandles.sort((left, right) => left.time - right.time);
+  }
+
+  const closedRaw: Candle[] = [];
+  let hasClosedDuplicates = false;
+  let lastClosedTime = Number.NEGATIVE_INFINITY;
   let currentCandle: Candle | null = null;
+  const lastIndex = validCandles.length - 1;
 
-  // Inspect each sorted candle in chronological order.
-  for (let index = 0; index < normalizedCandles.length; index += 1) {
-    const candle = normalizedCandles[index];
+  for (let index = 0; index <= lastIndex; index += 1) {
+    const candle = validCandles[index];
     const record = candle as Record<string, unknown>;
-
-    // Extract any explicit boolean `closed` flag from the candle object.
     const explicitClosed = getExplicitClosedFlag(candle);
-
-    // Check whether this bar is the final (most recent) element in the sorted array.
-    const isLast = index === normalizedCandles.length - 1;
-
-    // Check whether this bar originated from a live stream rather than REST history.
     const isLiveSource = record.source === 'live' || record.source === 'live_candle';
-
-    // Treat the bar as closed if it is not from a live source AND either:
-    //   - it explicitly declares `closed === true`, OR
-    //   - it has no explicit closed flag (`null`) and is NOT the final bar in the array.
     const shouldTreatAsClosed =
       !isLiveSource &&
-      (explicitClosed === true || (explicitClosed === null && !isLast));
+      (explicitClosed === true || (explicitClosed === null && index !== lastIndex));
 
-    // If the bar is forming/live/unclosed, assign it to `currentCandle` and skip adding it to `closedHistory`.
     if (!shouldTreatAsClosed) {
       currentCandle = candle;
       continue;
     }
 
-    // Validate bucket alignment and stamp the closed bar as a `TrustedHistoryCandle`.
-    const trusted = markTrustedHistoryCandle(candle, timeframe, priceBasis);
-    if (trusted) {
-      closedHistory.push(trusted);
+    if (!isBucketAlignedCandle(candle, normalizedTimeframe)) {
+      continue;
     }
+
+    if (candle.time <= lastClosedTime) {
+      hasClosedDuplicates = true;
+    }
+    lastClosedTime = candle.time;
+    closedRaw.push(candle);
   }
 
-  // Return the deduplicated trusted closed history array and the isolated `currentCandle`.
-  return {
-    closedHistory: markTrustedHistorySeries(closedHistory, timeframe, priceBasis),
-    currentCandle,
-  };
+  // Fast path: already strictly sorted & unique closed history — stamp once directly.
+  if (!hasClosedDuplicates) {
+    const closedHistory = new Array<TrustedHistoryCandle>(closedRaw.length);
+    for (let i = 0; i < closedRaw.length; i += 1) {
+      closedHistory[i] = {
+        ...closedRaw[i],
+        source: 'rest',
+        closed: true,
+        priceBasis,
+        serverTimeframe: normalizedTimeframe,
+      };
+    }
+    return { closedHistory, currentCandle };
+  }
+
+  // Duplicate timestamps present: merge coherent duplicates via sortAndDedupeCandles once, then stamp once.
+  const dedupedClosed = sortAndDedupeCandles(closedRaw);
+  const closedHistory = new Array<TrustedHistoryCandle>(dedupedClosed.length);
+  for (let i = 0; i < dedupedClosed.length; i += 1) {
+    closedHistory[i] = {
+      ...dedupedClosed[i],
+      source: 'rest',
+      closed: true,
+      priceBasis,
+      serverTimeframe: normalizedTimeframe,
+    };
+  }
+
+  return { closedHistory, currentCandle };
 };

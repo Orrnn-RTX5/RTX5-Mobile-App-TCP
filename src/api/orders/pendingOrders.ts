@@ -768,6 +768,11 @@ const readError = async (response: Response): Promise<unknown> =>
 // -------------------------------------------------------------------------------------------------
 // Reading the list of pending orders
 // -------------------------------------------------------------------------------------------------
+// Single-flight coalescing map for concurrent GET /orders/pending/{account} reads,
+// keyed by `${cacheNamespace}:${authoritative ? 'auth' : 'std'}` so simultaneous callers
+// (e.g. React Query poll + focus refresh + post-create reconciliation) share one HTTP request.
+const inFlightPendingOrderLists = new Map<string, Promise<PendingOrderReadModel[]>>();
+
 // Reads the pending list for a saved session ("owner") and saves it into the app's store.
 // "authoritative" = true is used after a change; then this result always replaces the store.
 const listPendingOrdersForOwner = async (
@@ -777,58 +782,75 @@ const listPendingOrdersForOwner = async (
   // The session must still be the same.
   assertPendingOrderOwnerCurrent(owner);
 
-  // The account number, checked and ready for the address.
-  const login = normalizePositiveSafeIntegerPathSegment(
-    owner.accountLogin,
-    'Pending-order account login',
-  );
-
-  // For a normal read: remember the store's version now. If an order event changes the store while
-  // the read is running, this older result is not saved over it.
-  const startedRevision = authoritative ? undefined : usePendingOrdersState.getState().revision;
-
-  // Ask the server: GET /orders/pending/{account}.
-  const response = await apiClient(`/orders/pending/${login.path}`, {
-    method: 'GET',
-    headers: { accept: 'application/json' },
-  });
-
-  // Check the session again after the wait.
-  assertPendingOrderOwnerCurrent(owner);
-
-  // Anything other than 200 is an error.
-  if (response.status !== 200) {
-    throw createTradingApiError(response.status, await readError(response));
+  const inFlightKey = `${owner.cacheNamespace}:${authoritative ? 'auth' : 'std'}`;
+  const existingInFlight = inFlightPendingOrderLists.get(inFlightKey);
+  if (existingInFlight) {
+    return existingInFlight;
   }
 
-  // Read the body, and check the session again.
-  const value = await response.json();
-  assertPendingOrderOwnerCurrent(owner);
+  const requestPromise = (async (): Promise<PendingOrderReadModel[]> => {
+    // The account number, checked and ready for the address.
+    const login = normalizePositiveSafeIntegerPathSegment(
+      owner.accountLogin,
+      'Pending-order account login',
+    );
 
-  // The answer must be a list.
-  if (!Array.isArray(value)) {
-    throw createTradingApiError(502, {
-      error: 'INVALID_RESPONSE',
-      message: 'Pending-order list response must be an array.',
+    // For a normal read: remember the store's version now. If an order event changes the store while
+    // the read is running, this older result is not saved over it.
+    const startedRevision = authoritative ? undefined : usePendingOrdersState.getState().revision;
+
+    // Ask the server: GET /orders/pending/{account}.
+    const response = await apiClient(`/orders/pending/${login.path}`, {
+      method: 'GET',
+      headers: { accept: 'application/json' },
     });
+
+    // Check the session again after the wait.
+    assertPendingOrderOwnerCurrent(owner);
+
+    // Anything other than 200 is an error.
+    if (response.status !== 200) {
+      throw createTradingApiError(response.status, await readError(response));
+    }
+
+    // Read the body, and check the session again.
+    const value = await response.json();
+    assertPendingOrderOwnerCurrent(owner);
+
+    // The answer must be a list.
+    if (!Array.isArray(value)) {
+      throw createTradingApiError(502, {
+        error: 'INVALID_RESPONSE',
+        message: 'Pending-order list response must be an array.',
+      });
+    }
+
+    // Clean every row.
+    const orders = value.map(row => normalizePendingOrderDto(row, owner.accountLogin));
+
+    // A row of ANOTHER account means the answer is wrong: stop with an error.
+    if (orders.some((order) => String(order.accountLogin) !== owner.accountLogin)) {
+      throw createTradingApiError(502, {
+        error: 'INVALID_RESPONSE',
+        message: 'Pending-order list returned a row for another account.',
+      });
+    }
+
+    // Save the list into the app's store (only for the same session).
+    publishPendingOrdersSnapshot(owner, orders, startedRevision);
+
+    // Return the list (read-only).
+    return Object.freeze(orders) as PendingOrderReadModel[];
+  })();
+
+  inFlightPendingOrderLists.set(inFlightKey, requestPromise);
+  try {
+    return await requestPromise;
+  } finally {
+    if (inFlightPendingOrderLists.get(inFlightKey) === requestPromise) {
+      inFlightPendingOrderLists.delete(inFlightKey);
+    }
   }
-
-  // Clean every row.
-  const orders = value.map(row => normalizePendingOrderDto(row, owner.accountLogin));
-
-  // A row of ANOTHER account means the answer is wrong: stop with an error.
-  if (orders.some((order) => String(order.accountLogin) !== owner.accountLogin)) {
-    throw createTradingApiError(502, {
-      error: 'INVALID_RESPONSE',
-      message: 'Pending-order list returned a row for another account.',
-    });
-  }
-
-  // Save the list into the app's store (only for the same session).
-  publishPendingOrdersSnapshot(owner, orders, startedRevision);
-
-  // Return the list (read-only).
-  return Object.freeze(orders) as PendingOrderReadModel[];
 };
 
 // Reads the pending list of the session that is logged in right now.
@@ -1049,6 +1071,7 @@ export const modifyPendingOrder = async (
       break;
     }
 
+    let clean200UpsertedOrder: PendingOrderReadModel | null = null;
     // "202 accepted": wait 1.5 s; the list read below shows the result.
     if (response.status === 202) {
       accepted202 = true;
@@ -1059,8 +1082,8 @@ export const modifyPendingOrder = async (
     } else {
       // 200 = done.
       // v3 answers with a PARTIAL row: {ticket, status:"modified",
-      // state_version, price_limit, ...sent fields}. Only check identity; the
-      // captured-owner list re-fetch below is always authoritative.
+      // state_version, price_limit, ...sent fields}. Check identity and apply
+      // directly to the store when the existing order row is already cached.
       // Check that the answer is about this ticket and is not a refusal.
       parseModifyPendingOrderResponse(await response.json(), ticket.numeric);
 
@@ -1070,7 +1093,7 @@ export const modifyPendingOrder = async (
       // Update the order in the app's store at once with the new values, so the screen shows them
       // immediately.
       if (previous) {
-        upsertPendingOrder(owner, Object.freeze({
+        const upsertedOrder = Object.freeze({
           ...previous,
           ...(input.price !== undefined ? { price: String(fields.price) } : {}),
           ...(input.price_limit !== undefined ? { priceLimit: String(fields.price_limit) } : {}),
@@ -1082,8 +1105,20 @@ export const modifyPendingOrder = async (
             : clearingExpiry
               ? { timeInForce: 'GTC' as PendingTimeInForce }
               : {}),
-        }));
+        });
+        upsertPendingOrder(owner, upsertedOrder);
+        clean200UpsertedOrder = upsertedOrder;
       }
+    }
+    if (clean200UpsertedOrder) {
+      // Store upserted cleanly on an explicit 200-ack; skip redundant trailing full-list GET.
+      return Object.freeze({
+        ticket: ticket.numeric,
+        outcome: 'present' as const,
+        order: clean200UpsertedOrder,
+        idempotencyKey: clientOrderId,
+        clientOrderId,
+      });
     }
   } catch (error) {
     // Remember the error. The list is still read below before the error is reported.
@@ -1310,6 +1345,15 @@ export const cancelPendingOrder = async (
       parseCancelPendingOrderResponse(await response.json(), ticket.numeric);
       assertPendingOrderOwnerCurrent(owner);
       removePendingOrder(owner, ticket.numeric);
+
+      // Explicit 200-ack already removed the ticket from store; skip redundant trailing full-list GET.
+      return Object.freeze({
+        ticket: ticket.numeric,
+        outcome: 'absent' as const,
+        order: null,
+        idempotencyKey: clientOrderId,
+        clientOrderId,
+      });
     }
   } catch (error) {
     // Remember the error. The list is still read below before the error is reported.

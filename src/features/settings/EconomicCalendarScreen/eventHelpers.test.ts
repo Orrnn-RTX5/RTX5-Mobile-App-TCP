@@ -339,7 +339,7 @@ test('subComponents expose the institutional signal bars and country fallback', 
     resolve(process.cwd(), 'src/features/settings/EconomicCalendarScreen/subComponents.tsx'),
     'utf8',
   );
-  assert.match(source, /export function ImpactSignalBars/);
+  assert.match(source, /export (?:function ImpactSignalBars|const ImpactSignalBars = memo\(function ImpactSignalBars)/);
   assert.match(source, /\[5, 8, 11\]/);
   assert.match(source, /#EF4444/);
   assert.match(source, /#F59E0B/);

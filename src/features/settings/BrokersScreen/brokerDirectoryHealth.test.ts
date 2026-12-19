@@ -53,8 +53,8 @@ test('directory badge is fail closed for unusable payloads', () => {
 });
 
 test('directory badge observations refresh and expire on a bounded cadence', () => {
-  assert.equal(BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS, 30_000);
-  assert.equal(BROKER_DIRECTORY_HEALTH_RESULT_MAX_AGE_MS, 45_000);
+  assert.equal(BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS, 60_000);
+  assert.equal(BROKER_DIRECTORY_HEALTH_RESULT_MAX_AGE_MS, 90_000);
   assert.ok(
     BROKER_DIRECTORY_HEALTH_RESULT_MAX_AGE_MS >
       BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS,

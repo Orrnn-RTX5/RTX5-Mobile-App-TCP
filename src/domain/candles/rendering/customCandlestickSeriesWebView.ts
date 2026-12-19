@@ -42,11 +42,11 @@ export const RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS = String.raw`
     var requestedWidth = Math.floor(barSpacing * coeff * pixelRatio);
     var scaledBarSpacing = Math.floor(barSpacing * pixelRatio);
     var optimalWidth = Math.min(requestedWidth, scaledBarSpacing);
-    return Math.max(Math.floor(pixelRatio), optimalWidth);
+    return Math.max(1, Math.round(pixelRatio), optimalWidth);
   }
 
   function getOptimalCandlestickWickWidth(barSpacing, pixelRatio, bodyWidth) {
-    var pixelAlignedWidth = Math.max(1, Math.floor(pixelRatio));
+    var pixelAlignedWidth = Math.max(1, Math.round(pixelRatio));
     var bitmapSpacing = barSpacing * pixelRatio;
     if (bitmapSpacing < pixelAlignedWidth * 2) {
       var denseWidth = Math.max(1, Math.floor(bitmapSpacing * 0.5));
@@ -65,14 +65,15 @@ export const RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS = String.raw`
   }
 
   function getCandlestickBorderWidth(bodyWidth, pixelRatio) {
-    var borderWidth = Math.floor(pixelRatio);
+    var oneCssPixel = Math.max(1, Math.round(pixelRatio));
+    var borderWidth = oneCssPixel;
     if (bodyWidth <= 2 * borderWidth) {
       borderWidth = Math.floor((bodyWidth - 1) * 0.5);
     }
 
-    var normalizedBorderWidth = Math.max(Math.floor(pixelRatio), borderWidth);
+    var normalizedBorderWidth = Math.max(oneCssPixel, borderWidth);
     if (bodyWidth <= normalizedBorderWidth * 2) {
-      return Math.max(Math.floor(pixelRatio), Math.floor(pixelRatio));
+      return oneCssPixel;
     }
 
     return normalizedBorderWidth;
@@ -239,7 +240,7 @@ export const RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS = String.raw`
   var DENSE_CANDLE_LINE_MAX_BAR_SPACING = 3.25;
 
   function shouldRenderDenseCandleAsLine(barSpacing, bodyWidth, pixelRatio) {
-    var oneCssPixel = Math.max(1, Math.floor(pixelRatio));
+    var oneCssPixel = Math.max(1, Math.round(pixelRatio));
     return barSpacing <= DENSE_CANDLE_LINE_MAX_BAR_SPACING || bodyWidth <= oneCssPixel * 2;
   }
 

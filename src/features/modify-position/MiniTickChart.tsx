@@ -2,7 +2,7 @@
 // It keeps its own rolling buffer of recent ticks so the parent dialog does
 // not need to redraw every time a new tick arrives.
 
-import React, { memo, useCallback, useId, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { View, type LayoutChangeEvent } from 'react-native';
 import Svg, {
   Circle,
@@ -19,7 +19,11 @@ import Svg, {
   Text as SvgText,
 } from 'react-native-svg';
 
-import { useLiveQuoteSnapshot, useLiveQuoteSubscription } from '../quotes/useLiveQuotes';
+import {
+  getCurrentLiveQuoteSnapshot,
+  subscribeLiveQuoteSnapshots,
+  useLiveQuoteSubscription,
+} from '../quotes/useLiveQuotes';
 import { FONT_FAMILY, FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 import type { ModifyPositionPalette } from './theme';
 import type { TickSample } from './types';
@@ -51,10 +55,30 @@ const PLOT_TOP = 6;
 const CURVE_LEFT_PAD = 4;
 const CURVE_RIGHT_PAD = 9;
 const MAX_SAMPLES = 60;
+const MINI_TICK_COMMIT_INTERVAL_MS = 120;
 const HORIZONTAL_GRID_FRACTIONS = [0.1, 0.3, 0.5, 0.7, 0.9];
 const VERTICAL_GRID_FRACTIONS = [0.25, 0.5, 0.75];
 const TAG_HEIGHT = 20;
 const TAG_WIDTH = 63;
+
+function buildSeedSamples(
+  symbol: string,
+  openPrice: number,
+): { initial: TickSample[]; isFallback: boolean } {
+  const snapshot = getCurrentLiveQuoteSnapshot(symbol);
+  const bid = snapshot?.bid;
+  const ask = snapshot?.ask;
+  if (typeof bid === 'number' && typeof ask === 'number' && bid > 0 && ask > 0) {
+    return { initial: [{ bid, ask, timestamp: Date.now() }], isFallback: false };
+  }
+  if (openPrice > 0) {
+    return {
+      initial: [{ bid: openPrice, ask: openPrice, timestamp: Date.now() }],
+      isFallback: true,
+    };
+  }
+  return { initial: [], isFallback: true };
+}
 
 // Formats a millisecond timestamp as a local clock time with seconds.
 function formatClockTime(timestamp: number): string {
@@ -80,59 +104,79 @@ export const MiniTickChart = memo(function MiniTickChart({
 }: MiniTickChartProps) {
   // Start the live feed for this symbol while the chart is active.
   useLiveQuoteSubscription(symbol, active);
-  // Read the newest quote snapshot on the same 80ms cadence as SL/TP and QuoteStrip
-  // so chart tags, SL/TP cards, and Bid/Ask strip stay locked in frame sync.
-  const snapshot = useLiveQuoteSnapshot(symbol, active, 80);
 
   // The measured pixel width of the chart container.
   const [width, setWidth] = useState(300);
 
-  // Seed with live quote if fresh, else mark fallback synthetic so the first
-  // real live tick replaces it cleanly without creating an artificial cliff.
-  const buildInitialSamples = (): { initial: TickSample[]; isFallback: boolean } => {
-    const bid = snapshot?.bid;
-    const ask = snapshot?.ask;
-    if (typeof bid === 'number' && typeof ask === 'number' && bid > 0 && ask > 0) {
-      return { initial: [{ bid, ask, timestamp: Date.now() }], isFallback: false };
-    }
-    if (openPrice > 0) {
-      return {
-        initial: [{ bid: openPrice, ask: openPrice, timestamp: Date.now() }],
-        isFallback: true,
-      };
-    }
-    return { initial: [], isFallback: true };
-  };
+  // Maintain the rolling tick buffer inside refs mutated only in effects, and
+  // commit to React state on a capped 120ms cadence (~8 Hz) with unchanged-tick bail.
+  const initialSeedRef = useRef<{ initial: TickSample[]; isFallback: boolean } | null>(null);
+  if (initialSeedRef.current === null) {
+    initialSeedRef.current = buildSeedSamples(symbol, openPrice);
+  }
+  const [samples, setSamples] = useState<TickSample[]>(() => initialSeedRef.current!.initial);
+  const bufferRef = useRef<TickSample[]>(initialSeedRef.current.initial);
+  const isFallbackRef = useRef<boolean>(initialSeedRef.current.isFallback);
+  const bufferDirtyRef = useRef<boolean>(false);
+  const lastDialogKeyRef = useRef<string>(dialogKey);
 
-  // Maintain the rolling tick buffer synchronously with the current snapshot so
-  // the chart never trails 1 frame behind the live quote strip or SL/TP cards.
-  const samplesRef = useRef<TickSample[] | null>(null);
-  const isFallbackRef = useRef<boolean>(true);
-  const lastDialogKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastDialogKeyRef.current !== dialogKey) {
+      const seed = buildSeedSamples(symbol, openPrice);
+      bufferRef.current = seed.initial;
+      isFallbackRef.current = seed.isFallback;
+      bufferDirtyRef.current = false;
+      lastDialogKeyRef.current = dialogKey;
+      setSamples(seed.initial);
+    }
 
-  if (lastDialogKeyRef.current !== dialogKey || samplesRef.current === null) {
-    const seed = buildInitialSamples();
-    samplesRef.current = seed.initial;
-    isFallbackRef.current = seed.isFallback;
-    lastDialogKeyRef.current = dialogKey;
-  } else if (active) {
-    const bid = snapshot?.bid;
-    const ask = snapshot?.ask;
-    if (typeof bid === 'number' && typeof ask === 'number' && bid > 0 && ask > 0) {
+    if (!active) {
+      return undefined;
+    }
+
+    const ingestCurrentQuote = () => {
+      const snapshot = getCurrentLiveQuoteSnapshot(symbol);
+      const bid = snapshot?.bid;
+      const ask = snapshot?.ask;
+      if (typeof bid !== 'number' || typeof ask !== 'number' || !(bid > 0) || !(ask > 0)) {
+        return;
+      }
       const timestamp = Date.now();
       if (isFallbackRef.current) {
-        samplesRef.current = [{ bid, ask, timestamp }];
+        bufferRef.current = [{ bid, ask, timestamp }];
         isFallbackRef.current = false;
-      } else {
-        const last = samplesRef.current[samplesRef.current.length - 1];
-        if (!last || bid !== last.bid || ask !== last.ask) {
-          samplesRef.current = [...samplesRef.current, { bid, ask, timestamp }].slice(-MAX_SAMPLES);
-        }
+        bufferDirtyRef.current = true;
+        return;
       }
-    }
-  }
+      const current = bufferRef.current;
+      const last = current[current.length - 1];
+      if (!last || bid !== last.bid || ask !== last.ask) {
+        const next = current.length >= MAX_SAMPLES
+          ? [...current.slice(current.length - MAX_SAMPLES + 1), { bid, ask, timestamp }]
+          : [...current, { bid, ask, timestamp }];
+        bufferRef.current = next;
+        bufferDirtyRef.current = true;
+      }
+    };
 
-  const samples = samplesRef.current;
+    const flushIfDirty = () => {
+      ingestCurrentQuote();
+      if (!bufferDirtyRef.current) {
+        return;
+      }
+      bufferDirtyRef.current = false;
+      setSamples(bufferRef.current);
+    };
+
+    flushIfDirty();
+    const unsubscribe = subscribeLiveQuoteSnapshots([symbol], ingestCurrentQuote);
+    const interval = setInterval(flushIfDirty, MINI_TICK_COMMIT_INTERVAL_MS);
+
+    return () => {
+      unsubscribe();
+      clearInterval(interval);
+    };
+  }, [active, dialogKey, openPrice, symbol]);
 
   // Unique gradient and clip identifiers for this chart instance.
   const rawId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -144,92 +188,177 @@ export const MiniTickChart = memo(function MiniTickChart({
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     const nextWidth = event.nativeEvent.layout.width;
     if (nextWidth > 0) {
-      setWidth(nextWidth);
+      setWidth((prev) => (prev === nextWidth ? prev : nextWidth));
     }
   }, []);
 
-  const plotWidth = Math.max(80, width - RIGHT_AXIS_WIDTH);
-  const plotBottom = Math.max(40, height - BOTTOM_TIME_AXIS_HEIGHT);
-  const plotHeight = Math.max(1, plotBottom - PLOT_TOP);
-  const curveLeftX = CURVE_LEFT_PAD;
-  const curveRightX = Math.max(curveLeftX + 10, plotWidth - CURVE_RIGHT_PAD);
-  const curveSpanX = curveRightX - curveLeftX;
+  const chartGeometry = useMemo(() => {
+    const plotWidth = Math.max(80, width - RIGHT_AXIS_WIDTH);
+    const plotBottom = Math.max(40, height - BOTTOM_TIME_AXIS_HEIGHT);
+    const plotHeight = Math.max(1, plotBottom - PLOT_TOP);
+    const curveLeftX = CURVE_LEFT_PAD;
+    const curveRightX = Math.max(curveLeftX + 10, plotWidth - CURVE_RIGHT_PAD);
+    const curveSpanX = curveRightX - curveLeftX;
 
-  // Work out the visible price range and time range from the buffer.
-  const scale = computeTickChartScale(samples, digits);
-  const { min, max, span } = scale;
+    // Work out the visible price range and time range from the buffer.
+    const scale = computeTickChartScale(samples, digits);
+    const { min, max, span } = scale;
 
-  // A single sample is drawn as a flat line across one minute of time.
-  const drawSamples: TickSample[] = samples.length === 1
-    ? [
-        {
-          bid: samples[0].bid,
-          ask: samples[0].ask,
-          timestamp: samples[0].timestamp - 60_000,
-        },
-        samples[0],
-      ]
-    : samples;
+    // A single sample is drawn as a flat line across one minute of time.
+    const drawSamples: TickSample[] = samples.length === 1
+      ? [
+          {
+            bid: samples[0].bid,
+            ask: samples[0].ask,
+            timestamp: samples[0].timestamp - 60_000,
+          },
+          samples[0],
+        ]
+      : samples;
 
-  // Converts a price into a vertical pixel position inside the plot.
-  const priceToY = (price: number): number => (span > 0
-    ? plotBottom - ((price - min) / span) * plotHeight
-    : PLOT_TOP + plotHeight / 2);
+    // Converts a price into a vertical pixel position inside the plot.
+    const priceToY = (price: number): number => (span > 0
+      ? plotBottom - ((price - min) / span) * plotHeight
+      : PLOT_TOP + plotHeight / 2);
 
-  // Plot ticks uniformly left-to-right by tick sequence (MT5 / institutional tick chart style)
-  // so burst ticks always use 100% of the chart width instead of bunching at the right edge.
-  const indexToX = (index: number, count: number): number => (count > 1
-    ? curveLeftX + (index / (count - 1)) * curveSpanX
-    : curveRightX);
+    const count = drawSamples.length;
+    const askPointsArr = new Array<string>(count);
+    const bidPointsArr = new Array<string>(count);
+    const askLineSegs = new Array<string>(count);
+    const bidLineSegs = new Array<string>(count);
+    const bidLineSegsRev = new Array<string>(count);
+    let firstBidX = curveRightX;
+    let lastBidX = curveRightX;
 
-  const askCoords = drawSamples.map((sample, index) => ({
-    x: indexToX(index, drawSamples.length),
-    y: priceToY(sample.ask),
-  }));
-  const bidCoords = drawSamples.map((sample, index) => ({
-    x: indexToX(index, drawSamples.length),
-    y: priceToY(sample.bid),
-  }));
+    for (let i = 0; i < count; i += 1) {
+      const sample = drawSamples[i];
+      const x = count > 1 ? curveLeftX + (i / (count - 1)) * curveSpanX : curveRightX;
+      const ay = priceToY(sample.ask);
+      const by = priceToY(sample.bid);
+      if (i === 0) firstBidX = x;
+      if (i === count - 1) lastBidX = x;
+      askPointsArr[i] = `${x},${ay}`;
+      bidPointsArr[i] = `${x},${by}`;
+      const askPair = `${x} ${ay}`;
+      const bidPair = `${x} ${by}`;
+      askLineSegs[i] = askPair;
+      bidLineSegs[i] = bidPair;
+      bidLineSegsRev[count - 1 - i] = bidPair;
+    }
 
-  const askPoints = askCoords.map((pt) => `${pt.x},${pt.y}`).join(' ');
-  const bidPoints = bidCoords.map((pt) => `${pt.x},${pt.y}`).join(' ');
+    const askPoints = askPointsArr.join(' ');
+    const bidPoints = bidPointsArr.join(' ');
 
-  // Closed spread ribbon between Ask and Bid lines.
-  const corridorPath = drawSamples.length > 0
-    ? `M ${askCoords.map((pt) => `${pt.x} ${pt.y}`).join(' L ')}`
-      + ` L ${[...bidCoords].reverse().map((pt) => `${pt.x} ${pt.y}`).join(' L ')} Z`
-    : '';
+    // Closed spread ribbon between Ask and Bid lines.
+    const corridorPath = count > 0
+      ? `M ${askLineSegs.join(' L ')} L ${bidLineSegsRev.join(' L ')} Z`
+      : '';
 
-  // Soft luminous area fill beneath the Bid curve down to the plot baseline.
-  const bidAreaPath = bidCoords.length > 0
-    ? `M ${bidCoords[0].x} ${plotBottom} L ${bidCoords.map((pt) => `${pt.x} ${pt.y}`).join(' L ')} L ${bidCoords[bidCoords.length - 1].x} ${plotBottom} Z`
-    : '';
+    // Soft luminous area fill beneath the Bid curve down to the plot baseline.
+    const bidAreaPath = count > 0
+      ? `M ${firstBidX} ${plotBottom} L ${bidLineSegs.join(' L ')} L ${lastBidX} ${plotBottom} Z`
+      : '';
 
-  const lastSample = samples[samples.length - 1];
-  const askY = lastSample ? priceToY(lastSample.ask) : PLOT_TOP;
-  const bidY = lastSample ? priceToY(lastSample.bid) : PLOT_TOP;
+    const lastSample = samples[samples.length - 1];
+    const askY = lastSample ? priceToY(lastSample.ask) : PLOT_TOP;
+    const bidY = lastSample ? priceToY(lastSample.bid) : PLOT_TOP;
 
-  // Keeps the two price tags apart while preserving Ask-above-Bid order.
-  const tagPositions = resolveChartTagPositions({
+    // Keeps the two price tags apart while preserving Ask-above-Bid order.
+    const tagPositions = resolveChartTagPositions({
+      askY,
+      bidY,
+      plotTop: PLOT_TOP,
+      plotBottom,
+      tagHeight: TAG_HEIGHT,
+    });
+
+    // The price labels shown beside the horizontal gridlines.
+    const axisLabels = HORIZONTAL_GRID_FRACTIONS.map((fraction) => {
+      const labelY = PLOT_TOP + fraction * plotHeight;
+      const labelPrice = span > 0 ? scale.max - fraction * span : min;
+      return {
+        fraction,
+        labelY,
+        formattedLabel: formatPriceWithDigits(labelPrice, digits),
+      };
+    });
+
+    const startLabel = scale.endTs - scale.startTs < 1000
+      ? formatClockTime(scale.endTs - 60_000)
+      : formatClockTime(scale.startTs);
+    const midLabel = scale.endTs - scale.startTs < 1000
+      ? formatClockTime(scale.endTs - 30_000)
+      : formatClockTime(scale.startTs + (scale.endTs - scale.startTs) / 2);
+    const endLabel = formatClockTime(scale.endTs);
+
+    return {
+      plotWidth,
+      plotBottom,
+      plotHeight,
+      curveLeftX,
+      curveRightX,
+      curveSpanX,
+      scale,
+      askPoints,
+      bidPoints,
+      corridorPath,
+      bidAreaPath,
+      lastSample,
+      askY,
+      bidY,
+      tagPositions,
+      axisLabels,
+      startLabel,
+      midLabel,
+      endLabel,
+      formattedLastAsk: lastSample ? formatPriceWithDigits(lastSample.ask, digits) : '',
+      formattedLastBid: lastSample ? formatPriceWithDigits(lastSample.bid, digits) : '',
+    };
+  }, [samples, width, height, digits]);
+
+  const {
+    plotWidth,
+    plotBottom,
+    plotHeight,
+    curveLeftX,
+    curveRightX,
+    curveSpanX,
+    scale,
+    askPoints,
+    bidPoints,
+    corridorPath,
+    bidAreaPath,
+    lastSample,
     askY,
     bidY,
-    plotTop: PLOT_TOP,
-    plotBottom,
-    tagHeight: TAG_HEIGHT,
-  });
+    tagPositions,
+    axisLabels,
+    startLabel,
+    midLabel,
+    endLabel,
+    formattedLastAsk,
+    formattedLastBid,
+  } = chartGeometry;
+  const { min, max, span } = scale;
   const { askTagY, bidTagY, askNeedsLeader, bidNeedsLeader } = tagPositions;
 
-  // Visible reference overlays (Open, SL, TP) when they fall within the live price window.
-  const overlayLevels: Array<{
-    key: string;
-    label: string;
-    y: number;
-    color: string;
-    bg: string;
-    dash: string;
-    lineOpacity: number;
-  }> = [];
-  if (showPriceLines && span > 0) {
+  // Visible reference overlays (Open, SL, TP) + non-overlapping badge placements.
+  const overlayLevels = useMemo(() => {
+    const levels: Array<{
+      key: string;
+      label: string;
+      y: number;
+      color: string;
+      bg: string;
+      dash: string;
+      lineOpacity: number;
+      badgeW: number;
+      badgeX: number;
+    }> = [];
+    if (!showPriceLines || !(span > 0)) {
+      return levels;
+    }
+    const placedBadges: Array<{ side: 'left' | 'right'; y: number; width: number }> = [];
     const pushIfVisible = (
       key: string,
       label: string,
@@ -241,9 +370,39 @@ export const MiniTickChart = memo(function MiniTickChart({
     ) => {
       if (typeof price !== 'number' || !Number.isFinite(price) || !(price > 0)) return;
       if (price < min || price > max) return;
-      const y = priceToY(price);
+      const y = plotBottom - ((price - min) / span) * plotHeight;
       if (y < PLOT_TOP + 12 || y > plotBottom - 8) return;
-      overlayLevels.push({ key, label, y, color, bg, dash, lineOpacity });
+
+      const badgeW = label.length > 2 ? 32 : 22;
+      const preferredSide: 'left' | 'right' = y < 32 ? 'right' : 'left';
+      const leftClash = placedBadges.find(
+        (badge) => badge.side === 'left' && Math.abs(badge.y - y) < 16,
+      );
+      const rightClash = placedBadges.find(
+        (badge) => badge.side === 'right' && Math.abs(badge.y - y) < 16,
+      );
+
+      let side: 'left' | 'right' = preferredSide;
+      let badgeX = side === 'right' ? Math.max(6, plotWidth - badgeW - 8) : 6;
+      if (preferredSide === 'left' && leftClash) {
+        if (!rightClash) {
+          side = 'right';
+          badgeX = Math.max(6, plotWidth - badgeW - 8);
+        } else {
+          side = 'left';
+          badgeX = Math.min(plotWidth - badgeW - 8, 6 + leftClash.width + 4);
+        }
+      } else if (preferredSide === 'right' && rightClash) {
+        if (!leftClash && y >= 32) {
+          side = 'left';
+          badgeX = 6;
+        } else {
+          side = 'right';
+          badgeX = Math.max(6, plotWidth - badgeW - 8 - rightClash.width - 4);
+        }
+      }
+      placedBadges.push({ side, y, width: badgeW });
+      levels.push({ key, label, y, color, bg, dash, lineOpacity, badgeW, badgeX });
     };
     pushIfVisible(
       'open',
@@ -272,26 +431,27 @@ export const MiniTickChart = memo(function MiniTickChart({
       '4 3',
       0.68,
     );
-  }
-
-  // The price labels shown beside the horizontal gridlines.
-  const axisLabels = HORIZONTAL_GRID_FRACTIONS.map((fraction) => {
-    const labelY = PLOT_TOP + fraction * plotHeight;
-    const labelPrice = span > 0 ? scale.max - fraction * span : min;
-    return { fraction, labelY, labelPrice };
-  });
+    return levels;
+  }, [
+    showPriceLines,
+    min,
+    max,
+    span,
+    plotWidth,
+    plotBottom,
+    plotHeight,
+    openPrice,
+    slPrice,
+    tpPrice,
+    isDark,
+    palette.slAccent,
+    palette.tpAccent,
+  ]);
 
   const tagX = plotWidth + 5;
   const tagWidth = TAG_WIDTH;
   const narrowTimeAxis = plotWidth < 210;
   const showMidTimeLabel = !narrowTimeAxis;
-  const startLabel = scale.endTs - scale.startTs < 1000
-    ? formatClockTime(scale.endTs - 60_000)
-    : formatClockTime(scale.startTs);
-  const midLabel = scale.endTs - scale.startTs < 1000
-    ? formatClockTime(scale.endTs - 30_000)
-    : formatClockTime(scale.startTs + (scale.endTs - scale.startTs) / 2);
-  const endLabel = formatClockTime(scale.endTs);
   const plotSurfaceBg = borderless ? palette.sheetBg : palette.chartBg;
   const axisSurfaceBg = borderless ? palette.sheetBg : palette.chartAxisBg;
 
@@ -476,67 +636,32 @@ export const MiniTickChart = memo(function MiniTickChart({
           ) : null}
 
           {/* Render OPEN/SL/TP badge pills above the polylines so curves never slice across badge text. */}
-          {(() => {
-            const placedBadges: Array<{ side: 'left' | 'right'; y: number; width: number }> = [];
-            return overlayLevels.map((lvl) => {
-              const badgeW = lvl.label.length > 2 ? 32 : 22;
-              const preferredSide: 'left' | 'right' = lvl.y < 32 ? 'right' : 'left';
-              const leftClash = placedBadges.find(
-                (badge) => badge.side === 'left' && Math.abs(badge.y - lvl.y) < 16,
-              );
-              const rightClash = placedBadges.find(
-                (badge) => badge.side === 'right' && Math.abs(badge.y - lvl.y) < 16,
-              );
-
-              let side: 'left' | 'right' = preferredSide;
-              let badgeX = side === 'right' ? Math.max(6, plotWidth - badgeW - 8) : 6;
-              if (preferredSide === 'left' && leftClash) {
-                if (!rightClash) {
-                  side = 'right';
-                  badgeX = Math.max(6, plotWidth - badgeW - 8);
-                } else {
-                  side = 'left';
-                  badgeX = Math.min(plotWidth - badgeW - 8, 6 + leftClash.width + 4);
-                }
-              } else if (preferredSide === 'right' && rightClash) {
-                if (!leftClash && lvl.y >= 32) {
-                  side = 'left';
-                  badgeX = 6;
-                } else {
-                  side = 'right';
-                  badgeX = Math.max(6, plotWidth - badgeW - 8 - rightClash.width - 4);
-                }
-              }
-              placedBadges.push({ side, y: lvl.y, width: badgeW });
-
-              return (
-                <G key={`badge-${lvl.key}`}>
-                  <Rect
-                    x={badgeX}
-                    y={lvl.y - 8}
-                    width={badgeW}
-                    height={16}
-                    rx={4.5}
-                    fill={lvl.bg}
-                    stroke={lvl.color}
-                    strokeOpacity={lvl.key === 'open' ? 0.7 : 0.85}
-                    strokeWidth={1}
-                  />
-                  <SvgText
-                    x={badgeX + badgeW / 2}
-                    y={lvl.y + 3.5}
-                    fontSize={FONT_SIZE.nano}
-                    fontWeight={FONT_WEIGHT.semibold}
-                    fontFamily={FONT_FAMILY.mono}
-                    fill={lvl.color}
-                    textAnchor="middle"
-                  >
-                    {lvl.label}
-                  </SvgText>
-                </G>
-              );
-            });
-          })()}
+          {overlayLevels.map((lvl) => (
+            <G key={`badge-${lvl.key}`}>
+              <Rect
+                x={lvl.badgeX}
+                y={lvl.y - 8}
+                width={lvl.badgeW}
+                height={16}
+                rx={4.5}
+                fill={lvl.bg}
+                stroke={lvl.color}
+                strokeOpacity={lvl.key === 'open' ? 0.7 : 0.85}
+                strokeWidth={1}
+              />
+              <SvgText
+                x={lvl.badgeX + lvl.badgeW / 2}
+                y={lvl.y + 3.5}
+                fontSize={FONT_SIZE.nano}
+                fontWeight={FONT_WEIGHT.semibold}
+                fontFamily={FONT_FAMILY.mono}
+                fill={lvl.color}
+                textAnchor="middle"
+              >
+                {lvl.label}
+              </SvgText>
+            </G>
+          ))}
         </G>
 
         {/* Axis divider lines between the plot and its labels. */}
@@ -558,7 +683,7 @@ export const MiniTickChart = memo(function MiniTickChart({
         />
 
         {/* Static right-axis price labels + 3px axis tick notches, hidden behind live tags. */}
-        {axisLabels.map(({ fraction, labelY, labelPrice }) => {
+        {axisLabels.map(({ fraction, labelY, formattedLabel }) => {
           if (
             showPriceLines
             && lastSample
@@ -584,7 +709,7 @@ export const MiniTickChart = memo(function MiniTickChart({
                 fill={palette.chartAxisText}
                 textAnchor="end"
               >
-                {formatPriceWithDigits(labelPrice, digits)}
+                {formattedLabel}
               </SvgText>
             </G>
           );
@@ -639,7 +764,7 @@ export const MiniTickChart = memo(function MiniTickChart({
               fill="#ffffff"
               textAnchor="middle"
             >
-              {formatPriceWithDigits(lastSample.ask, digits)}
+              {formattedLastAsk}
             </SvgText>
 
             <Polygon
@@ -663,7 +788,7 @@ export const MiniTickChart = memo(function MiniTickChart({
               fill="#ffffff"
               textAnchor="middle"
             >
-              {formatPriceWithDigits(lastSample.bid, digits)}
+              {formattedLastBid}
             </SvgText>
           </>
         ) : null}

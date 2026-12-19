@@ -118,7 +118,16 @@ export function LegalDocumentScreen({
   return (
     <Screen noBottomInset style={styles.screen}>
       {/* Sticky header bar with back button and document title */}
-      <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: Math.max(insets.top, 0) + 8,
+            paddingLeft: 18 + insets.left,
+            paddingRight: 18 + insets.right,
+          },
+        ]}
+      >
         <FastPressable
           onPress={handleBack}
           activateOnPressIn
@@ -142,7 +151,11 @@ export function LegalDocumentScreen({
         style={styles.scroll}
         contentContainerStyle={[
           styles.content,
-          Platform.OS === 'ios' && { paddingBottom: Math.max(34, insets.bottom + 24) },
+          {
+            paddingBottom: Math.max(24, insets.bottom + 24),
+            paddingLeft: 16 + insets.left,
+            paddingRight: 16 + insets.right,
+          },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -293,7 +306,6 @@ const makeStyles = (isDark: boolean) => {
 
     content: {
       padding: 16,
-      paddingBottom: 34,
     },
 
     // --- Document Hero Card ---

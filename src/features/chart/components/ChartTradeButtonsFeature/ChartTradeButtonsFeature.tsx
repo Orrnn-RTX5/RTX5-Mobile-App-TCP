@@ -81,6 +81,10 @@ const TRADE_BUTTON_PRICE_TEXT_COLOR = '#FFFFFF';
 // Id that links the lot text field to its "Apply" bar above the iPhone keyboard.
 const IOS_LOT_INPUT_ACCESSORY_ID = 'chart-trade-lot-input-accessory';
 
+// Module-level once-guards so split panes or remounts do not repeatedly trigger Order Ticket preloads.
+let orderTicketRoutePreloaded = false;
+let lastOrderTicketPrefetchKey = '';
+
 // Props of the trade bar: symbol, digits, lot size and limits, result and receipt callbacks, order
 // comment and SL / TP, lot editing callbacks and state, style, on / off switches, backup prices,
 // chart window owner, colors, and invalid lot display.
@@ -171,14 +175,21 @@ const ChartTradeButtonPriceText = React.memo(function ChartTradeButtonPriceText(
         },
       ]}
       numberOfLines={1}
-      adjustsFontSizeToFit={Platform.OS !== 'ios' || text.length > 7}
+      adjustsFontSizeToFit
+      minimumFontScale={0.68}
+      maxFontSizeMultiplier={1.25}
       testID={testID}
     >
       {priceParts.leading}
 
       {/* The big last digits, inside the same line. */}
       {priceParts.trailing ? (
-        <Text style={baseStyles.actionBtnPriceTrailingText}>
+        <Text
+          style={[
+            baseStyles.actionBtnPriceTrailingText,
+            compact && baseStyles.actionBtnPriceTrailingTextCompact,
+          ]}
+        >
           {priceParts.trailing}
         </Text>
       ) : null}
@@ -193,6 +204,7 @@ const ChartTradeButtonPriceText = React.memo(function ChartTradeButtonPriceText(
 type ChartTradeLotSlotContentProps = {
   isDark: boolean;
   compactPane: boolean;
+  narrowLotSlot?: boolean;
   isLotEditing: boolean;
   hasLotValueEditor: boolean;
   hasLotPicker: boolean;
@@ -217,6 +229,7 @@ type ChartTradeLotSlotContentProps = {
 const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
   isDark,
   compactPane,
+  narrowLotSlot = false,
   isLotEditing,
   hasLotValueEditor,
   hasLotPicker,
@@ -238,6 +251,8 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
   handleLotAccessoryApply,
 }: ChartTradeLotSlotContentProps) {
   const themeStyles = isDark ? darkStyles : lightStyles;
+  const lotTextPaddingLeft = compactPane ? 6 : narrowLotSlot ? 10 : 24;
+  const lotChevronMarginRight = compactPane ? 0 : narrowLotSlot ? 8 : LOT_CHEVRON_INWARD_MARGIN;
   const keepPersistentAndroidInput =
     (Platform.OS === 'android' || Platform.OS === 'ios') && hasLotValueEditor;
 
@@ -321,11 +336,12 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
             setState, ZERO Fabric ShadowTree commits mid-glide, ZERO duplicate
             showSoftInput(), and ZERO IME detachment on close (no QWERTY flash). */}
         {keepPersistentAndroidInput ? (
-          <View style={[baseStyles.actionLotCenterSlot, { paddingLeft: compactPane ? 6 : 24 }]}>
+          <View style={[baseStyles.actionLotCenterSlot, { paddingLeft: lotTextPaddingLeft }]}>
             <View style={baseStyles.actionLotInputWrap}>
               <TextInput
                 ref={lotInputRef}
                 style={androidInputStyle}
+                maxFontSizeMultiplier={1.25}
                 value={androidInputValue}
                 onFocus={onEditLot}
                 onChangeText={handleAndroidDraftChange}
@@ -386,11 +402,12 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
           </View>
         ) : isLotEditing ? (
           <>
-            <View style={[baseStyles.actionLotInputWrap, { paddingLeft: compactPane ? 6 : 24 }]}>
+            <View style={[baseStyles.actionLotInputWrap, { paddingLeft: lotTextPaddingLeft }]}>
               {/* Lot text field: decimal keyboard, selects all text and opens the keyboard at once. */}
               <TextInput
                 ref={lotInputRef}
                 style={inputStyle}
+                maxFontSizeMultiplier={1.25}
                 value={lotDraft}
                 onChangeText={onLotDraftChange}
                 onBlur={onLotDraftBlur}
@@ -429,7 +446,7 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
           </>
         ) : (
           <Pressable
-            style={[baseStyles.actionLotPill, { paddingLeft: compactPane ? 6 : 24 }]}
+            style={[baseStyles.actionLotPill, { paddingLeft: lotTextPaddingLeft }]}
             onPress={handleLotCenterPress}
             onLongPress={handleLotCenterLongPress}
             disabled={tradeControlsDisabled}
@@ -448,6 +465,7 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
               ]}
               numberOfLines={1}
               adjustsFontSizeToFit
+              maxFontSizeMultiplier={1.25}
             >
               {lotDisplayText}
             </Text>
@@ -475,7 +493,7 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
             size={12}
             style={[
               themeStyles.actionLotAdjustIcon,
-              { marginRight: compactPane ? 0 : LOT_CHEVRON_INWARD_MARGIN },
+              { marginRight: lotChevronMarginRight },
               (!canUseIncreaseLotControl || tradeControlsDisabled) && themeStyles.actionLotAdjustIconDisabled,
               !keepPersistentAndroidInput && !isLotEditing && baseStyles.actionLotUnderlayIconHidden,
             ]}
@@ -499,11 +517,12 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
               textBaseStyles.actionLotValue,
               baseStyles.actionLotCommittedValue,
               themeStyles.actionLotValue,
-              { paddingLeft: compactPane ? 6 : 24 },
+              { paddingLeft: lotTextPaddingLeft },
               lotInvalid && { color: INVALID_LOT_COLOR },
             ]}
             numberOfLines={1}
             adjustsFontSizeToFit
+            maxFontSizeMultiplier={1.25}
           >
             {lotDisplayText}
           </Text>
@@ -518,7 +537,7 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
               size={12}
               style={[
                 themeStyles.actionLotAdjustIcon,
-                { marginRight: compactPane ? 0 : LOT_CHEVRON_INWARD_MARGIN },
+                { marginRight: lotChevronMarginRight },
                 (!canUseIncreaseLotControl || tradeControlsDisabled) && themeStyles.actionLotAdjustIconDisabled,
               ]}
             />
@@ -607,12 +626,19 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   // changing it redraws the screen.
   const [controlWidth, setControlWidth] = React.useState<number | null>(null);
 
-  // Use the narrow layout when asked, or when the bar is narrower than 360 points.
-  // Measure the pane itself: tablet split charts can be narrower than the window.
-  const compactPane = requestedCompactPane || (controlWidth ?? windowWidth) < 360;
+  // Derive compact mode and center lot slot width continuously from the measured container width
+  // and font scale so BUY/SELL price tiles stay balanced across all viewport and split-pane widths.
+  const effectiveFontScale = Math.min(Math.max(1, fontScale), 1.35);
+  const effectiveControlWidth = controlWidth ?? windowWidth;
+  const minFullRowWidth = Math.round(336 * Math.min(effectiveFontScale, 1.2));
+  const compactPane = requestedCompactPane || effectiveControlWidth < minFullRowWidth;
+  const proportionalLotSlotWidth = !compactPane
+    ? Math.round(Math.min(172, Math.max(108, effectiveControlWidth * 0.36)))
+    : null;
+  const narrowLotSlot = proportionalLotSlotWidth !== null && proportionalLotSlotWidth < 156;
 
   // Make the row taller when the user picked a bigger text size.
-  const footerRowHeight = Math.ceil(COMPACT_TRADE_FOOTER_ROW_HEIGHT * Math.max(1, fontScale));
+  const footerRowHeight = Math.ceil(COMPACT_TRADE_FOOTER_ROW_HEIGHT * effectiveFontScale);
 
   // Last good bid / ask shown, with the account and symbol key it belongs to. useRef = a box that
   // keeps a value between redraws without causing a redraw.
@@ -643,12 +669,20 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   React.useEffect(() => {
     // Bar not active, or one-click is on (no Order Ticket needed): skip.
     if (!active || oneClickAccepted) return;
-    preloadDeferredRouteModule(
-      ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
-      loadOrderTicketScreenRoute,
-    );
+    if (!orderTicketRoutePreloaded) {
+      orderTicketRoutePreloaded = true;
+      preloadDeferredRouteModule(
+        ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
+        loadOrderTicketScreenRoute,
+      );
+    }
 
-    prefetchOrderTicketData(resolveTradingLoginString(), symbol);
+    const loginString = resolveTradingLoginString();
+    const prefetchKey = `${loginString}:${symbol}`;
+    if (lastOrderTicketPrefetchKey !== prefetchKey) {
+      lastOrderTicketPrefetchKey = prefetchKey;
+      prefetchOrderTicketData(loginString, symbol);
+    }
   }, [active, oneClickAccepted, symbol]);
 
   // May we trade with the price of this redraw? Used to enable or disable the buttons.
@@ -680,20 +714,30 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
 
   const resolvedDisplayBid = Number(resolvedDisplayQuote?.bid);
   const resolvedDisplayAsk = Number(resolvedDisplayQuote?.ask);
-
-  // Both prices are real: remember them as the last good prices for this account and symbol.
-  if (
+  const hasValidResolvedDisplayPair =
     Number.isFinite(resolvedDisplayBid) &&
     resolvedDisplayBid > 0 &&
     Number.isFinite(resolvedDisplayAsk) &&
-    resolvedDisplayAsk > 0
-  ) {
+    resolvedDisplayAsk > 0;
+
+  // Both prices are real: commit them to the retained ref after render (StrictMode/concurrent-safe).
+  React.useLayoutEffect(() => {
+    if (!hasValidResolvedDisplayPair) return;
+    const prev = retainedDisplayQuoteRef.current;
+    if (
+      prev &&
+      prev.scopeKey === displayQuoteScopeKey &&
+      prev.bid === resolvedDisplayBid &&
+      prev.ask === resolvedDisplayAsk
+    ) {
+      return;
+    }
     retainedDisplayQuoteRef.current = {
       scopeKey: displayQuoteScopeKey,
       bid: resolvedDisplayBid,
       ask: resolvedDisplayAsk,
     };
-  }
+  }, [displayQuoteScopeKey, hasValidResolvedDisplayPair, resolvedDisplayAsk, resolvedDisplayBid]);
 
   // Use the remembered prices only if they belong to the current account and symbol.
   const retainedDisplayQuote =
@@ -864,8 +908,70 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   // A side is "busy" while its order is on its way; the tile then gets a light border.
   // Keep labels, prices and touch targets stable during direct market dispatch.
   // Each accepted tap has its own receipt rather than a blocking busy state.
-  const sellBusy = isChartTradeActionBusy('sell') || isChartTradeActionVisuallyLocked('sell');
-  const buyBusy = isChartTradeActionBusy('buy') || isChartTradeActionVisuallyLocked('buy');
+  const sellActionBusy = isChartTradeActionBusy('sell');
+  const buyActionBusy = isChartTradeActionBusy('buy');
+  const sellBusy = sellActionBusy || isChartTradeActionVisuallyLocked('sell');
+  const buyBusy = buyActionBusy || isChartTradeActionVisuallyLocked('buy');
+
+  // Stable press, layout, accessibility, and style objects so 60Hz quote ticks do not churn allocations
+  // or defeat memoized child leaves.
+  const handleSellPress = React.useCallback(() => {
+    handleTrade('sell');
+  }, [handleTrade]);
+
+  const handleBuyPress = React.useCallback(() => {
+    handleTrade('buy');
+  }, [handleTrade]);
+
+  const handleRowLayout = React.useCallback((event: any) => {
+    const nextWidth = Math.round(event.nativeEvent.layout.width);
+    if (nextWidth > 0) setControlWidth((current) => (current === nextWidth ? current : nextWidth));
+  }, []);
+
+  const sellAccessibilityState = React.useMemo(
+    () => ({ disabled: tradeButtonDisabled, busy: sellActionBusy }),
+    [sellActionBusy, tradeButtonDisabled],
+  );
+  const buyAccessibilityState = React.useMemo(
+    () => ({ disabled: tradeButtonDisabled, busy: buyActionBusy }),
+    [buyActionBusy, tradeButtonDisabled],
+  );
+  const sellActionBtnStyle = React.useMemo(
+    () => [
+      baseStyles.actionBtn,
+      {
+        backgroundColor: sellTileColor,
+        borderWidth: 2,
+        borderColor: sellBusy ? 'rgba(255,255,255,0.55)' : 'transparent',
+        shadowColor: sellTileColor,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: isDark ? 0 : 0.05,
+        shadowRadius: 8,
+        elevation: 0,
+      },
+      lotInvalid && baseStyles.actionBtnLotInvalid,
+      tradeButtonDisabled && baseStyles.chartTradeActionButtonDisabled,
+    ],
+    [isDark, lotInvalid, sellBusy, sellTileColor, tradeButtonDisabled],
+  );
+  const buyActionBtnStyle = React.useMemo(
+    () => [
+      baseStyles.actionBtn,
+      {
+        backgroundColor: buyTileColor,
+        borderWidth: 2,
+        borderColor: buyBusy ? 'rgba(255,255,255,0.55)' : 'transparent',
+        shadowColor: buyTileColor,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: isDark ? 0 : 0.05,
+        shadowRadius: 8,
+        elevation: 0,
+      },
+      lotInvalid && baseStyles.actionBtnLotInvalid,
+      tradeButtonDisabled && baseStyles.chartTradeActionButtonDisabled,
+    ],
+    [buyBusy, buyTileColor, isDark, lotInvalid, tradeButtonDisabled],
+  );
 
   // The "mt5-market" style: two big buttons side by side, each with the side name and "lots ·
   // price" text.
@@ -892,8 +998,8 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
           testID={sellAction.marketTestID}
         >
           {/* Side name, then "lot size Lots · bid price". */}
-          <Text style={baseStyles.chartTradeMarketActionTitle}>{sellAction.marketLabel}</Text>
-          <Text style={baseStyles.chartTradeMarketActionMeta}>
+          <Text style={baseStyles.chartTradeMarketActionTitle} maxFontSizeMultiplier={1.25}>{sellAction.marketLabel}</Text>
+          <Text style={baseStyles.chartTradeMarketActionMeta} maxFontSizeMultiplier={1.25} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
             {lotDisplayText} Lots · {formattedBid}
           </Text>
         </Pressable>
@@ -918,8 +1024,8 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
           testID={buyAction.marketTestID}
         >
           {/* Side name, then "lot size Lots · ask price". */}
-          <Text style={baseStyles.chartTradeMarketActionTitle}>{buyAction.marketLabel}</Text>
-          <Text style={baseStyles.chartTradeMarketActionMeta}>
+          <Text style={baseStyles.chartTradeMarketActionTitle} maxFontSizeMultiplier={1.25}>{buyAction.marketLabel}</Text>
+          <Text style={baseStyles.chartTradeMarketActionMeta} maxFontSizeMultiplier={1.25} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
             {lotDisplayText} Lots · {formattedAsk}
           </Text>
         </Pressable>
@@ -933,34 +1039,17 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
       style={[baseStyles.tradeControlsRow, themeStyles.tradeControlsRow, { minHeight: footerRowHeight }]}
 
       // Measure the row width, so a narrow pane can switch to the compact layout.
-      onLayout={(event) => {
-        const nextWidth = Math.round(event.nativeEvent.layout.width);
-        if (nextWidth > 0) setControlWidth((current) => current === nextWidth ? current : nextWidth);
-      }}
+      onLayout={handleRowLayout}
     >
       {/* SELL tile slot. */}
       <View style={[baseStyles.actionButtonSlot, { backgroundColor: sellTileColor, height: footerRowHeight }]}>
         {/* SELL button: red tile; light border while busy; dimmed when the lot is invalid or
             trading is blocked. Reacts on the very first touch with no delay. */}
         <Pressable
-          style={[
-            baseStyles.actionBtn,
-            {
-              backgroundColor: sellTileColor,
-              borderWidth: 2,
-              borderColor: sellBusy ? 'rgba(255,255,255,0.55)' : 'transparent',
-              shadowColor: sellTileColor,
-              shadowOffset: { width: 0, height: 4 },
-              shadowOpacity: isDark ? 0 : 0.05,
-              shadowRadius: 8,
-              elevation: 0,
-            },
-            lotInvalid && baseStyles.actionBtnLotInvalid,
-            tradeButtonDisabled && baseStyles.chartTradeActionButtonDisabled,
-          ]}
+          style={sellActionBtnStyle}
           disabled={tradeButtonDisabled}
-          accessibilityState={{ disabled: tradeButtonDisabled, busy: isChartTradeActionBusy('sell') }}
-          onPress={tradeButtonDisabled ? undefined : () => handleTrade('sell')}
+          accessibilityState={sellAccessibilityState}
+          onPress={tradeButtonDisabled ? undefined : handleSellPress}
           activateOnPressIn
           activateOnTouchStart
           unstable_pressDelay={0}
@@ -973,17 +1062,30 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
         >
           {/* Small "SELL" label in the corner, then the bid price. */}
           <View style={baseStyles.actionBtnHeader}>
-            <Text style={baseStyles.actionBtnLabelTitle}>{sellAction.displayLabel}</Text>
+            <Text style={baseStyles.actionBtnLabelTitle} maxFontSizeMultiplier={1.25}>{sellAction.displayLabel}</Text>
           </View>
           <ChartTradeButtonPriceText text={formattedBid} testID="chart-trade-sell-price-text" compact={compactPane} />
         </Pressable>
       </View>
 
-      {/* Lot box slot in the middle (narrower in compact mode). Memoized so 60 fps quote ticks never re-render the focused TextInput. */}
-      <View style={[baseStyles.actionLotSlot, compactPane && baseStyles.actionLotSlotCompact, themeStyles.actionLotSlot, { height: footerRowHeight }]}>
+      {/* Lot box slot in the middle (compact in narrow panes, continuously proportioned from container width otherwise). Memoized so 60 fps quote ticks never re-render the focused TextInput. */}
+      <View
+        style={[
+          baseStyles.actionLotSlot,
+          compactPane && baseStyles.actionLotSlotCompact,
+          proportionalLotSlotWidth !== null && {
+            width: proportionalLotSlotWidth,
+            minWidth: proportionalLotSlotWidth,
+            maxWidth: proportionalLotSlotWidth,
+          },
+          themeStyles.actionLotSlot,
+          { height: footerRowHeight },
+        ]}
+      >
         <ChartTradeLotSlotContent
           isDark={isDark}
           compactPane={compactPane}
+          narrowLotSlot={narrowLotSlot}
           isLotEditing={isLotEditing}
           hasLotValueEditor={hasLotValueEditor}
           hasLotPicker={typeof lotPickerAction === 'function'}
@@ -1010,24 +1112,10 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
       <View style={[baseStyles.actionButtonSlot, { backgroundColor: buyTileColor, height: footerRowHeight }]}>
         {/* BUY button: blue tile, same rules as SELL. */}
         <Pressable
-          style={[
-            baseStyles.actionBtn,
-            {
-              backgroundColor: buyTileColor,
-              borderWidth: 2,
-              borderColor: buyBusy ? 'rgba(255,255,255,0.55)' : 'transparent',
-              shadowColor: buyTileColor,
-              shadowOffset: { width: 0, height: 4 },
-              shadowOpacity: isDark ? 0 : 0.05,
-              shadowRadius: 8,
-              elevation: 0,
-            },
-            lotInvalid && baseStyles.actionBtnLotInvalid,
-            tradeButtonDisabled && baseStyles.chartTradeActionButtonDisabled,
-          ]}
+          style={buyActionBtnStyle}
           disabled={tradeButtonDisabled}
-          accessibilityState={{ disabled: tradeButtonDisabled, busy: isChartTradeActionBusy('buy') }}
-          onPress={tradeButtonDisabled ? undefined : () => handleTrade('buy')}
+          accessibilityState={buyAccessibilityState}
+          onPress={tradeButtonDisabled ? undefined : handleBuyPress}
           activateOnPressIn
           activateOnTouchStart
           unstable_pressDelay={0}
@@ -1038,7 +1126,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
         >
           {/* Small "BUY" label in the corner, then the ask price. */}
           <View style={baseStyles.actionBtnHeader}>
-            <Text style={baseStyles.actionBtnLabelTitle}>{buyAction.displayLabel}</Text>
+            <Text style={baseStyles.actionBtnLabelTitle} maxFontSizeMultiplier={1.25}>{buyAction.displayLabel}</Text>
           </View>
           <ChartTradeButtonPriceText text={formattedAsk} testID="chart-trade-buy-price-text" compact={compactPane} />
         </Pressable>

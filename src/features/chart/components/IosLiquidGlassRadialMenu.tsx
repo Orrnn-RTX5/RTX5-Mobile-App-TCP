@@ -260,23 +260,23 @@ export type IosLiquidGlassRadialMenuProps = Readonly<{
 
 type UnifiedRadialSlot =
   | Readonly<{
-      kind: 'timeframe';
-      slotIndex: number;
-      key: string;
-      angle: number;
-      width: number;
-      label: string;
-    }>
+    kind: 'timeframe';
+    slotIndex: number;
+    key: string;
+    angle: number;
+    width: number;
+    label: string;
+  }>
   | Readonly<{
-      kind: 'action';
-      slotIndex: number;
-      key: string;
-      angle: number;
-      boxSize: number;
-      label: string;
-      render: (color: string) => React.ReactNode;
-      onPress: () => void;
-    }>;
+    kind: 'action';
+    slotIndex: number;
+    key: string;
+    angle: number;
+    boxSize: number;
+    label: string;
+    render: (color: string) => React.ReactNode;
+    onPress: () => void;
+  }>;
 
 // Computes upright tangential rotation for timeframe labels around the dial.
 function getUprightRadialTextRotation(angleFromTop: number): string {
@@ -392,6 +392,9 @@ const RadialSlotView = memo(function RadialSlotView({
         {slot.kind === 'timeframe' ? (
           <Text
             numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+            maxFontSizeMultiplier={1.2}
             style={[
               styles.timeframeText,
               isDark ? styles.timeframeTextDark : styles.timeframeTextLight,
@@ -410,6 +413,9 @@ const RadialSlotView = memo(function RadialSlotView({
         {slot.kind === 'timeframe' ? (
           <Text
             numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+            maxFontSizeMultiplier={1.2}
             style={[
               styles.timeframeText,
               styles.timeframeTextActive,
@@ -562,12 +568,12 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
       .then((enabled) => {
         if (mounted) setReduceMotion(Boolean(enabled));
       })
-      .catch(() => {});
+      .catch(() => { });
     AccessibilityInfo.isReduceTransparencyEnabled?.()
       .then((enabled) => {
         if (mounted) setReduceTransparency(Boolean(enabled));
       })
-      .catch(() => {});
+      .catch(() => { });
 
     const motionSub = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
       setReduceMotion(Boolean(enabled));
@@ -749,8 +755,13 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
   const reduceMotionShared = useSharedValue(reduceMotion);
   const activeSlotIndexShared = useSharedValue(activeSlotIndex);
   const activeSlotAngleShared = useSharedValue(activeSlotAngle);
-  const slotAnglesShared = useSharedValue<number[]>(unifiedSlots.map((slot) => slot.angle));
-  const slotIsTimeframeShared = useSharedValue<number[]>(unifiedSlots.map((slot) => (slot.kind === 'timeframe' ? 1 : 0)));
+  const slotAngles = useMemo(() => unifiedSlots.map((slot) => slot.angle), [unifiedSlots]);
+  const slotIsTimeframe = useMemo(
+    () => unifiedSlots.map((slot) => (slot.kind === 'timeframe' ? 1 : 0)),
+    [unifiedSlots],
+  );
+  const slotAnglesShared = useSharedValue<number[]>(slotAngles);
+  const slotIsTimeframeShared = useSharedValue<number[]>(slotIsTimeframe);
 
   useEffect(() => {
     reduceMotionShared.value = reduceMotion;
@@ -762,9 +773,9 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
   }, [activeSlotAngle, activeSlotAngleShared, activeSlotIndex, activeSlotIndexShared]);
 
   useEffect(() => {
-    slotAnglesShared.value = unifiedSlots.map((slot) => slot.angle);
-    slotIsTimeframeShared.value = unifiedSlots.map((slot) => (slot.kind === 'timeframe' ? 1 : 0));
-  }, [slotAnglesShared, slotIsTimeframeShared, unifiedSlots]);
+    slotAnglesShared.value = slotAngles;
+    slotIsTimeframeShared.value = slotIsTimeframe;
+  }, [slotAngles, slotAnglesShared, slotIsTimeframe, slotIsTimeframeShared]);
 
   const unwrappedAngleRef = useRef(activeSlotAngle);
   const isTouchingRef = useRef(false);
@@ -1520,123 +1531,127 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
         testID="ios-liquid-glass-radial-menu"
         style={[styles.root, { width: size, height: size, borderRadius: outerRadius }]}
       >
-      {/* z0: Exact menubar frosted glass (`BlurView` 48/56 + `LinearGradient`) clipped strictly to
+        {/* z0: Exact menubar frosted glass (`BlurView` 48/56 + `LinearGradient`) clipped strictly to
           a perfectly smooth, normal circular hollow 36pt ring via `RNCMaskedView` (no wavy edges,
           no middle layer, no circumference outline lines, no vertical divider ticks). */}
-      {mode === 'masked-blur-ring' && NativeMaskedView ? (
-        <NativeMaskedView
-          pointerEvents="none"
-          testID="ios-radial-masked-blur-ring"
-          style={StyleSheet.absoluteFillObject}
-          maskElement={hollowRingMaskElement}
-        >
-          {/* Single stable content host so RNCMaskedView never re-indexes its mask child when blurReady flips. */}
-          <View pointerEvents="none" style={StyleSheet.absoluteFillObject}>
-            {blurReady ? (
-              <BlurView
-                tint={palette.blurTint}
-                intensity={palette.blurIntensity}
+        {mode === 'masked-blur-ring' && NativeMaskedView ? (
+          <NativeMaskedView
+            pointerEvents="none"
+            testID="ios-radial-masked-blur-ring"
+            style={StyleSheet.absoluteFillObject}
+            maskElement={hollowRingMaskElement}
+          >
+            {/* Single stable content host so RNCMaskedView never re-indexes its mask child when blurReady flips. */}
+            <View pointerEvents="none" style={StyleSheet.absoluteFillObject}>
+              {blurReady ? (
+                <BlurView
+                  tint={palette.blurTint}
+                  intensity={palette.blurIntensity}
+                  style={StyleSheet.absoluteFillObject}
+                />
+              ) : (
+                <View
+                  style={[
+                    StyleSheet.absoluteFillObject,
+                    { backgroundColor: palette.instantBackingBg },
+                  ]}
+                />
+              )}
+              <LinearGradient
+                colors={[palette.bodyGradient[0], palette.bodyGradient[1]]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
                 style={StyleSheet.absoluteFillObject}
               />
-            ) : (
-              <View
+            </View>
+          </NativeMaskedView>
+        ) : (
+          <Svg
+            pointerEvents="none"
+            testID={
+              mode === 'reduced-transparency'
+                ? 'ios-radial-reduced-transparency'
+                : mode === 'instant-backing'
+                  ? 'ios-radial-instant-backing'
+                  : 'ios-radial-hollow-ring'
+            }
+            width={size}
+            height={size}
+            viewBox={`0 0 ${size} ${size}`}
+            style={styles.hollowRingSvg}
+          >
+            <Defs>
+              <SvgLinearGradient id={bodyGradientId} x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor={palette.ringFallbackGradient[0]} />
+                <Stop offset="1" stopColor={palette.ringFallbackGradient[1]} />
+              </SvgLinearGradient>
+            </Defs>
+
+            {/* Hollow 36pt ring body only — zero pixels painted in the center aperture */}
+            <Circle
+              cx={center}
+              cy={center}
+              r={trackRadius}
+              stroke={
+                mode === 'reduced-transparency'
+                  ? palette.reducedTransparencyBg
+                  : mode === 'instant-backing'
+                    ? palette.instantBackingBg
+                    : `url(#${bodyGradientId})`
+              }
+              strokeWidth={ringWidth}
+              fill="none"
+            />
+          </Svg>
+        )}
+
+        {/* z1 & z2: Mount the gliding glass lens and 15 animated radial slots (45 useAnimatedStyle
+          worklets + 30 icon slots) only while visible; when hidden only the lightweight static
+          instant-backing SVG ring remains mounted for instant frame-0 showNow() reveal. */}
+        {visible ? (
+          <>
+            <Animated.View
+              pointerEvents="none"
+              testID="ios-radial-liquid-glass-lens"
+              style={[styles.lensContainer, unifiedLensAnimatedStyle]}
+            >
+              <Animated.View
                 style={[
-                  StyleSheet.absoluteFillObject,
-                  { backgroundColor: palette.instantBackingBg },
+                  styles.restingPillFill,
+                  { backgroundColor: palette.activePillBg },
+                  restingFillAnimatedStyle,
                 ]}
               />
-            )}
-            <LinearGradient
-              colors={[palette.bodyGradient[0], palette.bodyGradient[1]]}
-              start={{ x: 0.5, y: 0 }}
-              end={{ x: 0.5, y: 1 }}
-              style={StyleSheet.absoluteFillObject}
-            />
-          </View>
-        </NativeMaskedView>
-      ) : (
-        <Svg
-          pointerEvents="none"
-          testID={
-            mode === 'reduced-transparency'
-              ? 'ios-radial-reduced-transparency'
-              : mode === 'instant-backing'
-                ? 'ios-radial-instant-backing'
-                : 'ios-radial-hollow-ring'
-          }
-          width={size}
-          height={size}
-          viewBox={`0 0 ${size} ${size}`}
-          style={styles.hollowRingSvg}
-        >
-          <Defs>
-            <SvgLinearGradient id={bodyGradientId} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor={palette.ringFallbackGradient[0]} />
-              <Stop offset="1" stopColor={palette.ringFallbackGradient[1]} />
-            </SvgLinearGradient>
-          </Defs>
+              <Animated.View
+                style={[
+                  styles.dropletShell,
+                  {
+                    borderWidth: 0.75,
+                    borderColor: palette.lensEdgeBorder,
+                  },
+                  dropletShellAnimatedStyle,
+                ]}
+              />
+            </Animated.View>
 
-          {/* Hollow 36pt ring body only — zero pixels painted in the center aperture */}
-          <Circle
-            cx={center}
-            cy={center}
-            r={trackRadius}
-            stroke={
-              mode === 'reduced-transparency'
-                ? palette.reducedTransparencyBg
-                : mode === 'instant-backing'
-                  ? palette.instantBackingBg
-                  : `url(#${bodyGradientId})`
-            }
-            strokeWidth={ringWidth}
-            fill="none"
-          />
-        </Svg>
-      )}
-
-      {/* z1: Unified, always-mounted 120Hz radial Liquid Glass droplet & resting selection capsule —
-          exact menubar styling (clean uniform resting tint + 100% transparent crystal droplet with 0.75pt edge). */}
-      <Animated.View
-        pointerEvents="none"
-        testID="ios-radial-liquid-glass-lens"
-        style={[styles.lensContainer, unifiedLensAnimatedStyle]}
-      >
-        <Animated.View
-          style={[
-            styles.restingPillFill,
-            { backgroundColor: palette.activePillBg },
-            restingFillAnimatedStyle,
-          ]}
-        />
-        <Animated.View
-          style={[
-            styles.dropletShell,
-            {
-              borderWidth: 0.75,
-              borderColor: palette.lensEdgeBorder,
-            },
-            dropletShellAnimatedStyle,
-          ]}
-        />
-      </Animated.View>
-
-      {/* z2: All 15 radial slots ABOVE the gliding droplet (razor-sharp 120Hz magnification + active blue highlight) */}
-      <View pointerEvents="none" style={styles.slotsHost}>
-        {unifiedSlots.map((slot) => (
-          <RadialSlotView
-            key={slot.key}
-            slot={slot}
-            menuSize={size}
-            trackRadius={trackRadius}
-            mutedColor={mutedColor}
-            activeColor={activeColor}
-            isDark={isDark}
-            lensAngleDeg={lensAngleDeg}
-            lensProgress={lensProgress}
-            highlightedSlotShared={highlightedSlotShared}
-          />
-        ))}
-      </View>
+            <View pointerEvents="none" style={styles.slotsHost}>
+              {unifiedSlots.map((slot) => (
+                <RadialSlotView
+                  key={slot.key}
+                  slot={slot}
+                  menuSize={size}
+                  trackRadius={trackRadius}
+                  mutedColor={mutedColor}
+                  activeColor={activeColor}
+                  isDark={isDark}
+                  lensAngleDeg={lensAngleDeg}
+                  lensProgress={lensProgress}
+                  highlightedSlotShared={highlightedSlotShared}
+                />
+              ))}
+            </View>
+          </>
+        ) : null}
       </View>
     </GestureDetector>
   );

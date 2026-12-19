@@ -174,16 +174,29 @@ export class ReplayController {
    */
   trimMemory(reason: 'background' | 'memoryWarning' | 'manual' | 'tradeClose'): void {
     if (this.disposed || this.status === 'playing') return;
+    if (reason === 'background' || reason === 'memoryWarning') {
+      this.buffer?.cancelBackgroundPrefetch();
+    }
     const bufferBudget = reason === 'memoryWarning' ? 2_000 : 4_000;
     const renderedBudget = reason === 'memoryWarning' ? 1_500 : REPLAY_MAX_RENDERED_CANDLES;
     this.buffer?.trimToMemoryBudget(this.cursorSec, bufferBudget);
-    this.capRenderedCandles(renderedBudget);
+    this.capRenderedCandles(renderedBudget, reason === 'memoryWarning');
   }
 
-  private capRenderedCandles(maxBars = REPLAY_MAX_RENDERED_CANDLES): void {
+  private capRenderedCandles(maxBars = REPLAY_MAX_RENDERED_CANDLES, exact = false): void {
     const safeMax = Math.max(500, Math.floor(maxBars));
-    if (this.renderedCandles.length > safeMax) {
-      this.renderedCandles = this.renderedCandles.slice(-safeMax);
+    if (exact) {
+      if (this.renderedCandles.length > safeMax) {
+        this.renderedCandles = this.renderedCandles.slice(-safeMax);
+      }
+      return;
+    }
+    // Chunked front-trim: wait until renderedCandles exceeds cap + 256 (4,256), then trim
+    // down to 3,500 once so steady-state playback avoids per-step 4,000-ref array copies.
+    const trimThreshold = safeMax + 256;
+    if (this.renderedCandles.length > trimThreshold) {
+      const trimTarget = Math.max(500, Math.min(3_500, safeMax - 500));
+      this.renderedCandles = this.renderedCandles.slice(-trimTarget);
     }
   }
 
@@ -328,8 +341,13 @@ export class ReplayController {
     let executedSteps = 0;
     let reachedDataEnd = false;
     let nextCursor = this.cursorSec;
+    const catchupBudgetMs = 8;
+    const loopStartMs = this.nowMsProvider();
 
     for (let s = 0; s < stepsDue; s += 1) {
+      if (s > 0 && this.nowMsProvider() - loopStartMs >= catchupBudgetMs) {
+        break;
+      }
       const slice = this.buffer.getNextStepSlice(nextCursor, stepSec);
       if (slice.bars.length === 0) {
         if (slice.reachedDataEnd || this.buffer.isAtDataEnd()) {
@@ -353,7 +371,6 @@ export class ReplayController {
         this.boundaryOffsetSeconds,
       );
       this.renderedCandles = inc.candles;
-      this.capRenderedCandles();
       for (let i = 0; i < inc.changedBars.length; i += 1) {
         const bar = inc.changedBars[i];
         changedByTime.set(bar.time, bar);
@@ -366,6 +383,7 @@ export class ReplayController {
     }
 
     if (executedSteps > 0) {
+      this.capRenderedCandles();
       this.cursorSec = nextCursor;
       // Evaluate simulated broker on EVERY base bar in exact chronological order.
       this.callbacks.onStepBaseBars?.(allStepBaseBars);
@@ -851,7 +869,13 @@ export class ReplayController {
     if (this.disposed) return;
     this.stopTimer();
     this.resumeAfterBuffering = false;
+    // Cancel in-flight forward prefetch & retry timers so paused/backgrounded sessions
+    // do not keep hammering the network or waking JS timers.
+    this.buffer?.cancelBackgroundPrefetch();
     if (this.status === 'playing' || this.status === 'buffering') {
+      if (this.status === 'buffering') {
+        this.sessionEpoch += 1;
+      }
       this.status = 'paused';
       this.emitState();
     }

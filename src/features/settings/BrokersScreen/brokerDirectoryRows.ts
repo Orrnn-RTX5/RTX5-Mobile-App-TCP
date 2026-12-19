@@ -329,7 +329,24 @@ export function buildBrokerDirectoryRows(
     }
   }
 
-  return [...rowsByBrokerId.values()];
+  // Keep `row.id` unchanged when unique (preserving `srv-${id}` expectations),
+  // and disambiguate only on actual `id` collisions across merged directory sources.
+  const seenIds = new Set<string>();
+  return [...rowsByBrokerId.values()].map((row) => {
+    if (!seenIds.has(row.id)) {
+      seenIds.add(row.id);
+      return row;
+    }
+    const brokerKey = row.brokerId.trim().toLowerCase();
+    let candidateId = `${row.id}:${brokerKey}`;
+    let suffix = 2;
+    while (seenIds.has(candidateId)) {
+      candidateId = `${row.id}:${brokerKey}:${suffix}`;
+      suffix += 1;
+    }
+    seenIds.add(candidateId);
+    return { ...row, id: candidateId };
+  });
 }
 
 // Sorts broker rows alphabetically while keeping pinned brokers (e.g. MetaQuotes Ltd.) first.

@@ -12,13 +12,14 @@
 //   this screen from downloading and installing the fixed OTA update.
 // =============================================================================
 
-import React, { useEffect, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   AppState,
   Platform,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   View,
@@ -31,6 +32,52 @@ import {
   runOtaRecoveryUpdate,
   subscribeOtaRecovery,
 } from '../../utils/otaCrashRecovery';
+
+type RecoveryInsets = { top: number; bottom: number; left: number; right: number };
+
+type SafeAreaRecoveryModule = {
+  SafeAreaInsetsContext?: React.Context<RecoveryInsets | null>;
+  initialWindowMetrics?: { insets?: Partial<RecoveryInsets> } | null;
+};
+
+const FALLBACK_RECOVERY_INSETS_CONTEXT = React.createContext<RecoveryInsets | null>(null);
+const RECOVERY_PRESS_RETENTION_OFFSET = { top: 20, bottom: 20, left: 20, right: 20 } as const;
+const RECOVERY_ANDROID_RIPPLE = { color: 'rgba(148, 163, 184, 0.2)', foreground: true } as const;
+
+const OPTIONAL_SAFE_AREA_MODULE: SafeAreaRecoveryModule | null = (() => {
+  try {
+    // Optional safe-area read that never requires `<SafeAreaProvider>` (this bunker mounts
+    // before AppProviders in entry-classic.js and RootLayout early returns).
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('react-native-safe-area-context') as SafeAreaRecoveryModule;
+  } catch {
+    return null;
+  }
+})();
+
+function useRecoverySafeAreaInsets(): RecoveryInsets {
+  const contextInsets = React.useContext(
+    OPTIONAL_SAFE_AREA_MODULE?.SafeAreaInsetsContext ?? FALLBACK_RECOVERY_INSETS_CONTEXT,
+  );
+  const metricInsets = OPTIONAL_SAFE_AREA_MODULE?.initialWindowMetrics?.insets ?? null;
+  const resolved = contextInsets ?? metricInsets;
+
+  const androidStatusBarHeight =
+    Platform.OS === 'android' && typeof StatusBar.currentHeight === 'number' && Number.isFinite(StatusBar.currentHeight)
+      ? StatusBar.currentHeight
+      : 0;
+  const fallbackTop = Platform.OS === 'ios' ? 48 : Math.max(28, androidStatusBarHeight);
+  const fallbackBottom = Platform.OS === 'ios' ? 32 : 24;
+  const pickInset = (value: unknown, fallback: number): number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback;
+
+  return {
+    top: Math.max(fallbackTop, pickInset(resolved?.top, fallbackTop)),
+    bottom: Math.max(fallbackBottom, pickInset(resolved?.bottom, fallbackBottom)),
+    left: pickInset(resolved?.left, 0),
+    right: pickInset(resolved?.right, 0),
+  };
+}
 
 export function OtaSafeRecoveryScreen() {
   const recovery = useSyncExternalStore(
@@ -123,8 +170,19 @@ export function OtaSafeRecoveryScreen() {
             ? 'Check Again'
             : 'Check & Install Fix';
 
+  const insets = useRecoverySafeAreaInsets();
+  const rootSafePaddingStyle = useMemo(
+    () => ({
+      paddingTop: insets.top,
+      paddingBottom: insets.bottom,
+      paddingLeft: insets.left,
+      paddingRight: insets.right,
+    }),
+    [insets.bottom, insets.left, insets.right, insets.top],
+  );
+
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, rootSafePaddingStyle]}>
       <ScrollView
         contentContainerStyle={styles.container}
         keyboardShouldPersistTaps="always"
@@ -164,7 +222,10 @@ export function OtaSafeRecoveryScreen() {
             accessibilityRole="button"
             accessibilityState={{ disabled: isBusy, busy: isBusy }}
             disabled={isBusy}
-            hitSlop={12}
+            hitSlop={16}
+            pressRetentionOffset={RECOVERY_PRESS_RETENTION_OFFSET}
+            unstable_pressDelay={0}
+            android_ripple={!isBusy ? RECOVERY_ANDROID_RIPPLE : undefined}
             onPress={() => {
               void runOtaRecoveryUpdate();
             }}
@@ -181,7 +242,10 @@ export function OtaSafeRecoveryScreen() {
             accessibilityRole="button"
             accessibilityState={{ disabled: isBusy }}
             disabled={isBusy}
-            hitSlop={12}
+            hitSlop={16}
+            pressRetentionOffset={RECOVERY_PRESS_RETENTION_OFFSET}
+            unstable_pressDelay={0}
+            android_ripple={!isBusy ? RECOVERY_ANDROID_RIPPLE : undefined}
             onPress={dismissOtaSafeRecoveryAndContinue}
             style={({ pressed }) => [
               styles.secondaryButton,
@@ -201,8 +265,6 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#0a0c10',
-    paddingTop: Platform.OS === 'ios' ? 48 : 28,
-    paddingBottom: Platform.OS === 'ios' ? 32 : 20,
   },
   container: {
     flexGrow: 1,

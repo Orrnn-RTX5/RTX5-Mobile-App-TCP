@@ -102,20 +102,18 @@ export const ChartActionLaunchShell = memo(function ChartActionLaunchShell({
 
   // The header bar: back arrow on the left, title in the middle, an empty box on the right so the
   // title stays centred.
-  const bodySafeAreaStyle = Platform.OS === 'ios'
-    ? {
-        paddingLeft: 16 + insets.left,
-        paddingRight: 16 + insets.right,
-        paddingBottom: insets.bottom,
-      }
-    : undefined;
+  const bodySafeAreaStyle = {
+    paddingLeft: 16 + insets.left,
+    paddingRight: 16 + insets.right,
+    paddingBottom: insets.bottom,
+  };
 
   const header = (
     <View
       style={[
         styles.header,
-        { paddingTop: Math.max(insets.top, 0) + 8 },
-        Platform.OS === 'ios' && {
+        {
+          paddingTop: Math.max(insets.top, 0) + 8,
           paddingLeft: 16 + insets.left,
           paddingRight: 16 + insets.right,
         },
@@ -140,7 +138,7 @@ export const ChartActionLaunchShell = memo(function ChartActionLaunchShell({
 
       {/* Title. Objects shows only its name; the other pages add the symbol, like "Calculator ·
           EURUSD". */}
-      <Text style={styles.headerTitle} numberOfLines={1} adjustsFontSizeToFit>
+      <Text style={styles.headerTitle} numberOfLines={1} adjustsFontSizeToFit={Platform.OS === 'ios'}>
         {title}{destination === 'objects' || destination === 'indicators' ? '' : ` · ${displaySymbol}`}
       </Text>
 
@@ -498,14 +496,14 @@ function createChartActionShellStyles(T: ThemeColors, isDark: boolean) {
     rowLast: { borderBottomWidth: 0 },
 
     // Calculator: Buy/Sell switch, field labels, input fields and their text.
-    segmented: { height: 40, flexDirection: 'row', padding: 3, borderRadius: 8, backgroundColor: surface, marginBottom: 14 },
-    segment: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
+    segmented: { minHeight: 40, flexDirection: 'row', padding: 3, borderRadius: 8, backgroundColor: surface, marginBottom: 14 },
+    segment: { flex: 1, minHeight: 34, paddingVertical: 6, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
     segmentActive: { backgroundColor: isDark ? T.glass3 : '#EAF0F4' },
     segmentText: { color: T.textMuted, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium },
     segmentTextActive: { color: T.text, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.uiSemibold },
     fieldLabel: { color: T.textMuted, fontSize: FONT_SIZE.sm, marginTop: 9, marginBottom: 6 },
-    stepperField: { height: 46, paddingHorizontal: 14, borderRadius: 8, backgroundColor: surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    selectField: { height: 46, paddingHorizontal: 14, borderRadius: 8, backgroundColor: surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    stepperField: { minHeight: 46, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 8, backgroundColor: surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    selectField: { minHeight: 46, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 8, backgroundColor: surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     fieldValue: { color: T.text, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular },
     fieldPlaceholder: { color: T.textMuted, fontSize: FONT_SIZE.sm },
 

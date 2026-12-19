@@ -146,6 +146,8 @@ export class ReplayChunkBuffer {
   private inFlightForward: Promise<void> | null = null;
   private inFlightEarlier: Promise<ReplayCandle[]> | null = null;
   private abortController = new AbortController();
+  private prefetchAbortController = new AbortController();
+  private prefetchGeneration = 0;
   private disposed = false;
 
   constructor(options: ReplayChunkBufferOptions) {
@@ -214,10 +216,24 @@ export class ReplayChunkBuffer {
 
   dispose(): void {
     this.disposed = true;
+    this.prefetchGeneration += 1;
+    this.prefetchAbortController.abort();
     this.abortController.abort();
     this.inFlightForward = null;
     this.inFlightEarlier = null;
     this.bars = [];
+  }
+
+  /**
+   * Cancels any in-flight forward prefetch / retry timer (e.g. on pause() or app background)
+   * without disposing buffered bars so playback can resume cleanly later.
+   */
+  cancelBackgroundPrefetch(): void {
+    if (this.disposed) return;
+    this.prefetchGeneration += 1;
+    this.prefetchAbortController.abort();
+    this.prefetchAbortController = new AbortController();
+    this.inFlightForward = null;
   }
 
   /**
@@ -267,12 +283,22 @@ export class ReplayChunkBuffer {
     from?: number;
     to?: number;
     limit: number;
+    prefetchGeneration?: number;
+    prefetchSignal?: AbortSignal;
   }): Promise<ReplayCandle[]> {
     let lastError: unknown = null;
     const totalAttempts = 1 + this.retryDelaysMs.length;
+    const isPrefetchCancelled = () =>
+      (params.prefetchGeneration !== undefined &&
+        params.prefetchGeneration !== this.prefetchGeneration) ||
+      params.prefetchSignal?.aborted === true;
+    const effectiveSignal = params.prefetchSignal ?? this.abortController.signal;
 
     for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
       this.ensureActive();
+      if (isPrefetchCancelled()) {
+        throw createAbortError();
+      }
       try {
         const result = await this.fetcher.fetchCandles({
           symbol: this.symbol,
@@ -280,17 +306,25 @@ export class ReplayChunkBuffer {
           from: params.from,
           to: params.to,
           limit: Math.min(REPLAY_MAX_FETCH_LIMIT, Math.max(1, Math.floor(params.limit))),
-          signal: this.abortController.signal,
+          signal: effectiveSignal,
         });
         this.ensureActive();
+        if (isPrefetchCancelled()) {
+          throw createAbortError();
+        }
         return dedupeAndSortBars(result);
       } catch (error) {
-        if (this.disposed || this.abortController.signal.aborted || isAbortError(error)) {
+        if (
+          this.disposed ||
+          this.abortController.signal.aborted ||
+          isPrefetchCancelled() ||
+          isAbortError(error)
+        ) {
           throw createAbortError();
         }
         lastError = error;
         if (attempt < this.retryDelaysMs.length) {
-          await sleepAbortable(this.retryDelaysMs[attempt], this.abortController.signal);
+          await sleepAbortable(this.retryDelaysMs[attempt], effectiveSignal);
         }
       }
     }
@@ -581,6 +615,9 @@ export class ReplayChunkBuffer {
       }
     }
 
+    const prefetchGen = this.prefetchGeneration;
+    const prefetchSignal = this.prefetchAbortController.signal;
+
     const task = (async () => {
       const safeCursor = Math.floor(cursorSec);
       const nowSec = Math.floor(this.nowSecProvider());
@@ -608,11 +645,16 @@ export class ReplayChunkBuffer {
 
       while (windowStart <= nowSec && emptyWindows < this.maxEmptyForwardWindows) {
         this.ensureActive();
+        if (prefetchGen !== this.prefetchGeneration || prefetchSignal.aborted) {
+          throw createAbortError();
+        }
         const windowEnd = Math.min(nowSec, windowStart + this.windowSeconds);
         const fetched = await this.fetchWithRetry({
           from: windowStart,
           to: windowEnd,
           limit: fetchLimit,
+          prefetchGeneration: prefetchGen,
+          prefetchSignal,
         });
 
         const strictlyNew = fetched.filter(

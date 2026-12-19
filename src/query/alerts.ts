@@ -100,8 +100,12 @@ export function useAlertsQuery(options: PollingQueryOptions = {}) {
     // Gate network activity on the computed `enabled` flag.
     enabled,
 
+    // Keep fetched alerts fresh just under the 30s poll cadence to avoid redundant mount refetches.
+    staleTime: 25_000,
+
     // Poll every 30 seconds while enabled (unless overridden by the caller).
     refetchInterval: resolvePollingRefetchInterval(enabled, 30_000, options.refetchInterval),
+    refetchIntervalInBackground: false,
   });
 }
 
@@ -125,6 +129,9 @@ export function useCreateAlertMutation() {
 
   // Return the mutation hook for creating a price alert.
   return useMutation({
+    // Non-idempotent POST: never retry automatically.
+    retry: false,
+
     // Run the POST request inside the session-bound guard so a mid-flight account switch rejects stale writes.
     mutationFn: (payload: CreateAlertPayload) => runSessionBoundQuery(
       cacheNamespace,
@@ -159,6 +166,9 @@ export function useDeleteAlertMutation() {
 
   // Return the mutation hook for deleting a price alert by numeric ID.
   return useMutation({
+    // Non-idempotent DELETE: never retry automatically.
+    retry: false,
+
     // Run the DELETE request inside the session-bound guard.
     mutationFn: (id: number) => runSessionBoundQuery(
       cacheNamespace,

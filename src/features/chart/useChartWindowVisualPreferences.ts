@@ -35,26 +35,101 @@ export type {
   ChartWindowVisualPreferencesByPane,
 } from './chartWindowVisualPreferences';
 
-// Writes one window's settings into the saved settings store in one step. The nested objects are
-// copied so the store never shares an object with the window copy.
+// Shallowly compares two plain preference records so unchanged nested objects keep their
+// existing reference identity in the Zustand store and `useShallow` / `React.memo` consumers bail.
+const areShallowEqualPreferenceRecords = <T extends object>(
+  left: T,
+  right: T,
+): boolean => {
+  if (left === right) {
+    return true;
+  }
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftRecord);
+  const rightKeys = Object.keys(rightRecord);
+  if (leftKeys.length !== rightKeys.length) {
+    return false;
+  }
+  for (let i = 0; i < leftKeys.length; i += 1) {
+    const key = leftKeys[i];
+    if (leftRecord[key] !== rightRecord[key]) {
+      return false;
+    }
+  }
+  return true;
+};
+
+type MutableChartWindowVisualPreferencesPatch = {
+  -readonly [K in keyof ChartWindowVisualPreferences]?: ChartWindowVisualPreferences[K];
+};
+
+// Writes only the changed settings of one window into the saved settings store in one step.
+// Nested objects are shallowly compared first so unchanged sub-objects preserve their identity,
+// while changed sub-objects are copied so the store never shares an object with the window copy.
 const applyChartWindowVisualPreferences = (
   preferences: ChartWindowVisualPreferences,
 ) => {
-  useUserPreferences.setState({
-    chartVisualType: preferences.chartVisualType,
-    chartColors: { ...preferences.chartColors },
-    chartColorScheme: preferences.chartColorScheme,
-    chartDisplay: { ...preferences.chartDisplay },
-    chartViewportShowVolumePane: preferences.chartViewportShowVolumePane,
-    chartViewportShowDrawingToolbar: preferences.chartViewportShowDrawingToolbar,
-    chartOneClickPanelAtBottom: preferences.chartOneClickPanelAtBottom,
-    chartVerticalScrollingLocked: preferences.chartVerticalScrollingLocked,
-    chartAutoScaleEnabled: preferences.chartAutoScaleEnabled,
-    chartLockAll: preferences.chartLockAll,
-    chartHideAll: preferences.chartHideAll,
-    chartShowOnChart: { ...preferences.chartShowOnChart },
-    priceSource: preferences.priceSource,
-  });
+  const current = useUserPreferences.getState();
+  const patch: MutableChartWindowVisualPreferencesPatch = {};
+  let hasChanges = false;
+
+  if (current.chartVisualType !== preferences.chartVisualType) {
+    patch.chartVisualType = preferences.chartVisualType;
+    hasChanges = true;
+  }
+  if (!areShallowEqualPreferenceRecords(current.chartColors, preferences.chartColors)) {
+    patch.chartColors = { ...preferences.chartColors };
+    hasChanges = true;
+  }
+  if (current.chartColorScheme !== preferences.chartColorScheme) {
+    patch.chartColorScheme = preferences.chartColorScheme;
+    hasChanges = true;
+  }
+  if (!areShallowEqualPreferenceRecords(current.chartDisplay, preferences.chartDisplay)) {
+    patch.chartDisplay = { ...preferences.chartDisplay };
+    hasChanges = true;
+  }
+  if (current.chartViewportShowVolumePane !== preferences.chartViewportShowVolumePane) {
+    patch.chartViewportShowVolumePane = preferences.chartViewportShowVolumePane;
+    hasChanges = true;
+  }
+  if (current.chartViewportShowDrawingToolbar !== preferences.chartViewportShowDrawingToolbar) {
+    patch.chartViewportShowDrawingToolbar = preferences.chartViewportShowDrawingToolbar;
+    hasChanges = true;
+  }
+  if (current.chartOneClickPanelAtBottom !== preferences.chartOneClickPanelAtBottom) {
+    patch.chartOneClickPanelAtBottom = preferences.chartOneClickPanelAtBottom;
+    hasChanges = true;
+  }
+  if (current.chartVerticalScrollingLocked !== preferences.chartVerticalScrollingLocked) {
+    patch.chartVerticalScrollingLocked = preferences.chartVerticalScrollingLocked;
+    hasChanges = true;
+  }
+  if (current.chartAutoScaleEnabled !== preferences.chartAutoScaleEnabled) {
+    patch.chartAutoScaleEnabled = preferences.chartAutoScaleEnabled;
+    hasChanges = true;
+  }
+  if (current.chartLockAll !== preferences.chartLockAll) {
+    patch.chartLockAll = preferences.chartLockAll;
+    hasChanges = true;
+  }
+  if (current.chartHideAll !== preferences.chartHideAll) {
+    patch.chartHideAll = preferences.chartHideAll;
+    hasChanges = true;
+  }
+  if (!areShallowEqualPreferenceRecords(current.chartShowOnChart, preferences.chartShowOnChart)) {
+    patch.chartShowOnChart = { ...preferences.chartShowOnChart };
+    hasChanges = true;
+  }
+  if (current.priceSource !== preferences.priceSource) {
+    patch.priceSource = preferences.priceSource;
+    hasChanges = true;
+  }
+
+  if (hasChanges) {
+    useUserPreferences.setState(patch);
+  }
 };
 
 // Keeps per-window look settings for the split chart and returns them, looked up by window id.

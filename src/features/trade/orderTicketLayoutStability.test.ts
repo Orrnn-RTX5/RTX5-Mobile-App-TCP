@@ -30,6 +30,7 @@ function view(style: string): string {
 }
 
 const makeStyles = findNode(node => ts.isFunctionDeclaration(node) && node.name?.text === 'makeStyles').getText(source);
+const createOrderTicketStyles = findNode(node => ts.isFunctionDeclaration(node) && node.name?.text === 'createOrderTicketStyles').getText(source);
 const anchor = view('tradeFeedbackAnchor'), actions = view('execRow');
 const availability = source.text.slice(source.text.indexOf('const tradeActionDisabled ='), source.text.indexOf('const tradeButtonActions:'));
 
@@ -38,7 +39,7 @@ type Element = { type: string; props: any; children: any[] };
 function render(markup: string, receipt: unknown, pending: string | null, isDark: boolean) {
   let snapshot = receipt ? [receipt] : [];
   const controller = { getSnapshot: () => snapshot, dismiss: () => { snapshot = []; } };
-  const code = `${makeStyles}; const styles = makeStyles(theme, isDark); ${availability} (${markup});`;
+  const code = `${createOrderTicketStyles}; ${makeStyles}; const styles = makeStyles(theme, isDark); ${availability} (${markup});`;
   const tree = runInNewContext(ts.transpileModule(code, { compilerOptions: {
     target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, jsxFactory: 'h',
   } }).outputText, {

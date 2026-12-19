@@ -34,9 +34,11 @@
  *
  * SAFETY NOTE:
  *   Every patch checks for its `RTX5-MOBILE-B` marker before writing, so
- *   running this script multiple times is safe (idempotent). If a target
- *   file or snippet is missing (future Reanimated version), the script logs
- *   a warning, skips that file, and still exits 0 so installs never break.
+ *   running this script multiple times is safe (idempotent). By default, any
+ *   missing file or drifted snippet FAILS LOUDLY (non-zero exit) so a future
+ *   Reanimated upgrade cannot silently re-arm the native SIGSEGV crash.
+ *   Set `RTX5_ALLOW_REANIMATED_PATCH_SKIP=1` only when intentionally auditing
+ *   a Reanimated upgrade.
  */
 
 const fs = require('node:fs');
@@ -369,32 +371,56 @@ function patchNativeProxyKt(source) {
 // File runner (only when executed directly, never on import by tests).
 // ---------------------------------------------------------------------------
 
+const ALLOW_SKIP_VALUES = new Set(['1', 'true', 'yes']);
+
+function isSkipModeEnabled(env = process.env) {
+  return ALLOW_SKIP_VALUES.has(
+    String(env.RTX5_ALLOW_REANIMATED_PATCH_SKIP ?? '').trim().toLowerCase(),
+  );
+}
+
 // Reads one target file, applies its transform, writes only on a real diff,
-// and logs a clear line per file. Missing/changed files warn and skip.
-function patchFileOnce(absolutePath, label, transform) {
+// and logs a clear line per file. Fails loudly in non-skip mode when a target
+// file is missing or its expected snippet drifted so RTX5-MOBILE-B cannot
+// silently regress after a Reanimated upgrade.
+function patchFileOnce(absolutePath, label, transform, options = {}) {
+  const allowSkip = Boolean(options.allowSkip);
   if (!fs.existsSync(absolutePath)) {
-    console.warn(`[postinstall] Reanimated teardown patch skipped (missing file): ${label}`);
-    return;
+    const message = `Reanimated teardown patch failed (missing file): ${label} (${absolutePath})`;
+    if (allowSkip) {
+      console.warn(`[postinstall] ${message} — skipped via RTX5_ALLOW_REANIMATED_PATCH_SKIP.`);
+      return { ok: true, skipped: true };
+    }
+    console.error(`[postinstall] ERROR: ${message}`);
+    return { ok: false, error: message };
   }
   const source = fs.readFileSync(absolutePath, 'utf8');
   const eol = source.includes('\r\n') ? '\r\n' : '\n';
+  const normalizedSource = source.replace(/\r\n/g, '\n');
   let patched;
   try {
-    patched = transform(source.replace(/\r\n/g, '\n'));
+    patched = transform(normalizedSource);
   } catch (error) {
-    console.warn(`[postinstall] Reanimated teardown patch skipped for ${label}: ${error.message}`);
-    return;
+    const message = `Reanimated teardown patch failed for ${label}: ${error.message}`;
+    if (allowSkip) {
+      console.warn(`[postinstall] ${message} — skipped via RTX5_ALLOW_REANIMATED_PATCH_SKIP.`);
+      return { ok: true, skipped: true };
+    }
+    console.error(`[postinstall] ERROR: ${message}`);
+    return { ok: false, error: message };
   }
-  if (patched === source.replace(/\r\n/g, '\n')) {
+  if (patched === normalizedSource) {
     console.log(`[postinstall] Reanimated teardown patch already applied: ${label}`);
-    return;
+    return { ok: true, changed: false };
   }
   fs.writeFileSync(absolutePath, eol === '\r\n' ? patched.replace(/\n/g, '\r\n') : patched);
   console.log(`[postinstall] Patched Reanimated Android teardown (${label}) for RTX5-MOBILE-B.`);
+  return { ok: true, changed: true };
 }
 
 // Resolve the installed Reanimated package root and patch all eight targets.
 function runMain() {
+  const allowSkip = isSkipModeEnabled();
   let reanimatedRoot;
   try {
     reanimatedRoot = path.dirname(
@@ -404,46 +430,66 @@ function runMain() {
     reanimatedRoot = path.join(projectRoot, 'node_modules', 'react-native-reanimated');
   }
   const androidMain = path.join(reanimatedRoot, 'android', 'src', 'main');
-  patchFileOnce(
-    path.join(androidMain, 'cpp', 'reanimated', 'android', 'NativeProxy.cpp'),
-    'NativeProxy.cpp invalidateCpp order',
-    patchNativeProxyCpp,
-  );
-  patchFileOnce(
-    path.join(androidMain, 'java', 'com', 'swmansion', 'reanimated', 'NativeProxy.kt'),
-    'NativeProxy.kt invalidate cleanup',
-    patchNativeProxyKt,
-  );
-  patchFileOnce(
-    path.join(androidMain, 'java', 'com', 'swmansion', 'reanimated', 'nativeProxy', 'SensorSetter.kt'),
-    'SensorSetter resetNative',
-    patchSensorSetter,
-  );
-  patchFileOnce(
-    path.join(androidMain, 'java', 'com', 'swmansion', 'reanimated', 'keyboard', 'KeyboardWorkletWrapper.kt'),
-    'KeyboardWorkletWrapper resetNative',
-    patchKeyboardWorkletWrapper,
-  );
-  patchFileOnce(
-    path.join(androidMain, 'java', 'com', 'swmansion', 'reanimated', 'sensor', 'ReanimatedSensor.kt'),
-    'ReanimatedSensor cancel resetNative',
-    patchReanimatedSensor,
-  );
-  patchFileOnce(
-    path.join(androidMain, 'java', 'com', 'swmansion', 'reanimated', 'sensor', 'ReanimatedSensorContainer.kt'),
-    'ReanimatedSensorContainer unregisterAll',
-    patchReanimatedSensorContainer,
-  );
-  patchFileOnce(
-    path.join(androidMain, 'java', 'com', 'swmansion', 'reanimated', 'sensor', 'ReanimatedSensorListener.kt'),
-    'ReanimatedSensorListener safeSensorSetter',
-    patchReanimatedSensorListener,
-  );
-  patchFileOnce(
-    path.join(androidMain, 'java', 'com', 'swmansion', 'reanimated', 'keyboard', 'KeyboardAnimationManager.kt'),
-    'KeyboardAnimationManager unsubscribeAll',
-    patchKeyboardAnimationManager,
-  );
+  const targets = [
+    [
+      path.join(androidMain, 'cpp', 'reanimated', 'android', 'NativeProxy.cpp'),
+      'NativeProxy.cpp invalidateCpp order',
+      patchNativeProxyCpp,
+    ],
+    [
+      path.join(androidMain, 'java', 'com', 'swmansion', 'reanimated', 'NativeProxy.kt'),
+      'NativeProxy.kt invalidate cleanup',
+      patchNativeProxyKt,
+    ],
+    [
+      path.join(androidMain, 'java', 'com', 'swmansion', 'reanimated', 'nativeProxy', 'SensorSetter.kt'),
+      'SensorSetter resetNative',
+      patchSensorSetter,
+    ],
+    [
+      path.join(androidMain, 'java', 'com', 'swmansion', 'reanimated', 'keyboard', 'KeyboardWorkletWrapper.kt'),
+      'KeyboardWorkletWrapper resetNative',
+      patchKeyboardWorkletWrapper,
+    ],
+    [
+      path.join(androidMain, 'java', 'com', 'swmansion', 'reanimated', 'sensor', 'ReanimatedSensor.kt'),
+      'ReanimatedSensor cancel resetNative',
+      patchReanimatedSensor,
+    ],
+    [
+      path.join(androidMain, 'java', 'com', 'swmansion', 'reanimated', 'sensor', 'ReanimatedSensorContainer.kt'),
+      'ReanimatedSensorContainer unregisterAll',
+      patchReanimatedSensorContainer,
+    ],
+    [
+      path.join(androidMain, 'java', 'com', 'swmansion', 'reanimated', 'sensor', 'ReanimatedSensorListener.kt'),
+      'ReanimatedSensorListener safeSensorSetter',
+      patchReanimatedSensorListener,
+    ],
+    [
+      path.join(androidMain, 'java', 'com', 'swmansion', 'reanimated', 'keyboard', 'KeyboardAnimationManager.kt'),
+      'KeyboardAnimationManager unsubscribeAll',
+      patchKeyboardAnimationManager,
+    ],
+  ];
+
+  const failures = [];
+  for (const [targetPath, label, transform] of targets) {
+    const result = patchFileOnce(targetPath, label, transform, { allowSkip });
+    if (!result.ok) {
+      failures.push(result.error);
+    }
+  }
+
+  if (failures.length > 0) {
+    console.error(
+      `[postinstall] FATAL: ${failures.length} Reanimated Android teardown patch target(s) failed to match. ` +
+      'Refusing to succeed silently because missing RTX5-MOBILE-B patches re-arm native SIGSEGV crashes. ' +
+      'Update scripts/patch-reanimated-android-teardown.js for the installed react-native-reanimated version ' +
+      '(or set RTX5_ALLOW_REANIMATED_PATCH_SKIP=1 temporarily while auditing an upgrade).',
+    );
+    process.exit(1);
+  }
 }
 
 if (require.main === module) {
@@ -459,4 +505,6 @@ module.exports = {
   patchReanimatedSensorListener,
   patchKeyboardAnimationManager,
   patchNativeProxyKt,
+  patchFileOnce,
+  isSkipModeEnabled,
 };

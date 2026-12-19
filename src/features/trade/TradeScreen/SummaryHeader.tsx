@@ -30,9 +30,7 @@ import { useLiveSymbolQuotes } from '../../../query/websocket';
 import {
   buildTradeAccountSummary,
   resolveRenderableTradeAccountSummary,
-  resolveTradeEquityFloatingPnl,
-  resolveTradeFloatingPnl,
-  resolveTradeUsedMargin,
+  resolveTradeLivePositionMetrics,
   resolveUnhydratedTotalSwap,
 } from '../accountSummary';
 import type { TradeAccountSummary } from '../accountSummary';
@@ -85,7 +83,19 @@ const EMPTY_TRADE_ACCOUNT_SUMMARY: TradeAccountSummary = resolveRenderableTradeA
  */
 const TradeAccountSummaryContext = React.createContext<TradeAccountSummary>(EMPTY_TRADE_ACCOUNT_SUMMARY);
 
-function SummaryMetricRow({ label, currency, value, s, T }: { label: string; currency?: string; value: string; s: TradeScreenStyles; T: ThemeColors }) {
+const SummaryMetricRow = React.memo(function SummaryMetricRow({
+  label,
+  currency,
+  value,
+  s,
+  T,
+}: {
+  label: string;
+  currency?: string;
+  value: string;
+  s: TradeScreenStyles;
+  T: ThemeColors;
+}) {
   return (
     <View style={s.summaryMetricRow}>
       <Text numberOfLines={1} style={[s.summaryMetricLabel, { color: T.textMuted }]}>
@@ -95,7 +105,7 @@ function SummaryMetricRow({ label, currency, value, s, T }: { label: string; cur
       <Text numberOfLines={1} style={[s.summaryMetricValue, { color: T.text }]}>{value}</Text>
     </View>
   );
-}
+});
 
 const LiveUnrealizedPnLHeader = React.memo(({ account, s, T, isDark, detailsVisible, hasOpenPositions, onToggleDetails, iosStickyHero = false }: { account: TradeAccountSummary; s: TradeScreenStyles; T: ThemeColors; isDark: boolean; detailsVisible: boolean; hasOpenPositions: boolean; onToggleDetails: () => void; iosStickyHero?: boolean }) => {
   const { t } = useTranslation();
@@ -158,7 +168,17 @@ const LiveUnrealizedPnLHeader = React.memo(({ account, s, T, isDark, detailsVisi
       </FastPressable>
     </View>
   );
-});
+}, (prev, next) => (
+  prev.account.floating === next.account.floating &&
+  prev.account.currency === next.account.currency &&
+  prev.s === next.s &&
+  prev.T === next.T &&
+  prev.isDark === next.isDark &&
+  prev.detailsVisible === next.detailsVisible &&
+  prev.hasOpenPositions === next.hasOpenPositions &&
+  prev.onToggleDetails === next.onToggleDetails &&
+  prev.iosStickyHero === next.iosStickyHero
+));
 
 /**
  * Scrolling half of the Trade summary: the account breakdown card plus the
@@ -655,17 +675,18 @@ export const useTradeLiveAccountSummary = ({
 
     const accountCurrency = normalizedSummary.currency || liveAcc.currency;
     const unhydratedTotalSwap = resolveUnhydratedTotalSwap(normalizedSummary);
-    const floating = resolveTradeFloatingPnl(normalizedSummary.floating, livePositions, hydratedLogin, resolvedLogin, liveQuotes, unhydratedTotalSwap, accountCurrency);
-    const equityFloating = resolveTradeEquityFloatingPnl(normalizedSummary.floating, livePositions, hydratedLogin, resolvedLogin, liveQuotes, unhydratedTotalSwap, accountCurrency);
-    const margin = resolveTradeUsedMargin(
-      normalizedSummary.margin,
-      tradingAccount?.margin,
-      livePositions,
+    const { floating, equityFloating, margin } = resolveTradeLivePositionMetrics({
+      summaryFloating: normalizedSummary.floating,
+      summaryMargin: normalizedSummary.margin,
+      fallbackAccountMargin: tradingAccount?.margin,
+      positions: livePositions,
       hydratedLogin,
-      resolvedLogin,
-      liveQuotes,
-      accountLeverage,
-    );
+      activeLogin: resolvedLogin,
+      quotesBySymbol: liveQuotes,
+      leverage: accountLeverage,
+      summaryTotalSwap: unhydratedTotalSwap,
+      accountCurrency,
+    });
 
     return resolveRenderableTradeAccountSummary(normalizedSummary, floating, margin, equityFloating);
   }, [accountLeverage, hydratedLogin, liveAcc, livePositions, liveQuotes, resolvedLogin, restTradingAccount, selectedTradingAccount, tradingAccount]);
@@ -724,7 +745,7 @@ export const TradeSummaryHeader = React.memo(({
     resolvedLogin,
     active,
     restAccountSummary,
-    quoteCommitIntervalMs: Platform.OS === 'ios' ? 33 : 0,
+    quoteCommitIntervalMs: 33,
   });
 
   // Keep the Animated.View style and layout callback referentially stable across live P/L ticks

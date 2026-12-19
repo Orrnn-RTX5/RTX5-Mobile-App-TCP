@@ -13,7 +13,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -415,13 +415,19 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
         <View style={styles.headerRightSpacer} />
       </View>
 
-      <ScrollView
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={Platform.OS === 'ios'}
         style={styles.flex}
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="always"
-        canCancelContentTouches={Platform.OS === 'ios'}
-        showsVerticalScrollIndicator={false}
       >
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="always"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          canCancelContentTouches={Platform.OS === 'ios'}
+          showsVerticalScrollIndicator={false}
+        >
         <Text style={styles.sectionLabel}>{t('BIOMETRIC ACCESS')}</Text>
         <View style={styles.card}>
           <View style={styles.row}>
@@ -619,7 +625,8 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
             />
           </View>
         </View>
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </Screen>
   );
 });

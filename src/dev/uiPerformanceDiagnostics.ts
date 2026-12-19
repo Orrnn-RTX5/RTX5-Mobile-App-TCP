@@ -43,7 +43,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 // AppState tells us whether the app is in front ('active') or in the background.
 // NativeEventSubscription is the type of the handle we get back when we start
 // listening; we call .remove() on it to stop listening.
-import { AppState, type NativeEventSubscription } from 'react-native';
+import { AppState, type AppStateStatus, type NativeEventSubscription } from 'react-native';
 
 // React hooks: useEffect runs code after a component appears or changes;
 // useRef keeps a value between renders without causing a new render.
@@ -51,7 +51,7 @@ import { useEffect, useRef } from 'react';
 
 // zustand: a small library for shared state (a "store") that any component
 // can read.
-import { create } from 'zustand';
+import { create, type StoreApi, type UseBoundStore } from 'zustand';
 
 // Pure helpers from the helpers file: building, grading and trimming samples.
 import {
@@ -157,43 +157,71 @@ let persistenceFlushTimer: ReturnType<typeof setTimeout> | null = null;
 // The save that is running right now (null when none is running):
 let persistenceFlushInFlight: Promise<void> | null = null;
 
-// The store itself. create(...) builds it. Inside, `set` changes values, and
-// every component that reads a changed value is drawn again.
-// A component reads it like this:
-//   const samples = useUiPerformanceDiagnostics((state) => state.samples);
-// (scheduleUiPerformanceSnapshotPersist is written further down. That is fine:
-// a "function" declaration can be used before the line where it is written.)
-export const useUiPerformanceDiagnostics = create<UiPerformanceDiagnosticsState>((set) => ({
-  // Starting values.
+// Static zero-overhead stub used in production builds (`!DEV_ENABLED`) so
+// release bundles never instantiate a Zustand store or touch AsyncStorage.
+type UiPerformanceDiagnosticsStore = UseBoundStore<StoreApi<UiPerformanceDiagnosticsState>>;
+
+const EMPTY_SAMPLES: UiPerformanceSample[] = [];
+const NOOP = () => {};
+
+const PROD_DIAGNOSTICS_STATE: UiPerformanceDiagnosticsState = {
   enabled: false,
-  hasHydrated: false,
-  samples: [],
+  hasHydrated: true,
+  samples: EMPTY_SAMPLES,
+  clearSamples: NOOP,
+  recordSample: NOOP,
+  setEnabled: NOOP,
+  setHasHydrated: NOOP,
+};
 
-  // Delete all samples, then save the empty list right away.
-  clearSamples: () => {
-    set({ samples: [] });
-    scheduleUiPerformanceSnapshotPersist(true);
-  },
+function createProdDiagnosticsStub(): UiPerformanceDiagnosticsStore {
+  const useStub = (<T = UiPerformanceDiagnosticsState>(
+    selector?: (state: UiPerformanceDiagnosticsState) => T,
+  ) => (selector ? selector(PROD_DIAGNOSTICS_STATE) : PROD_DIAGNOSTICS_STATE)) as UiPerformanceDiagnosticsStore;
 
-  // Put the new sample at the FRONT of the list (newest first) and cut the
-  // list to 80. Then save later (after 2 seconds), not right away.
-  recordSample: (sample) => {
-    set((state) => ({
-      samples: trimUiPerformanceSamples([sample, ...state.samples], SAMPLE_LIMIT),
-    }));
+  useStub.getState = () => PROD_DIAGNOSTICS_STATE;
+  useStub.getInitialState = () => PROD_DIAGNOSTICS_STATE;
+  useStub.setState = NOOP;
+  useStub.subscribe = () => NOOP;
+  return useStub;
+}
 
-    scheduleUiPerformanceSnapshotPersist(false);
-  },
+// The store itself. In development builds, create(...) builds the real Zustand
+// store; in production builds (`!DEV_ENABLED`), export the zero-overhead stub
+// without allocating a Zustand store or scheduling AsyncStorage persistence.
+export const useUiPerformanceDiagnostics: UiPerformanceDiagnosticsStore = DEV_ENABLED
+  ? create<UiPerformanceDiagnosticsState>((set) => ({
+      // Starting values.
+      enabled: false,
+      hasHydrated: false,
+      samples: [],
 
-  // Switch recording on or off, then save right away.
-  setEnabled: (enabled) => {
-    set({ enabled });
-    scheduleUiPerformanceSnapshotPersist(true);
-  },
+      // Delete all samples, then save the empty list right away.
+      clearSamples: () => {
+        set({ samples: [] });
+        scheduleUiPerformanceSnapshotPersist(true);
+      },
 
-  // Mark that loading the saved data is finished.
-  setHasHydrated: (hydrated) => set({ hasHydrated: hydrated }),
-}));
+      // Put the new sample at the FRONT of the list (newest first) and cut the
+      // list to 80. Then save later (after 2 seconds), not right away.
+      recordSample: (sample) => {
+        set((state) => ({
+          samples: trimUiPerformanceSamples([sample, ...state.samples], SAMPLE_LIMIT),
+        }));
+
+        scheduleUiPerformanceSnapshotPersist(false);
+      },
+
+      // Switch recording on or off, then save right away.
+      setEnabled: (enabled) => {
+        set({ enabled });
+        scheduleUiPerformanceSnapshotPersist(true);
+      },
+
+      // Mark that loading the saved data is finished.
+      setHasHydrated: (hydrated) => set({ hasHydrated: hydrated }),
+    }))
+  : createProdDiagnosticsStub();
 
 // Old names, kept so that older code still works.
 export const useUiInteractionDiagnostics = useUiPerformanceDiagnostics;
@@ -430,8 +458,8 @@ export function traceUiInteraction(
   action: () => void,
   options: UiTraceOptions = {},
 ) {
-  // Recording is off: just run the action and stop.
-  if (!shouldCaptureUiDiagnostics()) {
+  // Release build or recording off: just run the action with zero overhead.
+  if (!DEV_ENABLED || !shouldCaptureUiDiagnostics()) {
     action();
     return;
   }
@@ -461,8 +489,8 @@ export function traceUiInteraction(
  * Called by QuotesWebSocketService.ts and ChartScreen.native.tsx.
  */
 export function recordUiFeedGap(label: string, gapMs: number, context?: string) {
-  // Recording is off: do nothing.
-  if (!shouldCaptureUiDiagnostics()) {
+  // Release build or recording off: zero-overhead no-op.
+  if (!DEV_ENABLED || !shouldCaptureUiDiagnostics()) {
     return;
   }
 
@@ -505,8 +533,8 @@ let uiStallAppStateSubscription: NativeEventSubscription | null = null;
 // When the timer last ticked (or when the app state last changed).
 let uiStallLastTickAtMs = 0;
 
-// The latest app state: 'active' (in front), 'background' or 'inactive'.
-let uiStallAppState = AppState.currentState;
+// The latest app state: initialized lazily inside startUiStallWatchdog (DEV only).
+let uiStallAppState: AppStateStatus = 'active';
 
 // A second listener (see SECTION 6) that saves the samples when the app
 // leaves the front.
@@ -610,11 +638,19 @@ function stopUiStallWatchdog() {
  * Note: nothing calls this hook today (checked 2026-11-12).
  */
 export function useUiPerformanceDiagnosticsRuntime(pathname: string) {
+  // Release build: skip hooks, effects, and navigation trace scheduling entirely.
+  // (`DEV_ENABLED` is a bundle-time constant, so this branch never changes per render.)
+  if (!DEV_ENABLED) {
+    return;
+  }
+
   // Remembers the previous path between renders (null before the first run).
+  // eslint-disable-next-line react-hooks/rules-of-hooks
   const previousPathRef = useRef<string | null>(null);
 
   // Effect 1: runs once, when the component that uses this hook first appears.
   // (The empty list [] at the end means "run only once".)
+  // eslint-disable-next-line react-hooks/rules-of-hooks
   useEffect(() => {
     // Release build: do nothing.
     if (!DEV_ENABLED) {
@@ -644,6 +680,7 @@ export function useUiPerformanceDiagnosticsRuntime(pathname: string) {
   }, []);
 
   // Effect 2: runs every time `pathname` changes (a screen change).
+  // eslint-disable-next-line react-hooks/rules-of-hooks
   useEffect(() => {
     const previousPath = previousPathRef.current;
 

@@ -99,14 +99,17 @@ test('foreground tab switches never collapse Android chart canvases to 1x1 while
   }
 });
 
-test('ChartScreen and LiveChartPreview preserve foreground Android GPU layer and avoid aggressive canvas collapse on tab blur', () => {
+test('ChartScreen and LiveChartPreview keep androidLayerType="none" (7905666263 MediaTek RenderThread SIGSEGV fix) and avoid aggressive canvas collapse on tab blur', () => {
   const chartNative = readRepoFile('src/features/chart/ChartScreen.native.tsx');
   const previewNative = readRepoFile('src/features/chart/preview/LiveChartPreview.native.tsx');
 
-  // Foreground tab switches keep hardware layer intact and release only when app backgrounds.
-  assert.match(chartNative, /androidLayerType=\{isAppForeground \? 'hardware' : 'none'\}/);
+  // Always keep View.LAYER_TYPE_NONE on Android so Chromium uses HWUI's direct DrawGL GPU path
+  // without extra offscreen FBO allocation or MediaTek RenderThread glDeleteTextures SIGSEGV (7905666263).
+  assert.match(chartNative, /androidLayerType="none"/);
   assert.doesNotMatch(chartNative, /androidLayerType=\{chartRuntimeActive && isAppForeground/);
-  assert.match(previewNative, /androidLayerType=\{appForeground \? 'hardware' : 'none'\}/);
+  assert.doesNotMatch(chartNative, /androidLayerType=\{isAppForeground \? 'hardware' : 'none'\}/);
+  assert.match(previewNative, /androidLayerType="none"/);
+  assert.doesNotMatch(previewNative, /androidLayerType=\{appForeground \? 'hardware' : 'none'\}/);
 
   // Tab blur uses light trim (false) instead of aggressive Android collapse, and clearCache runs only on aggressive trims.
   assert.match(chartNative, /trimChartWebViewMemoryRef\.current\(false\);/);

@@ -179,10 +179,33 @@ export function compactInlineCss(css: string): string {
 }
 
 /**
+ * Marker prepended at build time by `scripts/babel-plugin-minify-webview-strings.js`
+ * when `<style>` and `<script>` blocks have already been minified via `esbuild`.
+ */
+export const PRECOMPACTED_WEBVIEW_HTML_MARKER = '<!--RTX5_PRECOMPACTED-->';
+
+/**
+ * O(1) check for build-time precompacted WebView HTML (inspects only the leading
+ * 64 characters so we never scan a multi-hundred-KB document).
+ */
+export function isPrecompactedWebViewHtml(html: string): boolean {
+  if (html.startsWith(PRECOMPACTED_WEBVIEW_HTML_MARKER)) {
+    return true;
+  }
+  return html.slice(0, 64).includes(PRECOMPACTED_WEBVIEW_HTML_MARKER);
+}
+
+/**
  * Compacts inline `<script>` and `<style>` blocks inside a self-contained
  * WebView HTML document while keeping HTML tags and script semantics identical.
+ *
+ * Returns immediately in O(1) with zero allocations when the input was already
+ * pre-minified at build time (`<!--RTX5_PRECOMPACTED-->`).
  */
 export function compactWebViewHtml(html: string): string {
+  if (isPrecompactedWebViewHtml(html)) {
+    return html;
+  }
   return html
     .replace(/<style([^>]*)>([\s\S]*?)<\/style>/gi, (_match, attrs: string, css: string) => (
       `<style${attrs}>${compactInlineCss(css)}</style>`

@@ -97,6 +97,7 @@ function harness() {
     '../trade/modifyPositionCoordinator':{getModifyPositionTicketState:()=>({mutationInFlight:false,phase:'idle'}),subscribeModifyPositionTicket:()=>()=>{}},
     './chartOverlays/symbolUtils':{normalizeChartOverlaySymbol:(symbol:string)=>symbol},
     './chartOverlays/positionStopDragKeys':{parseChartPositionStopDragKey},
+    '../bar-replay/liveOrderGuard':{assertLiveOrdersAllowed:()=>{}},
   };
 
   // Compile the hook to plain JavaScript and run it. An import with no fake fails at once.

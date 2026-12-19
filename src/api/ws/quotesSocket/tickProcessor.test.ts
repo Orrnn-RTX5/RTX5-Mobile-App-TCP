@@ -368,13 +368,12 @@ test('row-only delivery skips unused store payload copies while staged ticks ret
     stage = true;
     assert.equal(processTick(bridge, raw), true);
 
-    // The raw message was copied once ...
-    assert.equal(metadataReads, 1);
+    // Staging writes normalized fields directly without cloning un-normalized raw properties.
+    assert.equal(metadataReads, 0, 'staging must not spread-clone arbitrary raw properties');
 
-    // ... and the waiting record keeps the extra field, the prices, the
+    // ... and the waiting record keeps the normalized prices, the
     // transport and the batch high and low.
     const pending = bridge.pendingUpdates.get('EURUSD');
-    assert.equal(pending.brokerMetadata, 'retained');
     assert.equal(pending.bid, 1.2); assert.equal(pending.ask, 1.3);
     assert.equal(pending.transport, 'websocket');
     assert.equal(pending.bidHigh, 1.2); assert.equal(pending.bidLow, 1.2);

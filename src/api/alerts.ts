@@ -158,10 +158,16 @@ export function mapPriceAlertList(body: unknown): PriceAlert[] {
       ? (body as { data: unknown[] }).data
       : [];
 
-  // Map each row and filter out any null (malformed) entries
-  return rows
-    .map(mapPriceAlert)
-    .filter((alert): alert is PriceAlert => alert !== null);
+  // Map each row, filter out malformed entries, and deduplicate by alert ID.
+  const seenIds = new Set<number>();
+  const alerts: PriceAlert[] = [];
+  for (const row of rows) {
+    const alert = mapPriceAlert(row);
+    if (!alert || seenIds.has(alert.id)) continue;
+    seenIds.add(alert.id);
+    alerts.push(alert);
+  }
+  return alerts;
 }
 
 /** Builds the POST body with only the contract keys. */

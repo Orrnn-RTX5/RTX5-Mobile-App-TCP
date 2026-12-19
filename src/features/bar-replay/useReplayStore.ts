@@ -443,6 +443,14 @@ export const useReplayStore = create<ReplayStoreState>((set, get) => {
     currentDrawingsRevision: number,
   ): Partial<ReplayStoreState> | null => {
     if (!activeDrawingManager || cursorSec === null) return null;
+    // O(log B) boundary short-circuit: skip full visibility recomputation & signature scan
+    // whenever the cursor has not crossed any precomputed drawing anchor timestamp.
+    if (
+      lastVisibleDrawingSig !== '' &&
+      activeDrawingManager.isCursorInCachedVisibilityBucket(cursorSec)
+    ) {
+      return null;
+    }
     const visible = activeDrawingManager.getVisibleDrawingsAtCursor(cursorSec);
     const nextSig = computeDrawingsSignature(visible);
     if (nextSig === lastVisibleDrawingSig) {

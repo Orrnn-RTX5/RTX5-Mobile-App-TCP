@@ -89,17 +89,30 @@ export const HeaderGatewayPingBadge = memo(function HeaderGatewayPingBadge({
   const isFocused = useSafeNavigationFocused(active);
   const appForeground = useAppForeground();
   const isLiveActive = isFocused && appForeground;
-  const [now, setNow] = useState(Date.now);
+  const [expiryTick, setExpiryTick] = useState(0);
 
   // Activate battery-safe 3 s `/api/tcp-client/status` polling + NetInfo/AppState only while focused and foregrounded.
   useTcpStatusPoller({ enabled: isLiveActive });
 
-  const isOnline = useConnectionTelemetryStore((s) => (isLiveActive ? s.isOnline : true));
-  const connectionState = useConnectionTelemetryStore((s) => (isLiveActive ? s.connectionState : 'connected'));
-  const tcpStatus = useConnectionTelemetryStore((s) => (isLiveActive ? s.tcpStatus : null));
-  const tcpStatusFetchedAt = useConnectionTelemetryStore((s) => (isLiveActive ? s.tcpStatusFetchedAt : 0));
-  const wsLastLatencyMs = useConnectionTelemetryStore((s) => (isLiveActive ? s.wsLastLatencyMs : 0));
-  const wsLatencyMeasuredAt = useConnectionTelemetryStore((s) => (isLiveActive ? s.wsLatencyMeasuredAt : 0));
+  // Narrow store subscription to a single primitive display string (`"offline"` or
+  // `"<valueText>|<healthyFlag>"`) so 3 s TCP polls and WS pongs with identical
+  // formatted RTT text bail out at Zustand's Object.is check without re-rendering.
+  const telemetryDisplayKey = useConnectionTelemetryStore((s) => {
+    if (!isLiveActive) return 'idle';
+    if (!s.isOnline || s.connectionState === 'offline') return 'offline';
+    const sampleNow = Math.max(expiryTick, Date.now(), s.tcpStatusFetchedAt ?? 0, s.wsLatencyMeasuredAt ?? 0);
+    const { latencyMs } = resolveDisplayedRttMs({
+      connectionState: s.connectionState,
+      now: sampleNow,
+      tcpStatus: s.tcpStatus,
+      tcpStatusFetchedAt: s.tcpStatusFetchedAt,
+      wsLastLatencyMs: s.wsLastLatencyMs,
+      wsLatencyMeasuredAt: s.wsLatencyMeasuredAt,
+    });
+    if (latencyMs === null) return '--|0';
+    return `${formatWireLatency(latencyMs)}|${isHealthyRtt(latencyMs) ? 1 : 0}`;
+  });
+
   const subscribeNetwork = useCallback(
     (listener: () => void) => (isLiveActive ? subscribeNetworkQuality(listener) : () => {}),
     [isLiveActive],
@@ -113,57 +126,58 @@ export const HeaderGatewayPingBadge = memo(function HeaderGatewayPingBadge({
     getNetworkOffline,
     getNetworkOffline,
   );
-  const isOffline = !isOnline || connectionState === 'offline' || networkOffline;
+  const isOffline = telemetryDisplayKey === 'offline' || networkOffline;
 
-  // Derive the effective evaluation clock directly during render so fresh RTT
-  // samples and tab refocuses never trigger a redundant second render via effect.
-  const sampleNow = isLiveActive
-    ? Math.max(now, Date.now(), tcpStatusFetchedAt ?? 0, wsLatencyMeasuredAt ?? 0)
-    : now;
-
-  // Schedule a single exact-expiry timeout only when a fresh RTT sample could age out.
+  // Imperatively track a single exact-expiry timeout via store subscription so fresh
+  // RTT samples reset the staleness deadline without triggering React re-renders.
   // Defers briefly during active iOS scrolling so ScrollView/Chart gestures see zero renders.
   useEffect(() => {
     if (!isLiveActive) return;
-    const delayMs = computeNextRttExpiryDelayMs({
-      connectionState,
-      now: sampleNow,
-      tcpStatus,
-      tcpStatusFetchedAt,
-      wsLastLatencyMs,
-      wsLatencyMeasuredAt,
-    });
-    if (delayMs === null) return;
 
     let retryId: ReturnType<typeof setTimeout> | null = null;
-    const scheduleTick = (waitMs: number) => {
-      retryId = setTimeout(() => {
-        if (Platform.OS === 'ios' && isIosScrollPaused()) {
-          scheduleTick(1_000);
-          return;
-        }
-        setNow(Date.now());
-      }, waitMs);
+    const clearScheduled = () => {
+      if (retryId !== null) {
+        clearTimeout(retryId);
+        retryId = null;
+      }
     };
 
-    scheduleTick(delayMs);
-    return () => {
-      if (retryId !== null) clearTimeout(retryId);
-    };
-  }, [isLiveActive, connectionState, now, tcpStatus, tcpStatusFetchedAt, wsLastLatencyMs, wsLatencyMeasuredAt]);
-
-  const { latencyMs } = useMemo(
-    () =>
-      resolveDisplayedRttMs({
-        connectionState,
+    const armExpiryTimer = () => {
+      clearScheduled();
+      const s = useConnectionTelemetryStore.getState();
+      const sampleNow = Math.max(Date.now(), s.tcpStatusFetchedAt ?? 0, s.wsLatencyMeasuredAt ?? 0);
+      const delayMs = computeNextRttExpiryDelayMs({
+        connectionState: s.connectionState,
         now: sampleNow,
-        tcpStatus,
-        tcpStatusFetchedAt,
-        wsLastLatencyMs,
-        wsLatencyMeasuredAt,
-      }),
-    [connectionState, sampleNow, tcpStatus, tcpStatusFetchedAt, wsLastLatencyMs, wsLatencyMeasuredAt],
-  );
+        tcpStatus: s.tcpStatus,
+        tcpStatusFetchedAt: s.tcpStatusFetchedAt,
+        wsLastLatencyMs: s.wsLastLatencyMs,
+        wsLatencyMeasuredAt: s.wsLatencyMeasuredAt,
+      });
+      if (delayMs === null) return;
+
+      const scheduleTick = (waitMs: number) => {
+        retryId = setTimeout(() => {
+          retryId = null;
+          if (Platform.OS === 'ios' && isIosScrollPaused()) {
+            scheduleTick(1_000);
+            return;
+          }
+          setExpiryTick(Date.now());
+        }, waitMs);
+      };
+
+      scheduleTick(delayMs);
+    };
+
+    armExpiryTimer();
+    const unsubscribe = useConnectionTelemetryStore.subscribe(armExpiryTimer);
+
+    return () => {
+      unsubscribe();
+      clearScheduled();
+    };
+  }, [isLiveActive, expiryTick]);
 
   if (isOffline) {
     const offlineDotColor = isDark ? '#F59E0B' : '#D97706';
@@ -186,10 +200,12 @@ export const HeaderGatewayPingBadge = memo(function HeaderGatewayPingBadge({
     );
   }
 
-  const valueText = latencyMs === null ? '--' : formatWireLatency(latencyMs);
-  const valueColor = latencyMs === null
+  const sepIdx = telemetryDisplayKey.indexOf('|');
+  const valueText = sepIdx >= 0 ? telemetryDisplayKey.slice(0, sepIdx) : '--';
+  const isHealthy = sepIdx >= 0 && telemetryDisplayKey.slice(sepIdx + 1) === '1';
+  const valueColor = valueText === '--'
     ? T.textMuted
-    : isHealthyRtt(latencyMs)
+    : isHealthy
       ? (isDark ? '#4ADE80' : '#16A34A')
       : (isDark ? '#FACC15' : '#CA8A04');
 

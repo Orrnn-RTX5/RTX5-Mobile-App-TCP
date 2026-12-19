@@ -44,10 +44,28 @@ import { ActionSheet } from '../../ui/components/ActionSheet';
 import type { DemoBrokerOption } from './demoBrokerOptions';
 import { DEFAULT_PHONE_COUNTRY, PHONE_COUNTRIES, phoneCountrySearchDetails } from './phoneCountries';
 import { useAutofillHighlightReset } from './autofillHighlightReset';
-import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 const DEMO_AUTOFILL_FIELDS = ['email', 'password', 'confirmation', 'investorPassword'] as const;
 type DemoAutofillField = (typeof DEMO_AUTOFILL_FIELDS)[number];
+const FALLBACK_CARET_BLINK_MS = 530;
+const REGISTER_GRADIENT_COLORS = ['#1597FF', '#006DFF'] as const;
+const GRADIENT_START = { x: 0, y: 0 } as const;
+const GRADIENT_END = { x: 1, y: 1 } as const;
+const STRENGTH_LEVELS = [0, 1, 2, 3] as const;
+
+// Isolated 530 ms blink leaf so Android empty-shield caret blinking never
+// re-renders the entire DemoAccountScreen form.
+function DemoFallbackCaret({ style }: { style: any }) {
+  const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    setVisible(true);
+    const interval = setInterval(() => {
+      setVisible(prev => !prev);
+    }, FALLBACK_CARET_BLINK_MS);
+    return () => clearInterval(interval);
+  }, []);
+  return visible ? <View pointerEvents="none" style={style} /> : null;
+}
 
 // Canonical RTX5 legal document URLs opened externally when the active broker
 // config does not supply custom HTTPS legal links.
@@ -65,7 +83,7 @@ type Props = {
   onNameChange: (value: string) => void; onEmailChange: (value: string) => void; onPhoneChange: (value: string) => void;
   onPasswordChange: (value: string) => void; onConfirmationChange: (value: string) => void;
   onInvestorPasswordChange: (value: string) => void;
-  brokerName: string; leverage?: number; initialBalance?: number | string; currency?: string; explanation?: string; error?: string; retryMessage?: string;
+  brokerName: string; leverage?: number; initialBalance?: number | string; currency?: string; explanation?: string; error?: string; retryMessage?: React.ReactNode;
   brokerId: string; brokerOptions: readonly DemoBrokerOption[]; onSelectBroker: (brokerId: string) => void;
   busy: boolean; hydrating: boolean; disabled: boolean;
   termsUrl?: unknown; privacyUrl?: unknown; recoveryUrl?: unknown;
@@ -80,7 +98,7 @@ type Props = {
 };
 
 /** Previous Demo Account presentation, driven by the shared authentication coordinator. */
-export function DemoAccountScreen(props: Props) {
+function DemoAccountScreenInner(props: Props) {
   const T = useTheme();
   const isDark = useThemeMode() === 'dark';
   const insets = useSafeAreaInsets();
@@ -88,8 +106,14 @@ export function DemoAccountScreen(props: Props) {
   const { t } = useTranslation();
   const [keyboardVisible, setKeyboardVisible] = useState(false);
 
-  // Build responsive styles whenever theme, viewport size, font scale, or keyboard state changes.
-  const styles = useMemo(() => makeDemoAccountStyles(T, isDark, insets, width, fontScale, keyboardVisible), [T, isDark, insets, width, fontScale, keyboardVisible]);
+  // Build responsive styles whenever theme, viewport size, or font scale changes.
+  // Keyboard visibility applies a single style-array padding override instead of
+  // rebuilding the entire StyleSheet on every keyboard show/hide.
+  const styles = useMemo(() => makeDemoAccountStyles(T, isDark, insets, width, fontScale), [T, isDark, insets, width, fontScale]);
+  const keyboardScrollStyle = useMemo(
+    () => ({ paddingBottom: (Platform.OS === 'android' ? 220 : 120) + insets.bottom }),
+    [insets.bottom],
+  );
 
   // Local visibility toggles and immediate refs mirroring password inputs so
   // rapid autofill followed by a Register tap validates the newest characters.
@@ -270,10 +294,20 @@ export function DemoAccountScreen(props: Props) {
         ? visible ? 'Hide confirm master password' : 'Show confirm master password'
         : visible ? 'Hide master password' : 'Show master password';
 
-    // Score password strength on 4 checks: 8+ chars, letters, digits, and special symbols.
-    const strength = value ? [value.length >= 8, /[A-Za-z]/.test(value), /[0-9]/.test(value), /[^A-Za-z0-9]/.test(value)].filter(Boolean).length : 0;
-    const passwordValid = value.length >= 8 && /[A-Za-z]/.test(value) && /[0-9]/.test(value);
-    const strengthColor = !strength ? '#64748B' : passwordValid ? '#22C55E' : strength >= 2 ? '#F59E0B' : '#EF4444';
+    // Score password strength on 4 checks ONLY for password fields (not name/email/confirmation).
+    const isPasswordStrengthField = key === 'password' || key === 'investorPassword';
+    let strength = 0;
+    let passwordValid = false;
+    let strengthColor = '#64748B';
+    if (isPasswordStrengthField && value) {
+      const hasLength = value.length >= 8;
+      const hasLetter = /[A-Za-z]/.test(value);
+      const hasDigit = /[0-9]/.test(value);
+      const hasSymbol = /[^A-Za-z0-9]/.test(value);
+      strength = (hasLength ? 1 : 0) + (hasLetter ? 1 : 0) + (hasDigit ? 1 : 0) + (hasSymbol ? 1 : 0);
+      passwordValid = hasLength && hasLetter && hasDigit;
+      strengthColor = passwordValid ? '#22C55E' : strength >= 2 ? '#F59E0B' : '#EF4444';
+    }
 
     const isCredentialField =
       key === 'email' || key === 'password' || key === 'confirmation' || key === 'investorPassword';
@@ -286,14 +320,14 @@ export function DemoAccountScreen(props: Props) {
         <Text style={styles.inputLabel}>{t(label)}{key === 'investorPassword' ? <Text style={styles.inputOptionalLabel}> ({t('optional')})</Text> : null}</Text>
         <View style={styles.inputShell}>
           <Ionicons name={icon} size={21} color={iconColor} style={styles.inputRowIcon} />
-          <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+          <View style={styles.inputFlexWrap}>
             {isCredentialField && autofillReset.isFieldShielded(key) ? (
-              <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 0, right: 0, color: T.textMuted, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium }}>
+              <Text pointerEvents="none" numberOfLines={1} style={styles.shieldPlaceholder}>
                 {t(placeholder)}
               </Text>
             ) : null}
             {isCredentialField && autofillReset.showFieldFallbackCaret(key) ? (
-              <View pointerEvents="none" style={{ position: 'absolute', left: 1, width: 2, height: 22, borderRadius: 1, backgroundColor: accentColor }} />
+              <DemoFallbackCaret style={styles.fallbackCaret} />
             ) : null}
             <TextInput
               key={isCredentialField ? autofillReset.getFieldKey(key) : undefined}
@@ -328,8 +362,8 @@ export function DemoAccountScreen(props: Props) {
             <Ionicons name={visible ? 'eye-off-outline' : 'eye-outline'} size={21} color={iconColor} />
           </Pressable> : null}
         </View>
-        {key === 'password' || key === 'investorPassword' ? <>
-          <View style={styles.passwordStrengthRow}>{[0, 1, 2, 3].map(level => <View key={level} style={[styles.passwordStrengthBar, level < strength && { backgroundColor: strengthColor }]} />)}</View>
+        {isPasswordStrengthField ? <>
+          <View style={styles.passwordStrengthRow}>{STRENGTH_LEVELS.map(level => <View key={level} style={[styles.passwordStrengthBar, level < strength && { backgroundColor: strengthColor }]} />)}</View>
           <Text style={styles.passwordStrengthText}>{t('Password strength:')} <Text style={{ color: strengthColor }}>{value ? t(passwordValid ? 'Strong' : strength >= 2 ? 'Medium' : 'Weak') : ''}</Text></Text>
         </> : null}
       </View>
@@ -375,10 +409,10 @@ export function DemoAccountScreen(props: Props) {
       <Text accessibilityRole="header" style={styles.headerTitle} numberOfLines={1}>Demo Account</Text>
       <View style={styles.headerRightSpacer} />
     </View>
-    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-      <ScrollView ref={scroll} style={styles.scrollViewport} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} showsVerticalScrollIndicator keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
+    <KeyboardAvoidingView style={styles.container} behavior="padding">
+      <ScrollView ref={scroll} style={styles.scrollViewport} contentContainerStyle={keyboardVisible ? [styles.scrollContent, keyboardScrollStyle] : styles.scrollContent} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} showsVerticalScrollIndicator keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
         <View style={styles.formContainer}>
-          {props.explanation ? <Text style={[styles.passwordStrengthText, { marginBottom: 14 }]}>{props.explanation}</Text> : null}
+          {props.explanation ? <Text style={[styles.passwordStrengthText, styles.explanationText]}>{props.explanation}</Text> : null}
           {field('firstName', 'First name', 'Enter first name', firstName, value => { if (formError) setFormError(''); firstNameValue.current = value; setFirstName(value); props.onNameChange(`${value} ${lastNameValue.current}`.trim()); }, 'person-outline')}
           {field('lastName', 'Last name', 'Enter last name', lastName, value => { if (formError) setFormError(''); lastNameValue.current = value; setLastName(value); props.onNameChange(`${firstNameValue.current} ${value}`.trim()); }, 'id-card-outline')}
           {field('email', 'Email', 'Enter email address', props.email, props.onEmailChange, 'mail-outline')}
@@ -429,9 +463,9 @@ export function DemoAccountScreen(props: Props) {
             <Text style={styles.termsText}>{t('I agree to the')}{' '}{legalLink('Terms and Conditions', termsUrl)} {t('and')} {legalLink('Privacy Policy', privacyUrl)}.</Text>
           </View>
           {props.error || formError ? <View style={[styles.inlineStatus, styles.inlineStatusError]}><Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.inlineStatusText}>{props.error || formError}</Text></View> : null}
-          {props.retryMessage ? <Text accessibilityLiveRegion="polite" style={[styles.passwordStrengthText, { marginBottom: 12 }]}>{props.retryMessage}</Text> : null}
+          {props.retryMessage ? <Text accessibilityLiveRegion="polite" style={[styles.passwordStrengthText, styles.retryText]}>{props.retryMessage}</Text> : null}
           <Pressable accessibilityRole="button" accessibilityLabel={t('Register demo account')} accessibilityState={{ disabled, busy: props.busy }} disabled={disabled} onPress={requestRegistration} style={({ pressed }) => [styles.registerBtn, disabled && styles.registerBtnDisabled, pressed && !disabled && styles.registerBtnPressed]}>
-            <LinearGradient colors={['#1597FF', '#006DFF']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.registerGradient}>
+            <LinearGradient colors={REGISTER_GRADIENT_COLORS} start={GRADIENT_START} end={GRADIENT_END} style={styles.registerGradient}>
               {props.busy ? <ActivityIndicator accessibilityLabel={t(props.hydrating ? 'Loading account and trading policy' : 'Submitting authentication')} color="#fff" /> : null}
               <Text style={styles.registerBtnText}>{t(props.busy ? props.hydrating ? 'Loading account…' : 'Submitting…' : 'Register a demo account')}</Text>
             </LinearGradient>
@@ -451,3 +485,8 @@ export function DemoAccountScreen(props: Props) {
       instantOpen entryMotion="instant" immediateHostHideOnClose runActionAfterClose={false} detent="large" deferOffscreenActions actions={countryActions} />}
   </View>;
 }
+
+export const DemoAccountScreen =
+  typeof React.memo === 'function'
+    ? React.memo(DemoAccountScreenInner)
+    : DemoAccountScreenInner;

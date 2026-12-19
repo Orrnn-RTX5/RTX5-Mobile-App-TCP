@@ -89,6 +89,9 @@ function loadLiveQuotesSandbox() {
       isIosScrollPaused: () => false,
       subscribeIosScrollPause: () => () => {},
     },
+    '../../utils/currencyConversion': {
+      registerConversionQuotesReader: () => () => {},
+    },
     './quoteSnapshotContinuity': continuity,
     './liveQuoteSnapshot': snapshots,
   };

@@ -34,7 +34,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Keyboard, Modal } from 'react-native';
-const GUEST_MODAL_ORIENTATIONS: Array<'portrait' | 'portrait-upside-down' | 'landscape' | 'landscape-left' | 'landscape-right'> = ['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right'];
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
 import { router, usePathname } from 'expo-router';
 import { useBrokerDirectory } from '../../query/broker';
@@ -74,6 +73,14 @@ import { resolveStartupGuestBroker } from './startupGuestBroker';
 import { hideBrokersLaunch } from '../settings/brokersLaunchController';
 import { ActionSheet } from '../../ui/components/ActionSheet';
 
+const GUEST_MODAL_ORIENTATIONS: Array<'portrait' | 'portrait-upside-down' | 'landscape' | 'landscape-left' | 'landscape-right'> = [
+  'portrait',
+  'portrait-upside-down',
+  'landscape',
+  'landscape-left',
+  'landscape-right',
+];
+
 // Dismisses the keyboard on the next visual frame so POST /auth/login leaves
 // the device on Frame 0 instead of stalling behind UIKit's keyboard animation.
 const scheduleGuestAuthKeyboardDismiss = () => {
@@ -102,6 +109,22 @@ function releaseLaunchCoversAfterPresented() {
   releaseLoginAccountLaunchCoverAfterPresented();
 }
 
+const SAVED_PASSWORD_LOOKUP_DEBOUNCE_MS = 300;
+
+// Isolated 1-second countdown leaf so rate-limit ticks never re-render the
+// surrounding 888-line GuestFlowHost or active Login/Demo form.
+function GuestAuthRetryText({ retryAt }: { retryAt: number }) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!retryAt) return;
+    return scheduleAuthRetryCountdown(retryAt, setNow);
+  }, [retryAt]);
+
+  const remaining = Math.ceil((retryAt - now) / 1000);
+  return remaining > 0 ? <>{`Try again in ${remaining} seconds.`}</> : null;
+}
+
 // Main root host component that coordinates guest broker selection, login,
 // demo signup, and the shared full-screen authentication dialog.
 export function GuestFlowHost() {
@@ -121,7 +144,10 @@ export function GuestFlowHost() {
   const directoryNeeded = visible || brokerPickerVisible || (!isLoggedIn && !context);
   const directory = useBrokerDirectory(directoryNeeded);
   const demoBrokerOptions = useMemo(() => getDemoBrokerOptions(directory.data), [directory.data]);
-  const selectedDemoBroker = demoBrokerOptions.find(broker => broker.brokerId === flow.context?.brokerId);
+  const selectedDemoBroker = useMemo(
+    () => demoBrokerOptions.find(broker => broker.brokerId === flow.context?.brokerId),
+    [demoBrokerOptions, flow.context?.brokerId],
+  );
 
   // Form inputs (backed by immediate refs for instant autofill), broker config,
   // error messages, rate-limit retry timer, and broker-picker sheet visibility.
@@ -137,13 +163,14 @@ export function GuestFlowHost() {
   const pickerRequest = brokerPickerRequest.current;
   const startupBrokerSelectionAttempted = useRef(false);
   const failedGuestBrokersRef = useRef(new Set<string>());
-  const [retryAt, setRetryAt] = useState(0); const [now, setNow] = useState(Date.now());
+  const [retryAt, setRetryAt] = useState(0);
   const [rateForm, setRateForm] = useState<'login' | 'demo'>('demo');
   const [ambiguous, setAmbiguous] = useState(false);
   const [remember, setRemember, rememberValue] = useImmediateField(true);
   const userEditedIdentityRef = useRef(false);
   const userEditedPasswordRef = useRef(false);
   const autoFilledLoginRef = useRef('');
+  const savedPasswordCacheRef = useRef<Map<string, string | null>>(new Map());
   const previousContextBrokerKeyRef = useRef('');
   const loginVariant = useRef<'login' | 'broker'>('login');
   if (flow.screen === 'choice') loginVariant.current = flow.variant ?? 'broker';
@@ -447,10 +474,19 @@ export function GuestFlowHost() {
     return () => controller.abort();
   }, [context, directory.data, isLoggedIn, visible]);
 
-  // Run the once-per-second retry countdown while the auth dialog is showing a rate limit.
+  // Clear expired rate-limit deadlines with one expiry timer instead of ticking
+  // host state every second; the live seconds text lives in GuestAuthRetryText.
   useEffect(() => {
     if (!retryAt || !visible) return;
-    return scheduleAuthRetryCountdown(retryAt, setNow);
+    const remainingMs = retryAt - Date.now();
+    if (remainingMs <= 0) {
+      setRetryAt(0);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setRetryAt(0);
+    }, remainingMs + 20);
+    return () => clearTimeout(timer);
   }, [retryAt, visible]);
 
   const demoAllowed = isDemoRegistrationEnabled(config);
@@ -491,15 +527,23 @@ export function GuestFlowHost() {
     return () => { cancelled = true; };
   }, [isLoginFormOpen, activeLoginBrokerId, savedAccountsHydrated, setIdentity, setPassword, setRemember]);
 
+  // Invalidate per-(broker, login) SecureStore cache on broker switch, hydration
+  // transition, form close, or login state change so saved credentials stay fresh.
+  useEffect(() => {
+    savedPasswordCacheRef.current.clear();
+  }, [isLoginFormOpen, activeLoginBrokerId, savedAccountsHydrated, isLoggedIn]);
+
   // When the user types a previously saved account Login ID for the current broker,
   // automatically populate its saved password unless they have already edited the password field.
+  // Debounced and cached per (broker, login) so rapid typing does not hit SecureStore per keystroke.
   useEffect(() => {
     if (!isLoginFormOpen || !activeLoginBrokerId) return;
     const trimmedLogin = identity.trim();
     if (!trimmedLogin || userEditedPasswordRef.current) return;
-    let cancelled = false;
-    void getSavedAccountPassword(activeLoginBrokerId, trimmedLogin).then((savedPass) => {
-      if (cancelled || userEditedPasswordRef.current) return;
+    if (autoFilledLoginRef.current === trimmedLogin && passwordValue.current) return;
+    const cacheKey = `${activeLoginBrokerId.trim().toLowerCase()}::${trimmedLogin}`;
+    const applySavedPassword = (savedPass: string | null) => {
+      if (userEditedPasswordRef.current) return;
       if (identityValue.current.trim() !== trimmedLogin) return;
       if (!savedPass) {
         if (autoFilledLoginRef.current && autoFilledLoginRef.current !== trimmedLogin) {
@@ -512,8 +556,30 @@ export function GuestFlowHost() {
       if (passwordValue.current === savedPass) return;
       setPassword(savedPass);
       setRemember(true);
-    }).catch(() => undefined);
-    return () => { cancelled = true; };
+    };
+    if (savedPasswordCacheRef.current.has(cacheKey)) {
+      const cached = savedPasswordCacheRef.current.get(cacheKey) ?? null;
+      if (cached || savedAccountsHydrated) {
+        applySavedPassword(cached);
+        return;
+      }
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled || userEditedPasswordRef.current) return;
+      if (identityValue.current.trim() !== trimmedLogin) return;
+      void getSavedAccountPassword(activeLoginBrokerId, trimmedLogin).then((savedPass) => {
+        if (savedPass || savedAccountsHydrated) {
+          savedPasswordCacheRef.current.set(cacheKey, savedPass ?? null);
+        }
+        if (cancelled) return;
+        applySavedPassword(savedPass ?? null);
+      }).catch(() => undefined);
+    }, SAVED_PASSWORD_LOOKUP_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [isLoginFormOpen, activeLoginBrokerId, identity, savedAccountsHydrated, setPassword, setRemember]);
 
   // Dismiss the auth dialog, clear form inputs, and roll back any incomplete session.
@@ -737,6 +803,55 @@ export function GuestFlowHost() {
     setLocalError('');
   };
 
+  // Stable ref-backed callbacks so memoized child screens do not re-render when
+  // unrelated host state updates.
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+  const changeBrokerRef = useRef(changeBroker);
+  changeBrokerRef.current = changeBroker;
+
+  const handleBack = useCallback(() => closeRef.current(), []);
+  const handleChangeBroker = useCallback(() => changeBrokerRef.current(), []);
+  const handleDemoSubmit = useCallback(() => { void submitRef.current(); }, []);
+  const handleLoginSubmit = useCallback(() => {
+    if (getAuthFlowState().screen === 'choice') showAuthForm('login');
+    void submitRef.current();
+  }, []);
+  const handleSwitchToLogin = useCallback(() => {
+    setIdentity(''); setPassword(''); setInvestorPassword('');
+    userEditedIdentityRef.current = false; userEditedPasswordRef.current = false;
+    showAuthForm('login'); setAmbiguous(false); setLocalError('');
+  }, [setIdentity, setPassword, setInvestorPassword]);
+  const handleChooseLogin = useCallback(() => {
+    showAuthForm('login');
+    setLocalError('');
+  }, []);
+  const handleShowDemo = useCallback(() => {
+    showAuthForm('demo');
+    setLocalError('');
+  }, []);
+  const handleLoginIdentityChange = useCallback((next: string) => {
+    userEditedIdentityRef.current = true;
+    if (next.trim() !== identityValue.current.trim()) {
+      userEditedPasswordRef.current = false;
+    }
+    setIdentity(next);
+  }, [identityValue, setIdentity]);
+  const handleLoginPasswordChange = useCallback((next: string) => {
+    userEditedPasswordRef.current = next.length > 0;
+    setPassword(next);
+  }, [setPassword]);
+  const handleSelectGuestBroker = useCallback((row: Parameters<typeof selectGuestBroker>[0]) => {
+    const attempt = flow.attempt;
+    if (!isAuthAttemptCurrent(attempt)) return;
+    failedGuestBrokersRef.current.delete(row.broker_id.trim().toLowerCase());
+    void selectGuestBroker(row).catch(error => {
+      if (isAuthAttemptCurrent(attempt)) setLocalError(error instanceof Error ? error.message : 'Broker selection could not be completed.');
+    });
+  }, [flow.attempt]);
+
   // Switches the origin broker directly from inside the Demo Account signup form.
   const selectDemoBroker = useCallback((id: string) => {
     const current = getAuthFlowState();
@@ -788,7 +903,10 @@ export function GuestFlowHost() {
   // (currency, leverage, starting virtual balance) for both the live dialog and launch cover.
   const explanation = flow.intent ? `${flow.intent.side?.toUpperCase()} ${flow.intent.symbol} · ${flow.intent.volume} lots. After authentication, you will review an order draft. The order will not be sent automatically.` : undefined;
   const activeRegisteredMeta = registeredAccount?.attempt === flow.attempt ? registeredAccount.metadata : undefined;
-  const demoPolicy = resolveDemoAccountPolicy(config, flow.context?.name ?? '', activeRegisteredMeta);
+  const demoPolicy = useMemo(
+    () => resolveDemoAccountPolicy(config, flow.context?.name ?? '', activeRegisteredMeta),
+    [config, flow.context?.name, activeRegisteredMeta],
+  );
 
   // Extracts a strictly positive finite starting balance from broker metadata or config.
   const resolvePositiveBalance = (val: unknown): number | undefined => {
@@ -817,6 +935,19 @@ export function GuestFlowHost() {
   const dialogInitialBalance = resolvePositiveBalance(activeRegisteredMeta ? activeRegisteredMeta.balance : (config?.initial_balance ?? config?.demo_initial_balance ?? config?.default_balance));
   const dialogCurrency = resolveCurrency(activeRegisteredMeta, config);
   const isTradeChoicePopup = flow.screen === 'choice' && flow.variant === 'login';
+  const retryActive = retryAt > Date.now();
+  const demoRetryMessage = useMemo(
+    () => (retryActive && rateForm === 'demo' ? <GuestAuthRetryText retryAt={retryAt} /> : undefined),
+    [retryActive, rateForm, retryAt],
+  );
+  const loginRetryMessage = useMemo(
+    () => (retryActive && rateForm === 'login' ? <GuestAuthRetryText retryAt={retryAt} /> : undefined),
+    [retryActive, rateForm, retryAt],
+  );
+  const safeAreaProviderStyle = useMemo(
+    () => ({ flex: 1, backgroundColor: isTradeChoicePopup ? 'transparent' : T.bg }),
+    [isTradeChoicePopup, T.bg],
+  );
   const guestModalOpen = brokerPickerVisible || (visible && (Boolean(context) || flow.screen === 'select-broker'));
 
   // Mount the native <Modal> only while open so zero hidden screen clones or
@@ -828,19 +959,12 @@ export function GuestFlowHost() {
   return (
     /* A constant animation type keeps one native dialog through choice,
        Login, Demo and broker changes, avoiding competing iOS presentations. */
-    <Modal visible={brokerPickerVisible || visible && (Boolean(context) || flow.screen === 'select-broker')} animationType="none" onRequestClose={brokerPickerVisible ? closeBrokerPicker : close} transparent presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent supportedOrientations={GUEST_MODAL_ORIENTATIONS}
+    <Modal visible={brokerPickerVisible || visible && (Boolean(context) || flow.screen === 'select-broker')} animationType="none" onRequestClose={brokerPickerVisible ? closeBrokerPicker : close} transparent presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent hardwareAccelerated supportedOrientations={GUEST_MODAL_ORIENTATIONS}
       onShow={releaseLaunchCoversAfterPresented}>
         {/* This native modal extends behind system bars; seed initialMetrics so Frame 0 never collapses bottom insets. */}
-        <SafeAreaProvider initialMetrics={initialWindowMetrics} style={{ flex: 1, backgroundColor: isTradeChoicePopup ? 'transparent' : T.bg }}>
-          {flow.screen === 'select-broker' && !flow.context ? <GuestBrokerPicker onBack={close} selectionError={localError}
-            onSelectBroker={row => {
-              const attempt = flow.attempt;
-              if (!isAuthAttemptCurrent(attempt)) return;
-              failedGuestBrokersRef.current.delete(row.broker_id.trim().toLowerCase());
-              void selectGuestBroker(row).catch(error => {
-                if (isAuthAttemptCurrent(attempt)) setLocalError(error instanceof Error ? error.message : 'Broker selection could not be completed.');
-              });
-            }} /> : visible && context ? flow.form === 'demo' && flow.screen !== 'choice' ? <DemoAccountScreen
+        <SafeAreaProvider initialMetrics={initialWindowMetrics} style={safeAreaProviderStyle}>
+          {flow.screen === 'select-broker' && !flow.context ? <GuestBrokerPicker onBack={handleBack} selectionError={localError}
+            onSelectBroker={handleSelectGuestBroker} /> : visible && context ? flow.form === 'demo' && flow.screen !== 'choice' ? <DemoAccountScreen
               key={flow.context?.cacheNamespace}
               name={name} email={identity} phone={phone} investorPassword={investorPassword} password={password} confirmation={confirmation}
               onNameChange={setName} onEmailChange={setIdentity} onPhoneChange={setPhone} onPasswordChange={setPassword} onConfirmationChange={setConfirmation}
@@ -848,36 +972,27 @@ export function GuestFlowHost() {
               brokerName={selectedDemoBroker?.name ?? ''} leverage={demoPolicy.leverage} initialBalance={dialogInitialBalance} currency={dialogCurrency} explanation={explanation}
               brokerId={flow.context?.brokerId ?? ''} brokerOptions={demoBrokerOptions} onSelectBroker={selectDemoBroker}
               error={localError || flow.error || (directory.data && !selectedDemoBroker?.server ? 'Choose an available broker from the broker list.' : !demoAllowed ? 'Demo signup is disabled. Login and guest browsing are available.' : '')}
-              retryMessage={retryAt > now && rateForm === 'demo' ? `Try again in ${Math.ceil((retryAt - now) / 1000)} seconds.` : undefined}
-              busy={busy} hydrating={flow.screen === 'hydrating'} disabled={busy || retryAt > now && rateForm === 'demo' || !demoAllowed || ambiguous || !selectedDemoBroker?.server}
+              retryMessage={demoRetryMessage}
+              busy={busy} hydrating={flow.screen === 'hydrating'} disabled={busy || (retryActive && rateForm === 'demo') || !demoAllowed || ambiguous || !selectedDemoBroker?.server}
               termsUrl={config?.terms_url ?? config?.legal?.terms_url} privacyUrl={config?.privacy_url ?? config?.legal?.privacy_url} recoveryUrl={config?.recovery_url}
-              onSubmit={() => { void submit(); }} onBack={close}
-              onLogin={() => { setIdentity(''); setPassword(''); setInvestorPassword(''); userEditedIdentityRef.current = false; userEditedPasswordRef.current = false; showAuthForm('login'); setAmbiguous(false); setLocalError(''); }}
-              onChangeBroker={changeBroker}
+              onSubmit={handleDemoSubmit} onBack={handleBack}
+              onLogin={handleSwitchToLogin}
+              onChangeBroker={handleChangeBroker}
             /> : <LoginAccountScreen
               key="login" variant={loginVariant.current}
               choicePopup={isTradeChoicePopup}
-              onChooseLogin={() => { showAuthForm('login'); setLocalError(''); }}
+              onChooseLogin={handleChooseLogin}
               brokerId={loginBroker.brokerId} brokerName={loginBroker.brokerName}
               serverName={loginBroker.serverName} logoUrl={loginBroker.logoUrl}
               identity={identity} password={password} remember={remember}
-              onIdentityChange={(next) => {
-                userEditedIdentityRef.current = true;
-                if (next.trim() !== identityValue.current.trim()) {
-                  userEditedPasswordRef.current = false;
-                }
-                setIdentity(next);
-              }}
-              onPasswordChange={(next) => {
-                userEditedPasswordRef.current = next.length > 0;
-                setPassword(next);
-              }}
+              onIdentityChange={handleLoginIdentityChange}
+              onPasswordChange={handleLoginPasswordChange}
               onRememberChange={setRemember}
               explanation={explanation} error={localError || flow.error} recoveryUrl={config?.recovery_url}
-              retryMessage={retryAt > now && rateForm === 'login' ? `Try again in ${Math.ceil((retryAt - now) / 1000)} seconds.` : undefined}
-              busy={busy} hydrating={flow.screen === 'hydrating'} disabled={busy || retryAt > now && rateForm === 'login'} demoAllowed={demoAllowed}
-              onSubmit={() => { if (flow.screen === 'choice') showAuthForm('login'); void submit(); }}
-              onDemo={() => { showAuthForm('demo'); setLocalError(''); }} onBack={close} onChangeBroker={changeBroker}
+              retryMessage={loginRetryMessage}
+              busy={busy} hydrating={flow.screen === 'hydrating'} disabled={busy || (retryActive && rateForm === 'login')} demoAllowed={demoAllowed}
+              onSubmit={handleLoginSubmit}
+              onDemo={handleShowDemo} onBack={handleBack} onChangeBroker={handleChangeBroker}
             /> : null}
           <ActionSheet visible={brokerPickerVisible} onClose={closeBrokerPicker} title="Select Broker"
             actions={brokerPickerActions} searchable searchPlaceholder="Search brokers..." detent="large"

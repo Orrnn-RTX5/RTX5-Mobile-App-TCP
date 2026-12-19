@@ -7,8 +7,8 @@
 //
 // 1. Screen & Scrollable FlatList Layout (`screen`, `list`, `listContent`):
 //    Ensures the FlatList (`flex: 1, minHeight: 0`) and its content container
-//    (`flexGrow: 1, paddingBottom: 96`) always scroll smoothly from top to bottom
-//    without clipping the last card behind the bottom tab bar.
+//    (`flexGrow: 1`, with dynamic bottom clearance from `BottomTabBarHeightContext`)
+//    always scroll smoothly from top to bottom without clipping behind the tab bar.
 // 2. Pinned Floating P/L Card & Scrolling Account Breakdown (`summaryBlock`,
 //    `summaryBlockFused`, `summaryDetailsCard`, `summaryDetailsCardScrolling`):
 //    Fuses the pinned Floating Profit/Loss headline card seamlessly with the
@@ -77,8 +77,8 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       paddingTop: spacing.md,
     },
 
-    // `flexGrow: 1` allows touch-scrolling even when few items are open; extra iOS bottom room clears the floating Liquid Glass tab bar.
-    listContent: { flexGrow: 1, paddingBottom: Platform?.OS === 'ios' ? 116 : 96 },
+    // `flexGrow: 1` allows touch-scrolling even when few items are open; bottom clearance is applied dynamically in TradeScreen via BottomTabBarHeightContext.
+    listContent: { flexGrow: 1 },
 
     // --- Live Market Feed Health Banner (stale or offline quote warning) ---
 

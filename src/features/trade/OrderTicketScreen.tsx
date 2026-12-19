@@ -48,7 +48,7 @@ import {
   useSyncExternalStore,
   type ComponentProps,
 } from 'react';
-import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppForeground } from '../../hooks/useAppForeground';
 import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
@@ -329,6 +329,80 @@ type OrderTicketSymbolPickerSheetHostProps = {
 
 const ORDER_TICKET_SYMBOL_PICKER_VISUAL_KEY = 'orderTicket.symbolPicker';
 const lastOrderTicketReceiptGeometry: Parameters<OrderTicketReceiptAnchor['update']>[0] = {};
+const NOOP_REQUEST_QUOTE_COUNTDOWN_SUBSCRIBE = () => () => undefined;
+const ZERO_REQUEST_QUOTE_COUNTDOWN_SNAPSHOT = () => 0;
+
+/**
+ * Isolated 10 Hz countdown leaf for Request Execution quotes so the full
+ * OrderTicketScreen does not re-render while a dealer quote timer ticks down.
+ */
+const RequestQuoteCountdownLabel = memo(function RequestQuoteCountdownLabel({
+  subscribeCountdown,
+  getRemainingMs,
+  isExpired,
+  expiredLabel,
+  style,
+  expiredColor,
+}: {
+  subscribeCountdown: (listener: () => void) => () => void;
+  getRemainingMs: () => number;
+  isExpired: boolean;
+  expiredLabel: string;
+  style: ComponentProps<typeof Text>['style'];
+  expiredColor: string;
+}) {
+  const remainingMs = useSyncExternalStore(
+    subscribeCountdown,
+    getRemainingMs,
+    getRemainingMs,
+  );
+  const expired = isExpired || remainingMs <= 0;
+
+  return (
+    <Text style={[style, expired && { color: expiredColor }]}>
+      {expired ? expiredLabel : `${(remainingMs / 1000).toFixed(1)}s`}
+    </Text>
+  );
+});
+
+type OrderTicketIosLayoutWithCountdownProps = ComponentProps<typeof OrderTicketIosLayout> & {
+  subscribeRequestQuoteCountdown: (listener: () => void) => () => void;
+  getRequestQuoteRemainingMs: () => number;
+};
+
+/**
+ * Keeps 10 Hz Request-Quote countdown subscriptions scoped inside the iOS layout
+ * leaf so OrderTicketInteractiveContent never re-renders at 10 Hz during countdowns.
+ */
+const OrderTicketIosLayoutWithCountdown = memo(function OrderTicketIosLayoutWithCountdown({
+  requestQuoteState,
+  subscribeRequestQuoteCountdown,
+  getRequestQuoteRemainingMs,
+  ...layoutProps
+}: OrderTicketIosLayoutWithCountdownProps) {
+  const countdownActive =
+    requestQuoteState?.phase === 'quoted' &&
+    Boolean(requestQuoteState.quote) &&
+    !requestQuoteState.isExpired;
+  const remainingMs = useSyncExternalStore(
+    countdownActive ? subscribeRequestQuoteCountdown : NOOP_REQUEST_QUOTE_COUNTDOWN_SUBSCRIBE,
+    countdownActive ? getRequestQuoteRemainingMs : ZERO_REQUEST_QUOTE_COUNTDOWN_SNAPSHOT,
+    countdownActive ? getRequestQuoteRemainingMs : ZERO_REQUEST_QUOTE_COUNTDOWN_SNAPSHOT,
+  );
+  const liveRequestQuoteState = useMemo(
+    () =>
+      requestQuoteState
+        ? {
+            ...requestQuoteState,
+            remainingMs: countdownActive ? remainingMs : requestQuoteState.remainingMs,
+            isExpired: requestQuoteState.isExpired || (countdownActive && remainingMs <= 0),
+          }
+        : undefined,
+    [countdownActive, remainingMs, requestQuoteState],
+  );
+
+  return <OrderTicketIosLayout {...layoutProps} requestQuoteState={liveRequestQuoteState} />;
+});
 
 /**
  * Retained route-local sheet host. It owns only picker visibility so opening
@@ -447,6 +521,11 @@ function OrderTicketInteractiveContent() {
     : 0;
 
   const insets = useSafeAreaInsets();
+  const rawDims = typeof useWindowDimensions === 'function' ? useWindowDimensions() : undefined;
+  const windowWidth = typeof rawDims?.width === 'number' && Number.isFinite(rawDims.width) && rawDims.width > 0 ? rawDims.width : 390;
+  const windowFontScale = typeof rawDims?.fontScale === 'number' && Number.isFinite(rawDims.fontScale) && rawDims.fontScale > 0 ? rawDims.fontScale : 1;
+  const stackSltpRow = windowWidth < 360 || windowFontScale > 1.25;
+  const compactQuickPills = windowWidth < 340 || windowFontScale >= 1.4;
   const router = useRouter();
   const routeFocused = useIsFocused();
   const isScreenFocused = embeddedHost ? embeddedHost.active : routeFocused;
@@ -622,7 +701,7 @@ function OrderTicketInteractiveContent() {
       .forEach(addSymbol);
 
     return options;
-  }, [marketSymbols, symbol, symbolCatalogReady]);
+  }, [marketSymbols, symbolCatalogReady]);
 
   const iosScrollPauseHandlers = useIosScrollPauseHandlers();
 
@@ -782,11 +861,25 @@ function OrderTicketInteractiveContent() {
   // looking at on the Quotes screen — so BID/ASK render real values in the
   // first frame instead of "--" while this route's own subscription warms up.
   useLiveQuoteSubscription(symbol, routeQueriesActive);
-  // Cap full-screen OrderTicket live quote commits to ~30Hz (33ms) on both iOS and Android
-  // so keyboard typing, scrolling, and GC stay lean while execution always reads live quote refs directly.
-  const liveQuote = useLiveQuoteSnapshot(symbol, isScreenFocused, 33);
+  // LiveTicketPrices self-subscribes at 33ms on iOS, so once an initial priced quote is
+  // available the parent screen commits at a calm cadence (500ms on iOS Market Execution,
+  // 150ms otherwise) while execution always reads fresh unthrottled quotes via getCurrentLiveQuoteSnapshot.
+  const hasSeededLiveQuoteRef = useRef(false);
+  const currentInitialSnap = getCurrentLiveQuoteSnapshot(symbol);
+  if (typeof currentInitialSnap?.bid === 'number' && currentInitialSnap.bid > 0 && typeof currentInitialSnap?.ask === 'number' && currentInitialSnap.ask > 0) {
+    hasSeededLiveQuoteRef.current = true;
+  }
+  const parentQuoteCommitIntervalMs = !hasSeededLiveQuoteRef.current
+    ? 33
+    : ORDER_TICKET_IOS_LAYOUT && orderType === 'Market Execution'
+      ? 500
+      : 150;
+  const liveQuote = useLiveQuoteSnapshot(symbol, isScreenFocused, parentQuoteCommitIntervalMs);
   const BID = typeof liveQuote?.bid === 'number' && liveQuote.bid > 0 ? liveQuote.bid : 0;
   const ASK = typeof liveQuote?.ask === 'number' && liveQuote.ask > 0 ? liveQuote.ask : 0;
+  if (BID > 0 && ASK > 0) {
+    hasSeededLiveQuoteRef.current = true;
+  }
   const tickTimestamp =
     liveQuote?.feedTickAt
     ?? liveQuote?.lastTickAt
@@ -965,15 +1058,19 @@ function OrderTicketInteractiveContent() {
 
   // Picks a sensible initial trigger price on the valid side of live Bid/Ask when switching into a pending order type.
   const resolveDefaultPendingPrice = useCallback(
-    (type: ChartOrderType) =>
-      resolveOrderTicketDefaultPendingPrice({
+    (type: ChartOrderType) => {
+      const freshSnap = getCurrentLiveQuoteSnapshot(symbol);
+      const freshBid = typeof freshSnap?.bid === 'number' && freshSnap.bid > 0 ? freshSnap.bid : BID;
+      const freshAsk = typeof freshSnap?.ask === 'number' && freshSnap.ask > 0 ? freshSnap.ask : ASK;
+      return resolveOrderTicketDefaultPendingPrice({
         orderType: type,
-        bid: BID,
-        ask: ASK,
+        bid: freshBid,
+        ask: freshAsk,
         pendingOffset,
         roundPrice: roundPendingPrice,
-      }),
-    [ASK, BID, pendingOffset, roundPendingPrice],
+      });
+    },
+    [ASK, BID, pendingOffset, roundPendingPrice, symbol],
   );
 
   const [pendingEntryPrice, setPendingEntryPrice] = useState(0);
@@ -1018,6 +1115,7 @@ function OrderTicketInteractiveContent() {
     }
 
     previousSymbolRef.current = symbol;
+    hasSeededLiveQuoteRef.current = false;
     setSlEnabled(false);
     setSlPrice(0);
     setTpEnabled(false);
@@ -1134,31 +1232,44 @@ function OrderTicketInteractiveContent() {
   // pressing them opens the "User Password Required" popup via blockInvestorTradeAction.
   const investorReadOnly = useInvestorReadOnlySession();
 
+  // Split input-cadence structural pending-order check from live quote wrong-side validation
+  // so invalid/empty entry drafts skip quote-driven re-validation.
+  const pendingStructuralState = useMemo(() => {
+    if (isMarketExecution) {
+      return { normalizedType: null as ReturnType<typeof normalizePendingOrderType>, error: null as string | null };
+    }
+    try {
+      const normalizedType = normalizePendingOrderType(orderType);
+      if (!normalizedType) {
+        return { normalizedType: null, error: 'Invalid pending order type.' };
+      }
+      return { normalizedType, error: null };
+    } catch {
+      return { normalizedType: null, error: 'Invalid pending order type.' };
+    }
+  }, [isMarketExecution, orderType]);
+
   // Live pending-order criteria validation shared across Android and iOS so the Place button
   // highlights Blue (Buy pending) or Red (Sell pending) only when criteria match.
   const androidPendingValidationError = useMemo(() => {
     if (isMarketExecution) return null;
-    try {
-      const normalizedType = normalizePendingOrderType(orderType);
-      if (!normalizedType) return 'Invalid pending order type.';
-      return validatePendingOrder({
-        type: normalizedType,
-        price: pendingEntryPrice,
-        priceLimit: pendingStopLimitPrice,
-        sl: slEnabled && slPrice > 0 ? slPrice : null,
-        tp: tpEnabled && tpPrice > 0 ? tpPrice : null,
-        bid: BID,
-        ask: ASK,
-        digits: priceDecimals,
-        tickSize: priceTickSize,
-        stopsLevel: instrumentMeta?.stopsLevel,
-      });
-    } catch {
-      return 'Invalid pending order type.';
-    }
+    if (pendingStructuralState.error) return pendingStructuralState.error;
+    if (!pendingStructuralState.normalizedType) return 'Invalid pending order type.';
+    return validatePendingOrder({
+      type: pendingStructuralState.normalizedType,
+      price: pendingEntryPrice,
+      priceLimit: pendingStopLimitPrice,
+      sl: slEnabled && slPrice > 0 ? slPrice : null,
+      tp: tpEnabled && tpPrice > 0 ? tpPrice : null,
+      bid: BID,
+      ask: ASK,
+      digits: priceDecimals,
+      tickSize: priceTickSize,
+      stopsLevel: instrumentMeta?.stopsLevel,
+    });
   }, [
     isMarketExecution,
-    orderType,
+    pendingStructuralState,
     pendingEntryPrice,
     pendingStopLimitPrice,
     slEnabled,
@@ -1172,19 +1283,28 @@ function OrderTicketInteractiveContent() {
     instrumentMeta?.stopsLevel,
   ]);
 
-  const trimmedVolumeInput = volumeInput.trim();
-  const parsedLiveVolume =
-    trimmedVolumeInput === '' || trimmedVolumeInput === '.'
-      ? Number.NaN
-      : Number(trimmedVolumeInput);
-  const isLiveVolumeDraftValid =
-    isValidTradeVolume(trimmedVolumeInput, volumeBounds)
-    && Number.isFinite(parsedLiveVolume)
-    && parsedLiveVolume > 0;
-  const liveVolume = isLiveVolumeDraftValid ? parsedLiveVolume : volume;
-  const liveVolumePolicyError = !isLiveVolumeDraftValid
-    ? 'Enter a valid trade volume within the symbol limits.'
-    : null;
+  const {
+    isLiveVolumeDraftValid,
+    liveVolume,
+    liveVolumePolicyError,
+  } = useMemo(() => {
+    const trimmed = volumeInput.trim();
+    const parsed =
+      trimmed === '' || trimmed === '.'
+        ? Number.NaN
+        : Number(trimmed);
+    const valid =
+      isValidTradeVolume(trimmed, volumeBounds)
+      && Number.isFinite(parsed)
+      && parsed > 0;
+    return {
+      isLiveVolumeDraftValid: valid,
+      liveVolume: valid ? parsed : volume,
+      liveVolumePolicyError: !valid
+        ? 'Enter a valid trade volume within the symbol limits.'
+        : null,
+    };
+  }, [volumeInput, volume, volumeBounds]);
 
   const isRequestExecutionMode = isMarketExecution && symbolExecutionMode === 'request';
   const isInstantExecutionMode = isMarketExecution && symbolExecutionMode === 'instant';
@@ -1925,10 +2045,24 @@ function OrderTicketInteractiveContent() {
     }
   };
 
+  const tradeVolumePersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (tradeVolumePersistTimerRef.current) {
+        clearTimeout(tradeVolumePersistTimerRef.current);
+        tradeVolumePersistTimerRef.current = null;
+      }
+    };
+  }, []);
+
   // All volume changes go through one helper so typed values, stepper presses,
   // quick presets, and persisted preferences stay consistent and never lose rapid updates.
   const updateVolume = useCallback(
     (nextVolume: number | string) => {
+      if (tradeVolumePersistTimerRef.current) {
+        clearTimeout(tradeVolumePersistTimerRef.current);
+        tradeVolumePersistTimerRef.current = null;
+      }
       const normalized = normalizeTradeVolume(nextVolume, volumeBounds);
       const formatted = formatTradeVolume(normalized, volumeBounds);
       volumeRef.current = normalized;
@@ -1957,7 +2091,14 @@ function OrderTicketInteractiveContent() {
         if (Number.isFinite(parsed) && parsed > 0) {
           volumeRef.current = parsed;
           setVolume(parsed);
-          setTradeVolume(parsed);
+          // Defer persisted Zustand store write until typing pauses (300ms) or blurs/submits.
+          if (tradeVolumePersistTimerRef.current) {
+            clearTimeout(tradeVolumePersistTimerRef.current);
+          }
+          tradeVolumePersistTimerRef.current = setTimeout(() => {
+            tradeVolumePersistTimerRef.current = null;
+            setTradeVolume(parsed);
+          }, 300);
         }
       }
     },
@@ -2007,9 +2148,12 @@ function OrderTicketInteractiveContent() {
   // Picks the starting anchor price for the first SL/TP stepper tap (trigger price for pending orders, mid-price for market orders).
   const resolveProtectionPriceSeed = useCallback(() => {
     if (isPendingOrderType) return isStopLimitOrderType ? pendingStopLimitPrice : pendingEntryPrice;
-    if (BID > 0 && ASK > 0) return (BID + ASK) / 2;
+    const freshSnap = getCurrentLiveQuoteSnapshot(symbol);
+    const freshBid = typeof freshSnap?.bid === 'number' && freshSnap.bid > 0 ? freshSnap.bid : BID;
+    const freshAsk = typeof freshSnap?.ask === 'number' && freshSnap.ask > 0 ? freshSnap.ask : ASK;
+    if (freshBid > 0 && freshAsk > 0) return (freshBid + freshAsk) / 2;
     return 0;
-  }, [ASK, BID, isPendingOrderType, isStopLimitOrderType, pendingEntryPrice, pendingStopLimitPrice]);
+  }, [ASK, BID, isPendingOrderType, isStopLimitOrderType, pendingEntryPrice, pendingStopLimitPrice, symbol]);
 
   // Steps the Stop Loss price up or down by 10 price points and enables SL protection.
   const adjustStopLoss = useCallback(
@@ -2350,6 +2494,150 @@ function OrderTicketInteractiveContent() {
   const tpValueColor = isDark ? '#22C55E' : '#16A34A';
   const mutedPlaceBg = isDark ? '#3A3A3C' : '#9CA3AF';
 
+  // Memoized props & stable callbacks so OrderTicketIosLayout and PendingOrderFields bail out on unaffected updates.
+  const pendingFieldsRules = useMemo(
+    () => ({ digits: priceDecimals, tickSize: priceTickSize, stopsLevel: instrumentMeta?.stopsLevel }),
+    [priceDecimals, priceTickSize, instrumentMeta?.stopsLevel],
+  );
+  const requestQuoteStateMemo = useMemo(
+    () => ({
+      phase: requestQuoteFlow.phase,
+      quote: requestQuoteFlow.quote,
+      remainingMs: requestQuoteFlow.isExpired ? 0 : requestQuoteFlow.getRemainingMs(),
+      isExpired: requestQuoteFlow.isExpired,
+      busy: requestQuoteFlow.busy,
+    }),
+    [
+      requestQuoteFlow.phase,
+      requestQuoteFlow.quote,
+      requestQuoteFlow.getRemainingMs,
+      requestQuoteFlow.isExpired,
+      requestQuoteFlow.busy,
+    ],
+  );
+  const volumePlaceholder = useMemo(
+    () => formatTradeVolume(volume, volumeBounds),
+    [volume, volumeBounds],
+  );
+  const handleVolumeDelta = useCallback(
+    (delta: number) => updateVolume(volumeRef.current + delta),
+    [updateVolume],
+  );
+  const handleSlValueChange = useCallback((value: number) => {
+    setSlEnabled(value > 0);
+    setSlPrice(value);
+  }, []);
+  const handleTpValueChange = useCallback((value: number) => {
+    setTpEnabled(value > 0);
+    setTpPrice(value);
+  }, []);
+  const handleExpirationChange = useCallback((mode: PendingTimeInForce, timestamp: number | null) => {
+    setPendingTimeInForce(mode);
+    setPendingExpirySeconds(timestamp);
+  }, []);
+  const latestActionHandlersRef = useRef({
+    handleRequestQuoteSide,
+    handleConfirmRequestQuote,
+  });
+  latestActionHandlersRef.current = {
+    handleRequestQuoteSide,
+    handleConfirmRequestQuote,
+  };
+  const handleRequestQuoteStable = useCallback((side: TradeSide) => {
+    void latestActionHandlersRef.current.handleRequestQuoteSide(side);
+  }, []);
+  const handleConfirmRequestQuoteStable = useCallback(() => {
+    void latestActionHandlersRef.current.handleConfirmRequestQuote();
+  }, []);
+  // Opaque reference token invalidated whenever submit-time-only closure state changes
+  // (session credentials, instrument metadata, brokerId, or fillPolicyExplicitlySelected),
+  // allowing memo(OrderTicketIosLayout) to safely skip quote-only ticks while keeping inline handlers fresh.
+  const submitContextToken = useMemo(
+    () => ({}),
+    [accountDetails, brokerId, fillPolicyExplicitlySelected, instrumentMeta, routeComment, routeProtectionDraftId],
+  );
+  const androidOrderTypeTabsNode = useMemo(
+    () => (
+      <ScrollView
+        horizontal
+        directionalLockEnabled
+        nestedScrollEnabled
+        {...({ delaysContentTouches: false } as Record<string, unknown>)}
+        canCancelContentTouches={Platform.OS === 'ios'}
+        keyboardShouldPersistTaps="always"
+        showsHorizontalScrollIndicator={false}
+        style={styles.orderTypeTabsScroll}
+        contentContainerStyle={styles.orderTypeTabs}
+      >
+        {embeddedHost?.modifyPositionLabel && embeddedHost?.onSelectModifyPosition ? (
+          <FastPressable
+            hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
+            style={styles.orderTypeTab}
+            accessibilityRole="button"
+            accessibilityLabel={embeddedHost.modifyPositionLabel}
+            onPress={embeddedHost.onSelectModifyPosition}
+            latencyLabel="orderTicket.orderType.modifyPosition"
+          >
+            <Text style={styles.orderTypeTabText}>{embeddedHost.modifyPositionLabel}</Text>
+          </FastPressable>
+        ) : null}
+        {CHART_ORDER_TYPES.map((option) => {
+          const active = option === orderType;
+          const isSell = option.toLowerCase().startsWith('sell');
+          const isBackendLocked = isPendingOrderTypeBackendLocked(option);
+
+          return (
+            <FastPressable
+              key={option}
+              hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
+              style={[
+                styles.orderTypeTab,
+                active && styles.orderTypeTabActive,
+                active && { borderColor: isSell ? SELL_C : BUY_C },
+                isBackendLocked && styles.orderTypeTabLocked,
+              ]}
+              disabled={isBackendLocked}
+              accessibilityRole="button"
+              accessibilityLabel={isBackendLocked ? `${option}. Locked` : option}
+              accessibilityState={{ selected: active, disabled: isBackendLocked }}
+              onPress={() => {
+                // Preserve the complete pending-order path below. This UI
+                // gate lifts automatically when the backend-ready flag is
+                // enabled after API integration and verification.
+                if (isPendingOrderTypeBackendLocked(option)) {
+                  return;
+                }
+
+                setOrderType(option);
+              }}
+              latencyLabel={`orderTicket.orderType.${option}`}
+            >
+              <Text style={[styles.orderTypeTabText, active && styles.orderTypeTabTextActive]}>{option}</Text>
+              {isBackendLocked ? (
+                <Ionicons name="lock-closed" size={13} color={T.textMuted} />
+              ) : null}
+            </FastPressable>
+          );
+        })}
+      </ScrollView>
+    ),
+    [
+      BUY_C,
+      SELL_C,
+      T.textMuted,
+      embeddedHost?.modifyPositionLabel,
+      embeddedHost?.onSelectModifyPosition,
+      orderType,
+      styles.orderTypeTab,
+      styles.orderTypeTabActive,
+      styles.orderTypeTabLocked,
+      styles.orderTypeTabText,
+      styles.orderTypeTabTextActive,
+      styles.orderTypeTabs,
+      styles.orderTypeTabsScroll,
+    ],
+  );
+
   return (
     <View
       style={[styles.root, { paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}
@@ -2361,12 +2649,15 @@ function OrderTicketInteractiveContent() {
           OrderTicketIosLayout.tsx. Every value and every action still comes from this component,
           so the trading logic is the same on both platforms. Android draws the layout below. */}
       {ORDER_TICKET_IOS_LAYOUT ? (
-        <OrderTicketIosLayout
+        <OrderTicketIosLayoutWithCountdown
           T={T}
           isDark={isDark}
           t={t}
           topInset={insets.top}
+          isFormSheet={!embeddedHost}
           symbol={symbol}
+          active={isScreenFocused}
+          submitContextToken={submitContextToken}
           onBack={handleOrderTicketBack}
           onOpenSymbolPicker={handleOpenSymbolPicker}
           orderType={orderType}
@@ -2374,17 +2665,17 @@ function OrderTicketInteractiveContent() {
           modifyPositionLabel={embeddedHost?.modifyPositionLabel}
           onSelectModifyPosition={embeddedHost?.onSelectModifyPosition}
           volumeInput={volumeInput}
-          volumePlaceholder={formatTradeVolume(volume, volumeBounds)}
+          volumePlaceholder={volumePlaceholder}
           onVolumeInputFocus={handleVolumeInputFocus}
           onVolumeInputChange={handleVolumeDraftChange}
           onVolumeInputCommit={commitVolumeInput}
-          onVolumeDelta={(delta) => updateVolume(volumeRef.current + delta)}
+          onVolumeDelta={handleVolumeDelta}
           protectionLocked={protectionBackendLocked}
           slPrice={slEnabled ? slPrice : 0}
           tpPrice={tpEnabled ? tpPrice : 0}
           onStepProtection={handleStopLevelAdjustment}
-          onSlChange={(value) => { setSlEnabled(value > 0); setSlPrice(value); }}
-          onTpChange={(value) => { setTpEnabled(value > 0); setTpPrice(value); }}
+          onSlChange={handleSlValueChange}
+          onTpChange={handleTpValueChange}
           pendingPrice={pendingEntryPrice}
           pendingStopLimitPrice={pendingStopLimitPrice}
           onPendingPriceChange={handlePendingEntryPriceChange}
@@ -2394,10 +2685,11 @@ function OrderTicketInteractiveContent() {
           roundPrice={roundPendingPrice}
           timeInForce={pendingTimeInForce}
           expirySeconds={pendingExpirySeconds}
-          onExpiration={(mode, timestamp) => { setPendingTimeInForce(mode); setPendingExpirySeconds(timestamp); }}
+          onExpiration={handleExpirationChange}
           pendingFieldsDisabled={pendingSide !== null || investorReadOnly}
           pendingPlacementLocked={pendingOrderPlacementBackendLocked}
           pendingSubmitDisabled={pendingOrderPlacementBackendLocked || tradeActionDisabled || pendingEntryPrice <= 0}
+          pendingValidationError={androidPendingValidationError}
           pendingBusy={pendingSide !== null}
           onPlacePending={() => { void handlePlacePendingOrder(); }}
           fillPolicy={fillPolicy}
@@ -2422,15 +2714,11 @@ function OrderTicketInteractiveContent() {
           onDeviationInputChange={handleDeviationInputChange}
           onDeviationDelta={handleDeviationDelta}
           instantRestBridgeWarning={instantRestBridgeWarning}
-          requestQuoteState={{
-            phase: requestQuoteFlow.phase,
-            quote: requestQuoteFlow.quote,
-            remainingMs: requestQuoteFlow.remainingMs,
-            isExpired: requestQuoteFlow.isExpired,
-            busy: requestQuoteFlow.busy,
-          }}
-          onRequestQuote={(side) => { void handleRequestQuoteSide(side); }}
-          onConfirmRequestQuote={() => { void handleConfirmRequestQuote(); }}
+          requestQuoteState={requestQuoteStateMemo}
+          subscribeRequestQuoteCountdown={requestQuoteFlow.subscribeCountdown}
+          getRequestQuoteRemainingMs={requestQuoteFlow.getRemainingMs}
+          onRequestQuote={handleRequestQuoteStable}
+          onConfirmRequestQuote={handleConfirmRequestQuoteStable}
           onResetRequestQuote={requestQuoteFlow.resetQuote}
         />
       ) : (
@@ -2501,68 +2789,7 @@ function OrderTicketInteractiveContent() {
  * (Buy Limit, Sell Limit, Buy Stop, Sell Stop, Buy Stop Limit, Sell Stop Limit).
  */}
         <Text style={styles.sectionTitle}>ORDER TYPE</Text>
-        <ScrollView
-          horizontal
-          directionalLockEnabled
-          nestedScrollEnabled
-          {...({ delaysContentTouches: false } as Record<string, unknown>)}
-          canCancelContentTouches={Platform.OS === 'ios'}
-          keyboardShouldPersistTaps="always"
-          showsHorizontalScrollIndicator={false}
-          style={styles.orderTypeTabsScroll}
-          contentContainerStyle={styles.orderTypeTabs}
-        >
-          {embeddedHost?.modifyPositionLabel && embeddedHost?.onSelectModifyPosition ? (
-            <FastPressable
-              hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
-              style={styles.orderTypeTab}
-              accessibilityRole="button"
-              accessibilityLabel={embeddedHost.modifyPositionLabel}
-              onPress={embeddedHost.onSelectModifyPosition}
-              latencyLabel="orderTicket.orderType.modifyPosition"
-            >
-              <Text style={styles.orderTypeTabText}>{embeddedHost.modifyPositionLabel}</Text>
-            </FastPressable>
-          ) : null}
-          {CHART_ORDER_TYPES.map((option) => {
-            const active = option === orderType;
-            const isSell = option.toLowerCase().startsWith('sell');
-            const isBackendLocked = isPendingOrderTypeBackendLocked(option);
-
-            return (
-              <FastPressable
-                key={option}
-                hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
-                style={[
-                  styles.orderTypeTab,
-                  active && styles.orderTypeTabActive,
-                  active && { borderColor: isSell ? SELL_C : BUY_C },
-                  isBackendLocked && styles.orderTypeTabLocked,
-                ]}
-                disabled={isBackendLocked}
-                accessibilityRole="button"
-                accessibilityLabel={isBackendLocked ? `${option}. Locked` : option}
-                accessibilityState={{ selected: active, disabled: isBackendLocked }}
-                onPress={() => {
-                  // Preserve the complete pending-order path below. This UI
-                  // gate lifts automatically when the backend-ready flag is
-                  // enabled after API integration and verification.
-                  if (isPendingOrderTypeBackendLocked(option)) {
-                    return;
-                  }
-
-                  setOrderType(option);
-                }}
-                latencyLabel={`orderTicket.orderType.${option}`}
-              >
-                <Text style={[styles.orderTypeTabText, active && styles.orderTypeTabTextActive]}>{option}</Text>
-                {isBackendLocked ? (
-                  <Ionicons name="lock-closed" size={13} color={T.textMuted} />
-                ) : null}
-              </FastPressable>
-            );
-          })}
-        </ScrollView>
+        {androidOrderTypeTabsNode}
 
         <View style={styles.executionModeRow} testID="order-ticket-execution-mode-row">
           <Text style={styles.rowLabel}>{t('Execution')}</Text>
@@ -2588,7 +2815,7 @@ function OrderTicketInteractiveContent() {
 
         {/* Volume controls: typed lot input, plus/minus stepper, and quick presets. */}
         <View style={styles.volSection}>
-          <Text style={styles.rowLabel}>Volume</Text>
+          <Text style={styles.rowLabel} maxFontSizeMultiplier={1.25}>Volume</Text>
           <View style={styles.volStepper}>
             <FastPressable style={styles.volBtn} onPress={() => adj(-1)} accessibilityRole="button" accessibilityLabel={t('Decrease volume')} latencyLabel="orderTicket.volume.decrement" hitSlop={8}>
               <Ionicons name="remove" size={18} color={T.textSub} />
@@ -2596,6 +2823,7 @@ function OrderTicketInteractiveContent() {
             <View style={styles.volCenter}>
               <TextInput
                 style={styles.volInput}
+                maxFontSizeMultiplier={1.25}
                 accessibilityLabel={t('Volume')}
                 value={volumeInput}
                 onFocus={handleVolumeInputFocus}
@@ -2613,18 +2841,28 @@ function OrderTicketInteractiveContent() {
             </FastPressable>
           </View>
         </View>
-        <View style={styles.quickRow}>
+        <View style={[styles.quickRow, compactQuickPills && styles.quickRowWrap]}>
           {[0.01, 0.05, 0.10, 0.50, 1.00].map(v => (
             <FastPressable
               key={v}
-              style={[styles.quickPill, Math.abs(volume - v) < 0.000001 && styles.quickPillActive]}
+              style={[
+                styles.quickPill,
+                compactQuickPills && styles.quickPillCompact,
+                Math.abs(volume - v) < 0.000001 && styles.quickPillActive,
+              ]}
               onPress={() => updateVolume(v)}
               accessibilityRole="button"
               accessibilityLabel={`${t('Volume')} ${v.toFixed(2)}`}
               accessibilityState={{ selected: Math.abs(volume - v) < 0.000001 }}
               latencyLabel={`orderTicket.volume.quick.${v.toFixed(2)}`}
             >
-              <Text style={[styles.quickTxt, Math.abs(volume - v) < 0.000001 && styles.quickTxtActive]}>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+                maxFontSizeMultiplier={1.25}
+                style={[styles.quickTxt, Math.abs(volume - v) < 0.000001 && styles.quickTxtActive]}
+              >
                 {(v || 0).toFixed(2)}
               </Text>
             </FastPressable>
@@ -2635,7 +2873,7 @@ function OrderTicketInteractiveContent() {
 
         {/* MT5-style protection controls: compact SL/TP steppers above Fill policy. */}
         {isMarketExecution && <View style={[styles.sltpRow, protectionBackendLocked && styles.sltpRowDisabled]}>
-          <View style={styles.sltpGroup}>
+          <View style={[styles.sltpGroup, stackSltpRow && styles.sltpGroupStacked]}>
             <FastPressable
               style={styles.sltpBtn}
               onPress={() => handleStopLevelAdjustment('sl', -1)}
@@ -2645,7 +2883,7 @@ function OrderTicketInteractiveContent() {
               accessibilityLabel={t('Decrease Stop Loss')}
               accessibilityState={{ disabled: protectionBackendLocked }}
             >
-              <Text style={styles.sltpAction}>-</Text>
+              <Text style={styles.sltpAction} maxFontSizeMultiplier={1.25}>-</Text>
             </FastPressable>
             <FastPressable
               style={{ flex: 1, minWidth: 0, alignItems: 'center' }}
@@ -2659,7 +2897,13 @@ function OrderTicketInteractiveContent() {
               accessibilityRole="button"
               accessibilityLabel={slEnabled ? t('Clear Stop Loss') : t('Stop Loss')}
             >
-              <Text style={[styles.sltpLabel, slEnabled && styles.sltpValue, slEnabled && slPrice > 0 && { color: slValueColor }]} numberOfLines={1}>
+              <Text
+                style={[styles.sltpLabel, slEnabled && styles.sltpValue, slEnabled && slPrice > 0 && { color: slValueColor }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+                maxFontSizeMultiplier={1.25}
+              >
                 {slEnabled && slPrice > 0 ? formatBackendPrice(slPrice) : 'SL'}
               </Text>
             </FastPressable>
@@ -2672,12 +2916,12 @@ function OrderTicketInteractiveContent() {
               accessibilityLabel={t('Increase Stop Loss')}
               accessibilityState={{ disabled: protectionBackendLocked }}
             >
-              <Text style={styles.sltpAction}>+</Text>
+              <Text style={styles.sltpAction} maxFontSizeMultiplier={1.25}>+</Text>
             </FastPressable>
           </View>
 
           {/* Inline Take Profit (TP) -/+ stepper and tap-to-clear label. */}
-          <View style={styles.sltpGroup}>
+          <View style={[styles.sltpGroup, stackSltpRow && styles.sltpGroupStacked]}>
             <FastPressable
               style={styles.sltpBtn}
               onPress={() => handleStopLevelAdjustment('tp', -1)}
@@ -2687,7 +2931,7 @@ function OrderTicketInteractiveContent() {
               accessibilityLabel={t('Decrease Take Profit')}
               accessibilityState={{ disabled: protectionBackendLocked }}
             >
-              <Text style={styles.sltpAction}>-</Text>
+              <Text style={styles.sltpAction} maxFontSizeMultiplier={1.25}>-</Text>
             </FastPressable>
             <FastPressable
               style={{ flex: 1, minWidth: 0, alignItems: 'center' }}
@@ -2701,7 +2945,13 @@ function OrderTicketInteractiveContent() {
               accessibilityRole="button"
               accessibilityLabel={tpEnabled ? t('Clear Take Profit') : t('Take Profit')}
             >
-              <Text style={[styles.sltpLabel, tpEnabled && styles.sltpValue, tpEnabled && tpPrice > 0 && { color: tpValueColor }]} numberOfLines={1}>
+              <Text
+                style={[styles.sltpLabel, tpEnabled && styles.sltpValue, tpEnabled && tpPrice > 0 && { color: tpValueColor }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+                maxFontSizeMultiplier={1.25}
+              >
                 {tpEnabled && tpPrice > 0 ? formatBackendPrice(tpPrice) : 'TP'}
               </Text>
             </FastPressable>
@@ -2714,7 +2964,7 @@ function OrderTicketInteractiveContent() {
               accessibilityLabel={t('Increase Take Profit')}
               accessibilityState={{ disabled: protectionBackendLocked }}
             >
-              <Text style={styles.sltpAction}>+</Text>
+              <Text style={styles.sltpAction} maxFontSizeMultiplier={1.25}>+</Text>
             </FastPressable>
           </View>
         </View>}
@@ -2743,6 +2993,7 @@ function OrderTicketInteractiveContent() {
                 <View style={styles.volCenter}>
                   <TextInput
                     style={styles.volInput}
+                    maxFontSizeMultiplier={1.25}
                     accessibilityLabel={t('Deviation (pts)')}
                     value={deviationInput}
                     onChangeText={handleDeviationInputChange}
@@ -2789,7 +3040,7 @@ function OrderTicketInteractiveContent() {
                   {`${fillPolicy} · ${t(FILL_POLICY_LABELS[fillPolicy])}`}
                 </Text>
               </View>
-              <View style={styles.quickRow} accessibilityRole="radiogroup">
+              <View style={[styles.quickRow, compactQuickPills && styles.quickRowWrap]} accessibilityRole="radiogroup">
                 {ALL_ORDER_FILL_POLICIES.map((policy) => {
                   const supported = supportedFillPolicies.includes(policy);
                   const active = fillPolicy === policy;
@@ -2798,6 +3049,7 @@ function OrderTicketInteractiveContent() {
                       key={policy}
                       style={[
                         styles.quickPill,
+                        compactQuickPills && styles.quickPillCompact,
                         active && styles.quickPillActive,
                         !supported && styles.fillPolicyPillDisabled,
                       ]}
@@ -2809,6 +3061,10 @@ function OrderTicketInteractiveContent() {
                       accessibilityState={{ selected: active, disabled: !supported }}
                     >
                       <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.78}
+                        maxFontSizeMultiplier={1.25}
                         style={[
                           styles.quickTxt,
                           active && styles.quickTxtActive,
@@ -2857,11 +3113,14 @@ function OrderTicketInteractiveContent() {
                     <Text style={styles.requestQuoteTitle}>
                       {requestQuoteFlow.quote.side.toUpperCase()} {formatTradeVolume(requestQuoteFlow.quote.volume, volumeBounds)} {t('Lots')}
                     </Text>
-                    <Text style={[styles.requestQuoteCountdown, requestQuoteFlow.isExpired && { color: SELL_C }]}>
-                      {requestQuoteFlow.isExpired
-                        ? t('Quote expired')
-                        : `${(requestQuoteFlow.remainingMs / 1000).toFixed(1)}s`}
-                    </Text>
+                    <RequestQuoteCountdownLabel
+                      subscribeCountdown={requestQuoteFlow.subscribeCountdown}
+                      getRemainingMs={requestQuoteFlow.getRemainingMs}
+                      isExpired={requestQuoteFlow.isExpired}
+                      expiredLabel={t('Quote expired')}
+                      style={styles.requestQuoteCountdown}
+                      expiredColor={SELL_C}
+                    />
                   </View>
                   <Text style={styles.requestQuotePrices}>
                     {t('Bid')} {formatBackendPrice(requestQuoteFlow.quote.bid ?? 0, '--', priceDecimals)} / {t('Ask')} {formatBackendPrice(requestQuoteFlow.quote.ask ?? 0, '--', priceDecimals)}
@@ -2993,11 +3252,11 @@ function OrderTicketInteractiveContent() {
               price={pendingEntryPrice} priceLimit={pendingStopLimitPrice}
               sl={slEnabled ? slPrice : 0} tp={tpEnabled ? tpPrice : 0}
               onPrice={handlePendingEntryPriceChange} onPriceLimit={setPendingStopLimitPrice}
-              onSl={value => { setSlEnabled(value > 0); setSlPrice(value); }}
-              onTp={value => { setTpEnabled(value > 0); setTpPrice(value); }}
-              bid={BID} ask={ASK} rules={{ digits: priceDecimals, tickSize: priceTickSize, stopsLevel: instrumentMeta?.stopsLevel }}
+              onSl={handleSlValueChange}
+              onTp={handleTpValueChange}
+              bid={BID} ask={ASK} rules={pendingFieldsRules}
               timeInForce={pendingTimeInForce} expiry={pendingExpirySeconds}
-              onExpiration={(mode, timestamp) => { setPendingTimeInForce(mode); setPendingExpirySeconds(timestamp); }}
+              onExpiration={handleExpirationChange}
               disabled={pendingSide !== null || investorReadOnly} />
 
             {pendingOrderPlacementBackendLocked ? (
@@ -3099,7 +3358,7 @@ const OrderTicketAnchoredReceipts = memo(function OrderTicketAnchoredReceipts({
 
 /* Info row */
 // Reusable key-value row used by the market data section.
-function InfoRow({ label, value, styles, loading = false }: {
+const InfoRow = memo(function InfoRow({ label, value, styles, loading = false }: {
   label: string;
   value: string;
   styles: any;
@@ -3107,11 +3366,11 @@ function InfoRow({ label, value, styles, loading = false }: {
 }) {
   return (
     <View style={styles.flatRow}>
-      <Text style={styles.rowLabel}>{label}</Text>
-      {loading ? <ActivityIndicator size="small" accessibilityLabel={`${label} loading`} /> : <Text style={styles.rowValueWhite}>{value}</Text>}
+      <Text style={styles.rowLabel} maxFontSizeMultiplier={1.25}>{label}</Text>
+      {loading ? <ActivityIndicator size="small" accessibilityLabel={`${label} loading`} /> : <Text style={styles.rowValueWhite} maxFontSizeMultiplier={1.25}>{value}</Text>}
     </View>
   );
-}
+});
 
 /* Styles */
 // Local styles live with the screen because this ticket has many compact,
@@ -3120,11 +3379,11 @@ let cachedDarkOrderTicketStyles: ReturnType<typeof createOrderTicketStyles> | nu
 let cachedLightOrderTicketStyles: ReturnType<typeof createOrderTicketStyles> | null = null;
 
 function makeStyles(T: ThemeColors, isDark: boolean) {
-  if (isDark && T === GDark) {
+  if (isDark && typeof GDark !== 'undefined' && T === GDark) {
     cachedDarkOrderTicketStyles ??= createOrderTicketStyles(GDark, true);
     return cachedDarkOrderTicketStyles;
   }
-  if (!isDark && T === GLight) {
+  if (!isDark && typeof GLight !== 'undefined' && T === GLight) {
     cachedLightOrderTicketStyles ??= createOrderTicketStyles(GLight, false);
     return cachedLightOrderTicketStyles;
   }
@@ -3217,14 +3476,16 @@ function createOrderTicketStyles(T: ThemeColors, isDark: boolean) {
     },
 
     // Lot volume stepper, quick preset pills (0.01 - 1.00 lots), and inline SL/TP steppers.
-    volSection: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 5 },
-    volStepper: { flexDirection: 'row', alignItems: 'center', height: 36, borderRadius: 8, backgroundColor: ELEVATED, overflow: 'hidden', borderWidth: 1, borderColor: T.border },
-    volBtn: { width: 36, height: '100%', alignItems: 'center', justifyContent: 'center' },
-    volCenter: { paddingHorizontal: 14, height: '100%', alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderRightWidth: 1, borderColor: LINE },
+    volSection: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 5, gap: 8 },
+    volStepper: { flexDirection: 'row', alignItems: 'center', minHeight: 36, borderRadius: 8, backgroundColor: ELEVATED, overflow: 'hidden', borderWidth: 1, borderColor: T.border },
+    volBtn: { width: 36, minHeight: 36, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
+    volCenter: { paddingHorizontal: 14, paddingVertical: 4, minHeight: 36, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderRightWidth: 1, borderColor: LINE },
     volNum: { color: WHITE, fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] },
     volInput: { color: WHITE, fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'], minWidth: 68, textAlign: 'center', paddingVertical: 0 },
     quickRow: { flexDirection: 'row', gap: 5, paddingBottom: 4 },
-    quickPill: { flex: 1, paddingVertical: 5, borderRadius: 6, backgroundColor: ELEVATED, alignItems: 'center', borderWidth: 1, borderColor: T.border },
+    quickRowWrap: { flexWrap: 'wrap' },
+    quickPill: { flex: 1, paddingVertical: 5, paddingHorizontal: 4, borderRadius: 6, backgroundColor: ELEVATED, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: T.border },
+    quickPillCompact: { flexGrow: 1, flexBasis: '30%', minWidth: 52, paddingHorizontal: 6 },
     quickPillActive: { backgroundColor: isDark ? 'rgba(59,130,246,0.12)' : T.glass3, borderColor: ACCENT },
     quickTxt: { color: SUB, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium, fontVariant: ['tabular-nums'] },
     quickTxtActive: { color: ACCENT },
@@ -3235,9 +3496,10 @@ function createOrderTicketStyles(T: ThemeColors, isDark: boolean) {
     fillPolicyPillDisabled: { opacity: 0.35 },
     fillPolicyTxtDisabled: { color: T.textMuted },
 
-    sltpRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16, paddingVertical: 6 },
+    sltpRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 16, rowGap: 6, paddingVertical: 6 },
     sltpRowDisabled: { opacity: 0.4 },
     sltpGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    sltpGroupStacked: { flexGrow: 0, flexShrink: 0, flexBasis: '100%', width: '100%' },
     sltpBtn: { width: 38, height: 34, alignItems: 'center', justifyContent: 'center' },
     sltpAction: { color: ACCENT, fontSize: FONT_SIZE.hero, lineHeight: 26, fontWeight: FONT_WEIGHT.bold },
     sltpLabel: { flex: 1, color: DIM, fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.medium, textAlign: 'center', fontVariant: ['tabular-nums'] },

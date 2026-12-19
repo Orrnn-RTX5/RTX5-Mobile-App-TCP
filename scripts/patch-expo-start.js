@@ -8,10 +8,11 @@
  *        `scripts/android/plainExpoStart.js` (giving developers the right Expo
  *        Go SDK runtime and a reliable terminal QR code), while leaving other
  *        Expo commands untouched.
- *     2. On Linux EAS Build / CI machines, writes memory-safe Gradle settings
- *        (arm64-v8a only, sequential workers, tuned JVM heap, R8 skipped) to
- *        `~/.gradle/gradle.properties` and `android/gradle.properties` so cloud
- *        Android builds do not run out of memory or stall.
+ *     2. On Linux EAS Build / CI machines, aligns Gradle build settings
+ *        (arm64-v8a,armeabi-v7a default with RTX5_ANDROID_ARCHITECTURES
+ *        override, modern unextracted native libs, and R8 minification +
+ *        resource shrinking enabled) in `~/.gradle/gradle.properties` and
+ *        `android/gradle.properties` without serializing or starving Gradle.
  *
  * HOW TO RUN IT / WHEN IT RUNS:
  *   - Automatically runs after `npm install` via `package.json` `postinstall`.
@@ -54,19 +55,24 @@ if (require.main === module) {
     console.log('[postinstall] Plain npx expo start now uses the project USB launcher.');
   }
 
-  // Step 2: On Linux EAS / CI build workers, write memory-bounded Gradle flags to prevent OOM build crashes.
+  // Step 2: On Linux EAS / CI build workers, enforce lean store ABIs and R8 release shrinking
+  // without serializing Gradle or starving JVM heap (R8 needs parallel workers + project heap).
   if (process.platform === 'linux' && (process.env.EAS_BUILD || process.env.CI)) {
     try {
       const os = require('node:os');
+      const supportedAbis = new Set(['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86']);
+      const rawArchEnv = String(process.env.RTX5_ANDROID_ARCHITECTURES || '').trim();
+      const parsedAbis = rawArchEnv
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => supportedAbis.has(s));
+      const targetArchitectures = parsedAbis.length > 0 ? parsedAbis.join(',') : 'arm64-v8a,armeabi-v7a';
+
       const gradleOverrides = [
-        'org.gradle.parallel=false',
-        'org.gradle.workers.max=2',
-        'org.gradle.jvmargs=-Xmx2560m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC -XX:+UseStringDeduplication -Dfile.encoding=UTF-8',
-        'kotlin.daemon.jvmargs=-Xmx1024m -XX:MaxMetaspaceSize=384m',
-        'reactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64',
+        `reactNativeArchitectures=${targetArchitectures}`,
         'expo.useLegacyPackaging=false',
-        'android.enableMinifyInReleaseBuilds=false',
-        'android.enableShrinkResourcesInReleaseBuilds=false',
+        'android.enableMinifyInReleaseBuilds=true',
+        'android.enableShrinkResourcesInReleaseBuilds=true',
       ];
 
       // Always write user-level `~/.gradle/gradle.properties` (applies even before `expo prebuild` creates `android/`).
@@ -75,22 +81,19 @@ if (require.main === module) {
       const userPropsPath = path.join(gradleUserHome, 'gradle.properties');
       fs.writeFileSync(userPropsPath, gradleOverrides.join('\n') + '\n', 'utf8');
 
-      // If `android/gradle.properties` already exists, update its conflicting keys directly as well.
+      // If `android/gradle.properties` already exists, update its matching keys directly as well.
       const androidPropsPath = path.join(projectRoot, 'android', 'gradle.properties');
       if (fs.existsSync(androidPropsPath)) {
         let androidProps = fs.readFileSync(androidPropsPath, 'utf8');
         androidProps = androidProps
-          .replace(/^org\.gradle\.jvmargs=.*$/gm, 'org.gradle.jvmargs=-Xmx2560m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC -XX:+UseStringDeduplication -Dfile.encoding=UTF-8')
-          .replace(/^org\.gradle\.parallel=.*$/gm, 'org.gradle.parallel=false')
-          .replace(/^reactNativeArchitectures=.*$/gm, 'reactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64')
+          .replace(/^reactNativeArchitectures=.*$/gm, `reactNativeArchitectures=${targetArchitectures}`)
           .replace(/^expo\.useLegacyPackaging=.*$/gm, 'expo.useLegacyPackaging=false')
-          .replace(/^android\.enableMinifyInReleaseBuilds=.*$/gm, 'android.enableMinifyInReleaseBuilds=false')
-          .replace(/^android\.enableShrinkResourcesInReleaseBuilds=.*$/gm, 'android.enableShrinkResourcesInReleaseBuilds=false');
-        androidProps += '\n' + gradleOverrides.join('\n') + '\n';
+          .replace(/^android\.enableMinifyInReleaseBuilds=.*$/gm, 'android.enableMinifyInReleaseBuilds=true')
+          .replace(/^android\.enableShrinkResourcesInReleaseBuilds=.*$/gm, 'android.enableShrinkResourcesInReleaseBuilds=true');
         fs.writeFileSync(androidPropsPath, androidProps, 'utf8');
-        console.log('[postinstall] Patched android/gradle.properties for EAS Play Store AAB build (4 ABIs, 16KB page aligned, sequential).');
+        console.log(`[postinstall] Patched android/gradle.properties for EAS build (ABIs=${targetArchitectures}, R8 minify+shrink enabled).`);
       } else {
-        console.log('[postinstall] Configured ~/.gradle/gradle.properties for EAS Linux build.');
+        console.log(`[postinstall] Configured ~/.gradle/gradle.properties for EAS Linux build (ABIs=${targetArchitectures}, R8 minify+shrink enabled).`);
       }
     } catch (err) {
       console.warn('[postinstall] Could not configure Gradle properties:', err.message);

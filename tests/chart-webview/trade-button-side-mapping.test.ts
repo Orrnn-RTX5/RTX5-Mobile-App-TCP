@@ -234,10 +234,14 @@ test('compact footer lot control removes chevron-down/negative picker and keeps 
   );
 
   assert.match(buttonSource, /const LOT_CHEVRON_INWARD_MARGIN = 20;/);
+  assert.match(
+    buttonSource,
+    /const lotChevronMarginRight = compactPane \? 0 : narrowLotSlot \? 8 : LOT_CHEVRON_INWARD_MARGIN;/,
+  );
   assert.equal(
-    buttonSource.match(/\{ marginRight: compactPane \? 0 : LOT_CHEVRON_INWARD_MARGIN \}/g)?.length,
+    buttonSource.match(/\{ marginRight: lotChevronMarginRight \}/g)?.length,
     2,
-    'up chevron must use the compact-aware inward offset in both display and edit modes',
+    'up chevron must use the compact/narrow-aware inward offset in both display and edit modes',
   );
 
   assert.ok(increaseButtonIndex >= 0, 'increase lot button should render in compact footer');
@@ -259,7 +263,7 @@ test('compact footer lot slot paints the full center area in dark theme', () => 
 
   assert.match(
     buttonSource,
-    /<View style=\{\[baseStyles\.actionLotSlot, compactPane && baseStyles\.actionLotSlotCompact, themeStyles\.actionLotSlot, \{ height: footerRowHeight \}\]\}>/,
+    /<View[\s\S]{0,180}baseStyles\.actionLotSlot,[\s\S]{0,120}compactPane && baseStyles\.actionLotSlotCompact,[\s\S]{0,220}themeStyles\.actionLotSlot,[\s\S]{0,60}\{ height: footerRowHeight \},?\s*\]\}/,
   );
 
   assert.match(

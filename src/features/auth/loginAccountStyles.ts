@@ -419,6 +419,188 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       fontSize: FONT_SIZE.xl,
       fontWeight: FONT_WEIGHT.uiSemibold,
     },
+
+    /* Inline Feedback & Credential Field Helpers */
+    feedbackExplanation: {
+      color: T.textSub,
+      fontSize: FONT_SIZE.base,
+      lineHeight: 20,
+      marginBottom: 16,
+    },
+
+    feedbackError: {
+      color: T.trading.sell.primary,
+      marginBottom: 12,
+    },
+
+    feedbackRetry: {
+      color: T.textSub,
+      marginBottom: 12,
+    },
+
+    inputFlexWrap: {
+      flex: 1,
+      minWidth: 0,
+      justifyContent: 'center',
+    },
+
+    fallbackCaret: {
+      position: 'absolute',
+      left: 1,
+      width: 2,
+      height: 22,
+      borderRadius: 1,
+      backgroundColor: T.accent,
+    },
+
+    brokerLogoHasImage: {
+      backgroundColor: 'transparent',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)',
+    },
   });
 }
+
+const choiceSheetStyleCache = new WeakMap<ThemeColors, Record<string, ReturnType<typeof createChoiceSheetStyles>>>();
+
+function createChoiceSheetStyles(T: ThemeColors, isDark: boolean) {
+  const sheetSurface = isDark ? T.glass2 : '#FFFFFF';
+  const rowTileBg = isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC';
+  const rowPressedBg = isDark ? 'rgba(255,255,255,0.08)' : '#EEF2F6';
+  const backdropTint = isDark ? 'rgba(0,0,0,0.42)' : 'rgba(0,0,0,0.20)';
+
+  return StyleSheet.create({
+    root: {
+      flex: 1,
+      justifyContent: 'flex-end',
+      overflow: 'hidden',
+    },
+    backdrop: {
+      ...StyleSheet.absoluteFillObject,
+      backgroundColor: backdropTint,
+    },
+    card: {
+      width: '100%',
+      backgroundColor: sheetSurface,
+      borderTopLeftRadius: 18,
+      borderTopRightRadius: 18,
+      borderTopWidth: 1,
+      borderColor: T.border,
+      paddingTop: 10,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: -8 },
+      shadowOpacity: isDark ? 0.36 : 0.12,
+      shadowRadius: 20,
+      elevation: 18,
+    },
+    handle: {
+      alignSelf: 'center',
+      width: 38,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: T.border,
+      marginBottom: 14,
+    },
+    header: {
+      paddingHorizontal: 18,
+      paddingBottom: 14,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: T.border,
+    },
+    title: {
+      color: T.text,
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.semibold,
+    },
+    subtitle: {
+      color: T.textSub,
+      fontSize: FONT_SIZE.md,
+      lineHeight: 18,
+      marginTop: 6,
+    },
+    actions: {
+      paddingHorizontal: 14,
+      paddingTop: 12,
+      gap: 8,
+    },
+    rowBase: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: 58,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 12,
+      backgroundColor: rowTileBg,
+      borderWidth: 1,
+      borderColor: T.border,
+    },
+    rowPressed: {
+      backgroundColor: rowPressedBg,
+    },
+    rowDemoIcon: {
+      width: 38,
+      height: 38,
+      borderRadius: 10,
+      backgroundColor: isDark ? 'rgba(59,130,246,0.16)' : 'rgba(37,99,235,0.10)',
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginRight: 12,
+    },
+    rowLoginIcon: {
+      width: 38,
+      height: 38,
+      borderRadius: 10,
+      backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : '#E2E8F0',
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginRight: 12,
+    },
+    rowTextCol: {
+      flex: 1,
+    },
+    rowTitle: {
+      color: T.text,
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+    },
+    rowSub: {
+      color: T.textSub,
+      fontSize: FONT_SIZE.sm,
+      marginTop: 2,
+    },
+    dismissRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      minHeight: 48,
+      paddingHorizontal: 14,
+      borderRadius: 12,
+      marginTop: 2,
+      backgroundColor: 'transparent',
+      borderWidth: 1,
+      borderColor: T.border,
+    },
+    dismissText: {
+      color: T.textSub,
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
+    },
+  });
+}
+
+export function makeChoiceSheetStyles(T: ThemeColors, isDark: boolean) {
+  let bucket = choiceSheetStyleCache.get(T);
+  if (!bucket) {
+    bucket = {};
+    choiceSheetStyleCache.set(T, bucket);
+  }
+  const key = isDark ? 'dark' : 'light';
+  let styles = bucket[key];
+  if (!styles) {
+    styles = createChoiceSheetStyles(T, isDark);
+    bucket[key] = styles;
+  }
+  return styles;
+}
+
 

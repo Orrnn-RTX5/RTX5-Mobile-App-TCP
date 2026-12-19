@@ -253,6 +253,10 @@ export function buildNewsChartSeries(
   };
 }
 
+const SLASH_PAIR_REGEX = /\b([A-Za-z]{3})[\/\-]([A-Za-z]{3})\b/g;
+const EXCHANGE_PREFIXED_REGEX = /\b[A-Za-z0-9_]+:([A-Za-z0-9._-]{4,12})\b/g;
+const UPPERCASE_TOKEN_REGEX = /\b([A-Z]{3,10})\b/g;
+
 /**
  * Extracts explicit uppercase ticker / pair candidates written inside a headline
  * (e.g. `USD/CAD`, `OANDA:EURUSD`, `GBPUSD`, `XAU/USD`, `BTC-USD`).
@@ -275,14 +279,14 @@ function extractTitleSymbolCandidates(title: string): {
   };
 
   // Explicit slash/hyphen/colon pairs like `USD/CAD`, `XAU-USD`, `EXCHANGE:EURUSD`
-  const slashRegex = /\b([A-Za-z]{3})[\/\-]([A-Za-z]{3})\b/g;
+  SLASH_PAIR_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = slashRegex.exec(title)) !== null) {
+  while ((match = SLASH_PAIR_REGEX.exec(title)) !== null) {
     addPair(`${match[1]}${match[2]}`);
   }
 
-  const exchangePrefixedRegex = /\b[A-Za-z0-9_]+:([A-Za-z0-9._-]{4,12})\b/g;
-  while ((match = exchangePrefixedRegex.exec(title)) !== null) {
+  EXCHANGE_PREFIXED_REGEX.lastIndex = 0;
+  while ((match = EXCHANGE_PREFIXED_REGEX.exec(title)) !== null) {
     const token = match[1].toUpperCase();
     if (!seenPairs.has(token)) {
       seenPairs.add(token);
@@ -291,8 +295,8 @@ function extractTitleSymbolCandidates(title: string): {
   }
 
   // Standalone uppercase tokens in the headline (e.g. `EURUSD`, `USD`, `CAD`, `XAUUSD`)
-  const tokenRegex = /\b([A-Z]{3,10})\b/g;
-  while ((match = tokenRegex.exec(title)) !== null) {
+  UPPERCASE_TOKEN_REGEX.lastIndex = 0;
+  while ((match = UPPERCASE_TOKEN_REGEX.exec(title)) !== null) {
     const token = match[1];
     words.add(token);
     if (token.length >= 6) {
@@ -307,54 +311,156 @@ function hasTrailingSuffix(symbol: string): boolean {
   return /[^A-Za-z0-9]/.test(symbol);
 }
 
+interface IndexedCurrencyCandidate {
+  symbol: string;
+  upper: string;
+  base: string;
+  hasPairMatch: boolean;
+  isBaseCurrency: boolean;
+  counterCurrency: string | null;
+  baseScore: number;
+}
+
+export interface NewsInstrumentIndex {
+  size: number;
+  exactByUpper: ReadonlyMap<string, string>;
+  baseByUpper: ReadonlyMap<string, string>;
+  byCurrency: ReadonlyMap<string, readonly IndexedCurrencyCandidate[]>;
+}
+
+const instrumentIndexCache = new WeakMap<readonly NewsBrokerInstrument[], NewsInstrumentIndex>();
+
 /**
- * Dynamically matches a news article to a real broker wire symbol from the
- * active broker's live instrument catalog.
- *
- * Uses ZERO hardcoded symbol lists or fake tickers:
- * 1. Exact/base symbol mention in the article headline against live broker instruments.
- * 2. Exact `item.currency` matched against live broker instrument pairs (preferring
- *    a pair whose counter-currency appears in the headline, then `preferredSymbol`,
- *    then USD-quoted live broker pairs, then the cleanest live broker match).
- * 3. Returns `null` when no live broker instrument matches the article.
+ * Builds an O(1)-lookup symbol & currency index once per broker instrument list
+ * so resolving all news articles avoids O(items * instruments) scans and map rebuilds.
  */
-export function resolveNewsArticleSymbol(
-  item: Pick<NewsItem, 'title' | 'currency' | 'category'>,
+export function buildNewsInstrumentIndex(
   instruments: readonly NewsBrokerInstrument[],
-  preferredSymbol?: string | null,
-): string | null {
-  if (!instruments.length) return null;
+): NewsInstrumentIndex {
+  const cached = instrumentIndexCache.get(instruments);
+  if (cached) return cached;
 
   const exactByUpper = new Map<string, string>();
   const baseByUpper = new Map<string, string>();
+  const byCurrency = new Map<string, IndexedCurrencyCandidate[]>();
+
+  const pushCandidate = (currency: string, candidate: IndexedCurrencyCandidate) => {
+    let bucket = byCurrency.get(currency);
+    if (!bucket) {
+      bucket = [];
+      byCurrency.set(currency, bucket);
+    }
+    bucket.push(candidate);
+  };
 
   for (let i = 0; i < instruments.length; i += 1) {
-    const sym = instruments[i].symbol;
+    const inst = instruments[i];
+    const sym = inst.symbol;
     const upper = sym.toUpperCase();
+    const suffixed = hasTrailingSuffix(sym);
     if (!exactByUpper.has(upper)) {
       exactByUpper.set(upper, sym);
     }
     const base = stripSymbolSuffix(sym);
     if (base) {
       const existing = baseByUpper.get(base);
-      if (!existing || (hasTrailingSuffix(existing) && !hasTrailingSuffix(sym))) {
+      if (!existing || (hasTrailingSuffix(existing) && !suffixed)) {
         baseByUpper.set(base, sym);
       }
     }
+
+    const pairCurrencies = deriveSymbolCurrencies(sym);
+    const cleanBonus = suffixed ? 0 : 6;
+    const coveredByPair = new Set<string>();
+
+    if (pairCurrencies.length === 2) {
+      const [c0, c1] = pairCurrencies;
+      coveredByPair.add(c0);
+      coveredByPair.add(c1);
+
+      pushCandidate(c0, {
+        symbol: sym,
+        upper,
+        base,
+        hasPairMatch: true,
+        isBaseCurrency: true,
+        counterCurrency: c1,
+        baseScore: 20 + cleanBonus + 2 + (c0 !== 'USD' && c1 === 'USD' ? 12 : 0),
+      });
+
+      if (c1 !== c0) {
+        pushCandidate(c1, {
+          symbol: sym,
+          upper,
+          base,
+          hasPairMatch: true,
+          isBaseCurrency: false,
+          counterCurrency: c0,
+          baseScore: 20 + cleanBonus + (c1 !== 'USD' && c0 === 'USD' ? 12 : 0),
+        });
+      }
+    }
+
+    const metaCurrencies: string[] = [];
+    if (inst.marginCurrency && !coveredByPair.has(inst.marginCurrency)) {
+      metaCurrencies.push(inst.marginCurrency);
+    }
+    if (
+      inst.profitCurrency &&
+      !coveredByPair.has(inst.profitCurrency) &&
+      inst.profitCurrency !== inst.marginCurrency
+    ) {
+      metaCurrencies.push(inst.profitCurrency);
+    }
+    for (let m = 0; m < metaCurrencies.length; m += 1) {
+      pushCandidate(metaCurrencies[m], {
+        symbol: sym,
+        upper,
+        base,
+        hasPairMatch: false,
+        isBaseCurrency: false,
+        counterCurrency: null,
+        baseScore: 8 + cleanBonus,
+      });
+    }
   }
+
+  const index: NewsInstrumentIndex = {
+    size: instruments.length,
+    exactByUpper,
+    baseByUpper,
+    byCurrency,
+  };
+  instrumentIndexCache.set(instruments, index);
+  return index;
+}
+
+/**
+ * Resolves an article symbol using a prebuilt `NewsInstrumentIndex`.
+ */
+export function resolveNewsArticleSymbolWithIndex(
+  item: Pick<NewsItem, 'title' | 'currency' | 'category'>,
+  index: NewsInstrumentIndex,
+  preferredSymbol?: string | null,
+): string | null {
+  if (index.size === 0) return null;
 
   const { pairs, words } = extractTitleSymbolCandidates(item.title || '');
 
   // Priority 1: Direct symbol/pair explicitly present in the headline
   for (let i = 0; i < pairs.length; i += 1) {
     const candidate = pairs[i];
-    const direct = exactByUpper.get(candidate) ?? baseByUpper.get(stripSymbolSuffix(candidate));
+    const direct =
+      index.exactByUpper.get(candidate) ?? index.baseByUpper.get(stripSymbolSuffix(candidate));
     if (direct) return direct;
   }
 
-  // Priority 2: Backend-supplied `item.currency` matched against live broker instruments
+  // Priority 2: Backend-supplied `item.currency` matched against pre-indexed currency bucket
   const currency = (item.currency || '').trim().toUpperCase();
   if (!currency || currency.length < 3) return null;
+
+  const candidates = index.byCurrency.get(currency);
+  if (!candidates || candidates.length === 0) return null;
 
   const preferredUpper = (preferredSymbol || '').trim().toUpperCase();
   const preferredBase = preferredUpper ? stripSymbolSuffix(preferredUpper) : '';
@@ -362,43 +468,42 @@ export function resolveNewsArticleSymbol(
   let bestSymbol: string | null = null;
   let bestScore = -1;
 
-  for (let i = 0; i < instruments.length; i += 1) {
-    const inst = instruments[i];
-    const pairCurrencies = deriveSymbolCurrencies(inst.symbol);
-    const hasPairMatch = pairCurrencies.includes(currency);
-    const hasMetaMatch =
-      !hasPairMatch &&
-      (inst.marginCurrency === currency || inst.profitCurrency === currency);
+  for (let i = 0; i < candidates.length; i += 1) {
+    const cand = candidates[i];
+    let score = cand.baseScore;
 
-    if (!hasPairMatch && !hasMetaMatch) continue;
-
-    let score = hasPairMatch ? 20 : 8;
-    const instUpper = inst.symbol.toUpperCase();
-    const instBase = stripSymbolSuffix(inst.symbol);
-
-    // Prefer clean canonical wire symbol over suffixed variants when both exist
-    if (!hasTrailingSuffix(inst.symbol)) score += 6;
-
-    // Strong boost if the counter-currency is explicitly mentioned in the headline
-    if (hasPairMatch) {
-      const other = pairCurrencies[0] === currency ? pairCurrencies[1] : pairCurrencies[0];
-      if (other && words.has(other)) score += 30;
-      if (currency !== 'USD' && other === 'USD') score += 12;
-      if (pairCurrencies[0] === currency) score += 2;
+    if (cand.hasPairMatch && cand.counterCurrency && words.has(cand.counterCurrency)) {
+      score += 30;
     }
 
-    // Prefer the user's active chart symbol when it covers the same currency
-    if (preferredUpper && (instUpper === preferredUpper || instBase === preferredBase)) {
+    if (preferredUpper && (cand.upper === preferredUpper || cand.base === preferredBase)) {
       score += 18;
     }
 
     if (score > bestScore) {
       bestScore = score;
-      bestSymbol = inst.symbol;
+      bestSymbol = cand.symbol;
     }
   }
 
   return bestSymbol;
+}
+
+/**
+ * Dynamically matches a news article to a real broker wire symbol from the
+ * active broker's live instrument catalog.
+ */
+export function resolveNewsArticleSymbol(
+  item: Pick<NewsItem, 'title' | 'currency' | 'category'>,
+  instruments: readonly NewsBrokerInstrument[],
+  preferredSymbol?: string | null,
+): string | null {
+  if (!instruments.length) return null;
+  return resolveNewsArticleSymbolWithIndex(
+    item,
+    buildNewsInstrumentIndex(instruments),
+    preferredSymbol,
+  );
 }
 
 function resolveRuntimeContext(

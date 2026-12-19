@@ -42,6 +42,8 @@ import type {
 
 export { DEFAULT_REPLAY_INITIAL_BALANCE, DEFAULT_REPLAY_LEVERAGE, DEFAULT_REPLAY_SPREAD_POINTS };
 
+export const REPLAY_MAX_RETAINED_CLOSED_TRADES = 200;
+
 type ConversionMode = 'quote_account' | 'base_account' | 'cross';
 
 function roundMoney(value: number): number {
@@ -78,6 +80,16 @@ export class SimulatedReplayBroker {
   private positions: SimulatedPosition[] = [];
   private pendingOrders: SimulatedPendingOrder[] = [];
   private closedTrades: SimulatedClosedTrade[] = [];
+  private realizedPnLTotal = 0;
+  private totalClosedTradesCount = 0;
+  private winningTradesCount = 0;
+  private losingTradesCount = 0;
+  private grossProfitTotal = 0;
+  private grossLossTotal = 0;
+  private closedCommissionTotal = 0;
+  private closedTradesVersion = 0;
+  private cachedClosedTradesCopy: SimulatedClosedTrade[] = [];
+  private cachedClosedTradesCopyVersion = -1;
   private nextSeq = 1;
 
   constructor(
@@ -131,7 +143,11 @@ export class SimulatedReplayBroker {
   }
 
   getClosedTrades(): SimulatedClosedTrade[] {
-    return this.closedTrades.map((t) => ({ ...t }));
+    if (this.cachedClosedTradesCopyVersion !== this.closedTradesVersion) {
+      this.cachedClosedTradesCopy = this.closedTrades.map((t) => ({ ...t }));
+      this.cachedClosedTradesCopyVersion = this.closedTradesVersion;
+    }
+    return this.cachedClosedTradesCopy;
   }
 
   getEffectiveSpreadPoints(): number {
@@ -271,9 +287,7 @@ export class SimulatedReplayBroker {
     const floatingPnL = roundMoney(
       this.positions.reduce((sum, pos) => sum + pos.unrealizedPnL, 0),
     );
-    const realizedPnL = roundMoney(
-      this.closedTrades.reduce((sum, trade) => sum + trade.realizedPnL, 0),
-    );
+    const realizedPnL = roundMoney(this.realizedPnLTotal);
     const balance = roundMoney(this.balance);
     const equity = roundMoney(balance + floatingPnL);
     const freeMargin = roundMoney(equity - margin);
@@ -509,7 +523,22 @@ export class SimulatedReplayBroker {
       digits: pos.digits,
     };
 
+    this.realizedPnLTotal = roundMoney(this.realizedPnLTotal + realizedPnL);
+    this.totalClosedTradesCount += 1;
+    if (realizedPnL > 0) {
+      this.winningTradesCount += 1;
+      this.grossProfitTotal = roundMoney(this.grossProfitTotal + realizedPnL);
+    } else if (realizedPnL < 0) {
+      this.losingTradesCount += 1;
+      this.grossLossTotal = roundMoney(this.grossLossTotal + Math.abs(realizedPnL));
+    }
+    this.closedCommissionTotal = roundMoney(this.closedCommissionTotal + tradeCommission);
+
     this.closedTrades.push(closedTrade);
+    if (this.closedTrades.length > REPLAY_MAX_RETAINED_CLOSED_TRADES) {
+      this.closedTrades.splice(0, this.closedTrades.length - REPLAY_MAX_RETAINED_CLOSED_TRADES);
+    }
+    this.closedTradesVersion += 1;
     return closedTrade;
   }
 
@@ -832,7 +861,7 @@ export class SimulatedReplayBroker {
     const initialBalanceChanged = next.initialBalance !== this.overrides.initialBalance;
     this.overrides = next;
 
-    if (initialBalanceChanged && this.positions.length === 0 && this.closedTrades.length === 0) {
+    if (initialBalanceChanged && this.positions.length === 0 && this.totalClosedTradesCount === 0) {
       this.balance = next.initialBalance;
       this.peakEquity = next.initialBalance;
       this.maxDrawdown = 0;
@@ -864,6 +893,16 @@ export class SimulatedReplayBroker {
     this.positions = [];
     this.pendingOrders = [];
     this.closedTrades = [];
+    this.realizedPnLTotal = 0;
+    this.totalClosedTradesCount = 0;
+    this.winningTradesCount = 0;
+    this.losingTradesCount = 0;
+    this.grossProfitTotal = 0;
+    this.grossLossTotal = 0;
+    this.closedCommissionTotal = 0;
+    this.closedTradesVersion += 1;
+    this.cachedClosedTradesCopy = [];
+    this.cachedClosedTradesCopyVersion = -1;
     this.balance = roundMoney(this.overrides.initialBalance);
     this.peakEquity = this.balance;
     this.maxDrawdown = 0;
@@ -872,30 +911,16 @@ export class SimulatedReplayBroker {
   }
 
   hasActivity(): boolean {
-    return this.closedTrades.length > 0 || this.positions.length > 0;
+    return this.totalClosedTradesCount > 0 || this.positions.length > 0;
   }
 
   buildSessionSummary(): ReplaySessionSummary {
     const metrics = this.getMetrics();
-    const totalTrades = this.closedTrades.length;
-    let winningTrades = 0;
-    let losingTrades = 0;
-    let grossProfit = 0;
-    let grossLoss = 0;
-
-    for (let i = 0; i < this.closedTrades.length; i += 1) {
-      const pnl = this.closedTrades[i].realizedPnL;
-      if (pnl > 0) {
-        winningTrades += 1;
-        grossProfit += pnl;
-      } else if (pnl < 0) {
-        losingTrades += 1;
-        grossLoss += Math.abs(pnl);
-      }
-    }
-
-    grossProfit = roundMoney(grossProfit);
-    grossLoss = roundMoney(grossLoss);
+    const totalTrades = this.totalClosedTradesCount;
+    const winningTrades = this.winningTradesCount;
+    const losingTrades = this.losingTradesCount;
+    const grossProfit = roundMoney(this.grossProfitTotal);
+    const grossLoss = roundMoney(this.grossLossTotal);
 
     const winRatePercent =
       totalTrades > 0 ? roundMoney((winningTrades / totalTrades) * 100) : 0;
@@ -910,7 +935,7 @@ export class SimulatedReplayBroker {
     }
 
     const totalCommission = roundMoney(
-      this.closedTrades.reduce((sum, t) => sum + t.commission, 0) +
+      this.closedCommissionTotal +
         this.positions.reduce((sum, p) => sum + p.commission, 0),
     );
 

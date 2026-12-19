@@ -57,6 +57,7 @@ function harness(oneClickAccepted: boolean, variant: 'compact' | 'mt5-market', o
     oneClickAccepted, variant, symbol: 'EURUSD', lotSize: 0.01, pointSize: 0.00001,
     comment: '', stopLossPrice: undefined, takeProfitPrice: undefined, protectionDraftId: undefined,
     chartWindowPaneId: 'main', nextChartTradeReceiptId: 1, executionDisabledRef: { current: false },
+    isLiveTradingBlockedByReplay: () => false, REPLAY_TRADING_DISABLED_TOOLTIP: 'Trading is disabled during replay',
     useUserPreferences: { getState: () => state }, resolveSymbolExecutionOwnership: () => true,
     router: { navigate: (route: unknown) => navigation.push(JSON.parse(JSON.stringify(route))) },
     isSymbolExecutionOwner: undefined, requestOrrnnDemoTradeAuth: () => false, blockInvestorTradeAction: () => false, normalizeSymbol: (value: string) => value,
@@ -238,24 +239,25 @@ test('web Buy/Sell opens the ticket when OFF and executes directly when ON', () 
   }
 });
 
-test('first One-Click trade prompts the concise disclaimer with Accept and Reject before dispatching', () => {
+test('unaccepted One-Click disclaimer routes chart Buy/Sell to Order Ticket without popup and executes once accepted', () => {
   for (const side of ['buy', 'sell'] as const) {
-    let pendingConfirm: (() => void) | undefined;
+    let disclaimerCalls = 0;
     const h = harness(true, 'compact', {
-      requestOneClickRiskDisclaimer: (onConfirm?: () => void) => {
-        pendingConfirm = onConfirm;
+      requestOneClickRiskDisclaimer: () => {
+        disclaimerCalls += 1;
       },
     });
 
     (h.state as any).oneClickDisclaimerAccepted = false;
 
     h.press(side);
-    assert.equal(h.orders.length, 0, 'first trade must wait for disclaimer acceptance');
-    assert.equal(typeof pendingConfirm, 'function', 'disclaimer prompt must receive the pending trade callback');
+    assert.equal(h.orders.length, 0, 'unaccepted disclaimer must never execute directly');
+    assert.equal(disclaimerCalls, 0, 'chart Buy/Sell must not pop up the One-Click disclaimer modal');
+    assert.deepEqual(h.navigation, [{ pathname: '/trade/order-ticket', params: { symbol: 'EURUSD', side, origin: 'chart' } }]);
 
-    // Accepting the disclaimer enables one-click execution and runs the trade.
+    // Once the user accepts the disclaimer via the toolbar control, Buy/Sell executes directly.
     (h.state as any).oneClickDisclaimerAccepted = true;
-    pendingConfirm?.();
+    h.press(side);
     assert.equal(h.orders.length, 1);
     assert.equal(h.orders[0].side, side);
   }

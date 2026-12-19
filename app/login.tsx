@@ -2149,10 +2149,11 @@ export function AccountLoginScreen() {
         `}</style>
       )}
 
-      {/* Shift/resize the screen layout smoothly when the software keyboard opens on iOS or Android. */}
+      {/* Shift/resize the screen layout smoothly when the software keyboard opens on iOS (Android root padding is owned by AndroidKeyboardInsetHost). */}
       <KeyboardAvoidingView
         style={styles.bg}
-        behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={Platform.OS === 'ios'}
       >
 
 

@@ -2,24 +2,24 @@
 // FILE: src/features/trade/ModifyPositionScreen.tsx
 //
 // WHAT THIS FILE DOES (in simple words):
-// Full interactive screen for adding, editing, or removing the Stop Loss (SL)
-// and Take Profit (TP) price levels on an existing open position. It also shows
-// live Bid/Ask prices, quick pip preset buttons (+/- 10, 25, 50, 100 pips),
-// estimated dollar risk/reward, a live SVG tick chart with SL/TP lines, and a
-// searchable symbol/position picker sheet in the top-right corner.
+// Full interactive screen for adding, editing, or removing the Stop Loss and
+// Take Profit price levels on an existing open position. It displays an
+// institutional position overview banner, live Bid/Ask quote deck with spread,
+// precision Stop Loss and Take Profit cards with quick pip presets (+/- 10, 25,
+// 50, 100 pips) and estimated dollar risk/reward, and a searchable
+// symbol/position picker sheet in the top-right corner.
 //
 // HOW IT WORKS:
-// 1. Performance isolation: Splits the screen into three memoized regions — the
-//    interactive SL/TP cards (reacting instantly to taps), the decorative
-//    `ModifyPositionTickChart` (updating on a throttled 100ms cadence so raw
-//    WebSocket ticks never slow down button presses), and
-//    `ModifyPositionPickerSheetHost` (owning its own sheet visibility state).
+// 1. Performance isolation: Splits the screen into memoized regions — the
+//    interactive Stop Loss / Take Profit cards (`StopLevelCard`, reacting
+//    instantly to taps without unnecessary re-renders on unrelated quote ticks)
+//    and `ModifyPositionPickerSheetHost` (owning its own sheet visibility).
 // 2. Price snapping & validation: Uses broker `tickSize` from `useInstrumentMeta`
 //    to snap prices cleanly, validates side-of-market and broker stops/freeze
 //    distances (`validatePositionLevelChange`), and disables submission when the
 //    live quote is stale, the broker capability is locked, or the account is
 //    Investor read-only.
-// 3. Coordinator-owned submission: On tap of "Modify position", synchronously
+// 3. Coordinator-owned submission: On tap of "Modify Position", synchronously
 //    hands the job to `submitModifyPosition` (from `modifyPositionCoordinator`)
 //    and closes the screen immediately for snappy feel. The coordinator owns the
 //    PUT request + authoritative reconciliation beyond this screen's lifetime and
@@ -27,14 +27,14 @@
 //    `position_unavailable`, `rate_limited`, or `unknown`).
 //
 // WORDS USED:
-// - SL (Stop Loss): Protection price that closes a losing trade automatically.
-// - TP (Take Profit): Target price that closes a winning trade automatically.
+// - Stop Loss: Protection price that closes a losing trade automatically.
+// - Take Profit: Target price that closes a winning trade automatically.
 // - Pip / Tick size: Smallest price increment (`tickSize`) and standard trading
 //   step (`pipSize = tickSize * 10`) used by the -/+ steppers and preset chips.
 // - Stops level / Freeze level: Broker minimum distances around live Bid/Ask
-//   within which SL/TP cannot be placed or modified.
+//   within which Stop Loss or Take Profit cannot be placed or modified.
 // - Reconciliation: Re-reading open positions from the broker right after
-//   sending a modify request to verify the exact saved SL/TP values.
+//   sending a modify request to verify the exact saved protection values.
 // - Hosted vs Routed mode: Can open inside `TradePositionActionHost` overlay
 //   (`hosted={true}`) or as a standard navigation route (`hosted={false}`).
 // =============================================================================
@@ -43,8 +43,8 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 /**
  * Trade Feature UI: ModifyPositionScreen
- * 
- * Screen used to adjust the Stop Loss (SL) and Take Profit (TP) parameters
+ *
+ * Screen used to adjust the Stop Loss and Take Profit parameters
  * of an already active position or pending order.
  */
 
@@ -65,13 +65,10 @@ import {
 import { useShallow } from 'zustand/shallow';
 import {
   ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
-  type LayoutChangeEvent, type StyleProp, type ViewStyle,
-  Platform
+  Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Line, Path, Text as SvgText, Rect, G } from 'react-native-svg';
 
-import { useLiveCandles } from '../../domain/candles/hooks/useLiveCandles';
 import { useAppForeground } from '../../hooks/useAppForeground';
 import { normalizeSymbol } from '../../domain/symbols';
 import { useInstrumentMeta } from '../../query/instruments';
@@ -85,14 +82,12 @@ import { useUserPreferences } from '../../state/userPreferences';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useTheme, ThemeColors } from '../../ui/theme/useTheme';
 import { ActionSheet } from '../../ui/components/ActionSheet';
-import { useDeferredRouteContentReady } from '../../ui/components/DeferredRouteMount';
 import { findPositionById } from './tradeFlow';
 import { CRITICAL_TRADE_ACTION_MAX_LATENCY_MS, runImmediateAction } from '../../utils/actionLatency';
 import { formatBrokerPrice } from '../../utils/brokerPrice';
 import { validatePositionLevelChange } from './positionLevelValidation';
 import { safeRouterBack } from '../../utils/navigation';
 import { useTranslation } from '../../i18n/useTranslation';
-import { resolveModifyPositionMarkerYPositions } from './modifyPositionChartLayout';
 import {
   isStopTargetOnCorrectSide,
   resolveStopTargetPresetPrice,
@@ -124,16 +119,14 @@ import {
 } from './tradeBackendCapabilities';
 import { requestOrrnnDemoTradeAuth } from './tradeAuthPrompt';
 import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
-import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, TABULAR_NUMS } from '../../ui/theme/typography';
 import { CHART_ORDER_TYPES, type ChartOrderType } from '../chart/chartTradeOrderUtils';
 import { ModifyPositionIosLayout, ModifyPositionIosLoadingView } from './ModifyPositionIosLayout';
 import { EmbeddedOrderTicketScreen } from './OrderTicketScreen';
 
 const MODIFY_POSITION_IOS_LAYOUT = Platform.OS === 'ios';
 const SETTINGS_DARK_BACKGROUND = '#121212';
-const SETTINGS_DARK_CARD_BACKGROUND = '#1E1E1E';
 const MODIFY_POSITION_QUOTE_COMMIT_INTERVAL_MS = 50;
-const MODIFY_POSITION_CHART_COMMIT_INTERVAL_MS = 100;
 
 // Defers non-critical post-save work (such as toggling chart overlays) until after the close-screen animation finishes painting.
 const runAfterModifyClosePaint = (action: () => void) => {
@@ -150,10 +143,266 @@ const runAfterModifyClosePaint = (action: () => void) => {
   setTimeout(action, 0);
 };
 
-type RetainedModifyPositionState = Pick<
-  ReturnType<typeof usePositionsState.getState>,
-  'positions' | 'positionSnapshots'
->;
+type PositionsStoreSlice = ReturnType<typeof usePositionsState.getState>;
+type PositionRecord = PositionsStoreSlice['positions'][number];
+
+type RetainedModifyPositionState = Readonly<{
+  position: PositionRecord | undefined;
+  positions: PositionsStoreSlice['positions'];
+  pickerKey: string;
+}>;
+
+function isSameEditedPositionFields(
+  prev: PositionRecord | undefined,
+  next: PositionRecord | undefined,
+): boolean {
+  if (prev === next) return true;
+  if (!prev || !next) return false;
+  return (
+    String(prev.id) === String(next.id)
+    && prev.symbol === next.symbol
+    && prev.side === next.side
+    && prev.volume === next.volume
+    && prev.openPrice === next.openPrice
+    && prev.sl === next.sl
+    && prev.tp === next.tp
+  );
+}
+
+function buildPositionPickerIdentityKey(positions: PositionsStoreSlice['positions']): string {
+  if (positions.length === 0) return '';
+  const parts = new Array<string>(positions.length);
+  for (let i = 0; i < positions.length; i += 1) {
+    const p = positions[i];
+    parts[i] = `${p.id}|${p.symbol}|${p.side}|${p.volume}|${p.openPrice}`;
+  }
+  return parts.join(';');
+}
+
+const MODIFY_PRESET_PIPS = [10, 25, 50, 100] as const;
+
+type StopLevelCardProps = Readonly<{
+  kind: 'sl' | 'tp';
+  color: string;
+  title: string;
+  mainText: string;
+  hugeText: string;
+  hasImpact: boolean;
+  marketPointsRounded: number;
+  usdText: string;
+  sign: string;
+  distanceInvalid: boolean;
+  highlighted: boolean;
+  pipSize: number;
+  positionId: string | number;
+  positionSide: 'buy' | 'sell';
+  rawValue: number | null;
+  inputText: string | null;
+  inputRef: React.RefObject<TextInput | null>;
+  minCardWidth: number;
+  onStep: (delta: number) => void;
+  onPreset: (pips: number) => void;
+  onChangeText: (text: string) => void;
+  onClear: () => void;
+  onBlur: () => void;
+  styles: ReturnType<typeof makeStyles>;
+  T: ThemeColors;
+  t: (key: string) => string;
+}>;
+
+// Memoized Android Stop Loss / Take Profit editor card receiving primitive impact props
+// so 20 Hz quote ticks bail out when displayed distance, estimate, and side validity do not change.
+const StopLevelCard = memo(function StopLevelCard({
+  kind,
+  color,
+  title,
+  mainText,
+  hugeText,
+  hasImpact,
+  marketPointsRounded,
+  usdText,
+  sign,
+  distanceInvalid,
+  highlighted,
+  pipSize,
+  positionId,
+  positionSide,
+  rawValue,
+  inputText,
+  inputRef,
+  minCardWidth,
+  onStep,
+  onPreset,
+  onChangeText,
+  onClear,
+  onBlur,
+  styles,
+  T,
+  t,
+}: StopLevelCardProps) {
+  const distanceColor = distanceInvalid ? T.trading.sell.primary : T.text;
+  const cardBorderColor = distanceInvalid ? T.trading.sell.primary : highlighted ? color : T.border;
+
+  return (
+    <View
+      style={[
+        styles.stepperCard,
+        {
+          flexGrow: 1,
+          flexShrink: 0,
+          flexBasis: minCardWidth,
+          maxWidth: '100%',
+          borderColor: cardBorderColor,
+        },
+      ]}
+    >
+      <View style={[styles.stepperAccent, { backgroundColor: color }]} />
+
+      {/* Card Header */}
+      <View style={styles.stepperHead}>
+        <View style={styles.stepperHeadLeft}>
+          <View style={[styles.stepperStatusDot, { backgroundColor: color }]} />
+          <Text style={styles.stepperLabel} maxFontSizeMultiplier={1.3} numberOfLines={1}>{title}</Text>
+        </View>
+        {rawValue !== null ? (
+          <Pressable
+            testID={`modify-position-${kind}-clear`}
+            onPress={onClear}
+            latencyLabel={`modifyPosition.${kind}.clear`}
+            latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
+            hitSlop={0}
+            style={({ pressed }) => [
+              styles.stepperClear,
+              pressed && styles.stepperControlPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={`${title} ${t('Clear')}`}
+          >
+            <Ionicons name="close-circle" size={18} color={T.textMuted} />
+          </Pressable>
+        ) : null}
+      </View>
+
+      {/* Hero Price Row */}
+      <View style={styles.stepperPriceRow}>
+        <Pressable
+          testID={`modify-position-${kind}-step-down`}
+          onPress={() => onStep(-pipSize * 10)}
+          latencyLabel={`modifyPosition.${kind}.stepDown`}
+          latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
+          hitSlop={0}
+          style={({ pressed }) => [
+            styles.stepperSquareBtn,
+            pressed && styles.stepperControlPressed,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={`${title} ${t('Decrease')}`}
+        >
+          <Ionicons name="remove" size={18} color={color} />
+        </Pressable>
+
+        <View
+          style={[
+            styles.stepperPriceWrap,
+            distanceInvalid && { borderColor: T.trading.sell.primary },
+          ]}
+        >
+          {rawValue !== null ? (
+            <Text
+              style={[styles.stepperPriceMain, { color }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+              maxFontSizeMultiplier={1.25}
+            >
+              {mainText}
+              <Text style={[styles.stepperPriceHuge, { color }]}>{hugeText}</Text>
+            </Text>
+          ) : (
+            <Text style={styles.stepperPriceEmpty} maxFontSizeMultiplier={1.25} numberOfLines={1}>{t('Not set')}</Text>
+          )}
+          <TextInput
+            ref={inputRef}
+            testID={`modify-position-${kind}-input`}
+            accessibilityLabel={`${title} for position ${positionId}`}
+            style={styles.stepperHiddenInput}
+            keyboardType="numeric"
+            value={inputText ?? (rawValue !== null ? rawValue.toString() : '')}
+            onChangeText={onChangeText}
+            onBlur={onBlur}
+            placeholder="0"
+            placeholderTextColor="transparent"
+          />
+        </View>
+
+        {/* Step-up "+" button nudges the price upward by 10 pips. */}
+        <Pressable
+          testID={`modify-position-${kind}-step-up`}
+          onPress={() => onStep(pipSize * 10)}
+          latencyLabel={`modifyPosition.${kind}.stepUp`}
+          latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
+          hitSlop={0}
+          style={({ pressed }) => [
+            styles.stepperSquareBtn,
+            pressed && styles.stepperControlPressed,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={`${title} ${t('Increase')}`}
+        >
+          <Ionicons name="add" size={18} color={color} />
+        </Pressable>
+      </View>
+
+      {/* Quick preset chips */}
+      <View style={styles.stepperChipRow}>
+        {MODIFY_PRESET_PIPS.map((p) => (
+          <Pressable
+            key={p}
+            testID={`modify-position-${kind}-preset-${p}`}
+            onPress={() => onPreset(p)}
+            latencyLabel={`modifyPosition.${kind}.preset.${p}`}
+            latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
+            style={({ pressed }) => [
+              styles.stepperChip,
+              pressed && styles.stepperControlPressed,
+            ]}
+            hitSlop={0}
+            accessibilityRole="button"
+            accessibilityLabel={`${title} ${p}`}
+          >
+            <Text style={[styles.stepperChipText, { color }]} maxFontSizeMultiplier={1.25} numberOfLines={1}>
+              {positionSide === 'buy'
+                ? (kind === 'sl' ? '−' : '+')
+                : (kind === 'sl' ? '+' : '−')}
+              {p}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+
+      <View style={styles.stepperFootDivider} />
+
+      {/* Footer: market-point distance + $ impact */}
+      <View style={styles.stepperFootRow}>
+        <Text style={styles.stepperFootLabel} maxFontSizeMultiplier={1.3}>{t('Distance')}</Text>
+        <Text style={[styles.stepperFootValue, hasImpact && { color: distanceColor }]} maxFontSizeMultiplier={1.3}>
+          {hasImpact ? `${marketPointsRounded} ${t('ticks')}` : '—'}
+        </Text>
+      </View>
+      {distanceInvalid ? (
+        <Text style={styles.stepperDistanceError} accessibilityRole="alert">
+          {t('Stop Loss or Take Profit is on the wrong side of the live closing price. Orders are executed by the broker.')}
+        </Text>
+      ) : null}
+      <View style={styles.stepperFootRow}>
+        <Text style={styles.stepperFootLabel} maxFontSizeMultiplier={1.3}>{kind === 'sl' ? t('Est. Loss') : t('Est. Profit')}</Text>
+        <Text style={[styles.stepperFootValue, hasImpact && { color }]} maxFontSizeMultiplier={1.3}>
+          {hasImpact ? `${sign}$${usdText}` : '—'}
+        </Text>
+      </View>
+    </View>
+  );
+});
 
 export type ModifyPositionScreenProps = Readonly<{
   hosted?: boolean;
@@ -185,275 +434,6 @@ function formatModifyPrice(val: number, decimals: number) {
   return { main: parts.leading, huge: parts.trailing };
 }
 
-type ModifyPositionChartTick = Readonly<{ bid: number; ask: number }>;
-
-type ModifyPositionChartLiveInput = Readonly<{
-  symbol: string;
-  bid: number;
-  ask: number;
-  stopLoss: number | null;
-  takeProfit: number | null;
-}>;
-
-type ModifyPositionTickChartProps = Readonly<{
-  active: boolean;
-  symbol: string;
-  liveInputRef: Readonly<{ current: ModifyPositionChartLiveInput }>;
-  symbolsMatch: boolean;
-  decimals: number;
-  point: number;
-  slColor: string;
-  tpColor: string;
-  borderColor: string;
-  buyColor: string;
-  sellColor: string;
-  containerStyle: StyleProp<ViewStyle>;
-}>;
-
-/**
- * Decorative price chart isolated from the interactive SL/TP form.
- *
- * Quote renders are coalesced by the parent at 20 fps and candle commits here
- * at 10 fps. The controls can therefore commit on the touch frame without
- * rebuilding SVG paths for every raw websocket tick.
- */
-const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
-  active,
-  symbol,
-  liveInputRef,
-  symbolsMatch,
-  decimals,
-  point,
-  slColor: SL_COLOR,
-  tpColor: TP_COLOR,
-  borderColor,
-  buyColor,
-  sellColor,
-  containerStyle,
-}: ModifyPositionTickChartProps) {
-  const appForeground = useAppForeground();
-  const tickChartReady = useDeferredRouteContentReady(450);
-  const [committedLiveInput, setCommittedLiveInput] = useState<ModifyPositionChartLiveInput>(
-    () => liveInputRef.current,
-  );
-
-  // Pull latest Bid/Ask/SL/TP values from the parent ref at a capped 10fps cadence so fast ticks never stall SL/TP button taps.
-  useEffect(() => {
-    const commitLatestInput = () => {
-      const latest = liveInputRef.current;
-      setCommittedLiveInput((previous) => (
-        previous.symbol === latest.symbol
-        && previous.bid === latest.bid
-        && previous.ask === latest.ask
-        && previous.stopLoss === latest.stopLoss
-        && previous.takeProfit === latest.takeProfit
-          ? previous
-          : latest
-      ));
-    };
-
-    commitLatestInput();
-    if (!active || !tickChartReady || !appForeground) {
-      return undefined;
-    }
-
-    const interval = setInterval(
-      commitLatestInput,
-      MODIFY_POSITION_CHART_COMMIT_INTERVAL_MS,
-    );
-
-    return () => clearInterval(interval);
-  }, [active, appForeground, liveInputRef, tickChartReady]);
-
-  // A symbol switch must never paint one frame on the previous price scale.
-  const liveInput = committedLiveInput.symbol === symbol
-    ? committedLiveInput
-    : liveInputRef.current;
-
-  const {
-    bid: BID,
-    ask: ASK,
-    stopLoss,
-    takeProfit,
-  } = liveInput;
-
-  const { candles } = useLiveCandles(
-    symbol,
-    '1',
-    active && tickChartReady,
-    MODIFY_POSITION_CHART_COMMIT_INTERVAL_MS,
-  );
-
-  // Build a 40-point Bid/Ask line series from recent 1-minute candles (anchored to the live Bid/Ask at the right edge).
-  const [chartLayout, setChartLayout] = useState({ width: 0, height: 0 });
-  const ticks = useMemo<ModifyPositionChartTick[]>(() => {
-    if (!tickChartReady || !(BID > 0) || !(ASK > 0)) return [];
-    if (candles.length > 0) {
-      const slice = candles.slice(-40);
-      const spread = ASK - BID;
-      const history = slice.map((candle) => ({
-        bid: candle.close,
-        ask: candle.close + spread,
-      }));
-
-      while (history.length < 40) {
-        history.unshift({ bid: history[0].bid, ask: history[0].ask });
-      }
-
-      history[history.length - 1] = { bid: BID, ask: ASK };
-
-      return history;
-    }
-
-    // History normally hydrates before the delayed chart mounts. A flat live
-    // seed avoids a second state/effect render during the brief cold-start gap.
-    return Array.from({ length: 40 }, () => ({ bid: BID, ask: ASK }));
-  }, [ASK, BID, candles, tickChartReady]);
-
-  // Records the measured pixel width and height of the SVG container so price-to-pixel math fits any phone screen.
-  const handleChartLayout = useCallback((event: LayoutChangeEvent) => {
-    const next = {
-      width: event.nativeEvent.layout.width,
-      height: event.nativeEvent.layout.height,
-    };
-
-    setChartLayout((previous) => (
-      previous.width === next.width && previous.height === next.height
-        ? previous
-        : next
-    ));
-  }, []);
-
-  // Compute the vertical price range (including Bid, Ask, SL, and TP with 20% headroom) and convert prices into SVG pixel coordinates.
-  const { height: windowHeight } = useWindowDimensions();
-  const chartHeight = Math.max(160, Math.min(windowHeight * 0.32, 340));
-  const w = chartLayout.width;
-  const h = chartLayout.height;
-  let minPrice = Math.min(BID, ASK);
-  let maxPrice = Math.max(BID, ASK);
-  ticks.forEach((tick) => {
-    minPrice = Math.min(minPrice, tick.bid, tick.ask);
-    maxPrice = Math.max(maxPrice, tick.bid, tick.ask);
-  });
-
-  if (stopLoss !== null && Number.isFinite(stopLoss)) {
-    minPrice = Math.min(minPrice, stopLoss);
-    maxPrice = Math.max(maxPrice, stopLoss);
-  }
-
-  if (takeProfit !== null && Number.isFinite(takeProfit)) {
-    minPrice = Math.min(minPrice, takeProfit);
-    maxPrice = Math.max(maxPrice, takeProfit);
-  }
-
-  const padding = (maxPrice - minPrice) * 0.2;
-  const chartMin = minPrice - padding;
-  const chartMax = maxPrice + padding;
-  const priceRange = chartMax - chartMin || 0.001;
-  const yPos = (value: number) => (
-    h === 0 ? 0 : h - ((value - chartMin) / priceRange) * h
-  );
-
-  const xPos = (index: number, total: number) => (
-    w === 0 || total <= 1 ? 0 : (index / (total - 1)) * (w - 70)
-  );
-
-  // Build SVG path commands for the blue Bid line and red Ask line, leaving 60px on the right for price badges.
-  let bidPath = '';
-  let askPath = '';
-  if (ticks.length > 0 && w > 0 && h > 0) {
-    bidPath = ticks
-      .map((tick, index) => `${index === 0 ? 'M' : 'L'} ${xPos(index, ticks.length)} ${yPos(tick.bid)}`)
-      .join(' ');
-
-    askPath = ticks
-      .map((tick, index) => `${index === 0 ? 'M' : 'L'} ${xPos(index, ticks.length)} ${yPos(tick.ask)}`)
-      .join(' ');
-
-    bidPath += ` L ${w - 60} ${yPos(BID)}`;
-    askPath += ` L ${w - 60} ${yPos(ASK)}`;
-  }
-
-  // Spread apart overlapping right-edge price badges (Ask, Bid, SL, TP) so labels stay legible when levels are close together.
-  const markerYPositions = resolveModifyPositionMarkerYPositions(
-    [
-      { key: 'ask', value: ASK, y: yPos(ASK) },
-      { key: 'bid', value: BID, y: yPos(BID) },
-      ...(symbolsMatch && stopLoss !== null ? [{ key: 'sl' as const, value: stopLoss, y: yPos(stopLoss) }] : []),
-      ...(symbolsMatch && takeProfit !== null ? [{ key: 'tp' as const, value: takeProfit, y: yPos(takeProfit) }] : []),
-    ],
-    {
-      chartHeight: h,
-      sameValueEpsilon: Math.max(point / 2, Number.EPSILON),
-    },
-  );
-
-  const lineY = (
-    key: 'ask' | 'bid' | 'sl' | 'tp',
-    fallbackValue: number,
-  ) => markerYPositions[key] ?? yPos(fallbackValue);
-
-  return (
-    <View
-      style={[containerStyle, { height: chartHeight }]}
-      onLayout={handleChartLayout}
-    >
-      {tickChartReady && w > 0 && h > 0 ? (
-        <Svg width={w} height={h}>
-          {/* Dashed top/mid/bottom reference lines and continuous Bid (blue) / Ask (red) tick lines. */}
-          <Line x1="0" y1={yPos(maxPrice)} x2={w} y2={yPos(maxPrice)} stroke={borderColor} strokeDasharray="4 4" strokeWidth="1" />
-          <Line x1="0" y1={yPos((maxPrice + minPrice) / 2)} x2={w} y2={yPos((maxPrice + minPrice) / 2)} stroke={borderColor} strokeDasharray="4 4" strokeWidth="1" />
-          <Line x1="0" y1={yPos(minPrice)} x2={w} y2={yPos(minPrice)} stroke={borderColor} strokeDasharray="4 4" strokeWidth="1" />
-
-          {bidPath ? <Path d={bidPath} stroke={buyColor} strokeWidth="1.5" fill="none" /> : null}
-          {askPath ? <Path d={askPath} stroke={sellColor} strokeWidth="1.5" fill="none" /> : null}
-
-          {/* Dashed Stop Loss and Take Profit preview lines with right-edge badges when viewing this position's symbol. */}
-          {symbolsMatch && stopLoss !== null ? (
-            <G>
-              <Line x1="0" y1={lineY('sl', stopLoss)} x2={w} y2={lineY('sl', stopLoss)} stroke={SL_COLOR} strokeDasharray="6 6" strokeWidth="1" />
-              <G x={w - 60} y={lineY('sl', stopLoss) - 10}>
-                <Rect width={60} height={20} fill={SL_COLOR} />
-                <SvgText x={30} y={14} fill="#FFF" fontSize="10" fontWeight="bold" textAnchor="middle">
-                  SL
-                </SvgText>
-              </G>
-            </G>
-          ) : null}
-
-          {symbolsMatch && takeProfit !== null ? (
-            <G>
-              <Line x1="0" y1={lineY('tp', takeProfit)} x2={w} y2={lineY('tp', takeProfit)} stroke={TP_COLOR} strokeDasharray="6 6" strokeWidth="1" />
-              <G x={w - 60} y={lineY('tp', takeProfit) - 10}>
-                <Rect width={60} height={20} fill={TP_COLOR} />
-                <SvgText x={30} y={14} fill="#FFF" fontSize="10" fontWeight="bold" textAnchor="middle">
-                  TP
-                </SvgText>
-              </G>
-            </G>
-          ) : null}
-
-          <Line x1="0" y1={lineY('ask', ASK)} x2={w - 60} y2={lineY('ask', ASK)} stroke={sellColor} strokeWidth="1" />
-          <Line x1="0" y1={lineY('bid', BID)} x2={w - 60} y2={lineY('bid', BID)} stroke={buyColor} strokeWidth="1" />
-
-          <G x={w - 60} y={lineY('ask', ASK) - 10}>
-            <Rect width={60} height={20} fill={sellColor} />
-            <SvgText x={30} y={14} fill="#FFF" fontSize="11" fontWeight="bold" textAnchor="middle">
-              {formatBrokerPrice(ASK, decimals)}
-            </SvgText>
-          </G>
-          <G x={w - 60} y={lineY('bid', BID) - 10}>
-            <Rect width={60} height={20} fill={buyColor} />
-            <SvgText x={30} y={14} fill="#FFF" fontSize="11" fontWeight="bold" textAnchor="middle">
-              {formatBrokerPrice(BID, decimals)}
-            </SvgText>
-          </G>
-        </Svg>
-      ) : null}
-    </View>
-  );
-});
-
 type ModifyPositionPickerSheetHostHandle = {
   open: () => void;
 };
@@ -470,9 +450,9 @@ const EMPTY_MARKET_SYMBOLS: string[] = [];
 
 /**
  * Route-local sheet host for the header dollar menu. It owns only picker
- * visibility, so opening the menu never reconciles the live quote, tick chart
- * and SL/TP form, and their 20 fps quote commits never re-render the open
- * sheet. Presentation and entry motion match the Chart Drawing Tools sheet.
+ * visibility, so opening the menu never reconciles the live quote and
+ * Stop Loss / Take Profit form, and their 20 fps quote commits never re-render
+ * the open sheet. Presentation and entry motion match the Chart Drawing Tools sheet.
  */
 const ModifyPositionPickerSheetHost = memo(forwardRef<
   ModifyPositionPickerSheetHostHandle,
@@ -552,35 +532,64 @@ export function ModifyPositionScreen({
     : routePositionId;
 
   const insets = useSafeAreaInsets();
+  const { width: windowWidth, fontScale: windowFontScale } = useWindowDimensions();
+  const effectiveFontScale = Number.isFinite(windowFontScale) && windowFontScale > 0 ? Math.max(1, windowFontScale) : 1;
+  const minCardWidth = Math.round(210 * effectiveFontScale);
+  const [heroRowWidth, setHeroRowWidth] = useState(0);
+  const availableHeroWidth = heroRowWidth > 0 ? heroRowWidth : Math.max(0, windowWidth - 32);
+  const compactHeroPrice = availableHeroWidth > 0 && availableHeroWidth < Math.round(310 * Math.min(effectiveFontScale, 1.3));
   const { t } = useTranslation();
   const investorReadOnly = useInvestorReadOnlySession();
   const isDark = useIsDarkTheme();
   const themeActive = !hosted || hostedActive;
   const T = useTheme({ active: themeActive });
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
-  const screenBg = isDark ? SETTINGS_DARK_BACKGROUND : T.bg;
   const SL_COLOR = T.trading.loss;
   const TP_COLOR = T.trading.profit;
   const routeFocused = useIsFocused();
   const isScreenFocused = hosted ? hostedActive : routeFocused;
   const appForeground = useAppForeground();
 
-  // Freeze position-store reads while this hosted screen sits hidden in the background so offscreen updates stay silent.
+  // Narrow positions subscription to the edited ticket's structural fields plus picker identity key
+  // so P/L-only ticks on unrelated positions (or the edited position) never trigger re-renders here,
+  // and freeze reads while hosted offscreen.
+  const normalizedPositionId = Array.isArray(positionId) ? positionId[0] : positionId;
   const retainedPositionStateRef = useRef<RetainedModifyPositionState | null>(null);
   if (retainedPositionStateRef.current === null) {
     const initialPositionState = usePositionsState.getState();
+    const initialEdited =
+      findPositionById(initialPositionState.positions, normalizedPositionId)
+      ?? (normalizedPositionId ? initialPositionState.positionSnapshots[normalizedPositionId] : undefined);
     retainedPositionStateRef.current = {
+      position: initialEdited,
       positions: initialPositionState.positions,
-      positionSnapshots: initialPositionState.positionSnapshots,
+      pickerKey: buildPositionPickerIdentityKey(initialPositionState.positions),
     };
   }
 
   const positionState = usePositionsState(
-    useShallow((state): RetainedModifyPositionState => (
-      isScreenFocused
-        ? { positions: state.positions, positionSnapshots: state.positionSnapshots }
-        : retainedPositionStateRef.current as RetainedModifyPositionState
-    )),
+    useShallow((state): RetainedModifyPositionState => {
+      const prev = retainedPositionStateRef.current as RetainedModifyPositionState;
+      if (!isScreenFocused) {
+        return prev;
+      }
+      const rawEdited =
+        findPositionById(state.positions, normalizedPositionId)
+        ?? (normalizedPositionId ? state.positionSnapshots[normalizedPositionId] : undefined);
+      const stableEdited = isSameEditedPositionFields(prev.position, rawEdited)
+        ? prev.position
+        : rawEdited;
+      const nextPickerKey = buildPositionPickerIdentityKey(state.positions);
+      const stablePositions = nextPickerKey === prev.pickerKey ? prev.positions : state.positions;
+      if (stableEdited === prev.position && stablePositions === prev.positions && nextPickerKey === prev.pickerKey) {
+        return prev;
+      }
+      return {
+        position: stableEdited,
+        positions: stablePositions,
+        pickerKey: nextPickerKey,
+      };
+    }),
   );
 
   if (isScreenFocused) {
@@ -589,14 +598,7 @@ export function ModifyPositionScreen({
 
   // Resolve the active open position (falling back to the pre-primed snapshot for instant opening from the Trade tab).
   const positions = positionState.positions;
-  const primedPosition = positionId
-    ? positionState.positionSnapshots[Array.isArray(positionId) ? positionId[0] : positionId]
-    : undefined;
-
-  const position = useMemo(
-    () => findPositionById(positions, positionId) ?? primedPosition,
-    [positions, positionId, primedPosition]
-  );
+  const position = positionState.position;
 
   // Subscribe to the per-ticket save coordinator so we know if a save, reconciliation, or HTTP 429 cooldown is currently active.
   const modifyTicketState = useModifyPositionTicketState(position?.id);
@@ -646,10 +648,10 @@ export function ModifyPositionScreen({
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
   const positionPickerSheetRef = useRef<ModifyPositionPickerSheetHostHandle>(null);
 
-  // Symbol being VIEWED on this sheet (live bid/ask + tick chart). Defaults to
+  // Symbol being VIEWED on this sheet (live Bid/Ask quote deck). Defaults to
   // the modified position's symbol; the top-right picker can point it at any
-  // market symbol without touching the chart tab's symbol. SL/TP editing only
-  // renders while the viewed symbol matches the position being modified.
+  // market symbol without touching the chart tab's symbol. Stop Loss / Take Profit
+  // editing only renders while the viewed symbol matches the position being modified.
   const [viewSymbolOverride, setViewSymbolOverride] = useState<string | null>(null);
   const positionSymbol = normalizeSymbol(position?.symbol ?? '');
   const viewSymbol = viewSymbolOverride ?? positionSymbol;
@@ -711,8 +713,7 @@ export function ModifyPositionScreen({
   const isJpy = viewSymbol.includes('JPY');
 
   // The interactive form mounts with the route so the first visible frame is
-  // already usable. The expensive decorative chart defers its own subscription
-  // and paint inside ModifyPositionTickChart.
+  // immediately usable with zero decorative chart overhead.
   const BID = typeof executableQuote?.bid === 'number' && executableQuote.bid > 0
     ? executableQuote.bid
     : 0;
@@ -757,26 +758,7 @@ export function ModifyPositionScreen({
 
   const pipSize = tickSize ? tickSize * 10 : 0;
 
-  // Parent renders keep immediate values for text/validation. The decorative
-  // chart reads this stable ref on its own bounded 100ms cadence, so raw quote
-  // traffic cannot pull SVG work into a control-state commit.
-  const chartLiveInputRef = useRef<ModifyPositionChartLiveInput>({
-    symbol: viewSymbol,
-    bid: BID,
-    ask: ASK,
-    stopLoss,
-    takeProfit,
-  });
-
-  chartLiveInputRef.current = {
-    symbol: viewSymbol,
-    bid: BID,
-    ask: ASK,
-    stopLoss,
-    takeProfit,
-  };
-
-  // Init S/L and T/P from existing
+  // Init Stop Loss and Take Profit from existing position values.
   useEffect(() => {
     if (!position) return;
     setStopLoss(position.sl && position.sl > 0 ? position.sl : null);
@@ -858,12 +840,14 @@ export function ModifyPositionScreen({
     [marketSymbols],
   );
 
-  // Picker rows show only these identity fields. Socket pushes replace
-  // `positions` on every P/L tick, so the rows are keyed on what they display
-  // to keep the large action list referentially stable between ticks.
-  const positionPickerRowsKey = positions
-    .map((p) => `${p.id}|${p.symbol}|${p.side}|${p.volume}|${p.openPrice}`)
-    .join(';');
+  // Picker rows show only these identity fields. Memoized on the narrowed `positions`
+  // reference so 20 Hz quote ticks and P/L-only socket pushes skip re-mapping/joining.
+  const positionPickerRowsKey = useMemo(() => {
+    const positionPickerRowsKey = positions
+      .map((p) => `${p.id}|${p.symbol}|${p.side}|${p.volume}|${p.openPrice}`)
+      .join(';');
+    return positionPickerRowsKey;
+  }, [positions]);
 
   const positionPickerRows = useMemo(() => positions, [positionPickerRowsKey]);
 
@@ -985,20 +969,60 @@ export function ModifyPositionScreen({
     return snapStopTargetToTickSize(value, tickSize, decimals);
   }, [decimals, tickSize]);
 
-  // Checks broker stop/freeze distances and ensures SL is on the loss side and TP is on the profit side of the live closing price.
-  const validateStopTargets = useCallback((
-    marketPrice = closingMarketPrice,
-  ): string | null => {
-    if (!position) return null;
+  // Split input-cadence structural SL/TP text validation & tick snapping from live closing-price
+  // distance/side checks so quote ticks skip validation completely when no stops are active or
+  // when a structural input error is already present.
+  const structuralStopValidation = useMemo(() => {
+    if (!position) {
+      return {
+        error: null as string | null,
+        snappedSl: 0,
+        snappedTp: 0,
+        needsLivePriceCheck: false,
+      };
+    }
     if (!isValidModifyStopInputText(slInputText) || (stopLoss !== null && stopLoss < 0)) {
-      return t('Stop Loss must be a valid positive price.');
+      return {
+        error: t('Stop Loss must be a valid positive price.'),
+        snappedSl: 0,
+        snappedTp: 0,
+        needsLivePriceCheck: false,
+      };
     }
     if (!isValidModifyStopInputText(tpInputText) || (takeProfit !== null && takeProfit < 0)) {
-      return t('Take Profit must be a valid positive price.');
+      return {
+        error: t('Take Profit must be a valid positive price.'),
+        snappedSl: 0,
+        snappedTp: 0,
+        needsLivePriceCheck: false,
+      };
     }
-    if (!(marketPrice > 0)) return null;
     const snappedSl = stopLoss !== null && stopLoss > 0 ? snapStopTarget(stopLoss) : (stopLoss ?? 0);
     const snappedTp = takeProfit !== null && takeProfit > 0 ? snapStopTarget(takeProfit) : (takeProfit ?? 0);
+    const prevSl = position.sl ?? 0;
+    const prevTp = position.tp ?? 0;
+    return {
+      error: null as string | null,
+      snappedSl,
+      snappedTp,
+      needsLivePriceCheck: snappedSl > 0 || snappedTp > 0 || prevSl > 0 || prevTp > 0,
+    };
+  }, [position, slInputText, snapStopTarget, stopLoss, t, takeProfit, tpInputText]);
+
+  const effectiveValidationClosingPrice = structuralStopValidation.needsLivePriceCheck
+    ? closingMarketPrice
+    : 0;
+
+  // Checks broker stop/freeze distances and ensures SL is on the loss side and TP is on the profit side of the live closing price.
+  const validateStopTargets = useCallback((
+    marketPrice = effectiveValidationClosingPrice,
+  ): string | null => {
+    if (!position) return null;
+    if (structuralStopValidation.error) {
+      return structuralStopValidation.error;
+    }
+    if (!structuralStopValidation.needsLivePriceCheck || !(marketPrice > 0)) return null;
+    const { snappedSl, snappedTp } = structuralStopValidation;
     for (const role of ['sl', 'tp'] as const) {
       const brokerError = validatePositionLevelChange({
         side: position.side, role, proposed: role === 'sl' ? snappedSl : snappedTp,
@@ -1030,7 +1054,7 @@ export function ModifyPositionScreen({
     }
 
     return null;
-  }, [closingMarketPrice, decimals, position, slInputText, snapStopTarget, stopLoss, t, takeProfit, tickSize, tpInputText, instrumentMeta]);
+  }, [decimals, effectiveValidationClosingPrice, instrumentMeta, position, structuralStopValidation, t, tickSize]);
 
   const stopValidationError = useMemo(() => validateStopTargets(), [validateStopTargets]);
 
@@ -1094,7 +1118,7 @@ export function ModifyPositionScreen({
     }
 
     if (!tickSize) {
-      setSubmitMessage(t('Instrument tick size is unavailable. Wait for broker instrument metadata before setting SL/TP.'));
+      setSubmitMessage(t('Instrument tick size is unavailable. Wait for broker instrument metadata before setting Stop Loss or Take Profit.'));
       return;
     }
 
@@ -1136,7 +1160,7 @@ export function ModifyPositionScreen({
     }
 
     if (!tickSize) {
-      setSubmitMessage(t('Instrument tick size is unavailable. Wait for broker instrument metadata before setting SL/TP.'));
+      setSubmitMessage(t('Instrument tick size is unavailable. Wait for broker instrument metadata before setting Stop Loss or Take Profit.'));
       return;
     }
 
@@ -1174,7 +1198,7 @@ export function ModifyPositionScreen({
     }
 
     if (!tickSize) {
-      setSubmitMessage(t('Instrument tick size is unavailable. Wait for broker instrument metadata before setting SL/TP.'));
+      setSubmitMessage(t('Instrument tick size is unavailable. Wait for broker instrument metadata before setting Stop Loss or Take Profit.'));
       return;
     }
 
@@ -1265,6 +1289,26 @@ export function ModifyPositionScreen({
     setTpInputText(null);
     setTakeProfit((prev) => (prev === null ? null : snapStopTarget(prev)));
   }, [snapStopTarget]);
+
+  const handleClearSl = useCallback(() => {
+    setSlInputText(null);
+    setStopLoss(null);
+  }, []);
+
+  const handleClearTp = useCallback(() => {
+    setTpInputText(null);
+    setTakeProfit(null);
+  }, []);
+
+  // Stable wrappers for memoized Android StopLevelCard so raw handleSlChange/handleTpChange stay intact.
+  const latestTextChangeHandlersRef = useRef({ handleSlChange, handleTpChange });
+  latestTextChangeHandlersRef.current = { handleSlChange, handleTpChange };
+  const handleSlChangeStable = useCallback((text: string) => {
+    latestTextChangeHandlersRef.current.handleSlChange(text);
+  }, []);
+  const handleTpChangeStable = useCallback((text: string) => {
+    latestTextChangeHandlersRef.current.handleTpChange(text);
+  }, []);
 
   /**
    * Submits the requested SL/TP modifications to the trade server and displays a success or error confirmation alert.
@@ -1357,7 +1401,7 @@ export function ModifyPositionScreen({
         formatTradingErrorFeedback(
           createFrontendTradingError(
             t('Instrument Data Unavailable'),
-            t('A positive broker tick size is required before setting SL/TP. Clearing remains available after the backend quote check passes.'),
+            t('A positive broker tick size is required before setting Stop Loss or Take Profit. Clearing remains available after the backend quote check passes.'),
           ),
         ),
       );
@@ -1368,7 +1412,7 @@ export function ModifyPositionScreen({
     if (requestedSl === previousSl && requestedTp === previousTp) {
       // Closing silently here read as "Modify does nothing" when a typed edit
       // had been mangled back to the old value. Say why nothing was sent.
-      setSubmitMessage(t('No SL/TP changes to submit.'));
+      setSubmitMessage(t('No Stop Loss or Take Profit changes to submit.'));
       return;
     }
 
@@ -1472,7 +1516,7 @@ export function ModifyPositionScreen({
         if (result.status === 'changed_elsewhere') {
           Alert.alert(
             t('Position Changed'),
-            t('The latest broker position has different SL/TP values. The app kept those newer observed values.'),
+            t('The latest broker position has different Stop Loss and Take Profit values. The app kept those newer observed values.'),
           );
 
           return;
@@ -1485,7 +1529,7 @@ export function ModifyPositionScreen({
 
         Alert.alert(
           t('Outcome Unknown'),
-          t('The app could not confirm the final SL/TP outcome. It refreshed the exact position and did not retry the change automatically.'),
+          t('The app could not confirm the final Stop Loss and Take Profit outcome. It refreshed the exact position and did not retry the change automatically.'),
         );
       })
       .finally(() => {
@@ -1514,12 +1558,12 @@ export function ModifyPositionScreen({
 
     return (
       <View style={[styles.screen, { paddingLeft: insets.left, paddingRight: insets.right }]}>
-        <View style={{ height: insets.top, backgroundColor: screenBg }} />
-        <View style={[styles.header, { paddingTop: 6 }]}>
+        <View style={{ height: insets.top, backgroundColor: isDark ? '#16181D' : '#FFFFFF' }} />
+        <View style={styles.header}>
           <View style={styles.headerTopRow}>
             <Pressable
               onPress={handleBack}
-              hitSlop={20}
+              hitSlop={16}
               style={styles.backBtn}
               accessibilityRole="button"
               accessibilityLabel={t('Go back')}
@@ -1527,14 +1571,19 @@ export function ModifyPositionScreen({
               latencyLabel="modifyPosition.back"
               unstable_pressDelay={0}
             >
-              <Ionicons name="arrow-back" size={24} color={T.text} />
+              <Ionicons name="arrow-back" size={20} color={T.text} />
             </Pressable>
             <View style={styles.headerTitleWrap} pointerEvents="none">
-              <Text style={styles.headerActionLabel} numberOfLines={1} adjustsFontSizeToFit>
-                {t('Modify position').toUpperCase()}
+              <Text
+                style={styles.headerActionLabel}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                maxFontSizeMultiplier={1.25}
+              >
+                {t('Modify Position')}
               </Text>
             </View>
-            <View style={styles.backBtn} />
+            <View style={styles.headerRightSpacer} />
           </View>
         </View>
         <View style={styles.loaderWrap}>
@@ -1545,12 +1594,17 @@ export function ModifyPositionScreen({
     );
   }
 
-  const slDisplay = stopLoss ? formatBrokerPrice(stopLoss, decimals) : 'SL';
-  const tpDisplay = takeProfit ? formatBrokerPrice(takeProfit, decimals) : 'TP';
   const isBuy = position.side === 'buy';
+  const positionSideColor = isBuy ? T.trading.buy.primary : T.trading.sell.primary;
+  const cleanPositionSymbol = position.symbol.replace(/\//g, '');
+  const positionFullName = resolveChartSymbolFullName(position.symbol);
 
   const bidFmt = formatModifyPrice(BID, decimals);
   const askFmt = formatModifyPrice(ASK, decimals);
+  const hasLiveQuote = Number.isFinite(BID) && Number.isFinite(ASK) && BID > 0 && ASK >= BID;
+  const spreadPoints = hasLiveQuote
+    ? Math.max(0, Math.round((ASK - BID) * Math.pow(10, Math.max(0, decimals))))
+    : null;
 
   const tickTimestamp =
     executableQuote?.feedTickAt
@@ -1634,7 +1688,7 @@ export function ModifyPositionScreen({
             symbol={viewSymbol}
             initialOrderType={iosOrderMode}
             active={isScreenFocused}
-            modifyPositionLabel={t('Modify position')}
+            modifyPositionLabel={t('Modify Position')}
             onSelectModifyPosition={() => setIosOrderMode('modify')}
             onBack={handleBack}
           />
@@ -1644,45 +1698,50 @@ export function ModifyPositionScreen({
           symbol={viewSymbol}
           initialOrderType={iosOrderMode}
           active={isScreenFocused}
-          modifyPositionLabel={t('Modify position')}
+          modifyPositionLabel={t('Modify Position')}
           onSelectModifyPosition={() => setIosOrderMode('modify')}
           onBack={handleBack}
         />
       ) : (
         <>
-      <View style={{ height: insets.top, backgroundColor: screenBg }} />
+      <View style={{ height: insets.top, backgroundColor: isDark ? '#16181D' : '#FFFFFF' }} />
 
       {/* Header */}
-      <View style={[styles.header, { paddingTop: 6 }]}>
+      <View style={styles.header}>
         <View style={styles.headerTopRow}>
           <Pressable
             onPress={handleBack}
-            hitSlop={20}
-            style={styles.backBtn}
+            hitSlop={16}
+            style={({ pressed }) => [styles.backBtn, pressed && styles.stepperControlPressed]}
             accessibilityRole="button"
             accessibilityLabel={t('Go back')}
             activateOnPressIn
             latencyLabel="modifyPosition.back"
             unstable_pressDelay={0}
           >
-            <Ionicons name="arrow-back" size={24} color={T.text} />
+            <Ionicons name="arrow-back" size={20} color={T.text} />
           </Pressable>
 
           <View style={styles.headerTitleWrap} pointerEvents="none">
-            <Text style={styles.headerActionLabel} numberOfLines={1} adjustsFontSizeToFit>
-              {t('Modify position').toUpperCase()}
+            <Text
+              style={styles.headerActionLabel}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              maxFontSizeMultiplier={1.25}
+            >
+              {t('Modify Position')}
             </Text>
-            <Text style={styles.headerTicketLabel} numberOfLines={1}>
-              #{position.id}
-            </Text>
+            <View style={styles.headerTicketPill}>
+              <Text style={styles.headerTicketLabel} numberOfLines={1} maxFontSizeMultiplier={1.2}>
+                #{position.id}
+              </Text>
+            </View>
           </View>
 
           <Pressable
-            style={styles.positionPickerBtn}
+            testID="modify-position-symbol-picker-button"
+            style={({ pressed }) => [styles.positionPickerBtn, pressed && styles.stepperControlPressed]}
             onPress={handleOpenPositionPicker}
-
-            // Open on touch-down like the order ticket's dollar button; a
-            // release-time open adds the finger's whole press to the delay.
             activateOnPressIn
             activateOnTouchStart
             latencyLabel="modifyPosition.positionPicker.open"
@@ -1691,18 +1750,8 @@ export function ModifyPositionScreen({
             accessibilityRole="button"
             accessibilityLabel={t('Select Symbol')}
           >
-            <Ionicons name="logo-usd" size={20} color={T.accent} />
+            <Ionicons name="logo-usd" size={18} color={T.accent} />
           </Pressable>
-        </View>
-
-        <View style={styles.headerSubRow}>
-          <Text style={[styles.headerSide, { color: position.side === 'buy' ? T.trading.buy.primary : T.trading.sell.primary }]}>
-            {position.side.toUpperCase()}
-          </Text>
-          <Text style={styles.headerVol}>{position.volume.toFixed(2)}</Text>
-          <Text style={styles.headerSymbol}>{position.symbol.replace(/\//g, '')}</Text>
-          <Text style={styles.headerAt}>{t('at')}</Text>
-          <Text style={styles.headerPrice}>{formatBrokerPrice(position.openPrice, decimals)}</Text>
         </View>
       </View>
 
@@ -1711,7 +1760,7 @@ export function ModifyPositionScreen({
         style={styles.scrollView}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: 8 },
+          { paddingBottom: 14 },
         ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="always"
@@ -1721,82 +1770,180 @@ export function ModifyPositionScreen({
         overScrollMode="never"
         contentInsetAdjustmentBehavior="never"
       >
+        {/* Institutional Position Overview Banner */}
+        <View style={styles.positionBanner}>
+          <View style={[styles.positionBannerAccent, { backgroundColor: positionSideColor }]} />
+          <View style={styles.positionBannerBody}>
+            <View style={styles.positionBannerTop}>
+              <View style={styles.positionBannerIdentity}>
+                <View
+                  style={[
+                    styles.positionSidePill,
+                    isBuy ? styles.positionSidePillBuy : styles.positionSidePillSell,
+                  ]}
+                >
+                  <Text
+                    style={[styles.positionSidePillText, { color: positionSideColor }]}
+                    maxFontSizeMultiplier={1.2}
+                  >
+                    {position.side.toUpperCase()}
+                  </Text>
+                </View>
+                <Text style={styles.positionSymbolText} numberOfLines={1} maxFontSizeMultiplier={1.25}>
+                  {cleanPositionSymbol}
+                </Text>
+                <Text style={styles.positionVolumeText} numberOfLines={1} maxFontSizeMultiplier={1.25}>
+                  {position.volume.toFixed(2)} {t('lots')}
+                </Text>
+              </View>
+
+              <View style={styles.spreadCapsule}>
+                <Text style={styles.spreadCapsuleLabel} maxFontSizeMultiplier={1.2}>{t('Spread')}</Text>
+                <Text style={styles.spreadCapsuleValue} maxFontSizeMultiplier={1.2}>
+                  {spreadPoints !== null ? `${spreadPoints} ${t('pts')}` : '—'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.positionBannerBottom}>
+              <Text style={styles.positionInstrumentSub} numberOfLines={1} maxFontSizeMultiplier={1.2}>
+                {positionFullName && positionFullName !== cleanPositionSymbol
+                  ? positionFullName
+                  : `#${position.id}`}
+              </Text>
+              <View style={styles.positionEntryGroup}>
+                <Text style={styles.positionEntryLabel} maxFontSizeMultiplier={1.2}>{t('at')}</Text>
+                <Text style={styles.positionEntryValue} maxFontSizeMultiplier={1.25}>
+                  {formatBrokerPrice(position.openPrice, decimals)}
+                </Text>
+              </View>
+            </View>
+          </View>
+        </View>
 
         {/* Viewed-symbol banner — shown while browsing a symbol other than the
             modified position's; live prices below come from that symbol. */}
         {!symbolsMatch && (
           <View style={[styles.viewSymbolBanner, { borderColor: T.border }]}>
-            <Ionicons name="eye-outline" size={14} color={T.accent} />
+            <Ionicons name="eye-outline" size={15} color={T.accent} />
             <Text style={[styles.viewSymbolBannerText, { color: T.text }]}>
               {viewSymbol} — {t('live view. No open position on this symbol.')}
             </Text>
           </View>
         )}
 
-        {/* Order-type switcher on Android mirrors Order screen (Modify position, Market Execution, and all 6 Pending Order types). */}
-        <ScrollView
-          horizontal
-          nestedScrollEnabled
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="always"
-          style={styles.orderTypeTabsScroll}
-          contentContainerStyle={styles.orderTypeTabs}
-        >
-          <Pressable
-            style={[styles.orderTypeTab, styles.orderTypeTabActive, { borderColor: T.trading.buy.primary }]}
-            accessibilityRole="button"
-            accessibilityLabel={t('Modify position')}
-            accessibilityState={{ selected: true }}
-            onPress={() => setIosOrderMode('modify')}
-            latencyLabel="modifyPosition.orderType.modify"
+        {/* Order-type switcher on Android mirrors Order screen (Modify Position, Market Execution, and all 6 Pending Order types). */}
+        <View style={styles.orderTypeTrack}>
+          <ScrollView
+            horizontal
+            nestedScrollEnabled
+            canCancelContentTouches={Platform.OS === 'ios'}
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="always"
+            style={styles.orderTypeTabsScroll}
+            contentContainerStyle={styles.orderTypeTabs}
           >
-            <Text style={[styles.orderTypeTabText, styles.orderTypeTabTextActive]}>{t('Modify position')}</Text>
-          </Pressable>
-          {CHART_ORDER_TYPES.map((option) => {
-            const isBackendLocked = isPendingOrderTypeBackendLocked(option);
-            return (
-              <Pressable
-                key={option}
-                style={[styles.orderTypeTab, isBackendLocked && styles.orderTypeTabLocked]}
-                disabled={isBackendLocked}
-                accessibilityRole="button"
-                accessibilityLabel={isBackendLocked ? `${option}. Locked` : option}
-                accessibilityState={{ selected: false, disabled: isBackendLocked }}
-                onPress={() => {
-                  if (isBackendLocked) return;
-                  setIosOrderMode(option);
-                }}
-                latencyLabel={`modifyPosition.orderType.${option}`}
-              >
-                <Text style={styles.orderTypeTabText}>{option}</Text>
-                {isBackendLocked ? <Ionicons name="lock-closed" size={12} color={T.textMuted} /> : null}
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+            <Pressable
+              style={[styles.orderTypeTab, styles.orderTypeTabActive, { borderColor: T.trading.buy.primary }]}
+              accessibilityRole="button"
+              accessibilityLabel={t('Modify Position')}
+              accessibilityState={{ selected: true }}
+              onPress={() => setIosOrderMode('modify')}
+              latencyLabel="modifyPosition.orderType.modify"
+            >
+              <Text style={[styles.orderTypeTabText, styles.orderTypeTabTextActive]} maxFontSizeMultiplier={1.2}>
+                {t('Modify Position')}
+              </Text>
+            </Pressable>
+            {CHART_ORDER_TYPES.map((option) => {
+              const isBackendLocked = isPendingOrderTypeBackendLocked(option);
+              return (
+                <Pressable
+                  key={option}
+                  style={[styles.orderTypeTab, isBackendLocked && styles.orderTypeTabLocked]}
+                  disabled={isBackendLocked}
+                  accessibilityRole="button"
+                  accessibilityLabel={isBackendLocked ? `${option}. Locked` : option}
+                  accessibilityState={{ selected: false, disabled: isBackendLocked }}
+                  onPress={() => {
+                    if (isBackendLocked) return;
+                    setIosOrderMode(option);
+                  }}
+                  latencyLabel={`modifyPosition.orderType.${option}`}
+                >
+                  <Text style={styles.orderTypeTabText} maxFontSizeMultiplier={1.2}>{option}</Text>
+                  {isBackendLocked ? <Ionicons name="lock-closed" size={12} color={T.textMuted} /> : null}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
 
-        {/* Big Prices */}
-        <View style={styles.priceHero}>
-          <View style={styles.priceCard}>
-            <Text style={styles.priceLabel}>{t('BID')}</Text>
-            <Text style={[styles.priceNormal, { color: isBuy ? T.trading.sell.primary : T.trading.buy.primary }]} numberOfLines={1} adjustsFontSizeToFit>
-              {bidFmt.main}<Text style={styles.priceHuge}>{bidFmt.huge}</Text>
+        {/* Institutional Live Bid / Ask Quote Deck */}
+        <View
+          style={styles.priceHero}
+          onLayout={({ nativeEvent }) => {
+            const nextWidth = Math.round(nativeEvent.layout.width);
+            if (nextWidth > 0) {
+              setHeroRowWidth((current) => (current === nextWidth ? current : nextWidth));
+            }
+          }}
+        >
+          <View style={[styles.priceTile, styles.priceTileBid]}>
+            <View style={styles.priceLabelRow}>
+              <View style={[styles.priceDot, { backgroundColor: T.trading.sell.primary }]} />
+              <Text style={styles.priceLabel} maxFontSizeMultiplier={1.2}>{t('BID')}</Text>
+            </View>
+            <Text
+              style={[
+                styles.priceNormal,
+                compactHeroPrice && styles.priceNormalCompact,
+                { color: T.trading.sell.primary },
+              ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.72}
+              maxFontSizeMultiplier={1.25}
+            >
+              {bidFmt.main}<Text style={[styles.priceHuge, compactHeroPrice && styles.priceHugeCompact]}>{bidFmt.huge}</Text>
             </Text>
           </View>
-          <View style={styles.priceCardDivider} />
-          <View style={styles.priceCard}>
-            <Text style={styles.priceLabel}>{t('ASK')}</Text>
-            <Text style={[styles.priceNormal, { color: isBuy ? T.trading.buy.primary : T.trading.sell.primary }]} numberOfLines={1} adjustsFontSizeToFit>
-              {askFmt.main}<Text style={styles.priceHuge}>{askFmt.huge}</Text>
+
+          <View style={styles.priceCenterColumn}>
+            <View style={styles.priceCardDivider} />
+            <View style={styles.priceSpreadChip}>
+              <Text style={styles.priceSpreadChipText} maxFontSizeMultiplier={1.15}>
+                {spreadPoints !== null ? String(spreadPoints) : '—'}
+              </Text>
+            </View>
+            <View style={styles.priceCardDivider} />
+          </View>
+
+          <View style={[styles.priceTile, styles.priceTileAsk]}>
+            <View style={styles.priceLabelRow}>
+              <View style={[styles.priceDot, { backgroundColor: T.trading.buy.primary }]} />
+              <Text style={styles.priceLabel} maxFontSizeMultiplier={1.2}>{t('ASK')}</Text>
+            </View>
+            <Text
+              style={[
+                styles.priceNormal,
+                compactHeroPrice && styles.priceNormalCompact,
+                { color: T.trading.buy.primary },
+              ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.72}
+              maxFontSizeMultiplier={1.25}
+            >
+              {askFmt.main}<Text style={[styles.priceHuge, compactHeroPrice && styles.priceHugeCompact]}>{askFmt.huge}</Text>
             </Text>
           </View>
         </View>
 
-        {/* SL / TP Adjusters — enterprise premium card design. Only rendered
+        {/* SL / TP Adjusters — memoized Android StopLevelCard with primitive impact props. Only rendered
             while viewing the modified position's own symbol: the stepper math
             (clamping, estimates) is anchored to that symbol's live prices. */}
         {symbolsMatch && (() => {
-          const PRESET_PIPS = [10, 25, 50, 100];
           const contractSize =
             typeof instrumentMeta?.contractSize === 'number' && instrumentMeta.contractSize > 0
               ? instrumentMeta.contractSize
@@ -1813,9 +1960,6 @@ export function ModifyPositionScreen({
             const distance = Math.abs(target - closingMarketPrice);
             const pips = pipSize > 0 ? Math.round(distance / pipSize) : 0;
 
-            // Prefer the broker's tick economics (exact, in account currency).
-            // Fallback: contract-size math gives the quote-currency amount; for
-            // JPY-quoted symbols convert by the live rate instead of assuming 100.
             let usd: number;
             if (
               typeof metaTickSize === 'number' && metaTickSize > 0 &&
@@ -1851,7 +1995,6 @@ export function ModifyPositionScreen({
           const slParts = splitPrice(stopLoss);
           const tpParts = splitPrice(takeProfit);
 
-          // Renders either the Stop Loss or Take Profit editor card with -/+ steppers, direct numeric entry, pip presets, and estimated $ impact.
           const renderCard = (
             kind: 'sl' | 'tp',
             color: string,
@@ -1871,190 +2014,49 @@ export function ModifyPositionScreen({
             rawValue: number | null,
             inputText: string | null,
             onBlur: () => void,
-          ) => {
-            const distanceInvalid = Boolean(impact && !impact.distanceValid);
-            const distanceColor = distanceInvalid ? T.trading.sell.primary : T.text;
-            const cardBorderColor = distanceInvalid ? T.trading.sell.primary : hostedProtectionLevel === kind ? color : T.border;
-
-            return (
-            <View style={[styles.stepperCard, { borderColor: cardBorderColor }]}>
-              <View style={[styles.stepperAccent, { backgroundColor: color }]} />
-
-              {/* Header */}
-              <View style={styles.stepperHead}>
-                <View style={styles.stepperHeadLeft}>
-                  <View style={[styles.stepperBadge, { backgroundColor: color }]}>
-                    <Text style={styles.stepperBadgeText}>{kind.toUpperCase()}</Text>
-                  </View>
-                  <Text style={styles.stepperLabel}>{title}</Text>
-                </View>
-                {rawValue !== null ? (
-                  <Pressable
-                    testID={`modify-position-${kind}-clear`}
-                    onPress={onClear}
-                    latencyLabel={`modifyPosition.${kind}.clear`}
-                    latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
-                    hitSlop={0}
-                    style={({ pressed }) => [
-                      styles.stepperClear,
-                      pressed && styles.stepperControlPressed,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${title} ${t('Clear')}`}
-                  >
-                    <Ionicons name="close-circle" size={16} color={T.textMuted} />
-                  </Pressable>
-                ) : null}
-              </View>
-
-              {/* Hero Price Row */}
-              <View style={styles.stepperPriceRow}>
-                <Pressable
-                  testID={`modify-position-${kind}-step-down`}
-                  onPress={() => onStep(-pipSize * 10)}
-                  latencyLabel={`modifyPosition.${kind}.stepDown`}
-                  latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
-                  hitSlop={0}
-                  style={({ pressed }) => [
-                    styles.stepperSquareBtn,
-                    { borderColor: T.border },
-                    pressed && styles.stepperControlPressed,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${title} ${t('Decrease')}`}
-                >
-                  <Ionicons name="remove" size={18} color={color} />
-                </Pressable>
-
-                <View style={styles.stepperPriceWrap}>
-                  {rawValue !== null ? (
-                    <Text style={[styles.stepperPriceMain, { color }]} numberOfLines={1} adjustsFontSizeToFit={Platform.OS === 'ios'}>
-                      {parts.main}
-                      <Text style={[styles.stepperPriceHuge, { color }]}>{parts.huge}</Text>
-                    </Text>
-                  ) : (
-                    <Text style={styles.stepperPriceEmpty}>{t('Not set')}</Text>
-                  )}
-                  <TextInput
-                    ref={kind === 'sl' ? slInputRef : tpInputRef}
-                    testID={`modify-position-${kind}-input`}
-                    accessibilityLabel={`${title} for position ${position.id}`}
-                    style={styles.stepperHiddenInput}
-                    keyboardType="numeric"
-                    value={inputText ?? (rawValue !== null ? rawValue.toString() : '')}
-                    onChangeText={onChangeText}
-                    onBlur={onBlur}
-                    placeholder="0"
-                    placeholderTextColor="transparent"
-                  />
-                </View>
-
-                {/* Step-up "+" button nudges the price upward by 10 pips. */}
-                <Pressable
-                  testID={`modify-position-${kind}-step-up`}
-                  onPress={() => onStep(pipSize * 10)}
-                  latencyLabel={`modifyPosition.${kind}.stepUp`}
-                  latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
-                  hitSlop={0}
-                  style={({ pressed }) => [
-                    styles.stepperSquareBtn,
-                    { borderColor: T.border },
-                    pressed && styles.stepperControlPressed,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${title} ${t('Increase')}`}
-                >
-                  <Ionicons name="add" size={18} color={color} />
-                </Pressable>
-              </View>
-
-              {/* Quick preset chips */}
-              <View style={styles.stepperChipRow}>
-                {PRESET_PIPS.map((p) => (
-                  <Pressable
-                    key={p}
-                    testID={`modify-position-${kind}-preset-${p}`}
-                    onPress={() => onPreset(p)}
-                    latencyLabel={`modifyPosition.${kind}.preset.${p}`}
-                    latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
-                    style={({ pressed }) => [
-                      styles.stepperChip,
-                      { borderColor: T.border },
-                      pressed && styles.stepperControlPressed,
-                    ]}
-                    hitSlop={0}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${title} ${p}`}
-                  >
-                    <Text style={[styles.stepperChipText, { color }]}>
-                      {position.side === 'buy'
-                        ? (kind === 'sl' ? '−' : '+')
-                        : (kind === 'sl' ? '+' : '−')}
-                      {p}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-
-              {/* Footer: market-point distance + $ impact */}
-              <View style={styles.stepperFootRow}>
-                <Text style={styles.stepperFootLabel}>{t('Distance')}</Text>
-                <Text style={[styles.stepperFootValue, impact && { color: distanceColor }]}>
-                  {impact
-                    ? `${Math.round(impact.marketPoints)} ${t('ticks')}`
-                    : '—'}
-                </Text>
-              </View>
-              {distanceInvalid ? (
-                <Text style={styles.stepperDistanceError} accessibilityRole="alert">
-                  {t('SL/TP is on the wrong side of the live closing price. Orders are executed by the broker.')}
-                </Text>
-              ) : null}
-              <View style={styles.stepperFootRow}>
-                <Text style={styles.stepperFootLabel}>{kind === 'sl' ? t('Est. Loss') : t('Est. Profit')}</Text>
-                <Text style={[styles.stepperFootValue, impact && { color }]}>
-                  {impact ? `${impact.sign}$${impact.usd.toFixed(2)}` : '—'}
-                </Text>
-              </View>
-            </View>
-            );
-          };
+          ) => (
+            <StopLevelCard
+              kind={kind}
+              color={color}
+              title={title}
+              mainText={parts.main}
+              hugeText={parts.huge}
+              hasImpact={impact !== null}
+              marketPointsRounded={impact ? Math.round(impact.marketPoints) : 0}
+              usdText={impact ? impact.usd.toFixed(2) : ''}
+              sign={impact ? impact.sign : ''}
+              distanceInvalid={Boolean(impact && !impact.distanceValid)}
+              highlighted={hostedProtectionLevel === kind}
+              pipSize={pipSize}
+              positionId={position.id}
+              positionSide={position.side}
+              rawValue={rawValue}
+              inputText={inputText}
+              inputRef={kind === 'sl' ? slInputRef : tpInputRef}
+              minCardWidth={minCardWidth}
+              onStep={onStep}
+              onPreset={onPreset}
+              onChangeText={onChangeText}
+              onClear={onClear}
+              onBlur={onBlur}
+              styles={styles}
+              T={T}
+              t={t}
+            />
+          );
 
           return (
             <View style={styles.stepperRow}>
-              {renderCard('sl', SL_COLOR, t('Stop Loss'), slParts, slImpact, handleStepSl, handleSlPreset, handleSlChange, () => { setSlInputText(null); setStopLoss(null); }, stopLoss, slInputText, handleSlBlur)}
-              {renderCard('tp', TP_COLOR, t('Take Profit'), tpParts, tpImpact, handleStepTp, handleTpPreset, handleTpChange, () => { setTpInputText(null); setTakeProfit(null); }, takeProfit, tpInputText, handleTpBlur)}
+              {renderCard('sl', SL_COLOR, t('Stop Loss'), slParts, slImpact, handleStepSl, handleSlPreset, handleSlChangeStable, handleClearSl, stopLoss, slInputText, handleSlBlur)}
+              {renderCard('tp', TP_COLOR, t('Take Profit'), tpParts, tpImpact, handleStepTp, handleTpPreset, handleTpChangeStable, handleClearTp, takeProfit, tpInputText, handleTpBlur)}
             </View>
           );
         })()}
 
-        {/* Throttled live SVG Bid/Ask tick chart showing dashed horizontal SL and TP preview lines. */}
-        <ModifyPositionTickChart
-          active={isScreenFocused && appForeground}
-          symbol={viewSymbol}
-          liveInputRef={chartLiveInputRef}
-          symbolsMatch={symbolsMatch}
-          decimals={decimals}
-          point={tickSize ?? Number.EPSILON}
-          slColor={SL_COLOR}
-          tpColor={TP_COLOR}
-          borderColor={T.border}
-          buyColor={T.trading.buy.primary}
-          sellColor={T.trading.sell.primary}
-          containerStyle={styles.chartContainer}
-        />
-
-        {/* Footer / Controls — submitting SL/TP only applies to the position's
+        {/* Footer / Controls — submitting protection levels only applies to the position's
             own symbol view */}
         {symbolsMatch && (
         <View style={styles.footer}>
-          <View style={styles.disclaimerBox}>
-            <Ionicons name="information-circle-outline" size={16} color={T.textMuted} style={styles.disclaimerIcon} />
-            <Text style={styles.disclaimer}>
-              {t('Prices are snapped only to the broker tick size. Final trading-rule validation is performed by the broker.')}
-            </Text>
-          </View>
-
           {existingPositionModifyLocked ? (
             <Text style={styles.validationText} accessibilityRole="alert">
               {t(getActiveSltpUnavailableMessage())}
@@ -2088,6 +2090,13 @@ export function ModifyPositionScreen({
                 : t('The previous modification is still being applied to this position.')}
             </Text>
           )}
+
+          <View style={styles.disclaimerBox}>
+            <Ionicons name="shield-checkmark-outline" size={15} color={T.textMuted} style={styles.disclaimerIcon} />
+            <Text style={styles.disclaimer}>
+              {t('Prices are snapped only to the broker tick size. Final trading-rule validation is performed by the broker.')}
+            </Text>
+          </View>
         </View>
         )}
       </ScrollView>
@@ -2099,8 +2108,8 @@ export function ModifyPositionScreen({
             testID="modify-position-submit"
             style={({ pressed }) => [
               styles.modifyBtn,
-              canModifyPosition && { backgroundColor: position.side === 'buy' ? T.trading.buy.primary : T.trading.sell.primary },
-              pressed && canModifyPosition && { opacity: 0.8 },
+              canModifyPosition && { backgroundColor: positionSideColor },
+              pressed && canModifyPosition && { opacity: 0.86 },
               !canModifyPosition && styles.modifyBtnDisabled,
             ]}
             disabled={!canModifyPosition}
@@ -2112,21 +2121,23 @@ export function ModifyPositionScreen({
             latencyLabel="modifyPosition.submit"
             latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
             accessibilityRole="button"
-            accessibilityLabel={t('Modify position')}
+            accessibilityLabel={t('Modify Position')}
             accessibilityState={{ disabled: !canModifyPosition }}
           >
             {coordinatorSaving ? (
               <>
-                <ActivityIndicator size="small" color="#FFF" />
-                <Text style={styles.modifyText}>{t('Saving…').toUpperCase()}</Text>
+                <ActivityIndicator size="small" color="#FFFFFF" />
+                <Text style={styles.modifyText}>{t('Saving…')}</Text>
               </>
             ) : coordinatorReconciling ? (
               <>
-                <ActivityIndicator size="small" color="#FFF" />
-                <Text style={styles.modifyText}>{t('Reconciling').toUpperCase()}</Text>
+                <ActivityIndicator size="small" color="#FFFFFF" />
+                <Text style={styles.modifyText}>{t('Reconciling')}</Text>
               </>
             ) : (
-              <Text style={styles.modifyText}>{t('Modify position').toUpperCase()}</Text>
+              <Text style={[styles.modifyText, !canModifyPosition && styles.modifyTextDisabled]}>
+                {t('Modify Position')}
+              </Text>
             )}
           </Pressable>
         </View>
@@ -2143,14 +2154,23 @@ export function ModifyPositionScreen({
   );
 }
 
-// Theme-aware styles for the Modify Position screen header, Bid/Ask hero card, SL/TP stepper cards, chart, and submit dock.
+// Theme-aware institutional styles for the Modify Position screen header, overview banner, Bid/Ask deck, protection cards, and submit dock.
 const makeStyles = (T: ThemeColors, isDark: boolean) => {
   const screenBg = isDark ? SETTINGS_DARK_BACKGROUND : T.bg;
-  const cardBg = isDark ? SETTINGS_DARK_CARD_BACKGROUND : T.glass2;
-  const insetCardBg = isDark ? SETTINGS_DARK_CARD_BACKGROUND : T.glass1;
+  const headerBg = isDark ? '#16181D' : '#FFFFFF';
+  const cardBg = isDark ? '#1B1E24' : T.glass2;
+  const insetCardBg = isDark ? '#13161B' : T.glass1;
+  const cardBorder = isDark ? 'rgba(255,255,255,0.09)' : T.border;
+  const subtleDivider = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.07)';
+  const buyTint = isDark ? 'rgba(52,125,255,0.14)' : 'rgba(37,99,235,0.09)';
+  const sellTint = isDark ? 'rgba(239,68,68,0.14)' : 'rgba(220,38,38,0.09)';
+  const buyBorderTint = isDark ? 'rgba(52,125,255,0.28)' : 'rgba(37,99,235,0.20)';
+  const sellBorderTint = isDark ? 'rgba(239,68,68,0.28)' : 'rgba(220,38,38,0.20)';
+  const warningBg = isDark ? 'rgba(239,68,68,0.10)' : 'rgba(220,38,38,0.06)';
+  const warningBorder = isDark ? 'rgba(239,68,68,0.28)' : 'rgba(220,38,38,0.22)';
 
   return StyleSheet.create({
-  // Screen container, loading state, and top-right symbol picker button.
+  // Screen container & loading state.
   screen: {
     flex: 1,
     backgroundColor: screenBg,
@@ -2175,28 +2195,242 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     backgroundColor: screenBg,
   },
 
-  positionPickerBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+  scrollContent: {
+    flexGrow: 1,
+  },
+
+  // Executive header bar (circular back button, bold title + monospace ticket pill, circular symbol picker).
+  header: {
+    backgroundColor: headerBg,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: cardBorder,
+  },
+
+  headerTopRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: isDark ? 'rgba(59,130,246,0.12)' : 'rgba(37,99,235,0.08)',
+    backgroundColor: insetCardBg,
     borderWidth: 1,
-    borderColor: T.border,
+    borderColor: cardBorder,
+  },
+
+  headerRightSpacer: {
+    width: 40,
+    height: 40,
+  },
+
+  positionPickerBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: isDark ? 'rgba(52,125,255,0.14)' : 'rgba(37,99,235,0.08)',
+    borderWidth: 1,
+    borderColor: buyBorderTint,
+  },
+
+  headerTitleWrap: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+
+  headerActionLabel: {
+    color: T.text,
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: -0.2,
+    flexShrink: 1,
+  },
+
+  headerTicketPill: {
+    backgroundColor: insetCardBg,
+    borderWidth: 1,
+    borderColor: cardBorder,
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+
+  headerTicketLabel: {
+    color: T.textMuted,
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
+    fontVariant: TABULAR_NUMS,
+    letterSpacing: 0.2,
+  },
+
+  // Institutional position overview banner with 3px directional BUY/SELL accent bar.
+  positionBanner: {
+    flexDirection: 'row',
+    marginHorizontal: 16,
+    marginTop: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: cardBorder,
+    backgroundColor: cardBg,
+    overflow: 'hidden',
+  },
+
+  positionBannerAccent: {
+    width: 3,
+  },
+
+  positionBannerBody: {
+    flex: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+
+  positionBannerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+
+  positionBannerIdentity: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    flex: 1,
+    minWidth: 0,
+  },
+
+  positionSidePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+
+  positionSidePillBuy: {
+    backgroundColor: buyTint,
+    borderColor: buyBorderTint,
+  },
+
+  positionSidePillSell: {
+    backgroundColor: sellTint,
+    borderColor: sellBorderTint,
+  },
+
+  positionSidePillText: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: 0.6,
+  },
+
+  positionSymbolText: {
+    color: T.text,
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: -0.1,
+  },
+
+  positionVolumeText: {
+    color: T.textSub,
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
+    fontVariant: TABULAR_NUMS,
+  },
+
+  spreadCapsule: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: insetCardBg,
+    borderWidth: 1,
+    borderColor: cardBorder,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    flexShrink: 0,
+  },
+
+  spreadCapsuleLabel: {
+    color: T.textMuted,
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+
+  spreadCapsuleValue: {
+    color: T.text,
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+  },
+
+  positionBannerBottom: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginTop: 10,
+    paddingTop: 9,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: subtleDivider,
+  },
+
+  positionInstrumentSub: {
+    flex: 1,
+    minWidth: 0,
+    color: T.textMuted,
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
+  },
+
+  positionEntryGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 0,
+  },
+
+  positionEntryLabel: {
+    color: T.textMuted,
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
+  },
+
+  positionEntryValue: {
+    color: T.text,
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
   },
 
   viewSymbolBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
     marginHorizontal: 16,
     marginTop: 10,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
+    paddingVertical: 9,
+    borderRadius: 12,
     borderWidth: 1,
-    backgroundColor: insetCardBg,
+    backgroundColor: cardBg,
   },
 
   viewSymbolBannerText: {
@@ -2205,19 +2439,24 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     fontWeight: FONT_WEIGHT.medium,
   },
 
-  scrollContent: {
-    flexGrow: 1,
+  // Order-type pill switcher in subtle surface track.
+  orderTypeTrack: {
+    marginHorizontal: 16,
+    marginTop: 12,
+    borderRadius: 12,
+    backgroundColor: insetCardBg,
+    borderWidth: 1,
+    borderColor: cardBorder,
+    paddingVertical: 4,
   },
 
   orderTypeTabsScroll: {
     flexGrow: 0,
-    marginTop: 10,
-    marginBottom: 4,
   },
 
   orderTypeTabs: {
-    paddingHorizontal: 16,
-    gap: 8,
+    paddingHorizontal: 4,
+    gap: 6,
     alignItems: 'center',
   },
 
@@ -2225,20 +2464,21 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    minHeight: 34,
     paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
     borderWidth: 1,
-    borderColor: T.border,
-    backgroundColor: cardBg,
+    borderColor: 'transparent',
+    backgroundColor: 'transparent',
   },
 
   orderTypeTabActive: {
-    backgroundColor: isDark ? 'rgba(59,130,246,0.16)' : 'rgba(37,99,235,0.10)',
+    backgroundColor: cardBg,
   },
 
   orderTypeTabLocked: {
-    opacity: 0.5,
+    opacity: 0.45,
   },
 
   orderTypeTabText: {
@@ -2252,162 +2492,126 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
-  // Top header bar (back button, title, ticket number, and position summary row).
-  header: {
-    paddingHorizontal: 16,
-    paddingBottom: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: T.border,
-  },
-
-  headerTopRow: {
-    width: '100%',
+  // Institutional two-sided live BID / ASK quote deck with recessed tiles and centered spread divider.
+  priceHero: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-  },
-
-  backBtn: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  headerTitleWrap: {
-    flex: 1,
-    minWidth: 0,
-    flexWrap: 'wrap',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: 'stretch',
+    backgroundColor: cardBg,
+    marginHorizontal: 16,
+    borderRadius: 14,
+    padding: 10,
+    marginTop: 12,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: cardBorder,
     gap: 8,
   },
 
-  headerActionLabel: {
-    color: T.text,
-    fontSize: FONT_SIZE.xl,
-    fontWeight: FONT_WEIGHT.medium,
-    letterSpacing: 0.6,
-    flexShrink: 1,
-  },
-
-  headerTicketLabel: {
-    color: T.textMuted,
-    fontSize: FONT_SIZE.base,
-    fontWeight: FONT_WEIGHT.medium,
-    fontVariant: ['tabular-nums'],
-    letterSpacing: 0.4,
-  },
-
-  // Position metadata subtitle row underneath the header title (SIDE, lots, symbol, and entry price).
-  headerSubRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    marginTop: 2,
-    flexWrap: 'wrap',
-  },
-
-  headerSide: {
-    fontSize: FONT_SIZE.lg,
-    fontWeight: FONT_WEIGHT.uiSemibold,
-    letterSpacing: 0.8,
-  },
-
-  headerVol: {
-    color: T.text,
-    fontSize: FONT_SIZE.xl,
-    fontWeight: FONT_WEIGHT.uiSemibold,
-    fontVariant: ['tabular-nums'],
-  },
-
-  headerSymbol: {
-    color: T.text,
-    fontSize: FONT_SIZE.xl,
-    fontWeight: FONT_WEIGHT.semibold,
-  },
-
-  headerAt: {
-    color: T.textMuted,
-    fontSize: FONT_SIZE.base,
-  },
-
-  headerPrice: {
-    color: T.text,
-    fontSize: FONT_SIZE.xl,
-    fontWeight: FONT_WEIGHT.semibold,
-    fontVariant: ['tabular-nums'],
-  },
-
-  // Side-by-side live BID / ASK hero price card.
-  priceHero: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: cardBg,
-    marginHorizontal: 16,
-    borderRadius: 16,
-    paddingVertical: 10,
-    marginTop: 12,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: T.border,
-  },
-
-  priceCard: {
+  priceTile: {
     flex: 1,
     minWidth: 0,
     alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: insetCardBg,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+  },
+
+  priceTileBid: {
+    borderColor: sellBorderTint,
+  },
+
+  priceTileAsk: {
+    borderColor: buyBorderTint,
+  },
+
+  priceCenterColumn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
   },
 
   priceCardDivider: {
-    width: 1,
-    height: 40,
-    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0,0,0,0.06)',
+    width: StyleSheet.hairlineWidth,
+    flex: 1,
+    backgroundColor: cardBorder,
+  },
+
+  priceSpreadChip: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: insetCardBg,
+    borderWidth: 1,
+    borderColor: cardBorder,
+  },
+
+  priceSpreadChipText: {
+    color: T.textSub,
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+  },
+
+  priceLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 2,
+  },
+
+  priceDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
 
   priceLabel: {
     color: T.textMuted,
-    fontSize: FONT_SIZE.xs,
-    fontWeight: FONT_WEIGHT.medium,
-    letterSpacing: 1,
-    marginBottom: -8,
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    letterSpacing: 0.9,
     includeFontPadding: false,
   },
 
   priceNormal: {
     width: '100%',
     textAlign: 'center',
-    fontSize: FONT_SIZE.hero,
+    fontSize: FONT_SIZE.heading,
     fontWeight: FONT_WEIGHT.semibold,
-    fontVariant: ['tabular-nums'],
+    fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
   },
 
-  priceHuge: {
-    fontSize: FONT_SIZE.display,
-    fontWeight: FONT_WEIGHT.semibold,
+  priceNormalCompact: {
+    fontSize: FONT_SIZE.title,
   },
 
-  // Stop Loss and Take Profit editor cards (header badge, clear button, and left accent bar).
+  priceHuge: {
+    fontSize: FONT_SIZE.displaySm,
+    fontWeight: FONT_WEIGHT.bold,
+  },
+
+  priceHugeCompact: {
+    fontSize: FONT_SIZE.hero,
+  },
+
+  // Elevated Stop Loss and Take Profit precision cards (auto-wraps via minCardWidth flexBasis).
   stepperRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'stretch',
-    justifyContent: 'space-between',
-    marginHorizontal: 14,
-    gap: 10,
-    marginBottom: 12,
+    marginHorizontal: 16,
+    gap: 12,
+    marginBottom: 8,
   },
 
   stepperCard: {
-    flex: 1,
-    paddingTop: 10,
-    paddingBottom: 8,
-    paddingLeft: 11,
-    paddingRight: 9,
+    paddingTop: 12,
+    paddingBottom: 12,
+    paddingHorizontal: 12,
     borderRadius: 14,
     borderWidth: 1,
     backgroundColor: cardBg,
@@ -2415,21 +2619,22 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     position: 'relative',
   },
 
+  // Crisp 2px top semantic accent stripe.
   stepperAccent: {
     position: 'absolute',
     left: 0,
+    right: 0,
     top: 0,
-    bottom: 0,
-    width: 3,
+    height: 2,
   },
 
-  // Card top header with colored SL/TP pill badge, label, and clear ("x") button.
+  // Card top header with colored semantic status dot, full title, and clear ("x") button.
   stepperHead: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     minHeight: 44,
-    marginBottom: 4,
+    marginBottom: 6,
   },
 
   stepperHeadLeft: {
@@ -2437,27 +2642,22 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     alignItems: 'center',
     gap: 8,
     flex: 1,
+    minWidth: 0,
   },
 
-  stepperBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 5,
-  },
-
-  stepperBadgeText: {
-    fontSize: FONT_SIZE.micro,
-    fontWeight: FONT_WEIGHT.medium,
-    letterSpacing: 0.8,
-    color: '#FFFFFF',
+  stepperStatusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    flexShrink: 0,
   },
 
   stepperLabel: {
-    fontSize: FONT_SIZE.xs,
-    fontWeight: FONT_WEIGHT.medium,
-    color: T.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.semibold,
+    color: T.text,
+    letterSpacing: -0.1,
+    flexShrink: 1,
   },
 
   stepperClear: {
@@ -2465,15 +2665,16 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     height: 44,
     alignItems: 'center',
     justifyContent: 'center',
+    marginRight: -8,
   },
 
-  // Stepper -/+ buttons, large price display with invisible numeric field overlay, and pip preset chips.
+  // Stepper -/+ buttons, recessed price display with invisible numeric field overlay, and pip preset chips.
   stepperPriceRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 6,
-    marginBottom: 8,
+    gap: 8,
+    marginBottom: 10,
     minHeight: 44,
   },
 
@@ -2482,29 +2683,33 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
-    minHeight: 26,
+    minHeight: 44,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: cardBorder,
+    backgroundColor: insetCardBg,
   },
 
   stepperPriceMain: {
     color: T.text,
-    fontSize: FONT_SIZE.title,
+    fontSize: FONT_SIZE.titleSm,
     fontWeight: FONT_WEIGHT.semibold,
-    fontVariant: ['tabular-nums'],
-    letterSpacing: 0,
+    fontVariant: TABULAR_NUMS,
+    letterSpacing: -0.1,
     textAlign: 'center',
   },
 
   stepperPriceHuge: {
     fontSize: FONT_SIZE.heading,
     fontWeight: FONT_WEIGHT.bold,
-    fontVariant: ['tabular-nums'],
+    fontVariant: TABULAR_NUMS,
   },
 
   stepperPriceEmpty: {
     color: T.textMuted,
-    fontSize: FONT_SIZE.base,
+    fontSize: FONT_SIZE.sm,
     fontWeight: FONT_WEIGHT.medium,
-    letterSpacing: 0.3,
   },
 
   // Invisible touch overlay positioned over the formatted price so tapping the digits opens the numeric keypad directly.
@@ -2516,7 +2721,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     bottom: 0,
     opacity: 0,
     color: 'transparent',
-    fontSize: 1,
+    fontSize: FONT_SIZE.nano,
   },
 
   stepperSquareBtn: {
@@ -2524,6 +2729,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     height: 44,
     borderRadius: 10,
     borderWidth: 1,
+    borderColor: cardBorder,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: insetCardBg,
@@ -2534,17 +2740,18 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    gap: 4,
-    marginBottom: 8,
+    gap: 6,
+    marginBottom: 10,
   },
 
   stepperChip: {
-    flexBasis: '47%',
+    flexBasis: '22%',
     flexGrow: 1,
     minHeight: 44,
     paddingVertical: 4,
-    borderRadius: 6,
+    borderRadius: 8,
     borderWidth: 1,
+    borderColor: cardBorder,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: insetCardBg,
@@ -2556,63 +2763,65 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   },
 
   stepperChipText: {
-    fontSize: FONT_SIZE.micro,
-    fontWeight: FONT_WEIGHT.medium,
-    fontVariant: ['tabular-nums'],
-    letterSpacing: 0.2,
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+    letterSpacing: 0.1,
   },
 
-  // Card footer metrics (distance in ticks, estimated $ impact), tick chart frame, disclaimer, and sticky Modify button dock.
+  stepperFootDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: subtleDivider,
+    marginBottom: 8,
+  },
+
+  // Card footer telemetry rows (distance in ticks, estimated $ impact).
   stepperFootRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 1,
+    paddingVertical: 3,
   },
 
   stepperFootLabel: {
-    fontSize: FONT_SIZE.micro,
+    fontSize: FONT_SIZE.xs,
     fontWeight: FONT_WEIGHT.medium,
     color: T.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
   },
 
   stepperFootValue: {
     fontSize: FONT_SIZE.sm,
-    fontWeight: FONT_WEIGHT.uiSemibold,
-    fontVariant: ['tabular-nums'],
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
     color: T.textMuted,
   },
 
-  chartContainer: {
-    marginVertical: 10,
-    overflow: 'hidden',
+  stepperDistanceError: {
+    color: T.trading.sell.primary,
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
+    lineHeight: 16,
+    marginTop: 4,
+    marginBottom: 4,
   },
 
+  // Footer validation alerts & broker execution disclaimer strip.
   footer: {
     paddingHorizontal: 16,
-    paddingTop: 16,
+    paddingTop: 10,
     paddingBottom: 12,
+    gap: 10,
   },
 
-  submitDock: {
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    backgroundColor: screenBg,
-  },
-
-  // Broker tick-snapping disclaimer box above the sticky bottom Modify dock.
   disclaimerBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: cardBg,
-    padding: 14,
+    backgroundColor: insetCardBg,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderRadius: 12,
-    marginBottom: 20,
     borderWidth: 1,
-    borderColor: isDark ? 'rgba(148, 163, 184, 0.1)' : 'rgba(0,0,0,0.05)',
+    borderColor: cardBorder,
   },
 
   disclaimerIcon: {
@@ -2620,59 +2829,65 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   },
 
   disclaimer: {
-    flexShrink: 1,
+    flex: 1,
     color: T.textMuted,
-    fontSize: FONT_SIZE.sm,
-    textAlign: 'center',
-    lineHeight: 18,
+    fontSize: FONT_SIZE.xs,
+    lineHeight: 17,
     fontWeight: FONT_WEIGHT.regular,
   },
 
-  // Primary Modify Position button and inline validation warning text.
+  // Inline validation alert banner.
   validationText: {
     color: T.trading.sell.primary,
-    fontSize: FONT_SIZE.base,
+    fontSize: FONT_SIZE.sm,
     fontWeight: FONT_WEIGHT.medium,
-    textAlign: 'center',
-    marginBottom: 20,
+    lineHeight: 18,
+    textAlign: 'left',
+    backgroundColor: warningBg,
+    borderWidth: 1,
+    borderColor: warningBorder,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    overflow: 'hidden',
+  },
+
+  // Sticky elevated bottom submit dock.
+  submitDock: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    backgroundColor: headerBg,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: cardBorder,
   },
 
   modifyBtn: {
-    paddingVertical: 18,
+    minHeight: 50,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
     flexDirection: 'row',
     gap: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 16,
-    backgroundColor: '#2563EB',
-    shadowColor: '#2563EB',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    elevation: 6,
+    borderRadius: 12,
+    backgroundColor: T.trading.buy.primary,
   },
 
   modifyBtnDisabled: {
-    opacity: 0.45,
-    backgroundColor: isDark ? '#334155' : '#94A3B8',
-    shadowOpacity: 0,
-    elevation: 0,
-  },
-
-  stepperDistanceError: {
-    color: T.trading.sell.primary,
-    fontSize: FONT_SIZE.xs,
-    fontWeight: FONT_WEIGHT.medium,
-    lineHeight: 15,
-    marginTop: 2,
-    marginBottom: 6,
+    backgroundColor: isDark ? '#272B33' : '#E2E8F0',
+    borderWidth: 1,
+    borderColor: cardBorder,
   },
 
   modifyText: {
-    color: '#FFF',
-    fontSize: FONT_SIZE.lg,
-    fontWeight: FONT_WEIGHT.uiSemibold,
-    letterSpacing: 1.2,
+    color: '#FFFFFF',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: -0.1,
+  },
+
+  modifyTextDisabled: {
+    color: isDark ? 'rgba(255,255,255,0.40)' : 'rgba(15,23,42,0.40)',
   },
   });
 };

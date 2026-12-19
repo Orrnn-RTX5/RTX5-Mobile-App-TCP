@@ -31,7 +31,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View, TextInput, Platform } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, View, TextInput, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen } from '../../ui/components/Screen';
 import { useInstrumentMeta } from '../../query/instruments';
@@ -283,10 +283,19 @@ export function ChartTradingCalculatorScreen() {
         </View>
       </View>
 
-      {/* Scrollable body. */}
-      <ScrollView
-        keyboardShouldPersistTaps="always"
-        canCancelContentTouches={Platform.OS === 'ios'} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      {/* Scrollable body wrapped in iOS-only keyboard avoidance (AndroidKeyboardInsetHost handles Android). */}
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={Platform.OS === 'ios'}
+        style={styles.keyboardAvoid}
+      >
+        <ScrollView
+          keyboardShouldPersistTaps="always"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          canCancelContentTouches={Platform.OS === 'ios'}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+        >
         
         {/* Segmented Control */}
         <View style={styles.segmentContainer}>
@@ -460,7 +469,8 @@ export function ChartTradingCalculatorScreen() {
           </Text>
         </View>
 
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }
@@ -471,6 +481,10 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Screen background and the top bar with its thin bottom line.
     screen: {
       backgroundColor: T.bg,
+    },
+
+    keyboardAvoid: {
+      flex: 1,
     },
 
     header: {

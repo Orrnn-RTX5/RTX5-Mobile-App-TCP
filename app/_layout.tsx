@@ -53,8 +53,8 @@ import { StatusBar } from 'expo-status-bar';
 // Import core React hooks and types for memoization, state, refs, side effects, and child elements.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
-// Import AppState (to detect foreground/background transitions), Platform, and View (basic layout box) from React Native.
-import { AppState, Platform, View } from 'react-native';
+// Import AppState (to detect foreground/background transitions), Keyboard, Platform, TextInput, and View from React Native.
+import { AppState, Keyboard, Platform, TextInput, View } from 'react-native';
 
 // Import NetInfo to detect when the device reconnects to Wi-Fi or mobile data.
 import NetInfo from '@react-native-community/netinfo';
@@ -112,6 +112,10 @@ import { TYPE } from '../src/ui/theme/typography';
 
 // Import the translation hook `t(...)` used to localize screen header titles into the user's chosen language.
 import { useTranslation } from '../src/i18n/useTranslation';
+import {
+  normalizeLanguageCode,
+  prewarmTranslationDictionary,
+} from '../src/i18n/translations';
 
 // Import Ionicons vector icons (used here for the custom left Back arrow in Stack headers).
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -192,10 +196,41 @@ enableFreeze(true);
  * Hides the static OS boot splash as soon as X5StartupSplash lays out on
  * screen so the user sees a seamless transition to the pulsing X5 logo.
  */
+// Tracks whether the 8s startup safety fallback has lifted entry-classic's boot
+// overlay while RootLayout is still waiting on hydration/session restore, so
+// StartupLogoScreen reveals X5StartupSplash instead of a blank #0a0c10 view.
+let startupSplashFallbackLifted = false;
+const startupSplashFallbackListeners = new Set<() => void>();
+
+function subscribeStartupSplashFallback(listener: () => void): () => void {
+  startupSplashFallbackListeners.add(listener);
+  return () => {
+    startupSplashFallbackListeners.delete(listener);
+  };
+}
+
+function getStartupSplashFallbackLifted(): boolean {
+  return startupSplashFallbackLifted;
+}
+
+function markStartupSplashFallbackLifted(): void {
+  (globalThis as Record<string, unknown>).__rtx5BootstrapSplashActive = false;
+  if (startupSplashFallbackLifted) {
+    return;
+  }
+  startupSplashFallbackLifted = true;
+  startupSplashFallbackListeners.forEach((listener) => listener());
+}
+
 // Temporary startup component shown until preferences, session restore, and fonts are ready.
 function StartupLogoScreen() {
   // Read the current theme ('dark' or 'light') so the startup splash matches the user's appearance setting.
   const themeMode = useThemeMode();
+  const fallbackLifted = useSyncExternalStore(
+    subscribeStartupSplashFallback,
+    getStartupSplashFallbackLifted,
+    getStartupSplashFallbackLifted,
+  );
 
   // Run once on mount to dismiss the native OS splash right away and again after the first visual frame paints.
   useEffect(() => {
@@ -212,7 +247,9 @@ function StartupLogoScreen() {
   // When entry-classic.js's opaque StartupSplashOverlay is already covering the
   // screen, skip mounting a duplicate hidden X5StartupSplash SVG + Animated tree
   // underneath it so Frame 0 commits immediately with zero wasted work.
-  if ((globalThis as Record<string, unknown>).__rtx5BootstrapSplashActive === true) {
+  // Once the 8s safety fallback lifts that overlay, render X5StartupSplash so a
+  // stalled hydration never leaves the user staring at a blank dark screen.
+  if (!fallbackLifted && (globalThis as Record<string, unknown>).__rtx5BootstrapSplashActive === true) {
     return (
       <View
         style={{ flex: 1, backgroundColor: themeMode === 'light' ? '#f0f2f5' : '#0a0c10' }}
@@ -468,83 +505,99 @@ function ThemedNavigatorShell() {
     contentStyle: { backgroundColor: T.bg },
   } as const), [T.bg, isIosNativeStack]);
 
-  // Screen options for sidebar detail routes that render their own full custom headers.
-  const sidebarDetailScreenOptions = {
-    // Hide the Stack's default header bar.
-    headerShown: false,
-    ...(isIosNativeStack
-      ? {
-        animation: 'ios_from_right' as const,
-        presentation: 'card' as const,
-        gestureEnabled: true,
-        fullScreenGestureEnabled: false,
-      }
-      : {
-        // Android uses no slide animation with an opaque theme background so the drawer-close swap is clean, with no ghosting, Journal left-shift, or delayed slide, while `(tabs)` and the warm Chart WebView stay attached underneath.
-        animation: 'none' as const,
-        presentation: 'containedTransparentModal' as const,
-        contentStyle: { backgroundColor: T.bg },
-      }),
-  } as const;
+  // Memoized screen options for sidebar detail routes that render their own full custom headers.
+  const memoizedSidebarDetailScreenOptions = useMemo(() => {
+    const sidebarDetailScreenOptions = {
+      // Hide the Stack's default header bar.
+      headerShown: false,
+      ...(isIosNativeStack
+        ? {
+          animation: 'ios_from_right' as const,
+          presentation: 'card' as const,
+          gestureEnabled: true,
+          fullScreenGestureEnabled: false,
+        }
+        : {
+          // Android uses no slide animation with an opaque theme background so the drawer-close swap is clean, with no ghosting, Journal left-shift, or delayed slide, while `(tabs)` and the warm Chart WebView stay attached underneath.
+          animation: 'none' as const,
+          presentation: 'containedTransparentModal' as const,
+          contentStyle: { backgroundColor: T.bg },
+        }),
+    } as const;
+    return sidebarDetailScreenOptions;
+  }, [T.bg, isIosNativeStack]);
+  const sidebarDetailScreenOptions = memoizedSidebarDetailScreenOptions;
 
-  // Screen options for sidebar routes (like Accounts) that DO use the Stack's built-in header bar.
-  const sidebarHeaderScreenOptions = {
-    ...(isIosNativeStack
-      ? {
-        animation: 'ios_from_right' as const,
-        presentation: 'card' as const,
-        gestureEnabled: true,
-        fullScreenGestureEnabled: false,
-      }
-      : {
-        // Android uses no slide animation with an opaque theme background so the drawer-close swap is clean, with no ghosting, Journal left-shift, or delayed slide, while `(tabs)` and the warm Chart WebView stay attached underneath.
-        animation: 'none' as const,
-        presentation: 'containedTransparentModal' as const,
-        contentStyle: { backgroundColor: T.bg },
-      }),
-  } as const;
+  // Memoized screen options for sidebar routes (like Accounts) that DO use the Stack's built-in header bar.
+  const memoizedSidebarHeaderScreenOptions = useMemo(() => {
+    const sidebarHeaderScreenOptions = {
+      ...(isIosNativeStack
+        ? {
+          animation: 'ios_from_right' as const,
+          presentation: 'card' as const,
+          gestureEnabled: true,
+          fullScreenGestureEnabled: false,
+        }
+        : {
+          // Android uses no slide animation with an opaque theme background so the drawer-close swap is clean, with no ghosting, Journal left-shift, or delayed slide, while `(tabs)` and the warm Chart WebView stay attached underneath.
+          animation: 'none' as const,
+          presentation: 'containedTransparentModal' as const,
+          contentStyle: { backgroundColor: T.bg },
+        }),
+    } as const;
+    return sidebarHeaderScreenOptions;
+  }, [T.bg, isIosNativeStack]);
+  const sidebarHeaderScreenOptions = memoizedSidebarHeaderScreenOptions;
 
   // Store the current theme background color used by broker and login/registration flows.
   const brokerFlowBackground = T.bg;
 
-  // Screen options for Login, Brokers list, and Broker Detail routes.
-  const brokerFlowScreenOptions = {
-    // Hide the default header because Login and Broker screens render custom headers.
-    headerShown: false,
+  // Memoized screen options for Login, Brokers list, and Broker Detail routes.
+  const memoizedBrokerFlowScreenOptions = useMemo(() => {
+    const brokerFlowScreenOptions = {
+      // Hide the default header because Login and Broker screens render custom headers.
+      headerShown: false,
 
-    // Disable transition animations so retained launch covers hand off cleanly.
-    animation: 'none',
+      // Disable transition animations so retained launch covers hand off cleanly.
+      animation: 'none',
 
-    // Keep previous screens attached underneath during modal-style presentation.
-    presentation: 'containedTransparentModal',
+      // Keep previous screens attached underneath during modal-style presentation.
+      presentation: 'containedTransparentModal',
 
-    // Prevent freezing while navigating within the broker authentication flow.
-    freezeOnBlur: false,
+      // Prevent freezing while navigating within the broker authentication flow.
+      freezeOnBlur: false,
 
-    // Match the active light/dark background color so no flash appears during transitions.
-    contentStyle: { backgroundColor: brokerFlowBackground },
-  } as const;
+      // Match the active light/dark background color so no flash appears during transitions.
+      contentStyle: { backgroundColor: brokerFlowBackground },
+    } as const;
+    return brokerFlowScreenOptions;
+  }, [brokerFlowBackground]);
+  const brokerFlowScreenOptions = memoizedBrokerFlowScreenOptions;
 
-  // Screen options for Demo Account registration routes ("/register-entry" and "/register").
-  const registerScreenOptions = {
-    // Hide the default header bar because the registration screen draws its own "Demo Account" header.
-    headerShown: false,
+  // Memoized screen options for Demo Account registration routes ("/register-entry" and "/register").
+  const memoizedRegisterScreenOptions = useMemo(() => {
+    const registerScreenOptions = {
+      // Hide the default header bar because the registration screen draws its own "Demo Account" header.
+      headerShown: false,
 
-    // Disable animations so our custom RegisterHandoffPreview cover controls the visual transition.
-    animation: 'none',
+      // Disable animations so our custom RegisterHandoffPreview cover controls the visual transition.
+      animation: 'none',
 
-    // Keep underlying screens mounted underneath this route.
-    presentation: 'containedTransparentModal',
+      // Keep underlying screens mounted underneath this route.
+      presentation: 'containedTransparentModal',
 
-    // Disable iOS/Android swipe-back gestures so our custom Back handler coordinates launch covers cleanly.
-    gestureEnabled: false,
+      // Disable iOS/Android swipe-back gestures so our custom Back handler coordinates launch covers cleanly.
+      gestureEnabled: false,
 
-    // Keep underlying routes unfrozen for instant return to Broker Detail or Login.
-    freezeOnBlur: false,
+      // Keep underlying routes unfrozen for instant return to Broker Detail or Login.
+      freezeOnBlur: false,
 
-    // Use the active theme background color on the route container.
-    contentStyle: { backgroundColor: brokerFlowBackground },
-  } as const;
+      // Use the active theme background color on the route container.
+      contentStyle: { backgroundColor: brokerFlowBackground },
+    } as const;
+    return registerScreenOptions;
+  }, [brokerFlowBackground]);
+  const registerScreenOptions = memoizedRegisterScreenOptions;
 
   // Memoized title option for the One Click Trading terms & conditions screen.
   const oneClickTermsScreenOptions = useMemo(() => ({ title: t('One Click Trading') }), [t]);
@@ -556,11 +609,15 @@ function ThemedNavigatorShell() {
   // Stack never creates-then-destroys a duplicate header before AccountsScreen's custom bar mounts).
   const accountsScreenOptions = useMemo(
     () => ({ title: t('Accounts'), headerShown: false, ...sidebarHeaderScreenOptions }),
-    [t, T.bg],
+    [sidebarHeaderScreenOptions, t],
   );
 
-  // Memoized title option for the Chart Schema & Colors settings screen.
-  const chartsScreenOptions = useMemo(() => ({ title: t('Chart Schema & Colors') }), [t]);
+  // Memoized options for the Chart Schema & Colors settings screen (headerShown: false upfront so
+  // native Stack never creates-then-destroys a duplicate header before ChartPropertiesScreen mounts).
+  const chartsScreenOptions = useMemo(
+    () => ({ title: t('Chart Schema & Colors'), headerShown: false }),
+    [t],
+  );
 
   // Memoized renderer for the custom left Back arrow shown on Stack screens that keep their header visible.
   const renderStackHeaderLeft = useCallback(() => {
@@ -670,6 +727,9 @@ function ThemedNavigatorShell() {
 
         {/* Account Login screen for signing into an existing trading account. */}
         <Stack.Screen name='login' options={brokerFlowScreenOptions} />
+
+        {/* Redirect alias for contest login links (redirects immediately to "/login"). */}
+        <Stack.Screen name='contest-login' options={NO_HEADER_SCREEN_OPTIONS} />
 
         {/* Fast handoff entry route for opening a new Demo trading account. */}
         <Stack.Screen name='register-entry' options={registerScreenOptions} />
@@ -949,13 +1009,31 @@ function DeferredHostsMountGate({ onReady }: { onReady: () => void }) {
   return null;
 }
 
-// Mounts the 12 invisible root overlay hosts and slide-out drawer right after the first real screen paints.
+// Mounts the 12 invisible root overlay hosts and slide-out drawer across 3 idle stages
+// right after the first real screen paints so they never block a single frame post-reveal.
 // Combined with Metro `inlineRequires`, none of these host module trees evaluate or mount before Quotes reveals.
 const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
   const [mounted, setMounted] = useState(false);
+  const [mountStage, setMountStage] = useState(1);
   const handleReady = useCallback(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (!mounted || mountStage >= 3) {
+      return undefined;
+    }
+
+    return scheduleIdleWork(
+      () => {
+        setMountStage((current) => (current < 3 ? current + 1 : current));
+      },
+      {
+        delayMs: mountStage === 1 ? 80 : 180,
+        timeoutMs: 800,
+      },
+    );
+  }, [mountStage, mounted]);
 
   if (!mounted) {
     return <DeferredHostsMountGate onReady={handleReady} />;
@@ -963,6 +1041,7 @@ const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
 
   return (
     <>
+      {/* Stage 1: Critical navigation/auth hosts needed right after first paint. */}
       {/* Listens for blown-account journal navigation triggers at the root level. */}
       <BlownAccountJournalNavigator />
 
@@ -989,32 +1068,37 @@ const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
           {/* Pre-mounted Brokers list host for zero-lag opening from Sidebar, Login, or Accounts. */}
           <BrokersLaunchHost />
 
-          {/* Quotes '+' Add Symbol — retained host for instant zero-lag open/back. */}
-          <QuotesAddSymbolHost />
+          {/* Stage 2: Quotes, History, Trade, and Chart retained overlay hosts (mounted one idle turn later). */}
+          {mountStage >= 2 ? (
+            <>
+              {/* Quotes '+' Add Symbol — retained host for instant zero-lag open/back. */}
+              <QuotesAddSymbolHost />
 
-          {/* History clock filter — retained host like Chart options.
-              On Android, History Filter pushes `/history/filter` onto the native Stack directly, so skip mounting this unused host. */}
-          {Platform.OS !== 'android' ? <HistoryFilterHost /> : null}
+              {/* History clock filter — retained host like Chart options.
+                  On Android, History Filter pushes `/history/filter` onto the native Stack directly, so skip mounting this unused host. */}
+              {Platform.OS !== 'android' ? <HistoryFilterHost /> : null}
 
-          {/* Close / Close By / Modify — retained host (no stack push on open/back). */}
-          <TradePositionActionHost />
+              {/* Close / Close By / Modify — retained host (no stack push on open/back). */}
+              <TradePositionActionHost />
 
-          {/* Chart toolbar/radial action host (Indicators, Objects, Calculator, Analytics). */}
-          <ChartActionLaunchHost />
+              {/* Chart toolbar/radial action host (Indicators, Objects, Calculator, Analytics). */}
+              <ChartActionLaunchHost />
 
-          {/* Chart Preferences + nested config rows (sidebar-style instant open/back). */}
-          <ChartSettingsHost />
+              {/* Chart Preferences + nested config rows (sidebar-style instant open/back). */}
+              <ChartSettingsHost />
 
-          {/* Nested Chart configuration sub-pages host (Colors, Calculator, Price Source, etc.). */}
-          <ChartConfigDestinationHost />
+              {/* Nested Chart configuration sub-pages host (Colors, Calculator, Price Source, etc.). */}
+              <ChartConfigDestinationHost />
+            </>
+          ) : null}
         </RetainedRoutePrewarmProvider>
 
-        {/* Global accelerometer listener and modal for Shake-to-Report-Bug. */}
-        <ShakeToReportBugHost />
+        {/* Stage 3: Low-priority utility hosts (accelerometer, RAM monitor, sound host). */}
+        {mountStage >= 3 ? <ShakeToReportBugHost /> : null}
       </ThemeModeRenderPriorityContext.Provider>
 
       {/* Unified Modify Position modal host (modify / partial close / pending orders) opened from Trade and Chart. */}
-      <ModifyPositionModalHost />
+      {mountStage >= 2 ? <ModifyPositionModalHost /> : null}
 
       {/* Slide-out left navigation drawer wrapped in its own open-aware theme priority scope. */}
       <SidebarDrawerThemeScope>
@@ -1022,10 +1106,10 @@ const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
       </SidebarDrawerThemeScope>
 
       {/* Opt-in draggable floating live running RAM monitor (zero overhead when disabled). */}
-      <LiveRamOverlay />
+      {mountStage >= 3 ? <LiveRamOverlay /> : null}
 
       {/* Deferred zero-visual native WebView audio host for Android & iOS Buy/Sell/Close trade sounds. */}
-      <TradeSoundHost />
+      {mountStage >= 3 ? <TradeSoundHost /> : null}
     </>
   );
 });
@@ -1140,8 +1224,10 @@ installGlobalStartupErrorHandlers();
 // Module-level flag remembering whether the initial SecureStore session restore already finished in this JS runtime.
 let initialSessionRestoreDone = false;
 
-// Module-level flag ensuring startup total-RAM tier probing runs at most once per process launch.
+// Module-level flags ensuring startup total-RAM tier probing runs cleanly without being
+// stranded by `startupReadyForTelemetry` cleanup before the idle probe fires.
 let deviceRamProbeScheduled = false;
+let deviceRamProbeCompleted = false;
 
 // Waits briefly on foreground resume when using the embedded loopback bridge (`127.0.0.1:18404`)
 // so native `EnsureMobileBridgeActive()` finishes rebinding before `/auth/refresh` & WS reconnect.
@@ -1217,6 +1303,25 @@ function RootLayout() {
     void prefetchBrokerServers().catch(() => undefined);
   }, []);
 
+  // Prewarm the persisted non-English translation dictionary on an idle turn as
+  // soon as preferences hydrate (often while SecureStore restore is still
+  // completing under the splash). Strictly a no-op for English sessions.
+  useEffect(() => {
+    if (!hasHydrated) {
+      return;
+    }
+    const persistedLanguage = normalizeLanguageCode(useUserPreferences.getState().language);
+    if (persistedLanguage === 'en') {
+      return;
+    }
+    return scheduleIdleWork(
+      () => {
+        prewarmTranslationDictionary(persistedLanguage);
+      },
+      { delayMs: 0, timeoutMs: 250 },
+    );
+  }, [hasHydrated]);
+
   // Save buffered Terminal Journal logs to storage whenever the app leaves the foreground or unmounts.
   useEffect(() => {
     // Listen for OS app-state changes ('active', 'background', 'inactive').
@@ -1228,6 +1333,37 @@ function RootLayout() {
 
     // On unmount, remove the AppState listener and perform one final journal flush.
     return () => { subscription.remove(); void flushTerminalJournalStorage(); };
+  }, []);
+
+  // On iOS, safely blur any active native UITextInput and dismiss the keyboard when entering
+  // OS background (skipping transient 'inactive' overlays like Face ID or Control Center) so
+  // no stale first-responder caret remains attached across suspension and wake layout passes.
+  useEffect(() => {
+    if (Platform.OS !== 'ios') {
+      return undefined;
+    }
+
+    const subscription = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState !== 'background') {
+        return;
+      }
+      try {
+        const focusedInput = TextInput.State?.currentlyFocusedInput?.();
+        if (focusedInput) {
+          (focusedInput as { blur?: () => void }).blur?.();
+          TextInput.State?.blurTextInput?.(focusedInput);
+        }
+      } catch {
+        // Ignore native TextInput blur failures during teardown or backgrounding.
+      }
+      try {
+        Keyboard.dismiss();
+      } catch {
+        // Ignore Keyboard.dismiss failures during teardown.
+      }
+    });
+
+    return () => subscription.remove();
   }, []);
 
   // Restore the user's encrypted broker session from SecureStore IMMEDIATELY on mount
@@ -1282,6 +1418,101 @@ function RootLayout() {
     };
   }, []);
 
+  // Dedicated mount-only lifecycle ownership for startup total-RAM probing so flipping
+  // `startupReadyForTelemetry` from false -> true never cancels a pending idle probe and
+  // strands `deviceRamProbeScheduled = true` for the entire session. On iOS, chains the
+  // follow-up probe onto `ensureSentryInitialized()` settling instead of a blind timer.
+  const ramProbeCleanupRef = useRef<(() => void) | null>(null);
+  const ramProbeMountedRef = useRef(true);
+
+  const scheduleStartupDeviceRamProbe = useCallback(() => {
+    if (deviceRamProbeCompleted || deviceRamProbeScheduled) {
+      return;
+    }
+    deviceRamProbeScheduled = true;
+
+    let cancelIdle: (() => void) | undefined;
+    let cancelFollowUpFrame: (() => void) | undefined;
+    let disposed = false;
+
+    const clearPending = () => {
+      disposed = true;
+      cancelIdle?.();
+      cancelIdle = undefined;
+      cancelFollowUpFrame?.();
+      cancelFollowUpFrame = undefined;
+      if (!deviceRamProbeCompleted) {
+        deviceRamProbeScheduled = false;
+      }
+    };
+    ramProbeCleanupRef.current = clearPending;
+
+    const runProbe = async (allowIosFollowUp: boolean) => {
+      if (disposed || !ramProbeMountedRef.current || deviceRamProbeCompleted) {
+        return;
+      }
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const tierMod = require('../src/utils/devicePerformanceTier') as {
+          getObservedTotalDeviceRamBytes?: () => number | null;
+        };
+        const alreadyObserved = tierMod?.getObservedTotalDeviceRamBytes?.();
+        if (typeof alreadyObserved === 'number' && alreadyObserved > 0) {
+          deviceRamProbeCompleted = true;
+          return;
+        }
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const mod = require('../src/services/memoryDiagnostics') as {
+          probeDeviceTotalRamOnce?: (options?: {
+            bypassCooldown?: boolean;
+          }) => Promise<number | null> | number | null;
+        };
+        const ramBytes = await mod?.probeDeviceTotalRamOnce?.({
+          bypassCooldown: !allowIosFollowUp,
+        });
+        if (typeof ramBytes === 'number' && ramBytes > 0) {
+          deviceRamProbeCompleted = true;
+          return;
+        }
+        if (
+          allowIosFollowUp &&
+          Platform.OS === 'ios' &&
+          !disposed &&
+          ramProbeMountedRef.current &&
+          !deviceRamProbeCompleted
+        ) {
+          void Promise.resolve(ensureSentryInitialized()).finally(() => {
+            if (disposed || !ramProbeMountedRef.current || deviceRamProbeCompleted) {
+              return;
+            }
+            cancelFollowUpFrame = scheduleAfterVisualFrame(() => {
+              cancelFollowUpFrame = undefined;
+              if (!disposed && ramProbeMountedRef.current && !deviceRamProbeCompleted) {
+                void runProbe(false);
+              }
+            });
+          });
+        }
+      } catch {
+        // Optional memory diagnostics module may be unavailable in pure test runtimes.
+      }
+    };
+
+    cancelIdle = scheduleIdleWork(() => {
+      cancelIdle = undefined;
+      void runProbe(true);
+    }, { delayMs: 150, timeoutMs: 2000 });
+  }, []);
+
+  useEffect(() => {
+    ramProbeMountedRef.current = true;
+    return () => {
+      ramProbeMountedRef.current = false;
+      ramProbeCleanupRef.current?.();
+      ramProbeCleanupRef.current = null;
+    };
+  }, []);
+
   // Initialize Sentry native/JS SDK right after the first visual frame paints (with a
   // bounded fallback timer) so `RNSentry.initNativeSdk()` never blocks cold launch while
   // crash telemetry stays active immediately after first paint (and synchronously on any crash).
@@ -1289,23 +1520,9 @@ function RootLayout() {
   // `shouldConserveDeviceMemory()` during startup without visiting Memory & Performance.
   const startupReadyForTelemetry = hasHydrated && sessionRestoreComplete && fontsReady;
   useEffect(() => {
-    let cancelRamProbe: (() => void) | undefined;
     const initTelemetryAndRamTier = () => {
       ensureSentryInitialized();
-      if (!deviceRamProbeScheduled) {
-        deviceRamProbeScheduled = true;
-        cancelRamProbe = scheduleIdleWork(() => {
-          try {
-            // eslint-disable-next-line @typescript-eslint/no-require-imports
-            const mod = require('../src/services/memoryDiagnostics') as {
-              probeDeviceTotalRamOnce?: () => Promise<number | null> | number | null;
-            };
-            void mod?.probeDeviceTotalRamOnce?.();
-          } catch {
-            // Optional memory diagnostics module may be unavailable in pure test runtimes.
-          }
-        }, { delayMs: 150, timeoutMs: 2000 });
-      }
+      scheduleStartupDeviceRamProbe();
     };
 
     const fallbackTimer = setTimeout(() => {
@@ -1314,7 +1531,6 @@ function RootLayout() {
     if (!startupReadyForTelemetry) {
       return () => {
         clearTimeout(fallbackTimer);
-        cancelRamProbe?.();
       };
     }
     const cancelFrame = scheduleAfterVisualFrame(() => {
@@ -1324,9 +1540,8 @@ function RootLayout() {
     return () => {
       clearTimeout(fallbackTimer);
       cancelFrame();
-      cancelRamProbe?.();
     };
-  }, [startupReadyForTelemetry]);
+  }, [scheduleStartupDeviceRamProbe, startupReadyForTelemetry]);
 
   // Log a one-time diagnostic snapshot when RootLayout first mounts.
   useEffect(() => {
@@ -1643,6 +1858,7 @@ function RootLayout() {
   useEffect(() => {
     // Force-hide both the native OS splash and the boot logo overlay if startup somehow takes longer than 8 seconds.
     const fallback = setTimeout(() => {
+      markStartupSplashFallbackLifted();
       void SplashScreen.hideAsync().catch(() => undefined);
       const notifyReady = (globalThis as Record<string, unknown>).__rtx5NotifyAppReady;
       if (typeof notifyReady === 'function') {

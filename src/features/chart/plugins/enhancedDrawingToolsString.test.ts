@@ -98,12 +98,24 @@ function createFakeChartEnvironment({
 
   // Makes a very small fake HTML element: children, parent, style, text, focus and select.
   // Attributes are stored as plain fields so tests can read them.
-  const createElement = () => {
+  const createElement = (tagName = 'div') => {
+    const tag = String(tagName || 'div').toLowerCase();
     const element: any = {
+      tagName: tag.toUpperCase(),
       children: [] as any[],
       parentNode: null as any,
       style: {} as Record<string, string>,
       textContent: '',
+      get innerHTML() {
+        if (!element.children.length) return element.textContent || '';
+        return element.children
+          .map((child: any) => {
+            if (child.style && child.style.display === 'none') return '';
+            const childTag = String(child.tagName || 'div').toLowerCase();
+            return `<${childTag}>${child.innerHTML}</${childTag}>`;
+          })
+          .join('');
+      },
       addEventListener: () => undefined,
       appendChild: (child: any) => {
         child.parentNode = element;

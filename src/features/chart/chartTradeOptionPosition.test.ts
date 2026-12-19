@@ -177,12 +177,27 @@ test('instant SL/TP presentation reaches its final offset without scheduling ent
   let hidden = 0;
   const scope: Record<string, any> = {
     showChartTradeSheet: false,
+    chartTradeSheetFocusStateRef: {
+      current: {
+        showChartTradeSheet: false,
+        chartTradeCommentFocused: false,
+        chartTradeVolumeInputFocused: false,
+      },
+    },
     chartTradeSheetHiddenTranslateY: 600,
     chartTradeSheetDragStartY: { value: 600 }, chartTradeSheetTranslateY: { value: 600 },
     chartTradeSheetLastVisibleOffsetRef: { current: 400 },
     resolveChartTradeSheetTranslateY: (mode: string) => mode === 'hidden' ? 600 : mode === 'collapsed' ? 400 : 0,
-    setShowChartTradeSheet: () => {}, setChartTradeSheetMode: () => {},
-    finalizeChartTradeSheetHide: () => { hidden++; },
+    setShowChartTradeSheet: (shown: boolean) => {
+      scope.showChartTradeSheet = shown;
+      scope.chartTradeSheetFocusStateRef.current.showChartTradeSheet = shown;
+    },
+    setChartTradeSheetMode: () => {},
+    finalizeChartTradeSheetHide: () => {
+      hidden++;
+      scope.showChartTradeSheet = false;
+      scope.chartTradeSheetFocusStateRef.current.showChartTradeSheet = false;
+    },
     withSpring: () => { animations.push('spring'); return -1; },
     withTiming: () => { animations.push('timing'); return -1; },
   };
@@ -197,6 +212,7 @@ test('instant SL/TP presentation reaches its final offset without scheduling ent
 
   // Instant hide: the hide is finished at once, still with no animation.
   scope.showChartTradeSheet = true;
+  scope.chartTradeSheetFocusStateRef.current.showChartTradeSheet = true;
   evaluate(snap, scope)('hidden', true);
   assert.equal(hidden, 1);
   assert.deepEqual(animations, []);

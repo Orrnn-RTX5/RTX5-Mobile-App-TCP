@@ -158,6 +158,16 @@ const QUOTE_STORE_FLUSH_FALLBACK_MS = 100;
 // itself in as this state.
 // ----------------------------------------------------------------------------
 
+export interface StagedCandleQuoteTick {
+  price: number;
+  high: number;
+  low: number;
+  time: number;
+  volume?: number;
+  allowFlatNewBucket: boolean;
+  minuteBucket: number;
+}
+
 // The fields that the three flush helpers read and change.
 export interface FlushPipelineState {
   // True while a flush is planned and has not run yet. It stops us from
@@ -177,6 +187,15 @@ export interface FlushPipelineState {
   // Preallocated double-buffer swap map so flushes reuse Maps without `new Map()` churn.
   sparePendingUpdates?: Map<string, any>;
 
+  // Coalesced per-symbol active-candle quote ticks flushed at the same ~30Hz cadence.
+  pendingCandleTicks?: Map<string, StagedCandleQuoteTick>;
+
+  // Spare swap map for coalesced candle ticks.
+  sparePendingCandleTicks?: Map<string, StagedCandleQuoteTick>;
+
+  // Callback invoked once per symbol during flush to extend active chart candles.
+  flushCandleTick?: (symbol: string, tick: StagedCandleQuoteTick) => void;
+
   // Optional check: may we still write? It answers false when the broker
   // session changed, so prices from an old session are dropped.
   canCommitPendingUpdates?: () => boolean;
@@ -187,6 +206,10 @@ export interface FlushPipelineState {
   // Optional one-shot wakeup handle armed when an iOS scroll defers store flush.
   iosScrollPauseUnsubscribe?: (() => void) | null;
 }
+
+const hasPendingFlushWork = (state: FlushPipelineState): boolean =>
+  state.pendingUpdates.size > 0 ||
+  (state.pendingCandleTicks !== undefined && state.pendingCandleTicks.size > 0);
 
 // ----------------------------------------------------------------------------
 // SECTION 4: PLAN A FLUSH
@@ -205,7 +228,7 @@ export const scheduleFlush = (state: FlushPipelineState): void => {
         if (!paused) {
           state.iosScrollPauseUnsubscribe?.();
           state.iosScrollPauseUnsubscribe = null;
-          if (state.pendingUpdates.size > 0) {
+          if (hasPendingFlushWork(state)) {
             flushUpdates(state);
           }
         }
@@ -322,6 +345,8 @@ export const cancelFlush = (state: FlushPipelineState): void => {
   // Throw away the waiting prices. They belong to the socket that is closing.
   state.pendingUpdates.clear();
   state.sparePendingUpdates?.clear();
+  state.pendingCandleTicks?.clear();
+  state.sparePendingCandleTicks?.clear();
 };
 
 // ----------------------------------------------------------------------------
@@ -331,7 +356,7 @@ export const cancelFlush = (state: FlushPipelineState): void => {
 
 export const flushUpdates = (state: FlushPipelineState): void => {
   // Nothing waits: nothing to write.
-  if (state.pendingUpdates.size === 0) return;
+  if (!hasPendingFlushWork(state)) return;
 
   // Defer Zustand store writes while an iOS scroll view is dragging or
   // decelerating. Incoming ticks continue merging into `state.pendingUpdates`
@@ -344,7 +369,7 @@ export const flushUpdates = (state: FlushPipelineState): void => {
         if (!paused) {
           state.iosScrollPauseUnsubscribe?.();
           state.iosScrollPauseUnsubscribe = null;
-          if (state.pendingUpdates.size > 0) {
+          if (hasPendingFlushWork(state)) {
             flushUpdates(state);
           }
         }
@@ -362,10 +387,40 @@ export const flushUpdates = (state: FlushPipelineState): void => {
   if (state.canCommitPendingUpdates?.() === false) {
     // Drop them: old session prices must never reach the screen.
     state.pendingUpdates.clear();
+    state.pendingCandleTicks?.clear();
 
     // Stop here.
     return;
   }
+
+  // Drain coalesced active-candle quote ticks once per flush (~30Hz on mobile)
+  // instead of synchronously on every incoming quote tick.
+  if (state.pendingCandleTicks && state.pendingCandleTicks.size > 0) {
+    const candleBatch = state.pendingCandleTicks;
+    const nextPendingCandles =
+      state.sparePendingCandleTicks && state.sparePendingCandleTicks !== candleBatch
+        ? state.sparePendingCandleTicks
+        : new Map<string, StagedCandleQuoteTick>();
+    nextPendingCandles.clear();
+    state.pendingCandleTicks = nextPendingCandles;
+    state.sparePendingCandleTicks = candleBatch;
+    try {
+      const flushCandleTick = state.flushCandleTick;
+      if (flushCandleTick) {
+        candleBatch.forEach((tick, symbol) => {
+          try {
+            flushCandleTick(symbol, tick);
+          } catch {
+            // Isolate individual candle consumer failures.
+          }
+        });
+      }
+    } finally {
+      candleBatch.clear();
+    }
+  }
+
+  if (state.pendingUpdates.size === 0) return;
 
   // Swap two preallocated Maps instead of allocating `new Map()` on every flush.
   const updates = state.pendingUpdates;

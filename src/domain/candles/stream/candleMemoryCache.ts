@@ -50,8 +50,18 @@ const inferSeriesHasCommittedHistory = (candles: readonly Candle[]): boolean =>
 // 60Hz live commits skip a duplicate O(N) sanitization pass when writing to RAM cache.
 const preSanitizedCandleArrays = new WeakSet<readonly Candle[]>();
 
+// WeakSet tracking arrays whose container AND every element candle are frozen
+// (e.g. immutable series committed by `LiveCandleStreamManager.commit`), so reads
+// can return the frozen series directly without cloning up to 2,500 candle objects.
+const deepFrozenCandleArrays = new WeakSet<readonly Candle[]>();
+
 export function markCandlesPreSanitized(candles: readonly Candle[]): void {
   preSanitizedCandleArrays.add(candles);
+}
+
+export function markCandlesDeepFrozen(candles: readonly Candle[]): void {
+  preSanitizedCandleArrays.add(candles);
+  deepFrozenCandleArrays.add(candles);
 }
 
 // Bounded in-RAM LRU cache storing sanitized candle series per (symbol, timeframe).
@@ -65,8 +75,39 @@ export class CandleMemoryCache {
     private readonly maxCandlesPerEntry = MAX_CANDLE_SERIES_LENGTH,
   ) {}
 
-  // Returns shallow-cloned candles for a (symbol, timeframe) pair and marks the
-  // entry as most-recently-used so active charts stay warm in memory.
+  // Zero-allocation length check (does not clone cached candle arrays or touch LRU order).
+  peekLength(symbol: string, timeframe: string): number {
+    const entry = this.entries.get(createCandleStreamKey(symbol, timeframe));
+    return entry ? Math.min(entry.candles.length, this.maxCandlesPerEntry) : 0;
+  }
+
+  // Zero-allocation committed-history length check for prefetch reuse.
+  peekCommittedHistoryLength(symbol: string, timeframe: string): number {
+    const entry = this.entries.get(createCandleStreamKey(symbol, timeframe));
+    if (!entry || !entry.hasCommittedHistory) {
+      return 0;
+    }
+    return Math.min(entry.candles.length, this.maxCandlesPerEntry);
+  }
+
+  private readEntryCandles(entry: CacheEntry): Candle[] {
+    const source = entry.candles;
+    const bounded =
+      source.length > this.maxCandlesPerEntry
+        ? source.slice(-this.maxCandlesPerEntry)
+        : source;
+
+    // Deep-frozen immutable arrays (committed by LiveCandleStreamManager) cannot
+    // be mutated by callers, so return directly without cloning 2,500 objects.
+    if (deepFrozenCandleArrays.has(source)) {
+      return bounded as Candle[];
+    }
+
+    return bounded.map((candle) => ({ ...candle }));
+  }
+
+  // Returns candles for a (symbol, timeframe) pair (avoiding clones for frozen arrays)
+  // and marks the entry as most-recently-used so active charts stay warm in memory.
   get(symbol: string, timeframe: string): Candle[] {
     const key = createCandleStreamKey(symbol, timeframe);
     const entry = this.entries.get(key);
@@ -79,11 +120,11 @@ export class CandleMemoryCache {
     this.entries.delete(key);
     this.entries.set(key, entry);
 
-    return entry.candles.map((candle) => ({ ...candle }));
+    return this.readEntryCandles(entry);
   }
 
-  // Returns shallow-cloned candles ONLY when the cached entry contains committed
-  // backend REST/history bars (never live-tick-only 1-bar bootstrap data).
+  // Returns candles ONLY when the cached entry contains committed backend REST/history
+  // bars (never live-tick-only 1-bar bootstrap data).
   getCommittedHistory(symbol: string, timeframe: string): Candle[] {
     const key = createCandleStreamKey(symbol, timeframe);
     const entry = this.entries.get(key);
@@ -95,7 +136,7 @@ export class CandleMemoryCache {
     this.entries.delete(key);
     this.entries.set(key, entry);
 
-    return entry.candles.map((candle) => ({ ...candle }));
+    return this.readEntryCandles(entry);
   }
 
   // Sanitizes and caps the candle list to the newest bars, saves it into RAM,
@@ -108,9 +149,7 @@ export class CandleMemoryCache {
   ): Candle[] {
     const key = createCandleStreamKey(symbol, timeframe);
     const safeCandles = preSanitizedCandleArrays.has(candles)
-      ? (candles.length > this.maxCandlesPerEntry
-          ? candles.slice(-this.maxCandlesPerEntry)
-          : (candles as Candle[]))
+      ? (candles as Candle[])
       : sanitizeCandlesForChart(candles, { timeframe }).slice(-this.maxCandlesPerEntry);
     const hasCommittedHistory =
       options?.hasCommittedHistory ?? inferSeriesHasCommittedHistory(safeCandles);
@@ -128,8 +167,8 @@ export class CandleMemoryCache {
   }
 
   // Fast path for callers (such as `LiveCandleStreamManager.commit`) that have
-  // already sanitized and capped the candle array, avoiding duplicate O(N) scans
-  // and object allocations on every live tick.
+  // already sanitized the candle array: stores the frozen series by reference
+  // without a 2,500-ref `.slice(-2500)` copy on every tick (capping lazily on read).
   setSanitized(
     symbol: string,
     timeframe: string,
@@ -137,9 +176,7 @@ export class CandleMemoryCache {
     options?: CandleMemoryCacheWriteOptions,
   ): Candle[] {
     const key = createCandleStreamKey(symbol, timeframe);
-    const stored = sanitizedCandles.length > this.maxCandlesPerEntry
-      ? sanitizedCandles.slice(-this.maxCandlesPerEntry)
-      : (sanitizedCandles as Candle[]);
+    const stored = sanitizedCandles as Candle[];
     const hasCommittedHistory =
       options?.hasCommittedHistory ?? inferSeriesHasCommittedHistory(stored);
     this.entries.delete(key);

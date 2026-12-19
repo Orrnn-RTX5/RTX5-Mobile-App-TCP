@@ -34,6 +34,7 @@ import {
   Modal,
   Platform,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   View,
@@ -61,7 +62,7 @@ import { subscribeActiveBrokerSession } from '../../state/activeBrokerSession';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { Screen } from '../../ui/components/Screen';
-import { MODAL_SUPPORTED_ORIENTATIONS } from '../../ui/overlayModalProps';
+import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
 import { prepareBugReportAttachment, releaseBugReportAttachment } from './bugReportAttachments';
 import { createBugReportSubmissionGate } from './bugReportDraftState';
 import { bugReportFilePickerErrorMessage, pickBugReportFiles } from './bugReportFilePicker';
@@ -75,7 +76,7 @@ import {
 } from './bugReportRuntime';
 import { makeBugReportStyles } from './BugReportScreen.styles';
 
-type Props = Readonly<{ active?: boolean; insetsTop: number; insetsBottom: number; onClose: () => void }>;
+type Props = Readonly<{ active?: boolean; inModal?: boolean; insetsTop: number; insetsBottom: number; onClose: () => void }>;
 
 const subscribeSession = (notify: () => void) => subscribeActiveBrokerSession(() => notify());
 
@@ -130,7 +131,7 @@ const formatAttachmentSize = (bytes: number): string => {
 
 // Main Report a Bug screen component supporting draft persistence, attachment
 // review previews, upload progress, and receipt confirmation.
-export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClose }: Props) {
+export function BugReportScreen({ active = true, inModal = false, insetsTop, insetsBottom, onClose }: Props) {
   const { t } = useTranslation();
   const dark = useIsDarkTheme({ active });
   const styles = useMemo(() => makeBugReportStyles(dark), [dark]);
@@ -178,6 +179,8 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestDraftRef = useRef(draft);
   latestDraftRef.current = draft;
+  const previewOpenRef = useRef(false);
+  previewOpenRef.current = preview !== undefined && Boolean((draft.attachments ?? [])[preview]);
 
   const blocked =
     submitting
@@ -326,8 +329,19 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
 
   useEffect(() => {
     if (!active) return;
-    const unregister = registerBugReportCloseGuard(() => requestClose());
+    const handleCloseRequest = () => {
+      if (previewOpenRef.current) {
+        setPreview(undefined);
+        return;
+      }
+      requestClose();
+    };
+    const unregister = registerBugReportCloseGuard(handleCloseRequest);
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (previewOpenRef.current) {
+        setPreview(undefined);
+        return true;
+      }
       requestClose();
       return true;
     });
@@ -600,6 +614,86 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
   const previewFile = preview === undefined ? undefined : files[preview];
   const canClearDraft = !receipt && !submitting && !picking && hasContent(draft);
   const attachDisabled = !options?.enabled || submitting || picking || files.length >= maxAttachments;
+  const keyboardAvoidEnabled = inModal || Platform.OS === 'ios';
+  const previewTopPadding = Math.max(insetsTop, safeInsets.top, 0) + 6;
+  const previewBottomPadding = Math.max(insetsBottom, safeInsets.bottom, 14);
+  const previewBody = previewFile ? (
+    <>
+      <View style={styles.header}>
+        <View style={styles.headerSpacer} />
+        <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="middle">
+          {previewFile.name}
+        </Text>
+        <FastPressable
+          onPress={() => setPreview(undefined)}
+          style={({ pressed }) => [styles.back, pressed && styles.backPressed]}
+          accessibilityRole="button"
+          accessibilityLabel={t('Close preview')}
+        >
+          <Ionicons name="close" size={22} color={styles.headerTitle.color} />
+        </FastPressable>
+      </View>
+
+      <View style={styles.previewPrivacyBanner}>
+        <Ionicons name="shield-outline" size={18} color={styles.warning.color} />
+        <Text style={styles.noticeBannerText}>
+          {t('Check the complete file for sensitive information. Remove it if you cannot safely share it.')}
+        </Text>
+      </View>
+
+      <View style={styles.previewMediaWrap}>
+        {previewFile.mimeType === 'text/plain' ? (
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={styles.previewTextContent}
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
+          >
+            <Text selectable style={styles.previewCodeText}>
+              {previewFile.textPreview}
+            </Text>
+          </ScrollView>
+        ) : (
+          <Image
+            source={{ uri: previewFile.uri }}
+            resizeMode="contain"
+            style={styles.flex}
+            accessibilityLabel={t('Attachment preview')}
+          />
+        )}
+      </View>
+
+      <View style={[styles.previewActions, { paddingBottom: previewBottomPadding }]}>
+        <FastPressable
+          style={({ pressed }) => [styles.send, pressed && styles.sendPressed]}
+          onPress={() => {
+            updateDraft({
+              attachments: files.map((file, i) => (i === preview ? { ...file, reviewed: true } : file)),
+            });
+            setPreview(undefined);
+            setErrors((current) => ({ ...current, attachments: undefined }));
+          }}
+          accessibilityRole="button"
+        >
+          <Ionicons name="checkmark-circle-outline" size={19} color="#FFFFFF" />
+          <Text style={styles.sendText}>{t('Reviewed, safe to attach')}</Text>
+        </FastPressable>
+
+        <FastPressable
+          style={styles.removeActionBtn}
+          onPress={() => {
+            releaseBugReportAttachment(previewFile);
+            updateDraft({ attachments: files.filter((_, i) => i !== preview) });
+            setPreview(undefined);
+          }}
+          accessibilityRole="button"
+        >
+          <Ionicons name="trash-outline" size={18} color={styles.error.color} />
+          <Text style={styles.removeActionText}>{t('Remove attachment')}</Text>
+        </FastPressable>
+      </View>
+    </>
+  ) : null;
 
   return (
     <Screen noBottomInset style={styles.screen}>
@@ -704,8 +798,8 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
       ) : (
         <KeyboardAvoidingView
           style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          enabled={Platform.OS === 'ios'}
+          behavior={keyboardAvoidEnabled ? 'padding' : undefined}
+          enabled={keyboardAvoidEnabled}
         >
           <ScrollView
             ref={scrollRef}
@@ -961,98 +1055,50 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
         </KeyboardAvoidingView>
       )}
 
-      {/* Full-screen attachment review popup (conditionally mounted so nested UIKit Modal never conflicts when opened from ShakeToReportBugHost) */}
-      {!!previewFile && active ? (
-        <Modal
-          visible
-          transparent={false}
-          presentationStyle="overFullScreen"
-          onRequestClose={() => setPreview(undefined)}
-          animationType="none"
-          supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
-        >
+      {/* Full-screen attachment review popup. When already hosted inside a native Modal
+          (ShakeToReportBugHost), render as an inline absolute-fill overlay to prevent iOS
+          nested-Modal presentation freezes; otherwise present via a standalone Modal. */}
+      {!!previewBody && active ? (
+        inModal ? (
           <View
+            accessibilityViewIsModal
             style={[
+              StyleSheet.absoluteFillObject,
               styles.screen,
-              { paddingTop: Math.max(insetsTop, 0) + 6 },
-              Platform.OS === 'ios' && { paddingLeft: safeInsets.left, paddingRight: safeInsets.right },
+              {
+                zIndex: 1000,
+                elevation: 24,
+                paddingTop: previewTopPadding,
+                paddingLeft: safeInsets.left,
+                paddingRight: safeInsets.right,
+              },
             ]}
           >
-            <View style={styles.header}>
-              <View style={styles.headerSpacer} />
-              <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="middle">
-                {previewFile.name}
-              </Text>
-              <FastPressable
-                onPress={() => setPreview(undefined)}
-                style={({ pressed }) => [styles.back, pressed && styles.backPressed]}
-                accessibilityRole="button"
-                accessibilityLabel={t('Close preview')}
-              >
-                <Ionicons name="close" size={22} color={styles.headerTitle.color} />
-              </FastPressable>
-            </View>
-
-            <View style={styles.previewPrivacyBanner}>
-              <Ionicons name="shield-outline" size={18} color={styles.warning.color} />
-              <Text style={styles.noticeBannerText}>
-                {t('Check the complete file for sensitive information. Remove it if you cannot safely share it.')}
-              </Text>
-            </View>
-
-            <View style={styles.previewMediaWrap}>
-              {previewFile.mimeType === 'text/plain' ? (
-                <ScrollView
-                  style={styles.flex}
-                  contentContainerStyle={styles.previewTextContent}
-                  keyboardShouldPersistTaps="always"
-                  canCancelContentTouches={Platform.OS === 'ios'}
-                >
-                  <Text selectable style={styles.previewCodeText}>
-                    {previewFile.textPreview}
-                  </Text>
-                </ScrollView>
-              ) : (
-                <Image
-                  source={{ uri: previewFile.uri }}
-                  resizeMode="contain"
-                  style={styles.flex}
-                  accessibilityLabel={t('Attachment preview')}
-                />
-              )}
-            </View>
-
-            <View style={[styles.previewActions, { paddingBottom: Math.max(insetsBottom, 14) }]}>
-              <FastPressable
-                style={({ pressed }) => [styles.send, pressed && styles.sendPressed]}
-                onPress={() => {
-                  updateDraft({
-                    attachments: files.map((file, i) => (i === preview ? { ...file, reviewed: true } : file)),
-                  });
-                  setPreview(undefined);
-                  setErrors((current) => ({ ...current, attachments: undefined }));
-                }}
-                accessibilityRole="button"
-              >
-                <Ionicons name="checkmark-circle-outline" size={19} color="#FFFFFF" />
-                <Text style={styles.sendText}>{t('Reviewed, safe to attach')}</Text>
-              </FastPressable>
-
-              <FastPressable
-                style={styles.removeActionBtn}
-                onPress={() => {
-                  releaseBugReportAttachment(previewFile);
-                  updateDraft({ attachments: files.filter((_, i) => i !== preview) });
-                  setPreview(undefined);
-                }}
-                accessibilityRole="button"
-              >
-                <Ionicons name="trash-outline" size={18} color={styles.error.color} />
-                <Text style={styles.removeActionText}>{t('Remove attachment')}</Text>
-              </FastPressable>
-            </View>
+            {previewBody}
           </View>
-        </Modal>
+        ) : (
+          <Modal
+            {...OVERLAY_MODAL_PROPS}
+            visible
+            transparent={false}
+            presentationStyle="overFullScreen"
+            onRequestClose={() => setPreview(undefined)}
+            animationType="none"
+          >
+            <View
+              style={[
+                styles.screen,
+                {
+                  paddingTop: previewTopPadding,
+                  paddingLeft: safeInsets.left,
+                  paddingRight: safeInsets.right,
+                },
+              ]}
+            >
+              {previewBody}
+            </View>
+          </Modal>
+        )
       ) : null}
     </Screen>
   );

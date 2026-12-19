@@ -49,27 +49,87 @@ const dealTimeAsc = (a: Deal, b: Deal): number =>
 const hasUsablePositionTicket = (deal: Deal): deal is Deal & { position_ticket: number } =>
   typeof deal.position_ticket === 'number' && Number.isFinite(deal.position_ticket) && deal.position_ticket > 0;
 
+// Fast check for closing deal entries without unnecessary string allocations on common values.
+const isFastClosingDealEntry = (entry: unknown): boolean => {
+  if (entry === 'entry_out' || entry === 'entry_inout' || entry === 'entry_out_by' || entry === 'out_by') {
+    return true;
+  }
+  if (entry === 'entry_in' || entry === '' || entry === null || entry === undefined) {
+    return false;
+  }
+  const normalized = String(entry).trim().toLowerCase();
+  return normalized === 'entry_out' || normalized === 'entry_inout' || normalized === 'entry_out_by' || normalized === 'out_by';
+};
+
+// Converts a deal timestamp to milliseconds for fast range filtering during derivation.
+function dealTimestampToMs(value: unknown): number | null {
+  const num = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  if (!Number.isFinite(num) || num <= 0) return null;
+  if (num > 4.2e16) return Math.floor(num / 1_000_000);
+  if (num > 4.2e13) return Math.floor(num / 1_000);
+  if (num > 4.2e10) return Math.floor(num);
+  return Math.floor(num * 1_000);
+}
+
 /**
  * Turns a list of deals into closed-trade rows: one row for every closing ("entry out") deal. The
  * opening deal of the same trade gives the open price, the side (buy or sell) and the open time.
  * Returns an empty list when there are no deals or no closing deals.
+ *
+ * When `range` is supplied, out-of-range closing deals are filtered out before pulling opening
+ * deals or synthesizing ClosedPosition rows (while still preserving exact FIFO cursor offsets for
+ * ticketless demo closes so open-price pairing stays identical).
  */
-export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null): ClosedPosition[] {
+export function deriveClosedPositionsFromDeals(
+  deals: Deal[] | undefined | null,
+  range?: { fromMs?: number | null; toMs?: number | null } | null,
+): ClosedPosition[] {
   // No deals loaded yet (or bad data): nothing to build.
   if (!Array.isArray(deals) || deals.length === 0) {
     return [];
   }
 
-  // Exclude admin-canceled deals before deriving closed positions.
-  const activeDeals = deals.filter((deal) => deal.canceled !== true);
+  const fromMs = range?.fromMs ?? null;
+  const toMs = range?.toMs ?? null;
+  const hasRange = fromMs !== null || toMs !== null;
 
-  // Keep deals that closed (all or part of) a position, including close-by (`entry_out_by`) and netting `entry_inout` reversals.
-  const entryOutDeals = activeDeals.filter((deal) => {
-    const entry = String(deal.entry ?? '').trim().toLowerCase();
-    return entry === 'entry_out' || entry === 'entry_inout' || entry === 'entry_out_by' || entry === 'out_by';
-  });
+  // Single pass over `deals`: collect closing deals inside the range (plus count pre-range
+  // ticketless closes per symbol so FIFO open-queue cursors stay exact).
+  const entryOutDeals: Deal[] = [];
+  const closedSymbols = new Set<string>();
+  const ticketlessClosedSymbols = new Set<string>();
+  const preRangeTicketlessCloseCountBySymbol = hasRange ? new Map<string, number>() : null;
 
-  // The user has not closed anything yet: no closed rows.
+  for (let i = 0; i < deals.length; i += 1) {
+    const deal = deals[i];
+    if (deal.canceled === true) continue;
+    if (!isFastClosingDealEntry(deal.entry)) continue;
+
+    if (hasRange) {
+      const timeMs = dealTimestampToMs(deal.time);
+      if (timeMs === null) continue;
+      if (fromMs !== null && timeMs < fromMs) {
+        if (!hasUsablePositionTicket(deal)) {
+          preRangeTicketlessCloseCountBySymbol!.set(
+            deal.symbol,
+            (preRangeTicketlessCloseCountBySymbol!.get(deal.symbol) ?? 0) + 1,
+          );
+        }
+        continue;
+      }
+      if (toMs !== null && timeMs > toMs) {
+        continue;
+      }
+    }
+
+    entryOutDeals.push(deal);
+    closedSymbols.add(deal.symbol);
+    if (!hasUsablePositionTicket(deal)) {
+      ticketlessClosedSymbols.add(deal.symbol);
+    }
+  }
+
+  // The user has not closed anything inside the range: no closed rows.
   if (entryOutDeals.length === 0) {
     return [];
   }
@@ -77,51 +137,49 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
   // Oldest close first, so pairing with opening deals is done in a fixed, repeatable order.
   entryOutDeals.sort(dealTimeAsc);
 
-  // Collect the symbols (EURUSD, XAUUSD, ...) that have at least one close.
-  const closedSymbols = new Set<string>();
-  for (const out of entryOutDeals) {
-    closedSymbols.add(out.symbol);
-  }
-
-  // Keep only the opening deals for those symbols; other opening deals belong to trades that are
-  // still open and are not needed here.
-  const entryInDeals = activeDeals.filter(
-    (deal) => deal.entry === 'entry_in' && closedSymbols.has(deal.symbol),
-  );
-
   // Main way to pair: a lookup from position number to its opening deal.
   // Primary pairing key: position_ticket. Non-consuming (a single open backs
   // every partial close of the position), and the earliest entry_in wins so we
   // capture the original open price/side/time.
   const openByPosition = new Map<number, Deal>();
-  for (const deal of entryInDeals) {
-    // Opening deals without a position number are handled by the queue below instead.
-    if (!hasUsablePositionTicket(deal)) continue;
-    const existing = openByPosition.get(deal.position_ticket);
+  const ticketlessOpenDeals: Deal[] = [];
+  const needTicketlessOpens = ticketlessClosedSymbols.size > 0;
 
-    // Keep the earliest opening deal for each position, so the first open price and time are used.
-    if (!existing || (typeof deal.time === 'number' && deal.time < existing.time)) {
-      openByPosition.set(deal.position_ticket, deal);
+  for (let i = 0; i < deals.length; i += 1) {
+    const deal = deals[i];
+    if (deal.canceled === true || deal.entry !== 'entry_in') continue;
+    if (!closedSymbols.has(deal.symbol)) continue;
+
+    if (hasUsablePositionTicket(deal)) {
+      const existing = openByPosition.get(deal.position_ticket);
+      if (!existing || (typeof deal.time === 'number' && deal.time < existing.time)) {
+        openByPosition.set(deal.position_ticket, deal);
+      }
+    } else if (needTicketlessOpens && ticketlessClosedSymbols.has(deal.symbol)) {
+      ticketlessOpenDeals.push(deal);
     }
   }
 
   // Backup way to pair: for each symbol, a queue of opening deals in time order, plus a pointer to
   // the next unused one. The first open is matched to the first close ("first in, first out").
-  // Fallback pairing: per-symbol FIFO queues for opens that carry no usable
-  // position_ticket. The orrnn demo backend omits position_ticket on every
-  // deal (and leaves order_ticket = 0 on closes), so without this fallback all
-  // opens collapsed under a single `undefined` key and one arbitrary
-  // instrument's price (e.g. USDJPY 160.256) was stamped onto every closed
-  // row regardless of symbol. FIFO within a symbol is the standard convention
-  // when no position id links the open and close executions.
   const openQueueBySymbol = new Map<string, Deal[]>();
   const openQueueCursorBySymbol = new Map<string, number>();
 
-  // Put every opening deal that has no position number into its symbol's queue, oldest first.
-  for (const deal of entryInDeals.filter((d) => !hasUsablePositionTicket(d)).sort(dealTimeAsc)) {
-    const queue = openQueueBySymbol.get(deal.symbol);
-    if (queue) queue.push(deal);
-    else openQueueBySymbol.set(deal.symbol, [deal]);
+  if (ticketlessOpenDeals.length > 0) {
+    ticketlessOpenDeals.sort(dealTimeAsc);
+    for (let i = 0; i < ticketlessOpenDeals.length; i += 1) {
+      const deal = ticketlessOpenDeals[i];
+      const queue = openQueueBySymbol.get(deal.symbol);
+      if (queue) queue.push(deal);
+      else openQueueBySymbol.set(deal.symbol, [deal]);
+    }
+    if (preRangeTicketlessCloseCountBySymbol && preRangeTicketlessCloseCountBySymbol.size > 0) {
+      for (const [symbol, skippedCount] of preRangeTicketlessCloseCountBySymbol) {
+        if (openQueueBySymbol.has(symbol)) {
+          openQueueCursorBySymbol.set(symbol, skippedCount);
+        }
+      }
+    }
   }
 
   // Finds the opening deal for one closing deal. It never returns an opening deal of a different
@@ -282,40 +340,35 @@ function closedPositionDedupKey(record: ClosedPosition): string {
 // Joins the server's closed-history rows with the rows rebuilt from deals, without duplicates.
 // When both lists hold the same close, the server's row is kept; rebuilt rows only fill gaps.
 /**
- * Merges authoritative closed-history records with deals-derived records.
- * History records win on collisions — the dedicated endpoint is the source
- * of truth when it does return data; the derived stream just fills the gap.
+ * Merges authoritative closed-history records with one or more secondary sources
+ * (deals-derived records, optimistic recently-closed records) in a single O(N + M)
+ * index pass without double-nested map rebuilds. Earlier sources win on collisions.
  */
 export function mergeClosedPositionSources(
   historyRecords: ClosedPosition[],
   derivedRecords: ClosedPosition[],
+  ...extraSecondarySources: ClosedPosition[][]
 ): ClosedPosition[] {
-  // For every server row, prepare its matching keys: the ticket key, the "close execution" key
-  // (symbol + size + close second) and the "opening" key (symbol + side + size + open price + open
-  // second). "consumed" marks a server row that already matched one rebuilt row.
-  // Contract v3 deal rows carry no position_ticket, so a derived record is
-  // usually keyed by its close-deal ticket and cannot match the history
-  // record's position ticket. Merge on ticket where possible, otherwise on
-  // the close execution itself (same symbol, same volume, close time within
-  // one second) or the opening execution identity (same symbol, side, volume,
-  // open price, and open time within one second).
-  // Each history close can absorb at most one derived close, so two same-size
-  // closes in the same second are not collapsed into one.
+  const hasExtraSecondary = extraSecondarySources.some((list) => list.length > 0);
+  if (historyRecords.length === 0 && derivedRecords.length === 0 && !hasExtraSecondary) {
+    return [];
+  }
+
   type PoolEntry = {
     index: number;
     dedupKey: string;
     execKey: string | undefined;
     openKey: string | undefined;
-    consumed: boolean;
+    consumedPass: number;
   };
 
   // Pre-index history rows into hash maps so merging 5,000+ server rows with
   // 5,000+ derived rows runs in O(N + M) instead of O(N * M) linear scans,
-  // while preserving exact earliest-index 1-to-1 consumption priority.
+  // while preserving exact earliest-index 1-to-1 consumption priority across passes.
   const byDedupKey = new Map<string, PoolEntry[]>();
   const byExecKey = new Map<string, PoolEntry[]>();
   const byOpenKey = new Map<string, PoolEntry[]>();
-  const historyTicketKeys = new Set<string>();
+  const acceptedTicketKeys = new Set<string>();
 
   const pushToBucket = (map: Map<string, PoolEntry[]>, key: string | undefined, entry: PoolEntry) => {
     if (!key) return;
@@ -327,29 +380,40 @@ export function mergeClosedPositionSources(
     bucket.push(entry);
   };
 
-  for (let i = 0; i < historyRecords.length; i += 1) {
-    const record = historyRecords[i];
-    const [execKey] = closedPositionExecutionKeys(record);
-    const [openKey] = closedPositionOpeningKeys(record);
-    const dedupKey = closedPositionDedupKey(record);
+  let nextPoolIndex = 0;
+  const indexIntoPool = (record: ClosedPosition, dedupKey: string, execKey: string | undefined, openKey: string | undefined) => {
     const entry: PoolEntry = {
-      index: i,
+      index: nextPoolIndex++,
       dedupKey,
       execKey,
       openKey,
-      consumed: false,
+      consumedPass: 0,
     };
-    historyTicketKeys.add(dedupKey);
+    acceptedTicketKeys.add(dedupKey);
     pushToBucket(byDedupKey, dedupKey, entry);
     pushToBucket(byExecKey, execKey, entry);
     pushToBucket(byOpenKey, openKey, entry);
+  };
+
+  const historyDedupKeys = new Array<string>(historyRecords.length);
+  for (let i = 0; i < historyRecords.length; i += 1) {
+    const record = historyRecords[i];
+    const execKey = closedPositionPrimaryExecutionKey(record);
+    const openKey = closedPositionPrimaryOpeningKey(record);
+    const dedupKey = closedPositionDedupKey(record);
+    historyDedupKeys[i] = dedupKey;
+    indexIntoPool(record, dedupKey, execKey, openKey);
   }
 
-  const findEarliestUnconsumed = (bucket: PoolEntry[] | undefined, currentBest: PoolEntry | null): PoolEntry | null => {
+  const findEarliestUnconsumed = (
+    bucket: PoolEntry[] | undefined,
+    currentBest: PoolEntry | null,
+    passId: number,
+  ): PoolEntry | null => {
     if (!bucket) return currentBest;
     for (let i = 0; i < bucket.length; i += 1) {
       const candidate = bucket[i];
-      if (!candidate.consumed) {
+      if (candidate.consumedPass !== passId) {
         if (!currentBest || candidate.index < currentBest.index) {
           return candidate;
         }
@@ -361,40 +425,78 @@ export function mergeClosedPositionSources(
 
   // The merged result, one row per key.
   const byKey = new Map<string, ClosedPosition>();
-  for (const record of derivedRecords) {
-    const dedupKey = closedPositionDedupKey(record);
-    const execKeys = closedPositionExecutionKeys(record);
-    const openKeys = closedPositionOpeningKeys(record);
+  const secondarySources = hasExtraSecondary ? [derivedRecords, ...extraSecondarySources] : [derivedRecords];
 
-    // Pick the earliest unconsumed server row matching by ticket, close execution, or opening execution.
-    let matchedEntry = findEarliestUnconsumed(byDedupKey.get(dedupKey), null);
-    for (let i = 0; i < execKeys.length; i += 1) {
-      matchedEntry = findEarliestUnconsumed(byExecKey.get(execKeys[i]), matchedEntry);
+  for (let s = 0; s < secondarySources.length; s += 1) {
+    const records = secondarySources[s];
+    if (records.length === 0) continue;
+    const passId = s + 1;
+    const hasLaterSource = s < secondarySources.length - 1;
+    const newlyAccepted: Array<{
+      record: ClosedPosition;
+      dedupKey: string;
+      execKey: string | undefined;
+      openKey: string | undefined;
+    }> = [];
+
+    for (let r = 0; r < records.length; r += 1) {
+      const record = records[r];
+      const dedupKey = closedPositionDedupKey(record);
+      const execKeys = closedPositionExecutionKeys(record);
+      const openKeys = closedPositionOpeningKeys(record);
+
+      // Pick the earliest unconsumed higher-priority row matching by ticket, close execution, or opening execution.
+      let matchedEntry = findEarliestUnconsumed(byDedupKey.get(dedupKey), null, passId);
+      for (let i = 0; i < execKeys.length; i += 1) {
+        matchedEntry = findEarliestUnconsumed(byExecKey.get(execKeys[i]), matchedEntry, passId);
+      }
+      for (let i = 0; i < openKeys.length; i += 1) {
+        matchedEntry = findEarliestUnconsumed(byOpenKey.get(openKeys[i]), matchedEntry, passId);
+      }
+
+      if (matchedEntry) {
+        matchedEntry.consumedPass = passId;
+      }
+
+      if (acceptedTicketKeys.has(dedupKey) || matchedEntry) continue;
+
+      byKey.set(dedupKey, record);
+      if (hasLaterSource) {
+        newlyAccepted.push({
+          record,
+          dedupKey,
+          execKey: execKeys[0],
+          openKey: openKeys[0],
+        });
+      }
     }
-    for (let i = 0; i < openKeys.length; i += 1) {
-      matchedEntry = findEarliestUnconsumed(byOpenKey.get(openKeys[i]), matchedEntry);
+
+    if (hasLaterSource && newlyAccepted.length > 0) {
+      for (let i = 0; i < newlyAccepted.length; i += 1) {
+        const item = newlyAccepted[i];
+        indexIntoPool(item.record, item.dedupKey, item.execKey, item.openKey);
+      }
     }
-
-    // Mark that server row as used, so it cannot swallow a second rebuilt row (two equal closes in
-    // the same second must stay two rows).
-    if (matchedEntry) {
-      matchedEntry.consumed = true;
-    }
-
-    // The server already has this close: skip the rebuilt copy.
-    // Same ticket (history wins below) or same execution: drop it.
-    if (historyTicketKeys.has(dedupKey) || matchedEntry) continue;
-
-    // New close that the server list does not have yet: keep it.
-    byKey.set(dedupKey, record);
   }
 
   // Finally add every server row. A server row with the same key replaces a rebuilt one.
-  for (const record of historyRecords) {
-    byKey.set(closedPositionDedupKey(record), record);
+  for (let i = 0; i < historyRecords.length; i += 1) {
+    byKey.set(historyDedupKeys[i], historyRecords[i]);
   }
 
   return Array.from(byKey.values());
+}
+
+// Primary exact-second execution key without allocating the +/-1s array (used when indexing pool rows).
+function closedPositionPrimaryExecutionKey(record: ClosedPosition): string | undefined {
+  const source = record as unknown as Record<string, unknown>;
+  const symbol = typeof record.symbol === 'string' ? record.symbol.trim().toUpperCase() : '';
+  const volume = Number(record.volume);
+  const closeSeconds = normalizeTimestampToSeconds(source.time_close ?? source.time_update);
+  if (!symbol || !Number.isFinite(volume) || volume <= 0 || closeSeconds === null) {
+    return undefined;
+  }
+  return `${symbol}|${volume.toFixed(8)}|${closeSeconds}`;
 }
 
 // Builds "close execution" keys: symbol + volume (lot size) + close second. It returns three keys
@@ -419,11 +521,31 @@ function closedPositionExecutionKeys(record: ClosedPosition): string[] {
   }
 
   // Write the volume with a fixed number of decimals so 0.1 and 0.10000000 give the same key.
-  const volumeKey = volume.toFixed(8);
+  const prefix = `${symbol}|${volume.toFixed(8)}|`;
 
-  return [closeSeconds, closeSeconds - 1, closeSeconds + 1].map(
-    (seconds) => `${symbol}|${volumeKey}|${seconds}`,
-  );
+  return [`${prefix}${closeSeconds}`, `${prefix}${closeSeconds - 1}`, `${prefix}${closeSeconds + 1}`];
+}
+
+// Primary exact-second opening key without allocating the +/-1s array (used when indexing pool rows).
+function closedPositionPrimaryOpeningKey(record: ClosedPosition): string | undefined {
+  const source = record as unknown as Record<string, unknown>;
+  const symbol = typeof record.symbol === 'string' ? record.symbol.trim().toUpperCase() : '';
+  const side = record.side === 'buy' || record.side === 'sell' ? record.side : '';
+  const volume = Number(record.volume);
+  const openPrice = Number(source.price_open);
+  const openSeconds = normalizeTimestampToSeconds(source.time_create);
+  if (
+    !symbol ||
+    !side ||
+    !Number.isFinite(volume) ||
+    volume <= 0 ||
+    !Number.isFinite(openPrice) ||
+    openPrice <= 0 ||
+    openSeconds === null
+  ) {
+    return undefined;
+  }
+  return `open:${symbol}|${side}|${volume.toFixed(8)}|${openPrice.toFixed(8)}|${openSeconds}`;
 }
 
 // Builds "opening" keys: symbol + side + volume + open price + open second (also with one second
@@ -456,12 +578,9 @@ function closedPositionOpeningKeys(record: ClosedPosition): string[] {
   }
 
   // Fixed decimals for volume and price, so equal numbers always give the same text.
-  const volumeKey = volume.toFixed(8);
-  const openPriceKey = openPrice.toFixed(8);
+  const prefix = `open:${symbol}|${side}|${volume.toFixed(8)}|${openPrice.toFixed(8)}|`;
 
-  return [openSeconds, openSeconds - 1, openSeconds + 1].map(
-    (seconds) => `open:${symbol}|${side}|${volumeKey}|${openPriceKey}|${seconds}`,
-  );
+  return [`${prefix}${openSeconds}`, `${prefix}${openSeconds - 1}`, `${prefix}${openSeconds + 1}`];
 }
 
 /**
@@ -594,9 +713,10 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
   // Groups for deals that have a position id, found by "symbol|id".
   const groupsByKey = new Map<string, PositionGroup>();
 
-  // For deals without a position id: a queue of opening deals per symbol, and the groups made by
-  // pairing each close with the oldest unused open ("first in, first out").
+  // For deals without a position id: a queue of opening deals per symbol plus a cursor index
+  // (O(1) advance instead of O(n) Array.shift).
   const fifoOpenQueueBySymbol = new Map<string, any[]>();
+  const fifoOpenCursorBySymbol = new Map<string, number>();
   const fifoGroups: PositionGroup[] = [];
 
   // Put every deal into a group, oldest first.
@@ -642,7 +762,12 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
       // own group.
       } else if (isEntryOutDeal(deal)) {
         const q = fifoOpenQueueBySymbol.get(symbol);
-        const matchedOpen = q && q.length > 0 ? q.shift() : undefined;
+        const cursor = fifoOpenCursorBySymbol.get(symbol) ?? 0;
+        let matchedOpen: any;
+        if (q && cursor < q.length) {
+          matchedOpen = q[cursor];
+          fifoOpenCursorBySymbol.set(symbol, cursor + 1);
+        }
 
         // Pick an id for this group: the close's ticket or id, else the open's ticket, else a
         // running number so every group still has an id.

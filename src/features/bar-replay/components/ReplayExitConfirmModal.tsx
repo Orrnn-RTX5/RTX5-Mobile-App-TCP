@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_METRICS } from '../../../ui/theme/typography';
@@ -16,6 +17,7 @@ import { useReplayStore } from '../useReplayStore';
 export const ReplayExitConfirmModal: React.FC = () => {
   const isDark = useIsDarkTheme();
   const palette = getReplayPalette(isDark);
+  const insets = useSafeAreaInsets();
 
   const visible = useReplayStore((s) => s.exitConfirmOpen);
   const setExitConfirmOpen = useReplayStore((s) => s.setExitConfirmOpen);
@@ -46,7 +48,17 @@ export const ReplayExitConfirmModal: React.FC = () => {
       animationType="fade"
       onRequestClose={() => setExitConfirmOpen(false)}
     >
-      <View style={styles.modalRoot}>
+      <View
+        style={[
+          styles.modalRoot,
+          {
+            paddingTop: Math.max(IS_IOS ? 24 : 20, insets.top + 12),
+            paddingBottom: Math.max(IS_IOS ? 24 : 20, insets.bottom + 12),
+            paddingLeft: Math.max(IS_IOS ? 24 : 20, insets.left + 12),
+            paddingRight: Math.max(IS_IOS ? 24 : 20, insets.right + 12),
+          },
+        ]}
+      >
         <Pressable style={[styles.backdrop, { backgroundColor: palette.backdrop }]} onPress={() => setExitConfirmOpen(false)} />
         <View style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }]}>
           <Text style={[styles.title, { color: textPrimary }]}>Log out of this replay?</Text>
@@ -163,7 +175,8 @@ const styles = StyleSheet.create({
   },
   btn: {
     flex: 1,
-    height: IS_IOS ? 42 : 38,
+    minHeight: IS_IOS ? 42 : 38,
+    paddingVertical: 8,
     borderRadius: IS_IOS ? 10 : 8,
     alignItems: 'center',
     justifyContent: 'center',

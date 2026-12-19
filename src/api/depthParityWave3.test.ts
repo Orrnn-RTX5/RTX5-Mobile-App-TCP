@@ -244,7 +244,7 @@ test('OrderTicketScreen enforces live volume draft validation, SL/TP validation 
   assert.ok(handler);
 
   // Verify live draft validation disables BUY/SELL and Android pending Place button respects androidPendingValidationError.
-  assert.match(source, /const isLiveVolumeDraftValid =\s*isValidTradeVolume\(trimmedVolumeInput,\s*volumeBounds\)/);
+  assert.match(source, /isLiveVolumeDraftValid[\s\S]{0,400}isValidTradeVolume\((?:trimmedVolumeInput|trimmed),\s*volumeBounds\)/);
   assert.match(source, /!investorReadOnly && !isLiveVolumeDraftValid/);
   assert.match(source, /androidPendingValidationError !== null/);
   assert.match(source, /routeComment\.trim\(\)\.slice\(0,\s*31\)/);
@@ -257,6 +257,9 @@ test('OrderTicketScreen enforces live volume draft validation, SL/TP validation 
       symbol: 'EURUSD',
       volume: 0.1,
       volumeInput: '0.10',
+      volumeRef: { current: typeof overrides.volume === 'number' ? overrides.volume : 0.1 },
+      volumeInputRef: { current: typeof overrides.volumeInput === 'string' ? overrides.volumeInput : '0.10' },
+      setTradeVolume() {},
       isValidTradeVolume,
       volumeBounds: { minVolume: 0.01, maxVolume: 10, stepVolume: 0.01 },
       resolvedOrigin: 'chart',

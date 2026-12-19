@@ -94,7 +94,6 @@ import { scheduleAfterVisualFrame } from '../../utils/afterVisualFrame';
 import {
   Keyboard,
   Platform,
-  Pressable,
   StyleSheet,
   View,
   useWindowDimensions,
@@ -102,6 +101,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { FastPressable } from '../components/FastPressable';
 
 // Import safe-area inset context and type from `react-native-safe-area-context`.
 import {
@@ -213,6 +213,86 @@ type SceneContentProps = Omit<SceneLayerProps, 'visualFocused' | 'layerRef'>;
 // subscribes to Keyboard events when `tabBarHideOnKeyboard === true`. That
 // eliminates mid-glide TabBar commits during Android and iOS Chart footer lot
 // editing so Reanimated's Fabric commit hook never skips frames.
+const TAB_ACCESSIBILITY_STATE_SELECTED = { selected: true } as const;
+const TAB_ACCESSIBILITY_STATE_UNSELECTED = { selected: false } as const;
+
+type FastAndroidTabBarItemProps = {
+  route: BottomTabBarProps['state']['routes'][number];
+  focused: boolean;
+  stateKey: string;
+  navigation: BottomTabBarProps['navigation'];
+  descriptor: BottomTabBarProps['descriptors'][string];
+  href: string | undefined;
+};
+
+const FastAndroidTabBarItem = memo(function FastAndroidTabBarItem({
+  route,
+  focused,
+  stateKey,
+  navigation,
+  descriptor,
+  href,
+}: FastAndroidTabBarItemProps) {
+  const { options } = descriptor;
+  const renderTabButton = options.tabBarButton!;
+  const latestRef = useRef({ focused, navigation, route, stateKey });
+  latestRef.current = { focused, navigation, route, stateKey };
+
+  const handlePress = useCallback(() => {
+    const current = latestRef.current;
+    const event = current.navigation.emit({
+      type: 'tabPress',
+      target: current.route.key,
+      canPreventDefault: true,
+    });
+
+    if (!current.focused && !event.defaultPrevented) {
+      current.navigation.dispatch({
+        ...CommonActions.navigate(current.route.name, current.route.params),
+        target: current.stateKey,
+      });
+    }
+  }, []);
+
+  const handleLongPress = useCallback(() => {
+    const current = latestRef.current;
+    current.navigation.emit({
+      type: 'tabLongPress',
+      target: current.route.key,
+    });
+  }, []);
+
+  const itemStyle = useMemo(
+    () =>
+      options.tabBarItemStyle
+        ? [styles.fastBottomTabBarItem, options.tabBarItemStyle]
+        : styles.fastBottomTabBarItem,
+    [options.tabBarItemStyle],
+  );
+
+  return (
+    <NavigationProvider
+      route={route}
+      navigation={descriptor.navigation}
+    >
+      {renderTabButton({
+        href,
+        onPress: handlePress,
+        onLongPress: handleLongPress,
+        accessibilityRole: 'tab',
+        accessibilityState: focused
+          ? TAB_ACCESSIBILITY_STATE_SELECTED
+          : TAB_ACCESSIBILITY_STATE_UNSELECTED,
+        'aria-selected': focused,
+        accessibilityLabel: options.tabBarAccessibilityLabel,
+        testID: options.tabBarButtonTestID,
+        style: itemStyle,
+        children: null,
+      })}
+    </NavigationProvider>
+  );
+});
+
 function FastAndroidBottomTabBar(props: BottomTabBarProps) {
   const { state, navigation, descriptors } = props;
   const { buildHref } = useLinkBuilder();
@@ -305,55 +385,17 @@ function FastAndroidBottomTabBar(props: BottomTabBarProps) {
         </View>
       ) : null}
       <View role="tablist" style={styles.fastBottomTabBarContent}>
-        {state.routes.map((route, index) => {
-          const focused = index === state.index;
-          const descriptor = descriptors[route.key];
-          const { options } = descriptor;
-          const renderTabButton = options.tabBarButton!;
-
-          const handlePress = () => {
-            const event = navigation.emit({
-              type: 'tabPress',
-              target: route.key,
-              canPreventDefault: true,
-            });
-
-            if (!focused && !event.defaultPrevented) {
-              navigation.dispatch({
-                ...CommonActions.navigate(route.name, route.params),
-                target: state.key,
-              });
-            }
-          };
-
-          const handleLongPress = () => {
-            navigation.emit({
-              type: 'tabLongPress',
-              target: route.key,
-            });
-          };
-
-          return (
-            <NavigationProvider
-              key={route.key}
-              route={route}
-              navigation={descriptor.navigation}
-            >
-              {renderTabButton({
-                href: buildHref(route.name, route.params),
-                onPress: handlePress,
-                onLongPress: handleLongPress,
-                accessibilityRole: 'tab',
-                accessibilityState: { selected: focused },
-                'aria-selected': focused,
-                accessibilityLabel: options.tabBarAccessibilityLabel,
-                testID: options.tabBarButtonTestID,
-                style: [styles.fastBottomTabBarItem, options.tabBarItemStyle],
-                children: null,
-              })}
-            </NavigationProvider>
-          );
-        })}
+        {state.routes.map((route, index) => (
+          <FastAndroidTabBarItem
+            key={route.key}
+            route={route}
+            focused={index === state.index}
+            stateKey={state.key}
+            navigation={navigation}
+            descriptor={descriptors[route.key]}
+            href={buildHref(route.name, route.params)}
+          />
+        ))}
       </View>
     </View>
   );
@@ -952,7 +994,7 @@ const ExpoFastTabs = withLayoutContext<
             Platform.OS === 'web' ? (
               props.children
             ) : (
-              <Pressable>{props.children}</Pressable>
+              <FastPressable hitSlop={0}>{props.children}</FastPressable>
             );
 
           return (

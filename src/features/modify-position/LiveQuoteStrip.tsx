@@ -1,5 +1,6 @@
-// Live bid and ask quote strip for the modify position sheet.
-// It subscribes to the live quote itself so ticks never redraw the parent.
+// Institutional two-sided live Bid / Spread / Ask execution quote deck for the
+// Modify Position sheet. Subscribes directly to the symbol's live quote stream
+// so high-frequency market ticks never trigger parent form re-renders.
 
 import React, { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -32,7 +33,7 @@ export const LiveQuoteStrip = memo(function LiveQuoteStrip({
   active,
   palette,
 }: LiveQuoteStripProps) {
-  // Read the newest quote snapshot on the same 80ms cadence as the chart and SL/TP cards.
+  // Read the newest quote snapshot on a low-latency 80ms cadence.
   const snapshot = useLiveQuoteSnapshot(symbol, active, 80);
 
   // Fall back to the opening price until the first live tick arrives.
@@ -41,141 +42,107 @@ export const LiveQuoteStrip = memo(function LiveQuoteStrip({
   const bid = typeof liveBid === 'number' && liveBid > 0 ? liveBid : openPrice;
   const ask = typeof liveAsk === 'number' && liveAsk > 0 ? liveAsk : openPrice;
 
-  // Split each price so its last digits can be shown larger.
+  // Split each price so its trailing pip digits carry bold emphasis.
   const bidParts = splitQuotePriceParts(bid, digits);
   const askParts = splitQuotePriceParts(ask, digits);
 
-  // Work out the spread in points for the centre pill.
+  // Compute the live spread in points for the center pill.
   const spreadPts = computeSpreadPoints(bid, ask, digits);
 
   return (
     <View
       style={[
-        styles.container,
-        { backgroundColor: palette.recessedBg, borderColor: palette.divider },
+        styles.deck,
+        {
+          backgroundColor: palette.cardBg,
+          borderColor: palette.cardBorder,
+        },
       ]}
     >
-      {/* Sell / Bid side */}
-      <View style={styles.sideCell}>
+      {/* Left recessed BID tile */}
+      <View
+        style={[
+          styles.quoteTile,
+          {
+            backgroundColor: palette.slSurfaceBg,
+            borderColor: palette.slSurfaceBorder,
+          },
+        ]}
+      >
         <Text
-          style={[
-            styles.tagText,
-            {
-              fontSize: FONT_SIZE.micro,
-              fontWeight: FONT_WEIGHT.semibold,
-              fontFamily: FONT_FAMILY.mono,
-              color: palette.quoteBidEmphasis,
-            },
-          ]}
+          maxFontSizeMultiplier={1.3}
+          numberOfLines={1}
+          style={[styles.eyebrowText, { color: palette.quoteBidEmphasis }]}
         >
-          SELL / BID
+          BID
         </Text>
-        <Text style={styles.priceRow} numberOfLines={1}>
-          <Text
-            style={{
-              fontSize: FONT_SIZE.md,
-              fontWeight: FONT_WEIGHT.medium,
-              fontFamily: FONT_FAMILY.mono,
-              fontVariant: TABULAR_NUMS,
-              color: palette.quoteBidEmphasis,
-              includeFontPadding: false,
-            }}
-          >
+        <Text
+          maxFontSizeMultiplier={1.3}
+          numberOfLines={1}
+          style={styles.priceLine}
+        >
+          <Text style={[styles.pricePrefix, { color: palette.quoteBidEmphasis }]}>
             {bidParts.prefix}
           </Text>
-          <Text
-            style={{
-              fontSize: FONT_SIZE.heading,
-              fontWeight: FONT_WEIGHT.bold,
-              fontFamily: FONT_FAMILY.mono,
-              fontVariant: TABULAR_NUMS,
-              color: palette.quoteBidEmphasis,
-              includeFontPadding: false,
-            }}
-          >
+          <Text style={[styles.priceEmphasis, { color: palette.quoteBidEmphasis }]}>
             {bidParts.emphasis}
           </Text>
         </Text>
       </View>
 
-      {/* Centre spread strip: subtle dot + pill + subtle dot, flat with zero shadow. */}
-      <View style={styles.centerCluster}>
-        <View style={[styles.separatorDot, { backgroundColor: palette.unitText }]} />
-        <View
-          style={[
-            styles.spreadPill,
-            { backgroundColor: palette.spreadPillBg, borderColor: palette.spreadPillBorder },
-          ]}
+      {/* Centered SPREAD pill */}
+      <View
+        style={[
+          styles.spreadPill,
+          {
+            backgroundColor: palette.spreadPillBg,
+            borderColor: palette.spreadPillBorder,
+          },
+        ]}
+      >
+        <Text
+          maxFontSizeMultiplier={1.3}
+          numberOfLines={1}
+          style={[styles.spreadLabel, { color: palette.spreadPillText }]}
         >
-          <Text
-            style={[
-              styles.spreadLabel,
-              {
-                fontSize: FONT_SIZE.micro,
-                fontWeight: FONT_WEIGHT.medium,
-                fontFamily: FONT_FAMILY.mono,
-                color: palette.spreadPillText,
-              },
-            ]}
-          >
-            SPREAD
-          </Text>
-          <Text
-            style={[
-              styles.numericText,
-              {
-                fontSize: FONT_SIZE.micro,
-                fontWeight: FONT_WEIGHT.semibold,
-                fontFamily: FONT_FAMILY.mono,
-                color: palette.quotePriceText,
-              },
-            ]}
-          >
-            {spreadPts === null ? '—' : `${spreadPts} pts`}
-          </Text>
-        </View>
-        <View style={[styles.separatorDot, { backgroundColor: palette.unitText }]} />
+          SPREAD
+        </Text>
+        <Text
+          maxFontSizeMultiplier={1.3}
+          numberOfLines={1}
+          style={[styles.spreadValue, { color: palette.quotePriceText }]}
+        >
+          {spreadPts === null ? '—' : `${spreadPts} pts`}
+        </Text>
       </View>
 
-      {/* Buy / Ask side */}
-      <View style={[styles.sideCell, styles.rightCell]}>
+      {/* Right recessed ASK tile */}
+      <View
+        style={[
+          styles.quoteTile,
+          styles.rightTile,
+          {
+            backgroundColor: palette.tpSurfaceBg,
+            borderColor: palette.tpSurfaceBorder,
+          },
+        ]}
+      >
         <Text
-          style={[
-            styles.tagText,
-            styles.rightAligned,
-            {
-              fontSize: FONT_SIZE.micro,
-              fontWeight: FONT_WEIGHT.semibold,
-              fontFamily: FONT_FAMILY.mono,
-              color: palette.quoteAskEmphasis,
-            },
-          ]}
+          maxFontSizeMultiplier={1.3}
+          numberOfLines={1}
+          style={[styles.eyebrowText, styles.rightAligned, { color: palette.quoteAskEmphasis }]}
         >
-          BUY / ASK
+          ASK
         </Text>
-        <Text style={[styles.priceRow, styles.rightAligned]} numberOfLines={1}>
-          <Text
-            style={{
-              fontSize: FONT_SIZE.md,
-              fontWeight: FONT_WEIGHT.medium,
-              fontFamily: FONT_FAMILY.mono,
-              fontVariant: TABULAR_NUMS,
-              color: palette.quoteAskEmphasis,
-              includeFontPadding: false,
-            }}
-          >
+        <Text
+          maxFontSizeMultiplier={1.3}
+          numberOfLines={1}
+          style={[styles.priceLine, styles.rightAligned]}
+        >
+          <Text style={[styles.pricePrefix, { color: palette.quoteAskEmphasis }]}>
             {askParts.prefix}
           </Text>
-          <Text
-            style={{
-              fontSize: FONT_SIZE.heading,
-              fontWeight: FONT_WEIGHT.bold,
-              fontFamily: FONT_FAMILY.mono,
-              fontVariant: TABULAR_NUMS,
-              color: palette.quoteAskEmphasis,
-              includeFontPadding: false,
-            }}
-          >
+          <Text style={[styles.priceEmphasis, { color: palette.quoteAskEmphasis }]}>
             {askParts.emphasis}
           </Text>
         </Text>
@@ -185,65 +152,85 @@ export const LiveQuoteStrip = memo(function LiveQuoteStrip({
 });
 
 const styles = StyleSheet.create({
-  container: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    minHeight: 52,
-    elevation: 0,
-  },
-  sideCell: {
-    flex: 1,
-    justifyContent: 'center',
-    minWidth: 0,
-  },
-  rightCell: {
-    alignItems: 'flex-end',
-  },
-  centerCluster: {
+  deck: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginHorizontal: 6,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 8,
+    minHeight: 62,
   },
-  separatorDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    opacity: 0.45,
+  quoteTile: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 46,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    justifyContent: 'center',
   },
-  tagText: {
+  rightTile: {
+    alignItems: 'flex-end',
+  },
+  eyebrowText: {
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontFamily: FONT_FAMILY.mono,
+    letterSpacing: 0.8,
     textTransform: 'uppercase',
-    letterSpacing: 0.7,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+    flexShrink: 1,
+  },
+  priceLine: {
+    marginTop: 2,
+    flexShrink: 1,
+    includeFontPadding: false,
+  },
+  pricePrefix: {
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
+    fontFamily: FONT_FAMILY.mono,
     fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
   },
-  priceRow: {
-    marginTop: 2,
+  priceEmphasis: {
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.bold,
+    fontFamily: FONT_FAMILY.mono,
+    fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
   },
   rightAligned: {
     textAlign: 'right',
   },
-  numericText: {
-    fontVariant: TABULAR_NUMS,
-    includeFontPadding: false,
+  spreadPill: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    minHeight: 44,
+    flexShrink: 0,
   },
   spreadLabel: {
-    letterSpacing: 0.6,
+    fontSize: FONT_SIZE.nano,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontFamily: FONT_FAMILY.mono,
+    letterSpacing: 0.7,
+    textTransform: 'uppercase',
     fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
   },
-  spreadPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+  spreadValue: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontFamily: FONT_FAMILY.mono,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
   },
 });

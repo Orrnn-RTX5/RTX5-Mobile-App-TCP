@@ -189,15 +189,6 @@ const parseStorage = (
   }
 };
 
-const isAndroidPersistedCacheRuntime: boolean = (() => {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return (require('react-native') as { Platform?: { OS?: string } })?.Platform?.OS === 'android';
-  } catch {
-    return false;
-  }
-})();
-
 let storageSnapshot: PersistedCandleCacheState | null = null;
 let storageReadPromise: Promise<PersistedCandleCacheState> | null = null;
 let storageWriteQueue: Promise<void> = Promise.resolve();
@@ -352,14 +343,11 @@ const flushPersistedEntry = (key: string, scheduledScope: CandleCacheScope) => {
 
         await AsyncStorage.setItem(getPersistedCandleStorageKey(scope.cacheNamespace), JSON.stringify(nextState));
         if (isCandleCacheScopeCurrent(scope)) {
-          // On Android, release the in-memory duplicate of up to 8x500=4,000 persisted
-          // candles once AsyncStorage completes and no new dirty writes are queued.
-          if (isAndroidPersistedCacheRuntime && pendingWrites.size === 0 && writeTimers.size === 0) {
-            storageSnapshot = null;
-            storageReadPromise = null;
-          } else {
-            storageSnapshot = nextState;
-          }
+          // Keep the parsed snapshot warm in memory on Android too (released by
+          // `registerMemoryPressureListener` on background/memory warnings) so
+          // subsequent flushes and hydrations avoid re-reading and re-parsing
+          // the entire ~0.6 MB AsyncStorage blob on every write cycle.
+          storageSnapshot = nextState;
         }
       });
 
@@ -417,8 +405,9 @@ const buildRawInputSignature = (candles: Candle[]): string => {
   const len = candles.length;
   if (len === 0) return 'empty';
   const first = candles[0];
+  const mid = candles[len >> 1];
   const last = candles[len - 1];
-  return `${len}:${first.time}:${first.close}:${last.time}:${last.open}:${last.high}:${last.low}:${last.close}:${last.volume}`;
+  return `${len}:${first.time}:${first.close}:${mid.time}:${mid.close}:${last.time}:${last.open}:${last.high}:${last.low}:${last.close}:${last.volume}`;
 };
 
 /**

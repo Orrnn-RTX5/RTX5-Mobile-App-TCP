@@ -367,54 +367,59 @@ test('Login and Demo stay mounted under the broker sheet through repeated select
   assert.deepEqual(host.navigations, []);
 });
 
-test('the launch cover mirrors the demo dialog first frame and is released when the dialog is shown', () => {
+test('idle host mounts nothing until demo dialog opens, then renders first frame and releases launch covers onShow', () => {
   const host = mountHost();
 
-  // No verified broker yet: a direct demo entry cannot open, so no cover either.
-  assert.equal(onlyChild(host.render(), 'DemoAccountLaunchCover').props.available, false);
+  // Zero-idle-RAM contract: when closed (with or without a broker), GuestFlowHost
+  // returns null with no pre-mounted launch cover or dormant native Modal.
+  assert.equal(host.render(), null);
 
-  publicContext.setPublicBrokerContext(publicBrokerFixture('Initial'));
-  host.setDirectory(['Initial', 'Other'].map(id => publicBrokerFixture(id)));
+  const directoryServers = ['Initial', 'Other'].map(id => publicBrokerFixture(id));
+  publicContext.setPublicBrokerContext(directoryServers[0]);
+  host.setDirectory(directoryServers);
   const closedTree = host.render();
-  assert.equal(descendants(closedTree, 'Modal').some(modal => modal.props.visible), false);
-  const cover = onlyChild(closedTree, 'DemoAccountLaunchCover').props;
-  assert.equal(cover.available, true);
-  assert.equal(cover.brokerId, 'Initial');
+  assert.equal(closedTree, null);
+  assert.equal(descendants(closedTree, 'Modal').length, 0);
+  assert.equal(descendants(closedTree, 'DemoAccountLaunchCover').length, 0);
 
   authFlow.requestAccountEntry('demo');
   const openTree = host.render();
   const { modal } = visibleAuthModal(openTree);
   const dialogForm = onlyChild(modal, 'DemoAccountScreen').props;
 
-  // Same values in the copy and in the dialog's first render, so the dialog
-  // appears on top of an identical frame.
-  for (const prop of ['brokerId', 'brokerName', 'brokerOptions', 'leverage', 'error', 'retryMessage', 'termsUrl', 'privacyUrl', 'recoveryUrl']) {
-    assert.deepEqual(dialogForm[prop], cover[prop], `${prop} must match between the copy and the dialog`);
-  }
+  const expectedDirectory = { selectableServers: directoryServers, entries: [], reportedBrokers: [] } as any;
+  assert.equal(dialogForm.brokerId, 'Initial');
+  assert.deepEqual(dialogForm.brokerOptions, getDemoBrokerOptions(expectedDirectory));
+  assert.equal(dialogForm.leverage, resolveDemoAccountPolicy(null, 'Initial').leverage);
 
   for (const emptyField of ['name', 'email', 'phone', 'password', 'confirmation', 'investorPassword']) {
-    assert.equal(dialogForm[emptyField], '', `${emptyField} starts empty, as the copy shows it`);
+    assert.equal(dialogForm[emptyField], '', `${emptyField} starts empty on first frame`);
   }
 
   assert.equal(dialogForm.busy, false);
   assert.equal(dialogForm.explanation, undefined);
 
-  // The copy is not a second dialog and stays outside the native modal.
+  // Only the live modal is mounted (no pre-mounted DemoAccountLaunchCover),
+  // and onShow still releases any launch covers once the dialog is on screen.
   assert.equal(descendants(openTree, 'Modal').length, 1);
-  assert.equal(descendants(modal, 'DemoAccountLaunchCover').length, 0);
+  assert.equal(descendants(openTree, 'DemoAccountLaunchCover').length, 0);
   assert.deepEqual(host.releasedLaunchCovers, []);
   modal.props.onShow();
   assert.deepEqual(host.releasedLaunchCovers, ['demo', 'login'], 'the dialog releases the copies once it is on screen');
+
+  dialogForm.onBack();
+  assert.equal(host.render(), null, 'closing the demo dialog returns GuestFlowHost to zero idle RAM');
 });
 
-test('the Login launch cover is fed the same directory and choices as the broker dialog', () => {
+test('idle host mounts no Login launch cover, and broker dialog resolves directory presentation and remember state', () => {
   const host = mountHost();
-  publicContext.setPublicBrokerContext(publicBrokerFixture('Initial'));
-  host.setDirectory(['Initial', 'Other'].map(id => publicBrokerFixture(id)));
+  const directoryServers = ['Initial', 'Other'].map(id => publicBrokerFixture(id));
+  publicContext.setPublicBrokerContext(directoryServers[0]);
+  host.setDirectory(directoryServers);
   const closedTree = host.render();
-  assert.equal(descendants(closedTree, 'Modal').some(modal => modal.props.visible), false);
-  const cover = onlyChild(closedTree, 'LoginAccountLaunchCover').props;
-  assert.equal(cover.remember, true);
+  assert.equal(closedTree, null);
+  assert.equal(descendants(closedTree, 'Modal').length, 0);
+  assert.equal(descendants(closedTree, 'LoginAccountLaunchCover').length, 0);
 
   // A broker picked on the Brokers screen opens the broker account layout.
   authFlow.openAuthFlow(undefined, undefined, '/settings/brokers');
@@ -424,18 +429,17 @@ test('the Login launch cover is fed the same directory and choices as the broker
   assert.equal(login.variant, 'broker');
   assert.equal(login.choicePopup, false);
 
-  // The dialog takes its broker values from the rule the copy uses, on the
-  // directory the copy was given.
-  const expected = resolveLoginBrokerPresentation(cover.directory, authFlow.getAuthFlowState().context);
+  // The dialog resolves its broker labels via the shared login presentation helper.
+  const directory = { selectableServers: directoryServers, entries: [], reportedBrokers: [] } as any;
+  const expected = resolveLoginBrokerPresentation(directory, authFlow.getAuthFlowState().context);
   assert.equal(expected.brokerId, 'Initial');
   for (const prop of ['brokerId', 'brokerName', 'serverName', 'logoUrl'] as const) {
-    assert.equal(login[prop], expected[prop], `${prop} must match between the copy and the dialog`);
+    assert.equal(login[prop], expected[prop], `${prop} must match shared broker presentation`);
   }
 
-  // Everything else the copy shows is the dialog's untouched first frame.
-  assert.equal(login.remember, cover.remember);
+  assert.equal(login.remember, true);
   for (const emptyField of ['identity', 'password']) {
-    assert.equal(login[emptyField], '', `${emptyField} starts empty, as the copy shows it`);
+    assert.equal(login[emptyField], '', `${emptyField} starts empty on first frame`);
   }
 
   assert.equal(login.busy, false);
@@ -444,13 +448,12 @@ test('the Login launch cover is fed the same directory and choices as the broker
   assert.equal(login.retryMessage, undefined);
   assert.equal(login.error, '');
 
-  // The copy is not a second dialog and stays outside the native modal.
   assert.equal(descendants(openTree, 'Modal').length, 1);
-  assert.equal(descendants(modal, 'LoginAccountLaunchCover').length, 0);
+  assert.equal(descendants(openTree, 'LoginAccountLaunchCover').length, 0);
 
-  // A changed "Save password" choice reaches the copy for the next open.
+  // Updating "Save password" persists in the open dialog state.
   login.onRememberChange(false);
-  assert.equal(onlyChild(host.render(), 'LoginAccountLaunchCover').props.remember, false);
+  assert.equal(onlyChild(visibleAuthModal(host.render()).modal, 'LoginAccountScreen').props.remember, false);
 });
 
 test('Back and native dismissal revoke broker-picker callbacks before a newer picker opens', async () => {

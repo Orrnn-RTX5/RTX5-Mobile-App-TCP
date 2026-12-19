@@ -10,7 +10,7 @@
 // PERFORMANCE & SAFETY GUARANTEES:
 // - When disabled (default), returns `null` after a single boolean selector
 //   (0 timers, 0 listeners, 0 layout hooks, 0 native probes).
-// - Polls at 2-second intervals ONLY while `AppState.currentState === 'active'`.
+// - Polls at 4-second intervals ONLY while `AppState.currentState === 'active'`.
 // - Skips ticks during active iOS scrolling (`isIosScrollPaused()`).
 // - Uses `collectLiveRamSample()` (single-flight deduplicated, zero disk walks,
 //   and direct kernel `/proc/self/smaps_rollup` on Android without Sentry scope
@@ -26,30 +26,49 @@ import {
   type LayoutChangeEvent,
   PanResponder,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from 'react-native';
+import { FastPressable as Pressable } from './FastPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  collectLiveRamSample,
-  formatLiveClockTime,
-  formatMemoryBytes,
-  formatMemoryPercent,
-  getLastMemoryDiagnosticsSnapshot,
-  getLiveRamSessionStats,
-  subscribeMemoryDiagnosticsSnapshot,
-  type MemoryDiagnosticsSnapshot,
-  type MemoryHealthLevel,
+import type {
+  MemoryDiagnosticsSnapshot,
+  MemoryHealthLevel,
 } from '../../services/memoryDiagnostics';
 import { useLiveRamOverlayState } from '../../state/liveRamOverlayState';
 import { isIosScrollPaused } from '../../utils/iosScrollPauseState';
-import { FONT_SIZE, FONT_WEIGHT, TABULAR_NUMS } from '../theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TABULAR_NUMS } from '../theme/typography';
 
-// Live running overlay poll interval (2 seconds) while app is active in foreground.
-const LIVE_OVERLAY_POLL_INTERVAL_MS = 2000;
+type MemoryDiagnosticsModule = typeof import('../../services/memoryDiagnostics');
+
+let cachedMemoryDiagnosticsModule: MemoryDiagnosticsModule | null = null;
+function getMemoryDiagnostics(): MemoryDiagnosticsModule {
+  if (!cachedMemoryDiagnosticsModule) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedMemoryDiagnosticsModule = require('../../services/memoryDiagnostics') as MemoryDiagnosticsModule;
+  }
+  return cachedMemoryDiagnosticsModule;
+}
+
+const collectLiveRamSample: MemoryDiagnosticsModule['collectLiveRamSample'] = (...args) =>
+  getMemoryDiagnostics().collectLiveRamSample(...args);
+const formatLiveClockTime: MemoryDiagnosticsModule['formatLiveClockTime'] = (...args) =>
+  getMemoryDiagnostics().formatLiveClockTime(...args);
+const formatMemoryBytes: MemoryDiagnosticsModule['formatMemoryBytes'] = (...args) =>
+  getMemoryDiagnostics().formatMemoryBytes(...args);
+const formatMemoryPercent: MemoryDiagnosticsModule['formatMemoryPercent'] = (...args) =>
+  getMemoryDiagnostics().formatMemoryPercent(...args);
+const getLastMemoryDiagnosticsSnapshot: MemoryDiagnosticsModule['getLastMemoryDiagnosticsSnapshot'] = (...args) =>
+  getMemoryDiagnostics().getLastMemoryDiagnosticsSnapshot(...args);
+const getLiveRamSessionStats: MemoryDiagnosticsModule['getLiveRamSessionStats'] = (...args) =>
+  getMemoryDiagnostics().getLiveRamSessionStats(...args);
+const subscribeMemoryDiagnosticsSnapshot: MemoryDiagnosticsModule['subscribeMemoryDiagnosticsSnapshot'] = (...args) =>
+  getMemoryDiagnostics().subscribeMemoryDiagnosticsSnapshot(...args);
+
+// Live running overlay poll interval (4 seconds) while app is active in foreground.
+const LIVE_OVERLAY_POLL_INTERVAL_MS = 4000;
 
 // Horizontal edge margin when clamping the draggable pill inside screen bounds.
 const EDGE_MARGIN = 8;
@@ -82,24 +101,30 @@ const LiveRamOverlayActive = memo(function LiveRamOverlayActive() {
   const pillSizeRef = useRef({ width: DEFAULT_PILL_WIDTH, height: DEFAULT_PILL_HEIGHT });
 
   const initialTop = Math.max(insets.top, 12) + 4;
-  const initialLeft = Math.max(
-    EDGE_MARGIN,
+  const initialMinX = EDGE_MARGIN + insets.left;
+  const initialMaxX = Math.max(
+    initialMinX,
+    windowWidth - insets.right - DEFAULT_PILL_WIDTH - EDGE_MARGIN,
+  );
+  const initialLeft = clamp(
     Math.round((windowWidth - DEFAULT_PILL_WIDTH) / 2),
+    initialMinX,
+    initialMaxX,
   );
 
   const offsetRef = useRef({ x: initialLeft, y: initialTop });
   const pan = useRef(new Animated.ValueXY({ x: initialLeft, y: initialTop })).current;
   const boundsRef = useRef({
-    minX: EDGE_MARGIN,
-    maxX: Math.max(EDGE_MARGIN, windowWidth - DEFAULT_PILL_WIDTH - EDGE_MARGIN),
+    minX: initialMinX,
+    maxX: initialMaxX,
     minY: initialTop,
     maxY: Math.max(initialTop, windowHeight - insets.bottom - DEFAULT_PILL_HEIGHT - 12),
   });
 
   const syncBoundsAndClamp = useCallback(
     (pillWidth: number, pillHeight: number) => {
-      const minX = EDGE_MARGIN;
-      const maxX = Math.max(EDGE_MARGIN, windowWidth - pillWidth - EDGE_MARGIN);
+      const minX = EDGE_MARGIN + insets.left;
+      const maxX = Math.max(minX, windowWidth - insets.right - pillWidth - EDGE_MARGIN);
       const minY = Math.max(insets.top, 12) + 4;
       const maxY = Math.max(minY, windowHeight - insets.bottom - pillHeight - 12);
       boundsRef.current = { minX, maxX, minY, maxY };
@@ -109,7 +134,7 @@ const LiveRamOverlayActive = memo(function LiveRamOverlayActive() {
       offsetRef.current = { x: clampedX, y: clampedY };
       pan.setValue({ x: clampedX, y: clampedY });
     },
-    [insets.bottom, insets.top, pan, windowHeight, windowWidth],
+    [insets.bottom, insets.left, insets.right, insets.top, pan, windowHeight, windowWidth],
   );
 
   useEffect(() => {
@@ -335,7 +360,7 @@ const styles = StyleSheet.create({
   },
   secondaryText: {
     color: '#94A3B8',
-    fontSize: 10,
+    fontSize: FONT_SIZE.micro,
     marginTop: 1,
     marginLeft: 13,
     fontVariant: TABULAR_NUMS,
@@ -350,8 +375,8 @@ const styles = StyleSheet.create({
   },
   closeText: {
     color: '#E2E8F0',
-    fontSize: 14,
-    lineHeight: 16,
+    fontSize: FONT_SIZE.base,
+    lineHeight: LINE_HEIGHT.sm,
     fontWeight: FONT_WEIGHT.uiSemibold,
   },
 });

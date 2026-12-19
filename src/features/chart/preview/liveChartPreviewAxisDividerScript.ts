@@ -94,7 +94,10 @@ export const LIVE_CHART_PREVIEW_AXIS_DIVIDER_SCRIPT = String.raw`
         previewAxisDividerLayer.className = 'rtx5-preview-axis-dividers';
         previewAxisDividerLayer.setAttribute('aria-hidden', 'true');
         previewAxisDividerLayer.style.position = 'absolute';
-        previewAxisDividerLayer.style.inset = '0px';
+        previewAxisDividerLayer.style.top = '0px';
+        previewAxisDividerLayer.style.right = '0px';
+        previewAxisDividerLayer.style.bottom = '0px';
+        previewAxisDividerLayer.style.left = '0px';
         previewAxisDividerLayer.style.pointerEvents = 'none';
         previewAxisDividerLayer.style.overflow = 'hidden';
         previewAxisDividerLayer.style.zIndex = '11';
@@ -116,6 +119,9 @@ export const LIVE_CHART_PREVIEW_AXIS_DIVIDER_SCRIPT = String.raw`
       }
 
       function clearPreviewAxisDividers() {
+        if (typeof window.__rtx5CancelPreviewFrame === 'function') {
+          try { window.__rtx5CancelPreviewFrame('axisDividers'); } catch (_error) {}
+        }
         if (previewAxisDividerRaf) {
           try { cancelAnimationFrame(previewAxisDividerRaf); } catch (_error) {}
           previewAxisDividerRaf = 0;
@@ -229,7 +235,12 @@ export const LIVE_CHART_PREVIEW_AXIS_DIVIDER_SCRIPT = String.raw`
       }
 
       function schedulePreviewAxisDividersRefresh() {
-        if (!window._fullChartParity || previewAxisDividerRaf) return;
+        if (!window._fullChartParity) return;
+        if (typeof window.__rtx5SchedulePreviewFrame === 'function') {
+          window.__rtx5SchedulePreviewFrame('axisDividers', renderPreviewAxisDividers);
+          return;
+        }
+        if (previewAxisDividerRaf) return;
         previewAxisDividerRaf = requestAnimationFrame(function() {
           previewAxisDividerRaf = 0;
           renderPreviewAxisDividers();

@@ -191,6 +191,7 @@ function setup() {
 
     // Fake error text and fake alert box.
     SELECTED_BROKER_UNAVAILABLE_MESSAGE: 'Broker unavailable', Alert: { alert: () => { calls.push('alert'); } },
+    Platform: { OS: 'web' },
 
     // Fake Login cover: it never shows anything here.
     // The pre-built Login copy is a visual stand-in only: no copy exists here,

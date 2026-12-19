@@ -20,7 +20,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { ReactNode } from 'react';
-import { ScrollView, Text, TextInput, View } from 'react-native';
+import { Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import type { ThemeColors } from '../../ui/theme/glass';
 import { useResponsiveLayout } from '../../ui/layout/useResponsiveLayout';
 import {
@@ -192,7 +192,12 @@ export function EnterpriseFilterRail<TFilter extends string>({
 }) {
   return (
     <ScrollView
-      keyboardShouldPersistTaps="always" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRail}>
+      keyboardShouldPersistTaps="always"
+      canCancelContentTouches={Platform.OS === 'ios'}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.filterRail}
+    >
       {filters.map((filter) => {
         const selected = filter === selectedFilter;
 

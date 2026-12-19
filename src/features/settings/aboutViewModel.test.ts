@@ -170,7 +170,7 @@ test('about contact details input remains usable above the android keyboard', ()
   const screenSource = readSource('src/features/settings/AboutScreen.tsx');
   const stylesSource = readSource('src/features/settings/AboutScreen.styles.ts');
 
-  assert.match(screenSource, /<KeyboardAvoidingView[\s\S]*style=\{styles\.contactKeyboardAvoider\}[\s\S]*behavior=\{Platform\.OS === 'ios' \? 'padding' : 'height'\}/);
+  assert.match(screenSource, /<KeyboardAvoidingView[\s\S]*style=\{styles\.contactKeyboardAvoider\}[\s\S]*behavior=\{Platform\.OS === 'ios' \? 'padding' : undefined\}[\s\S]*enabled=\{Platform\.OS === 'ios'\}/);
   assert.match(screenSource, /const contactScrollRef = useRef<ScrollView>\(null\)/);
   assert.match(screenSource, /const contactScrollViewportRef = useRef<View>\(null\)/);
   assert.match(screenSource, /const detailsFieldRef = useRef<View>\(null\)/);
@@ -178,7 +178,7 @@ test('about contact details input remains usable above the android keyboard', ()
   assert.match(screenSource, /Keyboard\.addListener\('keyboardDidHide', handleKeyboardHide\)/);
   assert.match(screenSource, /measureInWindow[\s\S]*Math\.min\(scrollViewportBottom, keyboardTop\)/);
   assert.match(screenSource, /scrollTo\(\{ y: Math\.max\(0, contactScrollYRef\.current \+ overlap\), animated \}\)/);
-  assert.match(screenSource, /contentContainerStyle=\{\[[\s\S]*styles\.contactFormContent,[\s\S]*keyboardInset > 0[\s\S]*paddingBottom: CONTACT_FORM_BASE_BOTTOM_PADDING \+ keyboardInset \+ Math\.max\(insetsBottom, 0\)/);
+  assert.match(screenSource, /contentContainerStyle=\{styles\.contactFormContent\}/);
   assert.match(screenSource, /<View ref=\{contactScrollViewportRef\} style=\{styles\.contactPageBody\}>[\s\S]*<ScrollView[\s\S]*ref=\{contactScrollRef\}[\s\S]*keyboardShouldPersistTaps="always"[\s\S]*onLayout=\{handleContactScrollLayout\}[\s\S]*onScroll=\{handleContactScroll\}/);
   assert.match(screenSource, /<View ref=\{detailsFieldRef\} style=\{styles\.formField\} onLayout=\{handleDetailsLayout\}>[\s\S]*<TextInput[\s\S]*style=\{styles\.problemInput\}[\s\S]*multiline[\s\S]*scrollEnabled[\s\S]*blurOnSubmit=\{false\}[\s\S]*onFocus=\{handleDetailsFocus\}[\s\S]*onBlur=\{handleDetailsBlur\}/);
   assert.match(stylesSource, /contactKeyboardAvoider: \{\s*flex: 1,/);

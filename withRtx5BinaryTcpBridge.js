@@ -14,8 +14,24 @@ const BRIDGE_MARKER = 'rtx5-binary-tcp-bridge';
 const BRIDGE_ANDROID_V2_MARKER = 'rtx5-binary-tcp-bridge-v2';
 const BRIDGE_ANDROID_V3_MARKER = 'rtx5-binary-tcp-bridge-v3';
 const BRIDGE_ANDROID_V4_MARKER = 'rtx5-binary-tcp-bridge-v4';
+const BRIDGE_ANDROID_V5_MARKER = 'rtx5-binary-tcp-bridge-v5';
+const BRIDGE_ANDROID_V6_MARKER = 'rtx5-binary-tcp-bridge-v6';
+const BRIDGE_ANDROID_V7_MARKER = 'rtx5-binary-tcp-bridge-v7';
 const DEVICE_AUDIO_PACKAGE_MARKER = 'Rtx5DeviceAudioPackage()';
 const WEBVIEW_LIFECYCLE_MARKER = 'rtx5-webview-lifecycle';
+const WEBVIEW_LIFECYCLE_V2_MARKER = 'rtx5-webview-lifecycle-v2';
+const DEFAULT_ANDROID_ARCHITECTURES = 'arm64-v8a,armeabi-v7a';
+const SUPPORTED_ANDROID_ABIS = new Set(['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86']);
+
+function resolveAndroidArchitectures() {
+  const raw = String(process.env.RTX5_ANDROID_ARCHITECTURES || '').trim();
+  if (!raw) return DEFAULT_ANDROID_ARCHITECTURES;
+  const filtered = raw
+    .split(',')
+    .map(s => s.trim())
+    .filter(s => SUPPORTED_ANDROID_ABIS.has(s));
+  return filtered.length > 0 ? filtered.join(',') : DEFAULT_ANDROID_ARCHITECTURES;
+}
 
 const ANDROID_DEVICE_AUDIO_MODULE_KT = `package com.rtx5.app
 
@@ -24,22 +40,68 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.os.Build
+import android.view.View
+import android.view.Window
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.WritableMap
+import com.facebook.react.interfaces.ExtraWindowEventListener
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 class Rtx5DeviceAudioModule(private val reactContext: ReactApplicationContext) :
   ReactContextBaseJavaModule(reactContext) {
 
   private var receiverRegistered = false
+  @Volatile private var cachedSilent: Boolean = false
+  @Volatile private var cachedRingerLabel: String = "normal"
+  @Volatile private var cachedDndSilenced: Boolean = false
+  @Volatile private var cachedRingVolume: Int = 1
+  @Volatile private var cachedMediaVolume: Int = 1
+  @Volatile private var cacheInitialized: Boolean = false
+
   private val audioStateReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       emitCurrentAudioState()
+    }
+  }
+
+  private var extraWindowListenerRegistered = false
+
+  private val extraWindowListener = object : ExtraWindowEventListener {
+    override fun onExtraWindowCreate(window: Window) {
+      try {
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.S || Build.VERSION.SDK_INT == Build.VERSION_CODES.S_V2) {
+          val decorView: View? = window.decorView
+          if (decorView != null) {
+            decorView.scrollCaptureHint = View.SCROLL_CAPTURE_HINT_EXCLUDE or View.SCROLL_CAPTURE_HINT_EXCLUDE_DESCENDANTS
+          }
+        }
+      } catch (_: Throwable) {
+      }
+    }
+
+    override fun onExtraWindowDestroy(window: Window) {
     }
   }
 
@@ -48,11 +110,41 @@ class Rtx5DeviceAudioModule(private val reactContext: ReactApplicationContext) :
   override fun initialize() {
     super.initialize()
     registerAudioReceivers()
+    registerExtraWindowListener()
+    try {
+      updateCachedAudioState()
+    } catch (_: Throwable) {
+    }
   }
 
   override fun invalidate() {
+    unregisterExtraWindowListener()
     unregisterAudioReceivers()
+    try {
+      audioExecutor.execute { releaseTrackPool() }
+    } catch (_: Throwable) {
+    }
     super.invalidate()
+  }
+
+  private fun registerExtraWindowListener() {
+    if (extraWindowListenerRegistered) return
+    try {
+      reactContext.addExtraWindowEventListener(extraWindowListener)
+      extraWindowListenerRegistered = true
+    } catch (_: Throwable) {
+      extraWindowListenerRegistered = false
+    }
+  }
+
+  private fun unregisterExtraWindowListener() {
+    if (!extraWindowListenerRegistered) return
+    try {
+      reactContext.removeExtraWindowEventListener(extraWindowListener)
+    } catch (_: Throwable) {
+    } finally {
+      extraWindowListenerRegistered = false
+    }
   }
 
   private fun registerAudioReceivers() {
@@ -60,6 +152,7 @@ class Rtx5DeviceAudioModule(private val reactContext: ReactApplicationContext) :
     try {
       val filter = IntentFilter().apply {
         addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+        addAction("android.media.VOLUME_CHANGED_ACTION")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
           addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
         }
@@ -86,8 +179,7 @@ class Rtx5DeviceAudioModule(private val reactContext: ReactApplicationContext) :
     }
   }
 
-  private fun readAudioState(): WritableMap {
-    val map = Arguments.createMap()
+  private fun updateCachedAudioState(): Boolean {
     val audioManager = reactContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
     val ringVolume = try {
@@ -124,18 +216,35 @@ class Rtx5DeviceAudioModule(private val reactContext: ReactApplicationContext) :
       else -> "normal"
     }
 
-    map.putBoolean("silent", silent)
-    map.putString("ringerMode", ringerLabel)
-    map.putBoolean("dndSilenced", dndSilenced)
-    map.putInt("ringVolume", ringVolume)
-    map.putInt("mediaVolume", mediaVolume)
+    cachedSilent = silent
+    cachedRingerLabel = ringerLabel
+    cachedDndSilenced = dndSilenced
+    cachedRingVolume = ringVolume
+    cachedMediaVolume = mediaVolume
+    cacheInitialized = true
+    return silent
+  }
+
+  private fun buildCachedAudioStateMap(): WritableMap {
+    val map = Arguments.createMap()
+    map.putBoolean("silent", cachedSilent)
+    map.putString("ringerMode", cachedRingerLabel)
+    map.putBoolean("dndSilenced", cachedDndSilenced)
+    map.putInt("ringVolume", cachedRingVolume)
+    map.putInt("mediaVolume", cachedMediaVolume)
     return map
+  }
+
+  private fun readAudioState(): WritableMap {
+    updateCachedAudioState()
+    return buildCachedAudioStateMap()
   }
 
   private fun emitCurrentAudioState() {
     try {
+      val state = readAudioState()
       if (reactContext.hasActiveReactInstance()) {
-        reactContext.emitDeviceEvent("rtx5DeviceSilentChanged", readAudioState())
+        reactContext.emitDeviceEvent("rtx5DeviceSilentChanged", state)
       }
     } catch (_: Throwable) {
     }
@@ -143,11 +252,14 @@ class Rtx5DeviceAudioModule(private val reactContext: ReactApplicationContext) :
 
   @ReactMethod(isBlockingSynchronousMethod = true)
   fun isDeviceSilentSync(): Boolean {
-    return try {
-      readAudioState().getBoolean("silent")
-    } catch (_: Throwable) {
-      false
+    if (!cacheInitialized) {
+      return try {
+        updateCachedAudioState()
+      } catch (_: Throwable) {
+        cachedSilent
+      }
     }
+    return cachedSilent
   }
 
   @ReactMethod
@@ -156,6 +268,291 @@ class Rtx5DeviceAudioModule(private val reactContext: ReactApplicationContext) :
       promise.resolve(readAudioState())
     } catch (err: Throwable) {
       promise.reject("RTX5_DEVICE_AUDIO_ERR", err)
+    }
+  }
+
+  @ReactMethod
+  fun playTradeSound(kind: String?) {
+    if (!cacheInitialized) {
+      try {
+        updateCachedAudioState()
+      } catch (_: Throwable) {
+      }
+    }
+    if (cachedSilent) return
+    val normalizedKind = when (kind) {
+      "sell" -> "sell"
+      "close" -> "close"
+      else -> "buy"
+    }
+    try {
+      audioExecutor.execute {
+        try {
+          if (cachedSilent) return@execute
+          playTradeSoundOnAudioThread(normalizedKind)
+        } catch (_: Throwable) {
+        }
+      }
+    } catch (_: Throwable) {
+    }
+  }
+
+  private data class TradeSoundNoteSpec(
+    val freqHz: Double,
+    val startSec: Double,
+    val durationSec: Double,
+    val gain: Double,
+    val decayRate: Double,
+    val harmonic2: Double,
+    val harmonic3: Double
+  )
+
+  private data class TradeSoundRecipe(
+    val totalDurationSec: Double,
+    val targetPeak: Double,
+    val notes: List<TradeSoundNoteSpec>
+  )
+
+  companion object {
+    private const val TRADE_SOUND_SAMPLE_RATE = 22050
+    private const val IDLE_TRACK_RELEASE_MS = 15000L
+
+    private val audioExecutor: ScheduledExecutorService =
+      Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "rtx5-trade-audio").apply {
+          isDaemon = true
+        }
+      }
+
+    // Lazily synthesized ~43 KB total 16-bit mono PCM buffers (22.05 kHz) matching tradeSoundWav.ts.
+    private val pcmCache = HashMap<String, ShortArray>(3)
+    // 3-slot MODE_STATIC AudioTrack pool accessed strictly on audioExecutor and released after 15s idle.
+    private val trackPool = HashMap<String, AudioTrack>(3)
+    private var idleReleaseTask: ScheduledFuture<*>? = null
+
+    private val RECIPES: Map<String, TradeSoundRecipe> = mapOf(
+      "buy" to TradeSoundRecipe(
+        totalDurationSec = 0.30,
+        targetPeak = 0.84,
+        notes = listOf(
+          TradeSoundNoteSpec(698.46, 0.000, 0.165, 0.88, 17.5, 0.26, 0.09),
+          TradeSoundNoteSpec(1046.50, 0.072, 0.228, 1.00, 13.5, 0.28, 0.11)
+        )
+      ),
+      "sell" to TradeSoundRecipe(
+        totalDurationSec = 0.30,
+        targetPeak = 0.84,
+        notes = listOf(
+          TradeSoundNoteSpec(880.00, 0.000, 0.165, 0.90, 17.5, 0.25, 0.09),
+          TradeSoundNoteSpec(659.25, 0.072, 0.228, 1.00, 13.0, 0.24, 0.08)
+        )
+      ),
+      "close" to TradeSoundRecipe(
+        totalDurationSec = 0.38,
+        targetPeak = 0.85,
+        notes = listOf(
+          TradeSoundNoteSpec(659.25, 0.000, 0.145, 0.78, 19.0, 0.24, 0.08),
+          TradeSoundNoteSpec(880.00, 0.056, 0.175, 0.88, 16.5, 0.26, 0.10),
+          TradeSoundNoteSpec(1318.51, 0.112, 0.268, 1.00, 11.5, 0.30, 0.12)
+        )
+      )
+    )
+
+    private fun getOrSynthesizePcm(kind: String): ShortArray {
+      pcmCache[kind]?.let { return it }
+      val recipe = RECIPES[kind] ?: RECIPES.getValue("buy")
+      val pcm = synthesizePcm16(recipe)
+      pcmCache[kind] = pcm
+      return pcm
+    }
+
+    private fun synthesizePcm16(recipe: TradeSoundRecipe): ShortArray {
+      val sr = TRADE_SOUND_SAMPLE_RATE.toDouble()
+      val totalSamples = max(1, (recipe.totalDurationSec * sr).roundToInt())
+      val raw = DoubleArray(totalSamples)
+      val attackSec = 0.0045
+      val tailFadeSec = 0.014
+      val twoPi = 2.0 * PI
+
+      for (note in recipe.notes) {
+        val startSample = max(0, floor(note.startSec * sr).toInt())
+        val endSample = min(totalSamples, ceil((note.startSec + note.durationSec) * sr).toInt())
+        for (i in startSample until endSample) {
+          val localT = (i - startSample) / sr
+          val remainT = note.durationSec - localT
+          if (localT < 0.0 || remainT <= 0.0) continue
+
+          val attackEnv = if (localT < attackSec) {
+            0.5 - 0.5 * cos((PI * localT) / attackSec)
+          } else {
+            1.0
+          }
+          val releaseEnv = if (remainT < tailFadeSec) {
+            0.5 - 0.5 * cos((PI * remainT) / tailFadeSec)
+          } else {
+            1.0
+          }
+          val decayEnv = exp(-localT * note.decayRate)
+          val h2Decay = exp(-localT * (note.decayRate * 1.65))
+          val h3Decay = exp(-localT * (note.decayRate * 2.8))
+
+          val phase = twoPi * note.freqHz * localT
+          val tone =
+            sin(phase) * decayEnv +
+              sin(phase * 2.0) * note.harmonic2 * h2Decay +
+              sin(phase * 3.0) * note.harmonic3 * h3Decay
+
+          raw[i] += tone * attackEnv * releaseEnv * note.gain
+        }
+      }
+
+      var peak = 0.0
+      for (i in 0 until totalSamples) {
+        val av = abs(raw[i])
+        if (av > peak) peak = av
+      }
+      val scale = if (peak > 1e-6) recipe.targetPeak / peak else 0.0
+      val pcm = ShortArray(totalSamples)
+      for (i in 0 until totalSamples) {
+        val clamped = max(-0.98, min(0.98, raw[i] * scale))
+        pcm[i] = (clamped * 32767.0).roundToInt().toShort()
+      }
+      return pcm
+    }
+
+    private fun createStaticAudioTrack(pcm: ShortArray): AudioTrack? {
+      val bufferSizeInBytes = pcm.size * 2
+      val track = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+          val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+          val format = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(TRADE_SOUND_SAMPLE_RATE)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .build()
+          AudioTrack.Builder()
+            .setAudioAttributes(attrs)
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(bufferSizeInBytes)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+        } else {
+          @Suppress("DEPRECATION")
+          AudioTrack(
+            AudioManager.STREAM_SYSTEM,
+            TRADE_SOUND_SAMPLE_RATE,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            bufferSizeInBytes,
+            AudioTrack.MODE_STATIC
+          )
+        }
+      } catch (_: Throwable) {
+        return null
+      }
+
+      if (track.state != AudioTrack.STATE_INITIALIZED) {
+        safeReleaseTrack(track)
+        return null
+      }
+
+      val written = try {
+        track.write(pcm, 0, pcm.size)
+      } catch (_: Throwable) {
+        -1
+      }
+      if (written <= 0) {
+        safeReleaseTrack(track)
+        return null
+      }
+      return track
+    }
+
+    private fun tryPlayStaticTrack(track: AudioTrack): Boolean {
+      return try {
+        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+          track.stop()
+        }
+        track.reloadStaticData()
+        track.play()
+        true
+      } catch (_: Throwable) {
+        false
+      }
+    }
+
+    private fun safeReleaseTrack(track: AudioTrack?) {
+      if (track == null) return
+      try {
+        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+          track.stop()
+        }
+      } catch (_: Throwable) {
+      }
+      try {
+        track.release()
+      } catch (_: Throwable) {
+      }
+    }
+
+    private fun releaseTrackPool() {
+      try {
+        idleReleaseTask?.cancel(false)
+      } catch (_: Throwable) {
+      } finally {
+        idleReleaseTask = null
+      }
+      if (trackPool.isEmpty()) return
+      for (track in trackPool.values) {
+        safeReleaseTrack(track)
+      }
+      trackPool.clear()
+    }
+
+    private fun scheduleIdleTrackPoolRelease() {
+      try {
+        idleReleaseTask?.cancel(false)
+        idleReleaseTask = audioExecutor.schedule(
+          { releaseTrackPool() },
+          IDLE_TRACK_RELEASE_MS,
+          TimeUnit.MILLISECONDS
+        )
+      } catch (_: Throwable) {
+      }
+    }
+
+    private fun playTradeSoundOnAudioThread(kind: String) {
+      val pcm = getOrSynthesizePcm(kind)
+      var track = trackPool[kind]
+      if (track == null || track.state != AudioTrack.STATE_INITIALIZED) {
+        safeReleaseTrack(track)
+        track = createStaticAudioTrack(pcm)
+        if (track != null) {
+          trackPool[kind] = track
+        }
+      }
+      if (track == null) return
+
+      var played = tryPlayStaticTrack(track)
+      if (!played) {
+        trackPool.remove(kind)
+        safeReleaseTrack(track)
+        val freshTrack = createStaticAudioTrack(pcm)
+        if (freshTrack != null) {
+          trackPool[kind] = freshTrack
+          played = tryPlayStaticTrack(freshTrack)
+          if (!played) {
+            trackPool.remove(kind)
+            safeReleaseTrack(freshTrack)
+          }
+        }
+      }
+      if (played) {
+        scheduleIdleTrackPoolRelease()
+      }
     }
   }
 }
@@ -216,7 +613,13 @@ function withBridgeManifestAttributes(config) {
     if (mainApplication) {
       mainApplication.$ = mainApplication.$ || {};
       mainApplication.$['android:extractNativeLibs'] = 'false';
-      mainApplication.$['android:usesCleartextTraffic'] = 'true';
+      // Give ART heap headroom on 1.8–2 GB Android Go devices whose default 128 MiB cap
+      // thrashes stop-the-world GC during Fabric touch WritableNativeMap allocations,
+      // causing input dispatch ANRs.
+      mainApplication.$['android:largeHeap'] = 'true';
+      // Rely strictly on network_security_config.xml domain allowlist (loopback + explicit bridge IPs)
+      // instead of blanket cleartext HTTP/WS for all internet hosts.
+      delete mainApplication.$['android:usesCleartextTraffic'];
     }
     return modConfig;
   });
@@ -275,17 +678,34 @@ function findAndroidNdkPrebuiltBinDir() {
   return null;
 }
 
-function maybeBuildAndroidGoBridgeLibs(projectRoot, srcRoot, dstRoot) {
+function findAndroidStripTool(ndkBinDir) {
+  if (!ndkBinDir) return null;
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const candidate = path.join(ndkBinDir, `llvm-strip${ext}`);
+  return fs.existsSync(candidate) ? candidate : null;
+}
+
+function stripAndroidSharedLibrary(soPath, stripTool) {
+  if (!stripTool || !fs.existsSync(soPath)) return;
+  try {
+    execFileSync(stripTool, ['--strip-unneeded', soPath], { stdio: 'ignore' });
+  } catch {
+    // Best-effort strip; keep valid library if strip is unavailable.
+  }
+}
+
+function maybeBuildAndroidGoBridgeLibs(projectRoot, srcRoot, dstRoot, targetAbis) {
   const bridgeRoot = path.join(projectRoot, 'native', 'rtx5-mobile-bridge');
   const bridgeSrc = path.join(bridgeRoot, 'desktop-clients');
   if (!fs.existsSync(bridgeSrc)) return false;
 
+  const targetAbiSet = new Set(targetAbis);
   const abis = [
     { abi: 'arm64-v8a', goarch: 'arm64', goarm: '', clang: 'aarch64-linux-android24-clang' },
     { abi: 'armeabi-v7a', goarch: 'arm', goarm: '7', clang: 'armv7a-linux-androideabi24-clang' },
     { abi: 'x86_64', goarch: 'amd64', goarm: '', clang: 'x86_64-linux-android24-clang' },
     { abi: 'x86', goarch: '386', goarm: '', clang: 'i686-linux-android24-clang' },
-  ];
+  ].filter(item => targetAbiSet.has(item.abi));
 
   const newestGoMtime = getNewestGoSourceMtimeMs(bridgeRoot);
   const needsRebuild = abis.some(({ abi }) => {
@@ -338,6 +758,7 @@ function maybeBuildAndroidGoBridgeLibs(projectRoot, srcRoot, dstRoot) {
       goPathEnv = `/tmp/rtx5-go/go/bin:${goPathEnv}`;
     }
 
+    const stripTool = findAndroidStripTool(ndkBinDir);
     for (const target of abis) {
       const ccPath = path.join(ndkBinDir, target.clang);
       if (!fs.existsSync(ccPath)) {
@@ -347,6 +768,16 @@ function maybeBuildAndroidGoBridgeLibs(projectRoot, srcRoot, dstRoot) {
       fs.mkdirSync(outDir, { recursive: true });
       const outFile = path.join(outDir, 'librtx5tcp.so');
       console.log(`[RTX5TCP] Compiling Android librtx5tcp.so (${target.abi})...`);
+      const is64Bit = target.abi === 'arm64-v8a' || target.abi === 'x86_64';
+      const cgoLdflags = [
+        process.env.CGO_LDFLAGS || '',
+        ...(is64Bit ? ['-Wl,-z,max-page-size=16384'] : []),
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const goLdflags = is64Bit
+        ? '-s -w -extldflags=-Wl,-z,max-page-size=16384'
+        : '-s -w';
       const buildEnv = {
         ...process.env,
         PATH: goPathEnv,
@@ -355,6 +786,9 @@ function maybeBuildAndroidGoBridgeLibs(projectRoot, srcRoot, dstRoot) {
         GOARCH: target.goarch,
         CC: ccPath,
       };
+      if (cgoLdflags) {
+        buildEnv.CGO_LDFLAGS = cgoLdflags;
+      }
       if (target.goarm) {
         buildEnv.GOARM = target.goarm;
       } else {
@@ -362,14 +796,15 @@ function maybeBuildAndroidGoBridgeLibs(projectRoot, srcRoot, dstRoot) {
       }
       execFileSync(
         'go',
-        ['build', '-mod=vendor', '-buildmode=c-shared', '-trimpath', '-ldflags=-s -w', '-o', outFile, './cmd/rtx5-mobile-bridge'],
+        ['build', '-mod=vendor', '-buildmode=c-shared', '-trimpath', `-ldflags=${goLdflags}`, '-o', outFile, './cmd/rtx5-mobile-bridge'],
         { cwd: bridgeSrc, env: buildEnv, stdio: 'inherit' },
       );
+      stripAndroidSharedLibrary(outFile, stripTool);
       try {
         fs.chmodSync(outFile, 0o755);
       } catch { }
     }
-    console.log('[RTX5TCP] Built all 4 Android librtx5tcp.so binaries from updated Go sources.');
+    console.log(`[RTX5TCP] Built ${abis.length} Android librtx5tcp.so binaries (${abis.map(t => t.abi).join(', ')}) from updated Go sources.`);
     return true;
   } catch (err) {
     if (process.env.CI || process.env.EAS_BUILD) {
@@ -382,6 +817,86 @@ function maybeBuildAndroidGoBridgeLibs(projectRoot, srcRoot, dstRoot) {
   }
 }
 
+function pruneStaleAbiDirs(dstRoot, targetAbis) {
+  if (!fs.existsSync(dstRoot)) return;
+  const targetAbiSet = new Set(targetAbis);
+  let entries;
+  try {
+    entries = fs.readdirSync(dstRoot, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    if (!targetAbiSet.has(entry.name)) {
+      const staleDir = path.join(dstRoot, entry.name);
+      try {
+        fs.rmSync(staleDir, { recursive: true, force: true });
+        console.log(`[RTX5TCP] Pruned stale non-target ABI jniLibs directory: ${entry.name}`);
+      } catch (err) {
+        console.warn(`[RTX5TCP] Failed to prune stale ABI directory ${entry.name}:`, err?.message || err);
+      }
+    }
+  }
+}
+
+function ensureAndroidAppBuildGradleAbiFilters(platformProjectRoot) {
+  const appBuildGradlePath = path.join(platformProjectRoot, 'app', 'build.gradle');
+  if (!fs.existsSync(appBuildGradlePath)) return;
+  const contents = fs.readFileSync(appBuildGradlePath, 'utf8');
+  if (contents.includes('rtx5-abi-filters') || contents.includes('abiFilters')) {
+    return;
+  }
+  const snippet = [
+    '',
+    '        // rtx5-abi-filters: keep packaged native ABIs aligned with reactNativeArchitectures.',
+    "        def configuredArchitectures = (project.findProperty('reactNativeArchitectures') ?: '')",
+    '            .toString()',
+    "            .split(',')",
+    '            .collect { it.trim() }',
+    '            .findAll { !it.isEmpty() }',
+    '        if (!configuredArchitectures.isEmpty()) {',
+    '            ndk {',
+    '                abiFilters.addAll(configuredArchitectures)',
+    '            }',
+    '        }',
+  ].join('\n');
+  const updated = contents.replace(
+    /(buildConfigField\s+"String",\s+"REACT_NATIVE_RELEASE_LEVEL",[^\r\n]*)/,
+    `$1${snippet}`,
+  );
+  if (updated !== contents) {
+    fs.writeFileSync(appBuildGradlePath, updated, 'utf8');
+  }
+}
+
+function ensureAndroidNavBarContrastStyles(platformProjectRoot) {
+  const resRoot = path.join(platformProjectRoot, 'app', 'src', 'main', 'res');
+  const valuesStylesPath = path.join(resRoot, 'values', 'styles.xml');
+  if (fs.existsSync(valuesStylesPath)) {
+    let baseStyles = fs.readFileSync(valuesStylesPath, 'utf8');
+    if (!baseStyles.includes('name="Base.AppTheme"')) {
+      baseStyles = baseStyles.replace(
+        /<style name="AppTheme" parent="Theme\.AppCompat\.DayNight\.NoActionBar">([\s\S]*?)<\/style>/,
+        '<style name="Base.AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">$1</style>\n  <style name="AppTheme" parent="Base.AppTheme" />',
+      );
+      fs.writeFileSync(valuesStylesPath, baseStyles, 'utf8');
+    }
+  }
+  const v29Dir = path.join(resRoot, 'values-v29');
+  fs.mkdirSync(v29Dir, { recursive: true });
+  const v29StylesPath = path.join(v29Dir, 'styles.xml');
+  const v29StylesContent = [
+    '<resources>',
+    '  <style name="AppTheme" parent="Base.AppTheme">',
+    '    <item name="android:enforceNavigationBarContrast">false</item>',
+    '  </style>',
+    '</resources>',
+    '',
+  ].join('\n');
+  fs.writeFileSync(v29StylesPath, v29StylesContent, 'utf8');
+}
+
 function withBridgeJniLibsCopy(config) {
   return withDangerousMod(config, [
     'android',
@@ -391,15 +906,22 @@ function withBridgeJniLibsCopy(config) {
       const srcRoot = path.join(projectRoot, 'native', 'jniLibs');
       const dstRoot = path.join(platformProjectRoot, 'app', 'src', 'main', 'jniLibs');
 
-      const builtFromSource = maybeBuildAndroidGoBridgeLibs(projectRoot, srcRoot, dstRoot);
+      const targetArchitectures = resolveAndroidArchitectures();
+      const targetAbis = targetArchitectures.split(',');
+      const stripTool = findAndroidStripTool(findAndroidNdkPrebuiltBinDir());
+
+      pruneStaleAbiDirs(dstRoot, targetAbis);
+
+      const builtFromSource = maybeBuildAndroidGoBridgeLibs(projectRoot, srcRoot, dstRoot, targetAbis);
       if (!builtFromSource) {
-        for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86']) {
+        for (const abi of targetAbis) {
           const srcFile = path.join(srcRoot, abi, 'librtx5tcp.so');
           const dstDir = path.join(dstRoot, abi);
           const dstFile = path.join(dstDir, 'librtx5tcp.so');
           if (fs.existsSync(srcFile)) {
             fs.mkdirSync(dstDir, { recursive: true });
             fs.copyFileSync(srcFile, dstFile);
+            stripAndroidSharedLibrary(dstFile, stripTool);
             try {
               fs.chmodSync(dstFile, 0o755);
             } catch { }
@@ -417,11 +939,14 @@ function withBridgeJniLibsCopy(config) {
       if (fs.existsSync(gradlePropsPath)) {
         const gradleProps = fs
           .readFileSync(gradlePropsPath, 'utf8')
-          .replace(/reactNativeArchitectures=.*/g, 'reactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64')
+          .replace(/reactNativeArchitectures=.*/g, `reactNativeArchitectures=${targetArchitectures}`)
           .replace(/expo\.useLegacyPackaging=.*/g, 'expo.useLegacyPackaging=false')
           .replace(/org\.gradle\.jvmargs=.*/g, 'org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Djava.net.preferIPv4Stack=true');
         fs.writeFileSync(gradlePropsPath, gradleProps, 'utf8');
       }
+
+      ensureAndroidAppBuildGradleAbiFilters(platformProjectRoot);
+      ensureAndroidNavBarContrastStyles(platformProjectRoot);
 
       const kotlinPkgDir = path.join(platformProjectRoot, 'app', 'src', 'main', 'java', 'com', 'rtx5', 'app');
       fs.mkdirSync(kotlinPkgDir, { recursive: true });
@@ -442,12 +967,15 @@ function withBridgeMainApplicationLauncher(config) {
         `$1\n          add(${DEVICE_AUDIO_PACKAGE_MARKER})`,
       );
     }
-    if (contents.includes(BRIDGE_ANDROID_V4_MARKER)) {
+    if (contents.includes(BRIDGE_ANDROID_V7_MARKER)) {
       modConfig.modResults.contents = contents;
       return modConfig;
     }
 
     if (
+      contents.includes(BRIDGE_ANDROID_V6_MARKER) ||
+      contents.includes(BRIDGE_ANDROID_V5_MARKER) ||
+      contents.includes(BRIDGE_ANDROID_V4_MARKER) ||
       contents.includes(BRIDGE_ANDROID_V3_MARKER) ||
       contents.includes(BRIDGE_ANDROID_V2_MARKER) ||
       contents.includes(BRIDGE_MARKER) ||
@@ -477,13 +1005,14 @@ function withBridgeMainApplicationLauncher(config) {
   @Volatile private var rtx5HasStartedActivity = false
   @Volatile private var rtx5StartedActivities = 0
   @Volatile private var rtx5WasBackgrounded = false
+  @Volatile private var lastActivityStoppedAtMs = 0L
   @Volatile private var lastAndroidNetworkHandle = -1L
   @Volatile private var lastAndroidNetworkChangeAtMs = 0L
   @Volatile private var rtx5SharedOkHttpClient: okhttp3.OkHttpClient? = null
   private val rtx5OkHttpLock = Any()
 
   private fun startRtx5BinaryTcpBridge() {
-    // ${BRIDGE_ANDROID_V4_MARKER}
+    // ${BRIDGE_ANDROID_V7_MARKER}
     // Load librtx5tcp.so and launch its in-process loopback listener off the
     // Android Main UI Thread so Application.onCreate() never stalls cold start
     // (legacy v1/v2 builds blocked the main thread up to 1,200ms).
@@ -507,13 +1036,44 @@ function withBridgeMainApplicationLauncher(config) {
   }
 
   private fun registerRtx5BridgeLifecycleCallbacks() {
+    val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    val pendingSuspendRunnable = Runnable {
+      if (rtx5StartedActivities == 0) {
+        rtx5WasBackgrounded = true
+        rtx5LifecycleExecutor.execute {
+          try {
+            nativeSuspendRtx5Bridge()
+          } catch (_: UnsatisfiedLinkError) {
+            // Older prebuilt librtx5tcp.so without suspend hook.
+          } catch (_: Throwable) {
+          }
+        }
+      }
+    }
     registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
-      override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
+      override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {
+        try {
+          if (android.os.Build.VERSION.SDK_INT == android.os.Build.VERSION_CODES.S || android.os.Build.VERSION.SDK_INT == android.os.Build.VERSION_CODES.S_V2) {
+            val decorView = activity.window?.decorView
+            if (decorView != null) {
+              decorView.scrollCaptureHint = android.view.View.SCROLL_CAPTURE_HINT_EXCLUDE or android.view.View.SCROLL_CAPTURE_HINT_EXCLUDE_DESCENDANTS
+            }
+          }
+        } catch (_: Throwable) {
+        }
+      }
       override fun onActivityStarted(activity: android.app.Activity) {
         rtx5HasStartedActivity = true
+        mainHandler.removeCallbacks(pendingSuspendRunnable)
+        val stoppedAtMs = lastActivityStoppedAtMs
         val resumedFromBackground = rtx5StartedActivities == 0 && rtx5WasBackgrounded
+        val resumedAfterFreezerWindow =
+          rtx5StartedActivities == 0 &&
+          stoppedAtMs > 0L &&
+          android.os.SystemClock.elapsedRealtime() - stoppedAtMs >= 1_000L
+        lastActivityStoppedAtMs = 0L
         rtx5StartedActivities += 1
-        if (resumedFromBackground) {
+        if (resumedFromBackground || resumedAfterFreezerWindow) {
           rtx5WasBackgrounded = false
           rtx5LifecycleExecutor.execute {
             try {
@@ -529,16 +1089,12 @@ function withBridgeMainApplicationLauncher(config) {
       override fun onActivityPaused(activity: android.app.Activity) {}
       override fun onActivityStopped(activity: android.app.Activity) {
         rtx5StartedActivities = kotlin.math.max(0, rtx5StartedActivities - 1)
-        if (rtx5StartedActivities == 0 && !activity.isChangingConfigurations) {
-          rtx5WasBackgrounded = true
-          rtx5LifecycleExecutor.execute {
-            try {
-              nativeSuspendRtx5Bridge()
-            } catch (_: UnsatisfiedLinkError) {
-              // Older prebuilt librtx5tcp.so without suspend hook.
-            } catch (_: Throwable) {
-            }
-          }
+        val inMultiWindowOrPip = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
+          (activity.isInMultiWindowMode || activity.isInPictureInPictureMode)
+        if (rtx5StartedActivities == 0 && !activity.isChangingConfigurations && !inMultiWindowOrPip) {
+          lastActivityStoppedAtMs = android.os.SystemClock.elapsedRealtime()
+          mainHandler.removeCallbacks(pendingSuspendRunnable)
+          mainHandler.postDelayed(pendingSuspendRunnable, 1_500L)
         }
       }
       override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
@@ -610,7 +1166,11 @@ function withBridgeMainApplicationLauncher(config) {
         }
       }
     }
-    if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+    val isTrueMemoryPressure =
+      level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+      level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+      level == android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+    if (isTrueMemoryPressure) {
       emitJsMemoryWarning()
     }
   }
@@ -673,24 +1233,50 @@ function withBridgeMainApplicationLauncher(config) {
 function withBridgeMainActivityWebViewLifecycle(config) {
   return withMainActivity(config, modConfig => {
     let contents = modConfig.modResults.contents;
-    if (contents.includes(WEBVIEW_LIFECYCLE_MARKER)) {
+    if (contents.includes(WEBVIEW_LIFECYCLE_V2_MARKER)) {
       return modConfig;
     }
 
+    if (contents.includes(WEBVIEW_LIFECYCLE_MARKER)) {
+      const legacyMarkerIdx = contents.indexOf('// ' + WEBVIEW_LIFECYCLE_MARKER);
+      const legacyLastBrace = contents.lastIndexOf('}');
+      if (legacyMarkerIdx !== -1 && legacyLastBrace > legacyMarkerIdx) {
+        contents = contents.slice(0, legacyMarkerIdx).replace(/\s+$/, '\n') + '\n}\n';
+      }
+    }
+
+    if (!contents.includes('applyAndroid12ScrollCaptureExclusion(window?.decorView)')) {
+      contents = contents.replace(
+        /super\.onCreate\(null\)/,
+        `super.onCreate(null)\n    applyAndroid12ScrollCaptureExclusion(window?.decorView)`,
+      );
+    }
+
     const webViewLifecycleMethods = `
-  // ${WEBVIEW_LIFECYCLE_MARKER}
+  // ${WEBVIEW_LIFECYCLE_V2_MARKER}
+  private fun applyAndroid12ScrollCaptureExclusion(view: android.view.View?) {
+    if (view == null) return
+    if (android.os.Build.VERSION.SDK_INT == android.os.Build.VERSION_CODES.S || android.os.Build.VERSION.SDK_INT == android.os.Build.VERSION_CODES.S_V2) {
+      try {
+        view.scrollCaptureHint = android.view.View.SCROLL_CAPTURE_HINT_EXCLUDE or android.view.View.SCROLL_CAPTURE_HINT_EXCLUDE_DESCENDANTS
+      } catch (_: Throwable) {
+      }
+    }
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      applyAndroid12ScrollCaptureExclusion(window?.decorView)
+    }
+  }
+
   private fun setWebViewsPaused(root: android.view.View?, paused: Boolean) {
     if (root == null) return
     if (root is android.webkit.WebView) {
       if (!root.isAttachedToWindow) return
-      try {
-        if (paused) {
-          root.onPause()
-        } else {
-          root.onResume()
-        }
-      } catch (_: Throwable) {
-      }
+      if (root.windowToken == null) return
+      try { if (paused) root.onPause() else root.onResume() } catch (_: Throwable) {}
       return
     }
     if (root is android.view.ViewGroup) {
@@ -902,12 +1488,30 @@ function withIosBinaryTcpBridge(config) {
         'typedef void (*Rtx5SentryStartOptionsIMP)(id, SEL, id);',
         'typedef void (*Rtx5SentryStartConfigureIMP)(id, SEL, id);',
         'typedef void (*Rtx5RNSentryInitNativeSdkIMP)(id, SEL, id, id, id);',
+        'typedef void (*Rtx5RNSentryInitNativeSdkRejecterIMP)(id, SEL, id, id, id);',
+        'typedef void (*Rtx5SentryStartWithOptionsObjectIMP)(id, SEL, id);',
+        'typedef void (*Rtx5RNSentryStartWithErrorIMP)(id, SEL, id, NSError * __autoreleasing *);',
+        'typedef void (*Rtx5RNSentryStartWithVersionIMP)(id, SEL, id, id);',
+        'typedef void (*Rtx5RNSentrySDKStartIMP)(id, SEL);',
+        'typedef void (*Rtx5RNSentrySDKStartWithConfigureIMP)(id, SEL, id);',
         'static Rtx5SentryStartOptionsIMP gOrigSentryStartWithOptionsIMP = NULL;',
         'static Rtx5SentryStartConfigureIMP gOrigSentryStartWithConfigureIMP = NULL;',
         'static Rtx5RNSentryInitNativeSdkIMP gOrigRNSentryInitNativeSdkIMP = NULL;',
+        'static Rtx5RNSentryInitNativeSdkRejecterIMP gOrigRNSentryInitNativeSdkRejecterIMP = NULL;',
+        'static Rtx5SentryStartWithOptionsObjectIMP gOrigSentryStartWithOptionsObjectIMP = NULL;',
+        'static Rtx5RNSentryStartWithErrorIMP gOrigRNSentryStartWithErrorIMP = NULL;',
+        'static Rtx5RNSentryStartWithVersionIMP gOrigRNSentryStartWithVersionIMP = NULL;',
+        'static Rtx5RNSentrySDKStartIMP gOrigRNSentrySDKStartIMP = NULL;',
+        'static Rtx5RNSentrySDKStartWithConfigureIMP gOrigRNSentrySDKStartWithConfigureIMP = NULL;',
         'static BOOL gRtx5SentryOptionsGuarded = NO;',
         'static BOOL gRtx5SentryConfigureGuarded = NO;',
         'static BOOL gRtx5RNSentryInitGuarded = NO;',
+        'static BOOL gRtx5RNSentryInitRejecterGuarded = NO;',
+        'static BOOL gRtx5SentryOptionsObjectGuarded = NO;',
+        'static BOOL gRtx5RNSentryStartWithErrorGuarded = NO;',
+        'static BOOL gRtx5RNSentryStartWithVersionGuarded = NO;',
+        'static BOOL gRtx5RNSentrySDKStartGuarded = NO;',
+        'static BOOL gRtx5RNSentrySDKConfigureGuarded = NO;',
         '',
         'typedef NSURLSessionConfiguration * _Nullable (^Rtx5URLSessionConfigProvider)(void);',
         'typedef void (*Rtx5SetRCTSessionProviderFn)(Rtx5URLSessionConfigProvider);',
@@ -1110,6 +1714,12 @@ function withIosBinaryTcpBridge(config) {
         '  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(250 * NSEC_PER_MSEC)), [self lifecycleQueue], ^{',
         '    signal(SIGPIPE, SIG_IGN);',
         '  });',
+        '  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1000 * NSEC_PER_MSEC)), [self lifecycleQueue], ^{',
+        '    signal(SIGPIPE, SIG_IGN);',
+        '  });',
+        '  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2500 * NSEC_PER_MSEC)), [self lifecycleQueue], ^{',
+        '    signal(SIGPIPE, SIG_IGN);',
+        '  });',
         '}',
         '',
         '+ (void)installSentrySigpipeGuard {',
@@ -1171,6 +1781,104 @@ function withIosBinaryTcpBridge(config) {
         '        });',
         '        method_setImplementation(initNativeSdkMethod, rtx5InitImp);',
         '        gRtx5RNSentryInitGuarded = YES;',
+        '      }',
+        '    }',
+        '    if (rnSentryCls && !gRtx5RNSentryInitRejecterGuarded) {',
+        '      SEL initNativeSdkRejecterSel = NSSelectorFromString(@"initNativeSdk:resolve:rejecter:");',
+        '      Method initNativeSdkRejecterMethod = class_getInstanceMethod(rnSentryCls, initNativeSdkRejecterSel);',
+        '      if (initNativeSdkRejecterMethod) {',
+        '        gOrigRNSentryInitNativeSdkRejecterIMP = (Rtx5RNSentryInitNativeSdkRejecterIMP)method_getImplementation(initNativeSdkRejecterMethod);',
+        '        IMP rtx5InitRejecterImp = imp_implementationWithBlock(^(id selfObj, id arg1, id arg2, id arg3) {',
+        '          if (gOrigRNSentryInitNativeSdkRejecterIMP) {',
+        '            gOrigRNSentryInitNativeSdkRejecterIMP(selfObj, initNativeSdkRejecterSel, arg1, arg2, arg3);',
+        '          }',
+        '          signal(SIGPIPE, SIG_IGN);',
+        '          [Rtx5BinaryTcpBridgeLoader scheduleDeferredSigpipeReassert];',
+        '        });',
+        '        method_setImplementation(initNativeSdkRejecterMethod, rtx5InitRejecterImp);',
+        '        gRtx5RNSentryInitRejecterGuarded = YES;',
+        '      }',
+        '    }',
+        '    if (sentryCls && !gRtx5SentryOptionsObjectGuarded) {',
+        '      SEL startWithOptionsObjectSel = NSSelectorFromString(@"startWithOptionsObject:");',
+        '      Method startWithOptionsObjectMethod = class_getClassMethod(sentryCls, startWithOptionsObjectSel);',
+        '      if (startWithOptionsObjectMethod) {',
+        '        gOrigSentryStartWithOptionsObjectIMP = (Rtx5SentryStartWithOptionsObjectIMP)method_getImplementation(startWithOptionsObjectMethod);',
+        '        IMP rtx5StartWithOptionsObjectImp = imp_implementationWithBlock(^(id selfObj, id arg) {',
+        '          if (gOrigSentryStartWithOptionsObjectIMP) {',
+        '            gOrigSentryStartWithOptionsObjectIMP(selfObj, startWithOptionsObjectSel, arg);',
+        '          }',
+        '          signal(SIGPIPE, SIG_IGN);',
+        '          [Rtx5BinaryTcpBridgeLoader scheduleDeferredSigpipeReassert];',
+        '        });',
+        '        method_setImplementation(startWithOptionsObjectMethod, rtx5StartWithOptionsObjectImp);',
+        '        gRtx5SentryOptionsObjectGuarded = YES;',
+        '      }',
+        '    }',
+        '    Class rnSentryStartCls = NSClassFromString(@"RNSentryStart");',
+        '    if (rnSentryStartCls && !gRtx5RNSentryStartWithErrorGuarded) {',
+        '      SEL startWithOptionsErrorSel = NSSelectorFromString(@"startWithOptions:error:");',
+        '      Method startWithOptionsErrorMethod = class_getClassMethod(rnSentryStartCls, startWithOptionsErrorSel);',
+        '      if (startWithOptionsErrorMethod) {',
+        '        gOrigRNSentryStartWithErrorIMP = (Rtx5RNSentryStartWithErrorIMP)method_getImplementation(startWithOptionsErrorMethod);',
+        '        IMP rtx5StartWithOptionsErrorImp = imp_implementationWithBlock(^(id selfObj, id arg1, NSError * __autoreleasing *arg2) {',
+        '          if (gOrigRNSentryStartWithErrorIMP) {',
+        '            gOrigRNSentryStartWithErrorIMP(selfObj, startWithOptionsErrorSel, arg1, arg2);',
+        '          }',
+        '          signal(SIGPIPE, SIG_IGN);',
+        '          [Rtx5BinaryTcpBridgeLoader scheduleDeferredSigpipeReassert];',
+        '        });',
+        '        method_setImplementation(startWithOptionsErrorMethod, rtx5StartWithOptionsErrorImp);',
+        '        gRtx5RNSentryStartWithErrorGuarded = YES;',
+        '      }',
+        '    }',
+        '    if (rnSentryStartCls && !gRtx5RNSentryStartWithVersionGuarded) {',
+        '      SEL startWithOptionsJsVersionSel = NSSelectorFromString(@"startWithOptions:jsSdkVersion:");',
+        '      Method startWithOptionsJsVersionMethod = class_getClassMethod(rnSentryStartCls, startWithOptionsJsVersionSel);',
+        '      if (startWithOptionsJsVersionMethod) {',
+        '        gOrigRNSentryStartWithVersionIMP = (Rtx5RNSentryStartWithVersionIMP)method_getImplementation(startWithOptionsJsVersionMethod);',
+        '        IMP rtx5StartWithOptionsJsVersionImp = imp_implementationWithBlock(^(id selfObj, id arg1, id arg2) {',
+        '          if (gOrigRNSentryStartWithVersionIMP) {',
+        '            gOrigRNSentryStartWithVersionIMP(selfObj, startWithOptionsJsVersionSel, arg1, arg2);',
+        '          }',
+        '          signal(SIGPIPE, SIG_IGN);',
+        '          [Rtx5BinaryTcpBridgeLoader scheduleDeferredSigpipeReassert];',
+        '        });',
+        '        method_setImplementation(startWithOptionsJsVersionMethod, rtx5StartWithOptionsJsVersionImp);',
+        '        gRtx5RNSentryStartWithVersionGuarded = YES;',
+        '      }',
+        '    }',
+        '    Class rnSentrySDKCls = NSClassFromString(@"RNSentrySDK");',
+        '    if (rnSentrySDKCls && !gRtx5RNSentrySDKStartGuarded) {',
+        '      SEL rnSentrySDKStartSel = NSSelectorFromString(@"start");',
+        '      Method rnSentrySDKStartMethod = class_getClassMethod(rnSentrySDKCls, rnSentrySDKStartSel);',
+        '      if (rnSentrySDKStartMethod) {',
+        '        gOrigRNSentrySDKStartIMP = (Rtx5RNSentrySDKStartIMP)method_getImplementation(rnSentrySDKStartMethod);',
+        '        IMP rtx5RNSentrySDKStartImp = imp_implementationWithBlock(^(id selfObj) {',
+        '          if (gOrigRNSentrySDKStartIMP) {',
+        '            gOrigRNSentrySDKStartIMP(selfObj, rnSentrySDKStartSel);',
+        '          }',
+        '          signal(SIGPIPE, SIG_IGN);',
+        '          [Rtx5BinaryTcpBridgeLoader scheduleDeferredSigpipeReassert];',
+        '        });',
+        '        method_setImplementation(rnSentrySDKStartMethod, rtx5RNSentrySDKStartImp);',
+        '        gRtx5RNSentrySDKStartGuarded = YES;',
+        '      }',
+        '    }',
+        '    if (rnSentrySDKCls && !gRtx5RNSentrySDKConfigureGuarded) {',
+        '      SEL rnSentrySDKStartWithConfigureSel = NSSelectorFromString(@"startWithConfigureOptions:");',
+        '      Method rnSentrySDKStartWithConfigureMethod = class_getClassMethod(rnSentrySDKCls, rnSentrySDKStartWithConfigureSel);',
+        '      if (rnSentrySDKStartWithConfigureMethod) {',
+        '        gOrigRNSentrySDKStartWithConfigureIMP = (Rtx5RNSentrySDKStartWithConfigureIMP)method_getImplementation(rnSentrySDKStartWithConfigureMethod);',
+        '        IMP rtx5RNSentrySDKStartWithConfigureImp = imp_implementationWithBlock(^(id selfObj, id arg) {',
+        '          if (gOrigRNSentrySDKStartWithConfigureIMP) {',
+        '            gOrigRNSentrySDKStartWithConfigureIMP(selfObj, rnSentrySDKStartWithConfigureSel, arg);',
+        '          }',
+        '          signal(SIGPIPE, SIG_IGN);',
+        '          [Rtx5BinaryTcpBridgeLoader scheduleDeferredSigpipeReassert];',
+        '        });',
+        '        method_setImplementation(rnSentrySDKStartWithConfigureMethod, rtx5RNSentrySDKStartWithConfigureImp);',
+        '        gRtx5RNSentrySDKConfigureGuarded = YES;',
         '      }',
         '    }',
         '  }',

@@ -81,6 +81,16 @@ export const API_FETCH_TIMEOUT_MS = Math.max(
 const API_LATENCY_LOG_OK_RESPONSES =
   typeof process !== 'undefined' && process.env.EXPO_PUBLIC_DEBUG_API_LATENCY === 'true';
 
+// Gate expensive per-request URL parsing, regex redaction, ISO timestamps, and ring-buffer
+// retention in production release builds (`__DEV__ === false`), while keeping full capture in
+// dev builds, opt-in latency debug runs, and Node unit tests (`typeof __DEV__ === 'undefined'`).
+const isApiLatencyCaptureEnabled = (): boolean =>
+  (typeof __DEV__ !== 'undefined' && __DEV__) ||
+  typeof __DEV__ === 'undefined' ||
+  (typeof process !== 'undefined' &&
+    (process.env.EXPO_PUBLIC_DEBUG_API_LATENCY === 'true' ||
+      process.env.NODE_ENV === 'test'));
+
 // In-memory ring buffer holding the newest latency samples first.
 let samples: ApiLatencySample[] = [];
 
@@ -389,6 +399,24 @@ export function sanitizeApiLatencyEndpoint(endpoint: string | undefined): string
 
 // Records a sanitized API latency sample into the ring buffer and logs slow calls in dev mode.
 export function recordApiLatency(input: ApiLatencyInput): ApiLatencySample {
+  const durationMs = Math.round(input.durationMs);
+
+  // Fast-path in production release builds: skip `new URL()`, regex redaction, ISO formatting,
+  // random ID allocation, and ring-buffer array copies on every HTTP request.
+  if (!isApiLatencyCaptureEnabled()) {
+    return {
+      id: '',
+      label: input.label,
+      method: (input.method ?? 'GET').toUpperCase(),
+      endpoint: input.endpoint ?? 'unknown',
+      status: input.status ?? null,
+      ok: input.ok ?? false,
+      durationMs,
+      source: input.source ?? 'unknown',
+      recordedAtIso: '',
+    };
+  }
+
   const sample: ApiLatencySample = {
     id: createSampleId(),
     label: input.label,
@@ -396,14 +424,18 @@ export function recordApiLatency(input: ApiLatencyInput): ApiLatencySample {
     endpoint: sanitizeApiLatencyEndpoint(input.endpoint),
     status: input.status ?? null,
     ok: input.ok ?? false,
-    durationMs: Math.round(input.durationMs),
+    durationMs,
     source: input.source ?? 'unknown',
     recordedAtIso: new Date().toISOString(),
     error: normalizeError(input.error),
   };
 
-  // Prepend newest sample and cap buffer length at `API_LATENCY_SAMPLE_LIMIT`.
-  samples = [sample, ...samples].slice(0, API_LATENCY_SAMPLE_LIMIT);
+  // Prepend newest sample in-place and cap buffer length at `API_LATENCY_SAMPLE_LIMIT`
+  // without allocating two full O(120) array copies on every request.
+  samples.unshift(sample);
+  if (samples.length > API_LATENCY_SAMPLE_LIMIT) {
+    samples.length = API_LATENCY_SAMPLE_LIMIT;
+  }
 
   // Classify duration into 'slow' (>=3s), 'warn' (>=1s), or 'ok' (<1s).
   const severity = sample.durationMs >= API_LATENCY_SLOW_MS
@@ -610,7 +642,8 @@ export async function timedFetch(
   init: RequestInit | undefined,
   meta: TimedFetchMeta,
 ): Promise<Response> {
-  const startedAtMs = getApiLatencyNow();
+  const captureEnabled = isApiLatencyCaptureEnabled();
+  const startedAtMs = captureEnabled ? getApiLatencyNow() : 0;
   const method = (meta.method ?? init?.method ?? 'GET').toUpperCase();
   const endpoint = meta.endpoint ?? String(input);
   const source: ApiLatencySource = meta.source ?? 'unknown';
@@ -659,16 +692,18 @@ export async function timedFetch(
       reportNetworkSuccess();
     }
 
-    // Record latency for completed HTTP responses.
-    recordApiLatency({
-      label: meta.label,
-      method,
-      endpoint,
-      source: meta.source,
-      status: response.status,
-      ok: response.ok,
-      durationMs: getApiLatencyNow() - startedAtMs,
-    });
+    // Record latency for completed HTTP responses when capture is enabled.
+    if (captureEnabled) {
+      recordApiLatency({
+        label: meta.label,
+        method,
+        endpoint,
+        source: meta.source,
+        status: response.status,
+        ok: response.ok,
+        durationMs: getApiLatencyNow() - startedAtMs,
+      });
+    }
 
     const bodyTimeoutMs =
       meta.bodyTimeoutMs !== undefined &&
@@ -697,16 +732,18 @@ export async function timedFetch(
     const resolvedError = timedRequest.state.didTimeout
       ? createTimeoutError(effectiveTimeoutMs)
       : error;
-    recordApiLatency({
-      label: meta.label,
-      method,
-      endpoint,
-      source: meta.source,
-      status: null,
-      ok: false,
-      durationMs: getApiLatencyNow() - startedAtMs,
-      error: resolvedError,
-    });
+    if (captureEnabled) {
+      recordApiLatency({
+        label: meta.label,
+        method,
+        endpoint,
+        source: meta.source,
+        status: null,
+        ok: false,
+        durationMs: getApiLatencyNow() - startedAtMs,
+        error: resolvedError,
+      });
+    }
 
     throw resolvedError;
   } finally {

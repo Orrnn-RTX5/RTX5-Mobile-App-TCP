@@ -47,7 +47,13 @@ import {
 } from './components/IndicatorConfigPrimitives';
 import { useIndicatorEditState } from './indicatorEditState';
 import { LINE_STYLE_OPTIONS, LineStyle } from './indicatorRegistry';
-import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT } from '../../ui/theme/typography';
+import type { ThemeColors } from '../../ui/theme/glass';
+import {
+  INDICATORS_AVAILABLE,
+  INDICATORS_LOCKED_MESSAGE,
+  INDICATORS_LOCKED_TITLE,
+} from '../../config/indicatorAvailability';
 
 // The line widths the user can pick, in points.
 const WIDTHS = [1, 2, 3, 4, 5];
@@ -74,7 +80,7 @@ export function IndicatorLineStyleScreen() {
 
   // useMemo remembers the styles and only rebuilds them when the theme colors change.
   const bgColor = T.bg;
-  const styles = useMemo(() => makeStyles(bgColor, isDark, T.text), [bgColor, isDark, T.text]);
+  const styles = useMemo(() => makeStyles(bgColor, isDark, T), [bgColor, isDark, T]);
 
   // The line was not found (for example the key is missing): show only the top bar with a back
   // button.
@@ -102,6 +108,12 @@ export function IndicatorLineStyleScreen() {
     );
   }
 
+  // Defensively block line-style edits while indicators are locked.
+  const handleUpdateLine = (patch: Partial<Pick<typeof line, 'color' | 'style' | 'width'>>) => {
+    if (!INDICATORS_AVAILABLE) return;
+    updateLine(lineKey, patch);
+  };
+
   return (
     <Screen style={styles.screen}>
       {/* Top bar. The top padding leaves room for the phone's status bar. */}
@@ -124,6 +136,16 @@ export function IndicatorLineStyleScreen() {
         </View>
         <View style={styles.headerBackBtn} />
       </View>
+
+      {!INDICATORS_AVAILABLE ? (
+        <View style={styles.lockedBanner}>
+          <Ionicons name="lock-closed-outline" size={16} color={T.accent} style={styles.lockedBannerIcon} />
+          <View style={styles.lockedBannerBody}>
+            <Text style={styles.lockedBannerTitle}>{t(INDICATORS_LOCKED_TITLE)}</Text>
+            <Text style={styles.lockedBannerMessage}>{t(INDICATORS_LOCKED_MESSAGE)}</Text>
+          </View>
+        </View>
+      ) : null}
 
       {/* The scrolling list of cards. */}
       <ScrollView
@@ -153,11 +175,13 @@ export function IndicatorLineStyleScreen() {
               return (
                 <Pressable
                   key={c}
-                  onPress={() => updateLine(lineKey, { color: c })}
+                  disabled={!INDICATORS_AVAILABLE}
+                  onPress={() => handleUpdateLine({ color: c })}
                   style={[
                     styles.colorCell,
                     { backgroundColor: c },
                     selected && styles.colorCellSelected,
+                    !INDICATORS_AVAILABLE && styles.lockedControl,
                   ]}
                 >
                   {/* The chosen color shows a check mark, black on light colors and white on dark
@@ -195,7 +219,7 @@ export function IndicatorLineStyleScreen() {
 
                 // Tapping the row sets this style. No arrow on the right, because the row does not
                 // open a screen.
-                onPress={() => updateLine(lineKey, { style: opt.value as LineStyle })}
+                onPress={() => handleUpdateLine({ style: opt.value as LineStyle })}
                 T={T}
                 isDark={isDark}
                 showChevron={false}
@@ -226,7 +250,7 @@ export function IndicatorLineStyleScreen() {
                 }
 
                 // Tapping the row sets this width.
-                onPress={() => updateLine(lineKey, { width: w })}
+                onPress={() => handleUpdateLine({ width: w })}
                 T={T}
                 isDark={isDark}
                 showChevron={false}
@@ -256,8 +280,9 @@ function isLight(hex: string): boolean {
   return (r * 0.299 + g * 0.587 + b * 0.114) > 186;
 }
 
-// All styles for this screen. They depend on the background color, dark mode and text color.
-function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
+// All styles for this screen. They depend on the background color, dark mode and theme tokens.
+function makeStyles(bgColor: string, isDark: boolean, T: ThemeColors) {
+  const textColor = T.text;
   return StyleSheet.create({
     // The whole screen background.
     screen: {
@@ -296,6 +321,47 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       fontSize: FONT_SIZE.titleSm,
       fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.3,
+    },
+
+    lockedControl: {
+      opacity: 0.45,
+    },
+
+    lockedBanner: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+      marginHorizontal: 14,
+      marginTop: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: 12,
+      borderWidth: 1,
+      backgroundColor: isDark ? T.glass2 : '#FFFFFF',
+      borderColor: isDark ? T.border : '#E3E8F0',
+    },
+
+    lockedBannerIcon: {
+      marginTop: 2,
+    },
+
+    lockedBannerBody: {
+      flex: 1,
+      gap: 2,
+    },
+
+    lockedBannerTitle: {
+      color: textColor,
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+      lineHeight: LINE_HEIGHT.sm,
+    },
+
+    lockedBannerMessage: {
+      color: T.textSub,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
+      lineHeight: LINE_HEIGHT.xs,
     },
 
     // The line sample in the "Preview" card.

@@ -935,7 +935,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
           initialNumToRender={isScreenFocused ? 12 : 8}
           maxToRenderPerBatch={10}
           updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
-          windowSize={isScreenFocused ? (Platform.OS === 'ios' ? 7 : 5) : 2}
+          windowSize={isScreenFocused ? 4 : 2}
           // Keep false on Android Fabric: transitioning data from [] -> populated
           // rows beneath a tall ListHeaderComponent can leave cards clipped out
           // of view when removeClippedSubviews is enabled.

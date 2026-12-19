@@ -217,7 +217,10 @@ test('canonical live stream commits one fresh history plus backend live candle s
   assert.match(source, /renderHistoryLimit = Math\.min\(/);
   assert.match(source, /buildFreshHistoryLiveCandleSeries\(/);
   assert.match(source, /closedHistoryLastTime: entry\.historyLastTime/);
-  assert.match(source, /candleMemoryCache\.set\(entry\.symbol, entry\.timeframe, safeNextCandles\)/);
+  assert.match(
+    source,
+    /candleMemoryCache\.set\(entry\.symbol, entry\.timeframe, safeNextCandles,\s*\{\s*hasCommittedHistory: entry\.historyCandles\.length > 0,\s*\}\)/,
+  );
   assert.match(source, /syncMergedCandleCache\(symbol, timeframe, history\.closedCandles, \{[\s\S]*provenance: history\.provenance/);
   assert.doesNotMatch(source, /syncMergedCandleCache\(entry\.symbol, entry\.timeframe, nextCandles, \{ canonical: true \}\)/);
   assert.doesNotMatch(source, /materializeCandleMap\(entry\.candleMap/);

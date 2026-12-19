@@ -106,8 +106,8 @@ export function ChartOpenOrderModeScreen({
       <View
         style={[
           styles.header,
-          { backgroundColor: screenBg },
-          Platform.OS === 'ios' && {
+          {
+            backgroundColor: screenBg,
             paddingLeft: 12 + insets.left,
             paddingRight: 12 + insets.right,
           },
@@ -139,7 +139,7 @@ export function ChartOpenOrderModeScreen({
         style={styles.scrollView}
         contentContainerStyle={[
           styles.scrollContent,
-          Platform.OS === 'ios' && {
+          {
             paddingLeft: insets.left,
             paddingRight: insets.right,
             paddingBottom: Math.max(40, insets.bottom + 24),
@@ -196,13 +196,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     header: {
       flexDirection: 'row',
       alignItems: 'center',
-      height: 48,
+      minHeight: 48,
       paddingHorizontal: 12,
+      paddingVertical: 6,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: divider,
     },
 
-    headerBtn: { width: 40, height: 48, alignItems: 'center', justifyContent: 'center' },
+    headerBtn: { width: 40, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
     headerTitle: { flex: 1, fontSize: FONT_SIZE.titleSm, fontWeight: FONT_WEIGHT.medium, textAlign: 'center', letterSpacing: 0.2 },
 
     // Scroll area and the space around its content.

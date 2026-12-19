@@ -113,8 +113,11 @@ export const getStartupDiagnostics = () => ({
 // Errors always include the full context.
 let startupContextLogged = false;
 
-// Logs an informational `[Startup]` event with redacted event name and details.
+// Logs an informational `[Startup]` event with redacted event name and details (dev builds only).
 export function logStartupDiagnostic(event: string, details: Record<string, unknown> = {}) {
+  if (typeof __DEV__ === 'undefined' || !__DEV__) {
+    return;
+  }
   try {
     const includeContext = !startupContextLogged;
     startupContextLogged = true;

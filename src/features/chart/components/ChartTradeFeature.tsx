@@ -66,6 +66,77 @@ const FOOTER_TRADE_DOCK_ANDROID_BOTTOM_SAFE_GAP = 12;
 // itself is hidden, so the chart above does not jump.
 const INLINE_FOOTER_TRADE_ROW_RESERVE_STYLE = { height: COMPACT_TRADE_FOOTER_ROW_HEIGHT };
 
+// Hoisted static style constants (plain frozen objects so both React Native and VM test sandboxes
+// reuse identical object references without per-render allocations).
+const TF_STYLES = Object.freeze({
+  disabledOpacity: Object.freeze({ opacity: 0.5 }),
+  displayNone: Object.freeze({ display: 'none' as const }),
+  flexCenter: Object.freeze({ flex: 1, alignItems: 'center' as const, justifyContent: 'center' as const }),
+  flexCenterH34: Object.freeze({ flex: 1, height: 34, alignItems: 'center' as const, justifyContent: 'center' as const }),
+  bidRowHalf: Object.freeze({ flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, paddingRight: 12 }),
+  askRowHalf: Object.freeze({ flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, paddingLeft: 12 }),
+  rowFlex1: Object.freeze({ flexDirection: 'row' as const, alignItems: 'center' as const, flex: 1, minWidth: 0 }),
+  gap8: Object.freeze({ gap: 8 }),
+  spacedCards: Object.freeze({ gap: 8, marginTop: 6, marginBottom: 8 }),
+  shrink0: Object.freeze({ flexShrink: 0 }),
+  metricCell: Object.freeze({ flex: 1, paddingHorizontal: 8, paddingVertical: 5, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 1 }),
+  positionHeaderRow: Object.freeze({ flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, marginBottom: 4 }),
+  stepperSignTextBase: Object.freeze({ fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }),
+  stepperSignLgTextBase: Object.freeze({ fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }),
+  tabularBaseTextBase: Object.freeze({ fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums' as const] }),
+  tabularSmTextBase: Object.freeze({ fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums' as const] }),
+  eyebrowXsTextBase: Object.freeze({ fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 }),
+  mutedSmTextBase: Object.freeze({ fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium }),
+  mutedMicroTextBase: Object.freeze({ fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }),
+  labelMdTextBase: Object.freeze({ flex: 1, minWidth: 0, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }),
+  divider16Base: Object.freeze({ width: 1, height: 16 }),
+  divider24Base: Object.freeze({ width: 1, height: 24 }),
+  bidAskCardBase: Object.freeze({
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    minHeight: 40,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  }),
+  paramRowCardBase: Object.freeze({
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
+    minHeight: 46,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    gap: 10,
+  }),
+  stepperBoxBase: Object.freeze({
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    flexShrink: 0,
+    width: 174,
+    height: 34,
+    borderRadius: 7,
+    borderWidth: 1,
+    overflow: 'hidden' as const,
+  }),
+  stepperBtnLeftBase: Object.freeze({
+    width: 32,
+    height: 34,
+    borderRightWidth: 1,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  }),
+  stepperBtnRightBase: Object.freeze({
+    width: 32,
+    height: 34,
+    borderLeftWidth: 1,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  }),
+});
+
 // The chart screen passes these components in from outside. This file only places them. It does
 // not import them itself, so it stays free of their heavy code.
 type TradeFeatureComponents = {
@@ -79,7 +150,7 @@ type TradeFeatureComponents = {
 // Small row of buttons at the top of the trade sheet: an "SL" chip, a "TP" chip and an expand or
 // collapse arrow. SL = stop loss (close the trade at a set loss); TP = take profit (close the
 // trade at a set profit).
-function ChartTradeSheetHeaderActions({
+const ChartTradeSheetHeaderActions = React.memo(function ChartTradeSheetHeaderActions({
   styles,
   colors,
   sheet,
@@ -129,7 +200,7 @@ function ChartTradeSheetHeaderActions({
           styles.chartTradeQuickChip,
           styles.chartTradeQuickChipSl,
           slEnabled && styles.chartTradeQuickChipSlActive,
-          protectionControlsDisabled && { opacity: 0.5 },
+          protectionControlsDisabled && TF_STYLES.disabledOpacity,
         ]}
         onPress={() => handlers.onToggleStopLevel('sl')}
         disabled={protectionControlsDisabled}
@@ -151,7 +222,7 @@ function ChartTradeSheetHeaderActions({
           styles.chartTradeQuickChip,
           styles.chartTradeQuickChipTp,
           tpEnabled && styles.chartTradeQuickChipTpActive,
-          protectionControlsDisabled && { opacity: 0.5 },
+          protectionControlsDisabled && TF_STYLES.disabledOpacity,
         ]}
         onPress={() => handlers.onToggleStopLevel('tp')}
         disabled={protectionControlsDisabled}
@@ -185,7 +256,7 @@ function ChartTradeSheetHeaderActions({
       </Pressable>
     </View>
   );
-}
+});
 
 // Props for the main trade sheet content. "sheet" holds all the current values (order type,
 // volume, prices...) and "handlers" holds all the functions to call when the user changes
@@ -2076,25 +2147,18 @@ function ChartTradeSheetBody({
 
       {/* Column of order setting cards. */}
       {/* Spaced Order Parameter Cards */}
-      <View style={{ gap: 8, marginTop: 6, marginBottom: 8 }}>
+      <View style={TF_STYLES.spacedCards}>
         {/* Live price card: bid on the left, ask on the right. */}
         {/* Live Bid / Ask Card */}
         <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            minHeight: 40,
-            borderRadius: 10,
-            borderWidth: 1,
-            borderColor,
-            backgroundColor: panelColor,
-            paddingHorizontal: 12,
-            paddingVertical: 6,
-          }}
+          style={[
+            TF_STYLES.bidAskCardBase,
+            { borderColor, backgroundColor: panelColor },
+          ]}
         >
-          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 12 }}>
-            <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 }}>{t('Bid')}</Text>
-            <Text numberOfLines={1} style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
+          <View style={TF_STYLES.bidRowHalf}>
+            <Text style={[TF_STYLES.eyebrowXsTextBase, { color: textMuted }]}>{t('Bid')}</Text>
+            <Text numberOfLines={1} style={[TF_STYLES.tabularBaseTextBase, { color: textColor }]}>
               {/* Use the sheet's bid, or the header's bid when the sheet has none yet. Two dashes
                   when there is no price at all. */}
               {(sheet.chartBid || symbolHeader.chartBid) > 0 ? formatBackendPrice(sheet.chartBid || symbolHeader.chartBid) : '--'}
@@ -2102,10 +2166,10 @@ function ChartTradeSheetBody({
           </View>
 
           {/* Thin divider between bid and ask. */}
-          <View style={{ width: 1, height: 16, backgroundColor: borderColor }} />
-          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12 }}>
-            <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 }}>{t('Ask')}</Text>
-            <Text numberOfLines={1} style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
+          <View style={[TF_STYLES.divider16Base, { backgroundColor: borderColor }]} />
+          <View style={TF_STYLES.askRowHalf}>
+            <Text style={[TF_STYLES.eyebrowXsTextBase, { color: textMuted }]}>{t('Ask')}</Text>
+            <Text numberOfLines={1} style={[TF_STYLES.tabularBaseTextBase, { color: textColor }]}>
               {/* Same fallback for the ask price. */}
               {(sheet.chartAsk || symbolHeader.chartAsk) > 0 ? formatBackendPrice(sheet.chartAsk || symbolHeader.chartAsk) : '--'}
             </Text>
@@ -2115,42 +2179,25 @@ function ChartTradeSheetBody({
         {/* Trigger price card, only for pending orders. */}
         {isPendingChartOrderType(sheet.chartTradeOrderType) ? (
           <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              minHeight: 46,
-              paddingHorizontal: 12,
-              paddingVertical: 6,
-              borderRadius: 10,
-              borderWidth: 1,
-              borderColor,
-              backgroundColor: panelColor,
-              gap: 10,
-            }}
+            style={[
+              TF_STYLES.paramRowCardBase,
+              { borderColor, backgroundColor: panelColor },
+            ]}
           >
             <Text
               numberOfLines={1}
               ellipsizeMode="tail"
-              style={{ flex: 1, minWidth: 0, color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}
+              style={[TF_STYLES.labelMdTextBase, { color: textColor }]}
             >
               {t('Trigger Price')}
             </Text>
 
             {/* Box with minus, price and plus. */}
             <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                flexShrink: 0,
-                width: 174,
-                height: 34,
-                borderRadius: 7,
-                borderWidth: 1,
-                borderColor,
-                backgroundColor: softColor,
-                overflow: 'hidden',
-              }}
+              style={[
+                TF_STYLES.stepperBoxBase,
+                { borderColor, backgroundColor: softColor },
+              ]}
             >
               {/* Minus button. Off while the order is being sent. */}
               <Pressable
@@ -2159,21 +2206,14 @@ function ChartTradeSheetBody({
                 unstable_pressDelay={0}
                 accessibilityRole="button"
                 accessibilityLabel={`Decrease ${t('Trigger Price')}`}
-                style={{
-                  width: 32,
-                  height: 34,
-                  borderRightWidth: 1,
-                  borderRightColor: borderColor,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
+                style={[TF_STYLES.stepperBtnLeftBase, { borderRightColor: borderColor }]}
               >
-                <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>−</Text>
+                <Text style={[TF_STYLES.stepperSignTextBase, { color: textSub }]}>−</Text>
               </Pressable>
 
               {/* The price. Tap to open the price stepper. */}
               <Pressable
-                style={{ flex: 1, height: 34, alignItems: 'center', justifyContent: 'center' }}
+                style={TF_STYLES.flexCenterH34}
                 onPress={handlers.onOpenPriceStepper}
                 unstable_pressDelay={0}
                 accessibilityRole="button"
@@ -2182,7 +2222,7 @@ function ChartTradeSheetBody({
                 {/* Drag up or down on the price to change it. This changes only the draft, not a
                     live order. */}
                 <PriceDragControl
-                  style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
+                  style={TF_STYLES.flexCenter}
                   label={t('Price')}
                   value={sheet.chartTradePrice}
                   step={priceStep}
@@ -2193,12 +2233,7 @@ function ChartTradeSheetBody({
                   <Text
                     numberOfLines={1}
                     adjustsFontSizeToFit
-                    style={{
-                      color: textColor,
-                      fontSize: FONT_SIZE.base,
-                      fontWeight: FONT_WEIGHT.uiSemibold,
-                      fontVariant: ['tabular-nums'],
-                    }}
+                    style={[TF_STYLES.tabularBaseTextBase, { color: textColor }]}
                   >
                     {/* The chosen price, or the bid while none is chosen, or two dashes. */}
                     {sheet.chartTradePrice > 0
@@ -2215,16 +2250,9 @@ function ChartTradeSheetBody({
                 unstable_pressDelay={0}
                 accessibilityRole="button"
                 accessibilityLabel={`Increase ${t('Trigger Price')}`}
-                style={{
-                  width: 32,
-                  height: 34,
-                  borderLeftWidth: 1,
-                  borderLeftColor: borderColor,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
+                style={[TF_STYLES.stepperBtnRightBase, { borderLeftColor: borderColor }]}
               >
-                <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>+</Text>
+                <Text style={[TF_STYLES.stepperSignTextBase, { color: textSub }]}>+</Text>
               </Pressable>
             </View>
           </View>
@@ -2551,7 +2579,7 @@ function ChartTradeSheetBody({
 
 // The thin grab handle at the very top of the sheet. Tapping it opens or shrinks the sheet.
 // Dragging is handled by the gesture wrapper around it in the overlay layer.
-function ChartTradeSheetDragHeader({
+const ChartTradeSheetDragHeader = React.memo(function ChartTradeSheetDragHeader({
   styles,
   sheet,
   handlers,
@@ -2596,7 +2624,7 @@ function ChartTradeSheetDragHeader({
       </Pressable>
     </View>
   );
-}
+});
 
 // Props for the overlay layer. "sheet" holds the sheet values, "footer" holds the values of the
 // Sell / Lot / Buy row and the keyboard, "handlers" holds the actions.
@@ -2622,11 +2650,42 @@ type ChartTradeOverlayLayerProps = {
   handlers: any;
 };
 
+// O(1) custom memo comparator so tick-frequency renders of ChartScreenInner bail out of the
+// 3,200-line ChartTradeOverlayLayer whenever the memoized prop bags and sheet token are unchanged.
+function areChartTradeOverlayLayerPropsEqual(
+  prev: ChartTradeOverlayLayerProps,
+  next: ChartTradeOverlayLayerProps,
+): boolean {
+  if (
+    prev.components !== next.components ||
+    prev.styles !== next.styles ||
+    prev.isDark !== next.isDark ||
+    prev.colors !== next.colors ||
+    prev.symbolHeader !== next.symbolHeader ||
+    prev.footer !== next.footer ||
+    prev.handlers !== next.handlers
+  ) {
+    return false;
+  }
+  if (prev.sheet === next.sheet) return true;
+  if (!prev.sheet || !next.sheet) return false;
+  if (
+    prev.sheet.__memoToken !== undefined &&
+    prev.sheet.__memoToken === next.sheet.__memoToken
+  ) {
+    return (
+      prev.sheet.showHiddenInlineTradeSheet === next.sheet.showHiddenInlineTradeSheet &&
+      prev.sheet.mountChartTradeSheet === next.sheet.mountChartTradeSheet
+    );
+  }
+  return false;
+}
+
 // The trade sheet that slides over the chart, plus the floating trade row and the lot picker. The
 // sheet has three modes: hidden, collapsed (only handle and header) and expanded (full body). When
 // the "portal" is on, the sheet is drawn above the app's bottom tab bar instead of inside the
 // chart area.
-export function ChartTradeOverlayLayer({
+export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer({
   components,
   styles,
   isDark,
@@ -2636,6 +2695,14 @@ export function ChartTradeOverlayLayer({
   footer,
   handlers,
 }: ChartTradeOverlayLayerProps) {
+  // Stable scroll callback so ScrollView props do not churn on every sheet update.
+  const handleTradeSheetScroll = React.useCallback(
+    (event: any) => {
+      handlers.onTradeSheetScroll(event.nativeEvent.contentOffset.y);
+    },
+    [handlers],
+  );
+
   // The live Sell / Buy buttons and the lot picker come from the chart screen.
   const {
     LiveTradeButtons,
@@ -2874,9 +2941,7 @@ export function ChartTradeOverlayLayer({
                     }}
 
                     // Tell the chart screen how far the body is scrolled.
-                    onScroll={(event) => {
-                      handlers.onTradeSheetScroll(event.nativeEvent.contentOffset.y);
-                    }}
+                    onScroll={handleTradeSheetScroll}
                   >
                     {/* The scrolling body with all order cards. */}
                     <ChartTradeSheetBody
@@ -2942,9 +3007,7 @@ export function ChartTradeOverlayLayer({
               keyboardShouldPersistTaps="always"
               keyboardDismissMode={sheet.chartTradeCommentFocused ? 'none' : Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
               scrollEventThrottle={16}
-              onScroll={(event) => {
-                handlers.onTradeSheetScroll(event.nativeEvent.contentOffset.y);
-              }}
+              onScroll={handleTradeSheetScroll}
             >
               {/* The older single-piece sheet content (header, tabs and body together). */}
               <ChartTradeSheetContent
@@ -3054,7 +3117,7 @@ export function ChartTradeOverlayLayer({
 
     </>
   );
-}
+}, areChartTradeOverlayLayerPropsEqual);
 
 // Props for the normal footer row: the live buttons component, styles, the symbol and volume,
 // trade result callbacks, SL / TP for a direct order, and all lot field actions.
@@ -3118,7 +3181,7 @@ type ChartTradeInlineFooterProps = {
 // The normal Sell / Lot / Buy row under the chart. When the floating copy of this row is shown
 // above the keyboard, this row hands over: it stops taking touches and leaves an empty box of the
 // same height so the chart does not jump.
-export function ChartTradeInlineFooter({
+export const ChartTradeInlineFooter = React.memo(function ChartTradeInlineFooter({
   LiveTradeButtons,
   styles,
   animatedStyle,
@@ -3221,4 +3284,4 @@ export function ChartTradeInlineFooter({
       ) : null}
     </Animated.View>
   );
-}
+});

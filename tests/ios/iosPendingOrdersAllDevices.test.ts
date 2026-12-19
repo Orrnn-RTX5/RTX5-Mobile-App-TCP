@@ -188,8 +188,9 @@ test('all iPhone (320pt Display Zoom, SE, mini, Pro Max, Landscape) and iPad Lig
   const appJson = JSON.parse(readSource('app.json'));
 
   // 1. Pending price rows in ChartTradeFeature allow label shrinking on 320pt Display Zoom iPhones
-  const triggerMatches = tradeFeatureSource.match(/flex:\s*1,\s*minWidth:\s*0,[\s\S]{0,160}\{t\('Trigger Price'\)\}/g);
-  const stopLimitMatches = tradeFeatureSource.match(/flex:\s*1,\s*minWidth:\s*0,[\s\S]{0,160}\{t\('Stop Limit Price'\)\}/g);
+  assert.match(tradeFeatureSource, /labelMdTextBase:\s*Object\.freeze\(\{\s*flex:\s*1,\s*minWidth:\s*0,/);
+  const triggerMatches = tradeFeatureSource.match(/(?:flex:\s*1,\s*minWidth:\s*0,|TF_STYLES\.labelMdTextBase)[\s\S]{0,160}\{t\('Trigger Price'\)\}/g);
+  const stopLimitMatches = tradeFeatureSource.match(/(?:flex:\s*1,\s*minWidth:\s*0,|TF_STYLES\.labelMdTextBase)[\s\S]{0,160}\{t\('Stop Limit Price'\)\}/g);
   assert.equal(triggerMatches?.length, 2, 'Both ChartTradeSheetContent and ChartTradeSheetBody Trigger Price labels must shrink safely');
   assert.equal(stopLimitMatches?.length, 2, 'Both ChartTradeSheetContent and ChartTradeSheetBody Stop Limit Price labels must shrink safely');
 

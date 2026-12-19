@@ -19,8 +19,8 @@
 // Import React `ComponentType` for typing screen view constructors.
 import type { ComponentType } from 'react';
 
-// Import React memoization, lifecycle, ref, and external-store subscription hooks.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type RefCallback } from 'react';
+// Import React memoization, lifecycle, ref, state, and external-store subscription hooks.
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefCallback } from 'react';
 import { SidebarHostedDestinationContext } from './sidebarHostedDestinationContext';
 
 // Import React Native `BackHandler` (Android hardware back), `Platform`, `StyleSheet`, and `View`.
@@ -49,8 +49,70 @@ import { ThemeModeRenderPriorityContext } from '../../state/themeMode';
 
 // Import foreground resume lifecycle hook to re-sync native layer visibility when returning from background.
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
-import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../utils/devicePerformanceTier';
+import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 import { IosRetainedSlideLayer } from './IosRetainedSlideLayer';
+
+/** Maximum number of inactive sidebar destinations kept warm simultaneously (LRU). */
+export const SIDEBAR_HOST_MAX_WARM_INACTIVE_DESTINATIONS = 2;
+
+/** Hidden idle duration after which inactive sidebar destinations are evicted from RAM. */
+export const SIDEBAR_HOST_INACTIVE_IDLE_EVICT_MS = 90_000;
+
+/**
+ * Pure LRU + idle-expiry selector for retained inactive sidebar destinations.
+ * Never includes any currently active/visible destination, drops entries whose
+ * hidden idle age meets or exceeds `idleEvictMs`, and retains at most
+ * `maxWarmInactive` most recently activated destinations.
+ */
+export function selectRetainedInactiveSidebarDestinations(
+  lastActivatedAtByDestination: Readonly<Partial<Record<SidebarHostDestination, number>>>,
+  activeDestinations: ReadonlySet<SidebarHostDestination>,
+  nowMs: number,
+  maxWarmInactive: number = SIDEBAR_HOST_MAX_WARM_INACTIVE_DESTINATIONS,
+  idleEvictMs: number = SIDEBAR_HOST_INACTIVE_IDLE_EVICT_MS,
+): SidebarHostDestination[] {
+  if (maxWarmInactive <= 0) {
+    return [];
+  }
+  const candidates: Array<{ destination: SidebarHostDestination; lastActivatedAt: number }> = [];
+  for (const destination of SIDEBAR_HOST_DESTINATIONS) {
+    if (activeDestinations.has(destination)) {
+      continue;
+    }
+    const lastActivatedAt = lastActivatedAtByDestination[destination];
+    if (typeof lastActivatedAt !== 'number' || !Number.isFinite(lastActivatedAt)) {
+      continue;
+    }
+    if (nowMs - lastActivatedAt >= idleEvictMs) {
+      continue;
+    }
+    candidates.push({ destination, lastActivatedAt });
+  }
+  if (candidates.length <= maxWarmInactive) {
+    return candidates.map((entry) => entry.destination);
+  }
+  candidates.sort((a, b) => b.lastActivatedAt - a.lastActivatedAt);
+  return candidates.slice(0, maxWarmInactive).map((entry) => entry.destination);
+}
+
+function areDestinationListsEqual(
+  prev: readonly SidebarHostDestination[],
+  next: readonly SidebarHostDestination[],
+): boolean {
+  if (prev.length !== next.length) {
+    return false;
+  }
+  for (let i = 0; i < prev.length; i += 1) {
+    if (prev[i] !== next[i]) {
+      return false;
+    }
+  }
+  return true;
+}
 
 // Props passed by `SidebarDestinationHost` to each destination adapter's `View`.
 export type SidebarDestinationViewProps = Readonly<{
@@ -271,6 +333,18 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     controller.getSnapshot().activeDestination,
   );
 
+  // Per-destination last activation timestamps driving the 2-slot LRU warm cap and 90s idle eviction.
+  const lastActivatedAtByDestinationRef = useRef<Partial<Record<SidebarHostDestination, number>>>({});
+  const lastActivationClockRef = useRef(0);
+  const [warmInactiveDestinations, setWarmInactiveDestinations] = useState<SidebarHostDestination[]>([]);
+
+  const recordDestinationActivatedNow = useCallback((destination: SidebarHostDestination) => {
+    const now = Date.now();
+    const monotonicNow = now > lastActivationClockRef.current ? now : lastActivationClockRef.current + 1;
+    lastActivationClockRef.current = monotonicNow;
+    lastActivatedAtByDestinationRef.current[destination] = monotonicNow;
+  }, []);
+
   // Build stable per-destination ref setter callbacks that immediately synchronize native visibility on mount.
   const layerRefSetters = useMemo(() => Object.fromEntries(
     SIDEBAR_HOST_DESTINATIONS.map((destination) => [
@@ -312,6 +386,10 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
   const applyVisualDestinationNow = useCallback((visualDestination: SidebarHostDestination | null) => {
     const previousDestination = nativeVisualDestinationRef.current;
 
+    if (visualDestination) {
+      recordDestinationActivatedNow(visualDestination);
+    }
+
     // Reveal the replacement before hiding the previous layer, so its cached
     // header never flashes the underlying tab's hamburger during the swap.
     if (visualDestination) {
@@ -333,7 +411,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     }
 
     nativeVisualDestinationRef.current = visualDestination;
-  }, []);
+  }, [recordDestinationActivatedNow]);
 
   // Re-sweep native layer visibility whenever the app resumes to the foreground.
   useLayoutEffect(() => registerInteractionLifecycleHandler(phase => {
@@ -355,6 +433,126 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
   // same value with the intentionally delayed focus snapshot; subscribing a
   // second time here reconciled all seven retained screens during the tap.
   const visualDestination = controller.getSnapshot().activeDestination;
+
+  const activeDestinationRef = useRef<SidebarHostDestination | null>(activeDestination);
+  activeDestinationRef.current = activeDestination;
+  const visualDestinationRef = useRef<SidebarHostDestination | null>(visualDestination);
+  visualDestinationRef.current = visualDestination;
+
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+  // On iOS and Android, skip cold-start eager inactive mount; after activation,
+  // retain at most 2 recently used inactive destinations (0 when conserving memory),
+  // evicting the oldest on a 3rd activation, after 90s hidden idle, or on OS memory pressure.
+  const skipEagerInactiveMount = Platform.OS === 'ios' || Platform.OS === 'android' || conserveMemory;
+  const maxWarmInactiveDestinations = conserveMemory ? 0 : SIDEBAR_HOST_MAX_WARM_INACTIVE_DESTINATIONS;
+
+  // Update LRU activation timestamps and enforce the 2-slot inactive warm cap whenever
+  // the active or visually revealed destination changes.
+  useEffect(() => {
+    const now = Date.now();
+    const currentActiveSet = new Set<SidebarHostDestination>();
+    if (activeDestination) {
+      currentActiveSet.add(activeDestination);
+      recordDestinationActivatedNow(activeDestination);
+    }
+    if (visualDestination) {
+      currentActiveSet.add(visualDestination);
+      recordDestinationActivatedNow(visualDestination);
+    }
+
+    const nextWarm = selectRetainedInactiveSidebarDestinations(
+      lastActivatedAtByDestinationRef.current,
+      currentActiveSet,
+      now,
+      maxWarmInactiveDestinations,
+      SIDEBAR_HOST_INACTIVE_IDLE_EVICT_MS,
+    ).filter((destination) => registry[destination].supportsInactiveMount);
+
+    // Prune timestamps of evicted inactive destinations so they cannot silently return.
+    const keepSet = new Set<SidebarHostDestination>([...currentActiveSet, ...nextWarm]);
+    for (const destination of SIDEBAR_HOST_DESTINATIONS) {
+      if (!keepSet.has(destination)) {
+        delete lastActivatedAtByDestinationRef.current[destination];
+      }
+    }
+
+    setWarmInactiveDestinations((prev) => (areDestinationListsEqual(prev, nextWarm) ? prev : nextWarm));
+  }, [
+    activeDestination,
+    maxWarmInactiveDestinations,
+    recordDestinationActivatedNow,
+    registry,
+    visualDestination,
+  ]);
+
+  // Evict hidden inactive destinations automatically after 90s idle (never evicting active).
+  useEffect(() => {
+    if (warmInactiveDestinations.length === 0) {
+      return undefined;
+    }
+
+    const now = Date.now();
+    let earliestExpiryAt = Number.POSITIVE_INFINITY;
+    for (const destination of warmInactiveDestinations) {
+      const activatedAt = lastActivatedAtByDestinationRef.current[destination];
+      if (typeof activatedAt === 'number' && Number.isFinite(activatedAt)) {
+        const expiryAt = activatedAt + SIDEBAR_HOST_INACTIVE_IDLE_EVICT_MS;
+        if (expiryAt < earliestExpiryAt) {
+          earliestExpiryAt = expiryAt;
+        }
+      }
+    }
+
+    const delayMs = Number.isFinite(earliestExpiryAt)
+      ? Math.max(16, earliestExpiryAt - now)
+      : SIDEBAR_HOST_INACTIVE_IDLE_EVICT_MS;
+
+    const timer = setTimeout(() => {
+      const checkNow = Date.now();
+      const liveActiveSet = new Set<SidebarHostDestination>();
+      if (activeDestinationRef.current) liveActiveSet.add(activeDestinationRef.current);
+      if (visualDestinationRef.current) liveActiveSet.add(visualDestinationRef.current);
+
+      const remaining = selectRetainedInactiveSidebarDestinations(
+        lastActivatedAtByDestinationRef.current,
+        liveActiveSet,
+        checkNow,
+        maxWarmInactiveDestinations,
+        SIDEBAR_HOST_INACTIVE_IDLE_EVICT_MS,
+      ).filter((destination) => registry[destination].supportsInactiveMount);
+
+      const keepSet = new Set<SidebarHostDestination>([...liveActiveSet, ...remaining]);
+      for (const destination of SIDEBAR_HOST_DESTINATIONS) {
+        if (!keepSet.has(destination)) {
+          delete lastActivatedAtByDestinationRef.current[destination];
+        }
+      }
+
+      setWarmInactiveDestinations((prev) => (areDestinationListsEqual(prev, remaining) ? prev : remaining));
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [maxWarmInactiveDestinations, registry, warmInactiveDestinations]);
+
+  // Immediately evict all inactive warm destinations under OS memory pressure or backgrounding,
+  // while strictly preserving any currently active/visible destination.
+  useEffect(() => registerMemoryPressureListener(() => {
+    const liveActiveSet = new Set<SidebarHostDestination>();
+    if (activeDestinationRef.current) liveActiveSet.add(activeDestinationRef.current);
+    if (visualDestinationRef.current) liveActiveSet.add(visualDestinationRef.current);
+
+    for (const destination of SIDEBAR_HOST_DESTINATIONS) {
+      if (!liveActiveSet.has(destination)) {
+        delete lastActivatedAtByDestinationRef.current[destination];
+      }
+    }
+
+    setWarmInactiveDestinations((prev) => (prev.length === 0 ? prev : []));
+  }), []);
 
   // Notify optional parent listener whenever `activeDestination` changes.
   useEffect(() => {
@@ -409,14 +607,8 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     controller.hide();
   }, [controller]);
 
-  const conserveMemory = shouldConserveDeviceMemory();
-  // On iOS and Android, always skip eager inactive mount to save 40-90 MB RAM
-  // on low-memory devices. On other platforms, respect conserveMemory flag.
-  const skipEagerInactiveMount = Platform.OS === 'ios' || Platform.OS === 'android' || conserveMemory;
-
-  // If no destination is active or visible and either memory conservation / iOS native stack
-  // is active or none of the adapters support eager inactive mounting, render nothing.
-  if (!activeDestination && !visualDestination) {
+  // If no destination is active, visible, or retained in the 2-slot LRU warm pool, render nothing.
+  if (!activeDestination && !visualDestination && warmInactiveDestinations.length === 0) {
     const hasEagerAdapter =
       !skipEagerInactiveMount &&
       SIDEBAR_HOST_DESTINATIONS.some(
@@ -428,7 +620,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     }
   }
 
-  // Render the absolute-fill host container and retained destination layers (on-demand on iOS / low-RAM phones).
+  // Render the absolute-fill host container and active + bounded LRU warm destination layers.
   return (
     <View
       style={styles.host}
@@ -440,7 +632,8 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
       {SIDEBAR_HOST_DESTINATIONS.map((destination) => {
         const active = activeDestination === destination;
         const visualActive = visualDestination === destination;
-        if (!active && !visualActive && skipEagerInactiveMount) {
+        const retainedWarmInactive = warmInactiveDestinations.includes(destination);
+        if (!active && !visualActive && !retainedWarmInactive) {
           return null;
         }
         const adapter = registry[destination];

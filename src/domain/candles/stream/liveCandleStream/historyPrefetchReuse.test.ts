@@ -24,7 +24,7 @@ test('completed Quotes warm-up is reused before another candle REST prefetch', (
   const prefetchSource = source.slice(start, end);
 
   const memoryRead = prefetchSource.indexOf(
-    'candleMemoryCache.get(normalizedSymbol, normalizedTimeframe)',
+    'candleMemoryCache.peekCommittedHistoryLength(normalizedSymbol, normalizedTimeframe)',
   );
 
   const networkRead = prefetchSource.indexOf(
@@ -35,6 +35,6 @@ test('completed Quotes warm-up is reused before another candle REST prefetch', (
   assert.ok(networkRead > memoryRead, 'memory reuse must happen before a second REST request is created');
   assert.match(
     prefetchSource,
-    /if \(memorySeed\.length >= requestedLimit\) \{\s*return Promise\.resolve\(memorySeed\.length\);\s*\}/,
+    /if \(memorySeedLength >= requestedLimit\) \{\s*return Promise\.resolve\(memorySeedLength\);\s*\}/,
   );
 });

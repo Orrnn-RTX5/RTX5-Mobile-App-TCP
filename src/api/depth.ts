@@ -19,6 +19,7 @@ import { getPublicBrokerContext, publicBrokerFetch } from '../state/publicBroker
 import { apiClient } from './apiClient';
 import { brokerApi } from './brokerApi';
 import { createFeedWebSocket } from './ws/feedWebSocket';
+import { resolveFullJitterBackoffMs } from './ws/reconnectBackoff';
 import { getAccountSpreadMarkup } from '../market/accountSpreadMarkup';
 import { applySpreadMarkupToBookLevels } from '../market/spreadMarkup';
 import {
@@ -544,6 +545,15 @@ export function subscribeOrderBookDepth(
   const restController = typeof AbortController !== 'undefined' ? new AbortController() : null;
   let ws: WebSocket | null = null;
   let wsGeneration = 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectAttempts = 0;
+
+  const clearReconnectTimer = (): void => {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
 
   void fetchOrderBookDepth(cleanSymbol, maxLevels, restController?.signal)
     .then((book) => {
@@ -576,6 +586,7 @@ export function subscribeOrderBookDepth(
     isTimedFetchOtaReloadQuiesced();
 
   const closeDepthSocket = (sendUnsubscribe = true): void => {
+    clearReconnectTimer();
     wsGeneration += 1;
     const current = ws;
     ws = null;
@@ -598,8 +609,24 @@ export function subscribeOrderBookDepth(
     }
   };
 
+  const scheduleReconnect = (): void => {
+    if (reconnectTimer || !active || isLifecycleSuspended()) return;
+    if (identity && !isActiveBrokerSessionCurrent(identity)) return;
+    const delayMs = resolveFullJitterBackoffMs({
+      attempt: reconnectAttempts,
+      baseMs: 1_000,
+      capMs: 30_000,
+    });
+    reconnectAttempts += 1;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      openDepthSocket();
+    }, delayMs);
+  };
+
   const openDepthSocket = (): void => {
     if (!active || isLifecycleSuspended() || ws) return;
+    clearReconnectTimer();
     const generation = ++wsGeneration;
     void resolveWsUrl()
       .then((wsUrl) => {
@@ -639,7 +666,10 @@ export function subscribeOrderBookDepth(
             const msgType = typeof msg.type === 'string' ? msg.type.trim().toLowerCase() : '';
             if (!channelMatches && msgType !== 'depth') return;
             const book = normalizeOrderBookPayload(msg.data ?? msg, cleanSymbol, maxLevels, 'ws');
-            if (book && book.symbol === cleanSymbol) callbacks.onSnapshot(book);
+            if (book && book.symbol === cleanSymbol) {
+              reconnectAttempts = 0;
+              callbacks.onSnapshot(book);
+            }
           } catch {
             // Ignore non-JSON or unrelated frames.
           }
@@ -647,6 +677,9 @@ export function subscribeOrderBookDepth(
         socket.onclose = () => {
           if (ws === socket) {
             ws = null;
+            if (active && !isLifecycleSuspended()) {
+              scheduleReconnect();
+            }
           }
         };
         socket.onerror = () => {
@@ -654,7 +687,10 @@ export function subscribeOrderBookDepth(
         };
       })
       .catch(() => {
-        // REST / 501 status remains authoritative if WS fails.
+        // REST / 501 status remains authoritative if WS fails; retry WS with backoff while active.
+        if (active && !isLifecycleSuspended() && !ws && generation === wsGeneration) {
+          scheduleReconnect();
+        }
       });
   };
 
@@ -669,6 +705,8 @@ export function subscribeOrderBookDepth(
     if (nextState === 'active') {
       const wasBackground = isBackground;
       isBackground = false;
+      reconnectAttempts = 0;
+      clearReconnectTimer();
       if (wasBackground || !ws) {
         openDepthSocket();
       }

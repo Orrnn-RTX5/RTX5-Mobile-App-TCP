@@ -54,6 +54,9 @@ type InstrumentCacheEntry = Readonly<{
 // All saved lists. Map: session label -> saved list.
 const instrumentCaches = new Map<string, InstrumentCacheEntry>();
 
+// Single-flight coalescing map: concurrent cold lookups for the same session share one GET /instruments.
+const inFlightInstrumentFetches = new Map<string, Promise<readonly string[]>>();
+
 // A saved list is used for 5 minutes (5 x 60 x 1000 ms). After that it is downloaded again.
 const INSTRUMENT_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -91,73 +94,89 @@ async function fetchInstrumentsCached(cacheNamespace: string): Promise<readonly 
   // Yes: use it, no download is needed.
   if (currentEntry) return currentEntry.symbols;
 
-  try {
-    // Download the instrument list.
-    const result = await fetchInstrumentCatalogResponse(cacheNamespace);
-
-    // The download worked:
-    if (result.ok) {
-      // read the answer, but only if it still belongs to this session. The function below gets the
-      // data:
-      return commitApiJson(result, cacheNamespace, (data) => {
-      // The answer can be an object...
-      const record = data && typeof data === 'object' && !Array.isArray(data)
-        ? data as Record<string, unknown>
-        : null;
-
-      // ...with the list in its "instruments" field, or the answer is the list itself. Anything
-      // else counts as an empty list.
-      const list: unknown[] = Array.isArray(data)
-        ? data
-        : Array.isArray(record?.instruments)
-          ? record.instruments
-          : [];
-
-      // Take the symbol name of each item. An item can be the name itself (text) or an object with
-      // a "symbol" field. Empty values are dropped.
-      const symbols = list
-        .map((it) => (
-          typeof it === 'string'
-            ? it
-            : it && typeof it === 'object' && !Array.isArray(it)
-              ? (it as Record<string, unknown>).symbol
-              : undefined
-        ))
-        .filter((s): s is string => typeof s === 'string' && s.length > 0);
-
-        // Build the saved entry: the names without duplicates, and the time. Both are frozen
-        // (read-only).
-        const entry = Object.freeze({
-          symbols: Object.freeze(Array.from(new Set(symbols))),
-          cachedAt: Date.now(),
-        });
-
-        // Save it for this session...
-        instrumentCaches.set(cacheNamespace, entry);
-
-        // ...and return the names.
-        return entry.symbols;
-      });
-    }
-  } catch (err) {
-    // The download failed (for example the phone is offline):
-    // Never turn an epoch mismatch into a symbol fallback for a new broker.
-    // This line throws an error when the session changed in the meantime. So a failed download
-    // never mixes two sessions.
-    getCurrentCacheEntry(cacheNamespace);
-
-    // Expected when offline; the caller falls back to the raw symbol.
-    // In development builds only, write a short log line. Private values are hidden.
-    if (typeof __DEV__ !== 'undefined' && __DEV__) {
-      console.log(
-        '[RTX5 Order] instruments fetch failed:',
-        redactSensitiveString(err instanceof Error ? err.message : String(err ?? 'Unknown error')),
-      );
-    }
+  const existingInFlight = inFlightInstrumentFetches.get(cacheNamespace);
+  if (existingInFlight) {
+    return existingInFlight;
   }
 
-  // Return the saved list (if it is still fresh), otherwise an empty list.
-  return getCurrentCacheEntry(cacheNamespace)?.symbols ?? [];
+  const fetchPromise = (async (): Promise<readonly string[]> => {
+    try {
+      // Download the instrument list.
+      const result = await fetchInstrumentCatalogResponse(cacheNamespace);
+
+      // The download worked:
+      if (result.ok) {
+        // read the answer, but only if it still belongs to this session. The function below gets the
+        // data:
+        return commitApiJson(result, cacheNamespace, (data) => {
+        // The answer can be an object...
+        const record = data && typeof data === 'object' && !Array.isArray(data)
+          ? data as Record<string, unknown>
+          : null;
+
+        // ...with the list in its "instruments" field, or the answer is the list itself. Anything
+        // else counts as an empty list.
+        const list: unknown[] = Array.isArray(data)
+          ? data
+          : Array.isArray(record?.instruments)
+            ? record.instruments
+            : [];
+
+        // Take the symbol name of each item. An item can be the name itself (text) or an object with
+        // a "symbol" field. Empty values are dropped.
+        const symbols = list
+          .map((it) => (
+            typeof it === 'string'
+              ? it
+              : it && typeof it === 'object' && !Array.isArray(it)
+                ? (it as Record<string, unknown>).symbol
+                : undefined
+          ))
+          .filter((s): s is string => typeof s === 'string' && s.length > 0);
+
+          // Build the saved entry: the names without duplicates, and the time. Both are frozen
+          // (read-only).
+          const entry = Object.freeze({
+            symbols: Object.freeze(Array.from(new Set(symbols))),
+            cachedAt: Date.now(),
+          });
+
+          // Save it for this session...
+          instrumentCaches.set(cacheNamespace, entry);
+
+          // ...and return the names.
+          return entry.symbols;
+        });
+      }
+    } catch (err) {
+      // The download failed (for example the phone is offline):
+      // Never turn an epoch mismatch into a symbol fallback for a new broker.
+      // This line throws an error when the session changed in the meantime. So a failed download
+      // never mixes two sessions.
+      getCurrentCacheEntry(cacheNamespace);
+
+      // Expected when offline; the caller falls back to the raw symbol.
+      // In development builds only, write a short log line. Private values are hidden.
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.log(
+          '[RTX5 Order] instruments fetch failed:',
+          redactSensitiveString(err instanceof Error ? err.message : String(err ?? 'Unknown error')),
+        );
+      }
+    }
+
+    // Return the saved list (if it is still fresh), otherwise an empty list.
+    return getCurrentCacheEntry(cacheNamespace)?.symbols ?? [];
+  })();
+
+  inFlightInstrumentFetches.set(cacheNamespace, fetchPromise);
+  try {
+    return await fetchPromise;
+  } finally {
+    if (inFlightInstrumentFetches.get(cacheNamespace) === fetchPromise) {
+      inFlightInstrumentFetches.delete(cacheNamespace);
+    }
+  }
 }
 
 // Finds the broker's spelling of a symbol in a list of names. Returns null when there is none.
@@ -240,6 +259,7 @@ export async function resolveBrokerSymbol(
 
 // Forgets all saved lists. It is called when the login session changes, and by tests.
 export function resetBrokerSymbolResolverCache(): void {
-  // Clear all per-session instrument catalog cache entries.
+  // Clear all per-session instrument catalog cache entries and in-flight coalescers.
   instrumentCaches.clear();
+  inFlightInstrumentFetches.clear();
 }

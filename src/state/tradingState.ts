@@ -18,7 +18,7 @@
 // ============================================================================
 
 import { create } from 'zustand';
-import { installAndroidKeyboardGlideCoalescedSubscribe } from './storeBurstCoalescer';
+import { installBurstCoalescedSubscribe, type BurstCoalescedSubscribeController } from './storeBurstCoalescer';
 import type { QuoteItem } from '../domain/tradingModels';
 import type { Candle } from '../domain/candles/core/candleTypes';
 import {
@@ -125,9 +125,11 @@ type TradingState = {
 };
 
 
+let tradingBurstCoalescer: BurstCoalescedSubscribeController | null = null;
+
 // UI: Global reactive market-data store consumed by Quotes, Chart, and Trade screens.
 export const useTradingState = create<TradingState>((set, _get, api) => (
-  installAndroidKeyboardGlideCoalescedSubscribe(api),
+  tradingBurstCoalescer = installBurstCoalescedSubscribe(api, { fallbackMs: 50, minNotifyIntervalMs: 0 }),
   {
     quotes: {},
     tickCount: 0,
@@ -415,20 +417,24 @@ export const useTradingState = create<TradingState>((set, _get, api) => (
       }),
 
     // Clears live quotes and tick counter without discarding cached candles or account summary.
-    resetQuoteMarketData: () =>
+    resetQuoteMarketData: () => {
+      tradingBurstCoalescer?.reset();
       set({
         quotes: {},
         tickCount: 0,
-      }),
+      });
+    },
 
     // Atomically resets all quotes, candles, account summary, and tick counter on logout/account switch.
-    resetSessionMarketData: () =>
+    resetSessionMarketData: () => {
+      tradingBurstCoalescer?.reset();
       set({
         quotes: {},
         candles: {},
         account: null,
         tickCount: 0,
-      }),
+      });
+    },
 
   }
 ));

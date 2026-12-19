@@ -287,6 +287,7 @@ const loadNetworkQualitySafe = (): LazyNetworkQualityModule | null => {
 type LazyApiLatencyModule = {
   isTimedFetchBackgroundSuspended?: () => boolean;
   isTimedFetchOtaReloadQuiesced?: () => boolean;
+  subscribeTimedFetchLifecycle?: (listener: () => void) => () => void;
 };
 
 const loadApiLatencySafe = (): LazyApiLatencyModule | null => {
@@ -673,7 +674,12 @@ class BrokerRealtimeService {
 
   // Lazy NetInfo listener waiting for connectivity to return while offline.
   private netInfoUnsubscribe: (() => void) | null = null;
+  private netInfoIdentityKey: string | null = null;
   private isCheckingNetworkForReconnect = false;
+
+  // True when subscribe() was deferred during a transient iOS `inactive` suspension
+  // so it flushes immediately once lifecycle suspension lifts.
+  private needsSubscribeOnResume = false;
 
   // A timer that checks, 10 seconds after the open, if the line is healthy.
   private stableConnectionTimer: ReturnType<typeof setTimeout> | null = null;
@@ -777,6 +783,14 @@ class BrokerRealtimeService {
   /** Set when credentials rotate while a URL resolution is in flight. */
   private pendingCredentialCycle = false;
 
+  // Stored disposer for constructor's active-broker-session subscription so
+  // HMR or explicit destroy() can detach it cleanly without leaking listeners.
+  private sessionSubscription: (() => void) | null = null;
+
+  // Stored disposer for timedFetch lifecycle subscription so transient iOS
+  // `inactive` / OTA quiesce lifts recover deferred dials, subscriptions, and 0x3A.
+  private timedFetchLifecycleSubscription: (() => void) | null = null;
+
   // -------------------------------------------------------------------------
   // SECTION 6.2: CREATE THE ONE OBJECT AND LISTEN FOR TOKEN RENEWALS
   // -------------------------------------------------------------------------
@@ -785,7 +799,7 @@ class BrokerRealtimeService {
   // It starts listening to changes of the active broker session.
   private constructor() {
     // This callback runs on every change of the active session.
-    subscribeActiveBrokerSession((event) => {
+    this.sessionSubscription = subscribeActiveBrokerSession((event) => {
       // /ws/v2 authenticates only at upgrade time and never re-checks the
       // token. brokerApi's refresh path commits every rotated token through
       // updateActiveBrokerSessionCredentials(), which emits
@@ -807,6 +821,90 @@ class BrokerRealtimeService {
       // Close the socket and open it again with the new token.
       this.reconnect();
     });
+
+    // Recover any deferred reconnect, subscription, heartbeat, or 0x3A fast-lane
+    // stream when a transient iOS `inactive` (Control Center, Face ID, call,
+    // notification banner) or OTA quiesce gate lifts without a full background transition.
+    this.timedFetchLifecycleSubscription =
+      loadApiLatencySafe()?.subscribeTimedFetchLifecycle?.(() => {
+        this.handleTimedFetchLifecycleChange();
+      }) ?? null;
+  }
+
+  /** Detaches constructor subscriptions and tears down the socket (for HMR/tests). */
+  destroy(): void {
+    this.sessionSubscription?.();
+    this.sessionSubscription = null;
+    this.timedFetchLifecycleSubscription?.();
+    this.timedFetchLifecycleSubscription = null;
+    this.disconnect();
+  }
+
+  private getIdentityKey(identity: ActiveBrokerSessionIdentity): string {
+    return `${identity.brokerId}:${identity.accountLogin}:${identity.sessionEpoch}`;
+  }
+
+  private syncBinaryTradeEventsForIdentity(identity: ActiveBrokerSessionIdentity): void {
+    const ownerStamp = this.resolveEventOwnerStamp(identity) ?? captureActiveBrokerSessionOwnerStamp();
+    if (
+      ownerStamp &&
+      ownerStamp.brokerId === identity.brokerId &&
+      ownerStamp.accountLogin === identity.accountLogin &&
+      ownerStamp.sessionEpoch === identity.sessionEpoch &&
+      isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
+    ) {
+      this.syncBinaryTradeEvents(identity, ownerStamp);
+    }
+  }
+
+  private handleTimedFetchLifecycleChange(): void {
+    if (
+      isBrokerRealtimeLifecycleSuspended(this.isSuspended) ||
+      !this.shouldReconnect ||
+      this.isSuspended ||
+      AppState.currentState !== 'active'
+    ) {
+      return;
+    }
+
+    const identity = this.resolveIdentity();
+    if (!identity || !isActiveBrokerSessionCurrent(identity)) {
+      return;
+    }
+
+    this.activeChannels = this.resolveChannels(identity);
+    this.syncBinaryTradeEventsForIdentity(identity);
+
+    if (
+      this.ws?.readyState === WebSocket.OPEN &&
+      sameIdentity(this.activeIdentity, identity)
+    ) {
+      if (this.needsSubscribeOnResume) {
+        this.subscribe(identity);
+        this.send({ action: 'ping' });
+      }
+      if (!this.heartbeatInterval) {
+        this.startHeartbeat(identity);
+      }
+      return;
+    }
+
+    if (
+      this.ws?.readyState === WebSocket.CONNECTING &&
+      sameIdentity(this.activeIdentity, identity)
+    ) {
+      return;
+    }
+
+    if (
+      !this.isOpening &&
+      !this.reconnectTimer &&
+      !this.isCheckingNetworkForReconnect &&
+      !loadNetworkQualitySafe()?.isLinkDownNetwork?.()
+    ) {
+      this.clearNetInfoListener();
+      void this.open(identity);
+    }
   }
 
   // Gives back the single shared object. It is created on the first call.
@@ -846,18 +944,14 @@ class BrokerRealtimeService {
       return;
     }
 
+    // Drop any offline NetInfo listener bound to a superseded broker/account identity.
+    if (this.netInfoUnsubscribe && this.netInfoIdentityKey !== this.getIdentityKey(identity)) {
+      this.clearNetInfoListener();
+    }
+
     // Bind parallel 0x3A binary trade events right away so cross-device pushes
     // remain active while /ws/v2 connects or reconnects.
-    const ownerStamp = captureActiveBrokerSessionOwnerStamp();
-    if (
-      ownerStamp &&
-      ownerStamp.brokerId === identity.brokerId &&
-      ownerStamp.accountLogin === identity.accountLogin &&
-      ownerStamp.sessionEpoch === identity.sessionEpoch &&
-      isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
-    ) {
-      this.syncBinaryTradeEvents(identity, ownerStamp);
-    }
+    this.syncBinaryTradeEventsForIdentity(identity);
 
     // A socket is already open or opening.
     if (this.ws?.readyState === WebSocket.OPEN || this.ws?.readyState === WebSocket.CONNECTING) {
@@ -926,6 +1020,8 @@ class BrokerRealtimeService {
 
     // Start the retry counter from zero for the next login.
     this.reconnectAttempts = 0;
+    this.pendingCredentialCycle = false;
+    this.needsSubscribeOnResume = false;
 
     // Forget the channels.
     this.activeChannels = [];
@@ -993,6 +1089,10 @@ class BrokerRealtimeService {
 
     // Make the channel list for this account.
     this.activeChannels = this.resolveChannels(identity);
+
+    // Immediately re-bind the parallel 0x3A binary trade fast lane (matching connect())
+    // so cross-device closes resume right away while /ws/v2 handshakes.
+    this.syncBinaryTradeEventsForIdentity(identity);
 
     // Open a new socket for this session.
     void this.open(identity);
@@ -1064,6 +1164,20 @@ class BrokerRealtimeService {
         return;
       }
 
+      // Re-verify readyState/identity after awaiting URL resolution so concurrent
+      // resume/session-event dials can never double-open or overwrite a live socket.
+      if (
+        (this.ws?.readyState === WebSocket.OPEN || this.ws?.readyState === WebSocket.CONNECTING) &&
+        sameIdentity(this.activeIdentity, identity) &&
+        sameOwnerStamp(this.activeOwnerStamp, ownerStamp)
+      ) {
+        this.subscribe(identity);
+        return;
+      }
+      if (this.ws) {
+        this.teardownSocket();
+      }
+
       // Open the new socket through the Origin-safe native factory.
       const socket = createFeedWebSocket(wsUrl, Platform.OS);
 
@@ -1087,7 +1201,11 @@ class BrokerRealtimeService {
           !isActiveBrokerSessionCurrent(identity) ||
           !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
         ) {
-          socket.close();
+          try {
+            socket.close();
+          } catch {
+            // Ignore close errors on superseded socket.
+          }
           return;
         }
 
@@ -1199,6 +1317,7 @@ class BrokerRealtimeService {
         // Reset the health counters.
         this.connectedAt = 0;
         this.acceptedPayloadCount = 0;
+        this.needsSubscribeOnResume = false;
 
         const telemetry = useConnectionTelemetryStore.getState();
         telemetry.resetWsLatency();
@@ -1279,6 +1398,15 @@ class BrokerRealtimeService {
     ) {
       return;
     }
+
+    // Defer channel subscriptions if socket.onopen or connect() ran during a
+    // transient iOS `inactive` / OTA suspension so they flush as soon as suspension lifts.
+    if (isBrokerRealtimeLifecycleSuspended(this.isSuspended)) {
+      this.needsSubscribeOnResume = true;
+      return;
+    }
+
+    this.needsSubscribeOnResume = false;
 
     // One message for each channel. The server wants one channel per message.
     this.activeChannels.forEach((channel) => {
@@ -1407,8 +1535,8 @@ class BrokerRealtimeService {
 
     // ---- LIVE BROKER INSTRUMENT CATALOGUE CHANGE (`catalogue`) ----
     if (channel === 'catalogue' || eventName === 'instrument.catalogue.changed') {
-      const owner = this.activeOwnerStamp;
-      if (owner && isActiveBrokerSessionOwnerStampCurrent(owner)) {
+      const owner = this.resolveEventOwnerStamp(identity);
+      if (owner) {
         void invalidateSessionQueryRoots(appQueryClient, owner.cacheNamespace, [
           'instruments',
           'instrumentMeta',
@@ -1419,8 +1547,8 @@ class BrokerRealtimeService {
 
     // ---- ACCOUNT LIFECYCLE STATUS CHANGE (`account_status_changed`) ----
     if (eventName === 'account.status.changed') {
-      const owner = this.activeOwnerStamp;
-      if (owner && isActiveBrokerSessionOwnerStampCurrent(owner)) {
+      const owner = this.resolveEventOwnerStamp(identity);
+      if (owner) {
         void invalidateSessionQueryRoots(appQueryClient, owner.cacheNamespace, [
           'accountSummary',
           'accounts',
@@ -1780,10 +1908,11 @@ class BrokerRealtimeService {
         }
       }
 
-      // Reconcile authoritative state from REST.
-      this.schedulePositionsReconciliation(identity);
+      // Reconcile authoritative state from REST (urgent for partial closes, routine otherwise).
       if (positionEventKind === 'partial_close') {
         this.scheduleUrgentPositionsReconciliation(identity);
+      } else {
+        this.schedulePositionsReconciliation(identity);
       }
 
       // And mark the related cached lists as old.
@@ -1960,7 +2089,7 @@ class BrokerRealtimeService {
         });
         // Server already confirmed this close: immediately allow the companion post-close
         // WS `metrics_update` frame to clear the shield and commit exact account figures.
-        markOptimisticCloseConfirmed([ticket], {
+        markOptimisticCloseConfirmed?.([ticket], {
           expectedFlat: remainingPositions.length === 0,
         });
       }
@@ -2060,7 +2189,7 @@ class BrokerRealtimeService {
         remainingTotalSwap,
         ticketIds: [terminalEvent.ticket],
       });
-      markOptimisticCloseConfirmed([terminalEvent.ticket], {
+      markOptimisticCloseConfirmed?.([terminalEvent.ticket], {
         expectedFlat: remainingPositions.length === 0,
       });
     }
@@ -2121,18 +2250,20 @@ class BrokerRealtimeService {
       eventName || normalizeEventName(envelope?.event ?? envelope?.type ?? envelope?.action),
     );
 
+    // Does any accepted row say "this position is finished"?
+    const hasTerminalPosition = acceptedRows.some(isTerminalPositionUpdate);
+
     // Some rows were rejected, or a position was opened/modified remotely or
-    // carries changed SL/TP protection hints: plan a coalesced REST reload.
+    // carries changed SL/TP protection hints: plan a coalesced REST reload
+    // (skip when a terminal row below already schedules an urgent reconcile).
     if (
-      rejectedRows > 0 ||
-      positionEventKind === 'upsert' ||
-      hintTickets.length > 0
+      !hasTerminalPosition &&
+      (rejectedRows > 0 ||
+        positionEventKind === 'upsert' ||
+        hintTickets.length > 0)
     ) {
       this.schedulePositionsReconciliation(identity);
     }
-
-    // Does any accepted row say "this position is finished"?
-    const hasTerminalPosition = acceptedRows.some(isTerminalPositionUpdate);
 
     // Yes: immediately tombstone/remove each closed row BEFORE stripping status
     // fields so closed positions disappear in 0ms and can never be resurrected
@@ -2148,7 +2279,6 @@ class BrokerRealtimeService {
         }
       }
 
-      this.schedulePositionsReconciliation(identity);
       this.scheduleUrgentPositionsReconciliation(identity);
       this.scheduleHistoryQueryInvalidation(identity);
     } else if (rowsReduceKnownPositions(acceptedRows, positionsState.positions)) {
@@ -2227,23 +2357,22 @@ class BrokerRealtimeService {
           }
         }
 
-        this.schedulePositionsReconciliation(identity);
         this.scheduleUrgentPositionsReconciliation(identity);
         this.scheduleHistoryQueryInvalidation(identity);
       } else {
-        if (rowsReduceKnownPositions(acceptedRows, positionsState.positions)) {
-          // Not finished, but the row shows that volume left a known position.
-          // A partial close or netting reduction: closed history gained a record.
-          // So plan a reload of all history.
-          this.scheduleHistoryQueryInvalidation(identity);
-        }
-
         if (
           positionEventKind === 'upsert' ||
           hintTickets.length > 0
         ) {
           // Unversioned socket rows strip SL/TP; reconcile authoritative protection/fields from REST.
           this.schedulePositionsReconciliation(identity);
+        }
+
+        if (rowsReduceKnownPositions(acceptedRows, positionsState.positions)) {
+          // Not finished, but the row shows that volume left a known position.
+          // A partial close or netting reduction: closed history gained a record.
+          // So plan a reload of all history.
+          this.scheduleHistoryQueryInvalidation(identity);
         }
       }
 
@@ -2369,7 +2498,6 @@ class BrokerRealtimeService {
       notifyModifyPositionSocketHint(removedTickets, identity.accountLogin);
     }
 
-    this.schedulePositionsReconciliation(identity);
     this.scheduleUrgentPositionsReconciliation(identity);
     this.invalidateLifecycleQueryRoots(identity);
     return true;
@@ -2526,6 +2654,11 @@ class BrokerRealtimeService {
       !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
     ) {
       return;
+    }
+
+    if (this.positionsReconcileTimer) {
+      clearTimeout(this.positionsReconcileTimer);
+      this.positionsReconcileTimer = null;
     }
 
     if (
@@ -3243,8 +3376,12 @@ class BrokerRealtimeService {
   }
 
   private attachNetInfoReconnectListener(identity: ActiveBrokerSessionIdentity): void {
+    const nextIdentityKey = this.getIdentityKey(identity);
     if (this.netInfoUnsubscribe) {
-      return;
+      if (this.netInfoIdentityKey === nextIdentityKey) {
+        return;
+      }
+      this.clearNetInfoListener();
     }
 
     const netInfo = loadNetInfoSafe();
@@ -3252,6 +3389,7 @@ class BrokerRealtimeService {
       return;
     }
 
+    this.netInfoIdentityKey = nextIdentityKey;
     this.netInfoUnsubscribe = netInfo.addEventListener((nextState) => {
       loadNetworkQualitySafe()?.updateNetworkQualityFromNetInfo?.(nextState);
       if (
@@ -3272,6 +3410,7 @@ class BrokerRealtimeService {
 
   private clearNetInfoListener(): void {
     this.isCheckingNetworkForReconnect = false;
+    this.netInfoIdentityKey = null;
     if (this.netInfoUnsubscribe) {
       try {
         this.netInfoUnsubscribe();
@@ -3307,6 +3446,7 @@ class BrokerRealtimeService {
     // Reset the health counters.
     this.connectedAt = 0;
     this.acceptedPayloadCount = 0;
+    this.needsSubscribeOnResume = false;
 
     // Stop the ping and the health timer.
     this.stopHeartbeat();
@@ -3325,7 +3465,11 @@ class BrokerRealtimeService {
     socket.onclose = null;
 
     // Now really close the connection.
-    socket.close();
+    try {
+      socket.close();
+    } catch {
+      // Ignore close errors on already-closing sockets.
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -3344,6 +3488,16 @@ class BrokerRealtimeService {
 
     // Run the code below again and again on the adaptive heartbeat cadence.
     this.heartbeatInterval = setInterval(() => {
+      // On transient iOS `inactive` (Face ID, notification banner, incoming call, Control Center),
+      // skip this single ping tick without killing `this.heartbeatInterval`.
+      const isHardSuspended =
+        this.isSuspended ||
+        AppState.currentState === 'background' ||
+        Boolean(loadApiLatencySafe()?.isTimedFetchOtaReloadQuiesced?.());
+      if (!isHardSuspended && isBrokerRealtimeLifecycleSuspended(false)) {
+        return;
+      }
+
       // Never write heartbeat pings onto a loopback/remote socket while background-suspended
       // or OTA-quiesced (protects iOS against reclaimed-socket SIGPIPE if lifecycle lags).
       if (isBrokerRealtimeLifecycleSuspended(this.isSuspended)) {
@@ -3473,12 +3627,18 @@ class BrokerRealtimeService {
         this.lastPingSentAt = pingTime;
         this.lastPingStartedAt = startedAt;
         this.clearPongTimeout();
-        socket.send(JSON.stringify({
-          action: 'ping',
-          type: 'ping',
-          request_id: pingTime,
-          timestamp: pingTime,
-        }));
+        try {
+          socket.send(JSON.stringify({
+            action: 'ping',
+            type: 'ping',
+            request_id: pingTime,
+            timestamp: pingTime,
+          }));
+        } catch {
+          this.lastPingSentAt = 0;
+          this.lastPingStartedAt = 0;
+          return;
+        }
         const pongTimeoutMs = loadNetworkQualitySafe()?.isLowBandwidthNetwork?.()
           ? Math.max(WS_PONG_TIMEOUT_MS, HEARTBEAT_PONG_TIMEOUT_LOW_BANDWIDTH_MS)
           : WS_PONG_TIMEOUT_MS;
@@ -3501,7 +3661,11 @@ class BrokerRealtimeService {
         return;
       }
 
-      this.ws.send(JSON.stringify(message));
+      try {
+        this.ws.send(JSON.stringify(message));
+      } catch {
+        // Ignore send errors on closing/broken sockets; onclose drives recovery.
+      }
     }
   }
 
@@ -3527,6 +3691,8 @@ class BrokerRealtimeService {
 
     // Start the retry counter from zero for the next login.
     this.reconnectAttempts = 0;
+    this.pendingCredentialCycle = false;
+    this.needsSubscribeOnResume = false;
 
     // Forget the channels and the session.
     this.activeChannels = [];

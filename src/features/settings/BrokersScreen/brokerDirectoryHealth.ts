@@ -33,8 +33,8 @@ export type BrokerDirectoryHealthResult = Readonly<{
 // Directory badges are informational snapshots, not durable feed state. Probe
 // at a conservative foreground cadence and independently expire each result so
 // a stalled request can never leave an old healthy badge on screen forever.
-export const BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS = 30_000;
-export const BROKER_DIRECTORY_HEALTH_RESULT_MAX_AGE_MS = 45_000;
+export const BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS = 60_000;
+export const BROKER_DIRECTORY_HEALTH_RESULT_MAX_AGE_MS = 90_000;
 
 const RESULT: Record<BrokerDirectoryHealthState, BrokerDirectoryHealthResult> = {
   healthy: Object.freeze({ state: 'healthy', label: 'Market data available' }),

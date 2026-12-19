@@ -2,7 +2,7 @@
  * FILE: scripts/run-all-tests.js
  *
  * WHAT THIS SCRIPT DOES (in simple words):
- *   Discovers every `*.test.ts` file under `src/` and `tests/` and executes
+ *   Discovers every `*.test.ts` and `*.test.tsx` file under `src/` and `tests/` and executes
  *   them through Node's built-in test runner powered by `tsx` (TypeScript
  *   executor) in batches of 24 files at a time.
  *   Batching keeps Windows command lines short and isolates memory usage across
@@ -23,7 +23,7 @@ const PROJECT_ROOT = process.cwd();
 const TEST_ROOTS = ['src', 'tests'];
 const BATCH_SIZE = 24;
 
-// Recursively scans `directory` and appends project-relative paths of all `*.test.ts` files to `output`.
+// Recursively scans `directory` and appends project-relative paths of all `*.test.ts` / `*.test.tsx` files to `output`.
 const collectTests = (directory, output) => {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const absolutePath = join(directory, entry.name);
@@ -31,7 +31,7 @@ const collectTests = (directory, output) => {
       collectTests(absolutePath, output);
       continue;
     }
-    if (entry.isFile() && entry.name.endsWith('.test.ts')) {
+    if (entry.isFile() && (entry.name.endsWith('.test.ts') || entry.name.endsWith('.test.tsx'))) {
       output.push(relative(PROJECT_ROOT, absolutePath));
     }
   }

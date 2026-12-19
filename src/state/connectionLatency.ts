@@ -849,19 +849,27 @@ const syncPollingLifecycle = (): void => {
 
 // Keep `useConnectionTelemetryStore.isOnline` synchronized globally across ALL tabs
 // (Trade, History, Settings, Login), not only when Quotes or Chart mounts `useTcpStatusPoller`.
-subscribeNetworkQuality((snapshot) => {
-  if (lastObservedNetworkQualityOnline === snapshot.isOnline) {
+let networkQualityUnsubscribe: (() => void) | null = null;
+const ensureNetworkQualitySubscription = (): void => {
+  if (networkQualityUnsubscribe) {
     return;
   }
-  lastObservedNetworkQualityOnline = snapshot.isOnline;
-  if (useConnectionTelemetryStore.getState().isOnline !== snapshot.isOnline) {
-    useConnectionTelemetryStore.getState().setOnline(snapshot.isOnline);
-    syncPollingLifecycle();
-    syncGatewaySnapshotFromTelemetry();
-  }
-});
+  networkQualityUnsubscribe = subscribeNetworkQuality((snapshot) => {
+    if (lastObservedNetworkQualityOnline === snapshot.isOnline) {
+      return;
+    }
+    lastObservedNetworkQualityOnline = snapshot.isOnline;
+    if (useConnectionTelemetryStore.getState().isOnline !== snapshot.isOnline) {
+      useConnectionTelemetryStore.getState().setOnline(snapshot.isOnline);
+      syncPollingLifecycle();
+      syncGatewaySnapshotFromTelemetry();
+    }
+  });
+};
+ensureNetworkQualitySubscription();
 
 const ensureRuntimeSubscriptions = (): void => {
+  ensureNetworkQualitySubscription();
   if (runtimeSubscriptionsBound) {
     return;
   }
@@ -978,6 +986,15 @@ export function __resetConnectionLatencyForTests(): void {
   }
   runtimeUnsubscribers = [];
   runtimeSubscriptionsBound = false;
+  if (networkQualityUnsubscribe) {
+    try {
+      networkQualityUnsubscribe();
+    } catch {
+      // Ignore cleanup errors during test teardown.
+    }
+    networkQualityUnsubscribe = null;
+  }
+  ensureNetworkQualitySubscription();
   probeGeneration += 1;
   lastExternalStatusFallbackAt = 0;
   lastReportedWsLatencyMeasuredAt = 0;

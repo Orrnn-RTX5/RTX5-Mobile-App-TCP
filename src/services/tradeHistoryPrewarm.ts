@@ -149,10 +149,23 @@ const pruneExpiredPrewarmSessions = (now: number): void => {
   }
 };
 
-/** Clears speculative trade history prewarm cooldown state (called on logout/teardown and tests). */
+// Tracks namespaces whose disk trade-history snapshot has already been hydrated in this session
+// so bootstrap + prewarm never read and parse the same JSON blob twice.
+const hydratedDiskSnapshotNamespaces = new Set<string>();
+
+/** Clears speculative trade history prewarm cooldown state and pending write timers (called on logout/teardown and tests). */
 export function clearTradeHistoryPrewarmState(): void {
   inFlightPrewarmBySession.clear();
   completedPrewarmBySession.clear();
+  hydratedDiskSnapshotNamespaces.clear();
+  for (const entry of pendingTradeHistoryWrites.values()) {
+    if (entry.timer !== null) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    entry.resolve();
+  }
+  pendingTradeHistoryWrites.clear();
 }
 
 export const __resetTradeHistoryPrewarmForTests = clearTradeHistoryPrewarmState;
@@ -167,12 +180,21 @@ type PendingTradeHistoryPatch = {
   provenance: ActiveBrokerSessionProvenance;
   patch: Partial<Pick<PersistedTradeHistorySnapshot, 'closedPositions' | 'deals' | 'dealsComplete' | 'orders'>>;
   timer: ReturnType<typeof setTimeout> | null;
+  resolve: () => void;
 };
 
 const pendingTradeHistoryWrites = new Map<string, PendingTradeHistoryPatch>();
 let tradeHistoryWriteQueue: Promise<void> = Promise.resolve();
 
-// Prunes older account snapshots beyond `MAX_PERSISTED_TRADE_HISTORY_ACCOUNTS`, preserving `keepKey`.
+const extractSavedAtTimestamp = (raw: string | null | undefined): number => {
+  if (!raw) return 0;
+  const match = /"savedAt"\s*:\s*(\d+)/.exec(raw);
+  if (!match) return 0;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+// Prunes oldest account snapshots beyond `MAX_PERSISTED_TRADE_HISTORY_ACCOUNTS` (LRU by `savedAt`), preserving `keepKey`.
 async function pruneExcessTradeHistorySnapshots(keepKey: string): Promise<void> {
   try {
     const allKeys = await AsyncStorage.getAllKeys();
@@ -181,7 +203,24 @@ async function pruneExcessTradeHistorySnapshots(keepKey: string): Promise<void> 
     const removable = historyKeys.filter((k) => k !== keepKey);
     const excessCount = historyKeys.length - MAX_PERSISTED_TRADE_HISTORY_ACCOUNTS;
     if (excessCount <= 0 || removable.length === 0) return;
-    await AsyncStorage.multiRemove(removable.slice(0, excessCount));
+
+    let rankedRemovable = removable;
+    try {
+      const pairs: ReadonlyArray<readonly [string, string | null]> =
+        typeof AsyncStorage.multiGet === 'function'
+          ? await AsyncStorage.multiGet(removable)
+          : await Promise.all(
+              removable.map(async (k) => [k, await AsyncStorage.getItem(k)] as const),
+            );
+      rankedRemovable = pairs
+        .map(([k, raw]) => ({ key: k, savedAt: extractSavedAtTimestamp(raw) }))
+        .sort((a, b) => a.savedAt - b.savedAt)
+        .map((item) => item.key);
+    } catch {
+      // Fallback to default key order if reading timestamps fails.
+    }
+
+    await AsyncStorage.multiRemove(rankedRemovable.slice(0, excessCount));
   } catch {
     // Best-effort cleanup only.
   }
@@ -312,17 +351,26 @@ function persistTradeHistorySnapshot(
       provenance,
       patch: { ...patch },
       timer: null,
+      resolve,
     };
     entry.timer = setTimeout(() => {
+      entry.timer = null;
       pendingTradeHistoryWrites.delete(key);
       tradeHistoryWriteQueue = tradeHistoryWriteQueue
         .then(async () => {
           if (!isActiveBrokerSessionProvenanceCurrent(entry.provenance)) return;
-          const existingRaw = await AsyncStorage.getItem(key);
-          if (!isActiveBrokerSessionProvenanceCurrent(entry.provenance)) return;
-          const existing = existingRaw
-            ? (JSON.parse(existingRaw) as Partial<PersistedTradeHistorySnapshot>)
-            : null;
+          const hasAllThreeArrays =
+            entry.patch.closedPositions !== undefined &&
+            entry.patch.deals !== undefined &&
+            entry.patch.orders !== undefined;
+          let existing: Partial<PersistedTradeHistorySnapshot> | null = null;
+          if (!hasAllThreeArrays) {
+            const existingRaw = await AsyncStorage.getItem(key);
+            if (!isActiveBrokerSessionProvenanceCurrent(entry.provenance)) return;
+            existing = existingRaw
+              ? (JSON.parse(existingRaw) as Partial<PersistedTradeHistorySnapshot>)
+              : null;
+          }
 
           const next: PersistedTradeHistorySnapshot = {
             version: 1,
@@ -360,15 +408,20 @@ export function hydratePersistedTradeHistorySnapshot(
     return;
   }
 
+  if (hydratedDiskSnapshotNamespaces.has(cacheNamespace)) {
+    return;
+  }
+  hydratedDiskSnapshotNamespaces.add(cacheNamespace);
   void hydratePersistedTradeHistory(brokerId, accountLogin, cacheNamespace, provenance);
 }
 
-// Hydrates persisted trade history immediately and schedules background network prewarming for deals, closed positions, and orders.
+// Hydrates persisted trade history immediately (unless already hydrated in this session) and schedules background network prewarming for deals, closed positions, and orders.
 export function hydrateAndPrewarmTradeHistory(
   brokerId: string,
   accountLogin: string,
   cacheNamespace: string,
   provenance: ActiveBrokerSessionProvenance,
+  options?: { skipDiskHydrate?: boolean },
 ): void {
   const loginNum = Number(accountLogin);
   if (!brokerId || !accountLogin || !Number.isSafeInteger(loginNum) || loginNum <= 0) {
@@ -390,8 +443,11 @@ export function hydrateAndPrewarmTradeHistory(
     return;
   }
 
-  // Step 1: Always hydrate the persisted disk snapshot into QueryClient immediately (zero network I/O).
-  void hydratePersistedTradeHistory(brokerId, accountLogin, cacheNamespace, provenance);
+  // Step 1: Hydrate the persisted disk snapshot into QueryClient if bootstrap has not already done so.
+  if (options?.skipDiskHydrate !== true && !hydratedDiskSnapshotNamespaces.has(cacheNamespace)) {
+    hydratedDiskSnapshotNamespaces.add(cacheNamespace);
+    void hydratePersistedTradeHistory(brokerId, accountLogin, cacheNamespace, provenance);
+  }
 
   // Skip automatic speculative network prewarm on offline, low-bandwidth, or low-RAM devices;
   // HistoryScreen still fetches on demand whenever the user visits it.

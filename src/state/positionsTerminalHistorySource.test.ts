@@ -92,6 +92,6 @@ test('a terminal tombstone prevents an older REST positions response from resurr
 
   assert.match(
     refreshSource,
-    /const nextPositions = withoutOptimisticallyClosingPositions\(\s*buildMergedPositions\(latestState\.positions, positionsArray\),\s*\)/,
+    /const nextPositions = applyPartialCloseVolumeGuard\(\s*withoutOptimisticallyClosingPositions\(\s*buildMergedPositions\(latestState\.positions, positionsArray\),\s*\),\s*\)/,
   );
 });

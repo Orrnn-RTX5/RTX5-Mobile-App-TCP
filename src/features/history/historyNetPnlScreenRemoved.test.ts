@@ -30,8 +30,13 @@ test('the Net P/L pill on History shows the number and opens no screen', () => {
   assert.match(pill, /tone=\{netTone\}/);
   assert.doesNotMatch(pill, /onPress=/);
 
-  // Nothing in the History screen navigates to the removed screen.
-  assert.doesNotMatch(history, /handleNetPnlPress|net-pnl|router\.push/);
+  // Nothing in the History screen navigates to the removed Net P/L screen;
+  // any router.push on HistoryScreen targets only the date-filter route.
+  assert.doesNotMatch(history, /handleNetPnlPress|net-pnl|HistoryNetProfitLossScreen/);
+  const pushTargets = Array.from(history.matchAll(/router\.push\(([^)]+)\)/g), (match) => match[1].trim());
+  for (const target of pushTargets) {
+    assert.equal(target, "'/history/filter'", `unexpected HistoryScreen router.push target: ${target}`);
+  }
 });
 
 test('the Net Profit/Loss screen is gone and its route only shows the date filter', () => {

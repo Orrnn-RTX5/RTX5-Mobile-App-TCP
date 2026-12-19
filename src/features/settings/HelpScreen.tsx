@@ -185,6 +185,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
         ref={faqScrollRef}
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         style={styles.scroll}
         contentContainerStyle={[
           styles.content,

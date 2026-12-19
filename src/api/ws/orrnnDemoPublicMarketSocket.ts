@@ -50,7 +50,7 @@
 
 // AppState: tells if the app is on screen. Platform: tells which device kind
 // this is (android, ios or web).
-import { AppState, Platform } from 'react-native';
+import { AppState, type AppStateStatus, Platform } from 'react-native';
 
 // The one safe way to open a price feed socket (it fixes the Origin header).
 import { createFeedWebSocket } from './feedWebSocket';
@@ -69,6 +69,42 @@ import { isTimedFetchOtaReloadQuiesced } from '../../utils/apiLatency';
 // Pass on the type of a live candle listener, so other files can import it
 // from here.
 export type { OrrnnDemoPublicCandleListener } from './publicMarketSocketCore';
+
+/**
+ * Resolves the next visibility boolean for the public guest market socket on an
+ * `AppState` transition:
+ * - Android/other platforms: visible strictly when `nextState === 'active'`.
+ * - iOS:
+ *   - `any -> 'active'`: `true`
+ *   - `any -> 'background'`: `false`
+ *   - `'active' -> 'inactive'` (transient Face ID / Control Center / notification
+ *     overlay while already foreground-active): preserves `previousVisible` (`true`)
+ *     so live sockets are not torn down during brief system overlays.
+ *   - `'background' -> 'inactive'` (waking from OS suspension — `In Foreground: true,
+ *     Is Active: false`): stays `false` until `'active'` actually arrives so the
+ *     guest socket never restarts or dials `127.0.0.1:18404` before the Go bridge
+ *     finishes rebinding.
+ */
+export function resolvePublicMarketSocketVisibility(
+  nextState: AppStateStatus,
+  previousState: AppStateStatus | null | undefined,
+  previousVisible: boolean,
+  platformOs: string = Platform.OS,
+): boolean {
+  if (platformOs !== 'ios') {
+    return nextState === 'active';
+  }
+  if (nextState === 'active') {
+    return true;
+  }
+  if (nextState === 'background') {
+    return false;
+  }
+  if (nextState === 'inactive') {
+    return previousState === 'background' ? false : previousVisible;
+  }
+  return false;
+}
 
 // ----------------------------------------------------------------------------
 // SECTION 2: THE ONE SHARED SERVICE OBJECT
@@ -96,9 +132,31 @@ export const orrnnDemoPublicMarketSocket = new PublicMarketSocketService({
   subscribeGuest: listener => useUserPreferences.subscribe((state, previous) => { if (state.isLoggedIn !== previous.isLoggedIn || state.brokerId !== previous.brokerId) listener(); }),
 
   // Lets the service hear when the app goes to the background or comes back.
-  // On iOS, transient 'inactive' overlays (alerts, notifications, Control Center)
-  // keep the app visible so the public quote feed stays live until 'background'.
-  subscribeVisibility: listener => { const subscription = AppState.addEventListener('change', state => listener(Platform.OS === 'ios' ? state !== 'background' : state === 'active')); return () => subscription.remove(); },
+  // On iOS, transient `active -> inactive` overlays keep the feed visible,
+  // while `background -> inactive` (wake from OS suspension) stays `false`
+  // until `'active'` actually arrives so no socket restarts pre-active.
+  subscribeVisibility: listener => {
+    let previousState: AppStateStatus = AppState.currentState;
+    let lastVisible =
+      previousState == null ||
+      previousState === 'active' ||
+      (Platform.OS === 'ios' && previousState === 'inactive');
+    const subscription = AppState.addEventListener('change', state => {
+      const nextVisible = resolvePublicMarketSocketVisibility(
+        state,
+        previousState,
+        lastVisible,
+        Platform.OS,
+      );
+      previousState = state;
+      if (nextVisible === lastVisible) {
+        return;
+      }
+      lastVisible = nextVisible;
+      listener(nextVisible);
+    });
+    return () => subscription.remove();
+  },
 
   // How to open a socket: always through the safe feed socket helper, with
   // the platform name of this device.

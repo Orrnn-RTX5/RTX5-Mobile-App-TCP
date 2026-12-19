@@ -18,7 +18,7 @@ import { GDark, GLight, type ThemeColors } from '../../../ui/theme/glass';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // Builds the full light or dark StyleSheet strictly from RTX5's app theme palette.
-function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
+function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean, isCompactMetrics = false) {
   // Pure executive canvas surfaces (zero nested card-in-card noise).
   const canvasBg = isDark ? T.bg : '#FFFFFF'; // #121212 dark, #FFFFFF light
   const surfaceBand = isDark ? '#17191F' : '#F6F8FB'; // day section band & expanded tray
@@ -53,10 +53,11 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
       borderBottomColor: strongHairline,
     },
     headerRow: {
-      height: 52,
+      minHeight: 52,
       flexDirection: 'row',
       alignItems: 'center',
       paddingHorizontal: 14,
+      paddingVertical: 4,
     },
     headerSide: {
       width: 76,
@@ -117,9 +118,10 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
       top: 3,
       right: 3,
       minWidth: 14,
-      height: 14,
+      minHeight: 14,
       borderRadius: 7,
       paddingHorizontal: 3,
+      paddingVertical: 1,
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: brandBlue,
@@ -247,7 +249,8 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: 11,
-      height: 29,
+      paddingVertical: 5,
+      minHeight: 29,
       borderRadius: 15,
       backgroundColor: 'transparent',
     },
@@ -266,7 +269,8 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
     },
     railResetBtn: {
       paddingHorizontal: 10,
-      height: 29,
+      paddingVertical: 5,
+      minHeight: 29,
       borderRadius: 15,
       alignItems: 'center',
       justifyContent: 'center',
@@ -383,9 +387,11 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
     },
     eventRowInner: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       paddingVertical: 12,
-      gap: 9,
+      columnGap: 9,
+      rowGap: 8,
     },
     eventRowDivider: {
       borderBottomWidth: ruleWidth,
@@ -397,7 +403,7 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
     },
     eventMainCol: {
       flex: 1,
-      minWidth: 0,
+      minWidth: 108,
       gap: 4,
     },
     eventTitle: {
@@ -494,13 +500,44 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
     },
 
     // Right-aligned 3-column tabular figures (`ACTUAL | FORECAST | PREVIOUS`).
+    // Wraps cleanly below the title on narrow phones (< 360dp) or when compact metrics mode is active.
     rowMetricsCols: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
+      ...(isCompactMetrics
+        ? {
+            width: '100%' as const,
+            justifyContent: 'space-between' as const,
+            paddingTop: 2,
+          }
+        : {
+            marginLeft: 'auto' as const,
+          }),
+    },
+    rowMetricsColsCompact: {
+      width: '100%',
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 6,
+      paddingTop: 2,
     },
     rowMetricCell: {
-      width: 56,
+      alignItems: 'flex-end',
+      justifyContent: 'center',
+      ...(isCompactMetrics
+        ? {
+            flex: 1,
+            minWidth: 0,
+          }
+        : {
+            width: 56,
+          }),
+    },
+    rowMetricCellCompact: {
+      flex: 1,
+      minWidth: 0,
       alignItems: 'flex-end',
       justifyContent: 'center',
     },
@@ -720,7 +757,7 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 10,
       paddingVertical: 13,
       borderRadius: 11,
-      borderWidth: 1.25,
+      borderWidth: 1,
       borderColor: 'transparent',
       backgroundColor: surfaceControl,
     },
@@ -795,14 +832,20 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
 }
 
 // Cached pre-built StyleSheets for the standard Dark and Light glass themes.
-const DARK_ECONOMIC_CALENDAR_STYLES = createEconomicCalendarStyles(GDark, true);
-const LIGHT_ECONOMIC_CALENDAR_STYLES = createEconomicCalendarStyles(GLight, false);
+const DARK_ECONOMIC_CALENDAR_STYLES = createEconomicCalendarStyles(GDark, true, false);
+const LIGHT_ECONOMIC_CALENDAR_STYLES = createEconomicCalendarStyles(GLight, false, false);
+const DARK_ECONOMIC_CALENDAR_COMPACT_STYLES = createEconomicCalendarStyles(GDark, true, true);
+const LIGHT_ECONOMIC_CALENDAR_COMPACT_STYLES = createEconomicCalendarStyles(GLight, false, true);
 
 // Returns a cached StyleSheet for standard themes, or generates one on demand for custom palettes.
-export function makeEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
-  if (T === GDark && isDark) return DARK_ECONOMIC_CALENDAR_STYLES;
-  if (T === GLight && !isDark) return LIGHT_ECONOMIC_CALENDAR_STYLES;
-  return createEconomicCalendarStyles(T, isDark);
+export function makeEconomicCalendarStyles(T: ThemeColors, isDark: boolean, isCompactMetrics = false) {
+  if (T === GDark && isDark) {
+    return isCompactMetrics ? DARK_ECONOMIC_CALENDAR_COMPACT_STYLES : DARK_ECONOMIC_CALENDAR_STYLES;
+  }
+  if (T === GLight && !isDark) {
+    return isCompactMetrics ? LIGHT_ECONOMIC_CALENDAR_COMPACT_STYLES : LIGHT_ECONOMIC_CALENDAR_STYLES;
+  }
+  return createEconomicCalendarStyles(T, isDark, isCompactMetrics);
 }
 
 export type EconomicCalendarStyles = ReturnType<typeof makeEconomicCalendarStyles>;

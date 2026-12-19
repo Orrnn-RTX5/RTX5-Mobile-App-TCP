@@ -110,9 +110,8 @@ type ExpoAndroidConfig = {
   package?: string;
 };
 
-// Fixed 5-star index array for the "Rate your experience" row and bottom scroll spacing constants.
+// Fixed 5-star index array for the "Rate your experience" row and bottom scroll spacing constant.
 const RATING_STARS = [0, 1, 2, 3, 4] as const;
-const CONTACT_FORM_BASE_BOTTOM_PADDING = 28;
 const CONTACT_DETAILS_VISIBLE_GAP = 24;
 
 // Measured vertical position and height of the multiline Details field for keyboard scrolling.
@@ -626,7 +625,6 @@ function ContactDeveloperScreen({
   const keyboardInsetRef = useRef(0);
   const keyboardTopRef = useRef(Number.POSITIVE_INFINITY);
   const scrollViewportHeightRef = useRef(0);
-  const [keyboardInset, setKeyboardInset] = useState(0);
 
   // Derive email validation state and enable SEND only when every required field and consent is filled.
   const trimmedEmail = email.trim();
@@ -714,7 +712,6 @@ function ContactDeveloperScreen({
     const nextKeyboardInset = Math.max(event.endCoordinates.height, 0);
     keyboardInsetRef.current = nextKeyboardInset;
     keyboardTopRef.current = event.endCoordinates.screenY;
-    setKeyboardInset(nextKeyboardInset);
 
     if (detailsFocusedRef.current) {
       scheduleDetailsScrollAboveKeyboard();
@@ -725,7 +722,6 @@ function ContactDeveloperScreen({
   const handleKeyboardHide = useCallback(() => {
     keyboardInsetRef.current = 0;
     keyboardTopRef.current = Number.POSITIVE_INFINITY;
-    setKeyboardInset(0);
   }, []);
 
   // Subscribe to native keyboard show/hide events so the bottom padding and scroll position stay accurate.
@@ -784,22 +780,18 @@ function ContactDeveloperScreen({
         </View>
       </View>
 
-      {/* Scrollable form body wrapped in keyboard avoidance plus sticky bottom SEND footer */}
+      {/* Scrollable form body wrapped in iOS keyboard avoidance (Android root padding is owned by AndroidKeyboardInsetHost) plus sticky bottom SEND footer */}
       <KeyboardAvoidingView
         style={styles.contactKeyboardAvoider}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={Platform.OS === 'ios'}
       >
         <View ref={contactScrollViewportRef} style={styles.contactPageBody}>
           <ScrollView
             ref={contactScrollRef}
             canCancelContentTouches={Platform.OS === 'ios'}
             style={styles.contactFormScroll}
-            contentContainerStyle={[
-              styles.contactFormContent,
-              Platform.OS === 'android' && keyboardInset > 0
-                ? { paddingBottom: CONTACT_FORM_BASE_BOTTOM_PADDING + keyboardInset + Math.max(insetsBottom, 0) }
-                : null,
-            ]}
+            contentContainerStyle={styles.contactFormContent}
             keyboardShouldPersistTaps="always"
             onLayout={handleContactScrollLayout}
             onScroll={handleContactScroll}

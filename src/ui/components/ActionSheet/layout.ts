@@ -39,6 +39,7 @@ type LayoutHeightInput = {
   instantOpen: boolean;
   hasMeasuredLayout: boolean;
   platform?: 'android' | 'ios' | string;
+  allowShrink?: boolean;
 };
 
 type OpenHeightInput = InitialHeightInput & {
@@ -71,8 +72,15 @@ const MIN_FALLBACK_HEIGHT = 260;
 // Minimum 12px bottom breathing room below the last action row even on devices without a gesture bar.
 const MIN_BOTTOM_INSET = 12;
 
-// Fixed 24px bottom inset on Android when a system navigation/gesture bar is present, avoiding transient oversized OS inset spikes.
-const ANDROID_STABLE_BOTTOM_INSET = 24;
+// Fallback maximum bottom inset (80dp) preserved on Android when `windowHeight` is omitted.
+const ANDROID_MAX_BOTTOM_INSET = 80;
+
+// Maximum fraction of visible window height (20%) an Android bottom safe-area inset may occupy
+// before it is treated as a transient IME-leaked inset and rejected proportionally.
+const ANDROID_MAX_BOTTOM_INSET_VIEWPORT_RATIO = 0.2;
+
+// Maximum fraction of available window height any detent minimum floor may consume so landscape and split-screen sheets are never forced to full height.
+const DETENT_FLOOR_MAX_VIEWPORT_RATIO = 0.72;
 
 // Minimum pixel height (360px) for a `detent="large"` sheet on very short screens.
 const LARGE_DETENT_MIN_HEIGHT = 360;
@@ -134,18 +142,35 @@ export function resolveActionSheetMt5EntryTranslateY({
 export function resolveActionSheetBottomInset(
   safeAreaBottom: number,
   platform: 'android' | 'ios' | string,
+  windowHeight?: number,
 ): number {
   // Sanitize the raw bottom inset reported by `useSafeAreaInsets()`.
   const normalizedSafeAreaBottom = normalizeHeight(safeAreaBottom);
 
-  // On Android, clamp any positive safe-area inset to a stable 24px (or 12px when 0) so transient keyboard/nav-bar spikes don't jump the UI.
+  // On Android, preserve real gesture / 3-button nav bar insets while rejecting transient
+  // oversized IME-leaked inset spikes proportionally to viewport height when `windowHeight`
+  // is provided (keeping the legacy 80dp clamp only when `windowHeight` is omitted).
   if (platform === 'android') {
-    return normalizedSafeAreaBottom > 0
-      ? ANDROID_STABLE_BOTTOM_INSET
-      : MIN_BOTTOM_INSET;
+    if (normalizedSafeAreaBottom <= 0) {
+      return MIN_BOTTOM_INSET;
+    }
+
+    const normalizedWindowHeight = windowHeight !== undefined ? normalizeHeight(windowHeight) : 0;
+    if (normalizedWindowHeight > 0) {
+      const maxProportionalInset = Math.round(
+        normalizedWindowHeight * ANDROID_MAX_BOTTOM_INSET_VIEWPORT_RATIO,
+      );
+      if (normalizedSafeAreaBottom > maxProportionalInset) {
+        return MIN_BOTTOM_INSET;
+      }
+
+      return Math.max(normalizedSafeAreaBottom, MIN_BOTTOM_INSET);
+    }
+
+    return Math.max(Math.min(normalizedSafeAreaBottom, ANDROID_MAX_BOTTOM_INSET), MIN_BOTTOM_INSET);
   }
 
-  // On iOS, preserve the true Home Indicator inset (e.g. 34px) with a 12px minimum on older home-button devices.
+  // On iOS, preserve the true Home Indicator inset with a 12px minimum on devices without a gesture bar.
   return Math.max(normalizedSafeAreaBottom, MIN_BOTTOM_INSET);
 }
 
@@ -161,27 +186,32 @@ export function resolveActionSheetFloor({
     normalizeHeight(availableWindowHeight),
   );
 
-  // `large` detent sheets occupy at least 88% of the available window height (or 360px minimum).
+  const maxScaledFloor = Math.round(normalizedAvailableWindowHeight * DETENT_FLOOR_MAX_VIEWPORT_RATIO);
+
+  // `large` detent sheets occupy at least 88% of the available window height (with a scaled floor on short landscape/split-screen windows).
   if (detent === 'large') {
+    const scaledLargeMin = Math.min(LARGE_DETENT_MIN_HEIGHT, maxScaledFloor);
     return Math.round(Math.max(
-      LARGE_DETENT_MIN_HEIGHT,
+      scaledLargeMin,
       normalizedAvailableWindowHeight * LARGE_DETENT_HEIGHT_RATIO,
     ));
   }
 
   // `adaptive` detent sheets maintain a comfortable mid-screen height floor so short lists don't look tiny.
   if (detent === 'adaptive') {
-    // Searchable adaptive sheets use 54% of window height (min 320px) so typing a filter doesn't collapse the sheet height.
+    // Searchable adaptive sheets use 54% of window height (scaled min up to 320px) so typing a filter doesn't collapse the sheet height.
     if (searchable) {
+      const scaledSearchableMin = Math.min(SEARCHABLE_ADAPTIVE_MIN_HEIGHT, maxScaledFloor);
       return Math.round(Math.max(
-        SEARCHABLE_ADAPTIVE_MIN_HEIGHT,
+        scaledSearchableMin,
         normalizedAvailableWindowHeight * SEARCHABLE_ADAPTIVE_HEIGHT_RATIO,
       ));
     }
 
-    // Non-searchable adaptive sheets use 46% of window height (min 420px).
+    // Non-searchable adaptive sheets use 46% of window height (scaled min up to 420px).
+    const scaledAdaptiveMin = Math.min(ADAPTIVE_MIN_HEIGHT, maxScaledFloor);
     return Math.round(Math.max(
-      ADAPTIVE_MIN_HEIGHT,
+      scaledAdaptiveMin,
       normalizedAvailableWindowHeight * ADAPTIVE_HEIGHT_RATIO,
     ));
   }
@@ -251,6 +281,7 @@ export function resolveActionSheetMeasuredHeight({
   instantOpen,
   hasMeasuredLayout,
   platform,
+  allowShrink = false,
 }: LayoutHeightInput): number {
   const normalizedLayoutHeight = normalizeHeight(layoutHeight);
 
@@ -259,16 +290,16 @@ export function resolveActionSheetMeasuredHeight({
     return previousHeight;
   }
 
-  // On iOS, follow the actual live layout height so portrait -> landscape
-  // rotation or iPad Split View resizing never stays ratcheted at the taller
-  // previous dimension.
-  if (platform === 'ios') {
+  // On iOS, or when an explicit viewport/orientation/split-screen resize allows
+  // shrinking on Android, follow the live layout height so rotation or foldable
+  // transitions never stay ratcheted at the taller previous dimension.
+  if (platform === 'ios' || allowShrink) {
     return normalizedLayoutHeight;
   }
 
   // Android reports a physical screen height before the transparent Modal's
   // real layout height is available. Replacing that first value with the
   // shorter Modal height makes sheets visibly drop after they appear, so every
-  // layout pass only ratchets upward.
+  // layout pass only ratchets upward unless `allowShrink` is set.
   return Math.max(previousHeight, normalizedLayoutHeight);
 }

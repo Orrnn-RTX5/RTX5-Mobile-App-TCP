@@ -15,6 +15,8 @@
 
 import { resolveSymbolDescription } from '../../utils/symbolDescription';
 import {
+  buildSymbolSpecificationSnapshot,
+  EMPTY_SPECIFICATION_SNAPSHOT,
   formatSpecContractSize,
   formatSpecDate,
   formatSpecGroupedNumber,
@@ -121,14 +123,17 @@ export type SpecificationPresentationModel = Readonly<{
   commissions: Readonly<{
     schedules: readonly SymbolSpecificationCommissionSchedule[];
     flatCommission: string | null;
+    truncatedCount: number;
     hasContent: boolean;
   }>;
   margin: Readonly<{
     summaryRows: readonly DisplayRow[];
     rates: readonly FormattedMarginRateItem[];
+    ratesTruncatedCount: number;
     ratesMeta: string | null;
     ratesAsOf: string | null;
     spreads: readonly SymbolSpecificationMarginSpread[];
+    spreadsTruncatedCount: number;
     hasContent: boolean;
   }>;
   sessions: Readonly<{
@@ -255,19 +260,51 @@ const formatSessionRangeList = (ranges: readonly string[]): string =>
 const keepPopulatedRows = (rows: DisplayRow[]): DisplayRow[] =>
   rows.filter((row): row is DisplayRow & { value: string } => row.value !== null && row.value.trim() !== '');
 
+interface PreformattedSpecScalars {
+  contractSize: string | null;
+  digitsDisplay: string | null;
+  spreadDisplay: string | null;
+  stopsLevelDisplay: string | null;
+  minVol: string | null;
+  maxVol: string | null;
+  stepVol: string | null;
+  swapLongFormatted: string;
+  swapShortFormatted: string;
+  swapLongTone: SemanticTone;
+  swapShortTone: SemanticTone;
+}
+
+const buildPreformattedScalars = (
+  snapshot: SymbolSpecificationSnapshot,
+  isTradeDisabled: boolean,
+): PreformattedSpecScalars => ({
+  contractSize: formatSpecContractSize(snapshot),
+  digitsDisplay: formatSpecNumber(snapshot.digits, 0),
+  spreadDisplay: formatDisplaySpread(snapshot),
+  stopsLevelDisplay:
+    snapshot.stopsLevel !== null ? formatSpecNumber(snapshot.stopsLevel) : null,
+  minVol: isTradeDisabled ? null : formatSpecNumber(snapshot.minVolume),
+  maxVol: isTradeDisabled ? null : formatSpecNumber(snapshot.maxVolume),
+  stepVol: isTradeDisabled ? null : formatSpecNumber(snapshot.volumeStep),
+  swapLongFormatted: formatSignedSwap(snapshot.swapLong),
+  swapShortFormatted: formatSignedSwap(snapshot.swapShort),
+  swapLongTone: resolveSwapTone(snapshot.swapLong),
+  swapShortTone: resolveSwapTone(snapshot.swapShort),
+});
+
 /**
  * Builds the 4 at-a-glance Executive KPI metrics shown at the top of Properties.
  */
 export function buildExecutiveKpiMetrics(
   snapshot: SymbolSpecificationSnapshot,
   isTradeDisabled: boolean,
+  preformatted?: PreformattedSpecScalars,
 ): readonly ExecutiveKpiItem[] {
-  const contractSize = formatSpecContractSize(snapshot) ?? '—';
+  const scalars = preformatted ?? buildPreformattedScalars(snapshot, isTradeDisabled);
+  const contractSize = scalars.contractSize ?? '—';
   const contractSublabel = snapshot.calculationMode ?? (snapshot.baseCurrency ? `Base ${snapshot.baseCurrency}` : '1.00 lot');
 
-  const minVol = isTradeDisabled ? null : formatSpecNumber(snapshot.minVolume);
-  const maxVol = isTradeDisabled ? null : formatSpecNumber(snapshot.maxVolume);
-  const stepVol = isTradeDisabled ? null : formatSpecNumber(snapshot.volumeStep);
+  const { minVol, maxVol, stepVol, spreadDisplay, digitsDisplay, stopsLevelDisplay } = scalars;
   const volumeValue = minVol && maxVol
     ? `${minVol} – ${maxVol}`
     : minVol
@@ -277,22 +314,20 @@ export function buildExecutiveKpiMetrics(
         : '—';
   const volumeSublabel = stepVol ? `Step ${stepVol} lots` : 'Lots';
 
-  const spreadDisplay = formatDisplaySpread(snapshot);
-  const digitsDisplay = formatSpecNumber(snapshot.digits, 0);
   const spreadValue = spreadDisplay ?? (digitsDisplay ? `${digitsDisplay} Digits` : '—');
   const spreadSublabel = spreadDisplay
-    ? (digitsDisplay ? `${digitsDisplay} Digits` : (snapshot.stopsLevel !== null ? `Stops ${formatSpecNumber(snapshot.stopsLevel)}` : 'Spread'))
-    : (snapshot.stopsLevel !== null ? `Stops ${formatSpecNumber(snapshot.stopsLevel)}` : 'Precision');
+    ? (digitsDisplay ? `${digitsDisplay} Digits` : (stopsLevelDisplay ? `Stops ${stopsLevelDisplay}` : 'Spread'))
+    : (stopsLevelDisplay ? `Stops ${stopsLevelDisplay}` : 'Precision');
 
   const hasSwaps = snapshot.swapLong !== null || snapshot.swapShort !== null;
   const swapOrExecutionKpi: ExecutiveKpiItem = hasSwaps
     ? {
         id: 'swap',
         label: 'Swap L / S',
-        value: formatSignedSwap(snapshot.swapLong),
-        secondaryValue: formatSignedSwap(snapshot.swapShort),
-        valueTone: resolveSwapTone(snapshot.swapLong),
-        secondaryTone: resolveSwapTone(snapshot.swapShort),
+        value: scalars.swapLongFormatted,
+        secondaryValue: scalars.swapShortFormatted,
+        valueTone: scalars.swapLongTone,
+        secondaryTone: scalars.swapShortTone,
         sublabel: snapshot.swapMode ?? 'Overnight',
         isDualSwap: true,
       }
@@ -326,30 +361,32 @@ export function buildExecutiveKpiMetrics(
   ];
 }
 
-/**
- * Builds the complete structured presentation model for `SymbolSpecificationSurface`
- * and `SymbolPropertiesScreen`.
- */
-export function buildSpecificationPresentation(
+const presentationCacheBySnapshot = new WeakMap<
+  SymbolSpecificationSnapshot,
+  Map<string, SpecificationPresentationModel>
+>();
+
+const buildUncachedSpecificationPresentation = (
   symbol: string,
   snapshot: SymbolSpecificationSnapshot,
-  nowDate: Date = new Date(),
-): SpecificationPresentationModel {
+  todayKey: WeekdayKey,
+): SpecificationPresentationModel => {
   const isTradeDisabled = snapshot.tradeMode?.trim().toLowerCase() === 'disabled';
   const tradeAccessBadge = resolveTradeAccessBadge(snapshot.tradeMode, snapshot.tradingEnabled);
   const pageUrl = safeSpecificationWebUrl(snapshot.pageUrl);
   const displayDescription = resolveSymbolDescription(symbol, snapshot.description) || null;
 
-  const kpis = buildExecutiveKpiMetrics(snapshot, isTradeDisabled);
+  const scalars = buildPreformattedScalars(snapshot, isTradeDisabled);
+  const kpis = buildExecutiveKpiMetrics(snapshot, isTradeDisabled, scalars);
 
-  // 1. Core Contract & Pricing rows (always display core fields with '—' when omitted; omit specialized absent fields).
+  // 1. Core Contract & Pricing rows (reusing preformatted KPI scalars to avoid duplicate Intl formatting).
   const contractRows: DisplayRow[] = keepPopulatedRows([
-    { label: 'Contract size', value: formatSpecContractSize(snapshot) ?? '—', kind: 'decimal' },
-    { label: 'Digits', value: formatSpecNumber(snapshot.digits, 0) ?? '—', kind: 'integer' },
-    { label: 'Spread', value: formatDisplaySpread(snapshot) ?? '—', kind: 'integer' },
+    { label: 'Contract size', value: scalars.contractSize ?? '—', kind: 'decimal' },
+    { label: 'Digits', value: scalars.digitsDisplay ?? '—', kind: 'integer' },
+    { label: 'Spread', value: scalars.spreadDisplay ?? '—', kind: 'integer' },
     {
       label: 'Stops level',
-      value: snapshot.stopsLevel !== null ? `${formatSpecNumber(snapshot.stopsLevel)} pts` : '—',
+      value: scalars.stopsLevelDisplay !== null ? `${scalars.stopsLevelDisplay} pts` : '—',
       kind: 'integer',
     },
     {
@@ -418,11 +455,11 @@ export function buildSpecificationPresentation(
     { label: 'Accrued interest', value: formatSpecNumber(snapshot.accruedInterest), kind: 'decimal' },
   ]);
 
-  // 3. Volume & Lot Limits
+  // 3. Volume & Lot Limits (reuse preformatted KPI volume strings)
   const volume = {
-    minVolume: (isTradeDisabled ? null : formatSpecNumber(snapshot.minVolume)) ?? '—',
-    stepVolume: (isTradeDisabled ? null : formatSpecNumber(snapshot.volumeStep)) ?? '—',
-    maxVolume: (isTradeDisabled ? null : formatSpecNumber(snapshot.maxVolume)) ?? '—',
+    minVolume: scalars.minVol ?? '—',
+    stepVolume: scalars.stepVol ?? '—',
+    maxVolume: scalars.maxVol ?? '—',
     volumeLimit: isTradeDisabled ? null : formatSpecNumber(snapshot.volumeLimit),
   };
 
@@ -461,10 +498,10 @@ export function buildSpecificationPresentation(
 
   const swaps = {
     swapMode: snapshot.swapMode ?? '—',
-    swapLong: formatSignedSwap(snapshot.swapLong),
-    swapLongTone: resolveSwapTone(snapshot.swapLong),
-    swapShort: formatSignedSwap(snapshot.swapShort),
-    swapShortTone: resolveSwapTone(snapshot.swapShort),
+    swapLong: scalars.swapLongFormatted,
+    swapLongTone: scalars.swapLongTone,
+    swapShort: scalars.swapShortFormatted,
+    swapShortTone: scalars.swapShortTone,
     tripleSwapDay: detectedTripleDay,
     days: swapDays,
   };
@@ -477,6 +514,7 @@ export function buildSpecificationPresentation(
   const commissions = {
     schedules: snapshot.commissionSchedules,
     flatCommission,
+    truncatedCount: snapshot.commissionSchedulesTruncatedCount ?? 0,
     hasContent: snapshot.commissionSchedules.length > 0 || flatCommission !== null,
   };
 
@@ -525,9 +563,11 @@ export function buildSpecificationPresentation(
   const margin = {
     summaryRows: marginSummaryRows,
     rates: formattedMarginRates,
+    ratesTruncatedCount: snapshot.marginRatesTruncatedCount ?? 0,
     ratesMeta: marginMetaParts.length > 0 ? marginMetaParts.join(' · ') : null,
     ratesAsOf: formatSpecDate(snapshot.marginRatesAsOf),
     spreads: snapshot.marginSpreads,
+    spreadsTruncatedCount: snapshot.marginSpreadsTruncatedCount ?? 0,
     hasContent:
       marginSummaryRows.length > 0 ||
       formattedMarginRates.length > 0 ||
@@ -535,7 +575,6 @@ export function buildSpecificationPresentation(
   };
 
   // 7. Trading Sessions (7-day schedule with Today highlight)
-  const todayKey = JS_DAY_TO_WEEKDAY[nowDate.getDay()] ?? 'monday';
   const hasAnySchedule = snapshot.sessions.some(
     (s: SymbolSpecificationSession) => s.quotes.length > 0 || s.trade.length > 0,
   );
@@ -592,6 +631,50 @@ export function buildSpecificationPresentation(
     sessions,
     navItems,
   };
+};
+
+/**
+ * Builds the complete structured presentation model for `SymbolSpecificationSurface`
+ * and `SymbolPropertiesScreen`. WeakMap-cached per `(snapshot, symbol, weekday)` so
+ * prefetched & repeated opens skip recomputation.
+ */
+export function buildSpecificationPresentation(
+  symbol: string,
+  snapshot: SymbolSpecificationSnapshot,
+  nowDate: Date = new Date(),
+): SpecificationPresentationModel {
+  const todayKey = JS_DAY_TO_WEEKDAY[nowDate.getDay()] ?? 'monday';
+  const cacheKey = `${symbol}\u0000${todayKey}`;
+  let byKey = presentationCacheBySnapshot.get(snapshot);
+  const cached = byKey?.get(cacheKey);
+  if (cached) return cached;
+
+  const built = buildUncachedSpecificationPresentation(symbol, snapshot, todayKey);
+  if (!byKey) {
+    byKey = new Map();
+    presentationCacheBySnapshot.set(snapshot, byKey);
+  } else if (byKey.size >= 8) {
+    const oldest = byKey.keys().next().value;
+    if (oldest !== undefined) byKey.delete(oldest);
+  }
+  byKey.set(cacheKey, built);
+  return built;
+}
+
+/** Shared empty presentation model used while the loading skeleton is displayed. */
+export const EMPTY_SPECIFICATION_PRESENTATION: SpecificationPresentationModel =
+  buildSpecificationPresentation('', EMPTY_SPECIFICATION_SNAPSHOT);
+
+/**
+ * Pre-populates both snapshot and presentation WeakMap caches during background
+ * prefetch so opening the Properties/Specification screen renders with zero recompute.
+ */
+export function warmSymbolSpecificationCaches(
+  symbol: string,
+  instrument: Readonly<Record<string, unknown>>,
+): void {
+  const snapshot = buildSymbolSpecificationSnapshot(instrument);
+  buildSpecificationPresentation(symbol, snapshot);
 }
 
 /**

@@ -39,7 +39,7 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -120,23 +120,90 @@ const BrokerCardSeparator = memo(function BrokerCardSeparator() {
   return <View style={BROKER_CARD_GAP_STYLE} />;
 });
 
-const brokerKeyExtractor = (item: BrokerDirectoryRow) => item.id;
+const brokerKeyExtractor = (item: BrokerDirectoryRow) => item.brokerId.trim().toLowerCase() || item.id;
+
+// Viewability-gated health probing: bootstrap the first 10 rows before FlatList reports
+// its first viewability set, then probe ONLY rows currently inside the viewport (~8 rows)
+// instead of running 60 s health timers across all 30-50 mounted/windowed rows.
+const BROKER_INITIAL_VISIBLE_ROW_COUNT = 10;
+const BROKER_ROW_VIEWABILITY_CONFIG = {
+  itemVisiblePercentThreshold: 1,
+  minimumViewTime: 0,
+} as const;
+
+type BrokerRowVisibilityStore = {
+  subscribeRow: (rowId: string, listener: () => void) => () => void;
+  isRowVisible: (rowId: string, index: number) => boolean;
+  updateVisibleIds: (nextIds: ReadonlySet<string>) => void;
+  reset: () => void;
+};
+
+function createBrokerRowVisibilityStore(): BrokerRowVisibilityStore {
+  let hasReportedViewability = false;
+  let visibleIds = new Set<string>();
+  const rowListeners = new Map<string, Set<() => void>>();
+
+  const notifyRow = (rowId: string) => {
+    const bucket = rowListeners.get(rowId);
+    if (!bucket) return;
+    bucket.forEach((listener) => listener());
+  };
+
+  return {
+    subscribeRow(rowId, listener) {
+      let bucket = rowListeners.get(rowId);
+      if (!bucket) {
+        bucket = new Set();
+        rowListeners.set(rowId, bucket);
+      }
+      bucket.add(listener);
+      return () => {
+        const current = rowListeners.get(rowId);
+        if (!current) return;
+        current.delete(listener);
+        if (current.size === 0) {
+          rowListeners.delete(rowId);
+        }
+      };
+    },
+    isRowVisible(rowId, index) {
+      if (!hasReportedViewability) {
+        return index < BROKER_INITIAL_VISIBLE_ROW_COUNT;
+      }
+      return visibleIds.has(rowId);
+    },
+    updateVisibleIds(nextIds) {
+      const wasReported = hasReportedViewability;
+      hasReportedViewability = true;
+      const changed = new Set<string>();
+      if (!wasReported) {
+        rowListeners.forEach((_listeners, id) => {
+          changed.add(id);
+        });
+      } else {
+        visibleIds.forEach((id) => {
+          if (!nextIds.has(id)) changed.add(id);
+        });
+        nextIds.forEach((id) => {
+          if (!visibleIds.has(id)) changed.add(id);
+        });
+      }
+      visibleIds = new Set(nextIds);
+      changed.forEach(notifyRow);
+    },
+    reset() {
+      hasReportedViewability = false;
+      const previous = visibleIds;
+      visibleIds = new Set<string>();
+      previous.forEach(notifyRow);
+      rowListeners.forEach((_listeners, id) => notifyRow(id));
+    },
+  };
+}
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // Finger movement threshold (in pixels) above which a row press is treated as a scroll gesture.
 const BROKER_ROW_PRESS_CANCEL_MOVE_PX = 14;
-
-// TEMP-BT-START (temporary tap timing, removed before finishing)
-const TEMP_BT_USE_COVER = true;
-
-const tempBtMark = (label: string) => {
-  const g = globalThis as any;
-  const now = performance.now();
-  if (label === 'tap') g.__btTapAt = now;
-  console.log(`[BT-TIMING] ${label} +${Math.round(now - (g.__btTapAt ?? now))}ms monotonicMs=${Math.round(g.__btTapAt ?? now)}`);
-};
-
-// TEMP-BT-END
 
 // Local types tracking broker rows and finger press/drag coordinates during row taps.
 type BrokerRow = BrokerDirectoryRow;
@@ -317,16 +384,14 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     // the dialog, all in this one turn. Reveal the pre-built copy of this
     // broker's Login page first, so the tap is answered at once; the dialog
     // then appears on top of the identical frame.
-    const tempBtShown = TEMP_BT_USE_COVER ? showLoginAccountLaunchCover(record) : 'off'; tempBtMark(`cover revealed=${tempBtShown}`); // TEMP-BT
+    showLoginAccountLaunchCover(record);
     void selectGuestBroker(record).then(selected => {
-      tempBtMark('broker switch returned'); // TEMP-BT
       if (!selected || !brokerPickerFocusedRef.current || getPublicBrokerContext()?.brokerId !== record.broker_id) {
         hideLoginAccountLaunchCover();
         return;
       }
 
       openAuthFlow(undefined, undefined, '/settings/brokers');
-      tempBtMark(`openAuthFlow returned screen=${getAuthFlowState().screen}`); setTimeout(() => tempBtMark('js turn finished'), 0); // TEMP-BT
       if (getAuthFlowState().screen !== 'choice') {
         // The broker Login dialog did not open: never strand the copy.
         hideLoginAccountLaunchCover();
@@ -365,7 +430,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
       // down. Nothing is shown and nothing is requested here: the tap reveals
       // the copy only after the selected server's health gate has passed.
       const record = brokerDirectory?.selectableServers.find(row => row.broker_id === selection.brokerId);
-      if (record && TEMP_BT_USE_COVER) prepareLoginAccountLaunchCover(record); // TEMP-BT (condition)
+      if (record) prepareLoginAccountLaunchCover(record);
     }
   };
 
@@ -441,11 +506,9 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
 
     // Run a quick reachability check on the broker server before entering its login flow.
     const selection = toBrokerDetailLaunchSelection(broker);
-    tempBtMark('tap'); // TEMP-BT
     void selectedBrokerHealthGate.run({
       serverUrl: broker.serverUrl,
       onAvailable: () => {
-        tempBtMark('health gate passed'); // TEMP-BT
         if (!brokerPickerFocusedRef.current) return;
 
         // Open the broker account form after validating the selected server.
@@ -532,11 +595,41 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     onMomentumScrollBegin: onBrokerScrollCancelPress,
   });
 
+  // External visibility store updated by FlatList's `onViewableItemsChanged` so only
+  // visible rows subscribe to 60 s feed-health probes without re-rendering the screen.
+  const brokerVisibilityStoreRef = useRef<BrokerRowVisibilityStore | null>(null);
+  if (!brokerVisibilityStoreRef.current) {
+    brokerVisibilityStoreRef.current = createBrokerRowVisibilityStore();
+  }
+  const brokerVisibilityStore = brokerVisibilityStoreRef.current;
+
+  useEffect(() => {
+    brokerVisibilityStore.reset();
+  }, [brokerVisibilityStore, trimmedQuery]);
+
+  const handleViewableBrokerRowsChanged = useCallback(
+    ({ viewableItems }: { viewableItems: Array<{ item?: BrokerRow; key?: string; isViewable?: boolean }> }) => {
+      const nextIds = new Set<string>();
+      for (let i = 0; i < viewableItems.length; i += 1) {
+        const token = viewableItems[i];
+        if (token.isViewable === false) continue;
+        const rowId = token.item ? brokerKeyExtractor(token.item) : token.key;
+        if (rowId) {
+          nextIds.add(rowId);
+        }
+      }
+      brokerVisibilityStore.updateVisibleIds(nextIds);
+    },
+    [brokerVisibilityStore],
+  );
+
   const pendingConfigurationLabel = t('Connection configuration pending');
 
-  const renderBrokerItem = useCallback(({ item }: { item: BrokerRow }) => (
+  const renderBrokerItem = useCallback(({ item, index }: { item: BrokerRow; index: number }) => (
     <BrokerRowItem
       item={item}
+      index={index}
+      visibilityStore={brokerVisibilityStore}
       failed={Boolean(
         logoFailed[item.logoUrl || buildBrokerDomainLogoUrl(item.domain)]
       )}
@@ -552,6 +645,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
   ), [
     T.textSub,
     appForeground,
+    brokerVisibilityStore,
     handleBrokerLogoError,
     isScreenFocused,
     logoFailed,
@@ -624,15 +718,18 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
         <FlatList
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
           initialNumToRender={10}
           maxToRenderPerBatch={8}
-          windowSize={5}
+          windowSize={3}
           style={styles.brokerList}
           data={visibleBrokers}
           keyExtractor={brokerKeyExtractor}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.listContent}
           updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
+          viewabilityConfig={BROKER_ROW_VIEWABILITY_CONFIG}
+          onViewableItemsChanged={handleViewableBrokerRowsChanged}
           {...iosScrollPauseHandlers}
           ItemSeparatorComponent={BrokerCardSeparator}
           renderItem={renderBrokerItem}
@@ -687,6 +784,8 @@ const NOOP_LOGO_ERROR = () => undefined;
 
 const BrokerRowItem = memo(function BrokerRowItem({
   item,
+  index,
+  visibilityStore,
   failed,
   onLogoError,
   healthEnabled,
@@ -698,6 +797,8 @@ const BrokerRowItem = memo(function BrokerRowItem({
   onPressRow,
 }: {
   item: BrokerRow;
+  index: number;
+  visibilityStore: BrokerRowVisibilityStore;
   failed: boolean;
   onLogoError: (logoKey: string) => void;
   healthEnabled: boolean;
@@ -708,6 +809,20 @@ const BrokerRowItem = memo(function BrokerRowItem({
   onTouchMove: (event: GestureResponderEvent) => void;
   onPressRow: (broker: BrokerRow, event: GestureResponderEvent) => void;
 }) {
+  const rowKey = brokerKeyExtractor(item);
+  const subscribeRowVisibility = useCallback(
+    (listener: () => void) => visibilityStore.subscribeRow(rowKey, listener),
+    [rowKey, visibilityStore],
+  );
+  const getRowVisibilitySnapshot = useCallback(
+    () => visibilityStore.isRowVisible(rowKey, index),
+    [index, rowKey, visibilityStore],
+  );
+  const isRowVisible = useSyncExternalStore(
+    subscribeRowVisibility,
+    getRowVisibilitySnapshot,
+    getRowVisibilitySnapshot,
+  );
   const handlePressIn = useCallback(
     (event: GestureResponderEvent) => onPressStart(item, event),
     [item, onPressStart],
@@ -734,6 +849,7 @@ const BrokerRowItem = memo(function BrokerRowItem({
         failed={failed}
         onError={onLogoError}
         healthEnabled={healthEnabled}
+        isRowVisible={isRowVisible}
         pendingLabel={pendingLabel}
         iconColor={iconColor}
         styles={styles}
@@ -752,6 +868,7 @@ const BrokerRowItem = memo(function BrokerRowItem({
         failed={false}
         onError={NOOP_LOGO_ERROR}
         healthEnabled={false}
+        isRowVisible={false}
         pendingLabel={pendingLabel}
         iconColor="#F59E0B"
         styles={styles}
@@ -767,6 +884,7 @@ function BrokerDirectoryCardContent({
   failed,
   onError,
   healthEnabled,
+  isRowVisible,
   pendingLabel,
   iconColor,
   styles,
@@ -775,6 +893,7 @@ function BrokerDirectoryCardContent({
   failed: boolean;
   onError: (logoKey: string) => void;
   healthEnabled: boolean;
+  isRowVisible: boolean;
   pendingLabel: string;
   iconColor: string;
   styles: ReturnType<typeof makeStyles>;
@@ -793,6 +912,7 @@ function BrokerDirectoryCardContent({
           <BrokerDirectoryHealthBadge
             broker={broker}
             enabled={healthEnabled}
+            isRowVisible={isRowVisible}
             styles={styles}
           />
         ) : (
@@ -855,11 +975,23 @@ function BrokerAvatar({
   );
 }
 
-// Cap concurrent broker directory health probes to 4 so opening the Brokers
-// screen with 30+ brokers doesn't flood 2G/3G cellular connections with TLS storms.
+// Cap concurrent broker directory health probes to 4 and deduplicate/cache results
+// by normalized `feedStatusUrl` so rows sharing a gateway endpoint (or remounting
+// while scrolling) share one probe instead of issuing redundant network traffic.
 const MAX_CONCURRENT_BROKER_HEALTH_PROBES = 4;
 let activeBrokerHealthProbeCount = 0;
 const brokerHealthProbeQueue: Array<() => void> = [];
+const sharedBrokerHealthResultCache = new Map<
+  string,
+  { result: BrokerDirectoryHealthResult; observedAt: number }
+>();
+const sharedInFlightBrokerHealthProbes = new Map<
+  string,
+  Promise<BrokerDirectoryHealthResult>
+>();
+
+const normalizeFeedStatusCacheKey = (feedStatusUrl: string) =>
+  feedStatusUrl.trim().toLowerCase();
 
 async function runBoundedBrokerHealthProbe(
   feedStatusUrl: string,
@@ -868,6 +1000,19 @@ async function runBoundedBrokerHealthProbe(
   if (signal.aborted) {
     return probeBrokerDirectoryHealth(feedStatusUrl, signal);
   }
+
+  const cacheKey = normalizeFeedStatusCacheKey(feedStatusUrl);
+  const now = Date.now();
+  const cached = sharedBrokerHealthResultCache.get(cacheKey);
+  if (cached && now - cached.observedAt < BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS) {
+    return cached.result;
+  }
+
+  const inFlight = sharedInFlightBrokerHealthProbes.get(cacheKey);
+  if (inFlight) {
+    return inFlight;
+  }
+
   if (activeBrokerHealthProbeCount >= MAX_CONCURRENT_BROKER_HEALTH_PROBES) {
     await new Promise<void>((resolve) => {
       const onAbort = () => {
@@ -886,35 +1031,64 @@ async function runBoundedBrokerHealthProbe(
   if (signal.aborted) {
     return probeBrokerDirectoryHealth(feedStatusUrl, signal);
   }
-  activeBrokerHealthProbeCount += 1;
-  try {
-    return await probeBrokerDirectoryHealth(feedStatusUrl, signal);
-  } finally {
-    activeBrokerHealthProbeCount = Math.max(0, activeBrokerHealthProbeCount - 1);
-    const next = brokerHealthProbeQueue.shift();
-    next?.();
+
+  // Re-check shared cache/in-flight after waiting in the concurrency queue.
+  const cachedAfterWait = sharedBrokerHealthResultCache.get(cacheKey);
+  if (cachedAfterWait && Date.now() - cachedAfterWait.observedAt < BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS) {
+    return cachedAfterWait.result;
   }
+  const inFlightAfterWait = sharedInFlightBrokerHealthProbes.get(cacheKey);
+  if (inFlightAfterWait) {
+    return inFlightAfterWait;
+  }
+
+  activeBrokerHealthProbeCount += 1;
+  const probePromise = probeBrokerDirectoryHealth(feedStatusUrl, signal)
+    .then((result) => {
+      if (!signal.aborted) {
+        sharedBrokerHealthResultCache.set(cacheKey, {
+          result,
+          observedAt: Date.now(),
+        });
+      }
+      return result;
+    })
+    .finally(() => {
+      sharedInFlightBrokerHealthProbes.delete(cacheKey);
+      activeBrokerHealthProbeCount = Math.max(0, activeBrokerHealthProbeCount - 1);
+      const next = brokerHealthProbeQueue.shift();
+      next?.();
+    });
+
+  sharedInFlightBrokerHealthProbes.set(cacheKey, probePromise);
+  return probePromise;
 }
 
 // Periodically polls a broker's /ws/feed/status endpoint while the screen is
-// focused and renders a colored dot + status label (e.g., "Market data available").
+// focused and the row is visible in the viewport, rendering a colored dot + status label.
 function BrokerDirectoryHealthBadge({
   broker,
   enabled,
+  isRowVisible = true,
   styles,
 }: {
   broker: BrokerRow;
   enabled: boolean;
+  isRowVisible?: boolean;
   styles: ReturnType<typeof makeStyles>;
 }) {
   const appForeground = useAppForeground();
-  const T = useTheme({ active: enabled && appForeground });
+  const probeActive = enabled && isRowVisible && appForeground;
+  const T = useTheme({ active: probeActive });
   const [health, setHealth] = useState<BrokerDirectoryHealthResult | null>(null);
 
-  // Continuously probe the broker's feed status while this screen stays focused and foregrounded, expiring stale readings.
+  // Continuously probe the broker's feed status ONLY while focused, foregrounded, and visible in viewport.
   useEffect(() => {
     if (!enabled || !appForeground || !broker.feedStatusUrl) {
       setHealth(null);
+      return undefined;
+    }
+    if (!isRowVisible) {
       return undefined;
     }
 
@@ -985,10 +1159,15 @@ function BrokerDirectoryHealthBadge({
       }, BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS);
     };
 
-    setHealth(null);
+    const cachedEntry = sharedBrokerHealthResultCache.get(
+      normalizeFeedStatusCacheKey(broker.feedStatusUrl),
+    );
+    if (!cachedEntry || Date.now() - cachedEntry.observedAt >= BROKER_DIRECTORY_HEALTH_RESULT_MAX_AGE_MS) {
+      setHealth(null);
+    }
     void runProbe();
 
-    // Cancel pending probes and timers immediately when the screen blurs or unmounts.
+    // Cancel pending probes and timers immediately when the row scrolls offscreen, blurs, or unmounts.
     return () => {
       stopped = true;
       if (refreshTimer !== null) clearTimeout(refreshTimer);
@@ -998,7 +1177,7 @@ function BrokerDirectoryHealthBadge({
       pendingHealth = undefined;
       controller?.abort();
     };
-  }, [appForeground, broker.feedStatusUrl, enabled]);
+  }, [appForeground, broker.feedStatusUrl, enabled, isRowVisible]);
 
   // Map probe state to a status message and green / red / amber indicator dot.
   const label = health?.label ?? (broker.feedStatusUrl ? 'Checking market data…' : 'Status not configured');

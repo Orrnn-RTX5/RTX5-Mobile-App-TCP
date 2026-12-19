@@ -21,13 +21,66 @@ export type FilterableActionSheetAction = {
 
 const normalizeName = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 
+type PrecomputedActionSearchHaystack = {
+  rawLower: string;
+  subtitleLower: string;
+  countryNamesNormalized?: readonly string[];
+  countryCallingDigits?: readonly string[];
+  cachedTranslateFn?: (value: string) => string;
+  cachedLocalizedLower?: string;
+};
+
+// WeakMap cache keyed by action object identity so NFD stripping, lowercasing,
+// and dial-code normalization run at most once per action instead of repeating
+// across 250+ country/symbol rows on every keystroke.
+const actionSearchHaystackCache = new WeakMap<FilterableActionSheetAction, PrecomputedActionSearchHaystack>();
+
+function getPrecomputedActionSearchHaystack(
+  action: FilterableActionSheetAction,
+): PrecomputedActionSearchHaystack {
+  let cached = actionSearchHaystackCache.get(action);
+  if (cached) {
+    return cached;
+  }
+
+  if (action.countrySearch) {
+    const { names, isoCode, callingCodes } = action.countrySearch;
+    const normalizedNames: string[] = [normalizeName(isoCode)];
+    for (let i = 0; i < names.length; i += 1) {
+      normalizedNames.push(normalizeName(names[i]));
+    }
+    const callingDigits: string[] = [];
+    for (let i = 0; i < callingCodes.length; i += 1) {
+      callingDigits.push(callingCodes[i].replace(/\D/g, ''));
+    }
+    cached = {
+      rawLower: '',
+      subtitleLower: '',
+      countryNamesNormalized: normalizedNames,
+      countryCallingDigits: callingDigits,
+    };
+  } else {
+    cached = {
+      rawLower: action.label.toLocaleLowerCase(),
+      subtitleLower: action.subtitle ? action.subtitle.toLocaleLowerCase() : '',
+    };
+  }
+
+  actionSearchHaystackCache.set(action, cached);
+  return cached;
+}
+
 // Returns a stable React key for each action row rendered in the sheet's FlatList or inline View.
 export const actionSheetActionKey = (action: FilterableActionSheetAction, index: number): string =>
   action.key ?? `${action.label}-${index}`;
 
-/** Reset virtualized search frames and offsets together with the new results. */
-export const searchableActionListKey = (visualKey: string | undefined, searchable: boolean, query: string): string =>
-  `${visualKey ?? 'deferred-action-list'}${searchable ? `:search:${query}` : ''}`;
+/**
+ * Keep the virtualized `FlatList` identity stable across search keystrokes so
+ * typing never tears down and remounts 250+ country/symbol rows per character.
+ * Scroll position resets imperatively via `scrollToOffset({ offset: 0, animated: false })`.
+ */
+export const searchableActionListKey = (visualKey: string | undefined, _searchable: boolean, _query: string): string =>
+  visualKey ?? 'deferred-action-list';
 
 // Filters the ActionSheet's visible rows as the user types in the search input.
 export function filterActionSheetActions<T extends FilterableActionSheetAction>(
@@ -40,29 +93,52 @@ export function filterActionSheetActions<T extends FilterableActionSheetAction>(
     return actions;
   }
 
-  return actions.filter((action) => {
-    if (action.countrySearch) {
-      const { names, isoCode, callingCodes } = action.countrySearch;
-      if (/^\+?[\d\s().-]+$/.test(normalizedQuery)) {
-        const digits = normalizedQuery.replace(/\D/g, '');
+  const isPhoneLikeQuery = /^\+?[\d\s().-]+$/.test(normalizedQuery);
+  const queryDigits = isPhoneLikeQuery ? normalizedQuery.replace(/\D/g, '') : '';
+  const queryStartsWithPlus = normalizedQuery.startsWith('+');
+  const normalizedCountryQuery = isPhoneLikeQuery ? '' : normalizeName(normalizedQuery);
 
-        return Boolean(digits) && callingCodes.some(code => {
-          const callingDigits = code.replace(/\D/g, '');
-          return normalizedQuery.startsWith('+') ? callingDigits.startsWith(digits) : callingDigits.includes(digits);
-        });
+  return actions.filter((action) => {
+    const haystack = getPrecomputedActionSearchHaystack(action);
+    if (action.countrySearch) {
+      if (isPhoneLikeQuery) {
+        if (!queryDigits) return false;
+        const callingDigits = haystack.countryCallingDigits ?? [];
+        for (let i = 0; i < callingDigits.length; i += 1) {
+          const digits = callingDigits[i];
+          if (queryStartsWithPlus ? digits.startsWith(queryDigits) : digits.includes(queryDigits)) {
+            return true;
+          }
+        }
+        return false;
       }
 
-      const text = normalizeName(normalizedQuery);
-
-      return [isoCode, ...names].some(name => normalizeName(name).includes(text));
+      const names = haystack.countryNamesNormalized ?? [];
+      for (let i = 0; i < names.length; i += 1) {
+        if (names[i].includes(normalizedCountryQuery)) {
+          return true;
+        }
+      }
+      return false;
     }
 
-    const rawLabel = action.label.toLocaleLowerCase();
-    const localizedLabel = translate(action.label).toLocaleLowerCase();
-    const subtitle = action.subtitle?.toLocaleLowerCase() ?? '';
+    if (
+      haystack.rawLower.includes(normalizedQuery)
+      || haystack.subtitleLower.includes(normalizedQuery)
+    ) {
+      return true;
+    }
 
-    return rawLabel.includes(normalizedQuery)
-      || localizedLabel.includes(normalizedQuery)
-      || subtitle.includes(normalizedQuery);
+    let localizedLabel = haystack.cachedLocalizedLower;
+    if (haystack.cachedTranslateFn !== translate || localizedLabel === undefined) {
+      const translated = translate(action.label);
+      localizedLabel = translated === action.label
+        ? haystack.rawLower
+        : translated.toLocaleLowerCase();
+      haystack.cachedTranslateFn = translate;
+      haystack.cachedLocalizedLower = localizedLabel;
+    }
+
+    return localizedLabel.includes(normalizedQuery);
   });
 }

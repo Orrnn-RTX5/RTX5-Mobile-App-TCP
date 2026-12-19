@@ -10,15 +10,22 @@
 // ============================================================================
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test from 'node:test';
 
 import {
   DICTIONARIES,
   SUPPORTED_LANGUAGES,
+  evictUnusedTranslationDictionaries,
+  getCachedTranslationDictionaryCount,
   normalizeLanguageCode,
+  prewarmTranslationDictionary,
   translate,
   translateAccountCardName,
+  zipLocaleDictionary,
 } from './translations.ts';
+import { LOCALE_KEYS } from './locales/keys.ts';
 
 // Checks that valid supported language codes pass through unchanged
 test('normalizeLanguageCode keeps supported languages', () => {
@@ -88,5 +95,71 @@ test('every supported language has a dictionary path for stable selection', () =
     assert.ok(translate('Broker Login', language.code).length > 0);
     assert.ok(translate('Demo Account', language.code).length > 0);
     assert.ok(translate('Connect Live Account', language.code).length > 0);
+  }
+});
+
+test('per-locale loading only caches requested non-English locales and evicts cleanly', () => {
+  evictUnusedTranslationDictionaries(null);
+  assert.equal(getCachedTranslationDictionaryCount(), 0);
+
+  prewarmTranslationDictionary('en');
+  assert.equal(translate('Settings', 'en'), 'Settings');
+  assert.equal(translate('Economic Calender', 'en'), 'Economic Calendar');
+  assert.equal(getCachedTranslationDictionaryCount(), 0);
+
+  prewarmTranslationDictionary('es');
+  assert.equal(getCachedTranslationDictionaryCount(), 1);
+  assert.equal(translate('Update available', 'es'), 'Actualización disponible');
+  assert.equal(getCachedTranslationDictionaryCount(), 1);
+
+  assert.equal(translate('Settings', 'de'), 'Einstellungen');
+  assert.equal(getCachedTranslationDictionaryCount(), 2);
+
+  evictUnusedTranslationDictionaries('de');
+  assert.equal(getCachedTranslationDictionaryCount(), 1);
+
+  evictUnusedTranslationDictionaries('en');
+  assert.equal(getCachedTranslationDictionaryCount(), 0);
+});
+
+test('translate supports optional {param} interpolation without affecting plain lookups', () => {
+  assert.equal(
+    translate('Close {count} positions on {symbol}?', 'en', { count: 4, symbol: 'XAUUSD' }),
+    'Close 4 positions on XAUUSD?',
+  );
+  assert.equal(
+    translate('Keep {missing} placeholder for {symbol}', 'es', { symbol: 'EURUSD' }),
+    'Keep {missing} placeholder for EURUSD',
+  );
+  assert.equal(
+    translate('Settings', 'es', { unused: 1 }),
+    'Ajustes',
+  );
+});
+
+test('compact shared-key locale tables align with LOCALE_KEYS and zip cleanly on demand', () => {
+  const uniqueKeys = new Set(LOCALE_KEYS);
+  assert.equal(uniqueKeys.size, LOCALE_KEYS.length, 'LOCALE_KEYS must not contain duplicates');
+  assert.ok(LOCALE_KEYS.length >= 900, 'LOCALE_KEYS must hold the shared translation key table');
+
+  assert.deepEqual(
+    zipLocaleDictionary(['A', 'B', 'C', 'D'], ['Alpha', 0, '', 'Delta']),
+    { A: 'Alpha', D: 'Delta' },
+  );
+
+  // Verify translations.ts keeps ./locales/keys lazy (no top-level static import).
+  const translationsSource = readFileSync(resolve(process.cwd(), 'src/i18n/translations.ts'), 'utf8');
+  assert.doesNotMatch(translationsSource, /^import\s+.*from\s+['"]\.\/locales\/keys['"]/m);
+
+  // Every non-English locale value table has exact 1:1 positional alignment with LOCALE_KEYS.
+  for (const { code } of SUPPORTED_LANGUAGES) {
+    if (code === 'en') continue;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const localeMod = require(`./locales/${code}.ts`) as { VALUES: readonly (string | 0)[] };
+    assert.equal(
+      localeMod.VALUES.length,
+      LOCALE_KEYS.length,
+      `${code} VALUES length (${localeMod.VALUES.length}) must match LOCALE_KEYS.length (${LOCALE_KEYS.length})`,
+    );
   }
 });

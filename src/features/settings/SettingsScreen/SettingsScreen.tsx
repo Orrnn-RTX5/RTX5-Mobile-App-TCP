@@ -71,6 +71,7 @@ import {
   TextInput,
   View,
   useWindowDimensions,
+  type TextStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { resolveBottomTabBarHeight } from '../../../ui/layout/bottomTabBar';
@@ -420,6 +421,63 @@ type SearchableSettingsItem = {
  * management, market calendar, interface/chart/journal tools, theme, one-click
  * trading, support links, and account logout.
  */
+/**
+ * Isolated memoized live balance readout owning `useLiveAccountState` so focused
+ * balance ticks update only this single `<Text>` leaf instead of re-rendering
+ * all ~200 SettingsScreen views.
+ */
+const LiveSettingsBalance = memo(function LiveSettingsBalance({
+  isScreenFocused,
+  activeAccountLogin,
+  fallbackBalance,
+  style,
+}: {
+  isScreenFocused: boolean;
+  activeAccountLogin: number | undefined;
+  fallbackBalance: number | undefined;
+  style: TextStyle;
+}) {
+  const retainedLiveAccountRef = useRef<{ login: number; balance: number; hasBalance: boolean } | null>(null);
+  if (retainedLiveAccountRef.current === null) {
+    const initialLiveAccount = useLiveAccountState.getState();
+    retainedLiveAccountRef.current = {
+      login: initialLiveAccount.login,
+      balance: initialLiveAccount.balance,
+      hasBalance: initialLiveAccount.metricFlags.balance,
+    };
+  }
+  const liveAccountSnapshot = useLiveAccountState(
+    useShallow((s) => (
+      isScreenFocused
+        ? { login: s.login, balance: s.balance, hasBalance: s.metricFlags.balance }
+        : retainedLiveAccountRef.current as { login: number; balance: number; hasBalance: boolean }
+    )),
+  );
+  if (isScreenFocused) {
+    retainedLiveAccountRef.current = liveAccountSnapshot;
+  }
+
+  const liveMatchesActiveAccount =
+    liveAccountSnapshot.login !== 0 &&
+    (activeAccountLogin === undefined || liveAccountSnapshot.login === activeAccountLogin);
+  const balanceToDisplay =
+    liveAccountSnapshot.hasBalance && liveMatchesActiveAccount
+      ? liveAccountSnapshot.balance
+      : fallbackBalance;
+  const displayBalance = balanceToDisplay !== undefined ? fmt.price(balanceToDisplay) : '---';
+
+  return (
+    <Text
+      style={style}
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      minimumFontScale={0.85}
+    >
+      {displayBalance}
+    </Text>
+  );
+});
+
 const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused }: { isScreenFocused: boolean }) {
   // ---- C1. User Preferences, Theme Mode, Sign-up Gate & Live Balance -------
 
@@ -496,32 +554,6 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     scheduleSettingsRouteAfterVisualFrame(warmRegisterScreen);
   }, [warmRegisterScreen]);
 
-  // Gate live account metrics on focus so hidden SettingsScreen never commits shadow-tree updates
-  // while the user is scrolling Quotes/Trade/History; reads live store immediately upon focus.
-  const retainedLiveAccountRef = useRef<{ login: number; balance: number; hasBalance: boolean } | null>(null);
-  if (retainedLiveAccountRef.current === null) {
-    const initialLiveAccount = useLiveAccountState.getState();
-    retainedLiveAccountRef.current = {
-      login: initialLiveAccount.login,
-      balance: initialLiveAccount.balance,
-      hasBalance: initialLiveAccount.metricFlags.balance,
-    };
-  }
-  const liveAccountSnapshot = useLiveAccountState(
-    useShallow((s) => (
-      isScreenFocused
-        ? { login: s.login, balance: s.balance, hasBalance: s.metricFlags.balance }
-        : retainedLiveAccountRef.current as { login: number; balance: number; hasBalance: boolean }
-    )),
-  );
-  if (isScreenFocused) {
-    retainedLiveAccountRef.current = liveAccountSnapshot;
-  }
-
-  const liveLogin = liveAccountSnapshot.login;
-  const liveBalance = liveAccountSnapshot.balance;
-  const liveHasBalance = liveAccountSnapshot.hasBalance;
-
   // Pause background live-quote commits while dragging/flinging Settings on iOS.
   const iosScrollPauseHandlers = useIosScrollPauseHandlers();
 
@@ -592,9 +624,6 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const rawAccountName = activeAccount?.name ?? accountDetails?.name ?? 'Account';
 
   const fallbackBalance = activeAccount?.balance;
-  const liveMatchesActiveAccount = liveLogin !== 0 && (!activeAccount || liveLogin === activeAccount.login);
-  const balanceToDisplay = liveHasBalance && liveMatchesActiveAccount ? liveBalance : fallbackBalance;
-  const displayBalance = balanceToDisplay !== undefined ? fmt.price(balanceToDisplay) : '---';
   const displayCurrency = activeAccount?.currency ?? 'USD';
   const displayBrokerName = resolveAccountCompanyName(brokerConfig?.broker_name, brokerId);
   const resolvedAccountLogoUri = useMemo(() => {
@@ -1205,6 +1234,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
         <ScrollView
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
           removeClippedSubviews={Platform.OS === 'android'}
           style={styles.container}
           contentContainerStyle={styles.content}
@@ -1311,6 +1341,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                           source={{ uri: resolvedAccountLogoUri }}
                           style={styles.accountAvatarImage}
                           resizeMode="contain"
+                          resizeMethod="resize"
                           onError={() => setAccountLogoFailed(true)}
                         />
                       ) : (
@@ -1366,14 +1397,12 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                       </View>
 
                       <View style={styles.accountBalanceRow}>
-                        <Text
+                        <LiveSettingsBalance
+                          isScreenFocused={isScreenFocused}
+                          activeAccountLogin={activeAccount?.login}
+                          fallbackBalance={fallbackBalance}
                           style={styles.accBalanceValue}
-                          numberOfLines={1}
-                          adjustsFontSizeToFit
-                          minimumFontScale={0.85}
-                        >
-                          {displayBalance}
-                        </Text>
+                        />
                         <Text style={styles.accBalanceCurrency} numberOfLines={1}>
                           {displayCurrency}
                         </Text>

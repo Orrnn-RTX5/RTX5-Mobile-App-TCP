@@ -13,10 +13,12 @@
  * lightning-fast feedback when order states change locally without waiting for server-side replica sync.
  */
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
-import React, { useMemo, useEffect, useCallback, useRef, useState } from 'react';
+import React, { useMemo, useEffect, useCallback, useContext, useRef, useState } from 'react';
 import { Alert, Animated, Text, View, FlatList, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/shallow';
 import { Screen } from '../../../ui/components/Screen';
 import { AppHeader } from '../../../ui/components/AppHeader';
@@ -81,6 +83,10 @@ import { PENDING_BULK_OPTIONS, selectPendingOrdersForBulk } from '../pendingBulk
 import { cancelBulkPendingOrdersImmediately } from '../pendingBulkFlow';
 import { usePendingOrdersQuery } from '../../../query/pendingOrders';
 import { AccountPageGate } from '../../auth/AccountPageGate';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../../utils/devicePerformanceTier';
 
 const EMPTY_POSITIONS: PositionItem[] = [];
 
@@ -262,6 +268,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   const T = useTheme();
   const { t } = useTranslation();
   const isDark = useIsDarkTheme();
+  const conserveMemory = React.useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+  const androidLowMemoryListThrottling = Platform.OS === 'android' && conserveMemory;
   const scrollSummary = shouldScrollTradingSummary(useResponsiveLayout());
   // Strictly iOS-only sticky Floating Profit/Loss hero:
   // - Pulling down past top (`scrollY < 0`): translates down 1:1 on the native UI thread so
@@ -303,6 +315,22 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     }
   }, [iosScrollY, isIosStickyHero]);
   const s = useMemo(() => makeTradeScreenStyles(T, isDark), [T, isDark]);
+  const bottomTabBarHeight = useContext(BottomTabBarHeightContext);
+  const safeInsets = useSafeAreaInsets();
+  const listBottomPadding = useMemo(() => {
+    const measuredTabBarHeight =
+      typeof bottomTabBarHeight === 'number' && Number.isFinite(bottomTabBarHeight) && bottomTabBarHeight > 0
+        ? bottomTabBarHeight
+        : 0;
+    if (Platform.OS === 'ios') {
+      return Math.ceil(measuredTabBarHeight > 0 ? measuredTabBarHeight + 20 : safeInsets.bottom + 82);
+    }
+    return Math.max(32, Math.round(measuredTabBarHeight > 0 ? measuredTabBarHeight * 0.75 : safeInsets.bottom + 48));
+  }, [bottomTabBarHeight, safeInsets.bottom]);
+  const listContentContainerStyle = useMemo(
+    () => [s.listContent, { paddingBottom: listBottomPadding }],
+    [listBottomPadding, s.listContent],
+  );
   const bulkActionIconColor = isDark ? TRADE_BULK_ACTION_ICON_DARK : TRADE_BULK_ACTION_ICON_LIGHT;
   const positionCloseActionColor = isDark ? TRADE_POSITION_CLOSE_ACTION_DARK : TRADE_POSITION_CLOSE_ACTION_LIGHT;
 
@@ -546,28 +574,56 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     [activeSection, hasSellPositions, isDark, pendingOrders.length, rowActivationKey, positionsListSignature, renderablePositions.length],
   );
 
+  // Cache list row wrapper objects by stable key & item reference identity so unchanged rows
+  // keep identical wrapper references across structural updates and `TradePositionListRow` memo bails.
+  const listEntryCacheRef = useRef<Map<string, TradeListEntry>>(new Map());
+
   // Virtualized FlatList dataset: renders either open positions or working pending orders
   // (falling back to PendingOrdersSection in ListEmptyComponent for empty/loading/error states).
   const listEntries = useMemo<TradeListEntry[]>(() => {
+    const cache = listEntryCacheRef.current;
     if (activeSection === 'positions') {
-      return renderablePositions.length > 0
-        ? renderablePositions.map((position) => ({
-          kind: 'position' as const,
-          key: `pos:${position.id}`,
-          position,
-        }))
-        : EMPTY_TRADE_LIST_ENTRIES;
+      if (renderablePositions.length === 0) {
+        cache.clear();
+        return EMPTY_TRADE_LIST_ENTRIES;
+      }
+      const nextCache = new Map<string, TradeListEntry>();
+      const entries = new Array<TradeListEntry>(renderablePositions.length);
+      for (let i = 0; i < renderablePositions.length; i += 1) {
+        const position = renderablePositions[i];
+        const key = `pos:${position.id}`;
+        const prev = cache.get(key);
+        const entry: TradeListEntry =
+          prev && prev.kind === 'position' && prev.position === position
+            ? prev
+            : { kind: 'position', key, position };
+        nextCache.set(key, entry);
+        entries[i] = entry;
+      }
+      listEntryCacheRef.current = nextCache;
+      return entries;
     }
 
     if (pendingOrdersError || pendingOrders.length === 0) {
+      cache.clear();
       return EMPTY_TRADE_LIST_ENTRIES;
     }
 
-    return pendingOrders.map((order) => ({
-      kind: 'pending' as const,
-      key: `pending:${activeSessionNamespace}:${order.ticket}`,
-      order,
-    }));
+    const nextCache = new Map<string, TradeListEntry>();
+    const entries = new Array<TradeListEntry>(pendingOrders.length);
+    for (let i = 0; i < pendingOrders.length; i += 1) {
+      const order = pendingOrders[i];
+      const key = `pending:${activeSessionNamespace}:${order.ticket}`;
+      const prev = cache.get(key);
+      const entry: TradeListEntry =
+        prev && prev.kind === 'pending' && prev.order === order
+          ? prev
+          : { kind: 'pending', key, order };
+      nextCache.set(key, entry);
+      entries[i] = entry;
+    }
+    listEntryCacheRef.current = nextCache;
+    return entries;
   }, [activeSection, activeSessionNamespace, pendingOrders, pendingOrdersError, renderablePositions]);
 
   /**
@@ -1193,7 +1249,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
             - When "Positions" is selected, `data` renders each `TradePositionRow` with iOS 33ms quote-commit throttling.
             - When "Pending Orders" is selected, `data` virtualizes each `PendingOrderRow` directly inside the FlatList.
             - `nestedScrollEnabled` and `overScrollMode="always"` ensure smooth vertical scrolling across all touch targets. */}
-        <LiveSymbolQuoteCommitIntervalProvider intervalMs={Platform.OS === 'ios' ? 33 : undefined}>
+        <LiveSymbolQuoteCommitIntervalProvider intervalMs={66}>
           {iosStickyHeroEnabled ? (
             <Animated.FlatList
               ref={flatListRef}
@@ -1210,7 +1266,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
               style={s.list}
               data={listEntries}
               keyExtractor={tradeListKeyExtractor}
-              contentContainerStyle={s.listContent}
+              contentContainerStyle={listContentContainerStyle}
               showsVerticalScrollIndicator={false}
               initialNumToRender={TRADE_INITIAL_POSITION_RENDER_COUNT}
               maxToRenderPerBatch={TRADE_POSITION_RENDER_BATCH_SIZE}
@@ -1248,12 +1304,16 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
               style={s.list}
               data={listEntries}
               keyExtractor={tradeListKeyExtractor}
-              contentContainerStyle={s.listContent}
+              contentContainerStyle={listContentContainerStyle}
               showsVerticalScrollIndicator={false}
               initialNumToRender={TRADE_INITIAL_POSITION_RENDER_COUNT}
-              maxToRenderPerBatch={TRADE_POSITION_RENDER_BATCH_SIZE}
+              maxToRenderPerBatch={
+                androidLowMemoryListThrottling
+                  ? Math.min(TRADE_POSITION_RENDER_BATCH_SIZE, 4)
+                  : TRADE_POSITION_RENDER_BATCH_SIZE
+              }
               windowSize={Platform.OS === 'android' ? 3 : 5}
-              updateCellsBatchingPeriod={16}
+              updateCellsBatchingPeriod={androidLowMemoryListThrottling ? 50 : 16}
               removeClippedSubviews={Platform.OS === 'android'}
               viewabilityConfig={TRADE_POSITION_VIEWABILITY_CONFIG}
               onViewableItemsChanged={handleViewablePositionRowsChanged}

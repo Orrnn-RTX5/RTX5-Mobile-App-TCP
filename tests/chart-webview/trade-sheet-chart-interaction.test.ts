@@ -498,7 +498,7 @@ test('SL and TP drag magnifier enlarges live chart canvases sharply and stays in
 
   assertSourceContains(
     geometryBody,
-    /sampleX = clampTradeLineMagnifierValue\(pointerX, plotLeft, plotRight\)[\s\S]*sampleY = clampTradeLineMagnifierValue\(lineY, plotTop, plotBottom\)[\s\S]*left: clampTradeLineMagnifierValue\(preferredLeft, minLeft, maxLeft\)[\s\S]*top: clampTradeLineMagnifierValue\(preferredTop, minTop, maxTop\)/,
+    /sampleX =[\s\S]*?clampTradeLineMagnifierValue\(pointerX, (?:minSampleX, maxSampleX\)[\s\S]*?clampTradeLineMagnifierValue\(pointerX, )?plotLeft, plotRight\)[\s\S]*?sampleY = clampTradeLineMagnifierValue\(lineY, plotTop, plotBottom\)[\s\S]*?left: clampTradeLineMagnifierValue\(preferredLeft, minLeft, maxLeft\)[\s\S]*?top: clampTradeLineMagnifierValue\(preferredTop, minTop, maxTop\)/,
     'both the sampled chart point and visible magnifier must stay within the chart plot at every edge',
   );
 
@@ -959,9 +959,12 @@ test('toolbar SL/TP exposes pending previews independently and preserves inactiv
     'direct SL/TP mode must expose Market Execution even when quick-trading display was previously hidden',
   );
 
+  const slTpButtonIdx = source.indexOf("accessibilityLabel={chartSlTpBackendLocked ? 'SL/TP locked' : 'SL/TP'}");
+  assert.notEqual(slTpButtonIdx, -1, 'SL/TP toolbar button must exist');
+  const slTpButtonSnippet = source.slice(slTpButtonIdx, slTpButtonIdx + 1200);
   assertSourceContains(
-    source,
-    /accessibilityLabel=\{chartSlTpBackendLocked \? 'SL\/TP locked' : 'SL\/TP'\}[\s\S]*disabled: chartSlTpBackendLocked[\s\S]*selected: showChartTradeSheet[\s\S]*disabled=\{chartSlTpBackendLocked\}[\s\S]*styles\.toolbarTradeButtonLocked[\s\S]*onPress=\{\(\) => routeChartWindowToolbarAction\('sltp'\)\}[\s\S]*<Ionicons name="lock-closed" size=\{10\}/,
+    slTpButtonSnippet,
+    /accessibilityLabel=\{chartSlTpBackendLocked \? 'SL\/TP locked' : 'SL\/TP'\}[\s\S]*?disabled: chartSlTpBackendLocked[\s\S]*?selected: showChartTradeSheet[\s\S]*?disabled=\{chartSlTpBackendLocked\}[\s\S]*?styles\.toolbarTradeButtonLocked[\s\S]*?onPress=\{\(\) => routeChartWindowToolbarAction\('sltp'\)\}[\s\S]*?<Ionicons name="lock-closed" size=\{10\}/,
     'SL/TP toolbar must visibly lock and disable interaction while the backend is unavailable',
   );
 
@@ -1102,23 +1105,29 @@ test('trade sheet volume lot value is manually editable without opening only the
     'trade sheet volume must keep a typed lot draft',
   );
 
+  const volumeDraftIdx = source.indexOf('value={chartTradeVolumeInputFocused ? chartTradeVolumeDraft : chartTradeVolumePrimaryDisplay}');
+  assert.notEqual(volumeDraftIdx, -1, 'chart screen trade sheet volume input must exist');
+  const volumeInputSnippet = source.slice(Math.max(0, volumeDraftIdx - 400), volumeDraftIdx + 600);
   assertSourceContains(
-    source,
-    /<TextInput[\s\S]*value=\{chartTradeVolumeInputFocused \? chartTradeVolumeDraft : chartTradeVolumePrimaryDisplay\}[\s\S]*onFocus=\{handleFocusChartTradeVolumeInput\}[\s\S]*onChangeText=\{handleChartTradeVolumeDraftChange\}[\s\S]*keyboardType="decimal-pad"/,
+    volumeInputSnippet,
+    /<TextInput[\s\S]*?value=\{chartTradeVolumeInputFocused \? chartTradeVolumeDraft : chartTradeVolumePrimaryDisplay\}[\s\S]*?onFocus=\{handleFocusChartTradeVolumeInput\}[\s\S]*?onChangeText=\{handleChartTradeVolumeDraftChange\}[\s\S]*?keyboardType="decimal-pad"/,
     'chart screen trade sheet volume must render an editable numeric input',
   );
 
+  const extractedVolumeDraftIdx = chartTradeFeatureSource.indexOf('value={sheet.chartTradeVolumeInputFocused ? sheet.chartTradeVolumeDraft : sheet.chartTradeVolumePrimaryDisplay}');
+  assert.notEqual(extractedVolumeDraftIdx, -1, 'extracted trade sheet volume input must exist');
+  const extractedVolumeSnippet = chartTradeFeatureSource.slice(Math.max(0, extractedVolumeDraftIdx - 800), extractedVolumeDraftIdx + 600);
   assertSourceContains(
-    chartTradeFeatureSource,
-    /<TextInput[\s\S]*value=\{sheet\.chartTradeVolumeInputFocused \? sheet\.chartTradeVolumeDraft : sheet\.chartTradeVolumePrimaryDisplay\}[\s\S]*onFocus=\{handlers\.onFocusTradeVolumeInput\}[\s\S]*onChangeText=\{handlers\.onChangeTradeVolumeDraft\}[\s\S]*keyboardType="decimal-pad"/,
+    extractedVolumeSnippet,
+    /<TextInput[\s\S]*?value=\{sheet\.chartTradeVolumeInputFocused \? sheet\.chartTradeVolumeDraft : sheet\.chartTradeVolumePrimaryDisplay\}[\s\S]*?onFocus=\{handlers\.onFocusTradeVolumeInput\}[\s\S]*?onChangeText=\{handlers\.onChangeTradeVolumeDraft\}[\s\S]*?keyboardType="decimal-pad"/,
     'extracted trade sheet volume must render an editable numeric input',
   );
 
-  if (/<Pressable[\s\S]*styles\.chartTradeVolumeCard[\s\S]*onPress=\{handleOpenChartTradeVolumeStepper\}/.test(source)) {
+  if (/<Pressable[^>]{0,400}styles\.chartTradeVolumeCard[^>]{0,400}onPress=\{handleOpenChartTradeVolumeStepper\}/.test(source)) {
     throw new Error('chart screen volume card must not be a Pressable that steals manual lot editing');
   }
 
-  if (/<Pressable[\s\S]*styles\.chartTradeVolumeCard[\s\S]*onPress=\{handlers\.onOpenVolumeStepper\}/.test(chartTradeFeatureSource)) {
+  if (/<Pressable[^>]{0,400}styles\.chartTradeVolumeCard[^>]{0,400}onPress=\{handlers\.onOpenVolumeStepper\}/.test(chartTradeFeatureSource)) {
     throw new Error('extracted volume card must not be a Pressable that steals manual lot editing');
   }
 });
@@ -1226,27 +1235,37 @@ test('SL/TP sheet volume input keeps numeric value vertically unclipped', () => 
 });
 
 test('SL/TP sheet comment editor accepts typing immediately and applies cleanly', () => {
+  const submitCommentIdx = source.indexOf('const handleSubmitChartTradeComment = useCallback');
+  assert.notEqual(submitCommentIdx, -1, 'handleSubmitChartTradeComment must exist');
   assertSourceContains(
-    source,
-    /const handleSubmitChartTradeComment = useCallback\(\(\) => \{[\s\S]*setChartTradeCommentFocused\(false\);[\s\S]*Keyboard\.dismiss\(\);/,
+    source.slice(submitCommentIdx, submitCommentIdx + 1600),
+    /const handleSubmitChartTradeComment = useCallback\(\(\) => \{[\s\S]*?setChartTradeCommentFocused\(false\);[\s\S]*?Keyboard\.dismiss\(\);/,
     'comment apply must leave edit mode and dismiss the keyboard',
   );
 
+  const blurCommentIdx = source.indexOf('const handleBlurChartTradeComment = useCallback');
+  assert.notEqual(blurCommentIdx, -1, 'handleBlurChartTradeComment must exist');
   assertSourceContains(
-    source,
-    /const handleBlurChartTradeComment = useCallback\(\(\) => \{[\s\S]*Platform\.OS === 'android' && showChartTradeSheet[\s\S]*chartTradeCommentInputRef\.current\?\.focus\(\);[\s\S]*return;[\s\S]*setChartTradeCommentFocused\(false\);[\s\S]*\}, \[showChartTradeSheet\]\);/,
+    source.slice(blurCommentIdx, blurCommentIdx + 2000),
+    /const handleBlurChartTradeComment = useCallback\(\(\) => \{[\s\S]*?Platform\.OS === 'android' && showChartTradeSheet[\s\S]*?chartTradeCommentInputRef\.current\?\.focus\(\);[\s\S]*?return;[\s\S]*?setChartTradeCommentFocused\(false\);[\s\S]*?\}, \[showChartTradeSheet\]\);/,
     'Android comment blur while the keyboard is visible must refocus instead of closing the editor during typing',
   );
 
+  const commentInputIdx = source.indexOf('ref={chartTradeCommentInputRef}');
+  assert.notEqual(commentInputIdx, -1, 'native inline comment editor input must exist');
+  const commentInputSnippet = source.slice(Math.max(0, commentInputIdx - 200), commentInputIdx + 600);
   assertSourceContains(
-    source,
-    /<TextInput[\s\S]*ref=\{chartTradeCommentInputRef\}[\s\S]*autoFocus[\s\S]*showSoftInputOnFocus[\s\S]*value=\{chartTradeComment\}[\s\S]*onChangeText=\{\(text\) => setChartTradeComment\(text\.slice\(0, 50\)\)\}/,
+    commentInputSnippet,
+    /<TextInput[\s\S]*?ref=\{chartTradeCommentInputRef\}[\s\S]*?autoFocus[\s\S]*?showSoftInputOnFocus[\s\S]*?value=\{chartTradeComment\}[\s\S]*?onChangeText=\{\(text\) => setChartTradeComment\(text\.slice\(0, 50\)\)\}/,
     'native inline comment editor must focus immediately so first typed characters enter the field',
   );
 
+  const extractedCommentIdx = chartTradeFeatureSource.indexOf('ref={sheet.chartTradeCommentInputRef}');
+  assert.notEqual(extractedCommentIdx, -1, 'extracted inline comment editor input must exist');
+  const extractedCommentSnippet = chartTradeFeatureSource.slice(Math.max(0, extractedCommentIdx - 200), extractedCommentIdx + 600);
   assertSourceContains(
-    chartTradeFeatureSource,
-    /<TextInput[\s\S]*ref=\{sheet\.chartTradeCommentInputRef\}[\s\S]*autoFocus[\s\S]*showSoftInputOnFocus[\s\S]*value=\{sheet\.chartTradeComment\}[\s\S]*onChangeText=\{handlers\.onChangeComment\}/,
+    extractedCommentSnippet,
+    /<TextInput[\s\S]*?ref=\{sheet\.chartTradeCommentInputRef\}[\s\S]*?autoFocus[\s\S]*?showSoftInputOnFocus[\s\S]*?value=\{sheet\.chartTradeComment\}[\s\S]*?onChangeText=\{handlers\.onChangeComment\}/,
     'extracted inline comment editor must keep the same immediate focus behavior',
   );
 });
@@ -1336,7 +1355,7 @@ test('compact footer lot editing keeps the chart viewport from shrinking under A
 
   assertSourceContains(
     source,
-    /!isChartExpanded && styles\.chartScrollContentCompactLocked/,
+    /(?:\(!isChartExpanded \|\| replayBridge\.isReplayActive\)|!isChartExpanded) && styles\.chartScrollContentCompactLocked/,
     'compact chart ScrollView content must stay locked to 100% height so Android EditText focus cannot scroll the chart',
   );
 
@@ -1425,9 +1444,12 @@ test('chart SL/TP toolbar icon renders the split red/green stop-loss and take-pr
     'ChartToolbarIcons must render the refined SL/TP order-levels vector icon and the One-Click Trading toolbar icon',
   );
 
+  const toolbarIconsIdx = source.indexOf('<TvTradeClock');
+  assert.notEqual(toolbarIconsIdx, -1, 'ChartScreen compact header toolbar must render TvTradeClock');
+  const toolbarIconsSnippet = source.slice(toolbarIconsIdx, toolbarIconsIdx + 1200);
   assertSourceContains(
-    source,
-    /<TvTradeClock[\s\S]*size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*active=\{showChartTradeSheet\}[\s\S]*onPress=\{\(\) => routeChartWindowToolbarAction\('oneClick'\)\}[\s\S]*<TvOneClick[\s\S]*size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*color=\{oneClickAccepted \? BLUE : HEADER_CONTROL_COLOR\}[\s\S]*active=\{oneClickAccepted\}/,
+    toolbarIconsSnippet,
+    /<TvTradeClock[\s\S]*?size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*?active=\{showChartTradeSheet\}[\s\S]*?onPress=\{\(\) => routeChartWindowToolbarAction\('oneClick'\)\}[\s\S]*?<TvOneClick[\s\S]*?size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*?color=\{oneClickAccepted \? BLUE : HEADER_CONTROL_COLOR\}[\s\S]*?active=\{oneClickAccepted\}/,
     'ChartScreen must render the SL/TP and One-Click Trading icons in the compact header toolbar',
   );
 });

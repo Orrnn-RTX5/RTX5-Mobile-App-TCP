@@ -39,7 +39,7 @@ import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { CommonActions, NavigationProvider } from '@react-navigation/native';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
   PanResponder,
@@ -67,11 +67,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useThemeMode } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../utils/devicePerformanceTier';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import { forceClearIosScrollPause } from '../../utils/iosScrollPauseState';
 import { resolveIosFloatingTabBarMetrics } from '../layout/bottomTabBar';
 import {
   clearFastTabChromePreview,
+  clearFastTabVisual,
   fastTabVisualController,
   previewFastTabChrome,
   registerFastTabSidebarChromeApplier,
@@ -330,6 +335,12 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
 
   const [reduceMotion, setReduceMotion] = useState(false);
   const [reduceTransparency, setReduceTransparency] = useState(false);
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+  const disableLiveGlass = reduceTransparency || conserveMemory;
 
   useEffect(() => {
     let mounted = true;
@@ -623,22 +634,34 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
     useUIState.getState().hideActionSheet();
     // Only engage optimistic visual tab override when actually switching tabs;
     // tapping the already-active tab must not lock a 5s visual override.
-    if (index !== stateIndexRef.current) {
-      showFastTabVisual(route.name as FastTabRouteName);
-    }
+    const visualRevision =
+      index !== stateIndexRef.current
+        ? showFastTabVisual(route.name as FastTabRouteName)
+        : null;
     const nav = navigationRef.current;
     const event = nav.emit({
       type: 'tabPress',
       target: route.key,
       canPreventDefault: true,
     });
-    if (!event.defaultPrevented) {
-      nav.dispatch({
-        ...CommonActions.navigate(route.name, route.params),
-        target: stateKeyRef.current,
-      });
+    if (event.defaultPrevented) {
+      // Revert optimistic visual tab highlight immediately so a prevented tab press
+      // never strands the wrong tab highlighted for the 5-second fallback window.
+      clearFastTabVisual(visualRevision ?? undefined);
+      const restoredIdx = Math.max(
+        0,
+        Math.min(Math.max(1, routesRef.current.length) - 1, stateIndexRef.current),
+      );
+      if (activeIndexRef.current !== restoredIdx) {
+        animateToIndex(restoredIdx, false);
+      }
+      return;
     }
-  }, []);
+    nav.dispatch({
+      ...CommonActions.navigate(route.name, route.params),
+      target: stateKeyRef.current,
+    });
+  }, [animateToIndex]);
 
   // Capture-phase iOS `PanResponder`:
   // - Quick tap -> smooth cushioned Taptic tap + instant frame-0 switch + liquid droplet glide.
@@ -941,7 +964,7 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
   const liftedBottom =
     typeof flattenedStyle.bottom === 'number' ? flattenedStyle.bottom : 0;
 
-  const useNativeLiquidGlass = Boolean(nativeGlass && !reduceTransparency);
+  const useNativeLiquidGlass = Boolean(nativeGlass && !disableLiveGlass);
   const NativeGlassView = useNativeLiquidGlass ? nativeGlass?.GlassView ?? null : null;
   const glassColorScheme = isDark ? 'dark' : 'light';
   const isConcealed = hiddenForKeyboard || concealedOpacity <= 0.02;
@@ -1012,7 +1035,7 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
               },
             ]}
           >
-            {reduceTransparency ? (
+            {disableLiveGlass ? (
               <View
                 style={[
                   StyleSheet.absoluteFillObject,

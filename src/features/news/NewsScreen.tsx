@@ -59,6 +59,7 @@ import {
   FONT_WEIGHT,
   LETTER_SPACING,
   LINE_HEIGHT,
+  MAX_FONT_SIZE_MULTIPLIER,
   TABULAR_NUMS,
   TEXT_METRICS,
   TYPE,
@@ -324,11 +325,15 @@ export const NewsScreenInner = memo(function NewsScreenInner({
       <View style={styles.sectionHeaderRow}>
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
           style={[styles.sectionHeaderTitle, { color: palette.accentBrand }]}
         >
           {sectionHeading}
         </Text>
-        <Text style={[styles.sectionHeaderCount, { color: palette.textMuted }]}>
+        <Text
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+          style={[styles.sectionHeaderCount, { color: palette.textMuted }]}
+        >
           {feed.visibleItems.length} {feed.visibleItems.length === 1 ? 'story' : 'stories'}
         </Text>
       </View>
@@ -342,6 +347,8 @@ export const NewsScreenInner = memo(function NewsScreenInner({
         styles.header,
         {
           paddingTop: Math.max(insets.top, 0) + 6,
+          paddingLeft: 12 + insets.left,
+          paddingRight: 12 + insets.right,
           backgroundColor: palette.surfaceHeader,
         },
       ]}
@@ -376,6 +383,7 @@ export const NewsScreenInner = memo(function NewsScreenInner({
       <View style={styles.headerTitleCol}>
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
           style={[styles.headerTitle, { color: palette.textHeadline }]}
         >
           {t('Market News')}
@@ -383,6 +391,7 @@ export const NewsScreenInner = memo(function NewsScreenInner({
         <View style={styles.headerMetaRow}>
           <Text
             numberOfLines={1}
+            maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
             style={[styles.headerSubtitle, { color: palette.textSecondary }]}
           >
             {mastheadSubtitle}
@@ -433,6 +442,7 @@ export const NewsScreenInner = memo(function NewsScreenInner({
       >
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
           style={[styles.tabletHeaderText, { color: palette.textMuted }]}
         >
           SUBJECT
@@ -446,6 +456,7 @@ export const NewsScreenInner = memo(function NewsScreenInner({
       >
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
           style={[styles.tabletHeaderText, { color: palette.textMuted }]}
         >
           SOURCE
@@ -459,6 +470,7 @@ export const NewsScreenInner = memo(function NewsScreenInner({
       >
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
           style={[styles.tabletHeaderText, { color: palette.textMuted }]}
         >
           CATEGORY
@@ -467,6 +479,7 @@ export const NewsScreenInner = memo(function NewsScreenInner({
       <View style={styles.tabletTimeHeaderCell}>
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
           style={[styles.tabletHeaderText, { color: palette.textMuted }]}
         >
           TIME
@@ -592,6 +605,7 @@ export const NewsScreenInner = memo(function NewsScreenInner({
                 color={palette.isDark ? '#131314' : '#ffffff'}
               />
               <Text
+                maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
                 style={[
                   styles.primaryActionBtnText,
                   { color: palette.isDark ? '#131314' : '#ffffff' },
@@ -611,7 +625,10 @@ export const NewsScreenInner = memo(function NewsScreenInner({
                 { backgroundColor: palette.accentSoft },
               ]}
             >
-              <Text style={[styles.secondaryActionBtnText, { color: palette.accentBrand }]}>
+              <Text
+                maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+                style={[styles.secondaryActionBtnText, { color: palette.accentBrand }]}
+              >
                 Show all stories
               </Text>
             </Pressable>
@@ -634,7 +651,16 @@ export const NewsScreenInner = memo(function NewsScreenInner({
     return (
       <Screen noBottomInset style={{ flex: 1, backgroundColor: palette.surfaceCanvas }}>
         {renderHeader()}
-        <View style={[styles.stateContainer, { backgroundColor: palette.surfaceCanvas }]}>
+        <View
+          style={[
+            styles.stateContainer,
+            {
+              backgroundColor: palette.surfaceCanvas,
+              paddingLeft: 24 + insets.left,
+              paddingRight: 24 + insets.right,
+            },
+          ]}
+        >
           <View style={styles.stateInner}>
             <View
               style={[
@@ -692,7 +718,11 @@ export const NewsScreenInner = memo(function NewsScreenInner({
         style={[
           styles.bodyRegion,
           isTablet && styles.bodyRegionTablet,
-          { backgroundColor: palette.surfaceCanvas },
+          {
+            backgroundColor: palette.surfaceCanvas,
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+          },
         ]}
       >
         <View style={styles.masterPane}>

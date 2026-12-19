@@ -194,9 +194,9 @@ test('Schema & Colors primes Bid immediately while deferring candles and WebView
   assert.match(source, /SCHEMA_COLORS_PREVIEW_DELAY_MS = 120/);
   assert.match(source, /useDeferredRouteContentReady\(\s*SCHEMA_COLORS_PREVIEW_DELAY_MS,\s*isScreenFocused,\s*\)/);
 
-  // The live quote runs while the page is shown; the preview runs only after the delay. Both stop
-  // while the color editor is open.
-  assert.match(source, /const quoteActive = \(hosted \|\| navigationFocused\) && !colorEditorOpen/);
+  // The live quote runs only while the page is focused/active; the preview runs only after the
+  // delay. Both stop while the color editor is open.
+  assert.match(source, /const quoteActive = isScreenFocused && !colorEditorOpen/);
   assert.match(source, /const previewActive = previewContentReady && isScreenFocused && !colorEditorOpen/);
 
   // The quote uses the early flag, the candles use the delayed flag.

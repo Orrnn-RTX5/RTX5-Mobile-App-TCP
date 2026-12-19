@@ -34,7 +34,7 @@ import { FastPressable as Pressable } from './FastPressable';
 
 // Import pre-built dark and light glass theme palettes (`GDark`, `GLight`).
 import { GDark, GLight } from '../theme/glass';
-import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS, TYPE } from '../theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, MAX_FONT_SIZE_MULTIPLIER, TABULAR_NUMS, TEXT_METRICS, TYPE } from '../theme/typography';
 
 // Import the pure receipt resolver and input type that validates whether broker execution evidence is complete.
 import {
@@ -211,7 +211,11 @@ export const TradeFeedbackModal = React.memo(({
         >
           {/* Left colored tile displaying "BUY" or "SELL" */}
           <View style={[tfmStyles.receiptSideTile, { backgroundColor: sideSurface }]}>
-            <Text style={[tfmStyles.receiptSideText, { color: sideColor }]}>
+            <Text
+              style={[tfmStyles.receiptSideText, { color: sideColor }]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+            >
               {receipt.sideLabel}
             </Text>
           </View>
@@ -221,12 +225,14 @@ export const TradeFeedbackModal = React.memo(({
             <Text
               style={[tfmStyles.receiptSymbol, { color: textPrimary }]}
               numberOfLines={1}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
             >
               {receipt.symbol}
             </Text>
             <Text
               style={[tfmStyles.receiptVolume, { color: textMuted }]}
               numberOfLines={1}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}
             >
               {receipt.volumeLabel}
             </Text>
@@ -246,7 +252,11 @@ export const TradeFeedbackModal = React.memo(({
               },
             ]}
           >
-            <Text style={[tfmStyles.receiptDoneText, { color: textPrimary }]}>
+            <Text
+              style={[tfmStyles.receiptDoneText, { color: textPrimary }]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+            >
               {receipt.doneLabel}
             </Text>
           </Pressable>
@@ -290,11 +300,17 @@ export const TradeFeedbackModal = React.memo(({
             />
           </View>
           <View style={tfmStyles.statusTextCol}>
-            <Text style={[tfmStyles.statusTitle, { color: textPrimary }]}>
+            <Text
+              style={[tfmStyles.statusTitle, { color: textPrimary }]}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}
+            >
               {detailedTitle}
             </Text>
             {isSuccess && successSummaryText ? (
-              <Text style={[tfmStyles.statusSubtitle, { color: textMuted }]}>
+              <Text
+                style={[tfmStyles.statusSubtitle, { color: textMuted }]}
+                maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}
+              >
                 {successSummaryText}
               </Text>
             ) : null}
@@ -312,7 +328,10 @@ export const TradeFeedbackModal = React.memo(({
             color={accent}
             style={tfmStyles.errorIcon}
           />
-          <Text style={[tfmStyles.errorMsg, { color: textPrimary }]}>
+          <Text
+            style={[tfmStyles.errorMsg, { color: textPrimary }]}
+            maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}
+          >
             {detailedMessage}
           </Text>
         </View>
@@ -323,7 +342,10 @@ export const TradeFeedbackModal = React.memo(({
             style={[tfmStyles.actionBtnPrimary, { backgroundColor: accent }]}
             onPress={onClose}
           >
-            <Text style={tfmStyles.actionBtnPrimaryText}>
+            <Text
+              style={tfmStyles.actionBtnPrimaryText}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+            >
               {isUnconfirmedSubmission ? 'Close' : 'Dismiss'}
             </Text>
           </Pressable>
@@ -366,10 +388,12 @@ const tfmStyles = StyleSheet.create({
     elevation: 14,
   },
 
-  // 42x42 rounded square badge displaying "BUY" or "SELL".
+  // Rounded square badge displaying "BUY" or "SELL" (grows cleanly with Dynamic Type).
   receiptSideTile: {
-    width: 42,
-    height: 42,
+    minWidth: 42,
+    minHeight: 42,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
     flexShrink: 0,
     borderRadius: 12,
     alignItems: 'center',
@@ -407,10 +431,12 @@ const tfmStyles = StyleSheet.create({
     fontVariant: TABULAR_NUMS,
   },
 
-  // Right-side "Done" button (62x44px minimum touch area).
+  // Right-side "Done" button (62x44px minimum touch area; grows cleanly with Dynamic Type).
   receiptDoneButton: {
-    width: 62,
+    minWidth: 62,
     minHeight: 44,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     flexShrink: 0,
     borderRadius: 12,
     borderWidth: 1,

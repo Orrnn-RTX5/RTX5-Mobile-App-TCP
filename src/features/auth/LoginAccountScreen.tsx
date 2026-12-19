@@ -47,6 +47,7 @@ import {
 } from './tradeChoiceSheetAnimation';
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import { Screen } from '../../ui/components/Screen';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 import { useTheme } from '../../ui/theme/useTheme';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useTranslation } from '../../i18n/useTranslation';
@@ -67,7 +68,9 @@ type Props = {
   variant: 'login' | 'broker'; choicePopup?: boolean; onChooseLogin?: () => void;
   brokerId: string; brokerName: string; serverName: string; logoUrl?: string;
   identity: string; password: string; remember: boolean;
+  otpCode?: string; showOtpField?: boolean; otpRequired?: boolean; otpError?: string;
   onIdentityChange: (value: string) => void; onPasswordChange: (value: string) => void; onRememberChange: (value: boolean) => void;
+  onOtpCodeChange?: (value: string) => void; onShowOtpFieldChange?: (visible: boolean) => void;
   explanation?: string; error?: string; retryMessage?: React.ReactNode; recoveryUrl?: unknown;
   busy: boolean; hydrating: boolean; disabled: boolean; demoAllowed: boolean;
   onSubmit: () => void; onDemo: () => void; onBack: () => void; onChangeBroker: () => void;
@@ -470,12 +473,14 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
   // Local UI state for password masking, broken-logo fallback, iOS keyboard inset, and scroll position tracking.
   const [showPassword, setShowPassword] = useState(false); const [logoFailed, setLogoFailed] = useState(false);
   const [iosKeyboardHeight, setIosKeyboardHeight] = useState(0);
-  const scroll = useRef<ScrollView>(null); const identityInput = useRef<TextInput>(null); const passwordInput = useRef<TextInput>(null);
+  const scroll = useRef<ScrollView>(null); const identityInput = useRef<TextInput>(null); const passwordInput = useRef<TextInput>(null); const otpInput = useRef<TextInput>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const revealFrameRef = useRef<number | null>(null);
   const positions = useRef<Record<string, number>>({});
   const heights = useRef<Record<string, number>>({});
-  const focusedFieldRef = useRef<'identity' | 'password' | null>(null);
+  const focusedFieldRef = useRef<'identity' | 'password' | 'otp' | null>(null);
+  const prevOtpRequiredRef = useRef(Boolean(props.otpRequired));
+  const otpFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRevealRef = useRef(false);
   const iosKeyboardActiveRef = useRef(false);
   const iosKeyboardHeightRef = useRef(0);
@@ -585,9 +590,22 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
   // Clear pending scroll timers/frames when unmounting, and retry logo image if broker URL changes.
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
+    if (otpFocusTimerRef.current) clearTimeout(otpFocusTimerRef.current);
     if (revealFrameRef.current !== null) cancelAnimationFrame(revealFrameRef.current);
   }, []);
   useEffect(() => { setLogoFailed(false); }, [props.logoUrl]);
+  useEffect(() => {
+    const nextRequired = Boolean(props.otpRequired);
+    const becameRequired = nextRequired && !prevOtpRequiredRef.current;
+    prevOtpRequiredRef.current = nextRequired;
+    if (becameRequired && !props.preview) {
+      if (otpFocusTimerRef.current) clearTimeout(otpFocusTimerRef.current);
+      otpFocusTimerRef.current = setTimeout(() => {
+        otpFocusTimerRef.current = null;
+        otpInput.current?.focus();
+      }, 0);
+    }
+  }, [props.otpRequired, props.preview]);
 
   // Track exact iOS keyboard frame (including QuickType bar resize via keyboardWillChangeFrame and settled
   // keyboardDidShow) so the ScrollView viewport terminates flush at the keyboard top instead of bleeding under it.
@@ -751,7 +769,7 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
   }, []);
 
   // Scrolls the focused credential input cleanly above the phone keyboard without jumping.
-  const focus = (key: 'identity' | 'password') => {
+  const focus = (key: 'identity' | 'password' | 'otp') => {
     focusedFieldRef.current = key;
     pendingRevealRef.current = true;
     if (Platform.OS === 'ios') {
@@ -767,7 +785,7 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
     }
   };
 
-  const blur = (key: 'identity' | 'password') => {
+  const blur = (key: 'identity' | 'password' | 'otp') => {
     if (focusedFieldRef.current === key) {
       focusedFieldRef.current = null;
     }
@@ -785,6 +803,19 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
   const handleRememberPress = useCallback(() => props.onRememberChange(!props.remember), [props.onRememberChange, props.remember]);
   const handleChooseLogin = useCallback(() => (props.onChooseLogin ?? props.onSubmit)(), [props.onChooseLogin, props.onSubmit]);
   const handleFocusPassword = useCallback(() => passwordInput.current?.focus(), []);
+  const handleFocusOtp = useCallback(() => otpInput.current?.focus(), []);
+  const otpVisible = Boolean(props.showOtpField || props.otpRequired);
+  const handleShowOtp = useCallback(() => {
+    props.onShowOtpFieldChange?.(true);
+    if (otpFocusTimerRef.current) clearTimeout(otpFocusTimerRef.current);
+    otpFocusTimerRef.current = setTimeout(() => {
+      otpFocusTimerRef.current = null;
+      otpInput.current?.focus();
+    }, 0);
+  }, [props.onShowOtpFieldChange]);
+  const handleHideOtp = useCallback(() => {
+    props.onShowOtpFieldChange?.(false);
+  }, [props.onShowOtpFieldChange]);
   const visibleServerName = useMemo(() => {
     const cleaned = String(props.serverName || '')
       .replace(/\s*\((?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\)\s*/g, '')
@@ -832,8 +863,115 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
       }}
         accessibilityLabel={t(key === 'identity' ? 'Account login or username' : 'Password')} editable={!props.busy && !props.preview} importantForAutofill="no" autoCapitalize="none" autoCorrect={false} spellCheck={false} disableFullscreenUI
         secureTextEntry={key === 'password' && !showPassword} textContentType="none" autoComplete="off"
-        onFocus={() => { autofillReset.handleFieldFocus(key); focus(key); }} onBlur={() => { blur(key); autofillReset.handleFieldBlur(key); }} returnKeyType={key === 'identity' ? 'next' : 'done'} onSubmitEditing={key === 'identity' ? handleFocusPassword : props.onSubmit} selectionColor={T.accent} cursorColor={T.accent} underlineColorAndroid="transparent" />
+        onFocus={() => { autofillReset.handleFieldFocus(key); focus(key); }} onBlur={() => { blur(key); autofillReset.handleFieldBlur(key); }} returnKeyType={key === 'identity' || otpVisible ? 'next' : 'done'} onSubmitEditing={key === 'identity' ? handleFocusPassword : (otpVisible ? handleFocusOtp : props.onSubmit)} selectionColor={T.accent} cursorColor={T.accent} underlineColorAndroid="transparent" />
     </View>;
+  };
+
+  const renderOtpSection = (mode: 'broker' | 'login') => {
+    if (!props.onOtpCodeChange && !otpVisible) return null;
+    const isBroker = mode === 'broker';
+    const otpToggleColor = isDark ? '#93C5FD' : T.trading.buy.primary;
+    const otpErrorColor = T.trading.sell.primary;
+
+    if (!otpVisible) {
+      if (!props.onShowOtpFieldChange || props.preview) return null;
+      return (
+        <View style={isBroker ? otpInlineStyles.toggleRowBroker : otpInlineStyles.toggleRowLogin}>
+          <Pressable
+            onPress={handleShowOtp}
+            hitSlop={10}
+            disabled={props.busy}
+            accessibilityRole="button"
+            testID="login-toggle-otp-button"
+          >
+            <Text style={[otpInlineStyles.toggleText, { color: otpToggleColor }]}>
+              {t('Have a 2FA code?')}
+            </Text>
+          </Pressable>
+        </View>
+      );
+    }
+
+    const inputStyle = isBroker ? brokerStyles.input : [loginStyles.input, loginStyles.stackedInput];
+    const shellStyle = isBroker
+      ? [brokerStyles.inputShell, props.otpError ? { borderColor: otpErrorColor } : null]
+      : [loginStyles.inputRow, props.otpError ? { borderColor: otpErrorColor } : null];
+    const labelStyle = isBroker ? brokerStyles.inputLabel : loginStyles.inputLabel;
+    const closeBtnStyle = isBroker ? brokerStyles.fieldIconButton : loginStyles.eyeIconBtn;
+
+    return (
+      <View
+        style={isBroker ? brokerStyles.fieldBlock : loginStyles.fieldBlock}
+        onLayout={event => {
+          positions.current.otp = event.nativeEvent.layout.y;
+          heights.current.otp = event.nativeEvent.layout.height;
+        }}
+      >
+        <View style={otpInlineStyles.labelRow}>
+          <Text style={[labelStyle, otpInlineStyles.labelNoMargin]}>{t('Authenticator Code (2FA)')}</Text>
+          {props.otpRequired ? (
+            <Text style={otpInlineStyles.requiredBadge}>{t('Required')}</Text>
+          ) : null}
+        </View>
+        <View style={shellStyle}>
+          <Ionicons
+            name="shield-checkmark-outline"
+            size={isBroker ? 19 : 21}
+            color={isBroker ? T.textMuted : T.textSub}
+            style={isBroker ? undefined : loginStyles.inputLeadingIcon}
+          />
+          <View style={loginStyles.inputFlexWrap}>
+            <TextInput
+              ref={otpInput}
+              style={inputStyle}
+              value={props.otpCode ?? ''}
+              onChangeText={next => props.onOtpCodeChange?.(next)}
+              placeholder={t('6-digit or recovery code')}
+              placeholderTextColor={T.textSub}
+              autoCapitalize="characters"
+              keyboardType="default"
+              maxLength={16}
+              autoComplete="one-time-code"
+              textContentType="oneTimeCode"
+              autoCorrect={false}
+              spellCheck={false}
+              disableFullscreenUI
+              editable={!props.busy && !props.preview}
+              onFocus={() => focus('otp')}
+              onBlur={() => blur('otp')}
+              returnKeyType="done"
+              onSubmitEditing={props.onSubmit}
+              selectionColor={T.accent}
+              cursorColor={T.accent}
+              underlineColorAndroid="transparent"
+              accessibilityLabel={t('Authenticator Code (2FA)')}
+              testID="login-otp-input"
+            />
+          </View>
+          {!props.otpRequired && props.onShowOtpFieldChange ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('Hide 2FA code field')}
+              style={closeBtnStyle}
+              onPress={handleHideOtp}
+              hitSlop={10}
+            >
+              <Ionicons name="close-outline" size={21} color={T.textSub} />
+            </Pressable>
+          ) : null}
+        </View>
+        {props.otpError ? (
+          <Text
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+            style={[otpInlineStyles.errorText, { color: otpErrorColor }]}
+            testID="login-otp-error"
+          >
+            {props.otpError}
+          </Text>
+        ) : null}
+      </View>
+    );
   };
 
   const webAutofillBg = props.variant === 'broker' ? (isDark ? T.glass2 : '#F8FAFC') : (isDark ? T.glass1 : '#FFFFFF');
@@ -894,6 +1032,7 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
             <View style={styles.panelHeader}><View style={styles.panelTitleTopRow}><View style={styles.panelTitleRow}><Text style={styles.panelEyebrow}>{t('Existing account')}</Text></View></View><Text style={styles.sectionTitle}>{t('Login to an existing account')}</Text></View>
             <View style={styles.fieldGroup} onLayout={event => { positions.current.group = event.nativeEvent.layout.y; }}>
               {(['identity', 'password'] as const).map(key => <View key={key} style={styles.fieldBlock} onLayout={event => { positions.current[key] = event.nativeEvent.layout.y; heights.current[key] = event.nativeEvent.layout.height; }}><Text style={styles.inputLabel}>{t(key === 'identity' ? 'Login' : 'Password')}</Text><View style={styles.inputShell}><Ionicons name={key === 'identity' ? 'person-outline' : 'lock-closed-outline'} size={19} color={T.textMuted} />{input(key, styles.input)}{key === 'password' ? eye(styles.fieldIconButton) : null}</View></View>)}
+              {renderOtpSection('broker')}
               <View style={styles.fieldBlock}><Text style={styles.inputLabel}>{t('Server')}</Text><Pressable style={styles.inputShell} accessibilityRole="button" accessibilityLabel={t('Select broker')} onPress={props.onChangeBroker}><Ionicons name="server-outline" size={19} color={T.textMuted} /><Text style={styles.serverValue} numberOfLines={1}>{visibleServerName}</Text><Ionicons name="chevron-down" size={18} color={T.textSub} /></Pressable></View>
             </View>
             <View style={styles.formMetaRow}>{remember(styles, 'Save password')}<Pressable style={styles.forgotBtn} onPress={recovery} accessibilityRole="button"><Text style={styles.forgotText}>{t('Forgot password?')}</Text></Pressable></View>
@@ -921,10 +1060,48 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
           <Pressable style={styles.brokerPickerBtn} accessibilityRole="button" accessibilityLabel={t('Select broker')} onPress={props.onChangeBroker}><Ionicons name="chevron-down" size={19} color={T.accent} /></Pressable>
         </View></View><View style={styles.fieldDivider} />
         {(['identity', 'password'] as const).map(key => <React.Fragment key={key}><View style={styles.fieldBlock} onLayout={event => { positions.current[key] = event.nativeEvent.layout.y; heights.current[key] = event.nativeEvent.layout.height; }}><Text style={styles.inputLabel}>{t(key === 'identity' ? 'Login ID' : 'Password')}</Text><View style={styles.inputRow}><Ionicons name={key === 'identity' ? 'person-outline' : 'lock-closed-outline'} size={21} color={T.textSub} style={styles.inputLeadingIcon} />{input(key, [styles.input, styles.stackedInput])}{key === 'password' ? eye(styles.eyeIconBtn) : null}</View></View><View style={styles.fieldDivider} /></React.Fragment>)}
+        {renderOtpSection('login')}
         {remember(styles, 'Remember me')}
         <Pressable onLayout={event => { positions.current.submitBottom = event.nativeEvent.layout.y + event.nativeEvent.layout.height; }} activateOnPressIn latencyLabel="auth.login.submit" {...(Platform.OS === 'ios' ? { activateOnPressIn: false } : undefined)} latencyBudgetMs={100} accessibilityRole="button" accessibilityState={{ disabled: props.disabled, busy: props.busy }} disabled={props.disabled} style={({ pressed }) => [styles.loginBtn, (pressed || props.disabled) && styles.loginBtnPressed]} onPress={props.onSubmit}>{submitContent || <Text style={styles.loginBtnText}>{t('LOGIN')}</Text>}</Pressable>
         {props.demoAllowed ? <View style={styles.registerPromptRow}><Text style={styles.registerPromptText}>{t("Don't have an account?")}</Text><Pressable style={styles.registerAccountBtn} disabled={props.busy} onPress={props.onDemo}><Text style={styles.registerAccountText}>{t('Register an account')}</Text></Pressable></View> : <Text style={styles.registerPromptText}>{t('Demo signup is disabled. Login and guest browsing are available.')}</Text>}
       </View>
     </ScrollView>
   </KeyboardAvoidingView>;
+});
+
+const otpInlineStyles = StyleSheet.create({
+  labelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  labelNoMargin: {
+    marginBottom: 0,
+  },
+  requiredBadge: {
+    color: '#F59E0B',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+  },
+  errorText: {
+    fontSize: FONT_SIZE.sm,
+    lineHeight: 16,
+    marginTop: 6,
+  },
+  toggleRowLogin: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: -4,
+    marginBottom: 8,
+  },
+  toggleRowBroker: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: -2,
+  },
+  toggleText: {
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
+  },
 });

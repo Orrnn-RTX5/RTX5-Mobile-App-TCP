@@ -972,7 +972,9 @@ function OrderTicketInteractiveContent() {
   // Reactive numeric login — the codebase's standard source for query hooks
   // keyed by account login (see useResolvedTradingLogin docs).
   const loginNum = useResolvedTradingLogin();
-  const { data: accountSummary, isError: accountSummaryError } = useAccountSummary(loginStr, { enabled: routeQueriesActive });
+  const { data: accountSummary, isError: accountSummaryError } = useAccountSummary(loginStr, {
+    enabled: routeQueriesActive && !ORDER_TICKET_IOS_LAYOUT,
+  });
   const backendLeverage = isOrderTicketLeverageValue(accountSummary?.leverage)
     ? accountSummary.leverage
     : null;
@@ -989,7 +991,7 @@ function OrderTicketInteractiveContent() {
   // on (login, symbol, side, volume) so it refetches as the user edits volume.
   // Margin is direction-independent for display, so 'buy' is representative.
   const rawMarginCalcPayload = useMemo<MarginCalcPayload | null>(() => {
-    if (!routeQueriesActive) return null;
+    if (!routeQueriesActive || ORDER_TICKET_IOS_LAYOUT) return null;
     if (loginNum === undefined || loginNum <= 0) return null;
     if (!symbol || !(volume > 0)) return null;
 
@@ -1876,25 +1878,6 @@ function OrderTicketInteractiveContent() {
 
   const queryClient = useQueryClient();
 
-  const handleDeclineRequote = useCallback(() => {
-    setRequotePrompt(REQUOTE_PROMPT_INITIAL);
-  }, []);
-
-  const handleAcceptRequote = useCallback(
-    (acceptedPrice: number | undefined) => {
-      const pending = requotePrompt;
-      setRequotePrompt(REQUOTE_PROMPT_INITIAL);
-      if (blockInvestorTradeAction(t)) {
-        return;
-      }
-      void handlePlaceOrder(
-        pending.side,
-        acceptedPrice !== undefined ? { overridePrice: acceptedPrice } : undefined,
-      );
-    },
-    [requotePrompt, t],
-  );
-
   const handleRequestQuoteSide = async (side: TradeSide) => {
     if (requestOrrnnDemoTradeAuth({
       kind: 'market-order',
@@ -2013,23 +1996,56 @@ function OrderTicketInteractiveContent() {
       const confirmed = await requestQuoteFlow.confirmActiveQuote();
       if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
 
-      const displaySymbol = symbol.replace(/\//g, '');
-      const ticket = confirmed.position_ticket || confirmed.order_ticket;
-      showModal({
-        visible: true,
-        type: 'success',
-        executionConfirmed: true,
-        title: 'Order Executed',
-        message: `Successfully placed ${requestedSide.toUpperCase()} ${formatTradeVolume(confirmed.volume || activeQuote.volume, volumeBounds)} lot(s) on ${displaySymbol}`,
-        side: requestedSide,
-        symbol: displaySymbol,
-        volume: confirmed.volume || activeQuote.volume,
-        ...(ticket ? { ticket: String(ticket) } : {}),
-        ...(Number.isFinite(confirmed.fill_price) && confirmed.fill_price > 0
-          ? { price: confirmed.fill_price }
-          : {}),
-        executedAt: new Date().toLocaleTimeString(),
+      if (['rejected', 'failed', 'error'].includes((confirmed.status ?? '').toLowerCase())) {
+        const feedback = classifyTradingError(
+          { status: 400, data: { message: `Server returned status: ${confirmed.status}` } },
+          { action: 'place-order' },
+        );
+        showModal({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side: requestedSide });
+        return;
+      }
+
+      const executionEvidence = resolveBrokerExecutionEvidence({
+        status: confirmed.status,
+        position_ticket: confirmed.position_ticket,
+        price: confirmed.fill_price,
       });
+      const positionTicket = executionEvidence.ticket;
+      const executionPrice = executionEvidence.executionPrice;
+      const confirmedVolume = confirmed.volume || activeQuote.volume;
+      const displaySymbol = symbol.replace(/\//g, '');
+      const successFeedback: TradeFeedbackState = executionEvidence.confirmed
+        ? {
+          visible: true,
+          type: 'success',
+          executionConfirmed: true,
+          title: 'Order Executed',
+          message: `Successfully placed ${requestedSide.toUpperCase()} ${formatTradeVolume(confirmedVolume, volumeBounds)} lot(s) on ${displaySymbol}`,
+          side: requestedSide,
+          symbol: displaySymbol,
+          volume: confirmedVolume,
+          executedAt: new Date().toLocaleTimeString(),
+        }
+        : {
+          visible: true,
+          type: 'success',
+          executionConfirmed: false,
+          title: 'Order Submitted — Confirmation Pending',
+          message: 'The broker accepted the request but did not return both a ticket and execution price. Verify it in Positions or Orders before acting on it.',
+          side: requestedSide,
+          symbol: displaySymbol,
+          volume: confirmedVolume,
+        };
+
+      if (positionTicket) {
+        successFeedback.ticket = String(positionTicket);
+      }
+
+      if (executionPrice !== undefined) {
+        successFeedback.price = executionPrice;
+      }
+
+      showModal(successFeedback);
 
       scheduleMarketOrderSummaryRefresh(queryClient, provenance.cacheNamespace);
     } catch (error: unknown) {
@@ -2536,13 +2552,32 @@ function OrderTicketInteractiveContent() {
     setPendingExpirySeconds(timestamp);
   }, []);
   const latestActionHandlersRef = useRef({
+    handlePlaceOrder,
     handleRequestQuoteSide,
     handleConfirmRequestQuote,
   });
   latestActionHandlersRef.current = {
+    handlePlaceOrder,
     handleRequestQuoteSide,
     handleConfirmRequestQuote,
   };
+  const handleDeclineRequote = useCallback(() => {
+    setRequotePrompt(REQUOTE_PROMPT_INITIAL);
+  }, []);
+  const handleAcceptRequote = useCallback(
+    (acceptedPrice: number | undefined) => {
+      const pending = requotePrompt;
+      setRequotePrompt(REQUOTE_PROMPT_INITIAL);
+      if (blockInvestorTradeAction(t)) {
+        return;
+      }
+      void latestActionHandlersRef.current.handlePlaceOrder(
+        pending.side,
+        acceptedPrice !== undefined ? { overridePrice: acceptedPrice } : undefined,
+      );
+    },
+    [requotePrompt, t],
+  );
   const handleRequestQuoteStable = useCallback((side: TradeSide) => {
     void latestActionHandlersRef.current.handleRequestQuoteSide(side);
   }, []);

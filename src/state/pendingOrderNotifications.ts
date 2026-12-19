@@ -21,8 +21,13 @@
 // Zustand store factory.
 import { create } from 'zustand';
 
-// Strong session owner-stamp validator and type.
-import { isActiveBrokerSessionOwnerStampCurrent, type ActiveBrokerSessionOwnerStamp } from './activeBrokerSession';
+// Strong session owner-stamp validator, lifecycle subscription, and type.
+import {
+  isActiveBrokerSessionOwnerStampCurrent,
+  subscribeActiveBrokerSession,
+  type ActiveBrokerSessionOwnerStamp,
+} from './activeBrokerSession';
+import { registerMemoryPressureListener } from '../utils/memoryPressure';
 
 // UI: Single pending-order notification banner item.
 type Notification = { id: string; message: string; namespace: string; createdAt: number };
@@ -94,5 +99,39 @@ export function dismissPendingOrderNotification(id: string): void {
       return state;
     }
     return { notifications: state.notifications.filter((row) => row.id !== id) };
+  });
+}
+
+/** Clears all pending-order notifications, active auto-dismiss timers, and deduplication keys (logout / session transition). */
+export function resetPendingOrderNotifications(): void {
+  for (const timer of dismissTimers.values()) {
+    clearTimeout(timer);
+  }
+  dismissTimers.clear();
+  seen.clear();
+  usePendingOrderNotifications.setState((state) =>
+    state.notifications.length === 0 ? state : { notifications: [] },
+  );
+}
+
+if (typeof registerMemoryPressureListener === 'function') {
+  registerMemoryPressureListener((reason) => {
+    if (reason === 'memoryWarning' || reason === 'manual') {
+      const activeIds = new Set(
+        usePendingOrderNotifications.getState().notifications.map((row) => row.id),
+      );
+      seen.clear();
+      for (const activeId of activeIds) {
+        seen.add(activeId);
+      }
+    }
+  });
+}
+
+if (typeof subscribeActiveBrokerSession === 'function') {
+  subscribeActiveBrokerSession((event) => {
+    if (event.type === 'transition') {
+      resetPendingOrderNotifications();
+    }
   });
 }

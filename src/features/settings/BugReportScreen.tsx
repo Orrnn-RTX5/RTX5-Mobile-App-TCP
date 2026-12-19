@@ -212,15 +212,39 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
     };
   }, []);
 
-  // Swap persisted draft if the active broker/account changes while open.
+  // Swap persisted draft if the active broker/account changes while open,
+  // and clear draft + attachment state cleanly when the session logs out.
   useEffect(() => {
-    if (sessionScope === 'signed-out' || sessionScope === scopeRef.current) return;
-    saveBugReportDraft(scopeRef.current, latestDraftRef.current);
+    if (sessionScope === scopeRef.current) return;
+    if (sessionScope === 'signed-out') {
+      const previousScope = scopeRef.current;
+      clearBugReportDraft(previousScope);
+      latestDraftRef.current.attachments?.forEach(releaseBugReportAttachment);
+      bugReportOptionsCache.clear();
+      uploadRef.current?.abort();
+      scopeRef.current = 'signed-out';
+      setDraft(emptyDraft());
+      setOptions(undefined);
+      setOptionsLoading(false);
+      setOptionsFailure(undefined);
+      setReceipt(undefined);
+      setFailure(undefined);
+      setErrors({});
+      setFailedNames([]);
+      setServerReadOnly(false);
+      setPreview(undefined);
+      setCopiedId(false);
+      return;
+    }
+    if (scopeRef.current !== 'signed-out') {
+      saveBugReportDraft(scopeRef.current, latestDraftRef.current);
+    }
     scopeRef.current = sessionScope;
     setDraft(visibleDraft(readBugReportDraft(sessionScope) ?? { ...emptyDraft(), context: takeBugReportContext(pathname) }));
     setReceipt(undefined);
     setFailure(undefined);
     setErrors({});
+    setFailedNames([]);
     setServerReadOnly(false);
     setPreview(undefined);
     setCopiedId(false);
@@ -228,7 +252,7 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
 
   // Fetch broker-specific categories, default severity, and attachment limits.
   useEffect(() => {
-    if (!active) return;
+    if (!active || sessionScope === 'signed-out') return;
     const controller = new AbortController();
     const requestScope = sessionScope;
     const cached = optionsAttempt === 0 ? readCachedBugReportOptions(requestScope) : undefined;
@@ -698,7 +722,16 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
   return (
     <Screen noBottomInset style={styles.screen}>
       {/* Top navigation header with platform-native Back icon and centered title */}
-      <View style={[styles.header, { paddingTop: insetsTop + 6 }]}>
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: insetsTop + 6,
+            paddingLeft: 12 + safeInsets.left,
+            paddingRight: 12 + safeInsets.right,
+          },
+        ]}
+      >
         <View style={styles.headerSideSlot}>
           <FastPressable
             onPress={() => requestClose()}
@@ -803,7 +836,14 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
         >
           <ScrollView
             ref={scrollRef}
-            contentContainerStyle={[styles.content, { paddingBottom: Math.max(insetsBottom, 24) + 12 }]}
+            contentContainerStyle={[
+              styles.content,
+              {
+                paddingLeft: 16 + safeInsets.left,
+                paddingRight: 16 + safeInsets.right,
+                paddingBottom: Math.max(insetsBottom, 24) + 12,
+              },
+            ]}
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={Platform.OS === 'ios'}
             keyboardDismissMode="on-drag"

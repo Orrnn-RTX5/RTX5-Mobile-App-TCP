@@ -120,7 +120,12 @@ const BrokerCardSeparator = memo(function BrokerCardSeparator() {
   return <View style={BROKER_CARD_GAP_STYLE} />;
 });
 
-const brokerKeyExtractor = (item: BrokerDirectoryRow) => item.brokerId.trim().toLowerCase() || item.id;
+const brokerKeyExtractor = (item: BrokerDirectoryRow) => {
+  const brokerKey = item.brokerId.trim().toLowerCase();
+  const serverKey = item.selectable ? item.serverUrl.trim().toLowerCase() : '';
+  if (brokerKey && serverKey) return `${brokerKey}|${serverKey}`;
+  return brokerKey || item.id;
+};
 
 // Viewability-gated health probing: bootstrap the first 10 rows before FlatList reports
 // its first viewability set, then probe ONLY rows currently inside the viewport (~8 rows)
@@ -200,7 +205,7 @@ function createBrokerRowVisibilityStore(): BrokerRowVisibilityStore {
     },
   };
 }
-import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, MAX_FONT_SIZE_MULTIPLIER } from '../../../ui/theme/typography';
 
 // Finger movement threshold (in pixels) above which a row press is treated as a scroll gesture.
 const BROKER_ROW_PRESS_CANCEL_MOVE_PX = 14;
@@ -302,7 +307,10 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
   });
 
   const coveredLaunchRevisionRef = useRef<number | null>(null);
-  const styles = useMemo(() => makeStyles(T, isDark, insets.top), [T, isDark, insets.top]);
+  const styles = useMemo(
+    () => makeStyles(T, isDark, insets.top, insets.left, insets.right),
+    [T, isDark, insets.top, insets.left, insets.right],
+  );
 
   // ── GET /broker/servers — live broker directory ──────────────────────────
   // The endpoint is public, so the query is always enabled. The screen is
@@ -376,7 +384,16 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
    * Navigates to the Broker Detail (login) screen for the chosen broker.
    */
   const openBrokerDetail = (selection: BrokerDetailLaunchSelection) => {
-    const record = brokerDirectory?.selectableServers.find(row => row.broker_id === selection.brokerId);
+    const selectionServerUrl = (selection.brokerServerUrl || '').trim().toLowerCase();
+    const record =
+      (selectionServerUrl
+        ? brokerDirectory?.selectableServers.find(
+            row =>
+              row.broker_id === selection.brokerId
+              && (row.server_url || '').trim().toLowerCase() === selectionServerUrl,
+          )
+        : undefined)
+      ?? brokerDirectory?.selectableServers.find(row => row.broker_id === selection.brokerId);
     if (!record) return;
     if (onSelectBroker) { onSelectBroker(record); return; }
 
@@ -429,7 +446,16 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
       // Fill the hidden Login copy with this broker while the finger is still
       // down. Nothing is shown and nothing is requested here: the tap reveals
       // the copy only after the selected server's health gate has passed.
-      const record = brokerDirectory?.selectableServers.find(row => row.broker_id === selection.brokerId);
+      const selectionServerUrl = (selection.brokerServerUrl || '').trim().toLowerCase();
+      const record =
+        (selectionServerUrl
+          ? brokerDirectory?.selectableServers.find(
+              row =>
+                row.broker_id === selection.brokerId
+                && (row.server_url || '').trim().toLowerCase() === selectionServerUrl,
+            )
+          : undefined)
+        ?? brokerDirectory?.selectableServers.find(row => row.broker_id === selection.brokerId);
       if (record) prepareLoginAccountLaunchCover(record);
     }
   };
@@ -673,7 +699,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
           >
             <Ionicons name="arrow-back" size={26} color={T.text} />
           </Pressable>
-          <Text style={styles.headerTitle}>{t('Brokers')}</Text>
+          <Text style={styles.headerTitle} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('Brokers')}</Text>
           <View style={styles.iconBtn} />
         </View>
 
@@ -690,6 +716,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
             autoCorrect={false}
             underlineColorAndroid="transparent"
             returnKeyType="search"
+            maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
           />
           {search.length > 0 && (
             <Pressable
@@ -706,11 +733,17 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
         </View>
 
         {/* ── Results ── */}
-        {selectionError ? <View style={styles.contractWarning} accessibilityRole="alert"><Text style={styles.contractWarningText}>{selectionError}</Text></View> : null}
+        {selectionError ? (
+          <View style={styles.contractWarning} accessibilityRole="alert">
+            <Text style={styles.contractWarningText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>
+              {selectionError}
+            </Text>
+          </View>
+        ) : null}
         {isIdentityOnlyDirectory && (
           <View style={styles.contractWarning} accessibilityRole="alert">
             <Ionicons name="warning-outline" size={18} color="#F59E0B" />
-            <Text style={styles.contractWarningText}>
+            <Text style={styles.contractWarningText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>
               {t('Broker identities are visible, but connection configuration is pending.')}
             </Text>
           </View>
@@ -738,13 +771,13 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
               {isLoading || isFetching ? (
                 <>
                   <ActivityIndicator size="large" color={T.accent} />
-                  <Text style={styles.emptyTitle}>{t('Loading brokers…')}</Text>
+                  <Text style={styles.emptyTitle} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>{t('Loading brokers…')}</Text>
                 </>
               ) : isError ? (
                 <>
                   <Ionicons name="cloud-offline-outline" size={48} color={T.textDimmed} />
-                  <Text style={styles.emptyTitle}>{t('Failed to load brokers')}</Text>
-                  <Text style={styles.emptyText}>{error?.message || t('Please try again.')}</Text>
+                  <Text style={styles.emptyTitle} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>{t('Failed to load brokers')}</Text>
+                  <Text style={styles.emptyText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>{error?.message || t('Please try again.')}</Text>
                   <Pressable
                     style={styles.retryBtn}
                     onPress={() => refetch()}
@@ -752,22 +785,22 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
                     latencyLabel="brokers.retry"
                     unstable_pressDelay={0}
                   >
-                    <Text style={styles.retryText}>{t('Retry')}</Text>
+                    <Text style={styles.retryText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}>{t('Retry')}</Text>
                   </Pressable>
                 </>
               ) : isSearching ? (
                 <>
                   <Ionicons name="search-outline" size={48} color={T.textDimmed} />
-                  <Text style={styles.emptyTitle}>{t('No broker matched your search')}</Text>
+                  <Text style={styles.emptyTitle} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>{t('No broker matched your search')}</Text>
                 </>
               ) : (
                 <>
                   <Ionicons name="search-outline" size={48} color={T.textDimmed} />
-                  <Text style={styles.emptyTitle}>{t('Use search to find a company')}</Text>
-                  <Text style={styles.emptyText}>
+                  <Text style={styles.emptyTitle} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>{t('Use search to find a company')}</Text>
+                  <Text style={styles.emptyText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>
                     {t('The application may feature brokerage companies which may not be regulated in your country. Exercise caution and responsibility before opening an account with any brokerage company.')}
                   </Text>
-                  <Text style={styles.emptyText}>
+                  <Text style={styles.emptyText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>
                     {t('Contact details are provided for each company. Use them to further research their regulatory status and services. We may not possess complete and updated information about the regulation status of brokerage companies in particular countries and does not guarantee their reliability or reputation.')}
                   </Text>
                 </>
@@ -907,7 +940,7 @@ function BrokerDirectoryCardContent({
         styles={styles}
       />
       <View style={styles.brokerInfo}>
-        <Text style={styles.brokerName} numberOfLines={1}>{broker.name}</Text>
+        <Text style={styles.brokerName} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{broker.name}</Text>
         {broker.selectable ? (
           <BrokerDirectoryHealthBadge
             broker={broker}
@@ -917,7 +950,7 @@ function BrokerDirectoryCardContent({
           />
         ) : (
           <View style={styles.pendingConfigurationRow} pointerEvents="none">
-            <Text style={styles.pendingConfigurationText} numberOfLines={2}>
+            <Text style={styles.pendingConfigurationText} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
               {pendingLabel}
             </Text>
           </View>
@@ -955,7 +988,7 @@ function BrokerAvatar({
   if (!logoUri || failed) {
     return (
       <View style={[styles.avatar, styles.avatarFallback]}>
-        <Text style={styles.avatarInitials}>{formatBrokerInitials(broker.name)}</Text>
+        <Text style={styles.avatarInitials} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{formatBrokerInitials(broker.name)}</Text>
       </View>
     );
   }
@@ -985,13 +1018,60 @@ const sharedBrokerHealthResultCache = new Map<
   string,
   { result: BrokerDirectoryHealthResult; observedAt: number }
 >();
+type SharedInFlightBrokerHealthProbe = {
+  controller: AbortController;
+  promise: Promise<BrokerDirectoryHealthResult>;
+  waiters: number;
+};
+
 const sharedInFlightBrokerHealthProbes = new Map<
   string,
-  Promise<BrokerDirectoryHealthResult>
+  SharedInFlightBrokerHealthProbe
 >();
 
 const normalizeFeedStatusCacheKey = (feedStatusUrl: string) =>
   feedStatusUrl.trim().toLowerCase();
+
+function awaitSharedBrokerHealthProbe(
+  entry: SharedInFlightBrokerHealthProbe,
+  signal: AbortSignal,
+): Promise<BrokerDirectoryHealthResult> {
+  if (signal.aborted) {
+    return Promise.resolve({
+      state: 'unavailable',
+      label: 'Status unavailable',
+    });
+  }
+
+  entry.waiters += 1;
+  return new Promise<BrokerDirectoryHealthResult>((resolve) => {
+    let settled = false;
+
+    const onCallerAbort = () => {
+      if (settled) return;
+      settled = true;
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      // Only abort the shared probe once every waiting row has aborted so
+      // scrolling one row offscreen never poisons sibling rows sharing the URL.
+      if (entry.waiters === 0 && !entry.controller.signal.aborted) {
+        entry.controller.abort();
+      }
+      resolve({
+        state: 'unavailable',
+        label: 'Status unavailable',
+      });
+    };
+
+    signal.addEventListener('abort', onCallerAbort, { once: true });
+    entry.promise.then((result) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onCallerAbort);
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      resolve(result);
+    });
+  });
+}
 
 async function runBoundedBrokerHealthProbe(
   feedStatusUrl: string,
@@ -1004,13 +1084,17 @@ async function runBoundedBrokerHealthProbe(
   const cacheKey = normalizeFeedStatusCacheKey(feedStatusUrl);
   const now = Date.now();
   const cached = sharedBrokerHealthResultCache.get(cacheKey);
-  if (cached && now - cached.observedAt < BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS) {
+  if (
+    cached
+    && cached.result.state !== 'unavailable'
+    && now - cached.observedAt < BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS
+  ) {
     return cached.result;
   }
 
   const inFlight = sharedInFlightBrokerHealthProbes.get(cacheKey);
   if (inFlight) {
-    return inFlight;
+    return awaitSharedBrokerHealthProbe(inFlight, signal);
   }
 
   if (activeBrokerHealthProbeCount >= MAX_CONCURRENT_BROKER_HEALTH_PROBES) {
@@ -1034,22 +1118,33 @@ async function runBoundedBrokerHealthProbe(
 
   // Re-check shared cache/in-flight after waiting in the concurrency queue.
   const cachedAfterWait = sharedBrokerHealthResultCache.get(cacheKey);
-  if (cachedAfterWait && Date.now() - cachedAfterWait.observedAt < BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS) {
+  if (
+    cachedAfterWait
+    && cachedAfterWait.result.state !== 'unavailable'
+    && Date.now() - cachedAfterWait.observedAt < BROKER_DIRECTORY_HEALTH_REFRESH_INTERVAL_MS
+  ) {
     return cachedAfterWait.result;
   }
   const inFlightAfterWait = sharedInFlightBrokerHealthProbes.get(cacheKey);
   if (inFlightAfterWait) {
-    return inFlightAfterWait;
+    return awaitSharedBrokerHealthProbe(inFlightAfterWait, signal);
   }
 
   activeBrokerHealthProbeCount += 1;
-  const probePromise = probeBrokerDirectoryHealth(feedStatusUrl, signal)
+  // Use a dedicated controller for the shared fetch so aborting one row's
+  // signal never cancels the probe while sibling rows are still awaiting it.
+  const sharedController = new AbortController();
+  const probePromise = probeBrokerDirectoryHealth(feedStatusUrl, sharedController.signal)
     .then((result) => {
-      if (!signal.aborted) {
+      // Never negative-cache transient 'unavailable' status for 60 s so
+      // retries and re-mounts recover immediately.
+      if (!sharedController.signal.aborted && result.state !== 'unavailable') {
         sharedBrokerHealthResultCache.set(cacheKey, {
           result,
           observedAt: Date.now(),
         });
+      } else if (result.state === 'unavailable') {
+        sharedBrokerHealthResultCache.delete(cacheKey);
       }
       return result;
     })
@@ -1060,8 +1155,13 @@ async function runBoundedBrokerHealthProbe(
       next?.();
     });
 
-  sharedInFlightBrokerHealthProbes.set(cacheKey, probePromise);
-  return probePromise;
+  const sharedEntry: SharedInFlightBrokerHealthProbe = {
+    controller: sharedController,
+    promise: probePromise,
+    waiters: 0,
+  };
+  sharedInFlightBrokerHealthProbes.set(cacheKey, sharedEntry);
+  return awaitSharedBrokerHealthProbe(sharedEntry, signal);
 }
 
 // Periodically polls a broker's /ws/feed/status endpoint while the screen is
@@ -1194,7 +1294,7 @@ function BrokerDirectoryHealthBadge({
       accessibilityLabel={`${broker.name}: ${label}`}
     >
       <View style={[styles.brokerHealthDot, { backgroundColor: dotColor }]} />
-      <Text style={styles.brokerHealthLabel} numberOfLines={1}>{label}</Text>
+      <Text style={styles.brokerHealthLabel} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{label}</Text>
     </View>
   );
 }
@@ -1202,7 +1302,13 @@ function BrokerDirectoryHealthBadge({
 const MT5_BLUE = '#0a84ff';
 
 // Builds theme-aware styles for the Brokers directory header, search bar, cards, and empty states.
-const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
+const makeStyles = (
+  T: ThemeColors,
+  isDark: boolean,
+  safeTop: number,
+  safeLeft = 0,
+  safeRight = 0,
+) => {
   const pageBg = T.bg;
   const surface = isDark ? T.glass2 : '#FFFFFF';
   const softSurface = isDark ? 'rgba(255,255,255,0.045)' : '#F8FAFC';
@@ -1219,8 +1325,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     header: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingLeft: 16,
-      paddingRight: 16,
+      paddingLeft: 16 + safeLeft,
+      paddingRight: 16 + safeRight,
       paddingTop: safeTop + 8,
       paddingBottom: 8,
       gap: 8,
@@ -1245,7 +1351,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       flexDirection: 'row',
       alignItems: 'center',
       minHeight: 48,
-      marginHorizontal: 12,
+      marginLeft: 12 + safeLeft,
+      marginRight: 12 + safeRight,
       marginTop: 4,
       marginBottom: 10,
       paddingHorizontal: 12,
@@ -1276,7 +1383,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     contractWarning: {
       flexDirection: 'row',
       alignItems: 'center',
-      marginHorizontal: 12,
+      marginLeft: 12 + safeLeft,
+      marginRight: 12 + safeRight,
       marginBottom: 10,
       paddingHorizontal: 12,
       paddingVertical: 10,
@@ -1298,7 +1406,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     divider: {
       height: 1,
       backgroundColor: dividerColor,
-      marginHorizontal: 20,
+      marginLeft: 20 + safeLeft,
+      marginRight: 20 + safeRight,
     },
 
     // ── Broker list container and selectable/disabled broker row cards ───────
@@ -1308,7 +1417,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     },
 
     listContent: {
-      paddingHorizontal: 12,
+      paddingLeft: 12 + safeLeft,
+      paddingRight: 12 + safeRight,
       paddingBottom: 14,
       backgroundColor: pageBg,
       flexGrow: 1,
@@ -1482,6 +1592,9 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     retryBtn: {
       marginTop: 8,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
       backgroundColor: MT5_BLUE,
       paddingHorizontal: 24,
       paddingVertical: 10,

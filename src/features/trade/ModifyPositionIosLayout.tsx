@@ -1,23 +1,19 @@
 // =============================================================================
 // FILE: src/features/trade/ModifyPositionIosLayout.tsx
 //
-// The institutional iOS layout for the Modify Position screen. Android keeps
-// its own dedicated layout in ModifyPositionScreen.tsx.
+// Minimalist full-bleed plain-screen iOS layout for the Modify Position screen.
+// Android keeps its own dedicated layout in ModifyPositionScreen.tsx.
 //
 // This file is pure presentation. Every price check, broker tick snap, and
 // coordinator submission comes from ModifyPositionScreen.tsx:
-// - Glass Navigation Header: circular IosGlassSurface back button, centered
-//   symbol + chevron (tappable to pick another position/symbol) + full
-//   instrument description, and balanced monospace #ticket pill.
-// - Inset Grouped Enterprise Cards (Light & Dark Mode):
-//   1. Executive Position Overview Card (3px directional BUY/SELL accent bar,
-//      BUY/SELL pill, volume, entry price, #ticket badge, and live Spread).
-//   2. Live Bid / Ask Execution Deck (micro-eyebrows, split-pip BigPrice,
-//      and crisp vertical hairline separator).
-//   3. Order & Protection Card (IosOptionSelector mode switcher, locked Volume
-//      summary pill row, and Stop Loss / Take Profit precision stepper capsules).
-// - Refined warning banner when validation or quote-integrity warnings apply.
-// - Elevated rounded "Modify Position" primary CTA with active/disabled states.
+// - Seamless plain navigation header: circular IosGlassSurface back button,
+//   centered symbol + chevron + instrument description, and plain tabular #ticket.
+// - Full-bleed hairline-separated plain sections (Light & Dark Mode):
+//   1. Position Overview Strip (semantic BUY/SELL + lots on left, Entry price on right).
+//   2. Order-type selector, plain locked Volume row, and borderless Stop Loss /
+//      Take Profit inline steppers matching OrderTicketIosLayout.
+//   3. Full-bleed Live Bid / Ask price band directly below the form.
+//   4. Refined warning strip (when applicable) and elevated Modify CTA.
 // =============================================================================
 
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -33,6 +29,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 
+import { useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { IosGlassSurface } from '../../ui/components/IosGlassSurface';
 import { IosOptionSelector, type IosOption } from '../../ui/components/IosOptionSelector';
@@ -52,8 +49,6 @@ const BACK_BUTTON_SIZE = 44;
 type ModifyTicketColors = Readonly<{
   page: string;
   header: string;
-  card: string;
-  inset: string;
   line: string;
   hairline: string;
   text: string;
@@ -62,10 +57,6 @@ type ModifyTicketColors = Readonly<{
   accent: string;
   buy: string;
   sell: string;
-  buyTint: string;
-  sellTint: string;
-  buyBorder: string;
-  sellBorder: string;
   up: string;
   down: string;
   sl: string;
@@ -77,30 +68,25 @@ type ModifyTicketColors = Readonly<{
 }>;
 
 function resolveModifyTicketColors(T: ThemeColors, isDark: boolean): ModifyTicketColors {
+  const plainBg = isDark ? '#121212' : '#FFFFFF';
   return {
-    page: T.bg,
-    header: isDark ? '#16181D' : '#FFFFFF',
-    card: isDark ? '#1C1E24' : T.glass2,
-    inset: isDark ? '#13161B' : (T.glass1 ?? '#F2F6FC'),
+    page: plainBg,
+    header: plainBg,
     line: isDark ? 'rgba(255,255,255,0.09)' : T.border,
-    hairline: isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.07)',
+    hairline: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)',
     text: T.text,
     sub: T.textSub,
     faint: T.textDimmed,
     accent: T.trading.buy.primary,
     buy: T.trading.buy.primary,
     sell: T.trading.sell.primary,
-    buyTint: isDark ? 'rgba(52,125,255,0.14)' : 'rgba(37,99,235,0.09)',
-    sellTint: isDark ? 'rgba(239,68,68,0.14)' : 'rgba(220,38,38,0.09)',
-    buyBorder: isDark ? 'rgba(52,125,255,0.28)' : 'rgba(37,99,235,0.20)',
-    sellBorder: isDark ? 'rgba(239,68,68,0.28)' : 'rgba(220,38,38,0.20)',
     up: T.up,
     down: T.down,
     sl: isDark ? '#EF4444' : '#DC2626',
     tp: isDark ? '#22C55E' : '#16A34A',
     warningBg: isDark ? 'rgba(239,68,68,0.10)' : 'rgba(220,38,38,0.06)',
     warningBorder: isDark ? 'rgba(239,68,68,0.28)' : 'rgba(220,38,38,0.22)',
-    placeButton: isDark ? '#272B33' : '#E2E8F0',
+    placeButton: isDark ? '#232428' : '#E5E9F0',
     placeButtonTextDisabled: isDark ? 'rgba(255,255,255,0.42)' : 'rgba(15,23,42,0.42)',
   };
 }
@@ -161,7 +147,7 @@ const BigPrice = memo(function BigPrice({
   );
 });
 
-// Refined Stop Loss / Take Profit precision row with status dot and recessed stepper capsule.
+// Plain Stop Loss / Take Profit row with borderless inline stepper.
 const ModifyPriceRow = memo(function ModifyPriceRow({
   kind,
   label,
@@ -204,7 +190,6 @@ const ModifyPriceRow = memo(function ModifyPriceRow({
   return (
     <View style={[styles.row, disabled && styles.rowDisabled]}>
       <View style={styles.rowLabelGroup}>
-        <View style={[styles.rowStatusDot, { backgroundColor: valueColor }]} />
         <Text
           numberOfLines={1}
           maxFontSizeMultiplier={1.25}
@@ -229,12 +214,7 @@ const ModifyPriceRow = memo(function ModifyPriceRow({
         ) : null}
       </View>
 
-      <View
-        style={[
-          styles.stepperCapsule,
-          { backgroundColor: colors.inset, borderColor: colors.line },
-        ]}
-      >
+      <View style={styles.stepperCapsule}>
         <FastPressable
           testID={`modify-position-${kind}-step-down`}
           onPress={onStepDown}
@@ -248,10 +228,8 @@ const ModifyPriceRow = memo(function ModifyPriceRow({
           accessibilityState={{ disabled }}
           style={styles.stepperButton}
         >
-          <Ionicons name="remove" size={20} color={colors.accent} />
+          <Ionicons name="remove" size={18} color={colors.text} />
         </FastPressable>
-
-        <View style={[styles.stepperDivider, { backgroundColor: colors.hairline }]} />
 
         <TextInput
           ref={inputRef}
@@ -276,8 +254,6 @@ const ModifyPriceRow = memo(function ModifyPriceRow({
           onBlur={onBlur}
         />
 
-        <View style={[styles.stepperDivider, { backgroundColor: colors.hairline }]} />
-
         <FastPressable
           testID={`modify-position-${kind}-step-up`}
           onPress={onStepUp}
@@ -291,14 +267,14 @@ const ModifyPriceRow = memo(function ModifyPriceRow({
           accessibilityState={{ disabled }}
           style={styles.stepperButton}
         >
-          <Ionicons name="add" size={20} color={colors.accent} />
+          <Ionicons name="add" size={18} color={colors.text} />
         </FastPressable>
       </View>
     </View>
   );
 });
 
-// Glass top navigation bar: round glass back button, symbol + chevron + full name, and right #ticket pill.
+// Plain top navigation bar: round glass back button, symbol + chevron + full name, and borderless #ticket.
 function ModifyTicketHeader({
   symbol,
   positionId,
@@ -330,9 +306,9 @@ function ModifyTicketHeader({
       style={[
         styles.header,
         {
-          paddingTop: topInset + 8,
+          paddingTop: topInset + 4,
           backgroundColor: colors.header,
-          borderBottomColor: colors.line,
+          borderBottomColor: colors.hairline,
         },
       ]}
     >
@@ -393,12 +369,7 @@ function ModifyTicketHeader({
 
       <View style={styles.headerRight}>
         {positionId ? (
-          <View
-            style={[
-              styles.headerTicketPill,
-              { backgroundColor: colors.inset, borderColor: colors.line },
-            ]}
-          >
+          <View style={styles.headerTicketPill}>
             <Text
               numberOfLines={1}
               maxFontSizeMultiplier={1.15}
@@ -415,7 +386,7 @@ function ModifyTicketHeader({
   );
 }
 
-// Loading fallback on iOS matching the institutional glass header chrome.
+// Loading fallback on iOS matching the plain navigation header chrome.
 export function ModifyPositionIosLoadingView({
   T,
   isDark,
@@ -511,7 +482,7 @@ export type ModifyPositionIosLayoutProps = Readonly<{
 }>;
 
 /**
- * Institutional graph-free iOS Modify Position layout with inset grouped cards.
+ * Minimalist full-bleed plain-screen iOS Modify Position layout (zero card boxes).
  */
 export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
   const {
@@ -567,20 +538,14 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
   const notSet = t('not set');
   const isBuy = positionSide === 'buy';
   const sideColor = isBuy ? colors.buy : colors.sell;
-  const sideTint = isBuy ? colors.buyTint : colors.sellTint;
-  const sideBorder = isBuy ? colors.buyBorder : colors.sellBorder;
   const openPriceText = formatBrokerPrice(positionOpenPrice, decimals);
-  const hasLiveQuote =
-    Number.isFinite(props.bid) &&
-    Number.isFinite(props.ask) &&
-    props.bid > 0 &&
-    props.ask >= props.bid;
-  const spreadPoints = hasLiveQuote
-    ? Math.max(0, Math.round((props.ask - props.bid) * Math.pow(10, Math.max(0, decimals))))
-    : null;
 
-  const modifyReady = props.canModify && !props.hasValidationError && props.hasChanges;
+  const investorReadOnly = useInvestorReadOnlySession();
+  const modifyReady = Boolean(
+    investorReadOnly || (props.canModify && !props.hasValidationError && props.hasChanges),
+  );
   const modifyButtonBg = modifyReady ? sideColor : colors.placeButton;
+  const modifyButtonText = props.hasChanges ? `${t('Modify')} #${positionId}` : t('Modify');
 
   return (
     <View
@@ -588,7 +553,6 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
         styles.root,
         {
           backgroundColor: colors.page,
-          paddingBottom: bottomInset,
           paddingLeft: leftInset,
           paddingRight: rightInset,
         },
@@ -610,7 +574,10 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
       <ScrollView
         canCancelContentTouches={Platform.OS === 'ios'}
         style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(bottomInset, 20) },
+        ]}
         onLayout={({ nativeEvent }) => {
           const nextWidth = Math.round(nativeEvent.layout.width);
           if (nextWidth > 0) {
@@ -621,84 +588,45 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
         keyboardShouldPersistTaps="always"
         automaticallyAdjustKeyboardInsets
       >
-        {/* Card 1 — Executive Position Overview Card */}
+        {/* Plain Full-Bleed Position Overview Strip */}
         {symbolsMatch ? (
           <View
             style={[
               styles.overviewCard,
-              { backgroundColor: colors.card, borderColor: colors.line },
+              { borderBottomColor: colors.hairline },
             ]}
           >
-            <View style={[styles.overviewAccentBar, { backgroundColor: sideColor }]} />
-            <View style={styles.overviewBody}>
-              <View style={styles.overviewTopRow}>
-                <View style={styles.overviewIdentity}>
-                  <View
-                    style={[
-                      styles.sidePill,
-                      { backgroundColor: sideTint, borderColor: sideBorder },
-                    ]}
-                  >
-                    <Text
-                      maxFontSizeMultiplier={1.2}
-                      style={[styles.sidePillText, { color: sideColor }]}
-                    >
-                      {positionSide.toUpperCase()}
-                    </Text>
-                  </View>
-                  <Text
-                    numberOfLines={1}
-                    maxFontSizeMultiplier={1.25}
-                    style={[styles.overviewVolume, { color: colors.text }]}
-                  >
-                    {positionVolume.toFixed(2)} {t('lots')}
-                  </Text>
-                </View>
+            <View style={styles.overviewIdentity}>
+              <Text
+                maxFontSizeMultiplier={1.25}
+                style={[styles.overviewSideVolume, { color: sideColor }]}
+                numberOfLines={1}
+              >
+                {`${positionSide.toUpperCase()} ${positionVolume.toFixed(2)}`}
+              </Text>
+              <Text
+                maxFontSizeMultiplier={1.25}
+                style={[styles.overviewMetaLabel, { color: colors.sub }]}
+                numberOfLines={1}
+              >
+                {t('lots')}
+              </Text>
+            </View>
 
-                <View
-                  style={[
-                    styles.spreadCapsule,
-                    { backgroundColor: colors.inset, borderColor: colors.line },
-                  ]}
-                >
-                  <Text maxFontSizeMultiplier={1.15} style={[styles.spreadLabel, { color: colors.faint }]}>
-                    {t('Spread')}
-                  </Text>
-                  <Text maxFontSizeMultiplier={1.2} style={[styles.spreadValue, { color: colors.text }]}>
-                    {spreadPoints !== null ? `${spreadPoints} ${t('pts')}` : '—'}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={[styles.overviewBottomRow, { borderTopColor: colors.hairline }]}>
-                <View style={styles.overviewEntryGroup}>
-                  <Text maxFontSizeMultiplier={1.2} style={[styles.overviewMetaLabel, { color: colors.sub }]}>
-                    {t('Entry')}
-                  </Text>
-                  <Text maxFontSizeMultiplier={1.25} style={[styles.overviewEntryPrice, { color: colors.text }]}>
-                    {openPriceText}
-                  </Text>
-                </View>
-
-                <View
-                  style={[
-                    styles.ticketBadge,
-                    { backgroundColor: colors.inset, borderColor: colors.line },
-                  ]}
-                >
-                  <Text maxFontSizeMultiplier={1.15} style={[styles.ticketBadgeText, { color: colors.sub }]}>
-                    #{positionId}
-                  </Text>
-                </View>
-              </View>
+            <View style={styles.overviewEntryGroup}>
+              <Text maxFontSizeMultiplier={1.2} style={[styles.overviewMetaLabel, { color: colors.sub }]}>
+                {t('Entry')}
+              </Text>
+              <Text maxFontSizeMultiplier={1.25} style={[styles.overviewEntryPrice, { color: colors.text }]}>
+                {openPriceText}
+              </Text>
             </View>
           </View>
         ) : (
           <View
             style={[
-              styles.card,
               styles.viewSymbolRow,
-              { backgroundColor: colors.card, borderColor: colors.line },
+              { borderBottomColor: colors.hairline },
             ]}
           >
             <Ionicons name="eye-outline" size={16} color={colors.accent} />
@@ -708,46 +636,8 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
           </View>
         )}
 
-        {/* Card 2 — Live Bid / Ask Execution Deck */}
-        <View
-          key={viewSymbol}
-          style={[
-            styles.card,
-            styles.quoteDeckCard,
-            { backgroundColor: colors.card, borderColor: colors.line },
-          ]}
-        >
-          <View style={styles.quoteSideColumn}>
-            <View style={styles.quoteEyebrowRow}>
-              <View style={[styles.quoteDot, { backgroundColor: colors.sell }]} />
-              <Text maxFontSizeMultiplier={1.2} style={[styles.quoteEyebrow, { color: colors.sub }]}>
-                {t('BID')}
-              </Text>
-            </View>
-            <BigPrice value={props.bid} digits={decimals} colors={colors} compactPrice={compactPrice} />
-          </View>
-
-          <View style={[styles.quoteVerticalDivider, { backgroundColor: colors.line }]} />
-
-          <View style={styles.quoteSideColumn}>
-            <View style={styles.quoteEyebrowRow}>
-              <View style={[styles.quoteDot, { backgroundColor: colors.buy }]} />
-              <Text maxFontSizeMultiplier={1.2} style={[styles.quoteEyebrow, { color: colors.sub }]}>
-                {t('ASK')}
-              </Text>
-            </View>
-            <BigPrice value={props.ask} digits={decimals} colors={colors} compactPrice={compactPrice} />
-          </View>
-        </View>
-
-        {/* Card 3 — Order & Protection Card */}
-        <View
-          style={[
-            styles.card,
-            styles.formCard,
-            { backgroundColor: colors.card, borderColor: colors.line },
-          ]}
-        >
+        {/* Plain Full-Bleed Order & Protection Rows */}
+        <View style={styles.formCard}>
           <IosOptionSelector
             options={orderTypeOptions}
             value="__modify_position__"
@@ -759,6 +649,7 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
             mutedColor={colors.sub}
             accentColor={colors.accent}
             latencyLabel="modifyPosition.orderType"
+            rowStyle={styles.optionSelectorRow}
             testID="modify-position-ios-order-type"
           />
 
@@ -766,7 +657,7 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
             <>
               <View style={[styles.hairline, { backgroundColor: colors.hairline }]} />
 
-              {/* Locked Volume summary pill row */}
+              {/* Plain locked Volume row */}
               <View style={styles.row}>
                 <Text
                   numberOfLines={1}
@@ -775,12 +666,7 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
                 >
                   {t('Volume')}
                 </Text>
-                <View
-                  style={[
-                    styles.volumeLockedPill,
-                    { backgroundColor: colors.inset, borderColor: colors.line },
-                  ]}
-                >
+                <View style={styles.volumeLockedPill}>
                   <Ionicons name="lock-closed" size={12} color={colors.faint} />
                   <Text
                     numberOfLines={1}
@@ -839,7 +725,29 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
           ) : null}
         </View>
 
-        {/* Refined Warning Banner */}
+        <View style={[styles.fullHairline, { backgroundColor: colors.hairline }]} />
+
+        {/* Plain Full-Bleed Live Bid / Ask Band directly below the form */}
+        <View
+          key={viewSymbol}
+          style={styles.quoteDeckCard}
+        >
+          <View style={styles.quoteSideColumn}>
+            <Text maxFontSizeMultiplier={1.2} style={[styles.quoteEyebrow, { color: colors.sub }]}>
+              {t('BID')}
+            </Text>
+            <BigPrice value={props.bid} digits={decimals} colors={colors} compactPrice={compactPrice} />
+          </View>
+
+          <View style={[styles.quoteSideColumn, styles.quoteSideRight]}>
+            <Text maxFontSizeMultiplier={1.2} style={[styles.quoteEyebrow, { color: colors.sub }]}>
+              {t('ASK')}
+            </Text>
+            <BigPrice value={props.ask} digits={decimals} colors={colors} compactPrice={compactPrice} />
+          </View>
+        </View>
+
+        {/* Refined Warning Strip */}
         {symbolsMatch && props.warningMessage ? (
           <View
             style={[
@@ -853,7 +761,7 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
           </View>
         ) : null}
 
-        {/* Elevated Primary CTA Button */}
+        {/* Primary CTA Button */}
         {symbolsMatch ? (
           <View style={styles.actionsWrap}>
             <FastPressable
@@ -870,11 +778,7 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
               accessibilityState={{ disabled: !modifyReady }}
               style={[
                 styles.actionButton,
-                {
-                  backgroundColor: modifyButtonBg,
-                  borderColor: modifyReady ? 'transparent' : colors.line,
-                },
-                !modifyReady && styles.actionButtonDisabled,
+                { backgroundColor: modifyButtonBg },
               ]}
             >
               {props.coordinatorSaving ? (
@@ -894,7 +798,7 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
                     !modifyReady && { color: colors.placeButtonTextDisabled },
                   ]}
                 >
-                  {t('Modify Position')}
+                  {modifyButtonText}
                 </Text>
               )}
             </FastPressable>
@@ -928,12 +832,12 @@ const styles = StyleSheet.create({
     fontWeight: FONT_WEIGHT.medium,
   },
 
-  // Glass navigation header.
+  // Seamless navigation header.
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingBottom: 12,
+    paddingBottom: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
     zIndex: 10,
   },
@@ -977,10 +881,10 @@ const styles = StyleSheet.create({
   },
 
   headerTicketPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    borderWidth: 1,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
   },
 
   headerTicketText: {
@@ -993,115 +897,52 @@ const styles = StyleSheet.create({
     width: BACK_BUTTON_SIZE,
   },
 
-  // Inset grouped scrolling canvas.
+  // Full-bleed plain scrolling canvas.
   scroll: {
     flex: 1,
   },
 
   scrollContent: {
-    flexGrow: 1,
-    paddingHorizontal: 16,
-    paddingTop: 14,
-    paddingBottom: 28,
-    rowGap: 14,
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    rowGap: 0,
   },
 
-  card: {
-    borderRadius: 14,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-
-  // Card 1 — Executive Position Overview Card.
+  // Section 1 — Plain Position Overview Strip.
   overviewCard: {
-    flexDirection: 'row',
-    borderRadius: 14,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-
-  overviewAccentBar: {
-    width: 3,
-  },
-
-  overviewBody: {
-    flex: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-
-  overviewTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    columnGap: 8,
+    columnGap: 10,
+    marginHorizontal: 0,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 0,
+    borderWidth: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    backgroundColor: 'transparent',
   },
 
   overviewIdentity: {
     flexDirection: 'row',
-    alignItems: 'center',
-    columnGap: 8,
+    alignItems: 'baseline',
+    columnGap: 5,
     flexShrink: 1,
     minWidth: 0,
   },
 
-  sidePill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
-  },
-
-  sidePillText: {
-    fontSize: FONT_SIZE.xs,
-    fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: 0.6,
-  },
-
-  overviewVolume: {
-    fontSize: FONT_SIZE.lg,
+  overviewSideVolume: {
+    fontSize: FONT_SIZE.base,
     fontWeight: FONT_WEIGHT.semibold,
     fontVariant: TABULAR_NUMS,
     flexShrink: 1,
   },
 
-  spreadCapsule: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    columnGap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    borderWidth: 1,
-    flexShrink: 0,
-  },
-
-  spreadLabel: {
-    fontSize: FONT_SIZE.micro,
-    fontWeight: FONT_WEIGHT.medium,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-  },
-
-  spreadValue: {
-    fontSize: FONT_SIZE.xs,
-    fontWeight: FONT_WEIGHT.semibold,
-    fontVariant: TABULAR_NUMS,
-  },
-
-  overviewBottomRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 10,
-    paddingTop: 9,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-
   overviewEntryGroup: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'baseline',
     columnGap: 6,
+    flexShrink: 0,
   },
 
   overviewMetaLabel: {
@@ -1115,64 +956,147 @@ const styles = StyleSheet.create({
     fontVariant: TABULAR_NUMS,
   },
 
-  ticketBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-    borderWidth: 1,
+  // Section 2 — Plain Full-Bleed Order & Protection Rows.
+  formCard: {
+    borderRadius: 0,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    paddingVertical: 0,
   },
 
-  ticketBadgeText: {
-    fontSize: FONT_SIZE.xs,
+  optionSelectorRow: {
+    paddingHorizontal: 16,
+    minHeight: 46,
+  },
+
+  hairline: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: 16,
+  },
+
+  fullHairline: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: 0,
+  },
+
+  row: {
+    minHeight: 46,
+    paddingHorizontal: 16,
+    paddingVertical: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    columnGap: 10,
+  },
+
+  rowDisabled: {
+    opacity: 0.42,
+  },
+
+  rowLabelGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    columnGap: 6,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+
+  rowLabel: {
+    flexShrink: 1,
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
+  },
+
+  clearButton: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  volumeLockedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    columnGap: 6,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+  },
+
+  volumeLockedText: {
+    fontSize: FONT_SIZE.base,
     fontWeight: FONT_WEIGHT.medium,
     fontVariant: TABULAR_NUMS,
   },
 
-  // Card 2 — Live Bid / Ask Execution Deck.
+  // Borderless inline stepper ("-", input, "+") aligned on a clean 180px right column.
+  stepperCapsule: {
+    width: 180,
+    flexShrink: 0,
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 0,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+  },
+
+  stepperButton: {
+    width: 36,
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  stepperInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 40,
+    paddingVertical: 4,
+    paddingHorizontal: 4,
+    textAlign: 'center',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+  },
+
+  // Section 3 — Plain Full-Bleed Live Bid / Ask Band.
   quoteDeckCard: {
     flexDirection: 'row',
-    alignItems: 'stretch',
-    paddingVertical: 14,
-    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    columnGap: 12,
+    borderRadius: 0,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    paddingTop: 12,
+    paddingBottom: 10,
+    paddingHorizontal: 16,
   },
 
   quoteSideColumn: {
     flex: 1,
     minWidth: 0,
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'center',
-    rowGap: 4,
+    rowGap: 2,
   },
 
-  quoteEyebrowRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    columnGap: 5,
-  },
-
-  quoteDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+  quoteSideRight: {
+    alignItems: 'flex-end',
   },
 
   quoteEyebrow: {
-    fontSize: FONT_SIZE.micro,
+    fontSize: FONT_SIZE.nano,
     fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0.9,
     textTransform: 'uppercase',
   },
 
-  quoteVerticalDivider: {
-    width: StyleSheet.hairlineWidth,
-    marginVertical: 4,
-  },
-
   bigPrice: {
-    paddingHorizontal: 4,
     flexDirection: 'row',
     alignItems: 'baseline',
-    justifyContent: 'center',
   },
 
   bigPriceLead: {
@@ -1207,115 +1131,14 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZE.base,
   },
 
-  // Card 3 — Order & Protection Card.
-  formCard: {
-    paddingVertical: 2,
-  },
-
-  hairline: {
-    height: StyleSheet.hairlineWidth,
-    marginHorizontal: 14,
-  },
-
-  row: {
-    minHeight: 56,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    columnGap: 10,
-  },
-
-  rowDisabled: {
-    opacity: 0.42,
-  },
-
-  rowLabelGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    columnGap: 7,
-    flexShrink: 1,
-    minWidth: 0,
-  },
-
-  rowStatusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    flexShrink: 0,
-  },
-
-  rowLabel: {
-    flexShrink: 1,
-    fontSize: FONT_SIZE.lg,
-    fontWeight: FONT_WEIGHT.medium,
-  },
-
-  clearButton: {
-    width: 24,
-    height: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  volumeLockedPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    columnGap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 9,
-    borderWidth: 1,
-  },
-
-  volumeLockedText: {
-    fontSize: FONT_SIZE.base,
-    fontWeight: FONT_WEIGHT.semibold,
-    fontVariant: TABULAR_NUMS,
-  },
-
-  // Recessed rounded stepper capsule ("-", input, "+").
-  stepperCapsule: {
-    width: '56%',
-    minHeight: 42,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 10,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-
-  stepperButton: {
-    width: 38,
-    minHeight: 42,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  stepperDivider: {
-    width: StyleSheet.hairlineWidth,
-    height: 22,
-  },
-
-  stepperInput: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 42,
-    paddingVertical: 4,
-    paddingHorizontal: 4,
-    textAlign: 'center',
-    fontSize: FONT_SIZE.xl,
-    fontWeight: FONT_WEIGHT.semibold,
-    fontVariant: TABULAR_NUMS,
-  },
-
   viewSymbolRow: {
     flexDirection: 'row',
     alignItems: 'center',
     columnGap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    backgroundColor: 'transparent',
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
 
   viewSymbolText: {
@@ -1324,14 +1147,16 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 
-  // Refined tinted warning banner.
+  // Refined tinted warning strip.
   warning: {
     flexDirection: 'row',
     alignItems: 'center',
     columnGap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 12,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
     borderWidth: 1,
   },
 
@@ -1344,21 +1169,18 @@ const styles = StyleSheet.create({
 
   // Elevated primary CTA button & broker disclaimer footnote.
   actionsWrap: {
-    rowGap: 10,
-    marginTop: 2,
+    paddingHorizontal: 16,
+    rowGap: 8,
+    marginTop: 4,
   },
 
   actionButton: {
-    minHeight: 52,
-    borderRadius: 14,
-    borderWidth: 1,
+    minHeight: 48,
+    borderRadius: 12,
+    borderWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 16,
-  },
-
-  actionButtonDisabled: {
-    borderWidth: 1,
   },
 
   actionBusyRow: {
@@ -1369,7 +1191,7 @@ const styles = StyleSheet.create({
 
   actionText: {
     color: '#FFFFFF',
-    fontSize: FONT_SIZE.xl,
+    fontSize: FONT_SIZE.lg,
     fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: -0.1,
   },

@@ -21,12 +21,22 @@ import {
 
 type CompanyWebViewErrorEvent = Parameters<NonNullable<WebViewProps['onError']>>[0];
 type CompanyWebViewHttpErrorEvent = Parameters<NonNullable<WebViewProps['onHttpError']>>[0];
+type CompanyWebViewLoadStartEvent = Parameters<NonNullable<WebViewProps['onLoadStart']>>[0];
 import { useIsDarkTheme } from '../../state/themeMode';
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
-import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_METRICS } from '../../ui/theme/typography';
+import {
+  FONT_SIZE,
+  FONT_WEIGHT,
+  LINE_HEIGHT,
+  MAX_FONT_SIZE_MULTIPLIER,
+  TEXT_METRICS,
+} from '../../ui/theme/typography';
 import {
   COMPANY_FALLBACK_MESSAGE,
+  COMPANY_WEBVIEW_LOAD_TIMEOUT_MS,
   computeCompanyViewState,
+  isCompanyMainDocumentHttpError,
+  isIgnorableCompanyWebViewError,
   resolveCompanyUrl,
   shouldAllowCompanyWebViewNavigation,
   type CompanyBrokerConfigLike,
@@ -84,6 +94,10 @@ const CompanyWebViewPane: React.FC<{
   const webViewRef = useRef<WebView | null>(null);
   const loadErrorRef = useRef<string | null>(null);
   const wasActiveRef = useRef(active);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const currentMainUrlRef = useRef<string | null>(resolvedUrl);
+  const stoppedWhileLoadingRef = useRef(false);
   const pendingProcessTerminationRef = useRef(false);
   const spinValue = useRef(new Animated.Value(0)).current;
   const spinLoopRef = useRef<Animated.CompositeAnimation | null>(null);
@@ -113,19 +127,53 @@ const CompanyWebViewPane: React.FC<{
 
   // Reset error and navigation history if the target URL changes
   useEffect(() => {
+    currentMainUrlRef.current = resolvedUrl;
+    stoppedWhileLoadingRef.current = false;
     updateLoadError(null);
     setCanGoBack(false);
   }, [resolvedUrl, updateLoadError]);
 
   // Throttle hidden WebView immediately on active -> false before the retain grace timeout unmounts it.
+  // If we stopped an in-flight load on hide, cleanly resume loading on return to active.
   useEffect(() => {
     const wasActive = wasActiveRef.current;
     wasActiveRef.current = active;
     if (wasActive && !active) {
+      if (loading && !loadErrorRef.current) {
+        stoppedWhileLoadingRef.current = true;
+      }
       webViewRef.current?.stopLoading();
       webViewRef.current?.injectJavaScript(COMPANY_HIDE_VISIBILITY_JS);
+      return;
     }
-  }, [active]);
+    if (!wasActive && active && stoppedWhileLoadingRef.current && resolvedUrl && !loadErrorRef.current) {
+      stoppedWhileLoadingRef.current = false;
+      if (webViewRef.current) {
+        webViewRef.current.reload();
+      } else {
+        setReloadNonce((n) => n + 1);
+      }
+    }
+  }, [active, loading, resolvedUrl]);
+
+  // Bounded load timeout while actively loading so hung connections surface a recoverable Retry card.
+  useEffect(() => {
+    if (!loading || !active || !resolvedUrl) {
+      return undefined;
+    }
+
+    const timer = setTimeout(() => {
+      if (loadErrorRef.current || !activeRef.current || AppState.currentState !== 'active') {
+        return;
+      }
+      webViewRef.current?.stopLoading();
+      updateLoadError('Request timed out. Please try again.');
+    }, COMPANY_WEBVIEW_LOAD_TIMEOUT_MS);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [loading, active, resolvedUrl, frameKey, updateLoadError]);
 
   // Smooth continuous icon rotation while loading (paused whenever AppState !== 'active'
   // so iOS/Android never keep a native CADisplayLink / Choreographer loop ticking in background)
@@ -184,6 +232,8 @@ const CompanyWebViewPane: React.FC<{
   const handleReload = useCallback(() => {
     if (!resolvedUrl) return;
     const hadError = Boolean(loadErrorRef.current);
+    stoppedWhileLoadingRef.current = false;
+    currentMainUrlRef.current = resolvedUrl;
     updateLoadError(null);
     setCanGoBack(false);
     setLoadedKey(null);
@@ -194,7 +244,15 @@ const CompanyWebViewPane: React.FC<{
     setReloadNonce((n) => n + 1);
   }, [resolvedUrl, updateLoadError]);
 
+  const handleLoadStart = useCallback((event: CompanyWebViewLoadStartEvent) => {
+    const nextUrl = event.nativeEvent?.url;
+    if (typeof nextUrl === 'string' && nextUrl.trim()) {
+      currentMainUrlRef.current = nextUrl;
+    }
+  }, []);
+
   const handleLoadEnd = useCallback(() => {
+    stoppedWhileLoadingRef.current = false;
     if (!loadErrorRef.current && frameKey) {
       setLoadedKey(frameKey);
     }
@@ -202,6 +260,9 @@ const CompanyWebViewPane: React.FC<{
 
   const handleError = useCallback(
     (event: CompanyWebViewErrorEvent) => {
+      if (isIgnorableCompanyWebViewError(event.nativeEvent, activeRef.current)) {
+        return;
+      }
       const desc = event.nativeEvent?.description?.trim();
       updateLoadError(desc || 'Unable to load company page');
     },
@@ -212,8 +273,15 @@ const CompanyWebViewPane: React.FC<{
     (event: CompanyWebViewHttpErrorEvent) => {
       const statusCode = event.nativeEvent?.statusCode ?? 0;
       const errUrl = event.nativeEvent?.url ?? '';
-      // Only treat main-document HTTP >= 400 failures as page load errors
-      if (statusCode >= 400 && (!errUrl || !resolvedUrl || errUrl.startsWith(resolvedUrl))) {
+      // Strictly treat main-document HTTP >= 400 failures as page load errors (ignore subresource 404s like favicon)
+      if (
+        isCompanyMainDocumentHttpError({
+          statusCode,
+          errorUrl: errUrl,
+          mainUrl: resolvedUrl,
+          currentUrl: currentMainUrlRef.current,
+        })
+      ) {
         updateLoadError(`HTTP ${statusCode}`);
       }
     },
@@ -251,6 +319,9 @@ const CompanyWebViewPane: React.FC<{
 
   const handleNavigationStateChange = useCallback((navState: WebViewNavigation) => {
     setCanGoBack(Boolean(navState.canGoBack));
+    if (typeof navState.url === 'string' && navState.url.trim()) {
+      currentMainUrlRef.current = navState.url;
+    }
   }, []);
 
   const handleShouldStartLoadWithRequest = useCallback(
@@ -294,7 +365,7 @@ const CompanyWebViewPane: React.FC<{
         style={[
           styles.toolbar,
           {
-            height: toolbarHeight,
+            minHeight: toolbarHeight,
             backgroundColor: theme.bgToolbar,
             borderBottomColor: theme.borderToolbar,
           },
@@ -307,6 +378,7 @@ const CompanyWebViewPane: React.FC<{
                 style={[styles.statusText, { color: theme.statusText }]}
                 accessibilityLiveRegion="polite"
                 numberOfLines={1}
+                maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
               >
                 Loading…
               </Text>
@@ -342,6 +414,7 @@ const CompanyWebViewPane: React.FC<{
                       { color: pressed ? theme.btnTextPressed : theme.btnText },
                     ]}
                     numberOfLines={1}
+                    maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
                   >
                     Refresh
                   </Text>
@@ -391,7 +464,12 @@ const CompanyWebViewPane: React.FC<{
                 style={[styles.retryBtn, { backgroundColor: theme.accent }]}
               >
                 <Ionicons name="refresh" size={14} color="#FFFFFF" />
-                <Text style={styles.retryBtnText}>Retry</Text>
+                <Text
+                  style={styles.retryBtnText}
+                  maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+                >
+                  Retry
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -402,13 +480,16 @@ const CompanyWebViewPane: React.FC<{
             testID="company-webview"
             source={webViewSource}
             style={[styles.webView, { backgroundColor: theme.bgWebView }]}
-            originWhitelist={['https://*', 'http://*']}
+            originWhitelist={['https://*']}
+            allowFileAccess={false}
+            mixedContentMode="never"
             javaScriptEnabled
             domStorageEnabled
             setSupportMultipleWindows={false}
             allowsBackForwardNavigationGestures
             pullToRefreshEnabled
             androidLayerType="none"
+            onLoadStart={handleLoadStart}
             onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
             onLoadEnd={handleLoadEnd}
             onError={handleError}
@@ -483,6 +564,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 10,
+    paddingVertical: 3,
     borderBottomWidth: 1,
   },
   toolbarMetaGroup: {

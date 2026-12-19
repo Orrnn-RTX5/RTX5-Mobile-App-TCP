@@ -183,6 +183,28 @@ import {
   redactSensitiveString,
 } from '../../../../utils/securityRedaction';
 
+type LazyApiLatencyModule = {
+  isTimedFetchBackgroundSuspended?: () => boolean;
+  isTimedFetchOtaReloadQuiesced?: () => boolean;
+};
+
+const loadApiLatencySafe = (): LazyApiLatencyModule | null => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('../../../../utils/apiLatency') as LazyApiLatencyModule;
+  } catch {
+    return null;
+  }
+};
+
+const isCandlesLifecycleSuspended = (): boolean => {
+  const apiLatency = loadApiLatencySafe();
+  return Boolean(
+    apiLatency?.isTimedFetchBackgroundSuspended?.() ||
+    apiLatency?.isTimedFetchOtaReloadQuiesced?.(),
+  );
+};
+
 // ----------------------------------------------------------------------------
 // SECTION 2: SETTINGS
 // ----------------------------------------------------------------------------
@@ -400,9 +422,9 @@ export class CandlesWebSocketService {
   // Does the real work of opening the socket. It is "async" because asking
   // the broker API for the address takes a moment.
   private async connectAsync(): Promise<void> {
-    // In the background, or no stream is wanted: there is no reason to open
-    // a socket.
-    if (this.isSuspended || this.subscriptions.size === 0) {
+    // In the background / lifecycle-suspended, or no stream is wanted:
+    // there is no reason to open a socket.
+    if (this.isSuspended || isCandlesLifecycleSuspended() || this.subscriptions.size === 0) {
       return;
     }
 
@@ -462,6 +484,7 @@ export class CandlesWebSocketService {
     if (
       !isActiveBrokerSessionCurrent(identity) ||
       this.isSuspended ||
+      isCandlesLifecycleSuspended() ||
       this.manualDisconnect ||
       this.subscriptions.size === 0 ||
       !nextUrl
@@ -1286,6 +1309,9 @@ export class CandlesWebSocketService {
     if (this.isSuspended || AppState.currentState === 'background') {
       return;
     }
+    if (isCandlesLifecycleSuspended()) {
+      return;
+    }
     // Is the socket open right now?
     if (this.ws?.readyState === WebSocket.OPEN) {
       // Turn the object into JSON text and send it.
@@ -1301,11 +1327,12 @@ export class CandlesWebSocketService {
   // -------------------------------------------------------------------------
 
   private scheduleReconnect(identity: ActiveBrokerSessionIdentity): void {
-    // Do not plan a retry when: the app is in the background, the socket was
-    // closed on purpose, a retry is already waiting, or the session changed.
+    // Do not plan a retry when: the app is in the background / lifecycle-suspended,
+    // the socket was closed on purpose, a retry is already waiting, or the session changed.
     if (
       this.isSuspended ||
       AppState.currentState === 'background' ||
+      isCandlesLifecycleSuspended() ||
       this.manualDisconnect ||
       this.reconnectTimer ||
       !isActiveBrokerSessionCurrent(identity)
@@ -1334,10 +1361,11 @@ export class CandlesWebSocketService {
       // The timer has fired, so no retry is waiting any more.
       this.reconnectTimer = null;
 
-      // Check again: still wanted, not paused, streams wanted, same session.
+      // Check again: still wanted, not paused or lifecycle-suspended, streams wanted, same session.
       if (
         !this.manualDisconnect &&
         !this.isSuspended &&
+        !isCandlesLifecycleSuspended() &&
         this.subscriptions.size > 0 &&
         isActiveBrokerSessionCurrent(identity)
       ) {

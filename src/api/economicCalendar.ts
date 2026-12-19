@@ -25,6 +25,8 @@
 
 // Adaptive timeout helper (scales the base 8s budget on slow links)
 import { getAdaptiveTimeoutMs } from '../utils/networkQuality';
+import { registerMemoryPressureListener } from '../utils/memoryPressure';
+import { shouldConserveDeviceMemory } from '../utils/devicePerformanceTier';
 
 // Authenticated broker session capture + lifecycle subscription
 import {
@@ -1212,4 +1214,27 @@ try {
   }
 } catch {
   // Subscription is best-effort; scope-key checks still guard every read.
+}
+try {
+  if (typeof registerMemoryPressureListener === 'function') {
+    registerMemoryPressureListener((reason) => {
+      if (
+        !_cachedEvents &&
+        _scopedCache.size === 0 &&
+        _historyCache.size === 0 &&
+        _pendingByKey.size === 0
+      ) {
+        return;
+      }
+      if (
+        reason === 'memoryWarning' ||
+        reason === 'manual' ||
+        (reason === 'background' && shouldConserveDeviceMemory())
+      ) {
+        clearEconomicCalendarCache();
+      }
+    });
+  }
+} catch {
+  // Memory pressure listener registration is best-effort.
 }

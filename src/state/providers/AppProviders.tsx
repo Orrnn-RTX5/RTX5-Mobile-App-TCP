@@ -71,11 +71,18 @@ import { abortStartupIoPrewarmFetch } from '../../utils/startupIoPrewarm';
 import { abortInFlightLoopbackBridgeReadyProbe } from '../../utils/loopbackBridgeReady';
 import { clearEconomicCalendarCache } from '../../api/economicCalendar';
 import { candleMemoryCache } from '../../domain/candles/stream/candleMemoryCache';
+import { liveCandleStream } from '../../domain/candles/stream/liveCandleStream';
 import { useTradingState } from '../tradingState';
 import { usePositionsState } from '../positionsState';
 import { isMarketOrderBurstActive } from '../../api/orders/marketOrderInFlight';
 import { hasProtectedPositionsMutation } from '../positionsMutationBarrier';
-import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
+import {
+  getMemoryBudgetScale,
+  hasObservedMemoryPressure,
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../utils/devicePerformanceTier';
+import { shouldRetryQuery as sharedShouldRetryQuery } from '../../query/retryPolicy';
 import { dispatchMemoryPressureTrim, getMemoryPressureDiagnostics, type MemoryPressureReason } from '../../utils/memoryPressure';
 import {
   isLowBandwidthNetwork,
@@ -316,7 +323,6 @@ function getQueryErrorStatus(error: unknown): number | undefined {
 // Note: `TimeoutError` from `timedFetch` has `isAbortOrLifecycleSuspensionError(err) === false`,
 // so slow-network timeouts receive 1 bounded retry while genuine user/lifecycle aborts do not.
 function shouldRetryQuery(failureCount: number, error: unknown) {
-  // Never retry intentionally aborted requests or fire retries while suspended in background / OTA reload (`RTX5-MOBILE-6`, `RTX5-MOBILE-4`).
   if (
     isAbortOrLifecycleSuspensionError(error) ||
     isTimedFetchBackgroundSuspended() ||
@@ -325,16 +331,7 @@ function shouldRetryQuery(failureCount: number, error: unknown) {
     return false;
   }
 
-  // Look up the HTTP status code on the error, if any.
-  const status = getQueryErrorStatus(error);
-
-  // Never retry permanent 4xx client errors (e.g., 400, 401, 403, 404), except 408 (Timeout) and 429 (Rate Limit).
-  if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
-    return false;
-  }
-
-  // Retry transient network, TimeoutError, or 5xx/408/429 errors at most once (`failureCount === 0`).
-  return failureCount < 1;
+  return sharedShouldRetryQuery(failureCount, error, 1);
 }
 
 const isBulkyHistoricalQueryHead = (head: unknown): boolean =>
@@ -352,15 +349,51 @@ const isHeavyMemoryQueryHead = (head: unknown): boolean =>
   head === 'history' ||
   head === 'orders' ||
   head === 'market' ||
+  head === 'market-status' ||
   head === 'instrument' ||
   head === 'instruments' ||
   head === 'alerts' ||
   head === 'positions' ||
   head === 'pendingOrders' ||
   head === 'accountSummary' ||
+  head === 'accountDetail' ||
   head === 'accounts' ||
   head === 'broker' ||
-  head === 'calculators';
+  head === 'brokerConfig' ||
+  head === 'brokerServers' ||
+  head === 'publicBrokerSignUpConfig' ||
+  head === 'calc' ||
+  head === 'calculators' ||
+  head === 'watchlist' ||
+  head === 'health' ||
+  head === 'orrnnDemoStatus' ||
+  head === 'orrnnDemoGroups';
+
+let observedMemoryWarningForGc = false;
+
+/**
+ * Computes the active React Query `gcTime` dynamically from the device's
+ * memory budget scale (halved once after an OS `memoryWarning`, avoiding
+ * double-halving once `getMemoryBudgetScale()` already reflects the warning).
+ */
+export function computeDynamicQueryGcTime(
+  afterMemoryWarning = observedMemoryWarningForGc,
+): number {
+  const baseMs = Platform.OS === 'ios' ? 120_000 : 60_000;
+  // `getMemoryBudgetScale()` already applies a 0.5x step-down once
+  // `hasObservedMemoryPressure()` is latched, so only apply `warningMultiplier`
+  // when the warning has not yet been incorporated by the device tier scale.
+  const warningMultiplier = afterMemoryWarning && !hasObservedMemoryPressure() ? 0.5 : 1;
+  return Math.max(20_000, Math.round(baseMs * getMemoryBudgetScale() * warningMultiplier));
+}
+
+// Tracks whether the logged-in root layout owns the primary AppState suspend/abort
+// listener so AppProviders skips redundant duplicate abort calls per transition.
+let rootLayoutLifecycleOwnerActive = false;
+
+export function setRootLayoutLifecycleOwnerActive(active: boolean): void {
+  rootLayoutLifecycleOwnerActive = active;
+}
 
 // Global singleton React Query client shared across all screens and session-reset utilities.
 export const appQueryClient = new QueryClient({
@@ -397,15 +430,19 @@ export const appQueryClient = new QueryClient({
   },
 });
 
-if (Platform.OS === 'android') {
+function syncDynamicQueryGcTime(afterMemoryWarning = observedMemoryWarningForGc): void {
   const defaults = appQueryClient.getDefaultOptions();
   appQueryClient.setDefaultOptions({
     ...defaults,
     queries: {
       ...defaults.queries,
-      gcTime: 60_000,
+      gcTime: computeDynamicQueryGcTime(afterMemoryWarning),
     },
   });
+}
+
+if (Platform.OS !== 'web') {
+  syncDynamicQueryGcTime();
 }
 
 // Only treat genuine OS link-down (`isConnected === false`) as offline for React Query's
@@ -513,8 +550,7 @@ export function AppProviders({ children }: PropsWithChildren) {
               }
               return (
                 isBulkyHistoricalQueryHead(head) &&
-                query.state.dataUpdatedAt > 0 &&
-                query.state.dataUpdatedAt < staleCutoffMs
+                (query.state.dataUpdatedAt === 0 || query.state.dataUpdatedAt < staleCutoffMs)
               );
             },
           });
@@ -528,10 +564,48 @@ export function AppProviders({ children }: PropsWithChildren) {
       dispatchMemoryPressureTrim(reason);
     };
 
+    // Keep React Query's default `gcTime` synced whenever device RAM classification
+    // resolves or conservation mode engages.
+    const unsubscribeMemoryConservation = Platform.OS !== 'web'
+      ? subscribeDeviceMemoryConservation(() => {
+        syncDynamicQueryGcTime();
+      })
+      : null;
+
+    // On Android, defer background cache trims + Fabric unmounts by 350ms so
+    // MainActivity.onPause / onStop / saveInstanceState finish cleanly before
+    // JS heap churn runs (prevents low-RAM Background ANRs, Sentry #7907569039).
+    const ANDROID_BACKGROUND_TRIM_DEFER_MS = 350;
+    const androidBackgroundTrimTimerRef: { current: ReturnType<typeof setTimeout> | null } = {
+      current: null,
+    };
+    const clearAndroidBackgroundTrimTimer = () => {
+      if (androidBackgroundTrimTimerRef.current !== null) {
+        clearTimeout(androidBackgroundTrimTimerRef.current);
+        androidBackgroundTrimTimerRef.current = null;
+      }
+    };
+    const scheduleBackgroundTrim = () => {
+      if (Platform.OS !== 'android') {
+        trimInactiveQueryCaches('background');
+        return;
+      }
+      clearAndroidBackgroundTrimTimer();
+      androidBackgroundTrimTimerRef.current = setTimeout(() => {
+        androidBackgroundTrimTimerRef.current = null;
+        if (AppState.currentState === 'background') {
+          trimInactiveQueryCaches('background');
+        }
+      }, ANDROID_BACKGROUND_TRIM_DEFER_MS);
+    };
+
     // On both iOS and Android, proactively shed inactive caches + hidden retained trees when the OS
     // raises a memory warning so Jetsam / Android LMK are far less likely to terminate the app.
     const memoryWarningSubscription = Platform.OS !== 'web'
       ? AppState.addEventListener('memoryWarning', () => {
+        clearAndroidBackgroundTrimTimer();
+        observedMemoryWarningForGc = true;
+        syncDynamicQueryGcTime(true);
         trimInactiveQueryCaches('memoryWarning');
       })
       : null;
@@ -548,6 +622,11 @@ export function AppProviders({ children }: PropsWithChildren) {
     const backgroundTrimSubscription = Platform.OS !== 'web'
       ? AppState.addEventListener('change', (state) => {
         if (Platform.OS === 'ios' && state === 'inactive') {
+          // When logged in, `app/_layout.tsx` owns the authoritative `inactive` abort pass
+          // so these 5 calls execute once per transition instead of twice.
+          if (rootLayoutLifecycleOwnerActive) {
+            return;
+          }
           // Gate brand-new background reads/calcs AND abort in-flight non-mutating reads
           // (GET/HEAD/calculate) as soon as the user begins swiping home (`inactive -> background`,
           // `RTX5-MOBILE-3` / `RTX5-MOBILE-6` / `RTX5-MOBILE-C`), without suspending live
@@ -560,16 +639,25 @@ export function AppProviders({ children }: PropsWithChildren) {
           return;
         }
         if (state === 'background') {
-          setTimedFetchBackgroundSuspended(true);
-          abortInFlightGatewayLatencyProbe();
-          abortInFlightSuperAdminLogoFetches();
-          abortStartupIoPrewarmFetch();
-          abortInFlightLoopbackBridgeReadyProbe();
-          abortAllInFlightTimedFetches();
-          resetBinaryOrderFastLaneSocket();
-          void appQueryClient.cancelQueries().catch(() => undefined);
-          trimInactiveQueryCaches('background');
+          if (rootLayoutLifecycleOwnerActive) {
+            // Logged-in root lifecycle already runs the core network/query aborts once;
+            // run only the complementary AppProviders cleanup and cache trim here.
+            abortInFlightSuperAdminLogoFetches();
+            abortStartupIoPrewarmFetch();
+            scheduleBackgroundTrim();
+          } else {
+            setTimedFetchBackgroundSuspended(true);
+            abortInFlightGatewayLatencyProbe();
+            abortInFlightSuperAdminLogoFetches();
+            abortStartupIoPrewarmFetch();
+            abortInFlightLoopbackBridgeReadyProbe();
+            abortAllInFlightTimedFetches();
+            resetBinaryOrderFastLaneSocket();
+            void appQueryClient.cancelQueries().catch(() => undefined);
+            scheduleBackgroundTrim();
+          }
         } else if (state === 'active') {
+          clearAndroidBackgroundTrimTimer();
           setTimedFetchBackgroundSuspended(false);
           void recoverLifecycleAbortedActiveQueries(appQueryClient).catch(() => undefined);
         }
@@ -603,25 +691,29 @@ export function AppProviders({ children }: PropsWithChildren) {
             type: 'inactive',
             predicate: (query) => {
               const head = query.queryKey[0];
-              if (query.state.dataUpdatedAt <= 0) return false;
+              const isUnstampedHydrated = query.state.dataUpdatedAt <= 0;
               if (
                 isAndroid &&
                 isBulkyHistoricalQueryHead(head) &&
-                query.state.dataUpdatedAt < androidBulkyCutoffMs
+                (isUnstampedHydrated || query.state.dataUpdatedAt < androidBulkyCutoffMs)
               ) {
                 return true;
               }
               return (
                 isHeavyMemoryQueryHead(head) &&
-                query.state.dataUpdatedAt < staleCutoffMs
+                (isUnstampedHydrated || query.state.dataUpdatedAt < staleCutoffMs)
               );
             },
           });
+          const budgetScale = getMemoryBudgetScale();
           if (isAndroid) {
-            candleMemoryCache.trimToRecent(4);
-          } else {
+            candleMemoryCache.trimToRecent(Math.max(2, Math.round(4 * budgetScale)));
+          } else if (budgetScale >= 1) {
             candleMemoryCache.trimToRecent(6);
+          } else {
+            candleMemoryCache.trimToRecent(Math.max(2, Math.round(6 * budgetScale)));
           }
+          liveCandleStream.trimIdleStreamsForForegroundSweep?.();
           useTradingState.setState((tradingState) => {
             const candleEntries = Object.entries(tradingState.candles);
             if (candleEntries.length <= 2) {
@@ -763,6 +855,8 @@ export function AppProviders({ children }: PropsWithChildren) {
       unbindQueryFocus();
       unbindOnlineManager();
       memoryWarningSubscription?.remove();
+      unsubscribeMemoryConservation?.();
+      clearAndroidBackgroundTrimTimer();
       backgroundTrimSubscription?.remove();
       idleSweepStateSubscription?.remove();
       stopForegroundIdleSweep();
@@ -813,8 +907,7 @@ export function runAppMemoryOptimization(
         (reason === 'tradeClose' && isBulkyHistoricalQueryHead(head)) ||
         (conserveMemory && isHeavyMemoryQueryHead(head)) ||
         (isBulkyHistoricalQueryHead(head) &&
-          query.state.dataUpdatedAt > 0 &&
-          query.state.dataUpdatedAt < staleCutoffMs);
+          (query.state.dataUpdatedAt === 0 || query.state.dataUpdatedAt < staleCutoffMs));
       if (shouldRemove) {
         queryCache.remove(query);
         removedQueries += 1;

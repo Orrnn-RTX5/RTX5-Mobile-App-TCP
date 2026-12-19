@@ -36,6 +36,10 @@ import {
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
 } from '../utils/apiLatency';
+import {
+  getMemoryBudgetScale,
+  shouldConserveDeviceMemory,
+} from '../utils/devicePerformanceTier';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Trading API — Deals
@@ -254,8 +258,13 @@ export const fetchAccountDealHistory = async (
   }> = {},
 ): Promise<DealHistoryResult> => {
   const customFetchPage = options.fetchPage;
-  const requestedPages = options.maxPages ?? ACCOUNT_DEALS_MAX_PAGES;
-  const maxPages = Number.isFinite(requestedPages) ? Math.max(1, Math.min(ACCOUNT_DEALS_MAX_PAGES, Math.floor(requestedPages))) : ACCOUNT_DEALS_MAX_PAGES;
+  const defaultMaxPages = shouldConserveDeviceMemory()
+    ? Math.max(2, Math.round(ACCOUNT_DEALS_MAX_PAGES * getMemoryBudgetScale()))
+    : ACCOUNT_DEALS_MAX_PAGES;
+  const requestedPages = options.maxPages ?? defaultMaxPages;
+  const maxPages = Number.isFinite(requestedPages)
+    ? Math.max(1, Math.min(ACCOUNT_DEALS_MAX_PAGES, Math.floor(requestedPages)))
+    : defaultMaxPages;
   const firstPageLimit =
     typeof options.initialPageSize === 'number' &&
     Number.isFinite(options.initialPageSize) &&
@@ -267,7 +276,16 @@ export const fetchAccountDealHistory = async (
   const seenSignatures = new Set<string>();
   const seenTickets = useTicketDedup ? new Set<number>() : null;
   let offset = 0;
-  const result = (complete: boolean, reason: DealHistoryResult['reason'] = null): DealHistoryResult => ({ deals: deals.slice(), complete, reason, fullFetchedAt: Date.now() });
+  const result = (
+    complete: boolean,
+    reason: DealHistoryResult['reason'] = null,
+    copyForProgress = false,
+  ): DealHistoryResult => ({
+    deals: copyForProgress ? deals.slice() : deals,
+    complete,
+    reason,
+    fullFetchedAt: Date.now(),
+  });
 
   // Walk pages sequentially up to `maxPages`
   for (let page = 0; page < maxPages; page += 1) {
@@ -320,8 +338,8 @@ export const fetchAccountDealHistory = async (
 
     // Emit progress after the fast first viewport page (and after the first full bulk page)
     // so the History UI renders immediately and updates smoothly while remaining pages stream.
-    if (page === 0 || (useTicketDedup && page === 1)) {
-      options.onProgress?.(result(false));
+    if (options.onProgress && (page === 0 || (useTicketDedup && page === 1))) {
+      options.onProgress(result(false, null, true));
     }
 
     // Prefer gateway `X-Next-Offset` header when present because page-0 RAM overlay
@@ -503,7 +521,10 @@ export async function fetchDealsWithFallback(options: {
   ) => Promise<Deal[]>;
 }): Promise<Deal[]> {
   const pageSize = options.pageSize ?? DEALS_HISTORY_CHUNK_SIZE;
-  const maxRows = options.maxRows ?? DEALS_HISTORY_MAX_ROWS;
+  const defaultMaxRows = shouldConserveDeviceMemory()
+    ? Math.max(2_500, Math.round(10_000 * getMemoryBudgetScale()))
+    : DEALS_HISTORY_MAX_ROWS;
+  const maxRows = options.maxRows ?? defaultMaxRows;
   const fetchAccountPage = options.fetchAccountPage ?? dealsApi.getAccountDeals;
   const fetchLoginPage = options.fetchLoginPage ?? dealsApi.getDeals;
   const loginNum = options.login !== undefined ? Number(options.login) : NaN;

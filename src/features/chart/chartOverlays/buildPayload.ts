@@ -67,7 +67,11 @@ import {
   type ConversionQuotesMap,
 } from '../../../utils/currencyConversion';
 import { buildChartPositionStopDragKey } from './positionStopDragKeys';
-import { buildPendingOrderLines } from './lineBuilders';
+import {
+  buildPendingOrderLines,
+  buildPotentialStopOutLine,
+  buildPriceAlertLines,
+} from './lineBuilders';
 import {
   resolveLiveChartPnlColor,
   resolveOpenPositionTradeColors,
@@ -426,12 +430,14 @@ export const buildChartOverlayPayload = ({
   orders = [],
   closedPositions = [],
   deals = [],
+  alerts = [],
   colors,
   sellColor,
   liveBid,
   liveAsk,
   liveQuote,
   conversionQuotes,
+  liveAccount,
   showOnChart,
   showTradeHistory = true,
   chartTimeframe = 'M1',
@@ -445,14 +451,15 @@ export const buildChartOverlayPayload = ({
   priceDigits,
   volumeStep,
 }: BuildChartOverlayPayloadInput): ChartOverlayPayload => {
-  // Decide what is needed: trade sides, pattern markers, trade history.
+  // Decide what is needed: trade sides, pattern markers, trade history, alerts.
   const needsPatternMarkers = activeTool === 'patterns';
   const showTradeSides = hasEnabledTradeSides(showOnChart);
   const needsTradeHistory =
     showTradeHistory && (positions.length > 0 || closedPositions.length > 0 || deals.length > 0);
+  const hasAlerts = alerts.length > 0;
 
   // Nothing at all to draw: return the shared empty payload.
-  if (!showTradeSides && !needsPatternMarkers && !needsTradeHistory && orders.length === 0) {
+  if (!showTradeSides && !needsPatternMarkers && !needsTradeHistory && orders.length === 0 && !hasAlerts) {
     return EMPTY_CHART_OVERLAY_PAYLOAD;
   }
 
@@ -493,6 +500,23 @@ export const buildChartOverlayPayload = ({
       conversionQuotes,
     },
   ).forEach(line => addUniquePriceLine(priceLines, line));
+
+  if (hasAlerts) {
+    buildPriceAlertLines(alerts, chartSymbol).forEach(line => addUniquePriceLine(priceLines, line));
+  }
+
+  if (showTradeSides && liveAccount && symbolPositions.length > 0) {
+    const potentialStopOutLine = buildPotentialStopOutLine(
+      symbolPositions,
+      candles,
+      liveAccount,
+      colors,
+      { accountCurrency, conversionQuotes },
+    );
+    if (potentialStopOutLine) {
+      addUniquePriceLine(priceLines, potentialStopOutLine);
+    }
+  }
 
   // Lines for each open trade that is shown.
   symbolPositions.forEach((position) => {

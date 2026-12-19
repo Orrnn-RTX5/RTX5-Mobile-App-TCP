@@ -23,7 +23,7 @@
  * Chart Buy/Sell executes directly with One Click enabled and immediately
  * opens the order ticket with One Click disabled.
  */
-import React from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { router } from 'expo-router';
 import { classifyTradingError } from '../../../../api/tradingErrors';
 import { usePlaceOrderExecutor, usePendingMarketOrderSides } from '../../../../query/orders';
@@ -177,9 +177,9 @@ export function useTradeHandler({
 }: TradeHandlerOptions) {
   // Latest "trading switched off" value, read at tap time. useRef = a box that keeps a value
   // between redraws without causing a redraw.
-  const executionDisabledRef = React.useRef(executionDisabled);
+  const executionDisabledRef = useRef(executionDisabled);
   executionDisabledRef.current = executionDisabled;
-  const pendingVolumeOverrideRef = React.useRef<number | null>(null);
+  const pendingVolumeOverrideRef = useRef<number | null>(null);
 
   // The symbol the main chart shows now.
   const currentChartSymbol = useUserPreferences((s) => s.chartSymbol);
@@ -196,23 +196,23 @@ export function useTradeHandler({
   const pendingMarketSides = usePendingMarketOrderSides(symbol);
 
   // Whether the buttons are still on screen; late answers are not shown after they are gone.
-  const mountedRef = React.useRef(true);
+  const mountedRef = useRef(true);
 
   // Keep the newest callbacks, pane id and price check in refs, so late server answers and taps
   // always use the current ones.
-  const onTradeResultRef = React.useRef(onTradeResult);
+  const onTradeResultRef = useRef(onTradeResult);
   onTradeResultRef.current = onTradeResult;
-  const onTradeQueueEventRef = React.useRef(onTradeQueueEvent);
+  const onTradeQueueEventRef = useRef(onTradeQueueEvent);
   onTradeQueueEventRef.current = onTradeQueueEvent;
-  const chartWindowPaneIdRef = React.useRef(chartWindowPaneId);
+  const chartWindowPaneIdRef = useRef(chartWindowPaneId);
   chartWindowPaneIdRef.current = chartWindowPaneId;
-  const currentQuoteActionAvailabilityRef = React.useRef(getCurrentQuoteActionAvailability);
+  const currentQuoteActionAvailabilityRef = useRef(getCurrentQuoteActionAvailability);
   currentQuoteActionAvailabilityRef.current = getCurrentQuoteActionAvailability;
 
   // Asks "may we trade with the current price?" right now. If the check itself fails, the answer
   // is "no price", so trading is blocked (safe default). useCallback = keeps the same function
   // between redraws so children do not redraw for nothing.
-  const resolveCurrentQuoteActionAvailability = React.useCallback((): QuoteActionAvailability => {
+  const resolveCurrentQuoteActionAvailability = useCallback((): QuoteActionAvailability => {
     try {
       return currentQuoteActionAvailabilityRef.current();
     } catch {
@@ -220,12 +220,12 @@ export function useTradeHandler({
     }
   }, []);
 
-  const symbolExecutionOwnerRef = React.useRef(isSymbolExecutionOwner);
+  const symbolExecutionOwnerRef = useRef(isSymbolExecutionOwner);
   symbolExecutionOwnerRef.current = isSymbolExecutionOwner;
 
   // Checks that these buttons may trade this symbol now. A chart window can give its own check;
   // otherwise the symbol must match the main chart's symbol.
-  const resolveSymbolExecutionOwnership = React.useCallback(() => {
+  const resolveSymbolExecutionOwnership = useCallback(() => {
     const customOwnershipCheck = symbolExecutionOwnerRef.current;
 
     // Use the chart window's own check. An error in it counts as "no".
@@ -248,7 +248,7 @@ export function useTradeHandler({
 
   // Shows a result message (for example an error) through the parent's callback, tagged with the
   // chart window it belongs to. Errors while showing it are only logged.
-  const emitTradeResult = React.useCallback((
+  const emitTradeResult = useCallback((
     feedback: TradeFeedback,
     ownerPaneId = chartWindowPaneIdRef.current,
   ) => {
@@ -267,7 +267,7 @@ export function useTradeHandler({
 
   // Sends a receipt update (pending, confirmed, failed...) for one accepted trade to the receipt
   // stack, with its id, side, symbol, volume, chart window and message.
-  const emitTradeQueueEvent = React.useCallback((
+  const emitTradeQueueEvent = useCallback((
     acceptedTrade: AcceptedChartTrade,
     status: ChartTradeQueueEvent['status'],
     feedback?: TradeFeedback,
@@ -319,7 +319,7 @@ export function useTradeHandler({
 
   // Mark the hook as on screen, and as gone when it is removed. useEffect = runs after the screen
   // is drawn and again when the listed values change; the function it returns cleans up.
-  React.useEffect(() => {
+  useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
@@ -882,9 +882,24 @@ export function useTradeHandler({
     return runCriticalTradeAction(`chart.${variant}.trade.${side}`, () => executeTrade(side));
   };
 
+  // Stabilized wrapper returned to callers so memoized Buy/Sell buttons do not
+  // re-render on every quote or lot change, while preserving latest closure state.
+  const handleTradeRef = useRef(handleTrade);
+  handleTradeRef.current = handleTrade;
+  const stableHandleTrade = useCallback(
+    (side: TradeSide, volumeOverride?: number) => handleTradeRef.current(side, volumeOverride),
+    [],
+  );
+
   // True when an order for this side is on its way. Buy and sell are two bits in one number (1 =
-  // buy, 2 = sell).
-  const isChartTradeActionBusy = (side: TradeSide) => Boolean(pendingMarketSides & (side === 'buy' ? 1 : 2));
+  // buy, 2 = sell). Memoized on `pendingMarketSides` so memoized buttons keep stable callback identity.
+  const { isChartTradeActionBusy, isChartTradeActionVisuallyLocked } = useMemo(() => {
+    const isChartTradeActionBusy = (side: TradeSide) => Boolean(pendingMarketSides & (side === 'buy' ? 1 : 2));
+    // This side-specific signal is reserved for in-flight feedback. Quote
+    // readiness disables and dims both controls through chartTradeActionDisabled.
+    const isChartTradeActionVisuallyLocked = (side: TradeSide) => isChartTradeActionBusy(side);
+    return { isChartTradeActionBusy, isChartTradeActionVisuallyLocked };
+  }, [pendingMarketSides]);
 
   // Both buttons are disabled when trading is switched off, the symbol is not current, or the
   // price is not tradable.
@@ -894,14 +909,10 @@ export function useTradeHandler({
     quoteActionAllowed,
   });
 
-  // This side-specific signal is reserved for in-flight feedback. Quote
-  // readiness disables and dims both controls through chartTradeActionDisabled.
-  const isChartTradeActionVisuallyLocked = (side: TradeSide) => isChartTradeActionBusy(side);
-
   // What the buttons get: the tap handler, busy / locked checks per side, the disabled flag,
   // whether this is the public demo, and whether the symbol is current.
   return {
-    handleTrade,
+    handleTrade: stableHandleTrade,
     isChartTradeActionBusy,
     isChartTradeActionVisuallyLocked,
     chartTradeActionDisabled,

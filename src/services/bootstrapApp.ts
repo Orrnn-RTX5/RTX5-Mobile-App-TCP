@@ -68,8 +68,12 @@ import { getOrdersByLoginQueryKey } from '../query/orders';
 // Normalizer that maps raw order rows into the canonical order history shape for the History UI.
 import { normalizeOrderHistoryRow } from '../api/orders/orderHistory';
 
-// Query key builder for per-symbol market open/closed status.
-import { getMarketStatusQueryKey } from '../query/marketStatus';
+// Query key builder and lightweight catalog map primer for per-symbol market open/closed status.
+import { getMarketStatusQueryKey, primeMarketStatusSnapshotCache } from '../query/marketStatus';
+import {
+  hasConfirmedHighRamDevice,
+  shouldConserveDeviceMemory,
+} from '../utils/devicePerformanceTier';
 
 // Trade history disk hydration and idle network prewarm helpers for the History and Chart screens.
 import {
@@ -452,30 +456,35 @@ function startBootstrapRequest(
   // Issue an account-environment refresh ordering token so stale environment checks cannot overwrite this run.
   const accountEnvironmentRefresh = beginAccountEnvironmentRefresh(activeProvenance);
 
-  // Immediately hydrate persisted trade history from disk so the History UI has cached rows on first render.
-  hydratePersistedTradeHistorySnapshot(
-    sessionCapture.session.brokerId,
-    accountLogin,
-    cacheNamespace,
-    activeProvenance,
-  );
+  // Hydrate persisted trade history from disk eagerly only on confirmed high-RAM devices;
+  // constrained/unprobed devices hydrate on demand when the user visits the History screen.
+  const allowEagerHistoryDiskHydrate =
+    !shouldConserveDeviceMemory() && hasConfirmedHighRamDevice();
+  if (allowEagerHistoryDiskHydrate) {
+    hydratePersistedTradeHistorySnapshot(
+      sessionCapture.session.brokerId,
+      accountLogin,
+      cacheNamespace,
+      activeProvenance,
+    );
+  }
 
   // If the user is signed in with an access token, connect realtime sockets and warm watchlist quote subscriptions.
   const state = useUserPreferences.getState();
+  const warmSymbols = Array.from(
+    new Set(
+      (state.quoteSymbols ?? [])
+        .map((symbol) => normalizeQuoteSymbolKey(String(symbol ?? '')))
+        .filter(Boolean),
+    ),
+  );
+  const warmSymbolSet = new Set(warmSymbols);
   if (state.isLoggedIn && state.accountDetails?.credentials?.accessToken) {
     // Connect the broker realtime WebSocket for live account/order/position events.
     brokerRealtimeService.connect();
 
     // Warm the market quote socket before Quotes/Chart finish mounting so the
     // first watchlist paint is not waiting on React focus + health-probe serial work.
-    const warmSymbols = Array.from(
-      new Set(
-        (state.quoteSymbols ?? [])
-          .map((symbol) => normalizeQuoteSymbolKey(String(symbol ?? '')))
-          .filter(Boolean),
-      ),
-    );
-
     // Subscribe `quotesWsService` to the deduplicated watchlist symbols so live prices stream into the UI early.
     if (warmSymbols.length > 0) {
       quotesWsService.setSubscriptions(warmSymbols);
@@ -581,14 +590,27 @@ function startBootstrapRequest(
       return instruments;
     }));
 
-  // `/market/status` returns a bare array of per-symbol rows. Each normalized
-  // row seeds the per-symbol market-status query used by the UI.
-  // Snapshot 6: `GET /market/status` — seeds each symbol's open/closed status query in `appQueryClient`.
+  // `/market/status` returns a bare array of per-symbol rows. Store the full
+  // snapshot in a lightweight module Map read by `useMarketStatus` as `initialData`,
+  // and eagerly seed TanStack Query only for active watchlist symbols (<= 30)
+  // so cold boot never allocates 200-1,000 idle Query instances.
+  // Snapshot 6: `GET /market/status` — primes the catalog map and active watchlist queries.
   const marketStatusPromise = requestJson('/market/status').then((result) =>
     commitBootstrapResponse(result, cacheNamespace, (payload) => {
       const marketStatus = normalizeMarketStatusListPayload(payload);
+      primeMarketStatusSnapshotCache(cacheNamespace, marketStatus);
+      const maxEagerSeed = shouldConserveDeviceMemory() ? 15 : 30;
+      let seededCount = 0;
       for (const row of marketStatus) {
+        const normalizedRowSymbol = normalizeQuoteSymbolKey(row.symbol);
+        if (
+          seededCount >= maxEagerSeed ||
+          (warmSymbolSet.size > 0 && !warmSymbolSet.has(normalizedRowSymbol))
+        ) {
+          continue;
+        }
         appQueryClient.setQueryData(getMarketStatusQueryKey(cacheNamespace, row.symbol), row);
+        seededCount += 1;
       }
 
       return marketStatus;

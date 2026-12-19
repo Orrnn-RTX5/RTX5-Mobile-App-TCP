@@ -300,8 +300,8 @@ function createActionSheetStyles(T: ThemeColors, isDark: boolean) {
 
     // Compact typography override for `titlePrefix` when `compactText={true}` is set.
     titlePrefixCompact: {
-      fontSize: FONT_SIZE.md,
-      lineHeight: LINE_HEIGHT.md,
+      fontSize: FONT_SIZE.sm,
+      lineHeight: LINE_HEIGHT.sm,
       fontWeight: FONT_WEIGHT.medium,
       ...TEXT_METRICS,
     },
@@ -327,8 +327,8 @@ function createActionSheetStyles(T: ThemeColors, isDark: boolean) {
 
     // Compact typography override for `titleSuffix` when `compactText={true}` is set.
     titleSuffixCompact: {
-      fontSize: FONT_SIZE.md,
-      lineHeight: LINE_HEIGHT.md,
+      fontSize: FONT_SIZE.sm,
+      lineHeight: LINE_HEIGHT.sm,
       fontWeight: FONT_WEIGHT.medium,
       ...TEXT_METRICS,
     },
@@ -388,9 +388,14 @@ function createActionSheetStyles(T: ThemeColors, isDark: boolean) {
 
     // Compact font override for the search input when `compactText={true}` is set.
     searchInputCompact: {
-      fontSize: FONT_SIZE.md,
+      fontSize: FONT_SIZE.sm,
       fontWeight: FONT_WEIGHT.regular,
       ...TEXT_METRICS,
+    },
+
+    // Container wrapper for optional caller-supplied `customContent` inside the sheet body.
+    customContent: {
+      width: '100%',
     },
 
     // Wrapper style applied to the ScrollView / FlatList / inline View that holds action rows.
@@ -523,8 +528,8 @@ function createActionSheetStyles(T: ThemeColors, isDark: boolean) {
 
     // Compact typography override for an action row's main label when `compactText={true}` is set.
     actionTextCompact: {
-      fontSize: FONT_SIZE.md,
-      lineHeight: LINE_HEIGHT.md,
+      fontSize: FONT_SIZE.sm,
+      lineHeight: LINE_HEIGHT.sm,
       fontWeight: FONT_WEIGHT.medium,
       ...TEXT_METRICS,
     },
@@ -549,7 +554,8 @@ function createActionSheetStyles(T: ThemeColors, isDark: boolean) {
 
     // Compact override for `actionSubtitle` when `compactText={true}` is set.
     actionSubtitleCompact: {
-      fontSize: FONT_SIZE.md,
+      fontSize: FONT_SIZE.sm,
+      lineHeight: LINE_HEIGHT.sm,
       fontWeight: FONT_WEIGHT.regular,
       ...TEXT_METRICS,
     },

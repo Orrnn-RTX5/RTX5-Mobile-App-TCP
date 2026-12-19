@@ -26,10 +26,11 @@
 import { useQuery } from '@tanstack/react-query';
 
 // Import the API fetcher for `/api/v2/market/status/{symbol}`.
-import { fetchMarketStatus } from '../api/marketStatus';
+import { fetchMarketStatus, type MarketStatusDTO } from '../api/marketStatus';
 
 // Import user preferences store to check whether the user is logged in.
 import { useUserPreferences } from '../state/userPreferences';
+import { registerMemoryPressureListener } from '../utils/memoryPressure';
 
 // Import session-scoping helpers so market status never leaks across broker sessions.
 import {
@@ -37,9 +38,61 @@ import {
   runSessionBoundQuery,
   useActiveBrokerQuerySession,
 } from './authenticatedQueryScope';
+import { createBoundedQueryRetry } from './retryPolicy';
 
 // Root query key identifier for symbol market-status cache entries.
 export const MARKET_STATUS_KEY = 'market-status';
+
+// Lightweight in-memory snapshot map populated from the bulk `/market/status`
+// catalog fetch at startup so `useMarketStatus` gets instant initial data
+// without eagerly allocating 200-1,000 individual TanStack Query instances.
+let seededMarketStatusNamespace = '';
+let seededMarketStatusUpdatedAt = 0;
+const seededMarketStatusBySymbol = new Map<string, MarketStatusDTO>();
+
+export function primeMarketStatusSnapshotCache(
+  cacheNamespace: string,
+  rows: readonly MarketStatusDTO[],
+  updatedAt = Date.now(),
+): void {
+  if (!cacheNamespace) {
+    return;
+  }
+  if (seededMarketStatusNamespace !== cacheNamespace) {
+    seededMarketStatusBySymbol.clear();
+    seededMarketStatusNamespace = cacheNamespace;
+  }
+  seededMarketStatusUpdatedAt = updatedAt;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const key = row?.symbol?.trim().toUpperCase();
+    if (key) {
+      seededMarketStatusBySymbol.set(key, row);
+    }
+  }
+}
+
+export function getSeededMarketStatusSnapshot(
+  cacheNamespace: string,
+  symbol: string,
+): MarketStatusDTO | undefined {
+  if (!cacheNamespace || seededMarketStatusNamespace !== cacheNamespace || !symbol) {
+    return undefined;
+  }
+  return seededMarketStatusBySymbol.get(symbol.trim().toUpperCase());
+}
+
+export function clearMarketStatusSnapshotCache(): void {
+  seededMarketStatusBySymbol.clear();
+  seededMarketStatusNamespace = '';
+  seededMarketStatusUpdatedAt = 0;
+}
+
+registerMemoryPressureListener((reason) => {
+  if (reason === 'memoryWarning') {
+    clearMarketStatusSnapshotCache();
+  }
+});
 
 // Builds a session-scoped query key tuple for `symbol`'s market status.
 export const getMarketStatusQueryKey = (
@@ -84,6 +137,14 @@ export function useMarketStatus(
     // Gate query execution on `isEnabled`.
     enabled: isEnabled,
 
+    // Seed instantaneously from the lightweight bulk catalog map without pinning
+    // hundreds of eager TanStack Query instances at cold start.
+    initialData: () => getSeededMarketStatusSnapshot(cacheNamespace, symbol),
+    initialDataUpdatedAt: () =>
+      getSeededMarketStatusSnapshot(cacheNamespace, symbol) !== undefined
+        ? seededMarketStatusUpdatedAt
+        : undefined,
+
     // Consider market status fresh for 25 seconds (just under the 30s poll interval).
     staleTime: 25_000,
 
@@ -96,7 +157,7 @@ export function useMarketStatus(
     // Refetch on network reconnect only when polling is enabled for this consumer.
     refetchOnReconnect: isPollingEnabled,
 
-    // Retry once on transient failure.
-    retry: 1,
+    // Retry once on transient failure (skipping 4xx/aborts/suspension).
+    retry: createBoundedQueryRetry(1),
   });
 }

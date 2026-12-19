@@ -54,19 +54,44 @@ let sharedAppState: AppStateStatus = AppState.currentState;
 let sharedNetInfoUnsub: (() => void) | null = null;
 let sharedAppStateSub: { remove: () => void } | null = null;
 let sharedResumeProbeTimer: ReturnType<typeof setTimeout> | null = null;
+let sharedResumeProbeToken = 0;
 let sharedNetInfoFetchGeneration = 0;
 let lastSharedProbeAt = 0;
 let latestSharedProbeOptions: Omit<UseTcpStatusPollerOptions, 'enabled'> | undefined;
 
 const clearSharedResumeProbeTimer = () => {
+  sharedResumeProbeToken += 1;
   if (sharedResumeProbeTimer !== null) {
     clearTimeout(sharedResumeProbeTimer);
     sharedResumeProbeTimer = null;
   }
 };
 
+const scheduleSharedResumeProbe = (
+  options?: Omit<UseTcpStatusPollerOptions, 'enabled'>,
+): number => {
+  // Deduplicate foreground-return 350ms stagger timers across rapid AppState
+  // transitions and multiple mounted screen subscribers so duplicate probe
+  // timers can never stack.
+  clearSharedResumeProbeTimer();
+  const token = sharedResumeProbeToken;
+  sharedResumeProbeTimer = setTimeout(() => {
+    if (sharedResumeProbeToken !== token) return;
+    sharedResumeProbeTimer = null;
+    if (
+      sharedSubscribers > 0 &&
+      sharedOnline &&
+      interactionLifecycle.isForeground() &&
+      isAppStateForeground(sharedAppState)
+    ) {
+      void triggerSharedProbe(options ?? latestSharedProbeOptions);
+    }
+  }, FOREGROUND_RESUME_PROBE_STAGGER_MS);
+  return token;
+};
+
 const isAppStateForeground = (state: AppStateStatus): boolean =>
-  Platform.OS === 'ios' ? state !== 'background' : state === 'active';
+  state === 'active';
 
 const triggerSharedProbe = (
   options?: Omit<UseTcpStatusPollerOptions, 'enabled'>,
@@ -141,18 +166,7 @@ const acquireSharedTcpStatusLifecycle = (
       if (sharedOnline && interactionLifecycle.isForeground()) {
         // Stagger foreground-return probe by 350ms so Frame 0 paints cleanly
         // without competing against `bootstrapApp()`.
-        clearSharedResumeProbeTimer();
-        sharedResumeProbeTimer = setTimeout(() => {
-          sharedResumeProbeTimer = null;
-          if (
-            sharedSubscribers > 0 &&
-            sharedOnline &&
-            interactionLifecycle.isForeground() &&
-            isAppStateForeground(sharedAppState)
-          ) {
-            void triggerSharedProbe(latestSharedProbeOptions);
-          }
-        }, FOREGROUND_RESUME_PROBE_STAGGER_MS);
+        scheduleSharedResumeProbe(latestSharedProbeOptions);
       }
     });
   }
@@ -201,22 +215,18 @@ export function useTcpStatusPoller({
       sessionId,
     });
 
-    let resumeStaggerTimer: ReturnType<typeof setTimeout> | null = null;
+    let scheduledResumeToken: number | null = null;
     if (baseUrl || brokerId || sessionId) {
       if (!wasForeground && appForeground) {
-        resumeStaggerTimer = setTimeout(() => {
-          resumeStaggerTimer = null;
-          void triggerSharedProbe({ baseUrl, brokerId, sessionId });
-        }, FOREGROUND_RESUME_PROBE_STAGGER_MS);
+        scheduledResumeToken = scheduleSharedResumeProbe({ baseUrl, brokerId, sessionId });
       } else {
         void triggerSharedProbe({ baseUrl, brokerId, sessionId });
       }
     }
 
     return () => {
-      if (resumeStaggerTimer !== null) {
-        clearTimeout(resumeStaggerTimer);
-        resumeStaggerTimer = null;
+      if (scheduledResumeToken !== null && sharedResumeProbeToken === scheduledResumeToken) {
+        clearSharedResumeProbeTimer();
       }
       unsubscribeLatency();
       releaseSharedLifecycle();

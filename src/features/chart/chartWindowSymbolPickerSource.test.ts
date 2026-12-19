@@ -45,7 +45,12 @@ test('auxiliary symbol taps activate their pane before opening the existing pick
 
   assert.match(
     layoutSource,
-    /onSymbolPress=\{\(\) => onOpenPaneSymbolPicker\?\.\(auxiliaryPane\.id\)\}/,
+    /const handleAuxiliarySymbolPress = useCallback\(\(\) => \{\s*if \(!auxiliaryPaneId\) return;\s*onOpenPaneSymbolPicker\?\.\(auxiliaryPaneId\);\s*\}, \[auxiliaryPaneId, onOpenPaneSymbolPicker\]\);/,
+  );
+
+  assert.match(
+    layoutSource,
+    /onSymbolPress=\{handleAuxiliarySymbolPress\}/,
   );
 
   assert.match(

@@ -23,7 +23,7 @@ function descendants(node: unknown): Element[] {
   return [element, ...(element.children ?? []).flatMap(descendants)];
 }
 
-function mount(options: { canGoBack?: boolean; backThrows?: boolean; platform?: 'ios' | 'android'; orderActive?: boolean; accountScope?: string; sl?: string | null; tp?: string | null } = {}) {
+function mount(options: { canGoBack?: boolean; backThrows?: boolean; platform?: 'ios' | 'android'; orderActive?: boolean; accountScope?: string; sl?: string | null; tp?: string | null; stateVersion?: string | null; comment?: string | null } = {}) {
   const hooks: Hook[] = [];
   let cursor = 0;
   let dirty = false;
@@ -84,7 +84,7 @@ function mount(options: { canGoBack?: boolean; backThrows?: boolean; platform?: 
   };
 
   const owner = { cacheNamespace: 'account-A', accountLogin: '123' };
-  const order = { ticket: 7, accountLogin: 123, symbol: 'EURUSD', type: 'buy_limit', price: 100, priceLimit: 0, sl: options.sl ?? null, tp: options.tp ?? null, volume: 0.01, timeInForce: 'GTC', expiry: null };
+  const order = { ticket: 7, accountLogin: 123, symbol: 'EURUSD', type: 'buy_limit', price: 100, priceLimit: 0, sl: options.sl ?? null, tp: options.tp ?? null, volume: 0.01, timeInForce: 'GTC', expiry: null, stateVersion: options.stateVersion ?? null, comment: options.comment ?? null };
   const modules: Record<string, unknown> = {
     react,
     'react-native-svg': { __esModule: true, default: 'Svg', Path: 'Path' },
@@ -122,6 +122,7 @@ function mount(options: { canGoBack?: boolean; backThrows?: boolean; platform?: 
     '../../ui/components/FastPressable': { FastPressable: 'Button' },
     '../../ui/components/Screen': { Screen: 'Screen' },
     '../../hooks/useInvestorReadOnlySession': { blockInvestorTradeAction: () => false, useInvestorReadOnlySession: () => false },
+    '../../hooks/useAppForeground': { useAppForeground: () => true },
     '../../api/tradingErrors': { classifyTradingError: (error: Error) => ({ message: error.message }) },
     '../../utils/navigation': { safeRouterBack },
   };
@@ -316,5 +317,17 @@ for (const platform of ['ios', 'android'] as const) {
     assert.equal(protectedOrder.modifications[0].body.sl, null);
     assert.equal(protectedOrder.modifications[0].body.tp, 110.5);
     await protectedOrder.complete();
+  });
+
+  test(`${platform}: modify forwards expected_version when stateVersion is present and disables comment editing`, async () => {
+    const versioned = mount({ platform, stateVersion: '42', comment: 'initial note' });
+    const fields = versioned.fields();
+    assert.equal(fields.commentDisabled, true);
+    assert.equal(fields.comment, 'initial note');
+    fields.onPrice(99.5);
+    versioned.save();
+    assert.equal(versioned.modifications.length, 1);
+    assert.equal(versioned.modifications[0].body.expected_version, '42');
+    await versioned.complete();
   });
 }

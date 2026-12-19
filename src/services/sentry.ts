@@ -25,10 +25,15 @@
 
 import Constants from 'expo-constants';
 import type { ComponentType, ErrorInfo } from 'react';
-import { Dimensions, Platform } from 'react-native';
+import { Dimensions, NativeModules, Platform } from 'react-native';
 import * as Sentry from '@sentry/react-native';
 import { APP_DISPLAY_VERSION } from '../config/appDisplayVersion';
-import { isLowEndDeviceTier } from '../utils/devicePerformanceTier';
+import {
+  getMemoryBudgetScale,
+  isLowEndDeviceTier,
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../utils/devicePerformanceTier';
 import {
   redactDiagnosticValue,
   redactSensitiveString,
@@ -183,7 +188,101 @@ export const sanitizeSentryContext = (
   return result;
 };
 
+export const MIN_IOS_NATIVE_SIGPIPE_GUARD_BUILD = 44;
+
+const readNativeSigpipeGuardCapabilitySync = (): boolean => {
+  try {
+    const caps = (NativeModules as Record<string, unknown> | undefined)?.Rtx5BridgeCapabilities as
+      | { sigpipeGuard?: unknown }
+      | undefined;
+    return caps?.sigpipeGuard === true;
+  } catch {
+    return false;
+  }
+};
+
+const readNativeBuildVersionSync = (): string | null => {
+  try {
+    // Lazy require keeps this module safe in isolated Node/VM unit tests where
+    // `expo-application` is not stubbed.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const app = require('expo-application') as { nativeBuildVersion?: unknown } | null;
+    const raw = app?.nativeBuildVersion;
+    return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+};
+
+const parseBase10BuildNumber = (value: string | number | null | undefined): number => {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? Math.trunc(value) : Number.NaN;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return Number.NaN;
+    }
+    return Number.parseInt(trimmed, 10);
+  }
+  return Number.NaN;
+};
+
+/**
+ * Determines whether native POSIX signal / Mach crash handlers should be armed
+ * during `Sentry.init()`.
+ *
+ * On iOS binaries older than `MIN_IOS_NATIVE_SIGPIPE_GUARD_BUILD` that do not
+ * advertise the synchronous native `Rtx5BridgeCapabilities.sigpipeGuard` hook,
+ * `SentryCrashMonitor_Signal` overwrites the Go runtime's safe `SIGPIPE`
+ * disposition and can turn benign closed-socket `SIGPIPE` into fatal Signal 13.
+ * Keeping `enableNative: true` with `enableNativeCrashHandling: false` on those
+ * legacy iOS binaries preserves JS exceptions, breadcrumbs, tags, and native
+ * device contexts while eliminating the SIGPIPE crash vector over OTA.
+ */
+export const resolveEnableNativeCrashHandling = (options?: {
+  platform?: string;
+  hasNativeSigpipeGuard?: boolean;
+  nativeBuildVersion?: string | number | null;
+}): boolean => {
+  const platform = options?.platform ?? Platform.OS;
+  if (platform !== 'ios') {
+    return true;
+  }
+
+  const hasNativeSigpipeGuard =
+    options?.hasNativeSigpipeGuard !== undefined
+      ? options.hasNativeSigpipeGuard === true
+      : readNativeSigpipeGuardCapabilitySync();
+  if (hasNativeSigpipeGuard) {
+    return true;
+  }
+
+  const rawBuildVersion =
+    options !== undefined && 'nativeBuildVersion' in options
+      ? options.nativeBuildVersion
+      : readNativeBuildVersionSync();
+  const parsed = parseBase10BuildNumber(rawBuildVersion);
+  return Number.isFinite(parsed) && parsed >= MIN_IOS_NATIVE_SIGPIPE_GUARD_BUILD;
+};
+
 let sentryInitialized = false;
+let deviceTierSubscriptionActive = false;
+
+const resolveDynamicDeviceTier = (): 'low' | 'standard' => {
+  const conserve =
+    typeof shouldConserveDeviceMemory === 'function'
+      ? shouldConserveDeviceMemory()
+      : isLowEndDeviceTier();
+  return conserve ? 'low' : 'standard';
+};
+
+const resolveScaledMaxBreadcrumbs = (): number => {
+  const rawScale =
+    typeof getMemoryBudgetScale === 'function' ? getMemoryBudgetScale() : 1;
+  const scale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
+  return Math.max(20, Math.round(50 * scale));
+};
 
 /**
  * Idempotently initializes the Sentry native/JS SDK and attaches device/OTA tags.
@@ -196,10 +295,18 @@ export const ensureSentryInitialized = (): void => {
   }
   sentryInitialized = true;
   try {
+    const nativeCrashHandlingEnabled = resolveEnableNativeCrashHandling();
+    const maxBreadcrumbs = resolveScaledMaxBreadcrumbs();
     Sentry.init({
       dsn: sentryDsn,
       enabled: true,
       environment: sentryEnvironment,
+      enableNative: true,
+      enableNativeCrashHandling: nativeCrashHandlingEnabled,
+      // Match Android's 5s ANR threshold on iOS so transient UIKit resume layout blips (<5s)
+      // do not emit false AppHang noise while genuine hangs still report cleanly.
+      enableAppHangTracking: true,
+      appHangTimeoutInterval: 5,
       enableNativeNagger: false,
       enableLogs: false,
       enableAutoPerformanceTracing: false,
@@ -212,7 +319,7 @@ export const ensureSentryInitialized = (): void => {
       // filtering or add extra native URLSession instrumentation overhead.
       enableNetworkBreadcrumbs: false,
       sendClientReports: true,
-      maxBreadcrumbs: 50,
+      maxBreadcrumbs,
       sendDefaultPii: false,
       // Disable TurboModuleContext to avoid 18 native Sentry scope writes + disk
       // persistence per RNSentry.fetchNativeDeviceContexts() call (sentry-react-native#6886).
@@ -246,12 +353,14 @@ export const ensureSentryInitialized = (): void => {
       },
     });
     Sentry.setTag('ota_version', APP_DISPLAY_VERSION);
+    Sentry.setTag(
+      'native_crash_handler',
+      nativeCrashHandlingEnabled ? 'on' : 'off_legacy_ios_sigpipe',
+    );
     try {
-      const lowEnd = isLowEndDeviceTier();
       const win = Dimensions.get('window');
       const platformConstants = (Platform.constants ?? {}) as Record<string, unknown>;
-      Sentry.setTag('device_tier', lowEnd ? 'low' : 'standard');
-      Sentry.setContext('rtx5_device', sanitizeSentryContext({
+      const baseDeviceContext = {
         platform: Platform.OS,
         osVersion:
           Platform.OS === 'android'
@@ -272,9 +381,34 @@ export const ensureSentryInitialized = (): void => {
         windowHeight: Number.isFinite(win?.height) ? Math.round(win.height) : null,
         screenScale: Number.isFinite(win?.scale) ? win.scale : null,
         fontScale: Number.isFinite(win?.fontScale) ? win.fontScale : null,
-        deviceTier: lowEnd ? 'low' : 'standard',
         otaVersion: APP_DISPLAY_VERSION,
-      }));
+      };
+      const applyDeviceTierContext = (deviceTier: 'low' | 'standard') => {
+        Sentry.setTag('device_tier', deviceTier);
+        Sentry.setContext('rtx5_device', sanitizeSentryContext({
+          ...baseDeviceContext,
+          deviceTier,
+        }));
+      };
+      let publishedTier = resolveDynamicDeviceTier();
+      applyDeviceTierContext(publishedTier);
+      if (
+        !deviceTierSubscriptionActive &&
+        typeof subscribeDeviceMemoryConservation === 'function'
+      ) {
+        deviceTierSubscriptionActive = true;
+        subscribeDeviceMemoryConservation(() => {
+          try {
+            const nextTier = resolveDynamicDeviceTier();
+            if (nextTier !== publishedTier) {
+              publishedTier = nextTier;
+              applyDeviceTierContext(nextTier);
+            }
+          } catch {
+            // Never let reactive device-tier updates disrupt runtime execution.
+          }
+        });
+      }
     } catch {
       // Never let optional device context enrichment disrupt startup.
     }

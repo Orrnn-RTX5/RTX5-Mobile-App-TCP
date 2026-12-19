@@ -76,28 +76,65 @@ const hasPositiveBackendVolume = (symbol: string): boolean => {
   );
 };
 
-const extractLatestCandleVolume = (
-  candle: { volume?: number; tickVolume?: number; realVolume?: number } | null | undefined,
-): { volume?: number; tickVolume?: number; realVolume?: number } | null => {
-  if (!candle) return null;
-  const hasVolume =
-    (typeof candle.volume === 'number' && Number.isFinite(candle.volume) && candle.volume >= 0) ||
-    (typeof candle.tickVolume === 'number' && Number.isFinite(candle.tickVolume) && candle.tickVolume >= 0) ||
-    (typeof candle.realVolume === 'number' && Number.isFinite(candle.realVolume) && candle.realVolume >= 0);
+export type ExtractedCandleVolume = {
+  volume?: number;
+  tickVolume?: number;
+  realVolume?: number;
+};
 
-  if (!hasVolume) return null;
+const hasPositiveExtractedVolume = (vol: ExtractedCandleVolume | null): boolean =>
+  vol !== null &&
+  ((vol.volume ?? 0) > 0 || (vol.tickVolume ?? 0) > 0 || (vol.realVolume ?? 0) > 0);
+
+export const extractLatestCandleVolume = (
+  candle: { volume?: number; tickVolume?: number; realVolume?: number } | null | undefined,
+): ExtractedCandleVolume | null => {
+  if (!candle) return null;
+  const volume =
+    typeof candle.volume === 'number' && Number.isFinite(candle.volume) && candle.volume >= 0
+      ? candle.volume
+      : undefined;
+  const tickVolume =
+    typeof candle.tickVolume === 'number' && Number.isFinite(candle.tickVolume) && candle.tickVolume >= 0
+      ? candle.tickVolume
+      : undefined;
+  const realVolume =
+    typeof candle.realVolume === 'number' && Number.isFinite(candle.realVolume) && candle.realVolume >= 0
+      ? candle.realVolume
+      : undefined;
+
+  if (volume === undefined && tickVolume === undefined && realVolume === undefined) {
+    return null;
+  }
 
   return {
-    ...(typeof candle.volume === 'number' && Number.isFinite(candle.volume) && candle.volume >= 0
-      ? { volume: candle.volume }
-      : {}),
-    ...(typeof candle.tickVolume === 'number' && Number.isFinite(candle.tickVolume) && candle.tickVolume >= 0
-      ? { tickVolume: candle.tickVolume }
-      : {}),
-    ...(typeof candle.realVolume === 'number' && Number.isFinite(candle.realVolume) && candle.realVolume >= 0
-      ? { realVolume: candle.realVolume }
-      : {}),
+    ...(volume !== undefined ? { volume } : {}),
+    ...(tickVolume !== undefined ? { tickVolume } : {}),
+    ...(realVolume !== undefined ? { realVolume } : {}),
   };
+};
+
+/**
+ * Scans candles backwards (newest to oldest) for the first bar with strictly
+ * positive volume (`> 0`), falling back to a `0`-volume bar only if every bar
+ * in the list has `0` volume. Prevents synthetic `volume: 0` newly opened UTC
+ * daily bars from masking the previous bar's real volume.
+ */
+export const selectLatestPositiveCandleVolume = (
+  candles: readonly ({ volume?: number; tickVolume?: number; realVolume?: number } | null | undefined)[],
+): ExtractedCandleVolume | null => {
+  let zeroFallback: ExtractedCandleVolume | null = null;
+  for (let i = candles.length - 1; i >= 0; i -= 1) {
+    const candidate = extractLatestCandleVolume(candles[i]);
+    if (!candidate) continue;
+    if (hasPositiveExtractedVolume(candidate)) {
+      return candidate;
+    }
+    if (zeroFallback === null) {
+      zeroFallback = candidate;
+    }
+  }
+  return zeroFallback;
 };
 
 /**
@@ -164,12 +201,11 @@ export function useWatchlistCandleVolumeBackfill(
           continue;
         }
 
-        // Fast path: if today's D1 candle is already warm in memory cache, apply
-        // its backend volume immediately without any network request.
+        // Fast path: if D1 candles are already warm in memory cache, scan backwards for
+        // strictly positive volume (> 0) so synthetic volume=0 UTC bars do not block backfill.
         const cachedDaily = candleMemoryCache.get(rawSymbol, 'D1');
-        const cachedLatest = cachedDaily[cachedDaily.length - 1];
-        const cachedVolume = extractLatestCandleVolume(cachedLatest);
-        if (cachedVolume && (cachedVolume.volume ?? 0) > 0) {
+        const cachedVolume = selectLatestPositiveCandleVolume(cachedDaily);
+        if (cachedVolume && hasPositiveExtractedVolume(cachedVolume)) {
           ingestLiveQuoteVolumeUpdate(rawSymbol, cachedVolume, { preferHigher: true });
           attemptedSymbols.add(cleanSymbol);
           continue;
@@ -220,21 +256,15 @@ export function useWatchlistCandleVolumeBackfill(
 
             if (isPublicDemoMarket) {
               // Fetch 2 daily bars so if the newly opened UTC day bar has synthetic volume=0,
-              // we still pick the most recent bar with positive volume.
+              // we still pick the most recent bar with strictly positive (> 0) volume.
               const res = await getOrrnnDemoPublicCandles(
                 targetSymbol,
                 '1d',
                 2,
                 abortController.signal,
               );
-              for (let i = res.candles.length - 1; i >= 0; i -= 1) {
-                const normalized = normalizeHistoryCandle(res.candles[i]);
-                const candidate = extractLatestCandleVolume(normalized);
-                if (candidate) {
-                  latestVolume = candidate;
-                  break;
-                }
-              }
+              const normalizedBars = res.candles.map((bar) => normalizeHistoryCandle(bar));
+              latestVolume = selectLatestPositiveCandleVolume(normalizedBars);
             } else if (authCapture) {
               const res = await getCandleHistory(
                 targetSymbol,
@@ -245,16 +275,10 @@ export function useWatchlistCandleVolumeBackfill(
                   signal: abortController.signal,
                 },
               );
-              latestVolume = extractLatestCandleVolume(res.currentCandle ?? null);
-              if (!latestVolume) {
-                for (let i = res.candles.length - 1; i >= 0; i -= 1) {
-                  const candidate = extractLatestCandleVolume(res.candles[i]);
-                  if (candidate) {
-                    latestVolume = candidate;
-                    break;
-                  }
-                }
-              }
+              const candidateBars = res.currentCandle
+                ? [...res.candles, res.currentCandle]
+                : res.candles;
+              latestVolume = selectLatestPositiveCandleVolume(candidateBars);
             }
 
             if (latestVolume && isScopeStillCurrent()) {

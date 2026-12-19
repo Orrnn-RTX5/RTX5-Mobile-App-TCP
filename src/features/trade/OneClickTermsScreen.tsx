@@ -123,6 +123,8 @@ export function OneClickTermsScreen() {
 
           {/* Primary Confirm & Return Button */}
           <Pressable
+            disabled={!oneClickAccepted}
+            accessibilityState={{ disabled: !oneClickAccepted }}
             style={[styles.button, !oneClickAccepted && styles.buttonDisabled]}
             onPress={() => {
               handleOneClickPreferenceChange(true);

@@ -27,6 +27,7 @@ import { EMPTY_PENDING_ORDERS, usePendingOrdersState } from '../state/pendingOrd
 
 // Import session-scoping helpers so pending orders are isolated per broker session.
 import { getSessionQueryCacheNamespace, runSessionBoundQuery, useActiveBrokerQuerySession } from './authenticatedQueryScope';
+import { createBoundedQueryRetry } from './retryPolicy';
 
 // Root query key identifier for pending orders cache entries.
 export const PENDING_ORDERS_QUERY_KEY = 'pendingOrders';
@@ -60,15 +61,9 @@ export function usePendingOrdersQuery(enabled = true) {
     },
     enabled: Boolean(session) && enabled,
     staleTime: 9_000,
-    refetchInterval: enabled && session
-      ? () => (
-          hasPendingMarketOrders() || hasProtectedPositionsMutation()
-            ? 500
-            : 10_000
-        )
-      : false,
+    refetchInterval: enabled && session ? 10_000 : false,
     refetchIntervalInBackground: false,
-    retry: 1,
+    retry: createBoundedQueryRetry(1),
   });
 
   // Read the authoritative pending orders list from `usePendingOrdersState` only when its `cacheNamespace` matches `namespace`.

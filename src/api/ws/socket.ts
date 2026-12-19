@@ -260,8 +260,12 @@ export class WebSocketService {
     // Remember that a connection is wanted from now on.
     this.shouldReconnect = true;
 
-    // The app is in the background: do not open now. Resume will do it.
-    if (this.isSuspended) return;
+    // The app is in the background or lifecycle-suspended: do not open now.
+    if (
+      this.isSuspended ||
+      isTimedFetchBackgroundSuspended() ||
+      isTimedFetchOtaReloadQuiesced()
+    ) return;
 
     // Start connecting for this exact session. "void" means we do not wait
     // for the result here.
@@ -271,11 +275,13 @@ export class WebSocketService {
   // Does the real work of opening the socket for one session.
   private async connectForIdentity(identity: ActiveBrokerSessionIdentity): Promise<void> {
     // Stop when any of these is true: nobody wants a connection, the app is
-    // in the background, the session is not the current one any more, or
-    // another attempt is already asking for the socket address.
+    // in the background / lifecycle-suspended, the session is not the current
+    // one any more, or another attempt is already asking for the socket address.
     if (
       !this.shouldReconnect ||
       this.isSuspended ||
+      isTimedFetchBackgroundSuspended() ||
+      isTimedFetchOtaReloadQuiesced() ||
       !isActiveBrokerSessionCurrent(identity) ||
       this.isResolvingSocketUrl
     ) {
@@ -305,7 +311,13 @@ export class WebSocketService {
       this.isResolvingSocketUrl = false;
 
       // Only react if the connection is still wanted for this same session.
-      if (!this.isSuspended && this.shouldReconnect && isActiveBrokerSessionCurrent(identity)) {
+      if (
+        !this.isSuspended &&
+        !isTimedFetchBackgroundSuspended() &&
+        !isTimedFetchOtaReloadQuiesced() &&
+        this.shouldReconnect &&
+        isActiveBrokerSessionCurrent(identity)
+      ) {
         // Write a note for developers and plan a retry.
         logTradingSocketDiagnostic('[WebSocket] Trading WebSocket URL unavailable.', error);
         this.attemptReconnect(identity);
@@ -319,15 +331,28 @@ export class WebSocketService {
     this.isResolvingSocketUrl = false;
 
     // Things may have changed while we waited: the app went to the
-    // background, a logout happened, no address came back, or the user
-    // switched to another session.
-    if (this.isSuspended || !this.shouldReconnect || !wsUrl || !isActiveBrokerSessionCurrent(identity)) {
+    // background / lifecycle-suspended, a logout happened, no address came
+    // back, or the user switched to another session.
+    if (
+      this.isSuspended ||
+      isTimedFetchBackgroundSuspended() ||
+      isTimedFetchOtaReloadQuiesced() ||
+      !this.shouldReconnect ||
+      !wsUrl ||
+      !isActiveBrokerSessionCurrent(identity)
+    ) {
       // Look at the session that is active now.
       const current = captureActiveBrokerSession();
 
-      // If a connection is still wanted and that session can be reached,
-      // start again from the top for the new session.
-      if (this.shouldReconnect && current?.session.tradeWsBase) this.connect();
+      // If a connection is still wanted, we are not suspended, and that
+      // session can be reached, start again from the top for the new session.
+      if (
+        !this.isSuspended &&
+        !isTimedFetchBackgroundSuspended() &&
+        !isTimedFetchOtaReloadQuiesced() &&
+        this.shouldReconnect &&
+        current?.session.tradeWsBase
+      ) this.connect();
 
       // The address we got belongs to the old situation, so do not use it.
       return;
@@ -579,6 +604,9 @@ export class WebSocketService {
     if (this.isSuspended || AppState.currentState === 'background') {
       return;
     }
+    if (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced()) {
+      return;
+    }
     // All three must be true: the socket is open, the socket belongs to the
     // same session as the caller, and that session is still the current one.
     if (
@@ -599,10 +627,12 @@ export class WebSocketService {
   // caps full-jitter exponential backoff at 30 seconds.
   private attemptReconnect(identity: ActiveBrokerSessionIdentity): void {
     // Do nothing when: no connection is wanted, the app is in the
-    // background, a retry is already waiting, or the session changed.
+    // background / lifecycle-suspended, a retry is already waiting, or the session changed.
     if (
       !this.shouldReconnect ||
       this.isSuspended ||
+      isTimedFetchBackgroundSuspended() ||
+      isTimedFetchOtaReloadQuiesced() ||
       this.reconnectTimer ||
       !isActiveBrokerSessionCurrent(identity)
     ) {
@@ -612,7 +642,14 @@ export class WebSocketService {
     // First ask the phone if it has a network at all. The answer comes later.
     void NetInfo.fetch().then((network) => {
       // The situation may have changed while we waited for the answer.
-      if (this.isSuspended || !this.shouldReconnect || this.reconnectTimer || !isActiveBrokerSessionCurrent(identity)) return;
+      if (
+        this.isSuspended ||
+        isTimedFetchBackgroundSuspended() ||
+        isTimedFetchOtaReloadQuiesced() ||
+        !this.shouldReconnect ||
+        this.reconnectTimer ||
+        !isActiveBrokerSessionCurrent(identity)
+      ) return;
 
       updateNetworkQualityFromNetInfo(network);
 
@@ -659,8 +696,14 @@ export class WebSocketService {
         // The timer has fired, so it is not waiting any more.
         this.reconnectTimer = null;
 
-        // Connect again unless the app went to the background meanwhile.
-        if (!this.isSuspended) void this.connectForIdentity(identity);
+        // Connect again unless the app went to the background or lifecycle-suspended meanwhile.
+        if (
+          !this.isSuspended &&
+          !isTimedFetchBackgroundSuspended() &&
+          !isTimedFetchOtaReloadQuiesced()
+        ) {
+          void this.connectForIdentity(identity);
+        }
       }, delay);
     });
   }
@@ -670,12 +713,16 @@ export class WebSocketService {
   private startHeartbeat(identity: ActiveBrokerSessionIdentity): void {
     this.stopHeartbeat();
     this.heartbeatInterval = setInterval(() => {
-      if (
+      // On transient iOS `inactive` (Face ID, notification banner, incoming call, Control Center),
+      // skip this single ping tick without permanently killing `this.heartbeatInterval`.
+      const isHardSuspended =
         this.isSuspended ||
         AppState.currentState === 'background' ||
-        isTimedFetchBackgroundSuspended() ||
-        isTimedFetchOtaReloadQuiesced()
-      ) {
+        isTimedFetchOtaReloadQuiesced();
+      if (!isHardSuspended && isTimedFetchBackgroundSuspended()) {
+        return;
+      }
+      if (isHardSuspended) {
         this.stopHeartbeat();
         return;
       }
@@ -696,7 +743,9 @@ export class WebSocketService {
           this.ws !== socket ||
           this.lastDataTime > pingTime ||
           this.isSuspended ||
-          AppState.currentState === 'background'
+          AppState.currentState === 'background' ||
+          isTimedFetchBackgroundSuspended() ||
+          isTimedFetchOtaReloadQuiesced()
         ) {
           return;
         }

@@ -201,25 +201,32 @@ import { registerMemoryPressureListener } from "../../../utils/memoryPressure";
 
 let cachedChartWebViewHtml: string | null = null;
 
+export type BuildChartWebViewHtmlOptions = {
+  deferDrawingTools?: boolean;
+  conserveMemory?: boolean;
+};
+
 /**
  * Builds the full HTML page for the chart WebView on demand so callers can
  * construct the document without pinning a second permanent copy in Hermes RAM.
  * See the file header for a map of the page.
  */
-export function buildChartWebViewHtml(): string {
+export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): string {
+  const deferDrawingTools = options?.deferDrawingTools === true;
+  const conserveMemory = options?.conserveMemory === true;
   return `
 <!DOCTYPE html>
 <html>
 <head>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
     <meta name="color-scheme" content="light dark">
-    <script>(function(){try{if(typeof window.queueMicrotask!=='function'){window.queueMicrotask=function(fn){Promise.resolve().then(fn);};}}catch(_qmErr){}try{if(typeof String.prototype.padStart!=='function'){String.prototype.padStart=function(len,pad){var s=String(this);len=len>>0;if(s.length>=len)return s;pad=String(typeof pad!=='undefined'?pad:' ');if(!pad)return s;var needed=len-s.length;while(pad.length<needed){pad+=pad;}return pad.slice(0,needed)+s;};}}catch(_psErr){}try{var d=window.devicePixelRatio;var realDpr=(typeof d==='number'&&isFinite(d)&&d>0)?d:1;window.__rtx5RealDpr=realDpr;var hairlineScale=Math.max(0.5,Math.min(1,1/realDpr));var dottedScale=Math.max(0.5,Math.min(1,0.5+0.5*hairlineScale));if(document.documentElement){if(document.documentElement.style&&typeof document.documentElement.style.setProperty==='function'){document.documentElement.style.setProperty('--rtx5-hairline-scale',hairlineScale.toFixed(4));document.documentElement.style.setProperty('--rtx5-dotted-hairline-scale',dottedScale.toFixed(4));}if(realDpr<2){document.documentElement.className=(document.documentElement.className?document.documentElement.className+' ':'')+'rtx5-low-dpr';}}var MAX_CANVAS_BACKING_PIXELS=2400000;var computeEffectiveDpr=function(){var vw=Math.max(1,(window.innerWidth||0)||(document.documentElement&&document.documentElement.clientWidth)||390);var vh=Math.max(1,(window.innerHeight||0)||(document.documentElement&&document.documentElement.clientHeight)||720);return Math.max(1,Math.min(realDpr,Math.sqrt(MAX_CANVAS_BACKING_PIXELS/Math.max(1,vw*vh))));};Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:computeEffectiveDpr});}catch(_dprErr){}try{var blockIosPageZoom=function(e){if(e&&typeof e.preventDefault==='function')e.preventDefault();};document.addEventListener('gesturestart',blockIosPageZoom,{passive:false});document.addEventListener('gesturechange',blockIosPageZoom,{passive:false});}catch(_gErr){}})();</script>
+    <script>(function(){try{if(typeof window.queueMicrotask!=='function'){window.queueMicrotask=function(fn){Promise.resolve().then(fn);};}}catch(_qmErr){}try{if(typeof String.prototype.padStart!=='function'){String.prototype.padStart=function(len,pad){var s=String(this);len=len>>0;if(s.length>=len)return s;pad=String(typeof pad!=='undefined'?pad:' ');if(!pad)return s;var needed=len-s.length;while(pad.length<needed){pad+=pad;}return pad.slice(0,needed)+s;};}}catch(_psErr){}try{window.__rtx5ConserveChartMemory=${conserveMemory ? 'true' : 'false'};var d=window.devicePixelRatio;var realDpr=(typeof d==='number'&&isFinite(d)&&d>0)?d:1;window.__rtx5RealDpr=realDpr;var hairlineScale=Math.max(0.5,Math.min(1,1/realDpr));var dottedScale=Math.max(0.5,Math.min(1,0.5+0.5*hairlineScale));if(document.documentElement){if(document.documentElement.style&&typeof document.documentElement.style.setProperty==='function'){document.documentElement.style.setProperty('--rtx5-hairline-scale',hairlineScale.toFixed(4));document.documentElement.style.setProperty('--rtx5-dotted-hairline-scale',dottedScale.toFixed(4));}if(realDpr<2){document.documentElement.className=(document.documentElement.className?document.documentElement.className+' ':'')+'rtx5-low-dpr';}}var MAX_CANVAS_BACKING_PIXELS=2400000;var CONSERVE_MAX_CANVAS_BACKING_PIXELS=700000;var computeEffectiveDpr=function(){var vw=Math.max(1,(window.innerWidth||0)||(document.documentElement&&document.documentElement.clientWidth)||390);var vh=Math.max(1,(window.innerHeight||0)||(document.documentElement&&document.documentElement.clientHeight)||720);var conserving=window.__rtx5ConserveChartMemory===true;var pixelCap=conserving?CONSERVE_MAX_CANVAS_BACKING_PIXELS:MAX_CANVAS_BACKING_PIXELS;var maxDpr=conserving?Math.min(realDpr,1.5):realDpr;return Math.max(1,Math.min(maxDpr,Math.sqrt(pixelCap/Math.max(1,vw*vh))));};Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:computeEffectiveDpr});}catch(_dprErr){}try{var blockIosPageZoom=function(e){if(e&&typeof e.preventDefault==='function')e.preventDefault();};document.addEventListener('gesturestart',blockIosPageZoom,{passive:false});document.addEventListener('gesturechange',blockIosPageZoom,{passive:false});}catch(_gErr){}})();</script>
     <script>${VALUE_BASED_PRICE_WEBVIEW_JS}</script>
     <script>${LIGHTWEIGHT_CHARTS_JS}</script>
     <script>${RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS}</script>
     <script>${RTX5_CUSTOM_VOLUME_SERIES_WEBVIEW_JS}</script>
 
-    <script>${ENHANCED_DRAWING_TOOLS_JS}</script>
+    ${deferDrawingTools ? '' : `<script>${ENHANCED_DRAWING_TOOLS_JS}</script>`}
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
       html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; position: relative; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
@@ -9668,6 +9675,8 @@ export function buildChartWebViewHtml(): string {
         return normalizePositiveViewportSize(resolvedWidth, resolvedHeight);
       }
 
+      var customCrosshairConfig = {};
+
       function _doInitChart(
         opts,
         chartType,
@@ -9917,7 +9926,7 @@ export function buildChartWebViewHtml(): string {
         } catch (_bgErr) {}
         safeOpts = hideChartCrosshairOptions(makeChartCanvasBackgroundTransparent(safeOpts));
         var customCols = safeOpts.customColors;
-        var customCrosshairConfig = safeOpts.customCrosshair || {};
+        customCrosshairConfig = safeOpts.customCrosshair || {};
         var customPeriodSeparatorConfig = safeOpts.periodSeparators || {};
         var customVolumeConfig = safeOpts.volumeConfig;
         if (customVolumeConfig && typeof customVolumeConfig === 'object') {
@@ -10196,26 +10205,36 @@ export function buildChartWebViewHtml(): string {
         // Initialize the drawing tools manager -- this wires up all
         // toolbar tools (trendline, fib, brush, text, pitchfork, etc.)
         // to real canvas-level drawing primitives via the enhanced bundle.
-        try {
-          if (typeof window.DrawingToolsManager === 'function') {
-            window._drawingManager = new window.DrawingToolsManager(chart, series);
-            if (window._drawingManager && typeof window._drawingManager.setCrosshairConfig === 'function') {
-              window._drawingManager.setCrosshairConfig(Object.assign({}, customCrosshairConfig, {
-                upColor: colors.up,
-                downColor: colors.down,
-              }));
-            }
-            // Restore Chart Preferences -> object descriptions before first paint.
-            if (
-              window._drawingManager &&
-              typeof window._drawingManager.setShowObjectDescriptions === 'function'
-            ) {
-              window._drawingManager.setShowObjectDescriptions(
-                window.__rtx5ShowObjectDescriptions !== false
-              );
+        window.__rtx5DrawingManagerUpColor = colors.up;
+        window.__rtx5DrawingManagerDownColor = colors.down;
+        if (window.DrawingToolsManager) {
+          window._drawingManager = new window.DrawingToolsManager(chart, series);
+          if (typeof window._drawingManager.setChartColors === 'function') {
+            window._drawingManager.setChartColors(colors.up, colors.down);
+          }
+          if (window._pendingSerializedDrawings) {
+            var initPendingDrawings = window._pendingSerializedDrawings;
+            window._pendingSerializedDrawings = null;
+            if (typeof window._drawingManager.setSerializedDrawings === 'function') {
+              window._drawingManager.setSerializedDrawings(initPendingDrawings);
             }
           }
-        } catch (_dtErr) {}
+          if (window._pendingDrawingsLocked) {
+            if (typeof window._drawingManager.setLocked === 'function') {
+              window._drawingManager.setLocked(true);
+            }
+          }
+          if (window._pendingDrawingsHidden) {
+            if (typeof window._drawingManager.setHidden === 'function') {
+              window._drawingManager.setHidden(true);
+            }
+          }
+          if (window._pendingStayInDrawingMode) {
+            if (typeof window._drawingManager.setStayInDrawingMode === 'function') {
+              window._drawingManager.setStayInDrawingMode(true);
+            }
+          }
+        }
 
         try {
           if (chart && typeof chart.subscribeClick === 'function') {
@@ -11103,6 +11122,11 @@ export function buildChartWebViewHtml(): string {
         rawSeriesData,
         displayDecimals
       ) {
+        if (typeof window !== 'undefined' && window && window.__rtx5ConserveChartMemory === true) {
+          cachedChartContextSnapshots = Object.create(null);
+          cachedChartContextLru = [];
+          return false;
+        }
         var contextSig = typeof dataContextSig === 'string' ? dataContextSig : '';
         var contextSeriesType =
           typeof cachedSeriesType === 'string' ? cachedSeriesType : '';
@@ -12883,7 +12907,34 @@ export function buildChartWebViewHtml(): string {
         } catch (_e) {}
       }
 
+      function ensureDrawingToolsManagerInitialized() {
+        try {
+          if (window._drawingManager || !chart || !series) {
+            return Boolean(window._drawingManager);
+          }
+          if (typeof window.DrawingToolsManager === 'function') {
+            window._drawingManager = new window.DrawingToolsManager(chart, series);
+            if (window._drawingManager && typeof window._drawingManager.setCrosshairConfig === 'function') {
+              window._drawingManager.setCrosshairConfig(Object.assign({}, customCrosshairConfig || {}, {
+                upColor: window.__rtx5DrawingManagerUpColor,
+                downColor: window.__rtx5DrawingManagerDownColor,
+              }));
+            }
+            if (
+              window._drawingManager &&
+              typeof window._drawingManager.setShowObjectDescriptions === 'function'
+            ) {
+              window._drawingManager.setShowObjectDescriptions(
+                window.__rtx5ShowObjectDescriptions !== false
+              );
+            }
+            return true;
+          }
+        } catch (_dtErr) {}
+        return false;
+      }
       function setDrawingTool(tool, options) {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.setActiveTool === 'function') {
           window._drawingManager.setActiveTool(tool, false, options);
           if (isDrawingToolInteractionActive() && stopVerticalPanGlideHook) {
@@ -12892,89 +12943,108 @@ export function buildChartWebViewHtml(): string {
         }
       }
       function clearDrawings() {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.removeAllDrawings === 'function') {
           window._drawingManager.removeAllDrawings();
         }
       }
       function undoDrawingAction() {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.undoDrawingAction === 'function') {
           window._drawingManager.undoDrawingAction();
         }
       }
       function redoDrawingAction() {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.redoDrawingAction === 'function') {
           window._drawingManager.redoDrawingAction();
         }
       }
       function setSerializedDrawings(drawings) {
+        if (Array.isArray(drawings) && drawings.length > 0) {
+          ensureDrawingToolsManagerInitialized();
+        }
         if (window._drawingManager && typeof window._drawingManager.setSerializedDrawings === 'function') {
           window._drawingManager.setSerializedDrawings(drawings);
         }
       }
       function publishSerializedDrawings() {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.publishDrawingsToHost === 'function') {
           window._drawingManager.publishDrawingsToHost();
         }
       }
       function applyDrawingTextEdit(recordId, text) {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.applyTextRecordEdit === 'function') {
           window._drawingManager.applyTextRecordEdit(recordId, text);
         }
       }
       function cancelDrawingTextEdit(recordId) {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.cancelTextRecordEdit === 'function') {
           window._drawingManager.cancelTextRecordEdit(recordId);
         }
       }
       function setDrawingsLocked(locked) {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.setDrawingsLocked === 'function') {
           window._drawingManager.setDrawingsLocked(locked);
         }
       }
       function setDrawingsHidden(hidden) {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.setDrawingsHidden === 'function') {
           window._drawingManager.setDrawingsHidden(hidden);
         }
       }
       function updateDrawingById(drawingId, patch) {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.updateDrawingById === 'function') {
           return window._drawingManager.updateDrawingById(drawingId, patch);
         }
         return false;
       }
       function updateSelectedDrawing(patch) {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.updateSelectedDrawing === 'function') {
           return window._drawingManager.updateSelectedDrawing(patch);
         }
         return false;
       }
       function duplicateSelectedDrawing() {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.duplicateSelectedDrawing === 'function') {
           return window._drawingManager.duplicateSelectedDrawing();
         }
         return false;
       }
       function removeSelectedDrawing() {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.removeSelectedDrawing === 'function') {
           window._drawingManager.removeSelectedDrawing();
         }
       }
       function clearDrawingSelection() {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.clearDrawingSelection === 'function') {
           window._drawingManager.clearDrawingSelection();
         }
       }
       function setSelectedDrawingLocked(locked) {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.setSelectedDrawingLocked === 'function') {
           window._drawingManager.setSelectedDrawingLocked(locked);
         }
       }
       function setSelectedDrawingHidden(hidden) {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.setSelectedDrawingHidden === 'function') {
           window._drawingManager.setSelectedDrawingHidden(hidden);
         }
       }
       function unlockAllDrawings() {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.unlockAllDrawings === 'function') {
           window._drawingManager.unlockAllDrawings();
         }
@@ -12989,11 +13059,13 @@ export function buildChartWebViewHtml(): string {
         }
       }
       function setStayInDrawingMode(sticky) {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.setStayInDrawingMode === 'function') {
           window._drawingManager.setStayInDrawingMode(sticky);
         }
       }
       function setDrawingMagnetMode(enabled) {
+        ensureDrawingToolsManagerInitialized();
         if (window._drawingManager && typeof window._drawingManager.setCrosshairConfig === 'function') {
           window._drawingManager.setCrosshairConfig({
             snap: {
@@ -16830,6 +16902,9 @@ export function buildChartWebViewHtml(): string {
           refreshMarketPriceScaleDom();
           renderMoveDirectionOverlayBadge(layer, liveOverlayKeys);
           var lines = Array.isArray(payload && payload.priceLines) ? payload.priceLines : [];
+          if (typeof pruneClosedPositionControlStates === 'function') {
+            pruneClosedPositionControlStates(lines);
+          }
           var floatingLabels = [];
           var anchoredLabels = [];
           var tradeOverlayPaneBounds = resolveTradeOverlayPaneBounds();
@@ -17208,6 +17283,27 @@ export function buildChartWebViewHtml(): string {
               label.onclick = null;
             }
             configureTradeStopDragHandle(label, item);
+            if (item.positionControl) {
+              label._positionControl = item.positionControl;
+              label._controlsSignature = null;
+              var posCtrlKey = item.positionControl.positionKey;
+              var isPosCtrlBusy = Boolean(
+                posCtrlKey && (
+                  (typeof positionControlPending === 'object' && positionControlPending && positionControlPending[posCtrlKey]) ||
+                  (typeof positionControlModifyPending === 'object' && positionControlModifyPending && positionControlModifyPending[posCtrlKey]) ||
+                  (typeof positionControlMutationPending === 'object' && positionControlMutationPending && positionControlMutationPending[posCtrlKey])
+                )
+              );
+              var nextPosOpacity = isPosCtrlBusy ? '0.65' : '1';
+              if (label.style.opacity !== nextPosOpacity) {
+                label.style.opacity = nextPosOpacity;
+              }
+            } else {
+              label._positionControl = null;
+              if (label.style.opacity && label.style.opacity !== '1') {
+                label.style.opacity = '1';
+              }
+            }
             if (isAnchoredTradeLabel) {
               // Clip labels of off-pane trades or tightly occluded cluster members
               // instead of deleting them; nodes stay keyed and reappear cleanly
@@ -18113,8 +18209,44 @@ export function buildChartWebViewHtml(): string {
           }
         }, 4000);
       }
+      function setChartConserveMemory(enabled) {
+        try {
+          var nextConserve = enabled === true;
+          var changed = window.__rtx5ConserveChartMemory !== nextConserve;
+          window.__rtx5ConserveChartMemory = nextConserve;
+          if (nextConserve) {
+            cachedChartContextSnapshots = Object.create(null);
+            cachedChartContextLru = [];
+            if (changed && chart && !_chartCollapsedForHiddenAndroid && chartRuntimeActive && !document.hidden) {
+              var currentSize = resolveChartViewportSize(0, 0);
+              if (currentSize.width > 32 && currentSize.height > 32) {
+                var savedRange = getVisibleLogicalRangeSnapshot();
+                chart.resize(currentSize.width, currentSize.height);
+                if (
+                  savedRange &&
+                  isFinite(savedRange.from) &&
+                  isFinite(savedRange.to) &&
+                  savedRange.to > savedRange.from &&
+                  chart.timeScale &&
+                  typeof chart.timeScale().setVisibleLogicalRange === 'function'
+                ) {
+                  try {
+                    chart.timeScale().setVisibleLogicalRange({
+                      from: savedRange.from,
+                      to: savedRange.to,
+                    });
+                  } catch (_conserveRangeErr) {}
+                }
+              }
+            }
+          }
+        } catch (_conserveMemErr) {}
+      }
       function trimChartMemoryForBackground(aggressive) {
         try {
+          if (arguments.length > 1 && arguments[1] === true && typeof window !== 'undefined' && window) {
+            window.__rtx5ConserveChartMemory = true;
+          }
           if (typeof resetChartTapGestureState === 'function') {
             resetChartTapGestureState();
           }
@@ -18355,7 +18487,7 @@ export function buildChartWebViewHtml(): string {
       }
 
       function collapseHiddenAndroidChartCanvases() {
-        if (!isAndroidWebView || (chartRuntimeActive && !document.hidden) || !chart || _chartCollapsedForHiddenAndroid) {
+        if ((chartRuntimeActive && !document.hidden) || !chart || _chartCollapsedForHiddenAndroid) {
           return;
         }
         try {
@@ -18695,6 +18827,10 @@ export function buildChartWebViewHtml(): string {
       window.updateReplayBatch = updateReplayBatch;
       window.updateReplayTick = updateReplayTick;
       window.setChartRuntimeActive = setChartRuntimeActive;
+      window.setChartConserveMemory = setChartConserveMemory;
+      window.collapseHiddenAndroidChartCanvases = collapseHiddenAndroidChartCanvases;
+      window.restoreHiddenAndroidChartCanvases = restoreHiddenAndroidChartCanvases;
+      window.ensureDrawingToolsManagerInitialized = ensureDrawingToolsManagerInitialized;
       window.trimChartMemoryForBackground = trimChartMemoryForBackground;
       window.applyChartVisualTheme = applyChartVisualTheme;
       window.__rtx5SetAreaDirectionOverride = setAreaDirectionOverride;

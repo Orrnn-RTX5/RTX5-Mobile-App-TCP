@@ -27,6 +27,7 @@ import { useRetainedRouteContentReady } from '../../ui/components/DeferredRouteM
 import { Screen } from '../../ui/components/Screen';
 import { openSidebarDrawerImmediately, scheduleAfterSidebarOpenVisual } from '../../ui/components/sidebarDrawerController';
 import { GDark, GLight } from '../../ui/theme/glass';
+import { MAX_FONT_SIZE_MULTIPLIER } from '../../ui/theme/typography';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
 import { useTranslation } from '../../i18n/useTranslation';
 import { makeHelpStyles, type HelpStyles } from './HelpScreen.styles';
@@ -151,7 +152,16 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
   return (
     <Screen noBottomInset style={styles.screen}>
       {/* Top navigation bar with menu drawer trigger, title, and support badge */}
-      <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: Math.max(insets.top, 0) + 8,
+            paddingLeft: 18 + insets.left,
+            paddingRight: 18 + insets.right,
+          },
+        ]}
+      >
         <View style={styles.headerLeft}>
           {showIosSettingsBack ? (
             <IosSettingsStackBackButton
@@ -172,11 +182,11 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
               <AppMenuIcon color={menuIconColor} />
             </FastPressable>
           )}
-          <Text style={styles.headerTitle} numberOfLines={1}>{t('Help')}</Text>
+          <Text style={styles.headerTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('Help')}</Text>
         </View>
         <View style={styles.headerBadge}>
           <Ionicons name="help-buoy-outline" size={11} color={accentColor} />
-          <Text style={styles.headerBadgeText}>{t('SUPPORT')}</Text>
+          <Text style={styles.headerBadgeText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('SUPPORT')}</Text>
         </View>
       </View>
 
@@ -189,7 +199,11 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
         style={styles.scroll}
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: Math.max(24, insets.bottom + 24) },
+          {
+            paddingLeft: 16 + insets.left,
+            paddingRight: 16 + insets.right,
+            paddingBottom: Math.max(24, insets.bottom + 24),
+          },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -200,15 +214,15 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
               <Ionicons name="help-buoy-outline" size={22} color={accentColor} />
             </View>
             <View style={styles.summaryTitleWrap}>
-              <Text style={styles.summaryLabel}>{t(HELP_HEADER.label)}</Text>
-              <Text style={styles.summaryTitle}>{t(HELP_HEADER.title)}</Text>
+              <Text style={styles.summaryLabel} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t(HELP_HEADER.label)}</Text>
+              <Text style={styles.summaryTitle} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>{t(HELP_HEADER.title)}</Text>
             </View>
             <View style={styles.summaryStatPill}>
-              <Text style={styles.summaryStatValue}>{categoryCounts.All}</Text>
-              <Text style={styles.summaryStatLabel}>{t('Topics')}</Text>
+              <Text style={styles.summaryStatValue} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}>{categoryCounts.All}</Text>
+              <Text style={styles.summaryStatLabel} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('Topics')}</Text>
             </View>
           </View>
-          <Text style={styles.summaryBody}>{t(HELP_HEADER.body)}</Text>
+          <Text style={styles.summaryBody} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>{t(HELP_HEADER.body)}</Text>
           <View style={styles.searchBox}>
             <Ionicons name="search" size={16} color={accentColor} />
             <TextInput
@@ -218,6 +232,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
               placeholder={t('Search FAQ')}
               placeholderTextColor={isDark ? T.textMuted : '#98A2B3'}
               style={styles.searchInput}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
               autoCapitalize="none"
               autoCorrect={false}
               returnKeyType="search"
@@ -274,7 +289,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
             return (
               <FastPressable
                 key={category}
-                style={[styles.filterChip, selected && styles.filterChipActive]}
+                style={[styles.filterChip, { minHeight: 40 }, selected && styles.filterChipActive]}
                 onPress={() => handleSelectCategory(category)}
                 latencyLabel={`help.filter.${category}`}
                 accessibilityRole="button"
@@ -284,10 +299,20 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
                   size={13}
                   color={selected ? accentColor : mutedIconColor}
                 />
-                <Text style={[styles.filterChipText, selected && styles.filterChipTextActive]}>
+                <Text
+                  maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+                  style={[styles.filterChipText, selected && styles.filterChipTextActive]}
+                >
                   {t(category)}
                 </Text>
-                <Text style={[styles.filterChipCount, selected && styles.filterChipCountActive]}>
+                <Text
+                  maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}
+                  style={[
+                    styles.filterChipCount,
+                    { height: undefined, minHeight: 20 },
+                    selected && styles.filterChipCountActive,
+                  ]}
+                >
                   {categoryCounts[category]}
                 </Text>
               </FastPressable>
@@ -305,8 +330,8 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
               {normalizedQuery ? t('Search results') : t('Frequently asked questions')}
             </Text>
           </View>
-          <View style={styles.resultPill}>
-            <Text style={styles.resultPillText}>
+          <View style={[styles.resultPill, { height: undefined, minHeight: 26, paddingVertical: 3 }]}>
+            <Text style={styles.resultPillText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}>
               {visibleFaqItems.length}
             </Text>
           </View>

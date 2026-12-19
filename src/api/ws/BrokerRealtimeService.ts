@@ -1111,6 +1111,7 @@ class BrokerRealtimeService {
     if (
       !this.shouldReconnect ||
       this.isSuspended ||
+      isBrokerRealtimeLifecycleSuspended(this.isSuspended) ||
       !isActiveBrokerSessionCurrent(identity) ||
       this.isOpening
     ) {
@@ -1143,6 +1144,7 @@ class BrokerRealtimeService {
       // session.
       if (
         this.isSuspended ||
+        isBrokerRealtimeLifecycleSuspended(this.isSuspended) ||
         !this.shouldReconnect ||
         !ownerStamp ||
         // A credential rotation that raced the URL resolution may have put a
@@ -1156,9 +1158,11 @@ class BrokerRealtimeService {
         // Look at the session that is current now.
         const current = this.resolveIdentity();
 
-        // If the socket is still wanted and a session exists, start again
-        // from the top for that session (with a fresh address).
-        if (this.shouldReconnect && current) void this.open(current);
+        // If the socket is still wanted, we are not lifecycle-suspended, and a
+        // session exists, start again from the top for that session (with a fresh address).
+        if (!isBrokerRealtimeLifecycleSuspended(this.isSuspended) && this.shouldReconnect && current) {
+          void this.open(current);
+        }
 
         // The old address must not be used.
         return;
@@ -3164,11 +3168,12 @@ class BrokerRealtimeService {
   // bigger than 15 seconds.
   private scheduleReconnect(identity: ActiveBrokerSessionIdentity): void {
     // Do nothing when: nobody wants the socket, the app is in the
-    // background, a try is already waiting, or the session is not current.
+    // background / lifecycle-suspended, a try is already waiting, or the session is not current.
     if (
       !this.shouldReconnect ||
       this.isSuspended ||
       AppState.currentState === 'background' ||
+      isBrokerRealtimeLifecycleSuspended(this.isSuspended) ||
       this.reconnectTimer ||
       this.isCheckingNetworkForReconnect ||
       !isActiveBrokerSessionCurrent(identity)
@@ -3202,6 +3207,7 @@ class BrokerRealtimeService {
             !this.shouldReconnect ||
             this.isSuspended ||
             AppState.currentState === 'background' ||
+            isBrokerRealtimeLifecycleSuspended(this.isSuspended) ||
             this.reconnectTimer ||
             !isActiveBrokerSessionCurrent(identity)
           ) {
@@ -3223,6 +3229,7 @@ class BrokerRealtimeService {
             !this.shouldReconnect ||
             this.isSuspended ||
             AppState.currentState === 'background' ||
+            isBrokerRealtimeLifecycleSuspended(this.isSuspended) ||
             this.reconnectTimer ||
             !isActiveBrokerSessionCurrent(identity)
           ) {
@@ -3241,6 +3248,7 @@ class BrokerRealtimeService {
       !this.shouldReconnect ||
       this.isSuspended ||
       AppState.currentState === 'background' ||
+      isBrokerRealtimeLifecycleSuspended(this.isSuspended) ||
       this.reconnectTimer ||
       !isActiveBrokerSessionCurrent(identity)
     ) {
@@ -3263,9 +3271,15 @@ class BrokerRealtimeService {
       // The timer has fired, so it is not waiting any more.
       this.reconnectTimer = null;
 
-      // Open again, unless the app went to the background or the session
-      // changed meanwhile.
-      if (!this.isSuspended && isActiveBrokerSessionCurrent(identity)) void this.open(identity);
+      // Open again, unless the app went to the background / lifecycle-suspended
+      // or the session changed meanwhile.
+      if (
+        !this.isSuspended &&
+        !isBrokerRealtimeLifecycleSuspended(this.isSuspended) &&
+        isActiveBrokerSessionCurrent(identity)
+      ) {
+        void this.open(identity);
+      }
     }, delay);
   }
 

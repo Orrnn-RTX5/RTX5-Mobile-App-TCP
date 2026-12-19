@@ -111,6 +111,38 @@ function releaseLaunchCoversAfterPresented() {
 
 const SAVED_PASSWORD_LOOKUP_DEBOUNCE_MS = 300;
 
+const GUEST_OTP_CHALLENGE_PATTERN =
+  /(?:^|[^a-z0-9])(?:otp|totp|2fa|two[-_ ]?factor|mfa|requires[-_ ]?2fa)(?:[^a-z0-9]|$)/i;
+
+function isGuestLoginOtpChallengeError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as {
+    otpRequired?: unknown;
+    requires_2fa?: unknown;
+    otp_required?: unknown;
+    two_factor_required?: unknown;
+    totp_required?: unknown;
+    mfa_required?: unknown;
+    code?: unknown;
+    message?: unknown;
+  };
+  if (
+    candidate.otpRequired === true ||
+    candidate.requires_2fa === true ||
+    candidate.otp_required === true ||
+    candidate.two_factor_required === true ||
+    candidate.totp_required === true ||
+    candidate.mfa_required === true
+  ) {
+    return true;
+  }
+  const text = [
+    typeof candidate.code === 'string' ? candidate.code : '',
+    typeof candidate.message === 'string' ? candidate.message : '',
+  ].join(' ');
+  return GUEST_OTP_CHALLENGE_PATTERN.test(text);
+}
+
 // Isolated 1-second countdown leaf so rate-limit ticks never re-render the
 // surrounding 888-line GuestFlowHost or active Login/Demo form.
 function GuestAuthRetryText({ retryAt }: { retryAt: number }) {
@@ -155,6 +187,16 @@ export function GuestFlowHost() {
   const [phone, setPhone, phoneValue] = useImmediateField('');
   const [password, setPassword, passwordValue] = useImmediateField(''); const [confirmation, setConfirmation, confirmationValue] = useImmediateField('');
   const [investorPassword, setInvestorPassword, investorPasswordValue] = useImmediateField('');
+  const [otpCode, setOtpCode, otpCodeValue] = useImmediateField('');
+  const [showOtpField, setShowOtpField] = useState(false);
+  const [otpRequired, setOtpRequired] = useState(false);
+  const [otpErrorMessage, setOtpErrorMessage] = useState('');
+  const resetOtpChallengeState = useCallback(() => {
+    setOtpCode('');
+    setOtpRequired(false);
+    setShowOtpField(false);
+    setOtpErrorMessage('');
+  }, [setOtpCode]);
   const [brokerConfig, setBrokerConfig] = useState<{ context: PublicBrokerContext; payload: any } | null>(null);
   const config = brokerConfig?.context === context ? brokerConfig.payload : null;
   const [registeredAccount, setRegisteredAccount] = useState<{ attempt: number; metadata: Record<string, unknown> } | null>(null);
@@ -196,10 +238,11 @@ export function GuestFlowHost() {
     autoFilledLoginRef.current = '';
     setName(''); setIdentity(''); setPhone(''); setPassword(''); setConfirmation('');
     setInvestorPassword('');
+    resetOtpChallengeState();
     setRemember(true);
     setLocalError(''); setAmbiguous(false);
     setRegisteredAccount(null);
-  }), [setIdentity, setPassword, setPhone, setName, setConfirmation, setInvestorPassword, setRemember]);
+  }), [setIdentity, setPassword, setPhone, setName, setConfirmation, setInvestorPassword, setRemember, resetOtpChallengeState]);
 
   // Clean up any pending authorization or open auth flow if the root host unmounts.
   useEffect(() => () => { brokerPickerRequest.current += 1; cancelBrokerSessionCommitAuthorization(authorization.current); dismissAuthFlow(); }, []);
@@ -348,6 +391,9 @@ export function GuestFlowHost() {
       && (isSameBroker || (currentFlow.context === context && hasManualLoginDraft));
     setBrokerConfig(null); setRegisteredAccount(null); setConfirmation(''); setRetryAt(0); setAmbiguous(false);
     setInvestorPassword('');
+    if (!isSameBroker) {
+      setOtpCode(''); setOtpRequired(false); setShowOtpField(false); setOtpErrorMessage('');
+    }
     if (!retainLoginFields) {
       userEditedIdentityRef.current = false;
       userEditedPasswordRef.current = false;
@@ -609,13 +655,19 @@ export function GuestFlowHost() {
     }
 
     // Build and validate the request payload using immediate input refs.
-    try { body = currentFlow.form === 'demo' ? demoRegistrationBody({ name: nameValue.current, email: identityValue.current, phone: phoneValue.current, investorPassword: investorPasswordValue.current, password: passwordValue.current, confirmation: confirmationValue.current }, currentFlow.context.brokerId) : loginRequestBody(identityValue.current, passwordValue.current, currentFlow.context.brokerId); }
+    if (currentFlow.form === 'login' && otpRequired && !otpCodeValue.current.trim()) {
+      const challengePrompt = 'Enter the 6-digit verification code from your authenticator app or a 12-character recovery code.';
+      setOtpErrorMessage(challengePrompt);
+      return;
+    }
+    try { body = currentFlow.form === 'demo' ? demoRegistrationBody({ name: nameValue.current, email: identityValue.current, phone: phoneValue.current, investorPassword: investorPasswordValue.current, password: passwordValue.current, confirmation: confirmationValue.current }, currentFlow.context.brokerId) : loginRequestBody(identityValue.current, passwordValue.current, currentFlow.context.brokerId, otpCodeValue.current); }
     catch (error) { setLocalError((error as Error).message); return; }
 
     // Transition the auth flow into "submitting" and lock a unique attempt token.
     const operation = beginAuthSubmission(); if (!operation) return;
     const attempt = operation.state.attempt; const selected = operation.state.context!;
     submitting.current = attempt; setLocalError('');
+    if (operation.state.form === 'login') setOtpErrorMessage('');
     authorization.current = authorizeBrokerSessionCommit();
     const submittedPassword = passwordValue.current; const submittedRemember = rememberValue.current;
     const authStartedAt = Date.now();
@@ -723,6 +775,7 @@ export function GuestFlowHost() {
             didNavigate = true;
             committedNamespace.current = null; setIdentity(''); setPhone(''); setPassword(''); setConfirmation('');
             setInvestorPassword('');
+            resetOtpChallengeState();
             userEditedIdentityRef.current = false;
             userEditedPasswordRef.current = false;
             autoFilledLoginRef.current = '';
@@ -766,6 +819,7 @@ export function GuestFlowHost() {
       if (__DEV__) console.info('[AuthTiming] authentication ready', Date.now() - authStartedAt);
       committedNamespace.current = null; setIdentity(''); setPhone(''); setPassword(''); setConfirmation('');
       setInvestorPassword('');
+      if (operation.state.form === 'login') resetOtpChallengeState();
       userEditedIdentityRef.current = false;
       userEditedPasswordRef.current = false;
       hideBrokersLaunch();
@@ -781,6 +835,20 @@ export function GuestFlowHost() {
       // Record rate-limit deadlines and ambiguous demo errors so the user sees actionable guidance.
       if (!isAuthAttemptCurrent(attempt)) return;
       if (error instanceof GuestAuthError) { setRetryAt(error.retryAt); setRateForm(operation.state.form); setAmbiguous(error.ambiguous); }
+      if (operation.state.form === 'login' && isGuestLoginOtpChallengeError(error)) {
+        const rawChallengeMessage =
+          error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string'
+            ? (error as { message: string }).message.trim()
+            : '';
+        const challengeMessage =
+          rawChallengeMessage ||
+          'Two-factor authentication code is required. Enter your authenticator or recovery code and tap Login again.';
+        setOtpRequired(true);
+        setShowOtpField(true);
+        setOtpErrorMessage(challengeMessage);
+        setAuthProgress(attempt, 'recoverable-error', '');
+        return;
+      }
       setAuthProgress(attempt, 'recoverable-error', error instanceof Error ? error.message : 'Authentication could not be completed.');
     } finally { if (submitting.current === attempt) submitting.current = null; }
   };
@@ -821,9 +889,10 @@ export function GuestFlowHost() {
   }, []);
   const handleSwitchToLogin = useCallback(() => {
     setIdentity(''); setPassword(''); setInvestorPassword('');
+    resetOtpChallengeState();
     userEditedIdentityRef.current = false; userEditedPasswordRef.current = false;
     showAuthForm('login'); setAmbiguous(false); setLocalError('');
-  }, [setIdentity, setPassword, setInvestorPassword]);
+  }, [setIdentity, setPassword, setInvestorPassword, resetOtpChallengeState]);
   const handleChooseLogin = useCallback(() => {
     showAuthForm('login');
     setLocalError('');
@@ -836,13 +905,26 @@ export function GuestFlowHost() {
     userEditedIdentityRef.current = true;
     if (next.trim() !== identityValue.current.trim()) {
       userEditedPasswordRef.current = false;
+      resetOtpChallengeState();
     }
     setIdentity(next);
-  }, [identityValue, setIdentity]);
+  }, [identityValue, setIdentity, resetOtpChallengeState]);
   const handleLoginPasswordChange = useCallback((next: string) => {
     userEditedPasswordRef.current = next.length > 0;
     setPassword(next);
   }, [setPassword]);
+  const handleLoginOtpCodeChange = useCallback((next: string) => {
+    setOtpCode(next);
+    setOtpErrorMessage('');
+    setLocalError('');
+  }, [setOtpCode]);
+  const handleShowOtpFieldChange = useCallback((nextVisible: boolean) => {
+    setShowOtpField(nextVisible);
+    if (!nextVisible) {
+      setOtpCode('');
+      setOtpErrorMessage('');
+    }
+  }, [setOtpCode]);
   const handleSelectGuestBroker = useCallback((row: Parameters<typeof selectGuestBroker>[0]) => {
     const attempt = flow.attempt;
     if (!isAuthAttemptCurrent(attempt)) return;
@@ -985,8 +1067,11 @@ export function GuestFlowHost() {
               brokerId={loginBroker.brokerId} brokerName={loginBroker.brokerName}
               serverName={loginBroker.serverName} logoUrl={loginBroker.logoUrl}
               identity={identity} password={password} remember={remember}
+              otpCode={otpCode} showOtpField={showOtpField} otpRequired={otpRequired} otpError={otpErrorMessage}
               onIdentityChange={handleLoginIdentityChange}
               onPasswordChange={handleLoginPasswordChange}
+              onOtpCodeChange={handleLoginOtpCodeChange}
+              onShowOtpFieldChange={handleShowOtpFieldChange}
               onRememberChange={setRemember}
               explanation={explanation} error={localError || flow.error} recoveryUrl={config?.recovery_url}
               retryMessage={loginRetryMessage}

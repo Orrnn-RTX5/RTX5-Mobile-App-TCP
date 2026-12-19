@@ -16,6 +16,7 @@ import {
   Modal,
   Platform,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   View,
@@ -24,7 +25,7 @@ import {
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { FONT_FAMILY, FONT_SIZE, FONT_WEIGHT, TABULAR_NUMS } from '../../ui/theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, TABULAR_NUMS } from '../../ui/theme/typography';
 
 import { getCachedInstrumentMeta, type InstrumentMetaDTO } from '../../api/instrumentMeta';
 import { fetchInstrumentMeta } from '../../api/instruments';
@@ -37,7 +38,7 @@ import { usePositionsState } from '../../state/positionsState';
 import { useTradingState } from '../../state/tradingState';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { getModifyPositionPalette } from './theme';
-import { ModifyPositionActionDock, ModifyPositionForm } from './ModifyPositionForm';
+import { ModifyPositionForm } from './ModifyPositionForm';
 import { PositionContextStrip } from './PositionContextStrip';
 import {
   computePresetProtectionPrice,
@@ -170,6 +171,7 @@ function ModifyPositionDialogContent({
 }: ModifyPositionDialogContentProps) {
   const isDark = useIsDarkTheme();
   const palette = useMemo(() => getModifyPositionPalette(isDark), [isDark]);
+  const plainBg = isDark ? palette.sheetBg : '#FFFFFF';
   const { width, height: windowHeight } = useWindowDimensions();
   const modalInsets = useSafeAreaInsets();
   const effectiveTopInset = Math.max(modalInsets.top, rootTopInset);
@@ -1182,6 +1184,14 @@ function ModifyPositionDialogContent({
     () => formatTradeVolume(actionVolume > 0 ? actionVolume : position.volume, volumeConstraints.precision),
     [actionVolume, position.volume, volumeConstraints.precision],
   );
+  const displayCloseDeltaVolume = useMemo(
+    () =>
+      formatTradeVolume(
+        volumeDelta.absDelta > 0 ? volumeDelta.absDelta : position.volume,
+        volumeConstraints.precision,
+      ),
+    [volumeDelta.absDelta, position.volume, volumeConstraints.precision],
+  );
   const contractVolumeChip = useMemo(
     () => formatContractVolumeChip(actionVolume, contractSize, contractUnit),
     [actionVolume, contractSize, contractUnit],
@@ -1282,8 +1292,21 @@ function ModifyPositionDialogContent({
     [position.symbol, position.openPrice, digits, active, palette],
   );
 
-  const modifyButtonLabel = kind === 'pending-order' ? `Update Order #${position.id} · ${position.symbol}` : `Modify #${position.id} · ${position.side} ${displayActionVolume} ${position.symbol}`;
-  const closeButtonLabel = `Close #${position.id} · ${displayActionVolume} ${position.symbol}`;
+  const isPartialClose =
+    kind === 'position' &&
+    Number.isFinite(parsedVolume) &&
+    parsedVolume > 0 &&
+    parsedVolume < position.volume - 1e-8;
+  const modifyButtonLabel = !isDirty
+    ? 'Modify'
+    : kind === 'pending-order'
+      ? `Modify #${position.id} · ${position.symbol}`
+      : volumeDelta.direction === 'decrease'
+        ? `Partial Close #${position.id} · ${displayCloseDeltaVolume} ${position.symbol}`
+        : `Modify #${position.id} · ${position.side} ${displayActionVolume} ${position.symbol}`;
+  const closeButtonLabel = isPartialClose
+    ? `Partial Close #${position.id} · ${displayActionVolume} ${position.symbol}`
+    : 'Close';
 
   const formNode = (
     <ModifyPositionForm
@@ -1362,32 +1385,8 @@ function ModifyPositionDialogContent({
       errorBanner={errorBanner}
       successBanner={successBanner}
       quoteStripNode={quoteStripNode}
-      hideActionDock={!isTabletLayout}
+      hideActionDock={false}
       compact={phoneLayout.isCompactPhone}
-    />
-  );
-
-  const actionDockNode = (
-    <ModifyPositionActionDock
-      kind={kind}
-      mode={mode}
-      palette={palette}
-      modifyButtonLabel={modifyButtonLabel}
-      closeButtonLabel={closeButtonLabel}
-      modifyDisabled={modifyDisabled}
-      closeDisabled={closeDisabled}
-      sellMarketDisabled={sellMarketDisabled}
-      buyMarketDisabled={buyMarketDisabled}
-      isSubmitting={isSubmitting}
-      onSubmitModify={handleSubmitModify}
-      onSubmitClose={handleSubmitClose}
-      onSellByMarket={handleSellByMarket}
-      onBuyByMarket={handleBuyByMarket}
-      errorBanner={errorBanner}
-      successBanner={successBanner}
-      compact={phoneLayout.isCompactPhone}
-      isDark={isDark}
-      isDirty={isDirty}
     />
   );
 
@@ -1423,7 +1422,7 @@ function ModifyPositionDialogContent({
       style={[
         styles.header,
         {
-          backgroundColor: palette.headerBg,
+          backgroundColor: plainBg,
           borderBottomWidth: StyleSheet.hairlineWidth,
           borderBottomColor: palette.headerBorder,
         },
@@ -1443,13 +1442,11 @@ function ModifyPositionDialogContent({
           style={[
             styles.backButton,
             {
-              backgroundColor: palette.chipBg,
-              borderColor: palette.chipBorder,
               opacity: isSubmitting ? 0.45 : 1,
             },
           ]}
         >
-          <Ionicons name="arrow-back" size={19} color={palette.titleText} />
+          <Ionicons name="arrow-back" size={22} color={palette.titleText} />
         </FastPressable>
       </View>
       <View style={styles.headerTitleBlock}>
@@ -1471,23 +1468,13 @@ function ModifyPositionDialogContent({
         ) : null}
       </View>
       <View style={styles.headerActions}>
-        <View
-          style={[
-            styles.headerTicketBadge,
-            {
-              backgroundColor: palette.metricPillBg,
-              borderColor: palette.metricPillBorder,
-            },
-          ]}
+        <Text
+          numberOfLines={1}
+          maxFontSizeMultiplier={1.3}
+          style={[styles.headerTicketText, { color: palette.metaText }]}
         >
-          <Text
-            numberOfLines={1}
-            maxFontSizeMultiplier={1.3}
-            style={[styles.headerTicketText, { color: palette.metaText }]}
-          >
-            {`#${position.id}`}
-          </Text>
-        </View>
+          {`#${position.id}`}
+        </Text>
       </View>
     </View>
   );
@@ -1496,7 +1483,7 @@ function ModifyPositionDialogContent({
     <View
       style={[
         styles.sheet,
-        { backgroundColor: palette.sheetBg },
+        { backgroundColor: plainBg },
         isTabletLayout
           ? {
               maxWidth: 640,
@@ -1529,7 +1516,7 @@ function ModifyPositionDialogContent({
           {formNode}
         </ScrollView>
       ) : (
-        <View style={styles.phoneBody}>
+        <View style={[styles.phoneBody, { backgroundColor: plainBg }]}>
           <ScrollView
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={Platform.OS === 'ios'}
@@ -1538,24 +1525,12 @@ function ModifyPositionDialogContent({
             contentContainerStyle={[
               styles.scrollContent,
               phoneLayout.isCompactPhone && styles.scrollContentCompact,
+              { paddingBottom: Math.max(phoneLayout.footerBottomPadding, 20) },
             ]}
           >
             {heroNode}
             {formNode}
           </ScrollView>
-          <View
-            style={[
-              styles.phoneFooterDock,
-              phoneLayout.isCompactPhone && styles.phoneFooterDockCompact,
-              {
-                backgroundColor: palette.dockBg,
-                borderTopColor: palette.dockTopBorder,
-                paddingBottom: phoneLayout.footerBottomPadding,
-              },
-            ]}
-          >
-            {actionDockNode}
-          </View>
         </View>
       )}
     </View>
@@ -1576,6 +1551,7 @@ export function ModifyPositionModal({
 }: ModifyPositionModalProps) {
   const isDark = useIsDarkTheme();
   const palette = useMemo(() => getModifyPositionPalette(isDark), [isDark]);
+  const plainBg = isDark ? palette.sheetBg : '#FFFFFF';
   const { width } = useWindowDimensions();
   const rootInsets = useSafeAreaInsets();
   const isTabletModal = width >= 768;
@@ -1593,15 +1569,18 @@ export function ModifyPositionModal({
       {...OVERLAY_MODAL_PROPS}
       onRequestClose={handleRequestClose}
     >
+      {isOpen && Boolean(position) ? (
+        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+      ) : null}
       <View
         style={[
           styles.backdrop,
-          { backgroundColor: isTabletModal ? palette.backdrop : palette.sheetBg },
+          { backgroundColor: isTabletModal ? palette.backdrop : isDark ? palette.sheetBg : '#FFFFFF' },
         ]}
       >
         <SafeAreaView
           edges={['top', 'left', 'right']}
-          style={[styles.flexOne, { backgroundColor: isTabletModal ? 'transparent' : palette.sheetBg }]}
+          style={[styles.flexOne, { backgroundColor: isTabletModal ? 'transparent' : isDark ? palette.sheetBg : '#FFFFFF' }]}
         >
           <KeyboardAvoidingView
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -1638,12 +1617,12 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   header: {
-    minHeight: 54,
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 5,
     gap: 8,
   },
   headerTitleBlock: {
@@ -1651,12 +1630,12 @@ const styles = StyleSheet.create({
     minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 2,
+    gap: 1,
   },
   headerSymbol: {
-    fontSize: FONT_SIZE.titleSm,
-    fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: 0.3,
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.bold,
+    letterSpacing: -0.3,
     includeFontPadding: false,
   },
   headerSubtitle: {
@@ -1665,13 +1644,13 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   headerLeft: {
-    minWidth: 72,
+    minWidth: 64,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-start',
   },
   headerActions: {
-    minWidth: 72,
+    minWidth: 64,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
@@ -1680,58 +1659,44 @@ const styles = StyleSheet.create({
   backButton: {
     width: 36,
     height: 36,
+    marginLeft: -6,
     borderRadius: 18,
-    borderWidth: 1,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerTicketBadge: {
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    maxWidth: 108,
-  },
   headerTicketText: {
-    fontFamily: FONT_FAMILY.mono,
     fontSize: FONT_SIZE.xs,
-    fontWeight: FONT_WEIGHT.semibold,
+    fontWeight: FONT_WEIGHT.medium,
     fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
   },
   heroWrapper: {
-    paddingHorizontal: 14,
-    paddingTop: 12,
+    paddingHorizontal: 0,
+    paddingTop: 0,
   },
   heroWrapperCompact: {
-    paddingTop: 10,
+    paddingTop: 0,
   },
   scrollContent: {
     paddingHorizontal: 0,
     paddingTop: 0,
-    paddingBottom: 18,
+    paddingBottom: 24,
     gap: 0,
   },
   scrollContentCompact: {
     paddingTop: 0,
-    paddingBottom: 12,
+    paddingBottom: 16,
     gap: 0,
   },
   tabletScrollContent: {
-    paddingHorizontal: 10,
-    paddingTop: 6,
-    gap: 4,
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    gap: 0,
   },
   phoneBody: {
     flex: 1,
-  },
-  phoneFooterDock: {
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  phoneFooterDockCompact: {
-    paddingTop: 8,
   },
   domColumn: {
     flexShrink: 0,

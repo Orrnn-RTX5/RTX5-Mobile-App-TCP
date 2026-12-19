@@ -43,7 +43,7 @@
  * store rather than local component state.
  */
 // Import React and core hooks for memoized callbacks, lifecycle effects, synchronous layout effects, memoized values, mutable refs, and state.
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 // Import React Native UI primitives, animation APIs, hardware back handler, screen/window dimension hooks, keyboard listeners, and touch event types.
 import {
@@ -87,6 +87,10 @@ import Reanimated, {
 // Import theme hook and Dark/Light glass color palettes (`GDark`, `GLight`).
 import { useTheme } from '../../theme/useTheme';
 import { GDark, GLight } from '../../theme/glass';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../../utils/devicePerformanceTier';
 
 // Import theme mode hooks so visible sheets react immediately to theme toggles while hidden preloaded sheets defer theme work by 140ms.
 import { useDeferredThemeMode, useThemeMode, useThemeModeState } from '../../../state/themeMode';
@@ -334,8 +338,11 @@ const ACTION_SHEET_CLOSE_SHEET_DURATION_MS = 50;
 // Maximum number of actions (12) that can be rendered inline in a plain `<View>` before switching to a virtualized `FlatList`.
 const ACTION_SHEET_INLINE_ACTION_LIMIT = 12;
 
-// Keep the ActionSheet host mounted in the tree even when closed so subsequent opens skip mount overhead.
+// Keep the ActionSheet host mounted in the tree on high-RAM devices even when closed
+// so subsequent opens skip mount overhead; release closed hosts when conserving memory.
 const ACTION_SHEET_KEEP_HOST_MOUNTED = true;
+const shouldKeepActionSheetHostMounted = () =>
+  ACTION_SHEET_KEEP_HOST_MOUNTED && !shouldConserveDeviceMemory();
 
 // Finger movement threshold (10px): if a touch moves more than 10px before release, treat it as a scroll/drag and cancel the row tap.
 const ACTION_SHEET_ROW_PRESS_CANCEL_MOVE_PX = 10;
@@ -717,8 +724,15 @@ function ActionSheetInner({
     windowHeight,
   });
 
-  // Tracks whether the sheet's React subtree is mounted (always true when `ACTION_SHEET_KEEP_HOST_MOUNTED` is true).
-  const [mounted, setMounted] = useState(ACTION_SHEET_KEEP_HOST_MOUNTED || visible);
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+  const keepHostMounted = ACTION_SHEET_KEEP_HOST_MOUNTED && !conserveMemory;
+
+  // Tracks whether the sheet's React subtree is mounted (kept warm only when `keepHostMounted` is true).
+  const [mounted, setMounted] = useState(() => shouldKeepActionSheetHostMounted() || visible);
 
   // Current text typed into the search input box when `searchable={true}`.
   const [query, setQuery] = useState('');
@@ -816,9 +830,10 @@ function ActionSheetInner({
   // Seeds from `incomingConfig` directly (avoids allocating a duplicate 22-field object on every render).
   const cachedConfigRef = useRef<CachedActionSheetConfig>(incomingConfig);
 
-  // True when the caller passed non-empty sheet content (either actions, a title, or search config).
+  // True when the caller passed non-empty sheet content (either actions, custom content, a title, or search config).
   const hasIncomingConfig =
     actions.length > 0 ||
+    Boolean(customContent) ||
     Boolean(title) ||
     Boolean(searchable) ||
     Boolean(searchPlaceholder) ||
@@ -1013,6 +1028,22 @@ function ActionSheetInner({
 
   // Marks that an MT5 sheet was already hidden synchronously by `hideMt5ActionSheetNow`.
   const mt5DismissCompletedRef = useRef(false);
+
+  // Sync dismissal state BEFORE the main visibility layout effect whenever an active
+  // native iOS `ActionSheetIOS` is dismissed externally (`visible` flips false without
+  // invoking the native button callback), preventing any phantom custom exit animation.
+  useLayoutEffect(() => {
+    if (!useNativeIosActionSheet && nativeIosPresentedKeyRef.current !== null) {
+      if (typeof Platform !== 'undefined' && Platform.OS === 'ios') {
+        (ActionSheetIOS as { dismissActionSheet?: () => void }).dismissActionSheet?.();
+      }
+      nativeIosPresentationIdRef.current += 1;
+      nativeIosPresentedKeyRef.current = null;
+      if (!visible) {
+        mt5DismissCompletedRef.current = true;
+      }
+    }
+  }, [useNativeIosActionSheet, visible]);
 
   // Cancel function for the first visual frame of a two-frame parked MT5 config-swap reveal.
   const mt5ConfigSwapRevealCancelRef = useRef<(() => void) | null>(null);
@@ -2044,24 +2075,36 @@ function ActionSheetInner({
     ? Math.min(sheetMaxHeight, adaptiveSheetFloor)
     : undefined;
 
+  // True when a custom React subtree (`customContent`) is provided inside the sheet body.
+  const hasCustomContent = activeCustomContent !== undefined && activeCustomContent !== null;
+
   // Content-sized auto sheets keep a stable floor so a later layout pass cannot
   // collapse them below the first settled height (iOS shrink regression).
-  const sheetMinHeight = contentSizedAutoSheet
+  // Skip locking to estimated action height when custom content is supplied so it never clips.
+  const sheetMinHeight = contentSizedAutoSheet && !hasCustomContent
     ? Math.min(sheetMaxHeight, estimatedSheetHeight)
     : sheetFloorMinHeight;
 
   // Lock exact `{ height: sheetMaxHeight }` on `'large'` and unwrapped content-sized `'auto'` sheets so they never shrink across layout passes.
-  const shouldLockSheetHeight = activeDetent === 'large' || contentSizedAutoSheet && !wrapActionText;
+  const shouldLockSheetHeight = activeDetent === 'large' || contentSizedAutoSheet && !wrapActionText && !hasCustomContent;
 
-  // When wrapped text is enabled on an auto sheet, let `maxHeight` grow up to the capped visible viewport so wrapped rows never clip.
-  const effectiveSheetMaxHeight = contentSizedAutoSheet && wrapActionText
-    ? Math.min(maxVisibleHeight, reservedChromeHeight + maximumActionsViewportHeight)
-    : sheetMaxHeight;
+  // When custom content or wrapped text is enabled on an auto sheet, let `maxHeight` grow up to the capped visible viewport so content never clips.
+  const effectiveSheetMaxHeight = hasCustomContent
+    ? (activeDetent === 'large' ? sheetMaxHeight : maxVisibleHeight)
+    : contentSizedAutoSheet && wrapActionText
+      ? Math.min(maxVisibleHeight, reservedChromeHeight + maximumActionsViewportHeight)
+      : sheetMaxHeight;
 
-  // Style object applied to the sheet card (`height` when locked, `maxHeight` otherwise).
-  const sheetHeightStyle = shouldLockSheetHeight
-    ? { height: sheetMaxHeight }
-    : { maxHeight: effectiveSheetMaxHeight };
+  // Memoized style object applied to the sheet card (`height` when locked, `maxHeight` otherwise)
+  // so reference stability preserves `sheetBody`'s `useMemo` across re-renders.
+  const sheetHeightStyle = useMemo(
+    () => (
+      shouldLockSheetHeight
+        ? { height: sheetMaxHeight }
+        : { maxHeight: effectiveSheetMaxHeight }
+    ),
+    [effectiveSheetMaxHeight, sheetMaxHeight, shouldLockSheetHeight],
+  );
 
   // Maximum pixel height available for the scrollable action rows area inside the sheet card (below the header chrome).
   const actionsMaxHeight = Math.max(0, effectiveSheetMaxHeight - reservedChromeHeight - sheetBottomSafePad);
@@ -2490,6 +2533,19 @@ function ActionSheetInner({
     }
   }, []);
 
+  // Release closed ActionSheet subtrees whenever memory conservation engages while hidden.
+  useEffect(() => {
+    if (
+      !keepHostMounted &&
+      !visible &&
+      mounted &&
+      !closeAnimationRunningRef.current &&
+      retainedVisualOwnerRef.current === null
+    ) {
+      setMounted(false);
+    }
+  }, [keepHostMounted, mounted, visible]);
+
   // Dismiss keyboard when the ActionSheet opens and seed measured height for
   // this open cycle. Instant sheets must never reset downward after their
   // first frame, otherwise Android shows the sheet and then drops it lower.
@@ -2701,6 +2757,9 @@ function ActionSheetInner({
         // next open has begun, producing a disappear-then-pop frame sequence.
         setKeyboardHeight(0);
         hasMeasuredOverlayRef.current = false;
+        if (!keepHostMounted) {
+          setMounted(false);
+        }
         return;
       }
 
@@ -2719,6 +2778,9 @@ function ActionSheetInner({
         sheetBodyRef.current?.setNativeProps({ pointerEvents: 'none' });
         setVisibilityBarrierNow(false);
         hostHiddenImperativelyRef.current = true;
+        if (!keepHostMounted) {
+          setMounted(false);
+        }
 
         return;
       }
@@ -2762,7 +2824,7 @@ function ActionSheetInner({
         sheetBodyRef.current?.setNativeProps({ pointerEvents: 'none' });
         setVisibilityBarrierNow(false);
         hostHiddenImperativelyRef.current = true;
-        setMounted(ACTION_SHEET_KEEP_HOST_MOUNTED);
+        setMounted(keepHostMounted);
         setKeyboardHeight(0);
         if (cachedConfigRef.current.actions.length > 0 || cachedConfigRef.current.customContent !== undefined) {
           cachedConfigRef.current = {
@@ -2849,6 +2911,7 @@ function ActionSheetInner({
     applyRetainedVisualSnapshot,
     clearStandardExitFailsafeTimer,
     hideMt5ActionSheetNow,
+    keepHostMounted,
     mounted,
     openRevision,
     overlayOpacity,
@@ -2882,6 +2945,9 @@ function ActionSheetInner({
         }
         nativeIosPresentationIdRef.current += 1;
         nativeIosPresentedKeyRef.current = null;
+        if (!visible) {
+          mt5DismissCompletedRef.current = true;
+        }
       }
       return;
     }
@@ -2976,6 +3042,7 @@ function ActionSheetInner({
     openRevision,
     t,
     useNativeIosActionSheet,
+    visible,
   ]);
 
   // When `runActionAfterClose={true}`, waits 1 visual frame after `visible` becomes `false` before firing the queued `action.onPress` callback.
@@ -3345,8 +3412,33 @@ function ActionSheetInner({
           {/* Fixed header chrome above the list (unless the window is so short that the header must scroll inside the list). */}
           {!scrollSheetChrome ? sheetChrome : null}
 
-          {/* Branch 1: 4-column timeframe button grid inside a ScrollView (`presentation="mt5TimeframeGrid"`). */}
-          {isTimeframeGridPresentation ? (
+          {/* Optional custom React content rendered cleanly above action rows (or as the sole scrollable body when no actions exist). */}
+          {hasCustomContent && filteredActions.length > 0 && !scrollSheetChrome ? (
+            <View style={styles.customContent}>{activeCustomContent}</View>
+          ) : null}
+
+          {/* Branch 0: Pure custom-content sheet (`customContent` supplied with no action rows). */}
+          {hasCustomContent && filteredActions.length === 0 ? (
+            <ScrollView
+              style={[
+                styles.actionsScroll,
+                { maxHeight: scrollSheetChrome ? Math.max(0, effectiveSheetMaxHeight - sheetBottomSafePad) : actionsMaxHeight },
+                actionsMinHeight ? { minHeight: actionsMinHeight } : null,
+              ]}
+              contentContainerStyle={[
+                styles.customContent,
+                listBottomSafePad > 0 ? { paddingBottom: listBottomSafePad } : null,
+              ]}
+              keyboardShouldPersistTaps="always"
+              canCancelContentTouches={Platform.OS === 'ios'}
+              nestedScrollEnabled
+              {...timeframeGridScrollPauseHandlers}
+            >
+              {scrollSheetChrome ? sheetChrome : null}
+              {activeCustomContent}
+            </ScrollView>
+          ) : isTimeframeGridPresentation ? (
+            // Branch 1: 4-column timeframe button grid inside a ScrollView (`presentation="mt5TimeframeGrid"`).
             <ScrollView
               style={[
                 styles.actionsScroll,
@@ -3359,6 +3451,9 @@ function ActionSheetInner({
               {...timeframeGridScrollPauseHandlers}
             >
               {scrollSheetChrome ? sheetChrome : null}
+              {hasCustomContent && scrollSheetChrome ? (
+                <View style={styles.customContent}>{activeCustomContent}</View>
+              ) : null}
               <View
                 style={[
                   styles.timeframeGrid,
@@ -3390,7 +3485,16 @@ function ActionSheetInner({
               key={deferredActionListKey}
               style={actionListStyle}
               data={filteredActions}
-              ListHeaderComponent={scrollSheetChrome ? sheetChrome : null}
+              ListHeaderComponent={
+                scrollSheetChrome
+                  ? (hasCustomContent ? (
+                      <>
+                        {sheetChrome}
+                        <View style={styles.customContent}>{activeCustomContent}</View>
+                      </>
+                    ) : sheetChrome)
+                  : null
+              }
               keyExtractor={keyAction}
               renderItem={renderAction}
               contentContainerStyle={actionListContentContainerStyle}
@@ -3447,12 +3551,15 @@ function ActionSheetInner({
     actionsContentExtraHeight,
     actionsMaxHeight,
     actionsMinHeight,
+    activeCustomContent,
     activeDeferOffscreenActions,
     bottomSpacerHeight,
     deferredActionListKey,
+    effectiveSheetMaxHeight,
     filteredActions,
     getFixedActionItemLayout,
     handleSheetBodyLayout,
+    hasCustomContent,
     hasVariableActionRowHeights,
     initialActionRowsToRender,
     inlineActionRows,
@@ -3540,12 +3647,19 @@ function ActionSheetInner({
     retainedSnapshotAtRender.mode === 'committed'
     && retainedSnapshotAtRender.visualKey === activeVisualKey;
 
+  // Suppress custom-sheet visibility on the exact close render of a native ActionSheetIOS
+  // (whether dismissed via button callback or externally) so no custom sheet flashes or animates out.
+  const isNativeIosSheetDismissing =
+    !visible &&
+    !useNativeIosActionSheet &&
+    (nativeIosPresentedKeyRef.current !== null || mt5DismissCompletedRef.current);
+
   // Compute whether the outermost master visibility barrier View should be open (`opacity: 1`) or closed (`opacity: 0`).
   const visibilityBarrierOpen = resolveActionSheetVisibilityBarrierOpen({
     visible,
     hiddenImperatively: hostHiddenImperativelyRef.current,
     configSwapParked: mt5ConfigSwapHostParkedRef.current,
-    startingClose: isStartingClose,
+    startingClose: isStartingClose && !isNativeIosSheetDismissing,
     retainedCommitOwnsHost,
   });
 
@@ -3559,7 +3673,7 @@ function ActionSheetInner({
         ? !(mt5ConfigSwapHostParkedRef.current || hostHiddenImperativelyRef.current)
         : (visible || retainedCommitOwnsHost)
     )
-    : (visible || isStartingClose || closeAnimationRunningRef.current || retainedCommitOwnsHost);
+    : (visible || (isStartingClose && !isNativeIosSheetDismissing) || closeAnimationRunningRef.current || retainedCommitOwnsHost);
 
   const backdropTintStyle = isMt5StylePresentation
     ? styles.backdropMt5Plain

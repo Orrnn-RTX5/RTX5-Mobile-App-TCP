@@ -1128,3 +1128,57 @@ test('buildChartOverlayPayload keeps each stacked open position line visible', (
   assert.ok(stackedLines.every((line: any) => line.axisLabelVisible === false));
   assert.ok(stackedLines.every((line: any) => line.labelPlacement === 'line'));
 });
+
+test('buildChartOverlayPayload wires price alert lines and potential stop-out line cleanly', () => {
+  const payload = buildChartOverlayPayload({
+    accountCurrency: 'USD',
+    chartSymbol: 'EURUSD',
+    candles,
+    positions: [
+      {
+        id: 'so-1',
+        symbol: 'EURUSD',
+        side: 'buy',
+        volume: 1,
+        openPrice: 1.139,
+        currentPrice: 1.139,
+        pnl: 0,
+        swap: 0,
+        openTime: new Date(candles[5].time * 1000).toISOString(),
+      },
+    ],
+    alerts: [
+      {
+        id: 77,
+        symbol: 'EURUSD',
+        condition: 'above',
+        price: 1.15,
+        message: '',
+        triggered: false,
+        created_at: 1_700_000_000,
+      },
+      {
+        id: 78,
+        symbol: 'EURUSD',
+        condition: 'below',
+        price: 1.09,
+        message: '',
+        triggered: true,
+        created_at: 1_700_000_000,
+      },
+    ],
+    liveAccount: { equity: 5000, margin: 2000 },
+    colors: TEST_CHART_COLORS,
+    sellColor: '#EF5350',
+    showOnChart: BOTH_SIDES,
+  });
+
+  const alertLine = payload.priceLines.find((line) => line.id === 'alert-77');
+  assert.ok(alertLine, 'active price alert should be emitted on matching symbol');
+  assert.equal(alertLine.price, 1.15);
+  assert.equal(payload.priceLines.find((line) => line.id === 'alert-78'), undefined, 'triggered alert must be omitted');
+
+  const stopOutLine = payload.priceLines.find((line) => line.id === 'potential-stop-out');
+  assert.ok(stopOutLine, 'potential stop-out line should be emitted when liveAccount equity/margin are valid');
+  assert.ok(stopOutLine.price < 1.139, 'long position stop-out price must sit below current price');
+});

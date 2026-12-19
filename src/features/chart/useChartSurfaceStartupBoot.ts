@@ -17,6 +17,7 @@ import { Platform } from 'react-native';
 import { useUserPreferences } from '../../state/userPreferences';
 import { scheduleIdleWork } from '../../utils/startupScheduler';
 import {
+  hasConfirmedHighRamDevice,
   shouldConserveDeviceMemory,
   subscribeDeviceMemoryConservation,
 } from '../../utils/devicePerformanceTier';
@@ -72,6 +73,11 @@ export function useChartSurfaceStartupBoot(surfaceAlreadyActivated: boolean): bo
     shouldConserveDeviceMemory,
     shouldConserveDeviceMemory,
   );
+  const confirmedHighRam = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    hasConfirmedHighRamDevice,
+    hasConfirmedHighRamDevice,
+  );
 
   // True once an explicit user interaction on Quotes (ActionSheet settle or
   // "Chart" tap) requested the Chart WebView surface to warm up on demand.
@@ -110,10 +116,14 @@ export function useChartSurfaceStartupBoot(surfaceAlreadyActivated: boolean): bo
       return undefined;
     }
 
+    if (!confirmedHighRam || !hasConfirmedHighRamDevice()) {
+      return undefined;
+    }
+
     // Re-check right before committing so an async RAM probe completing during the idle delay
     // never boots a background WebView on 3-4 GB devices.
     const guardStartupBoot = (commitBoot: () => void) => () => {
-      if (Platform.OS === 'android' || shouldConserveDeviceMemory()) {
+      if (Platform.OS === 'android' || shouldConserveDeviceMemory() || !hasConfirmedHighRamDevice()) {
         return;
       }
       commitBoot();
@@ -130,7 +140,7 @@ export function useChartSurfaceStartupBoot(surfaceAlreadyActivated: boolean): bo
         timeoutMs: CHART_SURFACE_STARTUP_BOOT_IDLE_TIMEOUT_MS,
       },
     );
-  }, [conserveDeviceMemory, preferencesHydrated, startupBooted, surfaceAlreadyActivated]);
+  }, [confirmedHighRam, conserveDeviceMemory, preferencesHydrated, startupBooted, surfaceAlreadyActivated]);
 
   // Tell the caller if the chart may start now. On-demand Quotes ActionSheet /
   // Chart taps bypass the cold-start Android idle skip once preferences are

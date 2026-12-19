@@ -47,6 +47,7 @@ import { useRetainedRouteContentReady } from '../../../ui/components/DeferredRou
 import { useUIState } from '../../../state/uiState';
 import { openSidebarDrawerImmediately, scheduleAfterSidebarOpenVisual } from '../../../ui/components/sidebarDrawerController';
 import { useTheme } from '../../../ui/theme/useTheme';
+import { MAX_FONT_SIZE_MULTIPLIER } from '../../../ui/theme/typography';
 import { useActiveOrDeferredThemeMode, useIsDarkTheme } from '../../../state/themeMode';
 import { useActiveBrokerQuerySession } from '../../../query/authenticatedQueryScope';
 import { buildJournalSessionScopeKey } from '../../../state/journalSessionScope';
@@ -93,7 +94,16 @@ export const JournalScreenInner = React.memo(function JournalScreenInner({ isScr
 
   return (
     <Screen noBottomInset style={styles.screen}>
-      <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: insets.top + 6,
+            paddingLeft: 12 + insets.left,
+            paddingRight: 12 + insets.right,
+          },
+        ]}
+      >
         {showIosSettingsBack ? (
           <IosSettingsStackBackButton
             color={T.text}
@@ -114,8 +124,8 @@ export const JournalScreenInner = React.memo(function JournalScreenInner({ isScr
           </Pressable>
         )}
         <View style={styles.headerTitleWrap}>
-          <Text style={styles.headerTitle}>{t('Journal')}</Text>
-          <Text style={styles.headerSub}>{t('Terminal logs and connection events')}</Text>
+          <Text maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome} style={styles.headerTitle}>{t('Journal')}</Text>
+          <Text maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome} style={styles.headerSub}>{t('Terminal logs and connection events')}</Text>
         </View>
       </View>
 

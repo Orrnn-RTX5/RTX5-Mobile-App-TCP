@@ -29,6 +29,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, LayoutChangeEvent, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { GDark, GLight } from '../../../ui/theme/glass';
+import { useAppForeground } from '../../../hooks/useAppForeground';
 import { formatBackendPrice } from '../../../utils/backendPrice';
 import {
   clampValue,
@@ -1031,7 +1032,9 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
 export const LiveOrderTickExecutionGraph = React.memo(function LiveOrderTickExecutionGraph(
   props: LiveOrderTickExecutionGraphProps,
 ) {
-  const ticks = useOrderExecutionTicks(props);
+  const appForeground = useAppForeground();
+  const effectiveEnabled = props.enabled !== false && appForeground;
+  const ticks = useOrderExecutionTicks({ ...props, enabled: effectiveEnabled });
   const latestTicksRef = useRef(ticks);
   latestTicksRef.current = ticks;
 
@@ -1051,13 +1054,13 @@ export const LiveOrderTickExecutionGraph = React.memo(function LiveOrderTickExec
     };
 
     commitLatest();
-    if (props.enabled === false) {
+    if (!effectiveEnabled) {
       return undefined;
     }
 
     const interval = setInterval(commitLatest, LIVE_TICK_GRAPH_COMMIT_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [props.enabled, props.symbol]);
+  }, [effectiveEnabled, props.symbol]);
 
   // Switch instruments immediately without painting one frame of the previous symbol's scale.
   const renderedTicks = committedState.symbol === props.symbol

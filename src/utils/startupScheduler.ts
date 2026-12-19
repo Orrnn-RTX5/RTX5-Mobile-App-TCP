@@ -79,8 +79,21 @@ type MinimalNativeAppState = {
   ) => { remove?: () => void };
 };
 
+// Short settle cooldown after genuine background -> active resume so queued idle
+// warmups never burst onto the main thread during foreground session recovery.
+const FOREGROUND_RESUME_IDLE_SETTLE_MS = 900;
+
 let cachedNativeAppState: MinimalNativeAppState | null | undefined;
 let backgroundResumeSubscription: { remove?: () => void } | null = null;
+let wasNativeBackgrounded = false;
+let resumeIdleSettleTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearResumeIdleSettleTimer(): void {
+  if (resumeIdleSettleTimer !== null) {
+    clearTimeout(resumeIdleSettleTimer);
+    resumeIdleSettleTimer = null;
+  }
+}
 
 function getNativeAppState(): MinimalNativeAppState | null {
   if (cachedNativeAppState !== undefined) {
@@ -113,8 +126,11 @@ function ensureBackgroundResumeSubscription(): void {
   const appState = getNativeAppState();
   if (!appState || typeof appState.addEventListener !== 'function') return;
   try {
+    wasNativeBackgrounded = appState.currentState === 'background';
     backgroundResumeSubscription = appState.addEventListener('change', (nextState: string) => {
       if (nextState === 'background') {
+        wasNativeBackgrounded = true;
+        clearResumeIdleSettleTimer();
         if (cancelIdleTurn) {
           cancelIdleTurn();
           cancelIdleTurn = null;
@@ -122,8 +138,22 @@ function ensureBackgroundResumeSubscription(): void {
         }
         return;
       }
-      if (nextState === 'active' && readyIdleWork.size > 0) {
-        scheduleIdleTurn();
+      if (nextState === 'active') {
+        if (wasNativeBackgrounded) {
+          wasNativeBackgrounded = false;
+          clearResumeIdleSettleTimer();
+          resumeIdleSettleTimer = setTimeout(() => {
+            resumeIdleSettleTimer = null;
+            if (readyIdleWork.size > 0 && !isNativeAppBackgrounded()) {
+              scheduleIdleTurn();
+            }
+          }, FOREGROUND_RESUME_IDLE_SETTLE_MS);
+          (resumeIdleSettleTimer as { unref?: () => void }).unref?.();
+          return;
+        }
+        if (readyIdleWork.size > 0 && resumeIdleSettleTimer === null) {
+          scheduleIdleTurn();
+        }
       }
     });
   } catch {
@@ -135,9 +165,9 @@ function ensureBackgroundResumeSubscription(): void {
 function scheduleIdleTurn(): void {
   if (readyIdleWork.size === 0) return;
 
-  // Pause idle queue draining while backgrounded on native so queued warmups never
-  // wake JS timers or mount hidden trees while suspended; resume cleanly on `'active'`.
-  if (isNativeAppBackgrounded()) {
+  // Pause idle queue draining while backgrounded or settling from a foreground resume on native
+  // so queued warmups never wake JS timers or pile onto Thread #0 during resume layout/recovery.
+  if (isNativeAppBackgrounded() || resumeIdleSettleTimer !== null) {
     ensureBackgroundResumeSubscription();
     if (cancelIdleTurn) {
       cancelIdleTurn();
@@ -190,7 +220,7 @@ function scheduleIdleTurn(): void {
 function runIdleTurn(): void {
   cancelIdleTurn = null;
   scheduledIdleDeadline = Infinity;
-  if (isNativeAppBackgrounded()) {
+  if (isNativeAppBackgrounded() || resumeIdleSettleTimer !== null) {
     ensureBackgroundResumeSubscription();
     return;
   }

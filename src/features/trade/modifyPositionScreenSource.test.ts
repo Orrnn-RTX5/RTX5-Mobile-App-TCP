@@ -20,7 +20,7 @@ test('modify position Stop Loss and Take Profit controls use semantic theme colo
   assert.match(source, /const TP_COLOR = T\.trading\.profit;/);
   assert.match(source, /renderCard\('sl', SL_COLOR/);
   assert.match(source, /renderCard\('tp', TP_COLOR/);
-  assert.match(source, /stepperStatusDot/);
+  assert.doesNotMatch(source, /stepperStatusDot/);
   assert.doesNotMatch(source, /ModifyPositionTickChart|resolveModifyPositionMarkerYPositions|react-native-svg|useLiveCandles/);
   assert.doesNotMatch(source, /stepperBadge|t\('SL\/TP is on the wrong side/);
   assert.doesNotMatch(source, /#22D3EE|#06B6D4|#388E3C/);

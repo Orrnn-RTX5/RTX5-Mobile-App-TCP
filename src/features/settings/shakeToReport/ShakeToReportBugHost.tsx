@@ -25,6 +25,7 @@ import { useIsDarkTheme } from '../../../state/themeMode';
 import { useTheme } from '../../../ui/theme/useTheme';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import { BugReportScreen } from '../BugReportScreen';
+import { isBiometricAppLocked, subscribeBiometricAppLocked } from '../BiometricLockGate';
 import { primeBugReportContext, requestBugReportClose } from '../bugReportRuntime';
 import { aboutDetailDestinationController } from '../aboutDetailDestinationController';
 import { subscribeToShake, type ShakeSensor } from './shakeSubscription';
@@ -92,7 +93,17 @@ export function ShakeToReportBugHost() {
     sensorBridge.subscribeActivity, sensorBridge.getSnapshot, sensorBridge.getSnapshot,
   );
 
-  // Wire up foreground-only shake detection on iOS and Android, blocking duplicate openings on Bug Report routes.
+  // Dismiss any open Bug Report modal immediately if the biometric lock gate engages
+  // so a native <Modal> window can never render above the lock screen.
+  useEffect(() => subscribeBiometricAppLocked(() => {
+    if (isBiometricAppLocked() && openRef.current) {
+      setVisible(false);
+      openRef.current = false;
+    }
+  }), []);
+
+  // Wire up foreground-only shake detection on iOS and Android, blocking duplicate openings on Bug Report routes
+  // and whenever the biometric lock gate or privacy curtain is active.
   useEffect(() => {
     if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
 
@@ -100,6 +111,9 @@ export function ShakeToReportBugHost() {
       loadSensor: () => loadPlatformShakeSensor(sensorBridge.sensor),
       lifecycle: AppState,
       canOpen: () => {
+        if (isBiometricAppLocked()) {
+          return false;
+        }
         const detail = aboutDetailDestinationController.getSnapshot();
 
         return !openRef.current
@@ -107,6 +121,9 @@ export function ShakeToReportBugHost() {
           && !(detail.visible && detail.destination === 'contact-developer');
       },
       onShake: () => {
+        if (isBiometricAppLocked()) {
+          return;
+        }
         primeBugReportContext(pathnameRef.current);
         openRef.current = true;
         Keyboard.dismiss();

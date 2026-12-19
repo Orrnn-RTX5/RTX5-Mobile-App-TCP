@@ -62,6 +62,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { resolveAppDisplayVersion } from '../../config/appDisplayVersion';
+import { MAX_FONT_SIZE_MULTIPLIER } from '../../ui/theme/typography';
 import {
   getConfiguredDeveloperEmail,
   getConfiguredPrivacyPolicyUrl,
@@ -223,7 +224,16 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
   return (
     <Screen noBottomInset style={styles.screen}>
       {/* Top bar with iOS Back (when pushed from Settings) or hamburger menu icon and "About" title */}
-      <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 6 }]}>
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: Math.max(insets.top, 0) + 6,
+            paddingLeft: 18 + insets.left,
+            paddingRight: 18 + insets.right,
+          },
+        ]}
+      >
         {showIosSettingsBack ? (
           <IosSettingsStackBackButton
             color={menuIconColor}
@@ -243,7 +253,7 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
             <AppMenuIcon color={menuIconColor} />
           </FastPressable>
         )}
-        <Text style={styles.headerTitle} numberOfLines={1}>{t('About')}</Text>
+        <Text style={styles.headerTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('About')}</Text>
       </View>
 
       {/* Main About body: app logo, RTX5 wordmark, version label, and tappable action rows */}
@@ -252,8 +262,17 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
           style={styles.content}
           contentContainerStyle={
             Platform.OS === 'ios'
-              ? { flexGrow: 1, paddingBottom: Math.max(insets.bottom, 16) + 16 }
-              : { flexGrow: 1 }
+              ? {
+                  flexGrow: 1,
+                  paddingBottom: Math.max(insets.bottom, 16) + 16,
+                  paddingLeft: insets.left,
+                  paddingRight: insets.right,
+                }
+              : {
+                  flexGrow: 1,
+                  paddingLeft: insets.left,
+                  paddingRight: insets.right,
+                }
           }
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
@@ -262,7 +281,7 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
           <View style={styles.identity}>
             <AppLogo style={styles.logo} />
             <AppNameMark appName={appName} styles={styles} />
-            <Text style={styles.buildLabel} numberOfLines={1}>{buildLabel}</Text>
+            <Text style={styles.buildLabel} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{buildLabel}</Text>
           </View>
 
           <View style={styles.actions}>
@@ -462,6 +481,8 @@ export function DeveloperContactRequestScreen({
       categorySheetOpen={categorySheetOpen}
       insetsTop={insets.top}
       insetsBottom={insets.bottom}
+      insetsLeft={insets.left}
+      insetsRight={insets.right}
       isDark={isDark}
       onChangeName={setContactName}
       onChangeEmail={setContactEmail}
@@ -527,7 +548,7 @@ function AboutActionRow({
       accessibilityRole="button"
       accessibilityLabel={action.title}
     >
-      <Text style={styles.actionLabel} numberOfLines={1}>{t(action.title)}</Text>
+      <Text style={styles.actionLabel} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t(action.title)}</Text>
       {isRating ? (
         <View style={styles.stars} pointerEvents="none">
           {RATING_STARS.map((star) => (
@@ -562,6 +583,8 @@ function ContactDeveloperScreen({
   categorySheetOpen,
   insetsTop,
   insetsBottom,
+  insetsLeft = 0,
+  insetsRight = 0,
   isDark,
   onChangeName,
   onChangeEmail,
@@ -594,6 +617,8 @@ function ContactDeveloperScreen({
   categorySheetOpen: boolean;
   insetsTop: number;
   insetsBottom: number;
+  insetsLeft?: number;
+  insetsRight?: number;
   isDark: boolean;
   onChangeName: (value: string) => void;
   onChangeEmail: (value: string) => void;
@@ -761,7 +786,16 @@ function ContactDeveloperScreen({
   return (
     <Screen noBottomInset style={styles.contactScreen}>
       {/* Top navigation header with Back button and page title */}
-      <View style={[styles.contactPageHeader, { paddingTop: Math.max(insetsTop, 0) + 8 }]}>
+      <View
+        style={[
+          styles.contactPageHeader,
+          {
+            paddingTop: Math.max(insetsTop, 0) + 8,
+            paddingLeft: 16 + insetsLeft,
+            paddingRight: 16 + insetsRight,
+          },
+        ]}
+      >
         <View style={styles.contactHeaderLeft}>
           <FastPressable
             onPress={onClose}
@@ -776,7 +810,7 @@ function ContactDeveloperScreen({
           >
             <Ionicons name="arrow-back" size={20} color={iconColor} />
           </FastPressable>
-          <Text style={styles.contactPageTitle} numberOfLines={1}>{resolvedScreenTitle}</Text>
+          <Text style={styles.contactPageTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{resolvedScreenTitle}</Text>
         </View>
       </View>
 
@@ -790,7 +824,7 @@ function ContactDeveloperScreen({
           <ScrollView
             ref={contactScrollRef}
             canCancelContentTouches={Platform.OS === 'ios'}
-            style={styles.contactFormScroll}
+            style={[styles.contactFormScroll, { paddingLeft: insetsLeft, paddingRight: insetsRight }]}
             contentContainerStyle={styles.contactFormContent}
             keyboardShouldPersistTaps="always"
             onLayout={handleContactScrollLayout}
@@ -798,36 +832,36 @@ function ContactDeveloperScreen({
             scrollEventThrottle={16}
             showsVerticalScrollIndicator={false}
           >
-            {/* Hero banner showing RTX5 branding, version pill, summary copy, and assurance pills */}
+            {/* Hero banner showing RTX5 branding, version pill, summary copy, and honest email-request pills */}
             <View style={styles.contactHeroCard}>
               <View style={styles.contactHeroTopRow}>
                 <View style={styles.contactHeroLogoWrap}>
                   <AppLogo style={styles.contactHeroLogo} resizeMode="contain" />
                 </View>
                 <View style={styles.contactHeroCopy}>
-                  <Text style={styles.contactHeroTitle} numberOfLines={1}>{resolvedHeroTitle}</Text>
+                  <Text style={styles.contactHeroTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>{resolvedHeroTitle}</Text>
                   <View style={styles.contactHeroMetaPill}>
-                    <Text style={styles.contactHeroMeta} numberOfLines={1}>
+                    <Text style={styles.contactHeroMeta} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
                       {t('App version')} {appVersion}
                     </Text>
                   </View>
                 </View>
               </View>
-              <Text style={styles.contactHeroText}>
+              <Text style={styles.contactHeroText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>
                 {resolvedHeroText}
               </Text>
               <View style={styles.contactHeroAssuranceRow}>
                 <View style={styles.contactHeroAssurancePill}>
+                  <Ionicons name="mail-outline" size={12} color={categoryCheckColor} />
+                  <Text style={styles.contactHeroAssuranceText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('Email Request')}</Text>
+                </View>
+                <View style={styles.contactHeroAssurancePill}>
+                  <Ionicons name="trash-outline" size={12} color={categoryCheckColor} />
+                  <Text style={styles.contactHeroAssuranceText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('Account Deletion')}</Text>
+                </View>
+                <View style={styles.contactHeroAssurancePill}>
                   <Ionicons name="shield-checkmark-outline" size={12} color={categoryCheckColor} />
-                  <Text style={styles.contactHeroAssuranceText} numberOfLines={1}>{t('Verified Flow')}</Text>
-                </View>
-                <View style={styles.contactHeroAssurancePill}>
-                  <Ionicons name="lock-closed-outline" size={12} color={categoryCheckColor} />
-                  <Text style={styles.contactHeroAssuranceText} numberOfLines={1}>{t('Data Erasure')}</Text>
-                </View>
-                <View style={styles.contactHeroAssurancePill}>
-                  <Ionicons name="document-text-outline" size={12} color={categoryCheckColor} />
-                  <Text style={styles.contactHeroAssuranceText} numberOfLines={1}>{t('Audit Logged')}</Text>
+                  <Text style={styles.contactHeroAssuranceText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('Support Review')}</Text>
                 </View>
               </View>
             </View>
@@ -975,12 +1009,25 @@ function ContactDeveloperScreen({
         </View>
 
         {/* Bottom sticky action footer with the SEND button (disabled until form is complete) */}
-        <View style={[styles.contactPageFooter, { paddingBottom: Math.max(insetsBottom, 8) + 6 }]}>
+        <View
+          style={[
+            styles.contactPageFooter,
+            {
+              paddingBottom: Math.max(insetsBottom, 8) + 6,
+              paddingLeft: 16 + insetsLeft,
+              paddingRight: 16 + insetsRight,
+            },
+          ]}
+        >
           <FastPressable
             onPress={canSend ? onSend : undefined}
             disabled={!canSend}
             latencyLabel="about.contact.send"
-            style={[styles.contactSendButton, canSend && styles.contactSendButtonEnabled]}
+            style={[
+              styles.contactSendButton,
+              { height: undefined, minHeight: 50, paddingVertical: 12 },
+              canSend && styles.contactSendButtonEnabled,
+            ]}
             accessibilityRole="button"
             accessibilityLabel={resolvedSendAccessibilityLabel}
             accessibilityState={{ disabled: !canSend }}
@@ -990,7 +1037,12 @@ function ContactDeveloperScreen({
               size={16}
               color={canSend ? '#FFFFFF' : (isDark ? GDark.textDimmed : '#98A2B3')}
             />
-            <Text style={[styles.contactSendText, canSend && styles.contactSendTextEnabled]}>{t('SEND')}</Text>
+            <Text
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}
+              style={[styles.contactSendText, canSend && styles.contactSendTextEnabled]}
+            >
+              {t('SEND')}
+            </Text>
           </FastPressable>
         </View>
       </KeyboardAvoidingView>

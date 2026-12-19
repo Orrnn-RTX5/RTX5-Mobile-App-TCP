@@ -57,6 +57,8 @@ const OTA_CHECK_DELAY_MS = 1500;
 // "Install latest version" skips waiting and restarts immediately; on slower links the modal reveals
 // cleanly while the exact same single-flight download keeps streaming in the background.
 const OTA_SILENT_PREFETCH_REVEAL_MS = 4500;
+const OTA_CONSERVED_LAUNCH_CHECK_DELAY_MS = 12_000;
+const OTA_FOUR_GB_THRESHOLD_BYTES = 4.25 * 1024 * 1024 * 1024;
 
 type OtaNetworkQualityModule = {
   isOfflineNetwork?: () => boolean;
@@ -75,6 +77,42 @@ const readOtaNetworkQuality = (): OtaNetworkQualityModule | null => {
   } catch {
     return null;
   }
+};
+
+type OtaDeviceTierModule = {
+  shouldConserveDeviceMemory?: () => boolean;
+  hasConfirmedHighRamDevice?: () => boolean;
+  getObservedTotalDeviceRamBytes?: () => number | null;
+  subscribeDeviceMemoryConservation?: (listener: () => void) => () => void;
+};
+
+let cachedOtaDeviceTier: OtaDeviceTierModule | null = null;
+let attemptedOtaDeviceTierLoad = false;
+const readOtaDeviceTier = (): OtaDeviceTierModule | null => {
+  if (attemptedOtaDeviceTierLoad) return cachedOtaDeviceTier;
+  attemptedOtaDeviceTierLoad = true;
+  try {
+    // Lazy require preserves isolated VM-sandbox unit tests that do not mock `./devicePerformanceTier`.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedOtaDeviceTier = require('./devicePerformanceTier') as OtaDeviceTierModule;
+    return cachedOtaDeviceTier;
+  } catch {
+    return null;
+  }
+};
+
+const shouldDeferSilentOtaPrefetch = (): boolean => {
+  const tier = readOtaDeviceTier();
+  if (!tier) return false;
+  if (tier.shouldConserveDeviceMemory?.()) return true;
+  if (typeof tier.hasConfirmedHighRamDevice === 'function') {
+    return !tier.hasConfirmedHighRamDevice();
+  }
+  if (Platform.OS !== 'web' && typeof tier.getObservedTotalDeviceRamBytes === 'function') {
+    const observed = tier.getObservedTotalDeviceRamBytes();
+    return observed === null || observed <= OTA_FOUR_GB_THRESHOLD_BYTES;
+  }
+  return false;
 };
 
 // Retry interval (1s) when waiting for `AppState.currentState === 'active'` at launch.
@@ -501,13 +539,21 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
 
           if (!isMountedRef.current) return;
 
-          // If a new bundle or rollback is available, silently pre-download it on normal networks so
-          // the modal opens with the update already cached on disk (or streaming in single-flight).
+          // If a new bundle or rollback is available, silently pre-download it on confirmed high-RAM
+          // devices over normal networks so the modal opens with the update already cached on disk.
+          // On memory-conserving or unconfirmed-RAM devices, skip silent background bundle prefetch
+          // and reveal the prompt modal so downloads only run on explicit user action.
           if (checkResult.isAvailable || checkResult.isRollBackToEmbedded) {
             if (prefetchedReadyRef.current || hasPendingNativeUpdate(updateState.isUpdatePending)) {
               prefetchedReadyRef.current = true;
               revealAvailableModal();
-            } else if (reason !== 'manual' && !isOffline && !is2g && !isLowBandwidth) {
+            } else if (
+              reason !== 'manual' &&
+              !isOffline &&
+              !is2g &&
+              !isLowBandwidth &&
+              !shouldDeferSilentOtaPrefetch()
+            ) {
               const prefetchPromise = startBackgroundPrefetch();
               clearSilentPrefetchRevealTimer();
               silentPrefetchPendingRef.current = true;
@@ -681,6 +727,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
 
     let retryCount = 0;
     let timeout: ReturnType<typeof setTimeout> | null = null;
+    let unsubscribeMemoryTier: (() => void) | null = null;
 
     const runLaunchCheck = () => {
       if (launchCheckCompletedRef.current) return;
@@ -701,14 +748,37 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         return;
       }
 
+      unsubscribeMemoryTier?.();
+      unsubscribeMemoryTier = null;
       launchCheckPendingRef.current = false;
       launchCheckCompletedRef.current = true;
       void checkForAvailableUpdate('launch');
     };
 
-    timeout = setTimeout(runLaunchCheck, OTA_CHECK_DELAY_MS);
+    const deferInitialLaunchCheck = shouldDeferSilentOtaPrefetch();
+    const initialDelayMs = deferInitialLaunchCheck
+      ? OTA_CONSERVED_LAUNCH_CHECK_DELAY_MS
+      : OTA_CHECK_DELAY_MS;
+    timeout = setTimeout(runLaunchCheck, initialDelayMs);
+
+    if (deferInitialLaunchCheck) {
+      const tier = readOtaDeviceTier();
+      if (typeof tier?.subscribeDeviceMemoryConservation === 'function') {
+        unsubscribeMemoryTier = tier.subscribeDeviceMemoryConservation(() => {
+          if (launchCheckCompletedRef.current || shouldDeferSilentOtaPrefetch()) {
+            return;
+          }
+          if (timeout) {
+            clearTimeout(timeout);
+          }
+          timeout = setTimeout(runLaunchCheck, OTA_CHECK_DELAY_MS);
+        });
+      }
+    }
 
     return () => {
+      unsubscribeMemoryTier?.();
+      unsubscribeMemoryTier = null;
       if (timeout) {
         clearTimeout(timeout);
       }
@@ -748,11 +818,19 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       const returnedFromBackground = previousState === 'background' || wasBackgroundedRef.current;
       wasBackgroundedRef.current = false;
 
-      // Run a skipped launch check immediately once the app becomes active (e.g. after a first-launch OS alert).
+      // Defer a skipped launch check through the staggered foreground timer instead of firing at 0ms
+      // so native expo-updates manifest IPC never collides with foreground resume layout & recovery.
       if (launchCheckPendingRef.current && !launchCheckCompletedRef.current) {
-        launchCheckPendingRef.current = false;
-        launchCheckCompletedRef.current = true;
-        void checkForAvailableUpdate('launch');
+        clearForegroundCheckTimer();
+        foregroundCheckTimer = setTimeout(() => {
+          foregroundCheckTimer = null;
+          if (!isMountedRef.current || AppState.currentState !== 'active' || launchCheckCompletedRef.current) {
+            return;
+          }
+          launchCheckPendingRef.current = false;
+          launchCheckCompletedRef.current = true;
+          void checkForAvailableUpdate('launch');
+        }, Math.max(OTA_CHECK_DELAY_MS, 2500));
         return;
       }
 

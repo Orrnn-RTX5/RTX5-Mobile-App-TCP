@@ -22,7 +22,7 @@
 // =============================================================================
 
 // Imports: React hooks, the feed health store, the trade check, and the live price hooks.
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import {
   getFeedHealthRenderSnapshot,
@@ -132,19 +132,6 @@ export function useExecutableQuote(
   const appForeground = useAppForeground();
   const isClockActive = active && appForeground;
 
-  // Every second while focused and foregrounded, update the time so a price that gets too old
-  // disables the buttons even when no new tick arrives.
-  useEffect(() => {
-    // Hidden screen or backgrounded app: no 1s clock.
-    if (!isClockActive) return;
-    setNow(Date.now());
-    const timer = setInterval(() => {
-      if (isAndroidKeyboardGlidePaused()) return;
-      setNow(Date.now());
-    }, 1_000);
-    return () => clearInterval(timer);
-  }, [isClockActive]);
-
   // Convert the snapshot only when it changes. useMemo = remembers a calculated value until its
   // inputs change.
   const executableQuote = useMemo(() => toExecutableQuoteInput(quote), [quote]);
@@ -157,6 +144,42 @@ export function useExecutableQuote(
     () => resolveSessionQuoteActionAvailability(executableQuote, Math.max(now, Date.now())),
     [health, now, executableQuote],
   );
+
+  const availabilityReason = availability.allowed ? undefined : availability.reason;
+  const executableQuoteRef = useRef(executableQuote);
+  executableQuoteRef.current = executableQuote;
+  const availabilityAllowedRef = useRef(availability.allowed);
+  availabilityAllowedRef.current = availability.allowed;
+  const availabilityReasonRef = useRef(availabilityReason);
+  availabilityReasonRef.current = availabilityReason;
+
+  // Every second while focused and foregrounded, check whether the quote freshness gate actually
+  // flipped before committing a React state update so steady fresh feeds never trigger 1 Hz
+  // full-screen re-renders.
+  useEffect(() => {
+    // Hidden screen or backgrounded app: no 1s clock.
+    if (!isClockActive) return;
+    const syncFreshnessGate = () => {
+      const nextNow = Date.now();
+      const nextAvailability = resolveSessionQuoteActionAvailability(
+        executableQuoteRef.current,
+        nextNow,
+      );
+      const nextReason = nextAvailability.allowed ? undefined : nextAvailability.reason;
+      if (
+        nextAvailability.allowed !== availabilityAllowedRef.current ||
+        nextReason !== availabilityReasonRef.current
+      ) {
+        setNow(nextNow);
+      }
+    };
+    syncFreshnessGate();
+    const timer = setInterval(() => {
+      if (isAndroidKeyboardGlidePaused()) return;
+      syncFreshnessGate();
+    }, 1_000);
+    return () => clearInterval(timer);
+  }, [isClockActive]);
 
   // Function for the moment of the tap: reads the newest price straight from the store (or the
   // shown price when the hook is inactive) and runs the trade check with the exact current time.

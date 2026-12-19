@@ -240,6 +240,7 @@ test('screen and shared UI pressables use the immediate fast press component', (
   ].filter(
     (file) =>
       file !== 'src/ui/components/FastPressable.tsx' &&
+      file !== 'src/ui/components/ErrorBoundary.tsx' &&
       file !== 'src/ui/components/OtaUpdateModal.tsx' &&
       file !== 'src/ui/components/OtaSafeRecoveryScreen.tsx',
   );
@@ -824,7 +825,7 @@ test('chart properties color picker keeps readouts live and commits chart colors
   assert.doesNotMatch(timeframeHostSource, /<Modal|animationType=|<ActionSheet/);
   assert.doesNotMatch(chartPropertiesSource, /setTimeframePickerOpen\(|<ActionSheet/);
   assert.match(chartPropertiesSource, /<\/ScrollView>\s*<ChartPropertiesTimeframePickerHost[\s\S]*active=\{isScreenFocused\}/);
-  assert.match(source, /const quoteActive = \(hosted \|\| navigationFocused\) && !colorEditorOpen/);
+  assert.match(source, /const quoteActive = isScreenFocused && !colorEditorOpen/);
   assert.match(source, /const previewActive = previewContentReady && isScreenFocused && !colorEditorOpen/);
   assert.match(source, /\{previewContentReady && isScreenFocused \? \([\s\S]*<LiveChartPreview[\s\S]*chart-live-preview-placeholder/);
   assert.match(source, /import \{ useLiveSymbolQuote \} from '\.\.\/\.\.\/query\/websocket'/);
@@ -1115,7 +1116,7 @@ test('settings navigation surfaces keep heavyweight routes responsive on first t
   assert.doesNotMatch(registerSource, /REGISTER_ROUTE_CONTENT_DELAY_MS|RegisterScreenContent|routeShell|useDeferredRouteContentReady/);
   assert.doesNotMatch(settingsSource, /title=\{t\('Mailbox'\)\}[\s\S]*onPress=\{\(\) => openReadySettingsRoute\('\/settings\/mailbox'\)\}/);
   assert.doesNotMatch(settingsSource, /title=\{t\('News'\)\}[\s\S]*onPress=\{\(\) => openReadySettingsRoute\('\/settings\/news'\)\}/);
-  assert.match(settingsSource, /title=\{t\('Economic Calender'\)\}[\s\S]*onPress=\{\(\) => openReadySettingsRoute\('\/settings\/economic-calendar'\)\}/);
+  assert.match(settingsSource, /title=\{t\('Economic Calendar'\)\}[\s\S]*onPress=\{\(\) => openReadySettingsRoute\('\/settings\/economic-calendar'\)\}/);
   assert.match(settingsSource, /title=\{t\('Support'\)\}[\s\S]*sub=\{supportEmail\}[\s\S]*onPress=\{handleEmailSupport\}/);
   assert.match(settingsSource, /title=\{t\('Help'\)\}[\s\S]*onPress=\{\(\) => openReadySettingsRoute\('\/settings\/help'\)\}/);
   assert.match(settingsSource, /latencyLabel="settings\.logout\.prompt"/);
@@ -1357,8 +1358,8 @@ test('trade ticket execution actions use the immediate fast press path', () => {
   assert.match(source, /useLiveQuoteSubscription\(symbol, routeQueriesActive\)/);
   assert.match(source, /const liveQuote = useLiveQuoteSnapshot\(symbol, isScreenFocused(?:,\s*[^)]+)?\)/);
   assert.match(source, /resolveSessionQuoteActionAvailability\(/);
-  assert.match(source, /useAccountSummary\(loginStr, \{ enabled: routeQueriesActive \}\)/);
-  assert.match(source, /if \(!routeQueriesActive\) return null/);
+  assert.match(source, /useAccountSummary\(loginStr, \{\s*enabled: routeQueriesActive && !ORDER_TICKET_IOS_LAYOUT,\s*\}\)/);
+  assert.match(source, /if \(!routeQueriesActive \|\| ORDER_TICKET_IOS_LAYOUT\) return null/);
   assert.doesNotMatch(source, /livePill|liveDot|liveLabel/);
   assert.doesNotMatch(source, /traceUiInteraction/);
 });

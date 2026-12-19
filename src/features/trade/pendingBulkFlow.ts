@@ -31,7 +31,7 @@ import {
   type ActiveBrokerSessionOwnerStamp,
 } from '../../state/activeBrokerSession';
 import {
-  removePendingOrdersBatch,
+  removePendingOrder,
   rollbackPendingOrderRemoval,
   usePendingOrdersState,
 } from '../../state/pendingOrdersState';
@@ -88,14 +88,12 @@ export function cancelBulkPendingOrdersImmediately(
   const snapshotByTicket = new Map<number, PendingOrderReadModel>(
     snapshots.map((order) => [order.ticket, order]),
   );
+  const optimisticallyRemovedTickets = new Set<number>();
 
-  // Optimistically remove all matched pending orders in one atomic store update
-  // so Trade rows and Chart pending-order lines vanish immediately.
-  removePendingOrdersBatch(
-    owner,
-    snapshots.map((order) => order.ticket),
-  );
-
+  // Read live store state before each ticket so orders that fill or disappear mid-batch
+  // are accurately skipped instead of sending redundant cancel RPCs against frozen snapshots.
+  // Optimistically remove each ticket right before its cancel dispatch so queued tickets
+  // remain observable to live WebSocket fill/update events until their turn.
   return runBulkPendingCancellation(snapshots, {
     namespace: owner.cacheNamespace,
     accountLogin: owner.accountLogin,
@@ -104,8 +102,18 @@ export function cancelBulkPendingOrdersImmediately(
         throw new StaleBrokerSessionError();
       }
     },
-    getPendingOrders: () => snapshots,
-    cancel: (ticket) => cancelPendingOrder(ticket),
+    getPendingOrders: () => {
+      const liveState = usePendingOrdersState.getState();
+      if (liveState.cacheNamespace === owner.cacheNamespace) {
+        return liveState.orders;
+      }
+      return options.orders ? snapshots : [];
+    },
+    cancel: (ticket) => {
+      optimisticallyRemovedTickets.add(ticket);
+      removePendingOrder(owner, ticket);
+      return cancelPendingOrder(ticket);
+    },
   })
     .then((summary) => {
       if (!isActiveBrokerSessionOwnerStampCurrent(owner)) {
@@ -116,8 +124,10 @@ export function cancelBulkPendingOrdersImmediately(
       let firstError: unknown = summary.stopError;
       for (const result of summary.results) {
         if (result.outcome === 'failed' || result.outcome === 'not-attempted') {
-          const snapshot = snapshotByTicket.get(result.ticket);
-          if (snapshot) restoreOrders.push(snapshot);
+          if (optimisticallyRemovedTickets.has(result.ticket)) {
+            const snapshot = snapshotByTicket.get(result.ticket);
+            if (snapshot) restoreOrders.push(snapshot);
+          }
           if (firstError === null && result.reason !== undefined) {
             firstError = result.reason;
           }
@@ -141,7 +151,7 @@ export function cancelBulkPendingOrdersImmediately(
         );
       }, 300);
 
-      if (restoreOrders.length > 0 && firstError !== null) {
+      if ((restoreOrders.length > 0 || summary.failed > 0 || summary.notAttempted > 0) && firstError !== null) {
         const feedback = classifyTradingError(firstError, { action: 'cancel-pending-order' });
         Alert.alert(t(feedback.title), t(feedback.message));
       }
@@ -150,7 +160,10 @@ export function cancelBulkPendingOrdersImmediately(
     })
     .catch((error) => {
       if (isActiveBrokerSessionOwnerStampCurrent(owner)) {
-        rollbackPendingOrderRemoval(owner, snapshots);
+        const toRestore = snapshots.filter((order) => optimisticallyRemovedTickets.has(order.ticket));
+        if (toRestore.length > 0) {
+          rollbackPendingOrderRemoval(owner, toRestore);
+        }
         const feedback = classifyTradingError(error, { action: 'cancel-pending-order' });
         Alert.alert(t(feedback.title), t(feedback.message));
       }

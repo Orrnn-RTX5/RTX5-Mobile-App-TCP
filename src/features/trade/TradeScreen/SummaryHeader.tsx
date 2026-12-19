@@ -41,6 +41,10 @@ import type { TradeScreenStyles } from './styles';
 import { TradeIosSummaryDetails, getTradeIosHeadline, publishTradeIosHeadline } from './TradeIosLayout';
 import type { AccountSummary as ApiAccountSummary } from '../../../api/account';
 import { formatMarginLevel } from '../../../api/account';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../../utils/devicePerformanceTier';
 
 const EMPTY_TRADE_LIVE_ACCOUNT: {
   readonly balance: 0;
@@ -729,13 +733,18 @@ export const TradeSummaryHeader = React.memo(({
   /** iPhone look: no pinned card here; the floating profit/loss is shown in the top bar. */
   iosPlain?: boolean;
 }) => {
+  const conserveMemory = React.useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
   const account = useTradeLiveAccountSummary({
     positions,
     hydratedLogin,
     resolvedLogin,
     active,
     restAccountSummary,
-    quoteCommitIntervalMs: 33,
+    quoteCommitIntervalMs: conserveMemory ? 100 : 33,
   });
 
   // Keep the Animated.View style and layout callback referentially stable across live P/L ticks
@@ -763,6 +772,12 @@ export const TradeSummaryHeader = React.memo(({
   const accountFloating = account.floating;
   const accountCurrency = account.currency;
   const openPositionCount = positions.length;
+  const safeHeadlineFloating = Number.isFinite(accountFloating) ? accountFloating : 0;
+  const displayedHeadlineText = openPositionCount > 0
+    ? `${fmt.pnlPrecise(safeHeadlineFloating)} ${accountCurrency || 'USD'}`
+    : '';
+  const displayedHeadlinePositive = safeHeadlineFloating >= 0;
+  const publishedHeadlineKey = `${iosPlain ? 1 : 0}|${active ? 1 : 0}|${openPositionCount > 0 ? 1 : 0}|${displayedHeadlinePositive ? 1 : 0}|${displayedHeadlineText}`;
   React.useEffect(() => {
     if (!iosPlain) return;
 
@@ -772,7 +787,10 @@ export const TradeSummaryHeader = React.memo(({
       hasOpenPositions: openPositionCount > 0,
       active,
     });
-  }, [accountCurrency, accountFloating, active, iosPlain, openPositionCount]);
+    // Only re-publish when the displayed formatted headline (or active/open state) changes so
+    // sub-cent floating P/L ticks never churn native tab badge updates at 30 Hz.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [iosPlain, publishedHeadlineKey]);
 
   React.useEffect(() => () => {
     const current = getTradeIosHeadline();

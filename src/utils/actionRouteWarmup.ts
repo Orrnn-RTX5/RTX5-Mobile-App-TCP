@@ -40,7 +40,11 @@ import {
 } from '../features/trade/orderTicketScreenPreload';
 import { preloadDeferredRouteModule } from '../ui/components/DeferredRouteMount';
 import { prefetchBrokerServers } from '../query/broker';
-import { shouldConserveDeviceMemory } from './devicePerformanceTier';
+import {
+  hasConfirmedHighRamDevice,
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from './devicePerformanceTier';
 import { scheduleIdleWork } from './startupScheduler';
 import { isStartupBackgroundWorkAllowed, subscribeStartupBackgroundWork } from './startupWorkGate';
 import { createStartupWorkQueue } from './startupWorkQueue';
@@ -81,13 +85,14 @@ let directoryWarmupStarted = false;
 // Reference count of active callers holding `warmActionRoutes()` open.
 let warmupOwners = 0;
 
-// Unsubscribe handle for the shared startup background work gate.
+// Unsubscribe handle for the shared startup background work gate and device RAM tier changes.
 let unsubscribeWorkGate: (() => void) | null = null;
+let unsubscribeMemoryTier: (() => void) | null = null;
 
 // Sequential idle work queue that evaluates at most one deferred route module per idle turn.
 const moduleWarmupQueue = createStartupWorkQueue({
   tasks: ACTION_DEFERRED_MODULE_WARMUPS.map(module => () => {
-    if (shouldConserveDeviceMemory()) return;
+    if (shouldConserveDeviceMemory() || !hasConfirmedHighRamDevice()) return;
     return preloadDeferredRouteModule(module.cacheKey, module.load);
   }),
   canRun: isStartupBackgroundWorkAllowed,
@@ -96,6 +101,10 @@ const moduleWarmupQueue = createStartupWorkQueue({
     timeoutMs: 1200,
   }),
 });
+
+const syncActionWarmupQueueActivation = () => {
+  moduleWarmupQueue.setActive(warmupOwners > 0 && hasConfirmedHighRamDevice());
+};
 
 // Starts warming action destination modules and the broker server list; returns a cleanup function for `useEffect`.
 export function warmActionRoutes() {
@@ -107,17 +116,20 @@ export function warmActionRoutes() {
     void prefetchBrokerServers().catch(() => undefined);
   }
 
-  // Skip speculative background module preloading on <= 4 GB / memory-constrained devices
-  // so unvisited route modules are not eagerly allocated into the Hermes heap.
+  // Skip speculative background module preloading immediately when already classified
+  // as memory-conserving (<= 4 GB / low-end tier). When physical RAM has not yet been
+  // probed, stay subscribed via `subscribeDeviceMemoryConservation` so only confirmed
+  // > 4.25 GiB devices actually activate the deferred module warmup queue.
   if (shouldConserveDeviceMemory()) {
     return () => {};
   }
 
-  // Increment active owner count and activate the idle module queue on the first owner.
+  // Increment active owner count and activate the idle module queue only once high RAM is confirmed.
   warmupOwners += 1;
   if (warmupOwners === 1) {
     unsubscribeWorkGate = subscribeStartupBackgroundWork(moduleWarmupQueue.refresh);
-    moduleWarmupQueue.setActive(true);
+    unsubscribeMemoryTier = subscribeDeviceMemoryConservation(syncActionWarmupQueueActivation);
+    syncActionWarmupQueueActivation();
   }
 
   let disposed = false;
@@ -130,6 +142,8 @@ export function warmActionRoutes() {
     if (warmupOwners === 0) {
       unsubscribeWorkGate?.();
       unsubscribeWorkGate = null;
+      unsubscribeMemoryTier?.();
+      unsubscribeMemoryTier = null;
       moduleWarmupQueue.setActive(false);
     }
   };

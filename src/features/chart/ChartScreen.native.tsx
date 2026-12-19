@@ -116,7 +116,7 @@ import { useNextFrameValue } from '../../hooks/useNextFrameValue';
 import { useAppForeground } from '../../hooks/useAppForeground';
 import { beginIosScrollPause, endIosScrollPause, isIosScrollPaused, subscribeIosScrollPause } from '../../utils/iosScrollPauseState';
 import { registerMemoryPressureListener } from '../../utils/memoryPressure';
-import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
+import { shouldConserveDeviceMemory, subscribeDeviceMemoryConservation } from '../../utils/devicePerformanceTier';
 import { isLowBandwidthNetwork, isOfflineNetwork } from '../../utils/networkQuality';
 import { useConnectionTelemetryStore } from '../../state/useConnectionTelemetryStore';
 import { useChartSurfaceStartupBoot } from './useChartSurfaceStartupBoot';
@@ -256,7 +256,7 @@ import { ChartTradeFeedbackPortal } from '../../ui/navigation/ChartTradeSheetPor
 import { resolveConfirmedTradeReceipt } from '../../ui/components/tradeFeedbackPresentation';
 import { useConfirmedTradeReceiptAutoDismiss } from '../../ui/components/useConfirmedTradeReceiptAutoDismiss';
 import { ordersApi } from '../../api/orders';
-import { isMarketOrderBurstActive } from '../../api/orders/marketOrderInFlight';
+import { isMarketOrderBurstActive, subscribeMarketOrderBurst } from '../../api/orders/marketOrderInFlight';
 import { resolveBrokerExecutionEvidence } from '../../api/orders/executionEvidence';
 import { classifyTradingError, createFrontendTradingError } from '../../api/tradingErrors';
 
@@ -698,30 +698,68 @@ let cachedChartWebViewPayload: {
   devSourceKey: string;
   rawHtmlHash?: string;
   devModuleRef?: unknown;
+  deferredDrawingTools?: boolean;
+  conserveMemory?: boolean;
 } | null = null;
+let cachedLazyChartDrawingToolsJs: string | null = null;
 
 function resolveChartWebViewHtmlModule(): typeof import('./rendering/ChartWebViewHtml') & {
-  buildChartWebViewHtml?: () => string;
+  buildChartWebViewHtml?: (options?: {
+    deferDrawingTools?: boolean;
+    conserveMemory?: boolean;
+  }) => string;
 } {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   return require('./rendering/ChartWebViewHtml') as typeof import('./rendering/ChartWebViewHtml') & {
-    buildChartWebViewHtml?: () => string;
+    buildChartWebViewHtml?: (options?: {
+      deferDrawingTools?: boolean;
+      conserveMemory?: boolean;
+    }) => string;
   };
 }
 
 function resolveChartWebViewRawHtml(
   mod: ReturnType<typeof resolveChartWebViewHtmlModule> = resolveChartWebViewHtmlModule(),
+  options?: { deferDrawingTools?: boolean; conserveMemory?: boolean },
 ): string {
-  return typeof mod.buildChartWebViewHtml === 'function' ? mod.buildChartWebViewHtml() : mod.CH_HTML;
+  return typeof mod.buildChartWebViewHtml === 'function'
+    ? mod.buildChartWebViewHtml(options)
+    : mod.CH_HTML;
+}
+
+function getLazyChartDrawingToolsJs(): string {
+  if (cachedLazyChartDrawingToolsJs !== null) {
+    return cachedLazyChartDrawingToolsJs;
+  }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { ENHANCED_DRAWING_TOOLS_JS } = require('./plugins/enhancedDrawingToolsString') as typeof import('./plugins/enhancedDrawingToolsString');
+  if (ENHANCED_DRAWING_TOOLS_JS.slice(0, 512).includes('\n  ')) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { compactInlineJs } = require('./rendering/compactWebViewHtml') as typeof import('./rendering/compactWebViewHtml');
+    cachedLazyChartDrawingToolsJs = compactInlineJs(ENHANCED_DRAWING_TOOLS_JS);
+  } else {
+    cachedLazyChartDrawingToolsJs = ENHANCED_DRAWING_TOOLS_JS;
+  }
+  return cachedLazyChartDrawingToolsJs;
 }
 
 function getChartWebViewPayload() {
   const htmlMod = resolveChartWebViewHtmlModule();
+  const conserveMemory = shouldConserveDeviceMemory();
+  const deferDrawingTools = conserveMemory;
+  const htmlOptions = { deferDrawingTools, conserveMemory };
+  if (
+    cachedChartWebViewPayload &&
+    (cachedChartWebViewPayload.conserveMemory !== conserveMemory ||
+      cachedChartWebViewPayload.deferredDrawingTools !== deferDrawingTools)
+  ) {
+    cachedChartWebViewPayload = null;
+  }
   let devRawHtml: string | null = null;
   let devRawHtmlHash: string | undefined;
   if (IS_DEV_CHART_WEBVIEW && cachedChartWebViewPayload) {
     if (cachedChartWebViewPayload.devModuleRef !== htmlMod) {
-      devRawHtml = resolveChartWebViewRawHtml(htmlMod);
+      devRawHtml = resolveChartWebViewRawHtml(htmlMod, htmlOptions);
       devRawHtmlHash = hashDevRefreshSource(devRawHtml);
       if (devRawHtmlHash !== cachedChartWebViewPayload.rawHtmlHash) {
         cachedChartWebViewPayload = null;
@@ -731,7 +769,7 @@ function getChartWebViewPayload() {
     }
   }
   if (!cachedChartWebViewPayload) {
-    const CH_HTML = devRawHtml ?? resolveChartWebViewRawHtml(htmlMod);
+    const CH_HTML = devRawHtml ?? resolveChartWebViewRawHtml(htmlMod, htmlOptions);
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { compactWebViewHtml } = require('./rendering/compactWebViewHtml') as typeof import('./rendering/compactWebViewHtml');
     const html = compactWebViewHtml(CH_HTML);
@@ -744,6 +782,8 @@ function getChartWebViewPayload() {
         'chart-native-webview',
         IS_DEV_CHART_WEBVIEW ? hashDevRefreshSource(html) : '',
       ),
+      deferredDrawingTools: deferDrawingTools,
+      conserveMemory,
       ...(IS_DEV_CHART_WEBVIEW
         ? {
             rawHtmlHash: devRawHtmlHash ?? hashDevRefreshSource(CH_HTML),
@@ -766,6 +806,7 @@ export function preloadChartWebViewPayload(): void {
 registerMemoryPressureListener((reason) => {
   if (reason === 'memoryWarning' || reason === 'manual' || reason === 'background') {
     cachedChartWebViewPayload = null;
+    cachedLazyChartDrawingToolsJs = null;
   }
 });
 
@@ -781,6 +822,7 @@ const IOS_ONLY_CHART_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
       textInteractionEnabled: false,
       dataDetectorTypes: ['none'],
       incognito: true,
+      cacheEnabled: false,
     }
     : undefined;
 
@@ -1542,7 +1584,24 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const chartSurfaceStartupBooted = useChartSurfaceStartupBoot(chartSurfaceActivated || !marketDemandAllowed);
 
   // Once the chart surface was started, keep it: it stays true for the life of the screen.
+  // On memory-conserving devices, `chartWebViewEvicted` can still unmount the underlying WebView
+  // after an unfocused idle cooldown or on memoryWarning while preserving symbol/timeframe in Hermes.
   const chartSurfaceReady = useLatchedFlag(chartSurfaceActivated || chartSurfaceStartupBooted);
+  const conserveDeviceMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+  const [chartWebViewEvicted, setChartWebViewEvicted] = useState(false);
+  const isChartRouteActiveRef = useRef(isChartRouteActive);
+  isChartRouteActiveRef.current = isChartRouteActive;
+  const chartWebViewEvictedRef = useRef(chartWebViewEvicted);
+  chartWebViewEvictedRef.current = chartWebViewEvicted;
+  const evictChartWebViewForMemoryRef = useRef<() => void>(() => { });
+  const chartPayloadDeferredDrawingToolsRef = useRef(false);
+  const chartDrawingToolsInjectedRef = useRef(false);
+  const isWebViewCurrentlyEvicted =
+    chartWebViewEvicted && !isChartRouteActive && !isScreenFocused;
 
   // The account number (login). Prefer the live value; fall back to the saved account id. useMemo
   // = remembers a calculated value and only recalculates when the listed inputs change.
@@ -1734,6 +1793,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     retainedChartPositionSignatureRef.current = getMemoizedPositionStructuralSignature(retainedChartPositionsRef.current);
   }
 
+  // Wake up and drain burst-frozen position/balance selectors once a market-order burst
+  // settles (260ms cooldown expires) so Chart never stays stuck on pre-burst snapshots.
+  const [marketOrderBurstDrainEpoch, setMarketOrderBurstDrainEpoch] = useState(0);
+  useEffect(() => {
+    if (!chartRuntimeActive) return undefined;
+    let wasBursting = isMarketOrderBurstActive();
+    const unsubscribe = subscribeMarketOrderBurst(() => {
+      const nowBursting = isMarketOrderBurstActive();
+      if (wasBursting && !nowBursting) {
+        setMarketOrderBurstDrainEpoch((epoch) => epoch + 1);
+      }
+      wasBursting = nowBursting;
+    });
+    if (wasBursting && !isMarketOrderBurstActive()) {
+      setMarketOrderBurstDrainEpoch((epoch) => epoch + 1);
+    }
+    return unsubscribe;
+  }, [chartRuntimeActive]);
+
   // Redraw the chart only when the shape of the positions changes, not when only their profit
   // moves. While the chart is hidden, return the remembered signature so nothing is recomputed.
   // Position pushes replace currentPrice/P&L at feed cadence. Open-line
@@ -1746,7 +1824,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         ? getMemoizedPositionStructuralSignature(state.positions)
         : retainedChartPositionSignatureRef.current!
     ),
-    [chartRuntimeActive],
+    [chartRuntimeActive, marketOrderBurstDrainEpoch],
   );
   const chartPositionStructuralSignature = usePositionsState(selectChartPositionStructuralSignature);
 
@@ -1769,7 +1847,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     retainedChartPositionsRef.current = latestPositions;
 
     return latestPositions;
-  }, [chartPositionStructuralSignature, chartRuntimeActive]);
+  }, [chartPositionStructuralSignature, chartRuntimeActive, marketOrderBurstDrainEpoch]);
 
   // All positions known to be open (also those not yet in the main list). Isolated by structural
   // signature while active and frozen while hidden so P/L ticks never wake the Chart host.
@@ -1787,7 +1865,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         ? getMemoizedPositionStructuralSignature(state.knownOpenPositions)
         : retainedKnownOpenPositionSignatureRef.current!
     ),
-    [chartRuntimeActive],
+    [chartRuntimeActive, marketOrderBurstDrainEpoch],
   );
   const chartKnownOpenPositionStructuralSignature = usePositionsState(
     selectChartKnownOpenPositionStructuralSignature,
@@ -1806,29 +1884,37 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     retainedKnownOpenPositionsRef.current = latestKnownOpenPositions;
 
     return latestKnownOpenPositions;
-  }, [chartKnownOpenPositionStructuralSignature, chartRuntimeActive]);
+  }, [chartKnownOpenPositionStructuralSignature, chartRuntimeActive, marketOrderBurstDrainEpoch]);
 
   // Positions closed a moment ago, before the server history includes them. Frozen while hidden or bursting.
   const retainedRecentlyClosedPositionsRef = useRef(usePositionsState.getState().recentlyClosedPositions);
-  const recentlyClosedPositions = usePositionsState((state) => {
-    if (chartRuntimeActive && !isMarketOrderBurstActive()) {
-      retainedRecentlyClosedPositionsRef.current = state.recentlyClosedPositions;
-      return state.recentlyClosedPositions;
-    }
+  const selectChartRecentlyClosedPositions = useCallback(
+    (state: ReturnType<typeof usePositionsState.getState>) => {
+      if (chartRuntimeActive && !isMarketOrderBurstActive()) {
+        retainedRecentlyClosedPositionsRef.current = state.recentlyClosedPositions;
+        return state.recentlyClosedPositions;
+      }
 
-    return retainedRecentlyClosedPositionsRef.current;
-  });
+      return retainedRecentlyClosedPositionsRef.current;
+    },
+    [chartRuntimeActive, marketOrderBurstDrainEpoch],
+  );
+  const recentlyClosedPositions = usePositionsState(selectChartRecentlyClosedPositions);
 
   // Closing deals synthesized immediately on trade close (0ms before /deals REST refetch settles).
   const retainedRecentlyClosedDealsRef = useRef(usePositionsState.getState().recentlyClosedDeals);
-  const recentlyClosedDeals = usePositionsState((state) => {
-    if (chartRuntimeActive && !isMarketOrderBurstActive()) {
-      retainedRecentlyClosedDealsRef.current = state.recentlyClosedDeals;
-      return state.recentlyClosedDeals;
-    }
+  const selectChartRecentlyClosedDeals = useCallback(
+    (state: ReturnType<typeof usePositionsState.getState>) => {
+      if (chartRuntimeActive && !isMarketOrderBurstActive()) {
+        retainedRecentlyClosedDealsRef.current = state.recentlyClosedDeals;
+        return state.recentlyClosedDeals;
+      }
 
-    return retainedRecentlyClosedDealsRef.current;
-  });
+      return retainedRecentlyClosedDealsRef.current;
+    },
+    [chartRuntimeActive, marketOrderBurstDrainEpoch],
+  );
+  const recentlyClosedDeals = usePositionsState(selectChartRecentlyClosedDeals);
 
   // Memory of trade openings. It keeps the "opened here" arrow of a trade on the chart while the
   // position disappears from the open list but is not yet in the history list.
@@ -2529,11 +2615,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // current overlay builder. Balance is the only live account value rendered in
   // the trade sheet and normally changes only after an execution.
   const retainedChartBalanceRef = useRef(useLiveAccountState.getState().balance);
-  const liveAccountBalance = useLiveAccountState((state) => (
-    chartRuntimeActive && !isMarketOrderBurstActive()
-      ? state.balance
-      : retainedChartBalanceRef.current
-  ));
+  const selectChartLiveAccountBalance = useCallback(
+    (state: ReturnType<typeof useLiveAccountState.getState>) => (
+      chartRuntimeActive && !isMarketOrderBurstActive()
+        ? state.balance
+        : retainedChartBalanceRef.current
+    ),
+    [chartRuntimeActive, marketOrderBurstDrainEpoch],
+  );
+  const liveAccountBalance = useLiveAccountState(selectChartLiveAccountBalance);
 
   if (chartRuntimeActive && !isMarketOrderBurstActive()) {
     retainedChartBalanceRef.current = liveAccountBalance;
@@ -3292,8 +3382,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const { width: screenWidth, height: screenHeight, fontScale } = useWindowDimensions();
   const [compactHeaderActionsViewportWidth, setCompactHeaderActionsViewportWidth] = useState(0);
 
-  // While the trade sheet is open for a pending order, check the price age every second. A price
-  // can get old without any new redraw, so this keeps the "can place order" state correct.
+  // Is the live price fresh enough to place a pending order? If not, use 0 for bid and ask, which
+  // keeps the pending order button blocked.
+  const chartPendingQuoteAvailability = resolveSessionQuoteActionAvailability(chartLiveQuote, Date.now());
+  const chartPendingQuoteReason = chartPendingQuoteAvailability.allowed
+    ? undefined
+    : chartPendingQuoteAvailability.reason;
+  const chartPendingQuoteRef = useRef(chartLiveQuote);
+  chartPendingQuoteRef.current = chartLiveQuote;
+  const chartPendingQuoteAllowedRef = useRef(chartPendingQuoteAvailability.allowed);
+  chartPendingQuoteAllowedRef.current = chartPendingQuoteAvailability.allowed;
+  const chartPendingQuoteReasonRef = useRef(chartPendingQuoteReason);
+  chartPendingQuoteReasonRef.current = chartPendingQuoteReason;
+
+  // While the trade sheet is open for a pending order, check the price age every second. Only
+  // trigger a React re-render when the computed quote freshness gate actually flips.
   useEffect(() => {
     if (!chartRuntimeActive || !isAppForeground || !showChartTradeSheet || !isPendingChartOrderType(chartTradeOrderType)) {
       return;
@@ -3304,14 +3407,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // performs its own synchronous press-time check below.
     const timer = setInterval(() => {
       if (!isAppForegroundRef.current) return;
-      refreshChartPendingQuoteGuard((revision) => revision + 1);
+      const nextAvailability = resolveSessionQuoteActionAvailability(
+        chartPendingQuoteRef.current,
+        Date.now(),
+      );
+      const nextReason = nextAvailability.allowed ? undefined : nextAvailability.reason;
+      if (
+        nextAvailability.allowed !== chartPendingQuoteAllowedRef.current ||
+        nextReason !== chartPendingQuoteReasonRef.current
+      ) {
+        refreshChartPendingQuoteGuard((revision) => revision + 1);
+      }
     }, 1_000);
     return () => clearInterval(timer);
   }, [chartRuntimeActive, chartTradeOrderType, isAppForeground, showChartTradeSheet]);
 
-  // Is the live price fresh enough to place a pending order? If not, use 0 for bid and ask, which
-  // keeps the pending order button blocked.
-  const chartPendingQuoteAvailability = resolveSessionQuoteActionAvailability(chartLiveQuote, Date.now());
   const chartPendingLiveBid = chartPendingQuoteAvailability.allowed
     ? chartPendingQuoteAvailability.bid
     : 0;
@@ -3999,6 +4109,34 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // The chart WebView. Code here sends commands to the page with its inject function.
   const webViewRef = useRef<WebView>(null);
   const webViewReadyRef = useRef(false);
+
+  // Runs a piece of JavaScript inside the chart page. Guards readiness/foreground/background
+  // state (preventing Android background-IPC ANR #7907569039) and wraps in try/catch so
+  // hidden/disposed WebViews are never flooded or crashed.
+  const injectChartScript = useCallback((
+    script: string,
+    options?: { bypassForegroundGuard?: boolean; requireReady?: boolean },
+  ): boolean => {
+    if (!webViewRef.current) {
+      return false;
+    }
+    if (
+      !options?.bypassForegroundGuard &&
+      (!isAppForegroundRef.current || AppState.currentState === 'background')
+    ) {
+      return false;
+    }
+    if (options?.requireReady !== false && !webViewReadyRef.current) {
+      return false;
+    }
+    try {
+      webViewRef.current.injectJavaScript(`${script} true;`);
+      return true;
+    } catch (_e) {
+      /* WebView may have been disposed */
+      return false;
+    }
+  }, []);
   const chartSymbolHeaderHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const positionStopDragMoveFrameRef = useRef<number | null>(null);
   const pendingPositionStopDragMoveRef = useRef<{
@@ -4076,21 +4214,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    if (!isAppForegroundRef.current || AppState.currentState === 'background') {
+      return;
+    }
+
     lastChartViewportSizeRef.current = pending;
     chartSurfaceNeedsForcedResizeRef.current = false;
 
     // Ask the page to resize the chart, if the page has that function yet.
-    try {
-      webViewRef.current?.injectJavaScript(`
-        if (typeof resizeChartViewport === 'function') {
-          resizeChartViewport(${pending.width}, ${pending.height});
-        }
-        true;
-      `);
-    } catch (_e) {
-      /* WebView may have been disposed */
-    }
-  }, []);
+    injectChartScript(`
+      if (typeof resizeChartViewport === 'function') {
+        resizeChartViewport(${pending.width}, ${pending.height});
+      }
+    `, { requireReady: false });
+  }, [injectChartScript]);
 
   // Asks the page to fully rebuild its drawing surface at this size. Used when a resize was not
   // enough (for example after the chart was hidden).
@@ -4106,15 +4243,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
-    webViewRef.current.injectJavaScript(`
+    injectChartScript(`
       try {
         if (typeof recoverChartSurface === 'function') {
           recoverChartSurface(${nextWidth}, ${nextHeight});
         }
       } catch (_) {}
-      true;
-    `);
-  }, []);
+    `, { requireReady: false });
+  }, [injectChartScript]);
 
   // Plans a resize of the chart page. Sizes from many layout events are collected and only the
   // last one is sent.
@@ -4627,18 +4763,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
 
     const unregisterProbe = registerChartWebViewMemoryProbe(() => {
-      if (webViewRef.current) {
-        webViewRef.current.injectJavaScript(`
-          if (typeof window.postRtx5ChartWebViewMemoryStats === "function") {
-            window.postRtx5ChartWebViewMemoryStats();
-          }
-          true;
-        `);
-      }
+      injectChartScript(`
+        if (typeof window.postRtx5ChartWebViewMemoryStats === "function") {
+          window.postRtx5ChartWebViewMemoryStats();
+        }
+      `, { requireReady: false });
     });
 
     return unregisterProbe;
-  }, [chartSurfaceReady]);
+  }, [chartSurfaceReady, injectChartScript]);
 
   // Candle data for this symbol and timeframe: history from the server plus live updates. It also
   // gives functions to load older candles (paginate) and to reload, and loading/error flags.
@@ -5358,27 +5491,49 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // the resolved value once real candles exist and hold it steady until the
   // symbol or timeframe changes, so transient per-tick precision can't churn
   // the rebuild signature.
-  const displayDecimalsLatchRef = useRef<{ key: string; value: number; settled: boolean }>({
+  const displayDecimalsLatchRef = useRef<{
+    key: string;
+    value: number;
+    settled: boolean;
+    authoritativeDigits: number | null;
+  }>({
     key: '',
     value: rawDisplayDecimals,
     settled: false,
+    authoritativeDigits: null,
   });
+
+  // Authoritative broker precision (from instrument spec or coherent backend live quote)
+  // must immediately override any earlier heuristic candle-inferred latch when switching symbols
+  // or when instrument metadata finishes loading asynchronously.
+  const authoritativeBrokerDigits =
+    typeof chartInstrumentMeta?.digits === 'number' && Number.isFinite(chartInstrumentMeta.digits)
+      ? chartInstrumentMeta.digits
+      : hasCoherentLiveChartQuote &&
+          chartLiveQuoteDigitsSource === 'backend' &&
+          typeof chartLiveQuote?.digits === 'number' &&
+          Number.isFinite(chartLiveQuote.digits)
+        ? chartLiveQuote.digits
+        : null;
 
   // Precision belongs to the authenticated broker/account as well as the
   // symbol. The same symbol can legitimately use different digits elsewhere.
   const displayDecimalsKey =
     `${chartMarketDataCacheNamespace}::${chartSymbol}::${chartTimeframe}`;
 
-  // New chart, or not settled yet: take the newest value. Once candles exist the value is frozen
-  // until the chart changes.
+  // New chart, not settled yet, or authoritative broker digits arrived/changed: take the newest
+  // value. Once real candles exist without authoritative digits, hold steady to prevent per-tick jitter.
   if (
     displayDecimalsLatchRef.current.key !== displayDecimalsKey ||
-    !displayDecimalsLatchRef.current.settled
+    !displayDecimalsLatchRef.current.settled ||
+    (authoritativeBrokerDigits !== null &&
+      displayDecimalsLatchRef.current.authoritativeDigits !== authoritativeBrokerDigits)
   ) {
     displayDecimalsLatchRef.current = {
       key: displayDecimalsKey,
       value: rawDisplayDecimals,
-      settled: sanitizedBackendCandles.length > 0,
+      settled: sanitizedBackendCandles.length > 0 || authoritativeBrokerDigits !== null,
+      authoritativeDigits: authoritativeBrokerDigits,
     };
   }
 
@@ -6010,27 +6165,30 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [chartPendingOffset, roundTradePrice, displayDecimals, chartProtectionTickSize, chartInstrumentMeta?.stopsLevel],
   );
 
-  // Runs a piece of JavaScript inside the chart page. Guards readiness/foreground state and wraps
-  // in try/catch so hidden/disposed WebViews are never flooded or crashed.
-  const injectChartScript = useCallback((
-    script: string,
-    options?: { bypassForegroundGuard?: boolean; requireReady?: boolean },
-  ) => {
-    if (!webViewRef.current) {
-      return;
-    }
-    if (!options?.bypassForegroundGuard && !isAppForegroundRef.current) {
-      return;
-    }
-    if (options?.requireReady !== false && !webViewReadyRef.current) {
+  // Lazy-inject ENHANCED_DRAWING_TOOLS_JS on demand when the initial HTML omitted it under
+  // memory conservation, before opening Drawing Tools, selecting any tool, or restoring drawings.
+  const ensureChartDrawingToolsLoaded = useCallback(() => {
+    if (
+      !chartPayloadDeferredDrawingToolsRef.current ||
+      chartDrawingToolsInjectedRef.current ||
+      !webViewRef.current ||
+      !webViewReadyRef.current ||
+      !isAppForegroundRef.current
+    ) {
       return;
     }
     try {
-      webViewRef.current.injectJavaScript(`${script} true;`);
-    } catch (_e) {
-      /* WebView may have been disposed */
-    }
-  }, []);
+      const drawingToolsJs = getLazyChartDrawingToolsJs();
+      if (
+        injectChartScript(
+          `if (typeof window.DrawingToolsManager !== 'function') {\n${drawingToolsJs}\n}\nif (typeof window.ensureDrawingToolsManagerInitialized === 'function') { window.ensureDrawingToolsManagerInitialized(); }`,
+        )
+      ) {
+        chartDrawingToolsInjectedRef.current = true;
+        cachedLazyChartDrawingToolsJs = null;
+      }
+    } catch (_dtLazyInjectErr) { }
+  }, [injectChartScript]);
 
   // The user saved new text in the "edit text" popup: close it and give the text to the drawing on
   // the chart page.
@@ -6115,8 +6273,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // Store the tool and send it to the chart page.
     setActiveTool(tool);
     setChartDrawingInputActive(nextDrawingInputActive);
+    if (tool !== CHART_NO_DRAWING_TOOL) {
+      ensureChartDrawingToolsLoaded();
+    }
     injectChartScript(`setDrawingTool(${JSON.stringify(tool)}, { startDrawing: ${nextDrawingInputActive} });`);
-  }, [chartLockAll, chartWindows.activePane.id, closeChartTapMenu, injectChartScript, setChartDrawingInputActive]);
+  }, [chartLockAll, chartWindows.activePane.id, closeChartTapMenu, ensureChartDrawingToolsLoaded, injectChartScript, setChartDrawingInputActive]);
 
   // The Area chart turns the crosshair on by itself (it is meant for reading prices). These refs
   // remember the last state, and a pane that still waits to get the crosshair.
@@ -6262,14 +6423,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
-    // Single chart: clear the saved list and the page.
-    setChartDrawingRecordsForSymbol(chartSymbol, []);
+    // Single chart: clear only drawings scoped to the active (symbol, timeframe)
+    // so drawings created on other timeframes for this symbol are preserved.
+    const remainingDrawings = persistedChartDrawingRecords.filter(
+      (record) => !isChartDrawingForWindowContext(record, chartSymbol, chartTimeframe),
+    );
+    setChartDrawingRecordsForSymbol(chartSymbol, remainingDrawings);
     injectChartScript('clearDrawings();');
   }, [
     applyChartWindowDrawingHistoryAction,
     chartSymbol,
+    chartTimeframe,
     closeChartTapMenu,
     injectChartScript,
+    persistedChartDrawingRecords,
     setChartDrawingInputActive,
     setChartDrawingRecordsForSymbol,
   ]);
@@ -7711,22 +7878,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         setChartTradeSlEnabled(brokerSl > 0);
         setChartTradeTpPrice(brokerTp);
         setChartTradeTpEnabled(brokerTp > 0);
-        if (webViewRef.current) {
-          try {
-            webViewRef.current.injectJavaScript(`
-              if (typeof window.revertOverlayPositionStopDragLine === 'function') {
-                window.revertOverlayPositionStopDragLine(${JSON.stringify(buildChartPositionStopDragKey(position.id, 'sl'))}, ${brokerSl});
-                window.revertOverlayPositionStopDragLine(${JSON.stringify(buildChartPositionStopDragKey(position.id, 'tp'))}, ${brokerTp});
-              }
-              true;
-            `);
-          } catch (_e) { }
-        }
+        injectChartScript(`
+          if (typeof window.revertOverlayPositionStopDragLine === 'function') {
+            window.revertOverlayPositionStopDragLine(${JSON.stringify(buildChartPositionStopDragKey(position.id, 'sl'))}, ${brokerSl});
+            window.revertOverlayPositionStopDragLine(${JSON.stringify(buildChartPositionStopDragKey(position.id, 'tp'))}, ${brokerTp});
+          }
+        `);
       }
 
       return accepted;
     },
-    [chartTradeOrderType, commitChartPositionStopLevels, roundTradePrice],
+    [chartTradeOrderType, commitChartPositionStopLevels, injectChartScript, roundTradePrice],
   );
 
   // The "add SL/TP" button in the trade sheet: turn on both SL and TP lines.
@@ -9898,17 +10060,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const brokerLevel = latestPosition
       ? (Number(target.kind === 'sl' ? latestPosition.sl : latestPosition.tp) || 0)
       : 0;
-    try {
-      webViewRef.current.injectJavaScript(`
-        if (typeof window.revertOverlayPositionStopDragLine === 'function') {
-          window.revertOverlayPositionStopDragLine(${JSON.stringify(dragKey)}, ${brokerLevel});
-        }
-        true;
-      `);
-    } catch (_e) {
-      /* WebView may have been disposed */
-    }
-  }, []);
+    injectChartScript(`
+      if (typeof window.revertOverlayPositionStopDragLine === 'function') {
+        window.revertOverlayPositionStopDragLine(${JSON.stringify(dragKey)}, ${brokerLevel});
+      }
+    `);
+  }, [injectChartScript]);
 
   // The user let go of an open position's SL or TP line after dragging it. Sends the new level to
   // the server; the other level stays as it is.
@@ -11126,12 +11283,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Bar Replay bridge: isolates WebView streaming, simulated overlays, ephemeral drawings,
   // mid-replay timeframe switching, and clean live-chart restoration on exit.
   const injectReplayBridgeJs = useCallback((script: string) => {
-    try {
-      webViewRef.current?.injectJavaScript(script);
-    } catch {
-      // WebView may be unmounted or reloading.
-    }
-  }, []);
+    injectChartScript(script);
+  }, [injectChartScript]);
 
   const syncTimeframeFromReplay = useCallback(
     (nextTf: string) => {
@@ -11214,7 +11367,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // Run a small script inside the WebView: publish the drawings, then always post the
     // "DRAWINGS_SYNCED_FOR_OBJECTS" message back with the same number.
-    webViewRef.current.injectJavaScript(`
+    const didInjectObjectsSync = injectChartScript(`
       try {
         if (typeof publishSerializedDrawings === 'function') {
           publishSerializedDrawings();
@@ -11227,8 +11380,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           }));
         }
       }
-      true;
     `);
+    if (!didInjectObjectsSync) {
+      pendingObjectsDrawingSyncRef.current = null;
+      return false;
+    }
 
     // Safety net: if the WebView does not answer within 700 ms, continue anyway, so the Objects
     // page never waits forever.
@@ -12782,6 +12938,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const handleOpenDrawingTools = useCallback((
     confirmation: ChartWindowToolbarTargetConfirmation,
   ) => {
+    ensureChartDrawingToolsLoaded();
     chartDrawingToolOwnerPaneIdRef.current =
       resolveChartWindowCommandOwnerPaneId(confirmation);
     runImmediateAction('chart.drawingTools.open', () => {
@@ -12819,6 +12976,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     closeChartTapMenu,
     drawingToolsActionSheetConfig,
     drawingToolsVisualKey,
+    ensureChartDrawingToolsLoaded,
     scheduleChartActionSheetContextReset,
     showChartActionSheet,
   ]);
@@ -13004,7 +13162,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         ? [{
           label: t(chartViewportShowDrawingToolbar ? 'Hide Drawing Tools' : 'Show Drawing Tools'),
           icon: <Ionicons name={chartViewportShowDrawingToolbar ? 'eye-off-outline' : 'pencil-outline'} size={20} color={TEXT_MUTED} />,
-          onPress: () => setChartViewportShowDrawingToolbar(!chartViewportShowDrawingToolbar),
+          onPress: () => {
+            if (!chartViewportShowDrawingToolbar) {
+              ensureChartDrawingToolsLoaded();
+            }
+            setChartViewportShowDrawingToolbar(!chartViewportShowDrawingToolbar);
+          },
         }]
         : []),
 
@@ -13924,6 +14087,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     };
 
+    let deferredAndroidCacheClearTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearDeferredAndroidCacheClear = () => {
+      if (deferredAndroidCacheClearTimer !== null) {
+        clearTimeout(deferredAndroidCacheClearTimer);
+        deferredAndroidCacheClearTimer = null;
+      }
+    };
+
     const trimWebViewMemoryInternal = (
       aggressive = false,
       options?: { skipWebViewInject?: boolean },
@@ -13938,7 +14109,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         }
       }
       pruneChartWindowDrawingHistories(true);
-      if (options?.skipWebViewInject) {
+      if (options?.skipWebViewInject || AppState.currentState === 'background') {
         return;
       }
       const nowMs = Date.now();
@@ -13960,7 +14131,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             }
           ` : ''}
           if (typeof window.trimChartMemoryForBackground === 'function') {
-            window.trimChartMemoryForBackground(${aggressive ? 'true' : 'false'});
+            window.trimChartMemoryForBackground(${aggressive ? 'true' : 'false'}, ${shouldConserveDeviceMemory() ? 'true' : 'false'});
           }
           ${restoreActiveAfterTrim ? `
             if (typeof window.setChartRuntimeActive === 'function') {
@@ -13971,15 +14142,31 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         `);
       } catch (_trimError) { }
       if (aggressive && Platform.OS === 'android') {
-        try {
-          (webViewRef.current as { clearCache?: (includeDiskFiles: boolean) => void } | null)?.clearCache?.(true);
-        } catch (_clearCacheError) { }
+        clearDeferredAndroidCacheClear();
+        deferredAndroidCacheClearTimer = setTimeout(() => {
+          deferredAndroidCacheClearTimer = null;
+          if (!isAppForegroundRef.current || AppState.currentState !== 'active') {
+            return;
+          }
+          try {
+            (webViewRef.current as { clearCache?: (includeDiskFiles: boolean) => void } | null)?.clearCache?.(true);
+          } catch (_clearCacheError) { }
+        }, 0);
       }
     };
-    const trimIosWebViewMemory = () =>
+    const trimIosWebViewMemory = () => {
+      if (
+        shouldConserveDeviceMemory() &&
+        !isScreenFocusedRef.current &&
+        !isChartRouteActiveRef.current
+      ) {
+        evictChartWebViewForMemoryRef.current();
+        return;
+      }
       trimWebViewMemoryInternal(true, {
-        skipWebViewInject: Platform.OS === 'ios' && AppState.currentState !== 'active',
+        skipWebViewInject: AppState.currentState !== 'active',
       });
+    };
     trimChartWebViewMemoryRef.current = (aggressive = false) => trimWebViewMemoryInternal(aggressive);
 
     let cancelIdleAndroidCanvasRestore: (() => void) | null = null;
@@ -13999,10 +14186,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         wasBackgrounded = true;
         clearDeferredForegroundOverlayRefresh();
         clearIdleAndroidCanvasRestore();
+        clearDeferredAndroidCacheClear();
         if (state === 'background') {
-          // On true iOS background, skip waking WKWebView XPC: the in-document
-          // visibilitychange/pagehide listener trims natively with zero IPC.
-          trimWebViewMemoryInternal(true, { skipWebViewInject: Platform.OS === 'ios' });
+          // On true background (both iOS and Android), skip synchronous WebView
+          // bridge IPC and disk-cache clearing during pause/suspension: the
+          // in-document visibilitychange/pagehide listener trims natively with
+          // zero UI-thread stall.
+          trimWebViewMemoryInternal(true, { skipWebViewInject: true });
         }
         return;
       }
@@ -14038,14 +14228,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             if (!isAppForegroundRef.current || !webViewReadyRef.current || shouldConserveDeviceMemory()) {
               return;
             }
-            try {
-              webViewRef.current?.injectJavaScript(`
-                if (typeof window.restoreHiddenAndroidChartCanvases === 'function') {
-                  window.restoreHiddenAndroidChartCanvases();
-                }
-                true;
-              `);
-            } catch (_restoreErr) { }
+            injectChartScript(`
+              if (typeof window.restoreHiddenAndroidChartCanvases === 'function') {
+                window.restoreHiddenAndroidChartCanvases();
+              }
+            `);
           },
           { delayMs: 400, timeoutMs: 1200 },
         );
@@ -14072,6 +14259,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             },
           };
         }
+        if (
+          reason === 'memoryWarning' &&
+          shouldConserveDeviceMemory() &&
+          !isScreenFocusedRef.current &&
+          !isChartRouteActiveRef.current
+        ) {
+          evictChartWebViewForMemoryRef.current();
+          return;
+        }
         trimWebViewMemoryInternal(
           (reason as string) === 'tradeClose'
             ? false
@@ -14080,9 +14276,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
               : !isScreenFocusedRef.current,
           {
             skipWebViewInject:
-              Platform.OS === 'ios' &&
-              (reason === 'background' ||
-                (reason === 'memoryWarning' && AppState.currentState !== 'active')),
+              reason === 'background' ||
+              AppState.currentState !== 'active',
           },
         );
       }
@@ -14091,6 +14286,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     return () => {
       clearDeferredForegroundOverlayRefresh();
       clearIdleAndroidCanvasRestore();
+      clearDeferredAndroidCacheClear();
       subscription.remove();
       memoryWarningSub?.remove();
       unsubscribeMemoryPressure();
@@ -14099,9 +14295,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
   // Trim non-active WebView snapshots, magnifier backing store, and redo stacks whenever the user
   // leaves the Chart tab so inactive chart memory is reclaimed immediately on both iOS and Android,
-  // while keeping the active symbol/timeframe intact for instant tab return.
+  // while keeping the active symbol/timeframe intact for instant tab return. On iOS, also collapse
+  // hidden chart canvases after a short 3s blur debounce so fast tab flips stay instant while
+  // longer stays on other tabs release GPU/IOSurface backing memory.
   const wasChartFocusedForTrimRef = useRef(isScreenFocused);
+  const iosBlurCanvasCollapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
+    if (iosBlurCanvasCollapseTimerRef.current !== null) {
+      clearTimeout(iosBlurCanvasCollapseTimerRef.current);
+      iosBlurCanvasCollapseTimerRef.current = null;
+    }
     if (wasChartFocusedForTrimRef.current && !isScreenFocused) {
       if (deferredForegroundOverlayRefreshTimerRef.current !== null) {
         clearTimeout(deferredForegroundOverlayRefreshTimerRef.current);
@@ -14109,8 +14312,30 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
       trimChartWebViewMemoryRef.current(false);
     }
+    if (Platform.OS === 'ios' && !isScreenFocused && chartSurfaceReady && !isWebViewCurrentlyEvicted) {
+      iosBlurCanvasCollapseTimerRef.current = setTimeout(() => {
+        iosBlurCanvasCollapseTimerRef.current = null;
+        if (isScreenFocusedRef.current || !isAppForegroundRef.current || !webViewReadyRef.current) {
+          return;
+        }
+        injectChartScript(`
+          if (typeof window.setChartRuntimeActive === 'function') {
+            window.setChartRuntimeActive(false);
+          }
+          if (typeof window.collapseHiddenAndroidChartCanvases === 'function') {
+            window.collapseHiddenAndroidChartCanvases();
+          }
+        `);
+      }, 3_000);
+    }
     wasChartFocusedForTrimRef.current = isScreenFocused;
-  }, [isScreenFocused]);
+    return () => {
+      if (iosBlurCanvasCollapseTimerRef.current !== null) {
+        clearTimeout(iosBlurCanvasCollapseTimerRef.current);
+        iosBlurCanvasCollapseTimerRef.current = null;
+      }
+    };
+  }, [chartSurfaceReady, isScreenFocused, isWebViewCurrentlyEvicted]);
 
   // While the app is in the background its live prices are paused, so the candles of that time
   // are missing when the user comes back and the chart shows a hole. After a real absence, reload
@@ -14962,8 +15187,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     lastInjectedLiveQuoteSignatureRef.current = '';
     const requestedContextSig = dataContextSig?.trim() ?? '';
     const revision = livePaintRevisionRef.current + 1;
-    try {
-      webViewRef.current?.injectJavaScript(`
+    if (
+      injectChartScript(`
         try {
           if (
             ${JSON.stringify(requestedContextSig)} &&
@@ -14978,14 +15203,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             setLivePriceLine(null);
           }
         } catch (_) {}
-        true;
-      `);
-
+      `, { requireReady: false })
+    ) {
       livePaintRevisionRef.current = revision;
-    } catch (_e) {
-      /* WebView may have been disposed */
     }
-  }, []);
+  }, [injectChartScript]);
 
   // Forgets everything we know about what the chart page has drawn. Used when the WebView is lost
   // or rebuilt, so the next push sends everything again.
@@ -15057,8 +15279,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       console.log(`[CHART WEBVIEW] ${platformName} render process terminated.`);
     }
 
-    // Forget the old page and mark the WebView as not ready.
+    // Forget the old page and mark the WebView as not ready. Release any retained HTML payload so
+    // a backgrounded/deferred recovery never pins ~1.5 MB while waiting to remount.
     resetChartBridgeState();
+    mountedChartWebViewPayloadRef.current = null;
+    cachedChartWebViewPayload = null;
+    cachedLazyChartDrawingToolsJs = null;
+    chartDrawingToolsInjectedRef.current = false;
     chartSurfaceNeedsForcedResizeRef.current = true;
     setWebViewReady(false);
 
@@ -15132,6 +15359,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     lastRecoveredChartWebViewGenerationRef.current = failedGeneration;
     resetChartBridgeState();
+    mountedChartWebViewPayloadRef.current = null;
+    cachedChartWebViewPayload = null;
+    cachedLazyChartDrawingToolsJs = null;
+    chartDrawingToolsInjectedRef.current = false;
     setWebViewReady(false);
 
     // Same rule as above: rebuild only while the chart is visible.
@@ -15158,27 +15389,87 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartWebViewGeneration((generation) => generation + 1);
   }, [isAppForeground, isScreenFocused]);
 
-  // Immediately restore any collapsed 1x1 hidden Android chart canvas as soon as Chart
-  // gains focus (without waiting for deferred runtime activation).
+  // Evict the hidden Chart WebView completely on memory-conserving devices (after 45s away from
+  // Chart or immediately on memoryWarning) so the OS reclaims the entire WebContent/GPU process,
+  // while preserving symbol/timeframe/viewport in Hermes so refocusing Chart remounts cleanly.
+  evictChartWebViewForMemoryRef.current = () => {
+    if (!chartSurfaceReady || chartWebViewEvictedRef.current) {
+      return;
+    }
+    if (isScreenFocusedRef.current || isChartRouteActiveRef.current) {
+      return;
+    }
+    paintedChartContextLruRef.current.clear();
+    cancelPendingChartContextActivation();
+    pendingChartWebViewRecoveryRef.current = false;
+    resetChartBridgeState();
+    webViewReadyRef.current = false;
+    setWebViewReady(false);
+    mountedChartWebViewPayloadRef.current = null;
+    cachedChartWebViewPayload = null;
+    cachedLazyChartDrawingToolsJs = null;
+    chartDrawingToolsInjectedRef.current = false;
+    chartWebViewEvictedRef.current = true;
+    setChartWebViewEvicted(true);
+  };
+
+  useEffect(() => {
+    if ((isChartRouteActive || isScreenFocused) && chartWebViewEvicted) {
+      chartWebViewEvictedRef.current = false;
+      setChartWebViewEvicted(false);
+      return undefined;
+    }
+    if (
+      !conserveDeviceMemory ||
+      !chartSurfaceReady ||
+      chartWebViewEvicted ||
+      isChartRouteActive ||
+      isScreenFocused
+    ) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      if (
+        shouldConserveDeviceMemory() &&
+        !isScreenFocusedRef.current &&
+        !isChartRouteActiveRef.current
+      ) {
+        evictChartWebViewForMemoryRef.current();
+      }
+    }, 45_000);
+    return () => clearTimeout(timer);
+  }, [chartSurfaceReady, chartWebViewEvicted, conserveDeviceMemory, isChartRouteActive, isScreenFocused]);
+
+  // Propagate runtime memory-conservation transitions (e.g. async RAM probe or memoryWarning)
+  // into an already-mounted WebView so it caps DPR <= 1.5 and drops context snapshot caches.
+  useEffect(() => {
+    if (!conserveDeviceMemory || !webViewReady || !isAppForeground || isWebViewCurrentlyEvicted) {
+      return;
+    }
+    injectChartScript(`
+      if (typeof window.setChartConserveMemory === 'function') {
+        window.setChartConserveMemory(true);
+      }
+    `);
+  }, [conserveDeviceMemory, injectChartScript, isAppForeground, isWebViewCurrentlyEvicted, webViewReady]);
+
+  // Immediately restore any collapsed 1x1 hidden chart canvas as soon as Chart
+  // gains focus on iOS or Android (without waiting for deferred runtime activation).
   useEffect(() => {
     if (
-      Platform.OS !== 'android'
-      || !isScreenFocused
+      !isScreenFocused
       || !isAppForeground
       || !webViewReady
     ) {
       return;
     }
 
-    try {
-      webViewRef.current?.injectJavaScript(`
-        if (typeof window.restoreHiddenAndroidChartCanvases === 'function') {
-          window.restoreHiddenAndroidChartCanvases();
-        }
-        true;
-      `);
-    } catch (_restoreFocusErr) { }
-  }, [isAppForeground, isScreenFocused, webViewReady]);
+    injectChartScript(`
+      if (typeof window.restoreHiddenAndroidChartCanvases === 'function') {
+        window.restoreHiddenAndroidChartCanvases();
+      }
+    `);
+  }, [injectChartScript, isAppForeground, isScreenFocused, webViewReady]);
 
   // Bumped when a Quotes ActionSheet prefetch finishes writing real backend candles
   // for this exact (symbol, timeframe) while the hidden Chart still has no painted
@@ -15217,21 +15508,26 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
+      if (chartWebViewEvictedRef.current) {
+        if (getChartSurfacePrewarmRequest()?.immediate === true || !shouldConserveDeviceMemory()) {
+          chartWebViewEvictedRef.current = false;
+          setChartWebViewEvicted(false);
+        }
+        return;
+      }
+
       if (pendingChartWebViewRecoveryRef.current) {
         pendingChartWebViewRecoveryRef.current = false;
         setChartWebViewGeneration((generation) => generation + 1);
         return;
       }
 
-      if (Platform.OS === 'android' && webViewReadyRef.current && webViewRef.current) {
-        try {
-          webViewRef.current.injectJavaScript(`
-            if (typeof window.restoreHiddenAndroidChartCanvases === 'function') {
-              window.restoreHiddenAndroidChartCanvases();
-            }
-            true;
-          `);
-        } catch (_restorePrewarmErr) { }
+      if (webViewReadyRef.current && webViewRef.current) {
+        injectChartScript(`
+          if (typeof window.restoreHiddenAndroidChartCanvases === 'function') {
+            window.restoreHiddenAndroidChartCanvases();
+          }
+        `);
       }
 
       tryPrepaintHiddenQuotesPreviewRef.current();
@@ -15642,7 +15938,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // Run a small script inside the WebView. It shows the cached candles and answers with a
     // "context activated" message. If the WebView page has no such function (an older page), it
     // answers at once with "not found" (hit = false).
-    webViewRef.current.injectJavaScript(`
+    const didInjectWarmSwitch = injectChartScript(`
         if (typeof window.activateCachedChartContext === 'function') {
           window.activateCachedChartContext(
             ${JSON.stringify(targetDataContextSig)},
@@ -15663,8 +15959,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             hit: false
           }));
         }
-        true;
-      `);
+      `, { requireReady: false });
+    if (!didInjectWarmSwitch) {
+      commitFallback();
+    }
 
     // Sending failed (for example the WebView was just closed): fall back right away.
   } catch (_activationInjectError) {
@@ -15859,9 +16157,8 @@ useEffect(() => {
     dataContextSig: string,
     history: ReturnType<typeof sanitizeCandlesForChart>,
   ) => {
-    const webView = webViewRef.current;
-    if (!webView) return;
-    webView.injectJavaScript(`
+    if (
+      !injectChartScript(`
         if (typeof window.cacheChartContextSnapshot === 'function') {
           window.cacheChartContextSnapshot(
             ${JSON.stringify(dataContextSig)},
@@ -15869,8 +16166,10 @@ useEffect(() => {
             ${JSON.stringify(buildMappedDataRef.current(history))}
           );
         }
-        true;
-      `);
+      `)
+    ) {
+      return;
+    }
 
     // Same bookkeeping as a painted context. If the WebView could not store it, the switch
     // gets a cache miss and simply loads the timeframe the normal way.
@@ -16204,7 +16503,7 @@ const tryPrepaintHiddenQuotesPreview = useCallback(() => {
   };
 
   try {
-    webViewRef.current.injectJavaScript(`
+    const didInjectPreview = injectChartScript(`
       if (typeof window.restoreHiddenAndroidChartCanvases === 'function') {
         window.restoreHiddenAndroidChartCanvases();
       }
@@ -16224,8 +16523,14 @@ const tryPrepaintHiddenQuotesPreview = useCallback(() => {
           );
         }
       }
-      true;
     `);
+    if (!didInjectPreview) {
+      clearTimeout(timeout);
+      if (hiddenQuotesPreviewRef.current?.requestId === requestId) {
+        hiddenQuotesPreviewRef.current = null;
+      }
+      return;
+    }
     livePaintRevisionRef.current = previewLiveRevision;
   } catch (_hiddenPreviewInjectErr) {
     clearTimeout(timeout);
@@ -16541,27 +16846,22 @@ useEffect(() => {
   }
   lastCountdownRuntimeActiveRef.current = chartRuntimeActive;
 
-  try {
-    // Tell the WebView the timeframe; whether the countdown is shown (live price line on, not
-    // Renko); and whether it ticks (chart in use, market open, a live price is known).
-    webViewRef.current.injectJavaScript(`
-        if (typeof setCandleCountdownTimeframe === 'function') {
-          setCandleCountdownTimeframe(
-            ${JSON.stringify(chartTimeframe)},
-            ${JSON.stringify(chartDataContextSig)}
-          );
-        }
-        if (typeof setCandleCountdownActive === 'function') {
-          setCandleCountdownActive(${chartDisplay.showLivePriceLine && chartType !== 'renko'});
-        }
-        if (typeof setCandleCountdownLiveDataActive === 'function') {
-          setCandleCountdownLiveDataActive(${chartRuntimeActive && chartDisplay.showLivePriceLine && !isChartMarketClosed && hasLiveChartQuote && chartType !== 'renko'});
-        }
-        true;
-      `);
-  } catch (_e) {
-    /* WebView may have been disposed */
-  }
+  // Tell the WebView the timeframe; whether the countdown is shown (live price line on, not
+  // Renko); and whether it ticks (chart in use, market open, a live price is known).
+  injectChartScript(`
+      if (typeof setCandleCountdownTimeframe === 'function') {
+        setCandleCountdownTimeframe(
+          ${JSON.stringify(chartTimeframe)},
+          ${JSON.stringify(chartDataContextSig)}
+        );
+      }
+      if (typeof setCandleCountdownActive === 'function') {
+        setCandleCountdownActive(${chartDisplay.showLivePriceLine && chartType !== 'renko'});
+      }
+      if (typeof setCandleCountdownLiveDataActive === 'function') {
+        setCandleCountdownLiveDataActive(${chartRuntimeActive && chartDisplay.showLivePriceLine && !isChartMarketClosed && hasLiveChartQuote && chartType !== 'renko'});
+      }
+    `);
 }, [
   chartDataContextSig,
   chartDisplay.showLivePriceLine,
@@ -16570,6 +16870,7 @@ useEffect(() => {
   chartType,
   chartWebViewGeneration,
   hasLiveChartQuote,
+  injectChartScript,
   isAppForeground,
   isChartMarketClosed,
   webViewReady,
@@ -16589,20 +16890,18 @@ useEffect(() => {
   const syncRuntime = (state: AppStateStatus, isInitialSync = false) => {
     if (disposed) return;
     if (!isInitialSync && Platform.OS === 'ios' && state === 'inactive') return;
-    // On true iOS background, skip waking WKWebView XPC: ChartWebViewHtml's native
-    // visibilitychange/pagehide handlers already pause timers and trim memory with zero IPC.
-    if (Platform.OS === 'ios' && state === 'background') return;
+    // On true background (both iOS and Android), skip WebView bridge IPC during
+    // pause/suspension: ChartWebViewHtml's native visibilitychange/pagehide
+    // handlers already pause timers and trim memory with zero UI-thread stall.
+    if (state === 'background') return;
     const foregroundState =
       state == null ||
       state === 'active' ||
       (Platform.OS === 'ios' && state === 'inactive');
     const active = chartRuntimeActive && foregroundState;
-    try {
-      webView.injectJavaScript(`
-          if (typeof setChartRuntimeActive === 'function') setChartRuntimeActive(${active});
-          true;
-        `);
-    } catch (_error) { /* The retained WebView may have been disposed. */ }
+    injectChartScript(`
+        if (typeof setChartRuntimeActive === 'function') setChartRuntimeActive(${active});
+      `);
   };
 
   // Send it now, and again every time the app goes to the background or comes back.
@@ -16613,17 +16912,11 @@ useEffect(() => {
   return () => {
     disposed = true;
     subscription.remove();
-    if (Platform.OS === 'ios' && !isAppForegroundRef.current) {
-      return;
-    }
-    try {
-      webView.injectJavaScript(`
-          if (typeof setChartRuntimeActive === 'function') setChartRuntimeActive(false);
-          true;
-        `);
-    } catch (_error) { /* The retained WebView may have been disposed. */ }
+    injectChartScript(`
+        if (typeof setChartRuntimeActive === 'function') setChartRuntimeActive(false);
+      `);
   };
-}, [chartRuntimeActive, chartWebViewGeneration, webViewReady]);
+}, [chartRuntimeActive, chartWebViewGeneration, injectChartScript, webViewReady]);
 
 // Builds the whole chart in the WebView with one initChart call: options, chart type, all
 // candles, price decimals and the volume pane flag. With force = true it is sent even if the
@@ -16696,7 +16989,7 @@ const sendInit = useCallback((force: boolean = false) => {
 
   try {
     // Send the script to the WebView.
-    webViewRef.current.injectJavaScript(js);
+    if (!injectChartScript(js, { requireReady: false })) return;
 
     // The chart was built from live prices only (no history yet). Remember it, so the later init
     // with real history is not blocked and the view can be adjusted when history arrives.
@@ -16745,17 +17038,12 @@ useEffect(() => {
     return;
   }
 
-  try {
-    webViewRef.current.injectJavaScript(`
-        if (typeof setDisplayDecimals === 'function') {
-          setDisplayDecimals(${displayDecimals});
-        }
-        true;
-      `);
-  } catch (_e) {
-    /* WebView may have been disposed */
-  }
-}, [chartCanvasReady, chartReadyEpoch, chartRuntimeActive, displayDecimals, isAppForeground]);
+  injectChartScript(`
+      if (typeof setDisplayDecimals === 'function') {
+        setDisplayDecimals(${displayDecimals});
+      }
+    `);
+}, [chartCanvasReady, chartReadyEpoch, chartRuntimeActive, displayDecimals, injectChartScript, isAppForeground]);
 
 // Instantly update the built-in volume layer (tick / real volumes) without
 // re-fetching candle history or rebuilding the chart.
@@ -16770,18 +17058,13 @@ useEffect(() => {
     showRealVolumes,
   };
 
-  try {
-    webViewRef.current.injectJavaScript(`
-        if (typeof setChartVolumeConfig === 'function') {
-          setChartVolumeConfig(${JSON.stringify(nextVolumeConfig)});
-        } else if (typeof setVolumePaneVisible === 'function') {
-          setVolumePaneVisible(${showChartVolumePane});
-        }
-        true;
-      `);
-  } catch (_e) {
-    /* WebView may have been disposed */
-  }
+  injectChartScript(`
+      if (typeof setChartVolumeConfig === 'function') {
+        setChartVolumeConfig(${JSON.stringify(nextVolumeConfig)});
+      } else if (typeof setVolumePaneVisible === 'function') {
+        setVolumePaneVisible(${showChartVolumePane});
+      }
+    `);
 }, [chartCanvasReady, chartReadyEpoch, chartRuntimeActive, isAppForeground, showChartVolumePane, showRealVolumes, showTickVolumes, webViewReady]);
 
 // Live price painter (see the important note below). It listens to live prices ("quotes") and
@@ -16865,7 +17148,7 @@ useEffect(() => {
   // screen). Returns true only when it actually injected updateLiveTick into the WebView.
   const paintCanonicalLiveTick = (allowUnchangedSnapshot = false) => {
     // Never pile up injectJavaScript IPC calls into a suspended background WebView.
-    if (!isAppForegroundRef.current) {
+    if (!isAppForegroundRef.current || AppState.currentState === 'background') {
       return false;
     }
 
@@ -17511,14 +17794,17 @@ useEffect(() => {
       try {
         // Clear the old symbol while new history loads, so stale candles
         // cannot flash under the loader.
-        webViewRef.current.injectJavaScript(`
+        if (
+          !injectChartScript(`
             updateChartData([], {
               resetVisibleRange: true,
               dataContextSig: ${JSON.stringify(chartDataContextSig)},
               paintToken: ${JSON.stringify(emptyPaintToken)}
             });
-            true;
-          `);
+          `)
+        ) {
+          return;
+        }
 
         // No confirmed chart is on screen any more; the WebView now belongs to the new context.
         lastConfirmedChartSurfaceRef.current = null;
@@ -17707,8 +17993,7 @@ useEffect(() => {
         if (!retainPreviousChartSurface) lastConfirmedChartSurfaceRef.current = null;
 
         // Send it.
-        webViewRef.current.injectJavaScript(chartPaintTransaction);
-        didInject = true;
+        didInject = injectChartScript(chartPaintTransaction);
       }
     }
 
@@ -17799,15 +18084,12 @@ useEffect(() => {
   }
   lastInjectedPeriodSeparatorKeyRef.current = nextSeparatorKey;
 
-  try {
-    webViewRef.current.injectJavaScript(`
-        if (typeof setPeriodSeparators === 'function') {
-          setPeriodSeparators(${JSON.stringify(periodSeparatorPayload)}, ${JSON.stringify(periodSeparatorOptions)});
-        }
-        true;
-      `);
-  } catch (_e) { /* WebView may have been disposed */ }
-}, [webViewReady, isAppForeground, chartReadyEpoch, periodSeparatorOptions, periodSeparatorPayload, periodSeparatorPayloadSignature]);
+  injectChartScript(`
+      if (typeof setPeriodSeparators === 'function') {
+        setPeriodSeparators(${JSON.stringify(periodSeparatorPayload)}, ${JSON.stringify(periodSeparatorOptions)});
+      }
+    `);
+}, [webViewReady, isAppForeground, chartReadyEpoch, injectChartScript, periodSeparatorOptions, periodSeparatorPayload, periodSeparatorPayloadSignature]);
 
 // Show or hide the "last price" line (a thin line at the forming candle's close, blue or red by
 // candle direction), following the chart display setting.
@@ -17817,19 +18099,14 @@ useEffect(() => {
     return;
   }
 
-  try {
-    webViewRef.current.injectJavaScript(`
-        try {
-          if (typeof setLastPriceLineVisible === 'function') {
-            setLastPriceLineVisible(${chartDisplay.showLastPriceLine});
-          }
-        } catch (_) {}
-        true;
-      `);
-  } catch (_e) {
-    /* WebView may have been disposed */
-  }
-}, [chartCanvasReady, chartDisplay.showLastPriceLine, chartReadyEpoch, chartRuntimeActive, isAppForeground]);
+  injectChartScript(`
+      try {
+        if (typeof setLastPriceLineVisible === 'function') {
+          setLastPriceLineVisible(${chartDisplay.showLastPriceLine});
+        }
+      } catch (_) {}
+    `);
+}, [chartCanvasReady, chartDisplay.showLastPriceLine, chartReadyEpoch, chartRuntimeActive, injectChartScript, isAppForeground]);
 
 // Watchdog (a repeating safety check while the chart is in use). It resends a chart paint that
 // the WebView never confirmed, rebuilds the chart page when paints keep failing, and resends the
@@ -17858,95 +18135,120 @@ useEffect(() => {
     };
   }
 
-  // Only one watchdog at a time.
-  if (watchdogRef.current) clearInterval(watchdogRef.current);
+  const clearWatchdogTimer = () => {
+    if (watchdogRef.current) {
+      clearInterval(watchdogRef.current);
+      watchdogRef.current = null;
+    }
+  };
 
-  watchdogRef.current = setInterval(() => {
-    // WebView page not loaded yet or app just entered background: skip tick.
-    if (!webViewReady || !isAppForegroundRef.current) {
+  const startWatchdogTimer = () => {
+    clearWatchdogTimer();
+    if (AppState.currentState === 'background') {
       return;
     }
+    watchdogRef.current = setInterval(() => {
+      // WebView page not loaded yet or app just entered background: skip tick.
+      if (!webViewReady || !isAppForegroundRef.current) {
+        return;
+      }
+      if (AppState.currentState === 'background') {
+        return;
+      }
 
-    // True when a paint that makes the chart usable (real history for the current context) has
-    // waited too long for its reply, and the last resend was also long enough ago.
-    const now = Date.now();
-    const pendingPaint = pendingChartDataPaintRef.current;
-    const hasTimedOutCurrentUsablePaint =
-      chartInitializedRef.current
-      && pendingPaint.confirmsUsableChart
-      && pendingPaint.token.length > 0
-      && pendingPaint.dataContextSig === chartDataContextSigRef.current
-      && pendingPaint.startedAt > 0
-      && now - pendingPaint.startedAt >= CHART_WATCHDOG_INTERVAL_MS
-      && (
-        pendingPaint.lastAckRetryAt === 0
-        || now - pendingPaint.lastAckRetryAt >= CHART_WATCHDOG_INTERVAL_MS
-      );
+      // True when a paint that makes the chart usable (real history for the current context) has
+      // waited too long for its reply, and the last resend was also long enough ago.
+      const now = Date.now();
+      const pendingPaint = pendingChartDataPaintRef.current;
+      const hasTimedOutCurrentUsablePaint =
+        chartInitializedRef.current
+        && pendingPaint.confirmsUsableChart
+        && pendingPaint.token.length > 0
+        && pendingPaint.dataContextSig === chartDataContextSigRef.current
+        && pendingPaint.startedAt > 0
+        && now - pendingPaint.startedAt >= CHART_WATCHDOG_INTERVAL_MS
+        && (
+          pendingPaint.lastAckRetryAt === 0
+          || now - pendingPaint.lastAckRetryAt >= CHART_WATCHDOG_INTERVAL_MS
+        );
 
-    // The paint was lost or is stuck.
-    if (hasTimedOutCurrentUsablePaint) {
-      // Resends are left: send the same paint script again.
-      if (
-        pendingPaint.ackRetryCount < CHART_DATA_PAINT_ACK_RETRY_MAX
-        && pendingPaint.retryScript.length > 0
-      ) {
-        try {
-          // Re-run the exact idempotent replacement, not merely its ACK. If
-          // Android silently dropped the original command there is nothing in
-          // the WebView to acknowledge until setData runs successfully.
-          webViewRef.current?.injectJavaScript(pendingPaint.retryScript);
+      // The paint was lost or is stuck.
+      if (hasTimedOutCurrentUsablePaint) {
+        // Resends are left: send the same paint script again.
+        if (
+          pendingPaint.ackRetryCount < CHART_DATA_PAINT_ACK_RETRY_MAX
+          && pendingPaint.retryScript.length > 0
+        ) {
+          try {
+            // Re-run the exact idempotent replacement, not merely its ACK. If
+            // Android silently dropped the original command there is nothing in
+            // the WebView to acknowledge until setData runs successfully.
+            webViewRef.current?.injectJavaScript(pendingPaint.retryScript);
 
-          // Count this resend (only if no newer paint replaced it meanwhile).
-          if (pendingChartDataPaintRef.current.token === pendingPaint.token) {
-            pendingChartDataPaintRef.current = {
-              ...pendingPaint,
-              ackRetryCount: pendingPaint.ackRetryCount + 1,
-              lastAckRetryAt: now,
-            };
+            // Count this resend (only if no newer paint replaced it meanwhile).
+            if (pendingChartDataPaintRef.current.token === pendingPaint.token) {
+              pendingChartDataPaintRef.current = {
+                ...pendingPaint,
+                ackRetryCount: pendingPaint.ackRetryCount + 1,
+                lastAckRetryAt: now,
+              };
+            }
+
+            // Sending failed: still count the try, so the retry limit is reached.
+          } catch (_e) {
+            if (pendingChartDataPaintRef.current.token === pendingPaint.token) {
+              pendingChartDataPaintRef.current = {
+                ...pendingPaint,
+                ackRetryCount: pendingPaint.ackRetryCount + 1,
+                lastAckRetryAt: now,
+              };
+            }
           }
 
-          // Sending failed: still count the try, so the retry limit is reached.
-        } catch (_e) {
-          if (pendingChartDataPaintRef.current.token === pendingPaint.token) {
-            pendingChartDataPaintRef.current = {
-              ...pendingPaint,
-              ackRetryCount: pendingPaint.ackRetryCount + 1,
-              lastAckRetryAt: now,
-            };
-          }
+          return;
         }
+
+        // All resends used up: rebuild the WebView page for this context (developer log first).
+        if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
+          console.log('[CHART WATCHDOG] paint acknowledgement missing, recreating chart surface');
+        }
+
+        // Recreate the chart WebView for this context.
+        recoverChartWebViewAfterPaintStall(
+          pendingPaint.dataContextSig,
+          chartDataContextEpochRef.current.epoch,
+          chartWebViewGeneration,
+        );
 
         return;
       }
 
-      // All resends used up: rebuild the WebView page for this context (developer log first).
-      if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
-        console.log('[CHART WATCHDOG] paint acknowledgement missing, recreating chart surface');
+      // The chart never confirmed that it was built: send the init again (forced).
+      if (!chartInitializedRef.current) {
+        if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
+          console.log('[CHART WATCHDOG] chart not confirmed, re-sending initChart');
+        }
+
+        sendInit(true);
       }
+    }, CHART_WATCHDOG_INTERVAL_MS);
+  };
 
-      // Recreate the chart WebView for this context.
-      recoverChartWebViewAfterPaintStall(
-        pendingPaint.dataContextSig,
-        chartDataContextEpochRef.current.epoch,
-        chartWebViewGeneration,
-      );
+  startWatchdogTimer();
 
-      return;
+  // Synchronously clear watchdog interval from TimingModule on background and recreate on foreground.
+  const appStateSub = AppState.addEventListener('change', (nextState) => {
+    if (nextState === 'background') {
+      clearWatchdogTimer();
+    } else if (nextState === 'active') {
+      startWatchdogTimer();
     }
-
-    // The chart never confirmed that it was built: send the init again (forced).
-    if (!chartInitializedRef.current) {
-      if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
-        console.log('[CHART WATCHDOG] chart not confirmed, re-sending initChart');
-      }
-
-      sendInit(true);
-    }
-  }, CHART_WATCHDOG_INTERVAL_MS);
+  });
 
   // Cleanup: stop the watchdog.
   return () => {
-    if (watchdogRef.current) clearInterval(watchdogRef.current);
+    appStateSub?.remove();
+    clearWatchdogTimer();
   };
 }, [
   chartRuntimeActive,
@@ -18103,14 +18405,10 @@ const overlayMarkers = useMemo(() => {
 // lines, whenever it or the chart changes.
 useEffect(() => {
   if (!chartRuntimeActive || !webViewReady || !chartCanvasReady || !webViewRef.current || !isAppForegroundRef.current) return;
-  try {
-    webViewRef.current.injectJavaScript(
-      `if(typeof setBrokerPriceStep==='function')setBrokerPriceStep(${JSON.stringify(chartProtectionTickSize ?? 0)});true;`,
-    );
-  } catch (_e) {
-    /* WebView may have been disposed */
-  }
-}, [chartCanvasReady, chartProtectionTickSize, chartRuntimeActive, chartWebViewGeneration, chartDataContextSig, isAppForeground, webViewReady]);
+  injectChartScript(
+    `if(typeof setBrokerPriceStep==='function')setBrokerPriceStep(${JSON.stringify(chartProtectionTickSize ?? 0)});`,
+  );
+}, [chartCanvasReady, chartProtectionTickSize, chartRuntimeActive, chartWebViewGeneration, chartDataContextSig, injectChartScript, isAppForeground, webViewReady]);
 
 // A counter that goes up every time the context, chart look or WebView instance changes.
 // Position buttons drawn by an older chart can then be recognized and ignored.
@@ -18136,13 +18434,8 @@ const chartPositionControlScope = useMemo(() => ({
 }), [activeChartSessionCacheNamespace, chartDataContextSig, positionControlGeneration, chartSymbol]);
 
 const injectChartPositionControlsScript = useCallback((script: string) => {
-  if (!webViewRef.current || !isAppForegroundRef.current) return;
-  try {
-    webViewRef.current.injectJavaScript(script);
-  } catch (_e) {
-    /* WebView may have been disposed */
-  }
-}, []);
+  injectChartScript(script);
+}, [injectChartScript]);
 
 const showChartPositionControlsFeedback = useCallback((title: string, message: string) => {
   setTradeFeedback({ visible: true, type: 'error', title, message });
@@ -18655,24 +18948,20 @@ const applyLiveChartTradeOverlayQuote = useCallback((quote: ChartTradeOverlayLiv
     return;
   }
 
-  try {
-    // Send only the new label texts to the WebView.
-    webViewRef.current.injectJavaScript(`
-        if (typeof updateOverlayTradeLabelValues === 'function') {
-          updateOverlayTradeLabelValues(
-            ${JSON.stringify(patches)},
-            ${JSON.stringify(chartDataContextSig)}
-          );
-        }
-        true;
-      `);
-  } catch (_e) {
-    /* WebView may have been disposed */
-  }
+  // Send only the new label texts to the WebView.
+  injectChartScript(`
+      if (typeof updateOverlayTradeLabelValues === 'function') {
+        updateOverlayTradeLabelValues(
+          ${JSON.stringify(patches)},
+          ${JSON.stringify(chartDataContextSig)}
+        );
+      }
+    `);
 }, [
   T.trading.sell.primary,
   chartCanvasReady,
   chartDataContextSig,
+  injectChartScript,
   chartOpenPositionLabelPatchContextKey,
   accountSummary?.currency,
   chartShowOnChart,
@@ -18752,9 +19041,13 @@ useEffect(() => {
     && chartDrawingInputActive
     && isChartDrawingInputTool(bridgedTool);
 
+  if (chartDrawingRecords.length > 0 || bridgedTool !== CHART_NO_DRAWING_TOOL) {
+    ensureChartDrawingToolsLoaded();
+  }
+
   // Tell the WebView the active pane, whether to show drawing descriptions, the full drawings
   // list and the drawing tool to use.
-  webViewRef.current.injectJavaScript(`
+  const didInjectDrawings = injectChartScript(`
       window.__rtx5ChartWindowPaneId = ${JSON.stringify(chartWindows.activePane.id)};
       if (typeof setShowObjectDescriptions === 'function') {
         setShowObjectDescriptions(${chartDisplay.showObjectDescriptions === true});
@@ -18765,11 +19058,12 @@ useEffect(() => {
       if (typeof setDrawingTool === 'function') {
         setDrawingTool(${JSON.stringify(bridgedTool)}, { startDrawing: ${shouldStartDrawing} });
       }
-      true;
     `);
 
   // Remember what was sent and for which chart build.
-  lastInjectedDrawingSyncRef.current = { signature: chartDrawingSignature, epoch: chartReadyEpoch };
+  if (didInjectDrawings) {
+    lastInjectedDrawingSyncRef.current = { signature: chartDrawingSignature, epoch: chartReadyEpoch };
+  }
 }, [
   activeTool,
   chartCanvasReady,
@@ -18780,6 +19074,9 @@ useEffect(() => {
   chartReadyEpoch,
   chartLockAll,
   chartWindows.activePane.id,
+  ensureChartDrawingToolsLoaded,
+  injectChartScript,
+  isAppForeground,
   isScreenFocused,
   preferencesHydrated,
   webViewReady,
@@ -18862,24 +19159,19 @@ useEffect(() => {
     }
 
     if (webViewReady && chartCanvasReady && webViewRef.current && isAppForegroundRef.current) {
-      try {
-        webViewRef.current.injectJavaScript(`
-          if (typeof removeClosedPositionOverlays === 'function') {
-            removeClosedPositionOverlays(
-              ${JSON.stringify(removedIds)},
-              ${JSON.stringify(chartDataContextSigRef.current)}
-            );
-          }
-          true;
-        `);
-      } catch (_e) {
-        /* WebView may have been disposed */
-      }
+      injectChartScript(`
+        if (typeof removeClosedPositionOverlays === 'function') {
+          removeClosedPositionOverlays(
+            ${JSON.stringify(removedIds)},
+            ${JSON.stringify(chartDataContextSigRef.current)}
+          );
+        }
+      `);
     }
   });
 
   return unsubscribe;
-}, [chartCanvasReady, webViewReady]);
+}, [chartCanvasReady, injectChartScript, webViewReady]);
 
 useEffect(() => {
   // Chart not in use, backgrounded, frozen in Bar Replay, or not ready yet.
@@ -18897,12 +19189,7 @@ useEffect(() => {
     (payload.markers?.length ?? 0) + (payload.tradeHistorySegments?.length ?? 0);
 
   const injectOverlay = (payload: typeof overlayPayload) => {
-    if (!webViewRef.current) return;
-    lastChartOverlayInjectAtRef.current = Date.now();
-    lastInjectedOverlayResyncSigRef.current = `${chartDataContextSig}:${chartReadyEpoch}:${overlayGeometrySignature}`;
-    lastInjectedOverlayLabelKeyRef.current = `${chartDataContextSig}:${chartReadyEpoch}:${overlayLabelSignatureRef.current}:${chartOpenPositionLabelPatchContextKeyRef.current}`;
-    lastInjectedOpenPositionLineCountRef.current = countOpenPositionLines(payload);
-    lastInjectedTradeHistoryCountRef.current = countTradeHistoryItems(payload);
+    if (!webViewRef.current || !isAppForegroundRef.current || AppState.currentState === 'background') return;
     const js = `
         if (typeof setChartOverlays === 'function') {
           setChartOverlays(
@@ -18910,19 +19197,42 @@ useEffect(() => {
             ${JSON.stringify(chartDataContextSig)}
           );
         }
-        true;
       `;
 
-    webViewRef.current.injectJavaScript(js);
+    if (injectChartScript(js)) {
+      lastChartOverlayInjectAtRef.current = Date.now();
+      lastInjectedOverlayResyncSigRef.current = `${chartDataContextSig}:${chartReadyEpoch}:${overlayGeometrySignature}`;
+      lastInjectedOverlayLabelKeyRef.current = `${chartDataContextSig}:${chartReadyEpoch}:${overlayLabelSignatureRef.current}:${chartOpenPositionLabelPatchContextKeyRef.current}`;
+      lastInjectedOpenPositionLineCountRef.current = countOpenPositionLines(payload);
+      lastInjectedTradeHistoryCountRef.current = countTradeHistoryItems(payload);
+    }
+  };
+
+  let activeResyncInterval: ReturnType<typeof setInterval> | null = null;
+  let activeResyncFallbackPayload: typeof overlayPayload | null = null;
+  let resyncEffectDisposed = false;
+
+  const stopResyncInterval = () => {
+    if (activeResyncInterval !== null) {
+      clearInterval(activeResyncInterval);
+      activeResyncInterval = null;
+    }
   };
 
   const startResyncInterval = (fallbackPayload: typeof overlayPayload) => {
+    stopResyncInterval();
     const hasOverlayContent =
       (fallbackPayload.priceLines?.length ?? 0) > 0
       || (fallbackPayload.markers?.length ?? 0) > 0
       || (fallbackPayload.tradeHistorySegments?.length ?? 0) > 0;
 
     if (!hasOverlayContent) {
+      activeResyncFallbackPayload = null;
+      return null;
+    }
+
+    activeResyncFallbackPayload = fallbackPayload;
+    if (resyncEffectDisposed || AppState.currentState === 'background') {
       return null;
     }
 
@@ -18945,17 +19255,26 @@ useEffect(() => {
       lastInjectedOverlayResyncSigRef.current = resyncSig;
 
       const payload = overlayPayloadRef.current ?? fallbackPayload;
-      webViewRef.current.injectJavaScript(`
+      injectChartScript(`
           if (typeof setChartOverlays === 'function') {
             setChartOverlays(
               ${JSON.stringify(payload)},
               ${JSON.stringify(chartDataContextSig)}
             );
           }
-          true;
         `);
     }, 30000);
   };
+
+  const overlayResyncAppStateSub = AppState.addEventListener('change', (nextState) => {
+    if (nextState === 'background') {
+      stopResyncInterval();
+    } else if (nextState === 'active' && !resyncEffectDisposed && activeResyncFallbackPayload) {
+      activeResyncInterval = startResyncInterval(
+        overlayPayloadRef.current ?? activeResyncFallbackPayload,
+      );
+    }
+  });
 
   // Diagnostics after the user changed a position's SL/TP: log once that the chart was redrawn
   // with the saved (or server-corrected) levels.
@@ -19001,10 +19320,12 @@ useEffect(() => {
   const currentOverlayResyncSig = `${chartDataContextSig}:${chartReadyEpoch}:${overlayGeometrySignature}`;
   if (lastInjectedOverlayResyncSigRef.current === currentOverlayResyncSig) {
     const resyncInterval = startResyncInterval(latestPayload);
-    if (!resyncInterval) {
-      return;
-    }
-    return () => clearInterval(resyncInterval);
+    activeResyncInterval = resyncInterval;
+    return () => {
+      resyncEffectDisposed = true;
+      overlayResyncAppStateSub?.remove();
+      stopResyncInterval();
+    };
   }
   const nowMs = Date.now();
   const nextOpenLineCount = countOpenPositionLines(latestPayload);
@@ -19017,34 +19338,35 @@ useEffect(() => {
     (isMarketOrderBurstActive() || nowMs - lastChartOverlayInjectAtRef.current < 120);
 
   if (shouldCoalesceOverlay) {
-    let intervalHandle: ReturnType<typeof setInterval> | null = null;
     const delayMs = isMarketOrderBurstActive()
       ? 120
       : Math.max(16, 120 - (nowMs - lastChartOverlayInjectAtRef.current));
 
     const timerHandle = setTimeout(() => {
+      if (resyncEffectDisposed || AppState.currentState === 'background') return;
       const currentPayload = overlayPayloadRef.current ?? overlayPayload;
       injectOverlay(currentPayload);
-      intervalHandle = startResyncInterval(currentPayload);
+      activeResyncInterval = startResyncInterval(currentPayload);
     }, delayMs);
 
     return () => {
+      resyncEffectDisposed = true;
       clearTimeout(timerHandle);
-      if (intervalHandle) {
-        clearInterval(intervalHandle);
-      }
+      overlayResyncAppStateSub?.remove();
+      stopResyncInterval();
     };
   }
 
   injectOverlay(latestPayload);
-
   const resyncInterval = startResyncInterval(latestPayload);
-  if (!resyncInterval) {
-    return;
-  }
+  activeResyncInterval = resyncInterval;
 
   // Cleanup: stop the repeat.
-  return () => clearInterval(resyncInterval);
+  return () => {
+    resyncEffectDisposed = true;
+    overlayResyncAppStateSub?.remove();
+    stopResyncInterval();
+  };
 
   // overlayPayload intentionally omitted: geometry signature is the gate.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -19059,6 +19381,8 @@ useEffect(() => {
   chartModifyTicketState.latestEligibleSequence,
   chartModifyTicketState.phase,
   chartSymbol,
+  injectChartScript,
+  marketOrderBurstDrainEpoch,
   overlaySyncRevision,
   replayBridge.isReplayDataFrozen,
   selectedChartPositionTicket,
@@ -19104,26 +19428,24 @@ useEffect(() => {
         labelValueColor: line.labelValueColor,
         color: line.color,
       }));
-      webViewRef.current.injectJavaScript(`
+      injectChartScript(`
         if (typeof updateOverlayTradeLabelValues === 'function') {
           updateOverlayTradeLabelValues(
             ${JSON.stringify(labelPatches)},
             ${JSON.stringify(chartDataContextSig)}
           );
         }
-        true;
       `);
       return;
     }
 
-    webViewRef.current.injectJavaScript(`
+    injectChartScript(`
         if (typeof updateOverlayTradeLabels === 'function') {
           updateOverlayTradeLabels(
             ${JSON.stringify(latestPayload)},
             ${JSON.stringify(chartDataContextSig)}
           );
         }
-        true;
       `);
   } catch (_e) {
     /* WebView may have been disposed */
@@ -19984,6 +20306,12 @@ canUseAndroidFooterLotTranslateRef.current =
 // memoryWarning never re-runs `compactWebViewHtml(CH_HTML)` synchronously on an already-mounted
 // WebView and never swaps the `WebView` `source` object identity.
 const mountedChartWebViewPayloadRef = useRef<ReturnType<typeof getChartWebViewPayload> | null>(null);
+if (isWebViewCurrentlyEvicted && mountedChartWebViewPayloadRef.current !== null) {
+  mountedChartWebViewPayloadRef.current = null;
+}
+useEffect(() => () => {
+  mountedChartWebViewPayloadRef.current = null;
+}, []);
 const devChartWebViewPayloadChanged = (() => {
   if (!IS_DEV_CHART_WEBVIEW || !chartSurfaceReady || mountedChartWebViewPayloadRef.current === null) {
     return false;
@@ -19999,13 +20327,14 @@ const devChartWebViewPayloadChanged = (() => {
   mountedChartWebViewPayloadRef.current.devModuleRef = htmlMod;
   return false;
 })();
-if (chartSurfaceReady && (!mountedChartWebViewPayloadRef.current || devChartWebViewPayloadChanged)) {
+if (chartSurfaceReady && !isWebViewCurrentlyEvicted && (!mountedChartWebViewPayloadRef.current || devChartWebViewPayloadChanged)) {
   const chartWebViewPayload = chartSurfaceReady ? getChartWebViewPayload() : null;
   if (chartWebViewPayload) {
     mountedChartWebViewPayloadRef.current = chartWebViewPayload;
   }
 }
 const stableChartWebViewPayload = mountedChartWebViewPayloadRef.current;
+chartPayloadDeferredDrawingToolsRef.current = stableChartWebViewPayload?.deferredDrawingTools === true;
 const CHART_SOURCE = stableChartWebViewPayload?.source ?? EMPTY_CHART_SOURCE;
 const CHART_DEV_SOURCE_KEY = stableChartWebViewPayload?.devSourceKey ?? '';
 
@@ -20134,6 +20463,9 @@ chartWebViewOnMessageRef.current = (event) => {
       try {
         const drawingsToReplay = chartDrawingRecords;
         if (webViewRef.current) {
+          if (drawingsToReplay.length > 0) {
+            ensureChartDrawingToolsLoaded();
+          }
           const drawingReplaySignature = chartDrawingSignature;
           chartReadyTransactionParts.push(`
             window.__rtx5ChartWindowPaneId = ${JSON.stringify(chartWindows.activePane.id)};
@@ -20406,10 +20738,12 @@ chartWebViewOnMessageRef.current = (event) => {
         }
       `);
 
-          webViewRef.current.injectJavaScript(
-            `${chartReadyTransactionParts.join('\n')}\ntrue;`,
-          );
-
+          if (
+            injectChartScript(
+              chartReadyTransactionParts.join('\n'),
+              { requireReady: false },
+            )
+          ) {
           if (stagedDrawingReplaySignature !== null) {
             lastInjectedDrawingSyncRef.current = {
               signature: stagedDrawingReplaySignature,
@@ -20430,6 +20764,7 @@ chartWebViewOnMessageRef.current = (event) => {
                 snapshot: stagedReadyCandleSnapshot,
               };
             }
+          }
           }
 
           // Remember what was sent and mark overlay/label sync for
@@ -21810,8 +22145,10 @@ return (
                 {/* The chart itself: a WebView (a small built-in browser) that runs the
                       Lightweight Charts library. It is mounted only once the chart surface is ready
                       (first visit or early start-up boot), then kept. */}
-                {chartSurfaceReady ? (
-                  <WebView
+                {!isWebViewCurrentlyEvicted ? (
+                  <>
+                    {chartSurfaceReady ? (
+                      <WebView
 
                     // Changing the key creates a brand new WebView. The generation number goes
                     // up when the old one crashed or had to be rebuilt.
@@ -21863,9 +22200,9 @@ return (
                     // accumulate 15-45 MB of Code Cache / GPUCache on device ROM for local inline HTML.
                     originWhitelist={['*']}
                     onShouldStartLoadWithRequest={allowLocalChartNavigation}
-                    {...IOS_ONLY_CHART_WEBVIEW_PROPS}
                     javaScriptEnabled={true}
                     cacheEnabled={Platform.OS === 'android' ? false : !__DEV__}
+                    {...IOS_ONLY_CHART_WEBVIEW_PROPS}
                     cacheMode={Platform.OS === 'android' ? 'LOAD_NO_CACHE' : undefined}
                     domStorageEnabled={false}
                     thirdPartyCookiesEnabled={false}
@@ -21890,14 +22227,21 @@ return (
                       // remounted WebView can inherit ready=true and wait for
                       // the three-second watchdog before initChart is retried.
                       resetChartBridgeState();
+                      chartDrawingToolsInjectedRef.current = chartPayloadDeferredDrawingToolsRef.current !== true;
                       webViewReadyRef.current = false;
                       setWebViewReady(false);
                     }}
 
                     // Once the inline HTML document has loaded into the WebView, release the
-                    // module-level ~1.2 MB cached HTML payload so Hermes can reclaim it immediately.
+                    // module-level ~1.2 MB cached HTML payload (and lazy drawing tools buffer if
+                    // not deferred or already injected) so Hermes can reclaim them immediately.
+                    // `mountedChartWebViewPayloadRef.current` stays stable while mounted so
+                    // `RNCWebView` does not reload blank, and is cleared on eviction/recovery/unmount.
                     onLoadEnd={() => {
                       cachedChartWebViewPayload = null;
+                      if (!chartPayloadDeferredDrawingToolsRef.current || chartDrawingToolsInjectedRef.current) {
+                        cachedLazyChartDrawingToolsJs = null;
+                      }
                     }}
 
                     // iOS killed the WebView's browser process (often low memory): recover by
@@ -21917,6 +22261,8 @@ return (
                     // position/order line actions.
                     onMessage={handleChartWebViewMessage}
                   />
+                    ) : null}
+                  </>
                 ) : null}
 
                 {/* Symbol header over the top-left of the chart: symbol name, dropdown chevron,

@@ -240,28 +240,15 @@ const StopLevelCard = memo(function StopLevelCard({
   T,
   t,
 }: StopLevelCardProps) {
+  void minCardWidth;
   const distanceColor = distanceInvalid ? T.trading.sell.primary : T.text;
-  const cardBorderColor = distanceInvalid ? T.trading.sell.primary : highlighted ? color : T.border;
+  const priceUnderlineColor = distanceInvalid ? T.trading.sell.primary : highlighted ? color : T.border;
 
   return (
-    <View
-      style={[
-        styles.stepperCard,
-        {
-          flexGrow: 1,
-          flexShrink: 0,
-          flexBasis: minCardWidth,
-          maxWidth: '100%',
-          borderColor: cardBorderColor,
-        },
-      ]}
-    >
-      <View style={[styles.stepperAccent, { backgroundColor: color }]} />
-
-      {/* Card Header */}
+    <View style={styles.stepperCard}>
+      {/* Plain Section Header */}
       <View style={styles.stepperHead}>
         <View style={styles.stepperHeadLeft}>
-          <View style={[styles.stepperStatusDot, { backgroundColor: color }]} />
           <Text style={styles.stepperLabel} maxFontSizeMultiplier={1.3} numberOfLines={1}>{title}</Text>
         </View>
         {rawValue !== null ? (
@@ -283,7 +270,7 @@ const StopLevelCard = memo(function StopLevelCard({
         ) : null}
       </View>
 
-      {/* Hero Price Row */}
+      {/* Plain Inline Price Stepper Row */}
       <View style={styles.stepperPriceRow}>
         <Pressable
           testID={`modify-position-${kind}-step-down`}
@@ -298,13 +285,13 @@ const StopLevelCard = memo(function StopLevelCard({
           accessibilityRole="button"
           accessibilityLabel={`${title} ${t('Decrease')}`}
         >
-          <Ionicons name="remove" size={18} color={color} />
+          <Ionicons name="remove" size={18} color={T.text} />
         </Pressable>
 
         <View
           style={[
             styles.stepperPriceWrap,
-            distanceInvalid && { borderColor: T.trading.sell.primary },
+            { borderBottomColor: priceUnderlineColor },
           ]}
         >
           {rawValue !== null ? (
@@ -349,7 +336,7 @@ const StopLevelCard = memo(function StopLevelCard({
           accessibilityRole="button"
           accessibilityLabel={`${title} ${t('Increase')}`}
         >
-          <Ionicons name="add" size={18} color={color} />
+          <Ionicons name="add" size={18} color={T.text} />
         </Pressable>
       </View>
 
@@ -380,9 +367,7 @@ const StopLevelCard = memo(function StopLevelCard({
         ))}
       </View>
 
-      <View style={styles.stepperFootDivider} />
-
-      {/* Footer: market-point distance + $ impact */}
+      {/* Inline telemetry: market-point distance + estimated $ impact */}
       <View style={styles.stepperFootRow}>
         <Text style={styles.stepperFootLabel} maxFontSizeMultiplier={1.3}>{t('Distance')}</Text>
         <Text style={[styles.stepperFootValue, hasImpact && { color: distanceColor }]} maxFontSizeMultiplier={1.3}>
@@ -1558,7 +1543,7 @@ export function ModifyPositionScreen({
 
     return (
       <View style={[styles.screen, { paddingLeft: insets.left, paddingRight: insets.right }]}>
-        <View style={{ height: insets.top, backgroundColor: isDark ? '#16181D' : '#FFFFFF' }} />
+        <View style={{ height: insets.top, backgroundColor: isDark ? SETTINGS_DARK_BACKGROUND : '#FFFFFF' }} />
         <View style={styles.header}>
           <View style={styles.headerTopRow}>
             <Pressable
@@ -1601,10 +1586,7 @@ export function ModifyPositionScreen({
 
   const bidFmt = formatModifyPrice(BID, decimals);
   const askFmt = formatModifyPrice(ASK, decimals);
-  const hasLiveQuote = Number.isFinite(BID) && Number.isFinite(ASK) && BID > 0 && ASK >= BID;
-  const spreadPoints = hasLiveQuote
-    ? Math.max(0, Math.round((ASK - BID) * Math.pow(10, Math.max(0, decimals))))
-    : null;
+  const modifyButtonText = hasStopChanges ? `${t('Modify')} #${position.id}` : t('Modify');
 
   const tickTimestamp =
     executableQuote?.feedTickAt
@@ -1704,7 +1686,7 @@ export function ModifyPositionScreen({
         />
       ) : (
         <>
-      <View style={{ height: insets.top, backgroundColor: isDark ? '#16181D' : '#FFFFFF' }} />
+      <View style={{ height: insets.top, backgroundColor: isDark ? SETTINGS_DARK_BACKGROUND : '#FFFFFF' }} />
 
       {/* Header */}
       <View style={styles.header}>
@@ -1760,7 +1742,7 @@ export function ModifyPositionScreen({
         style={styles.scrollView}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: 14 },
+          { paddingBottom: Math.max(insets.bottom, 20) },
         ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="always"
@@ -1770,18 +1752,12 @@ export function ModifyPositionScreen({
         overScrollMode="never"
         contentInsetAdjustmentBehavior="never"
       >
-        {/* Institutional Position Overview Banner */}
+        {/* Plain Full-Bleed Position Overview Strip */}
         <View style={styles.positionBanner}>
-          <View style={[styles.positionBannerAccent, { backgroundColor: positionSideColor }]} />
           <View style={styles.positionBannerBody}>
             <View style={styles.positionBannerTop}>
               <View style={styles.positionBannerIdentity}>
-                <View
-                  style={[
-                    styles.positionSidePill,
-                    isBuy ? styles.positionSidePillBuy : styles.positionSidePillSell,
-                  ]}
-                >
+                <View style={styles.positionSidePill}>
                   <Text
                     style={[styles.positionSidePillText, { color: positionSideColor }]}
                     maxFontSizeMultiplier={1.2}
@@ -1797,20 +1773,6 @@ export function ModifyPositionScreen({
                 </Text>
               </View>
 
-              <View style={styles.spreadCapsule}>
-                <Text style={styles.spreadCapsuleLabel} maxFontSizeMultiplier={1.2}>{t('Spread')}</Text>
-                <Text style={styles.spreadCapsuleValue} maxFontSizeMultiplier={1.2}>
-                  {spreadPoints !== null ? `${spreadPoints} ${t('pts')}` : '—'}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.positionBannerBottom}>
-              <Text style={styles.positionInstrumentSub} numberOfLines={1} maxFontSizeMultiplier={1.2}>
-                {positionFullName && positionFullName !== cleanPositionSymbol
-                  ? positionFullName
-                  : `#${position.id}`}
-              </Text>
               <View style={styles.positionEntryGroup}>
                 <Text style={styles.positionEntryLabel} maxFontSizeMultiplier={1.2}>{t('at')}</Text>
                 <Text style={styles.positionEntryValue} maxFontSizeMultiplier={1.25}>
@@ -1818,6 +1780,12 @@ export function ModifyPositionScreen({
                 </Text>
               </View>
             </View>
+
+            {positionFullName && positionFullName !== cleanPositionSymbol ? (
+              <Text style={styles.positionInstrumentSub} numberOfLines={1} maxFontSizeMultiplier={1.2}>
+                {positionFullName}
+              </Text>
+            ) : null}
           </View>
         </View>
 
@@ -1844,7 +1812,7 @@ export function ModifyPositionScreen({
             contentContainerStyle={styles.orderTypeTabs}
           >
             <Pressable
-              style={[styles.orderTypeTab, styles.orderTypeTabActive, { borderColor: T.trading.buy.primary }]}
+              style={[styles.orderTypeTab, styles.orderTypeTabActive, { borderBottomColor: T.trading.buy.primary }]}
               accessibilityRole="button"
               accessibilityLabel={t('Modify Position')}
               accessibilityState={{ selected: true }}
@@ -1879,7 +1847,7 @@ export function ModifyPositionScreen({
           </ScrollView>
         </View>
 
-        {/* Institutional Live Bid / Ask Quote Deck */}
+        {/* Plain Full-Bleed Live Bid / Ask Band */}
         <View
           style={styles.priceHero}
           onLayout={({ nativeEvent }) => {
@@ -1889,11 +1857,8 @@ export function ModifyPositionScreen({
             }
           }}
         >
-          <View style={[styles.priceTile, styles.priceTileBid]}>
-            <View style={styles.priceLabelRow}>
-              <View style={[styles.priceDot, { backgroundColor: T.trading.sell.primary }]} />
-              <Text style={styles.priceLabel} maxFontSizeMultiplier={1.2}>{t('BID')}</Text>
-            </View>
+          <View style={styles.priceTile}>
+            <Text style={styles.priceLabel} maxFontSizeMultiplier={1.2}>{t('BID')}</Text>
             <Text
               style={[
                 styles.priceNormal,
@@ -1909,24 +1874,12 @@ export function ModifyPositionScreen({
             </Text>
           </View>
 
-          <View style={styles.priceCenterColumn}>
-            <View style={styles.priceCardDivider} />
-            <View style={styles.priceSpreadChip}>
-              <Text style={styles.priceSpreadChipText} maxFontSizeMultiplier={1.15}>
-                {spreadPoints !== null ? String(spreadPoints) : '—'}
-              </Text>
-            </View>
-            <View style={styles.priceCardDivider} />
-          </View>
-
           <View style={[styles.priceTile, styles.priceTileAsk]}>
-            <View style={styles.priceLabelRow}>
-              <View style={[styles.priceDot, { backgroundColor: T.trading.buy.primary }]} />
-              <Text style={styles.priceLabel} maxFontSizeMultiplier={1.2}>{t('ASK')}</Text>
-            </View>
+            <Text style={[styles.priceLabel, styles.priceLabelRight]} maxFontSizeMultiplier={1.2}>{t('ASK')}</Text>
             <Text
               style={[
                 styles.priceNormal,
+                styles.priceNormalRight,
                 compactHeroPrice && styles.priceNormalCompact,
                 { color: T.trading.buy.primary },
               ]}
@@ -2091,6 +2044,46 @@ export function ModifyPositionScreen({
             </Text>
           )}
 
+          {/* Elevated submit CTA directly below SL/TP inside ScrollView flow. */}
+          <View style={styles.submitDock}>
+            <Pressable
+              testID="modify-position-submit"
+              style={({ pressed }) => [
+                styles.modifyBtn,
+                canModifyPosition && { backgroundColor: positionSideColor },
+                pressed && canModifyPosition && { opacity: 0.86 },
+                !canModifyPosition && styles.modifyBtnDisabled,
+              ]}
+              disabled={!canModifyPosition}
+              onPress={handleModify}
+              activateOnTouchStart
+              activateOnPressIn
+              unstable_pressDelay={0}
+              hitSlop={12}
+              latencyLabel="modifyPosition.submit"
+              latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
+              accessibilityRole="button"
+              accessibilityLabel={t('Modify Position')}
+              accessibilityState={{ disabled: !canModifyPosition }}
+            >
+              {coordinatorSaving ? (
+                <>
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                  <Text style={styles.modifyText}>{t('Saving…')}</Text>
+                </>
+              ) : coordinatorReconciling ? (
+                <>
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                  <Text style={styles.modifyText}>{t('Reconciling')}</Text>
+                </>
+              ) : (
+                <Text style={[styles.modifyText, !canModifyPosition && styles.modifyTextDisabled]}>
+                  {modifyButtonText}
+                </Text>
+              )}
+            </Pressable>
+          </View>
+
           <View style={styles.disclaimerBox}>
             <Ionicons name="shield-checkmark-outline" size={15} color={T.textMuted} style={styles.disclaimerIcon} />
             <Text style={styles.disclaimer}>
@@ -2100,48 +2093,6 @@ export function ModifyPositionScreen({
         </View>
         )}
       </ScrollView>
-
-      {/* Sticky bottom submit dock with Saving / Reconciling progress feedback. */}
-      {symbolsMatch ? (
-        <View style={[styles.submitDock, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-          <Pressable
-            testID="modify-position-submit"
-            style={({ pressed }) => [
-              styles.modifyBtn,
-              canModifyPosition && { backgroundColor: positionSideColor },
-              pressed && canModifyPosition && { opacity: 0.86 },
-              !canModifyPosition && styles.modifyBtnDisabled,
-            ]}
-            disabled={!canModifyPosition}
-            onPress={handleModify}
-            activateOnTouchStart
-            activateOnPressIn
-            unstable_pressDelay={0}
-            hitSlop={12}
-            latencyLabel="modifyPosition.submit"
-            latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
-            accessibilityRole="button"
-            accessibilityLabel={t('Modify Position')}
-            accessibilityState={{ disabled: !canModifyPosition }}
-          >
-            {coordinatorSaving ? (
-              <>
-                <ActivityIndicator size="small" color="#FFFFFF" />
-                <Text style={styles.modifyText}>{t('Saving…')}</Text>
-              </>
-            ) : coordinatorReconciling ? (
-              <>
-                <ActivityIndicator size="small" color="#FFFFFF" />
-                <Text style={styles.modifyText}>{t('Reconciling')}</Text>
-              </>
-            ) : (
-              <Text style={[styles.modifyText, !canModifyPosition && styles.modifyTextDisabled]}>
-                {t('Modify Position')}
-              </Text>
-            )}
-          </Pressable>
-        </View>
-      ) : null}
         </>
       )}
 
@@ -2154,18 +2105,10 @@ export function ModifyPositionScreen({
   );
 }
 
-// Theme-aware institutional styles for the Modify Position screen header, overview banner, Bid/Ask deck, protection cards, and submit dock.
+// Theme-aware minimalist plain-screen styles for the Modify Position screen.
 const makeStyles = (T: ThemeColors, isDark: boolean) => {
-  const screenBg = isDark ? SETTINGS_DARK_BACKGROUND : T.bg;
-  const headerBg = isDark ? '#16181D' : '#FFFFFF';
-  const cardBg = isDark ? '#1B1E24' : T.glass2;
-  const insetCardBg = isDark ? '#13161B' : T.glass1;
-  const cardBorder = isDark ? 'rgba(255,255,255,0.09)' : T.border;
-  const subtleDivider = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.07)';
-  const buyTint = isDark ? 'rgba(52,125,255,0.14)' : 'rgba(37,99,235,0.09)';
-  const sellTint = isDark ? 'rgba(239,68,68,0.14)' : 'rgba(220,38,38,0.09)';
-  const buyBorderTint = isDark ? 'rgba(52,125,255,0.28)' : 'rgba(37,99,235,0.20)';
-  const sellBorderTint = isDark ? 'rgba(239,68,68,0.28)' : 'rgba(220,38,38,0.20)';
+  const screenBg = isDark ? SETTINGS_DARK_BACKGROUND : '#FFFFFF';
+  const subtleDivider = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)';
   const warningBg = isDark ? 'rgba(239,68,68,0.10)' : 'rgba(220,38,38,0.06)';
   const warningBorder = isDark ? 'rgba(239,68,68,0.28)' : 'rgba(220,38,38,0.22)';
 
@@ -2199,13 +2142,13 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     flexGrow: 1,
   },
 
-  // Executive header bar (circular back button, bold title + monospace ticket pill, circular symbol picker).
+  // Seamless plain header bar.
   header: {
-    backgroundColor: headerBg,
+    backgroundColor: screenBg,
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 6,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: cardBorder,
+    borderBottomColor: subtleDivider,
   },
 
   headerTopRow: {
@@ -2219,12 +2162,12 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   backBtn: {
     width: 40,
     height: 40,
+    marginLeft: -8,
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: insetCardBg,
-    borderWidth: 1,
-    borderColor: cardBorder,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
   },
 
   headerRightSpacer: {
@@ -2235,12 +2178,12 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   positionPickerBtn: {
     width: 40,
     height: 40,
+    marginRight: -8,
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: isDark ? 'rgba(52,125,255,0.14)' : 'rgba(37,99,235,0.08)',
-    borderWidth: 1,
-    borderColor: buyBorderTint,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
   },
 
   headerTitleWrap: {
@@ -2262,12 +2205,10 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   },
 
   headerTicketPill: {
-    backgroundColor: insetCardBg,
-    borderWidth: 1,
-    borderColor: cardBorder,
-    borderRadius: 6,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
   },
 
   headerTicketLabel: {
@@ -2278,26 +2219,21 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     letterSpacing: 0.2,
   },
 
-  // Institutional position overview banner with 3px directional BUY/SELL accent bar.
+  // Plain full-bleed position overview strip.
   positionBanner: {
-    flexDirection: 'row',
-    marginHorizontal: 16,
-    marginTop: 14,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: cardBorder,
-    backgroundColor: cardBg,
-    overflow: 'hidden',
-  },
-
-  positionBannerAccent: {
-    width: 3,
+    marginHorizontal: 0,
+    marginTop: 0,
+    borderRadius: 0,
+    borderWidth: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: subtleDivider,
+    backgroundColor: 'transparent',
   },
 
   positionBannerBody: {
-    flex: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    gap: 3,
   },
 
   positionBannerTop: {
@@ -2309,39 +2245,30 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
 
   positionBannerIdentity: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'baseline',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: 6,
     flex: 1,
     minWidth: 0,
   },
 
   positionSidePill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
-  },
-
-  positionSidePillBuy: {
-    backgroundColor: buyTint,
-    borderColor: buyBorderTint,
-  },
-
-  positionSidePillSell: {
-    backgroundColor: sellTint,
-    borderColor: sellBorderTint,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    borderRadius: 0,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
   },
 
   positionSidePillText: {
-    fontSize: FONT_SIZE.xs,
+    fontSize: FONT_SIZE.base,
     fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: 0.6,
+    letterSpacing: 0.3,
   },
 
   positionSymbolText: {
     color: T.text,
-    fontSize: FONT_SIZE.xl,
+    fontSize: FONT_SIZE.base,
     fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: -0.1,
   },
@@ -2349,52 +2276,11 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   positionVolumeText: {
     color: T.textSub,
     fontSize: FONT_SIZE.sm,
-    fontWeight: FONT_WEIGHT.medium,
+    fontWeight: FONT_WEIGHT.regular,
     fontVariant: TABULAR_NUMS,
-  },
-
-  spreadCapsule: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: insetCardBg,
-    borderWidth: 1,
-    borderColor: cardBorder,
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    flexShrink: 0,
-  },
-
-  spreadCapsuleLabel: {
-    color: T.textMuted,
-    fontSize: FONT_SIZE.micro,
-    fontWeight: FONT_WEIGHT.medium,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-  },
-
-  spreadCapsuleValue: {
-    color: T.text,
-    fontSize: FONT_SIZE.xs,
-    fontWeight: FONT_WEIGHT.semibold,
-    fontVariant: TABULAR_NUMS,
-  },
-
-  positionBannerBottom: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    marginTop: 10,
-    paddingTop: 9,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: subtleDivider,
   },
 
   positionInstrumentSub: {
-    flex: 1,
-    minWidth: 0,
     color: T.textMuted,
     fontSize: FONT_SIZE.xs,
     fontWeight: FONT_WEIGHT.regular,
@@ -2402,7 +2288,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
 
   positionEntryGroup: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'baseline',
     gap: 5,
     flexShrink: 0,
   },
@@ -2415,7 +2301,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
 
   positionEntryValue: {
     color: T.text,
-    fontSize: FONT_SIZE.md,
+    fontSize: FONT_SIZE.base,
     fontWeight: FONT_WEIGHT.semibold,
     fontVariant: TABULAR_NUMS,
   },
@@ -2424,13 +2310,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginHorizontal: 16,
-    marginTop: 10,
-    paddingHorizontal: 12,
+    marginHorizontal: 0,
+    marginTop: 0,
+    paddingHorizontal: 16,
     paddingVertical: 9,
-    borderRadius: 12,
-    borderWidth: 1,
-    backgroundColor: cardBg,
+    borderRadius: 0,
+    borderWidth: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    backgroundColor: 'transparent',
   },
 
   viewSymbolBannerText: {
@@ -2439,15 +2326,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     fontWeight: FONT_WEIGHT.medium,
   },
 
-  // Order-type pill switcher in subtle surface track.
+  // Full-bleed borderless underline order-type tab strip.
   orderTypeTrack: {
-    marginHorizontal: 16,
-    marginTop: 12,
-    borderRadius: 12,
-    backgroundColor: insetCardBg,
-    borderWidth: 1,
-    borderColor: cardBorder,
-    paddingVertical: 4,
+    marginHorizontal: 0,
+    marginTop: 0,
+    paddingHorizontal: 16,
+    backgroundColor: 'transparent',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: subtleDivider,
   },
 
   orderTypeTabsScroll: {
@@ -2455,8 +2341,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   },
 
   orderTypeTabs: {
-    paddingHorizontal: 4,
-    gap: 6,
+    gap: 16,
     alignItems: 'center',
   },
 
@@ -2464,17 +2349,18 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    minHeight: 34,
-    paddingHorizontal: 12,
+    minHeight: 38,
+    paddingHorizontal: 2,
     paddingVertical: 6,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: 'transparent',
+    borderRadius: 0,
+    borderWidth: 0,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
     backgroundColor: 'transparent',
   },
 
   orderTypeTabActive: {
-    backgroundColor: cardBg,
+    backgroundColor: 'transparent',
   },
 
   orderTypeTabLocked: {
@@ -2482,107 +2368,75 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   },
 
   orderTypeTabText: {
-    fontSize: FONT_SIZE.sm,
+    fontSize: FONT_SIZE.base,
     fontWeight: FONT_WEIGHT.medium,
     color: T.textSub,
   },
 
   orderTypeTabTextActive: {
     color: T.text,
-    fontWeight: FONT_WEIGHT.uiSemibold,
+    fontWeight: FONT_WEIGHT.semibold,
   },
 
-  // Institutional two-sided live BID / ASK quote deck with recessed tiles and centered spread divider.
+  // Plain full-bleed two-sided live BID / ASK band.
   priceHero: {
     flexDirection: 'row',
-    alignItems: 'stretch',
-    backgroundColor: cardBg,
-    marginHorizontal: 16,
-    borderRadius: 14,
-    padding: 10,
-    marginTop: 12,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: cardBorder,
-    gap: 8,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'transparent',
+    marginHorizontal: 0,
+    borderRadius: 0,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 10,
+    marginTop: 0,
+    marginBottom: 0,
+    borderWidth: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: subtleDivider,
+    gap: 12,
   },
 
   priceTile: {
     flex: 1,
     minWidth: 0,
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'center',
-    backgroundColor: insetCardBg,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-  },
-
-  priceTileBid: {
-    borderColor: sellBorderTint,
+    backgroundColor: 'transparent',
+    borderRadius: 0,
+    borderWidth: 0,
+    paddingVertical: 0,
+    paddingHorizontal: 0,
   },
 
   priceTileAsk: {
-    borderColor: buyBorderTint,
-  },
-
-  priceCenterColumn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-  },
-
-  priceCardDivider: {
-    width: StyleSheet.hairlineWidth,
-    flex: 1,
-    backgroundColor: cardBorder,
-  },
-
-  priceSpreadChip: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    backgroundColor: insetCardBg,
-    borderWidth: 1,
-    borderColor: cardBorder,
-  },
-
-  priceSpreadChipText: {
-    color: T.textSub,
-    fontSize: FONT_SIZE.micro,
-    fontWeight: FONT_WEIGHT.semibold,
-    fontVariant: TABULAR_NUMS,
-  },
-
-  priceLabelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginBottom: 2,
-  },
-
-  priceDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+    alignItems: 'flex-end',
   },
 
   priceLabel: {
     color: T.textMuted,
-    fontSize: FONT_SIZE.micro,
+    fontSize: FONT_SIZE.nano,
     fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: 0.9,
     includeFontPadding: false,
+    marginBottom: 3,
+  },
+
+  priceLabelRight: {
+    textAlign: 'right',
   },
 
   priceNormal: {
     width: '100%',
-    textAlign: 'center',
+    textAlign: 'left',
     fontSize: FONT_SIZE.heading,
     fontWeight: FONT_WEIGHT.semibold,
     fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
+  },
+
+  priceNormalRight: {
+    textAlign: 'right',
   },
 
   priceNormalCompact: {
@@ -2598,43 +2452,33 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     fontSize: FONT_SIZE.hero,
   },
 
-  // Elevated Stop Loss and Take Profit precision cards (auto-wraps via minCardWidth flexBasis).
+  // Plain full-bleed Stop Loss and Take Profit sections.
   stepperRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'stretch',
-    marginHorizontal: 16,
-    gap: 12,
-    marginBottom: 8,
+    flexDirection: 'column',
+    marginHorizontal: 0,
+    gap: 0,
+    marginBottom: 0,
   },
 
   stepperCard: {
-    paddingTop: 12,
-    paddingBottom: 12,
-    paddingHorizontal: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-    backgroundColor: cardBg,
-    overflow: 'hidden',
-    position: 'relative',
+    width: '100%',
+    paddingTop: 6,
+    paddingBottom: 8,
+    paddingHorizontal: 16,
+    borderRadius: 0,
+    borderWidth: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: subtleDivider,
+    backgroundColor: 'transparent',
   },
 
-  // Crisp 2px top semantic accent stripe.
-  stepperAccent: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    height: 2,
-  },
-
-  // Card top header with colored semantic status dot, full title, and clear ("x") button.
+  // Section header with full title and clear ("x") button.
   stepperHead: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     minHeight: 44,
-    marginBottom: 6,
+    marginBottom: 0,
   },
 
   stepperHeadLeft: {
@@ -2645,16 +2489,9 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     minWidth: 0,
   },
 
-  stepperStatusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    flexShrink: 0,
-  },
-
   stepperLabel: {
     fontSize: FONT_SIZE.base,
-    fontWeight: FONT_WEIGHT.semibold,
+    fontWeight: FONT_WEIGHT.medium,
     color: T.text,
     letterSpacing: -0.1,
     flexShrink: 1,
@@ -2665,16 +2502,16 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     height: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: -8,
+    marginRight: -10,
   },
 
-  // Stepper -/+ buttons, recessed price display with invisible numeric field overlay, and pip preset chips.
+  // Borderless inline stepper (- / value / +) with bottom hairline.
   stepperPriceRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    marginBottom: 10,
+    marginBottom: 6,
     minHeight: 44,
   },
 
@@ -2685,10 +2522,11 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     position: 'relative',
     minHeight: 44,
     paddingHorizontal: 8,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: cardBorder,
-    backgroundColor: insetCardBg,
+    borderRadius: 0,
+    borderWidth: 0,
+    borderBottomWidth: 1,
+    borderBottomColor: subtleDivider,
+    backgroundColor: 'transparent',
   },
 
   stepperPriceMain: {
@@ -2727,21 +2565,20 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   stepperSquareBtn: {
     width: 44,
     height: 44,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: cardBorder,
+    borderRadius: 0,
+    borderWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: insetCardBg,
+    backgroundColor: 'transparent',
   },
 
-  // Quick pip preset chip grid (+/- 10, 25, 50, 100 pips) below the price stepper.
+  // Flat hairline pip preset chips (+/- 10, 25, 50, 100 pips) below the price stepper.
   stepperChipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
     gap: 6,
-    marginBottom: 10,
+    marginBottom: 6,
   },
 
   stepperChip: {
@@ -2750,11 +2587,11 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     minHeight: 44,
     paddingVertical: 4,
     borderRadius: 8,
-    borderWidth: 1,
-    borderColor: cardBorder,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: subtleDivider,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: insetCardBg,
+    backgroundColor: 'transparent',
   },
 
   stepperControlPressed: {
@@ -2769,18 +2606,12 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     letterSpacing: 0.1,
   },
 
-  stepperFootDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: subtleDivider,
-    marginBottom: 8,
-  },
-
-  // Card footer telemetry rows (distance in ticks, estimated $ impact).
+  // Inline telemetry rows (distance in ticks, estimated $ impact).
   stepperFootRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 3,
+    paddingVertical: 2,
   },
 
   stepperFootLabel: {
@@ -2805,23 +2636,22 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     marginBottom: 4,
   },
 
-  // Footer validation alerts & broker execution disclaimer strip.
+  // Footer validation alerts, elevated CTA, & quiet broker execution disclaimer.
   footer: {
     paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 12,
-    gap: 10,
+    paddingTop: 8,
+    paddingBottom: 8,
+    gap: 8,
   },
 
   disclaimerBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: insetCardBg,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: cardBorder,
+    backgroundColor: 'transparent',
+    paddingHorizontal: 0,
+    paddingVertical: 4,
+    borderRadius: 0,
+    borderWidth: 0,
   },
 
   disclaimerIcon: {
@@ -2836,7 +2666,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     fontWeight: FONT_WEIGHT.regular,
   },
 
-  // Inline validation alert banner.
+  // Inline validation alert strip.
   validationText: {
     color: T.trading.sell.primary,
     fontSize: FONT_SIZE.sm,
@@ -2846,24 +2676,22 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
     backgroundColor: warningBg,
     borderWidth: 1,
     borderColor: warningBorder,
-    borderRadius: 12,
+    borderRadius: 10,
     paddingHorizontal: 14,
-    paddingVertical: 11,
+    paddingVertical: 10,
     overflow: 'hidden',
   },
 
-  // Sticky elevated bottom submit dock.
+  // Elevated inline submit dock directly below SL/TP inside ScrollView flow.
   submitDock: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    backgroundColor: headerBg,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: cardBorder,
+    paddingTop: 2,
+    paddingBottom: 2,
+    backgroundColor: 'transparent',
   },
 
   modifyBtn: {
-    minHeight: 50,
-    paddingVertical: 13,
+    minHeight: 48,
+    paddingVertical: 10,
     paddingHorizontal: 16,
     flexDirection: 'row',
     gap: 8,
@@ -2874,14 +2702,13 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   },
 
   modifyBtnDisabled: {
-    backgroundColor: isDark ? '#272B33' : '#E2E8F0',
-    borderWidth: 1,
-    borderColor: cardBorder,
+    backgroundColor: isDark ? '#232428' : '#E5E9F0',
+    borderWidth: 0,
   },
 
   modifyText: {
     color: '#FFFFFF',
-    fontSize: FONT_SIZE.xl,
+    fontSize: FONT_SIZE.lg,
     fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: -0.1,
   },

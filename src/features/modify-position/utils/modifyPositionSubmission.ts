@@ -300,11 +300,12 @@ export async function executeModifyPositionSubmit(
     const closeDelta = round8(position.volume - parsedVolume);
     const remainingVol = round8(parsedVolume);
     try {
-      await deps.closePosition(position.id, closeDelta);
+      const closeResponse = await deps.closePosition(position.id, closeDelta);
       if (!deps.isSessionCurrent()) {
         return staleSessionOutcome();
       }
-      deps.onCommitPartialCloseLocal(position.id, remainingVol);
+      deps.onCommitPartialCloseLocal(position.id, remainingVol, closeResponse);
+      deps.onFeedbackSuccess?.(position.side);
       void deps.onRefreshPositions();
       void deps.onRefreshHistory();
     } catch (err) {

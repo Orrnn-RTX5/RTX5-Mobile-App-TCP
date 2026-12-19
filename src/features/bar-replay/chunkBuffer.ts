@@ -362,7 +362,19 @@ export class ReplayChunkBuffer {
       startIdx = Math.max(0, endIdx - this.maxCachedBars);
     }
 
-    return sortedBars.slice(startIdx, endIdx);
+    const sliced = sortedBars.slice(startIdx, endIdx);
+    if (startIdx > 0) {
+      this.reachedDataStart = false;
+    }
+    if (endIdx < sortedBars.length) {
+      this.reachedDataEnd = false;
+      const latestRetained = sliced[sliced.length - 1]?.time ?? null;
+      if (latestRetained !== null) {
+        this.loadedToSec =
+          this.loadedToSec === null ? latestRetained : Math.min(this.loadedToSec, latestRetained);
+      }
+    }
+    return sliced;
   }
 
   /**
@@ -409,7 +421,7 @@ export class ReplayChunkBuffer {
 
     const actualCursorSec = latestBefore.time;
     this.bars = this.evictToMemoryCap(sorted, actualCursorSec);
-    this.loadedToSec = newestSeed.time;
+    this.loadedToSec = this.getLatestBufferedTimeSec() ?? newestSeed.time;
     this.reachedDataEnd = false;
 
     this.prefetchForwardIfNeeded(actualCursorSec);
@@ -676,7 +688,12 @@ export class ReplayChunkBuffer {
             windowEnd >= nowSec &&
             strictlyNew.length < fetchLimit
           ) {
-            if (this.getRemainingBarsAhead(safeCursor) < threshold) {
+            const latestRetained = this.getLatestBufferedTimeSec();
+            if (
+              latestRetained !== null &&
+              latestRetained >= maxFetchedTime &&
+              this.getRemainingBarsAhead(safeCursor) < threshold
+            ) {
               this.reachedDataEnd = true;
             }
             return;

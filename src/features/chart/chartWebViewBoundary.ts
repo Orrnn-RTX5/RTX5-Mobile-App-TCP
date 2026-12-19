@@ -24,6 +24,7 @@ const MESSAGE_TYPES = new Set([
   'CHART_TRADE_LINE_DRAG','CHART_POSITION_ACTION','CHART_PENDING_ORDER_ACTION','ON_PAGINATE_HISTORY','CHART_TAP','CHART_DOUBLE_TAP',
   'CHART_GEOMETRY','ERROR','PANE_TAP','PANE_DOUBLE_TAP',
   'REPLAY_START_BAR_SELECTED','REPLAY_CUT_TIME_AT_X','CHART_VISIBLE_RANGE_SNAPSHOT',
+  'WEBVIEW_MEMORY_STATS',
 ]);
 
 // A from / to range of numbers, for example the visible price range.
@@ -81,8 +82,14 @@ export function parseChartBridgeMessage(raw: string): ChartBridgeMessage | null 
       if (row[key] !== undefined && row[key] !== null && (typeof row[key] !== 'number' || !Number.isFinite(row[key]))) return null;
     }
 
-    // Optional nullable numeric fields used by Bar Replay bar picking & visible-range snapshots.
-    for (const key of ['time','from','to','plotWidth','plotHeight']) {
+    // Optional nullable numeric fields used by Bar Replay bar picking, visible-range snapshots,
+    // and on-demand WebView memory diagnostics probes.
+    for (const key of [
+      'time','from','to','plotWidth','plotHeight',
+      'sampledAtMs','usedJSHeapSize','totalJSHeapSize','jsHeapSizeLimit',
+      'canvasCount','canvasBitmapBytes','rawCandlesCount','snapshotCacheCount',
+      'domNodeCount','drawingCount','undoSnapshotCount','dpr',
+    ]) {
       if (row[key] !== undefined && row[key] !== null && (typeof row[key] !== 'number' || !Number.isFinite(row[key]))) return null;
     }
 

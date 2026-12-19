@@ -40,6 +40,10 @@ import {
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
 } from '../../utils/apiLatency';
+import {
+  getMemoryBudgetScale,
+  shouldConserveDeviceMemory,
+} from '../../utils/devicePerformanceTier';
 
 // Remember broker API bases where `GET /orders/history/{login}` returned 404/405
 // (`broker-backend-v2-tcp-new` exposes `/account/orders` and `/orders/{login}` instead)
@@ -63,6 +67,22 @@ const isLowBandwidthOrderHistoryNetwork = (): boolean => {
   } catch {
     return false;
   }
+};
+
+// Scales default order-history paging caps under memory conservation so <=4 GB
+// devices do not materialize 50,000 order records into Hermes RAM at once.
+const getDefaultAccountOrdersMaxPages = (lowBandwidth: boolean): number => {
+  const conserving =
+    typeof shouldConserveDeviceMemory === 'function' && shouldConserveDeviceMemory();
+  if (conserving) {
+    const scale =
+      typeof getMemoryBudgetScale === 'function' ? getMemoryBudgetScale() : 0.5;
+    const memoryCapped = Math.max(2, Math.round(10 * scale));
+    return lowBandwidth
+      ? Math.min(LOW_BANDWIDTH_ACCOUNT_ORDERS_MAX_PAGES, memoryCapped)
+      : memoryCapped;
+  }
+  return lowBandwidth ? LOW_BANDWIDTH_ACCOUNT_ORDERS_MAX_PAGES : ACCOUNT_ORDERS_MAX_PAGES;
 };
 
 // A plain object whose fields are not known yet ("field name -> any value").
@@ -180,10 +200,20 @@ export async function fetchPendingOrderHistory(
   const skipLegacyHistoryProbe = Boolean(activeApiBase && orderHistoryUnsupportedBases.has(activeApiBase));
   const fallbackMaxPages = range.maxPages !== undefined && Number.isFinite(range.maxPages)
     ? Math.max(1, Math.floor(range.maxPages))
-    : isLowBandwidthOrderHistoryNetwork()
-      ? LOW_BANDWIDTH_ACCOUNT_ORDERS_MAX_PAGES
-      : ACCOUNT_ORDERS_MAX_PAGES;
-  const legacyOrdersLimit = fallbackMaxPages === 1 ? 200 : 1000;
+    : getDefaultAccountOrdersMaxPages(isLowBandwidthOrderHistoryNetwork());
+  const conservingMemory =
+    typeof shouldConserveDeviceMemory === 'function' && shouldConserveDeviceMemory();
+  const legacyOrdersLimit =
+    fallbackMaxPages === 1
+      ? 200
+      : conservingMemory
+        ? Math.max(
+            200,
+            Math.round(
+              1000 * (typeof getMemoryBudgetScale === 'function' ? getMemoryBudgetScale() : 0.5),
+            ),
+          )
+        : 1000;
 
   const requestOptions =
     range.signal || Number.isFinite(range.timeoutMs)
@@ -347,8 +377,9 @@ export const fetchAllAccountOrders = async (
         }
       : undefined;
 
-  // The page limit: the given value or 50, at least 1.
-  const maxPages = Math.max(1, Math.floor(options.maxPages ?? ACCOUNT_ORDERS_MAX_PAGES));
+  // The page limit: the given value or capability-scaled default, at least 1.
+  const defaultMaxPages = getDefaultAccountOrdersMaxPages(false);
+  const maxPages = Math.max(1, Math.floor(options.maxPages ?? defaultMaxPages));
 
   // All rows collected so far.
   const orders: LoginOrder[] = [];

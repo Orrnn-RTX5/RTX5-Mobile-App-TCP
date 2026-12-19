@@ -19,6 +19,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 // Import the single-account fetcher, domain model, and typed API error class.
 import { getAccountById, TradingAccount, AccountsApiError } from '../api/accounts';
 
+// Import market-order burst & protected position mutation guards so background account polls yield during trade bursts.
+import { hasPendingMarketOrders, isMarketOrderBurstActive } from '../api/orders/marketOrderInFlight';
+import { hasProtectedPositionsMutation } from '../state/positionsMutationBarrier';
+
+// Import shared query retry guard so aborted, backgrounded, or stale-session queries never retry.
+import { shouldRetryQuery } from './retryPolicy';
+
 // Import session-scoping helpers so account details are isolated per broker session.
 import {
   getSessionQueryCacheNamespace,
@@ -62,9 +69,11 @@ export const getAccountDetailQueryKey = (
  * Does NOT retry on:
  *   - Client errors (401, 403, 404, 422) — won't resolve without user action
  */
-function shouldRetryAccounts(failureCount: number, error: Error): boolean {
-  // Cap automatic retries at 2 attempts so a down server does not loop forever.
-  if (failureCount >= 2) return false; // Max 2 retries
+export function shouldRetryAccounts(failureCount: number, error: Error): boolean {
+  // Respect global abort, stale-session, background-suspend, OTA-quiesce, 4xx, and max-retry guards.
+  if (!shouldRetryQuery(failureCount, error, 2)) {
+    return false;
+  }
 
   // Inspect typed HTTP status codes when the failure came from AccountsApiError.
   if (error instanceof AccountsApiError) {
@@ -115,10 +124,22 @@ export function useAccountDetails(login?: number, enabled?: boolean) {
     queryKey,
 
     // Run the request inside the session-bound guard, passing previous cache data for metric continuity.
-    queryFn: () => runSessionBoundQuery(
-      cacheNamespace,
-      () => getAccountById(login!, queryClient.getQueryData<TradingAccount>(queryKey)),
-    ),
+    // Defer background refreshes while a market-order burst or protected mutation is active so
+    // rapid trades never contend on bridge/backend sockets (cold loads always run immediately).
+    queryFn: async () => {
+      const previous = queryClient.getQueryData<TradingAccount>(queryKey);
+      if (
+        previous !== undefined &&
+        (isMarketOrderBurstActive() || hasPendingMarketOrders() || hasProtectedPositionsMutation())
+      ) {
+        return previous;
+      }
+
+      return runSessionBoundQuery(
+        cacheNamespace,
+        () => getAccountById(login!, previous),
+      );
+    },
 
     // Gate execution on session, caller flag, and valid login.
     enabled: isEnabled,

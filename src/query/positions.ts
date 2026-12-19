@@ -189,6 +189,51 @@ const resolvePollingRefetchInterval = (
   override?: number | false,
 ) => (enabled ? (override ?? fallbackMs) : false);
 
+type MarketOrderBurstModule = {
+  hasPendingMarketOrders?: () => boolean;
+  isMarketOrderBurstActive?: () => boolean;
+};
+
+type PositionsMutationBarrierModule = {
+  hasProtectedPositionsMutation?: () => boolean;
+};
+
+let cachedMarketOrderBurstModule: MarketOrderBurstModule | null | undefined;
+const readMarketOrderBurstModule = (): MarketOrderBurstModule | null => {
+  if (cachedMarketOrderBurstModule !== undefined) return cachedMarketOrderBurstModule;
+  try {
+    // Lazy require preserves isolated VM sandbox tests that whitelist static imports.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedMarketOrderBurstModule = require('../api/orders/marketOrderInFlight') as MarketOrderBurstModule;
+    return cachedMarketOrderBurstModule;
+  } catch {
+    cachedMarketOrderBurstModule = null;
+    return null;
+  }
+};
+
+let cachedPositionsBarrierModule: PositionsMutationBarrierModule | null | undefined;
+const readPositionsBarrierModule = (): PositionsMutationBarrierModule | null => {
+  if (cachedPositionsBarrierModule !== undefined) return cachedPositionsBarrierModule;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedPositionsBarrierModule = require('../state/positionsMutationBarrier') as PositionsMutationBarrierModule;
+    return cachedPositionsBarrierModule;
+  } catch {
+    cachedPositionsBarrierModule = null;
+    return null;
+  }
+};
+
+const shouldDeferPositionsPollForTradeBurst = (): boolean => {
+  const burstMod = readMarketOrderBurstModule();
+  if (burstMod?.isMarketOrderBurstActive?.() || burstMod?.hasPendingMarketOrders?.()) {
+    return true;
+  }
+  const barrierMod = readPositionsBarrierModule();
+  return Boolean(barrierMod?.hasProtectedPositionsMutation?.());
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // TanStack Query hooks for the Positions API.
 // These hooks wrap the positionsApi functions and provide:
@@ -240,6 +285,8 @@ export function usePositionsQuery(
   login: number | undefined,
   options: PollingQueryOptions = {},
 ) {
+  const queryClient = typeof useQueryClient === 'function' ? useQueryClient() : undefined;
+
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
 
@@ -248,14 +295,25 @@ export function usePositionsQuery(
 
   // Enable only when a session and login exist and the caller allows execution.
   const enabled = Boolean(session) && !!login && (options.enabled ?? true);
+  const queryKey = getPositionsQueryKey(cacheNamespace, login);
 
   // Register and return the TanStack Query observer for open positions.
   return useQuery({
-    queryKey: getPositionsQueryKey(cacheNamespace, login),
-    queryFn: () => runSessionBoundQuery(
-      cacheNamespace,
-      () => positionsApi.getPositions(login!),
-    ),
+    queryKey,
+    queryFn: async () => {
+      const previous = queryClient?.getQueryData?.<Position[]>(queryKey);
+      // Defer background open-positions polls while a market-order burst or protected
+      // position mutation is active so rapid trade taps never contend on bridge sockets.
+      // Cold loads (`previous === undefined`) and post-trade refreshes run immediately.
+      if (previous !== undefined && shouldDeferPositionsPollForTradeBurst()) {
+        return previous;
+      }
+
+      return runSessionBoundQuery(
+        cacheNamespace,
+        () => positionsApi.getPositions(login!),
+      );
+    },
     enabled,
     staleTime: options.staleTime ?? 4_000,
     refetchInterval: resolvePollingRefetchInterval(enabled, 5000, options.refetchInterval),

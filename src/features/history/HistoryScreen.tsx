@@ -931,6 +931,10 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // Allow network loading a short moment after that, so switching to the tab is not slowed down.
   const historyDataActive = useDeferredActiveFlag(historySubscribed);
 
+  // Strictly gate the heavy /orders/{login} query to tabs that render orders so viewing
+  // Positions or Deals never triggers 50,000-row OFFSET scans every 30 s.
+  const ordersTabActive = tab === 'Orders' || tab === 'Deals & Orders';
+
   // Today's date as text. It is listed as an input below so presets such as "Today" move to the
   // new day after midnight.
   // Cached data shows instantly on tab focus; the focus-refetch effect below
@@ -986,7 +990,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     subscribed: historySubscribed,
   });
 
-  // Load the orders for the chosen range.
+  // Load the orders for the chosen range only while an Orders-displaying tab is active.
   const {
     data: rawOrders = EMPTY_ORDERS,
     refetch: refetchOrders,
@@ -995,13 +999,13 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     dataUpdatedAt: ordersUpdatedAt = 0,
     isStale: ordersStale = false,
   } = useOrdersByLoginQuery(accountLogin, {
-    enabled: historyDataActive,
+    enabled: historyDataActive && ordersTabActive,
     subscribed: historySubscribed,
     from: positionHistoryRange.from,
     to: positionHistoryRange.to,
   });
 
-  // Staleness & mutation gate for focus refetches: skips redundant 3-endpoint HTTP storms
+  // Staleness & mutation gate for focus refetches: skips redundant HTTP storms
   // during rapid tab flips (< 10 s with no order/close/invalidation mutations), while always
   // refreshing on initial load, foreground resume, error states, or post-trade visits.
   const historyFocusRefetchGateRef = useRef<{
@@ -1021,10 +1025,16 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     const posState = usePositionsState.getState();
     const mutationToken = `${accountLogin ?? ''}:${positionHistoryRange.from ?? ''}:${positionHistoryRange.to ?? ''}:${posState.recentlyClosedPositions.length}:${posState.recentlyClosedDeals.length}:${posState.positions.length}`;
     const allQueriesTimestamped =
-      positionsUpdatedAt > 0 && dealsUpdatedAt > 0 && ordersUpdatedAt > 0;
+      positionsUpdatedAt > 0 &&
+      dealsUpdatedAt > 0 &&
+      (!ordersTabActive || ordersUpdatedAt > 0);
     const freshestAnchor = Math.max(
       gate.lastRefetchedAt,
-      allQueriesTimestamped ? Math.min(positionsUpdatedAt, dealsUpdatedAt, ordersUpdatedAt) : 0,
+      allQueriesTimestamped
+        ? (ordersTabActive
+          ? Math.min(positionsUpdatedAt, dealsUpdatedAt, ordersUpdatedAt)
+          : Math.min(positionsUpdatedAt, dealsUpdatedAt))
+        : 0,
     );
     const withinStaleWindow =
       freshestAnchor > 0 && now - freshestAnchor < HISTORY_FOCUS_REFETCH_MIN_STALE_MS;
@@ -1038,10 +1048,10 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
       mutationOccurred ||
       positionsError ||
       dealsError ||
-      ordersError ||
+      (ordersTabActive && ordersError) ||
       positionsStale ||
       dealsStale ||
-      ordersStale ||
+      (ordersTabActive && ordersStale) ||
       !withinStaleWindow;
 
     if (shouldRefetch) {
@@ -1064,7 +1074,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
       historyFocusRefetchGateRef.current.hadTabBlur = true;
     }
 
-    // The user just came (back) to History: reload all three lists at once, so trades closed on
+    // The user just came (back) to History: reload active lists at once, so trades closed on
     // other screens show up without waiting for the next automatic refresh, skipping redundant
     // rapid tab-bounce refetches inside the 10 s staleness window when no mutations occurred.
     if (historyDataActive && !wasFocusedRef.current) {
@@ -1077,42 +1087,52 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
       if (shouldRefetch) {
         refetchPositionHistory();
         refetchDeals();
-        refetchOrders();
+        if (typeof ordersTabActive === 'undefined' || ordersTabActive) {
+          refetchOrders();
+        }
       }
     }
 
     wasFocusedRef.current = historyDataActive;
-  }, [historyDataActive, isScreenFocused, refetchPositionHistory, refetchDeals, refetchOrders]);
+  }, [historyDataActive, isScreenFocused, ordersTabActive, refetchPositionHistory, refetchDeals, refetchOrders]);
 
   // The account id shown in the details grid, and the login as text for the summary query.
   const accountLoginStr = String(accountDetails?.id ?? accountLogin ?? '—');
   const accountLoginString = accountLogin !== undefined ? String(accountLogin) : undefined;
 
-  // Load the account summary (balance, currency) from the server.
-  // ── Account Summary from backend API ────────────────────────────────
-  // GET /api/account/summary — provides balance, currency, leverage, etc.
-  // Falls back to WebSocket live state for balance if API hasn't responded yet.
-  const { data: accountSummary } = useAccountSummary(accountLoginString, {
-    enabled: historyDataActive,
-    subscribed: historySubscribed,
-  });
-
   // Prefer the real-time live balance whenever metrics have arrived so switching to History
   // right after closing a trade never flashes a stale pre-close REST balance.
   // Gate background updates on focus so hidden History never re-renders while scrolling other tabs.
-  const retainedLiveAccountRef = useRef<{ hasMetrics: boolean; balance: number } | null>(null);
+  const retainedLiveAccountRef = useRef<{
+    hasMetrics: boolean;
+    balance: number;
+    metricsStatus?: 'ok' | 'unavailable';
+    stale?: boolean;
+  } | null>(null);
   if (retainedLiveAccountRef.current === null) {
     const initialLiveAccount = useLiveAccountState.getState();
     retainedLiveAccountRef.current = {
       hasMetrics: initialLiveAccount.hasMetrics,
       balance: initialLiveAccount.balance,
+      metricsStatus: initialLiveAccount.metricsStatus,
+      stale: initialLiveAccount.stale,
     };
   }
   const liveAccountSnapshot = useLiveAccountState(
     useShallow((s) => (
       isScreenFocused
-        ? { hasMetrics: s.hasMetrics, balance: s.balance }
-        : retainedLiveAccountRef.current as { hasMetrics: boolean; balance: number }
+        ? {
+          hasMetrics: s.hasMetrics,
+          balance: s.balance,
+          metricsStatus: s.metricsStatus,
+          stale: s.stale,
+        }
+        : retainedLiveAccountRef.current as {
+          hasMetrics: boolean;
+          balance: number;
+          metricsStatus?: 'ok' | 'unavailable';
+          stale?: boolean;
+        }
     )),
   );
   if (isScreenFocused) {
@@ -1120,6 +1140,20 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   }
   const hasLiveMetrics = liveAccountSnapshot.hasMetrics;
   const liveBalance = liveAccountSnapshot.balance;
+  const liveAccountMetricsHealthy =
+    hasLiveMetrics &&
+    liveAccountSnapshot.metricsStatus !== 'unavailable' &&
+    liveAccountSnapshot.stale !== true;
+
+  // Load the account summary (balance, currency) from the server.
+  // ── Account Summary from backend API ────────────────────────────────
+  // GET /api/account/summary — provides balance, currency, leverage, etc.
+  // Pauses the 5 s REST polling interval while live WebSocket account metrics are healthy.
+  const { data: accountSummary } = useAccountSummary(accountLoginString, {
+    enabled: historyDataActive,
+    subscribed: historySubscribed,
+    refetchInterval: liveAccountMetricsHealthy ? false : undefined,
+  });
 
   // No account (not logged in): balance 0.
   const balance = accountLogin !== undefined ? (hasLiveMetrics ? liveBalance : (accountSummary?.balance ?? liveBalance)) : 0;
@@ -1633,20 +1667,26 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     [animateLoadingSpinner, historyLoading, historyNotice, listIsDark, listT.accent, listT.textMuted, retryHistory, styles.emptyText, t, viewportConfig.skeletonRowCount],
   );
 
-  // Keep iOS virtualized list window & initial render count constant across tab switches so
-  // eagerly-mounted iOS History never unmounts rows 4..N on blur and pops them back in on focus.
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+  const lowMemoryListThrottling = conserveMemory;
+  // Keep iOS virtualized list window & initial render count constant across tab switches on
+  // high-RAM devices, while tightening windowSize/batching on low-RAM iOS and Android devices.
   const listInitialNumToRender = Platform.OS === 'ios'
     ? viewportConfig.initialRenderCount
     : (isScreenFocused ? viewportConfig.initialRenderCount : 3);
   const listWindowSize = Platform.OS === 'ios'
     ? 5
     : (isScreenFocused ? 4 : 2);
-  const conserveMemory = useSyncExternalStore(
-    subscribeDeviceMemoryConservation,
-    shouldConserveDeviceMemory,
-    shouldConserveDeviceMemory,
-  );
-  const androidLowMemoryListThrottling = Platform.OS === 'android' && conserveMemory;
+  const effectiveListInitialNumToRender = lowMemoryListThrottling
+    ? (isScreenFocused ? Math.min(viewportConfig.initialRenderCount, 8) : 3)
+    : listInitialNumToRender;
+  const effectiveListWindowSize = lowMemoryListThrottling
+    ? (isScreenFocused ? 3 : 1)
+    : listWindowSize;
 
   const listFooterComponent = useMemo(
     () => (
@@ -1765,10 +1805,10 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
             getItemLayout={historyGetItemLayout}
             contentContainerStyle={listContentContainerStyle}
             showsVerticalScrollIndicator={false}
-            initialNumToRender={listInitialNumToRender}
-            maxToRenderPerBatch={6}
-            updateCellsBatchingPeriod={32}
-            windowSize={listWindowSize}
+            initialNumToRender={effectiveListInitialNumToRender}
+            maxToRenderPerBatch={lowMemoryListThrottling ? 4 : 6}
+            updateCellsBatchingPeriod={lowMemoryListThrottling ? 50 : 32}
+            windowSize={effectiveListWindowSize}
             removeClippedSubviews={false}
             scrollEventThrottle={1}
             onScroll={iosHeroScrollEvent}
@@ -1818,10 +1858,10 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
           getItemLayout={historyGetItemLayout}
           contentContainerStyle={listContentContainerStyle}
           showsVerticalScrollIndicator={false}
-          initialNumToRender={listInitialNumToRender}
-          maxToRenderPerBatch={Platform.OS === 'ios' ? 6 : (androidLowMemoryListThrottling ? 4 : 8)}
-          updateCellsBatchingPeriod={Platform.OS === 'ios' ? 32 : (androidLowMemoryListThrottling ? 50 : 16)}
-          windowSize={listWindowSize}
+          initialNumToRender={effectiveListInitialNumToRender}
+          maxToRenderPerBatch={lowMemoryListThrottling ? 4 : (Platform.OS === 'ios' ? 6 : 8)}
+          updateCellsBatchingPeriod={lowMemoryListThrottling ? 50 : (Platform.OS === 'ios' ? 32 : 16)}
+          windowSize={effectiveListWindowSize}
           removeClippedSubviews={Platform.OS === 'android' && useUniformHistoryRowLayout}
           onEndReached={handleLoadMoreHistory}
           onEndReachedThreshold={0.45}
@@ -1847,7 +1887,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     // Values that make the screen body rebuild when they change.
   }, [
     accountLoginStr,
-    androidLowMemoryListThrottling,
+    lowMemoryListThrottling,
     balance,
     closedCommission,
     currency,
@@ -1870,10 +1910,10 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     listContentContainerStyle,
     listEmptyComponent,
     listFooterComponent,
-    listInitialNumToRender,
+    effectiveListInitialNumToRender,
     listIsDark,
     listT,
-    listWindowSize,
+    effectiveListWindowSize,
     netProfit,
     netTone,
     openHistoryFilter,

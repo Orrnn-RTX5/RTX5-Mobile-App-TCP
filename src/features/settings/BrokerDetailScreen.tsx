@@ -474,7 +474,10 @@ function BrokerDetailInteractiveContent({
   const { t } = useTranslation();
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
-  const styles = useMemo(() => makeStyles(T, isDark, insets.top), [T, isDark, insets.top]);
+  const styles = useMemo(
+    () => makeStyles(T, isDark, insets.top, insets.left, insets.right),
+    [T, isDark, insets.top, insets.left, insets.right],
+  );
 
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
   const activeAccountType = useUserPreferences((s) => s.accountType);
@@ -1465,7 +1468,7 @@ function BrokerDetailInteractiveContent({
                         importantForAutofill="no"
                         autoComplete="off"
                         textContentType="none"
-                        keyboardType="numeric"
+                        keyboardType="default"
                         returnKeyType="next"
                         selectionColor={T.accent}
                         cursorColor={T.accent}
@@ -1748,7 +1751,13 @@ function BrokerDetailInteractiveContent({
 const MT5_BLUE = '#0a84ff';
 
 // Builds light/dark theme-aware styles for the Broker Detail screen and modals.
-const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
+const makeStyles = (
+  T: ThemeColors,
+  isDark: boolean,
+  safeTop: number,
+  safeLeft = 0,
+  safeRight = 0,
+) => {
   // Pure white card surface in light mode; subtle elevated slate in dark mode.
   // Keeps the form area visually distinct from the device chrome on both themes.
   const pageBg = T.bg;
@@ -1766,8 +1775,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     header: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingLeft: 16,
-      paddingRight: 16,
+      paddingLeft: 16 + safeLeft,
+      paddingRight: 16 + safeRight,
       paddingTop: safeTop + 8,
       paddingBottom: 12,
       gap: 8,
@@ -1790,7 +1799,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     scrollContent: {
       flexGrow: 1,
-      paddingHorizontal: 20,
+      paddingLeft: 20 + safeLeft,
+      paddingRight: 20 + safeRight,
       paddingBottom: 48,
       backgroundColor: pageBg,
     },
@@ -1798,7 +1808,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     divider: {
       height: 1,
       backgroundColor: dividerColor,
-      marginHorizontal: 20,
+      marginLeft: 20 + safeLeft,
+      marginRight: 20 + safeRight,
     },
 
     // ── Selected broker summary card (logo/initials and broker title) ────────

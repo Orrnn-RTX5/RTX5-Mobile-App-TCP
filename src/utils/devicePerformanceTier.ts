@@ -17,9 +17,13 @@
 import { registerMemoryPressureListener } from './memoryPressure';
 
 let observedMemoryWarning = false;
+let observedNativeLowRamDevice = false;
 let cachedStaticLowEndTier: boolean | null = null;
 let observedTotalDeviceRamBytes: number | null = null;
+let attemptedSyncNativeCapabilitiesRead = false;
 let attemptedSyncAndroidMemInfoRead = false;
+let attemptedSyncIosRamRead = false;
+let cachedReactNative: MinimalReactNative | null | undefined = undefined;
 const memoryConservationListeners = new Set<() => void>();
 
 function notifyDeviceMemoryConservationListeners(): void {
@@ -36,9 +40,13 @@ function notifyDeviceMemoryConservationListeners(): void {
 // fires a real low-memory warning (`memoryWarning`).
 registerMemoryPressureListener((reason) => {
   if (reason === 'memoryWarning' && !observedMemoryWarning) {
-    const prev = shouldConserveDeviceMemory();
+    const prevConserve = shouldConserveDeviceMemory();
+    const prevHighRam = hasConfirmedHighRamDevice();
     observedMemoryWarning = true;
-    if (!prev) {
+    if (
+      shouldConserveDeviceMemory() !== prevConserve ||
+      hasConfirmedHighRamDevice() !== prevHighRam
+    ) {
       notifyDeviceMemoryConservationListeners();
     }
   }
@@ -68,13 +76,19 @@ type MinimalReactNative = {
   Dimensions?: {
     get?: (dim: 'window' | 'screen') => { width: number; height: number; scale?: number };
   };
+  NativeModules?: Record<string, Record<string, unknown> | undefined>;
 };
 
 function loadReactNativeSafe(): MinimalReactNative | null {
+  if (cachedReactNative !== undefined) {
+    return cachedReactNative;
+  }
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return require('react-native') as MinimalReactNative;
+    cachedReactNative = require('react-native') as MinimalReactNative;
+    return cachedReactNative;
   } catch {
+    cachedReactNative = null;
     return null;
   }
 }
@@ -89,17 +103,58 @@ function parseProcMemInfoTotalBytesSync(memInfoText: string): number | null {
 }
 
 /**
- * Lazy, one-shot synchronous `/proc/meminfo` (`MemTotal`) reader on Android so
- * <= 4.25 GiB Android 11-16 devices (API 30-36) classify as memory-conserving
- * synchronously at Frame 0 without waiting on async startup probes.
+ * Lazy, one-shot synchronous physical RAM & low-RAM flag reader on BOTH iOS and Android
+ * via `NativeModules.Rtx5BridgeCapabilities` (`physicalMemoryBytes`, `isLowRamDevice`)
+ * so <= 4.25 GiB phones and Android Go (`ActivityManager.isLowRamDevice`) classify
+ * synchronously at Frame 0 with zero `/proc/meminfo` SELinux dependency.
+ */
+function trySeedObservedNativeBridgeCapabilitiesSync(rnOverride?: MinimalReactNative | null): void {
+  if (attemptedSyncNativeCapabilitiesRead) {
+    return;
+  }
+  attemptedSyncNativeCapabilitiesRead = true;
+  const rn = rnOverride !== undefined ? rnOverride : loadReactNativeSafe();
+  const os = rn?.Platform?.OS;
+  if (os !== 'ios' && os !== 'android') {
+    return;
+  }
+  try {
+    const caps = rn?.NativeModules?.Rtx5BridgeCapabilities;
+    if (!caps || typeof caps !== 'object') {
+      return;
+    }
+    if (caps.isLowRamDevice === true) {
+      observedNativeLowRamDevice = true;
+    }
+    const rawBytes = rn?.NativeModules?.Rtx5BridgeCapabilities?.physicalMemoryBytes;
+    const totalBytes =
+      typeof rawBytes === 'number'
+        ? rawBytes
+        : typeof rawBytes === 'string'
+          ? Number(rawBytes)
+          : NaN;
+    if (Number.isFinite(totalBytes) && totalBytes > 0 && observedTotalDeviceRamBytes === null) {
+      observedTotalDeviceRamBytes = totalBytes;
+    }
+  } catch {
+    // Fall back gracefully when the native bridge capability export is unavailable.
+  }
+}
+
+/**
+ * Lazy, one-shot synchronous Android RAM reader: prefers native
+ * `NativeModules.Rtx5BridgeCapabilities` (`ActivityManager.getMemoryInfo()` / `isLowRamDevice`)
+ * BEFORE falling back to `/proc/meminfo` (`MemTotal`) on older store binaries so
+ * <= 4.25 GiB Android 11-16 & Android Go devices classify synchronously at Frame 0.
  * Safely no-ops in Node/Jest/VM environments or when `expo-file-system` / `textSync` is absent.
  */
 function trySeedObservedAndroidTotalRamSync(rnOverride?: MinimalReactNative | null): void {
-  if (observedTotalDeviceRamBytes !== null || attemptedSyncAndroidMemInfoRead) {
-    return;
-  }
   const rn = rnOverride !== undefined ? rnOverride : loadReactNativeSafe();
   if (rn?.Platform?.OS !== 'android') {
+    return;
+  }
+  trySeedObservedNativeBridgeCapabilitiesSync(rn);
+  if (observedTotalDeviceRamBytes !== null || attemptedSyncAndroidMemInfoRead) {
     return;
   }
   attemptedSyncAndroidMemInfoRead = true;
@@ -126,6 +181,25 @@ function trySeedObservedAndroidTotalRamSync(rnOverride?: MinimalReactNative | nu
 }
 
 /**
+ * Lazy, one-shot synchronous physical RAM reader on iOS via the native bridge
+ * capabilities export (`NativeModules.Rtx5BridgeCapabilities.physicalMemoryBytes`)
+ * so <= 4.25 GiB iOS devices classify synchronously at Frame 0 without waiting
+ * on async startup probes.
+ * Safely no-ops in Node/Jest/VM environments or older builds without the native constant.
+ */
+function trySeedObservedIosTotalRamSync(rnOverride?: MinimalReactNative | null): void {
+  if (observedTotalDeviceRamBytes !== null || attemptedSyncIosRamRead) {
+    return;
+  }
+  attemptedSyncIosRamRead = true;
+  const rn = rnOverride !== undefined ? rnOverride : loadReactNativeSafe();
+  if (rn?.Platform?.OS !== 'ios') {
+    return;
+  }
+  trySeedObservedNativeBridgeCapabilitiesSync(rn);
+}
+
+/**
  * Pure-JS static check for older / 2 GB-class Android & iOS phones.
  * - Android API < 30 (Android 7, 8, 9, 10): overwhelmingly 2-3 GB RAM & slower WebViews.
  * - iOS < 17 (2-3 GB RAM older phones) or compact <= 375pt physical screen width @ <= 2x
@@ -135,6 +209,7 @@ function trySeedObservedAndroidTotalRamSync(rnOverride?: MinimalReactNative | nu
 export function isLowEndDeviceTier(): boolean {
   if (cachedStaticLowEndTier !== null) {
     trySeedObservedAndroidTotalRamSync();
+    trySeedObservedIosTotalRamSync();
     return cachedStaticLowEndTier;
   }
 
@@ -143,12 +218,17 @@ export function isLowEndDeviceTier(): boolean {
     const os = rn?.Platform?.OS;
     if (os === 'android') {
       trySeedObservedAndroidTotalRamSync(rn);
+      if (observedNativeLowRamDevice) {
+        cachedStaticLowEndTier = true;
+        return true;
+      }
       const apiLevel = parseMajorVersion(rn?.Platform?.Version);
       cachedStaticLowEndTier = apiLevel !== null && apiLevel > 0 && apiLevel < 30;
       return cachedStaticLowEndTier;
     }
 
     if (os === 'ios') {
+      trySeedObservedIosTotalRamSync(rn);
       const iosMajor = parseMajorVersion(rn?.Platform?.Version);
       if (iosMajor !== null && iosMajor > 0 && iosMajor < 17) {
         cachedStaticLowEndTier = true;
@@ -209,6 +289,7 @@ const MEMORY_BUDGET_FULL_RAM_GIB = 8;
  */
 export function getMemoryBudgetScale(): number {
   trySeedObservedAndroidTotalRamSync();
+  trySeedObservedIosTotalRamSync();
 
   let scale: number;
   if (observedTotalDeviceRamBytes !== null && observedTotalDeviceRamBytes > 0) {
@@ -235,9 +316,13 @@ export function getMemoryBudgetScale(): number {
  */
 export function reportObservedTotalDeviceRamBytes(totalBytes: number): void {
   if (typeof totalBytes === 'number' && Number.isFinite(totalBytes) && totalBytes > 0) {
-    const prev = shouldConserveDeviceMemory();
+    const prevConserve = shouldConserveDeviceMemory();
+    const prevHighRam = hasConfirmedHighRamDevice();
     observedTotalDeviceRamBytes = totalBytes;
-    if (shouldConserveDeviceMemory() !== prev) {
+    if (
+      shouldConserveDeviceMemory() !== prevConserve ||
+      hasConfirmedHighRamDevice() !== prevHighRam
+    ) {
       notifyDeviceMemoryConservationListeners();
     }
   }
@@ -258,6 +343,8 @@ export function subscribeDeviceMemoryConservation(listener: () => void): () => v
  * Returns the observed total device RAM in bytes, or null if not yet observed.
  */
 export function getObservedTotalDeviceRamBytes(): number | null {
+  trySeedObservedAndroidTotalRamSync();
+  trySeedObservedIosTotalRamSync();
   return observedTotalDeviceRamBytes;
 }
 
@@ -266,10 +353,11 @@ export function getObservedTotalDeviceRamBytes(): number | null {
  * sensor/cache footprints to prevent OOM kills or hangs on <= 4 GB-class devices.
  */
 export function shouldConserveDeviceMemory(): boolean {
-  if (observedMemoryWarning || isLowEndDeviceTier()) {
+  trySeedObservedAndroidTotalRamSync();
+  trySeedObservedIosTotalRamSync();
+  if (observedMemoryWarning || observedNativeLowRamDevice || isLowEndDeviceTier()) {
     return true;
   }
-  trySeedObservedAndroidTotalRamSync();
   if (
     observedTotalDeviceRamBytes !== null &&
     observedTotalDeviceRamBytes <= FOUR_GB_CONSERVATION_THRESHOLD_BYTES
@@ -279,10 +367,39 @@ export function shouldConserveDeviceMemory(): boolean {
   return false;
 }
 
+/**
+ * True only when the device is NOT conserving memory AND (on mobile platforms)
+ * physical RAM has been confirmed above the 4.25 GiB threshold.
+ * On iOS/Android, returns `false` while `observedTotalDeviceRamBytes` is still
+ * unknown so speculative prewarms wait cleanly until physical RAM is confirmed
+ * rather than firing during the Frame-0 probe race on 4 GB phones.
+ * On web / non-RN environments, returns `true` whenever `!shouldConserveDeviceMemory()`.
+ */
+export function hasConfirmedHighRamDevice(): boolean {
+  if (shouldConserveDeviceMemory()) {
+    return false;
+  }
+  const rn = loadReactNativeSafe();
+  trySeedObservedAndroidTotalRamSync(rn);
+  trySeedObservedIosTotalRamSync(rn);
+  const os = rn?.Platform?.OS;
+  if (os === 'ios' || os === 'android') {
+    return (
+      observedTotalDeviceRamBytes !== null &&
+      observedTotalDeviceRamBytes > FOUR_GB_CONSERVATION_THRESHOLD_BYTES
+    );
+  }
+  return true;
+}
+
 /** Test-only reset helper. */
 export function __resetDevicePerformanceTierForTests(overrideStatic?: boolean | null): void {
   observedMemoryWarning = false;
+  observedNativeLowRamDevice = false;
   cachedStaticLowEndTier = overrideStatic === undefined ? null : overrideStatic;
   observedTotalDeviceRamBytes = null;
+  attemptedSyncNativeCapabilitiesRead = false;
   attemptedSyncAndroidMemInfoRead = false;
+  attemptedSyncIosRamRead = false;
+  cachedReactNative = undefined;
 }

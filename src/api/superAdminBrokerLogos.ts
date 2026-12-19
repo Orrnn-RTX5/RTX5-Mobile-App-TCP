@@ -63,6 +63,7 @@ const SUPER_ADMIN_LOGO_FETCH_TIMEOUT_MS = 10_000;
 type CachedLogoResolution = {
   uri: string;
   expiresAt: number;
+  bytes: number;
 };
 
 import {
@@ -72,12 +73,15 @@ import {
   subscribeTimedFetchLifecycle,
 } from '../utils/apiLatency';
 import { registerMemoryPressureListener } from '../utils/memoryPressure';
+import { getMemoryBudgetScale } from '../utils/devicePerformanceTier';
 
 const SUPER_ADMIN_LOGO_CACHE_MAX_ENTRIES = 40;
+const SUPER_ADMIN_LOGO_CACHE_MAX_BYTES = 4 * 1024 * 1024;
 const MAX_CONCURRENT_SUPER_ADMIN_LOGO_FETCHES = 2;
 const DIRECT_RENDERABLE_IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)(?:\?|#|$)/i;
 
 const resolvedLogoCache = new Map<string, CachedLogoResolution>();
+let resolvedLogoCacheBytes = 0;
 const activeLogoFetchControllers = new Set<AbortController>();
 let activeLogoFetchCount = 0;
 const logoFetchWaitQueue: Array<(aborted: boolean) => void> = [];
@@ -130,6 +134,9 @@ export function getCachedSuperAdminLogoUri(logoUrl: string): string | null {
   if (/^data:image\//i.test(cleanUrl)) return cleanUrl;
   const cached = resolvedLogoCache.get(cleanUrl);
   if (cached && cached.expiresAt > Date.now()) {
+    // Refresh LRU recency on hit so active broker logos stay warm.
+    resolvedLogoCache.delete(cleanUrl);
+    resolvedLogoCache.set(cleanUrl, cached);
     return cached.uri;
   }
   return null;
@@ -157,39 +164,74 @@ export function abortInFlightSuperAdminLogoFetches(): number {
   return abortedCount;
 }
 
-function setResolvedLogoCacheEntry(key: string, entry: CachedLogoResolution): void {
+function getEffectiveLogoCacheMaxEntries(): number {
+  const scale = getMemoryBudgetScale();
+  if (scale >= 1) {
+    return SUPER_ADMIN_LOGO_CACHE_MAX_ENTRIES;
+  }
+  return Math.min(
+    SUPER_ADMIN_LOGO_CACHE_MAX_ENTRIES,
+    Math.max(8, Math.round(SUPER_ADMIN_LOGO_CACHE_MAX_ENTRIES * scale)),
+  );
+}
+
+function getEffectiveLogoCacheMaxBytes(): number {
+  return Math.max(512 * 1024, Math.round(SUPER_ADMIN_LOGO_CACHE_MAX_BYTES * getMemoryBudgetScale()));
+}
+
+function estimateLogoCacheEntryBytes(key: string, uri: string): number {
+  return (key.length + uri.length) * 2 + 64;
+}
+
+function deleteResolvedLogoCacheEntry(key: string): void {
+  const existing = resolvedLogoCache.get(key);
+  if (!existing) return;
   resolvedLogoCache.delete(key);
-  resolvedLogoCache.set(key, entry);
-  while (resolvedLogoCache.size > SUPER_ADMIN_LOGO_CACHE_MAX_ENTRIES) {
+  resolvedLogoCacheBytes = Math.max(0, resolvedLogoCacheBytes - existing.bytes);
+}
+
+function setResolvedLogoCacheEntry(key: string, entry: { uri: string; expiresAt: number }): void {
+  deleteResolvedLogoCacheEntry(key);
+  const maxEntries = getEffectiveLogoCacheMaxEntries();
+  const maxBytes = getEffectiveLogoCacheMaxBytes();
+  const entryBytes = estimateLogoCacheEntryBytes(key, entry.uri);
+  if (entryBytes > maxBytes) {
+    return;
+  }
+  resolvedLogoCache.set(key, {
+    uri: entry.uri,
+    expiresAt: entry.expiresAt,
+    bytes: entryBytes,
+  });
+  resolvedLogoCacheBytes += entryBytes;
+  while (resolvedLogoCache.size > maxEntries || resolvedLogoCacheBytes > maxBytes) {
     const oldestKey = resolvedLogoCache.keys().next().value;
     if (oldestKey === undefined) break;
-    resolvedLogoCache.delete(oldestKey);
+    deleteResolvedLogoCacheEntry(oldestKey);
   }
 }
 
 export function clearSuperAdminBrokerLogoCache(): void {
   resolvedLogoCache.clear();
+  resolvedLogoCacheBytes = 0;
 }
-
-const isAndroidLogoRuntime: boolean = (() => {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return (require('react-native') as { Platform?: { OS?: string } })?.Platform?.OS === 'android';
-  } catch {
-    return false;
-  }
-})();
 
 registerMemoryPressureListener((reason) => {
   if (reason === 'memoryWarning' || reason === 'manual') {
     resolvedLogoCache.clear();
+    resolvedLogoCacheBytes = 0;
     return;
   }
-  const maxBackgroundEntries = isAndroidLogoRuntime ? 10 : 16;
-  while (resolvedLogoCache.size > maxBackgroundEntries) {
+  if (resolvedLogoCache.size === 0) {
+    return;
+  }
+  const scale = getMemoryBudgetScale();
+  const maxBackgroundEntries = Math.max(4, Math.round(16 * scale));
+  const maxBackgroundBytes = Math.max(256 * 1024, Math.round(getEffectiveLogoCacheMaxBytes() * 0.5));
+  while (resolvedLogoCache.size > maxBackgroundEntries || resolvedLogoCacheBytes > maxBackgroundBytes) {
     const oldestKey = resolvedLogoCache.keys().next().value;
     if (oldestKey === undefined) break;
-    resolvedLogoCache.delete(oldestKey);
+    deleteResolvedLogoCacheEntry(oldestKey);
   }
 });
 const inFlightLogoResolutions = new Map<string, Promise<string>>();
@@ -659,6 +701,8 @@ export async function resolveRenderableSuperAdminLogoUri(
   const now = Date.now();
   const cached = resolvedLogoCache.get(cleanUrl);
   if (!forceRefresh && cached && cached.expiresAt > now) {
+    resolvedLogoCache.delete(cleanUrl);
+    resolvedLogoCache.set(cleanUrl, cached);
     return cached.uri;
   }
 

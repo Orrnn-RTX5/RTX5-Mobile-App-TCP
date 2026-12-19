@@ -27,6 +27,7 @@ import {
   type BrokerSignUpAvailability,
 } from '../../api/broker';
 import { ensureBrokerRestApiBase } from '../../api/brokerRouting';
+import { createBoundedQueryRetry } from '../../query/retryPolicy';
 
 export const PUBLIC_BROKER_SIGN_UP_CONFIG_KEY = 'publicBrokerSignUpConfig';
 
@@ -58,7 +59,7 @@ export function useBrokerSignUpGate(serverUrl: string | null | undefined): Broke
     queryFn: () => getPublicBrokerConfig(apiBase),
     enabled: Boolean(apiBase),
     staleTime: 5 * 60 * 1000,
-    retry: 1,
+    retry: createBoundedQueryRetry(1),
   });
 
   if (!apiBase) {

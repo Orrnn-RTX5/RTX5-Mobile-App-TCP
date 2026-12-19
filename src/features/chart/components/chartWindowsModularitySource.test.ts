@@ -124,7 +124,11 @@ test('each auxiliary window receives its own symbol timeframe and trade row', ()
 
   assert.match(layoutSource, /visualPreferences=\{auxiliaryVisualPreferences\}/);
   assert.match(layoutSource, /renderTradeRow=\{renderAuxiliaryTradeRow\}/);
-  assert.match(layoutSource, /onSymbolPress=\{\(\) => onOpenPaneSymbolPicker\?\.\(auxiliaryPane\.id\)\}/);
+  assert.match(
+    layoutSource,
+    /const handleAuxiliarySymbolPress = useCallback\(\(\) => \{\s*if \(!auxiliaryPaneId\) return;\s*onOpenPaneSymbolPicker\?\.\(auxiliaryPaneId\);\s*\}, \[auxiliaryPaneId, onOpenPaneSymbolPicker\]\);/,
+  );
+  assert.match(layoutSource, /onSymbolPress=\{handleAuxiliarySymbolPress\}/);
   assert.match(layoutSource, /<ChartWindowTradeRow/);
   assert.match(
     layoutSource,

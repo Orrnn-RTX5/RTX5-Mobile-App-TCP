@@ -52,23 +52,32 @@ function flushDeferredResumeCallbacks(): void {
   }
 }
 
-export function markAndroidKeyboardGlidePaused(durationMs: number): void {
-  const safeDuration = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 450;
-  const targetUntil = Date.now() + safeDuration;
-  if (targetUntil > glidePausedUntilMs) {
-    glidePausedUntilMs = targetUntil;
-  }
-
+function scheduleFailsafeFlush(delayMs: number): void {
   if (failsafeTimer !== null) {
     clearTimeout(failsafeTimer);
   }
   failsafeTimer = setTimeout(() => {
     failsafeTimer = null;
-    if (Date.now() >= glidePausedUntilMs) {
+    const now = Date.now();
+    if (now >= glidePausedUntilMs) {
       glidePausedUntilMs = 0;
       flushDeferredResumeCallbacks();
+    } else {
+      // Defensive re-arm if OS timer jitter wakes slightly early before the max deadline.
+      scheduleFailsafeFlush(Math.max(1, glidePausedUntilMs - now) + 16);
     }
-  }, safeDuration + 16);
+  }, delayMs);
+}
+
+export function markAndroidKeyboardGlidePaused(durationMs: number): void {
+  const now = Date.now();
+  const safeDuration = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 450;
+  const nextDeadline = now + safeDuration;
+  const effectiveDeadline = Math.max(glidePausedUntilMs, nextDeadline);
+  glidePausedUntilMs = effectiveDeadline;
+
+  const remainingMs = Math.max(0, effectiveDeadline - now);
+  scheduleFailsafeFlush(remainingMs + 16);
 }
 
 export function clearAndroidKeyboardGlidePaused(): void {

@@ -42,6 +42,7 @@ import {
   runSessionBoundQuery,
   useActiveBrokerQuerySession,
 } from './authenticatedQueryScope';
+import { createBoundedQueryRetry } from './retryPolicy';
 
 // Root query key identifier for server watchlist cache entries.
 export const WATCHLIST_KEY = 'watchlist';
@@ -78,7 +79,7 @@ export function useWatchlistQuery(enabled = true) {
     ),
     enabled: isEnabled,
     staleTime: 60_000,
-    retry: 2,
+    retry: createBoundedQueryRetry(2),
   });
 }
 

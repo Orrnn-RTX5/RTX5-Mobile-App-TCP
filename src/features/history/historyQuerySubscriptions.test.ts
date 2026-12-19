@@ -37,26 +37,50 @@ visit(tree);
 // Cut out the lines that decide when History listens and loads.
 const activitySource = historySource.slice(historySource.indexOf('  const appForeground ='), historySource.indexOf('  // Cached data shows instantly'));
 
-// For every mix of "tab visible", "app in foreground" and "delay passed": all four hooks listen
-// only when visible and in the foreground, and load only when the delay has also passed.
-test('all four history observers subscribe on visible focus before deferred fetching, and stop hidden/background notifications', () => {
+// For every mix of "tab visible", "app in foreground", "delay passed", active History sub-tab, and
+// live WebSocket account metric health: all four hooks listen only when visible and in the
+// foreground, orders strictly enable only on Orders / Deals & Orders tabs, and accountSummary
+// pauses 5 s REST polling whenever live WS account metrics are healthy.
+test('all four history observers subscribe on visible focus, gate orders to order tabs, and pause summary polling when live WS metrics are healthy', () => {
   assert.equal(calls.length, 4);
-  for (const focused of [true, false]) for (const foreground of [true, false]) for (const ready of [true, false]) {
-    const observed: Array<{ enabled: boolean; subscribed: boolean }> = [];
-    const context: Record<string, unknown> = {
-      isScreenFocused: focused,
-      useAppForeground: () => foreground,
-      useDeferredActiveFlag: (active: boolean) => active && ready,
-      accountLogin: 42, accountLoginString: '42', positionHistoryRange: {},
-    };
+  for (const tab of ['Positions', 'Deals', 'Orders', 'Deals & Orders'] as const) {
+    const ordersExpectedActive = tab === 'Orders' || tab === 'Deals & Orders';
+    for (const liveAccountMetricsHealthy of [false, true]) {
+      for (const focused of [true, false]) for (const foreground of [true, false]) for (const ready of [true, false]) {
+        const observed: Record<string, { enabled: boolean; subscribed: boolean; refetchInterval?: unknown }> = {};
+        const context: Record<string, unknown> = {
+          isScreenFocused: focused,
+          tab,
+          liveAccountMetricsHealthy,
+          useAppForeground: () => foreground,
+          useDeferredActiveFlag: (active: boolean) => active && ready,
+          accountLogin: 42, accountLoginString: '42', positionHistoryRange: {},
+        };
 
-    // Fake hooks that just record the options they were given.
-    for (const hook of hookNames) context[hook] = (first: unknown, second?: unknown) => observed.push((second ?? first) as any);
-    runInNewContext(activitySource + '\n' + calls.map(call => `${call};`).join('\n'), context);
-    assert.equal(observed.length, 4);
-    for (const options of observed) {
-      assert.equal(options.subscribed, focused && foreground);
-      assert.equal(options.enabled, focused && foreground && ready);
+        // Fake hooks that record the options given to each named query hook.
+        for (const hook of hookNames) {
+          context[hook] = (first: unknown, second?: unknown) => {
+            observed[hook] = (second ?? first) as any;
+          };
+        }
+        runInNewContext(activitySource + '\n' + calls.map(call => `${call};`).join('\n'), context);
+        assert.equal(Object.keys(observed).length, 4);
+        const expectedSubscribed = focused && foreground;
+        const expectedBaseEnabled = focused && foreground && ready;
+        for (const hook of hookNames) {
+          assert.equal(observed[hook].subscribed, expectedSubscribed, `${hook} subscribed`);
+          assert.equal(
+            observed[hook].enabled,
+            hook === 'useOrdersByLoginQuery' ? expectedBaseEnabled && ordersExpectedActive : expectedBaseEnabled,
+            `${hook} enabled on tab=${tab}`,
+          );
+        }
+        assert.equal(
+          observed.useAccountSummary.refetchInterval,
+          liveAccountMetricsHealthy ? false : undefined,
+          'accountSummary pauses REST polling when live WS metrics are healthy',
+        );
+      }
     }
   }
 });

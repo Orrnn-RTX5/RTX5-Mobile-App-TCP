@@ -50,6 +50,8 @@ export const COUNTRY_COLORS: Record<string, { bg: string; text: string; abbr: st
   'South Korea': { bg: '#1D4ED820', text: '#60A5FA', abbr: 'KR' },
   'Brazil': { bg: '#05966920', text: '#34D399', abbr: 'BR' },
   'Turkey': { bg: '#DC262620', text: '#EF4444', abbr: 'TR' },
+  'Spain': { bg: '#DC262620', text: '#EF4444', abbr: 'ES' },
+  'Italy': { bg: '#05966920', text: '#10B981', abbr: 'IT' },
 };
 
 export const DEFAULT_COUNTRY_COLOR = { bg: '#64748B20', text: '#64748B', abbr: '??' };
@@ -67,26 +69,21 @@ const UNIT_FACTORS: Record<string, number> = {
 // Ordered scale units used when a difference has to be promoted to a larger suffix.
 const SCALE_UNITS = ['K', 'M', 'B', 'T'] as const;
 
+// Anchored numeric + unit parser: only accepts `%` or a standalone K/M/B/T
+// scale suffix directly following the number (and not followed by another letter),
+// so currency prefixes/codes such as "RM 100", "RM 5.2B", "TRY 12.5", "12.5 TRY",
+// "BRL", "KRW", or "MXN" are never misread as scale units.
+const FIGURE_VALUE_REGEX = /([-+]?(?:\d+\.?\d*|\.\d+))\s*(%|(?:[KMBT](?![A-Z])))?/i;
+
 // Reads one formatted figure into its numeric value, display unit, and scaled value.
 function parseFigure(value: string): { numeric: number; unit: string; scaled: number } | null {
   const cleaned = value.replace(/,/g, '');
-  const match = cleaned.match(/[-+]?\d*\.?\d+/);
+  const match = cleaned.match(FIGURE_VALUE_REGEX);
   if (!match) return null;
-  const numeric = parseFloat(match[0]);
+  const numeric = parseFloat(match[1]);
   if (!Number.isFinite(numeric)) return null;
 
-  const upper = cleaned.toUpperCase();
-  let unit = '';
-  if (upper.includes('%')) {
-    unit = '%';
-  } else {
-    for (const candidate of SCALE_UNITS) {
-      if (upper.includes(candidate)) {
-        unit = candidate;
-        break;
-      }
-    }
-  }
+  const unit = match[2] ? match[2].toUpperCase() : '';
 
   return { numeric, unit, scaled: numeric * (UNIT_FACTORS[unit] ?? 1) };
 }
@@ -369,6 +366,42 @@ export function getCurrentWeekDays(now: Date = new Date()): WeekDayItem[] {
     });
   }
   return days;
+}
+
+// Resolves which day in the "This Week" strip should be selected by default when
+// opening or auto-switching into "This Week" (e.g. on weekends when Saturday/Sunday
+// have no scheduled releases): prefers today if it has events, otherwise the next
+// upcoming active day in the week, otherwise the most recent prior active day
+// (such as Friday on a weekend), and finally falls back to todayKey.
+export function resolveDefaultWeekDateKey(
+  weekDays: readonly WeekDayItem[],
+  activeDates: ReadonlySet<string>,
+  todayKey: string,
+): string {
+  if (activeDates.has(todayKey)) return todayKey;
+
+  for (let i = 0; i < weekDays.length; i += 1) {
+    const candidate = weekDays[i].dateKey;
+    if (candidate > todayKey && activeDates.has(candidate)) {
+      return candidate;
+    }
+  }
+
+  for (let i = weekDays.length - 1; i >= 0; i -= 1) {
+    const candidate = weekDays[i].dateKey;
+    if (candidate < todayKey && activeDates.has(candidate)) {
+      return candidate;
+    }
+  }
+
+  if (activeDates.size > 0) {
+    const sorted = [...activeDates].sort();
+    const nextUpcoming = sorted.find((key) => key >= todayKey);
+    if (nextUpcoming) return nextUpcoming;
+    return sorted[sorted.length - 1];
+  }
+
+  return todayKey;
 }
 
 // Formats a millisecond timestamp as a UTC clock string such as "13:30 UTC".

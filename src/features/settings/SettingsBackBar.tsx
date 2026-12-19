@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../ui/theme/useTheme';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { TYPE, spacing } from '../../ui/theme/index';
+import { MAX_FONT_SIZE_MULTIPLIER } from '../../ui/theme/typography';
 import { safeRouterBack } from '../../utils/navigation';
 
 /**
@@ -30,7 +31,17 @@ export function SettingsBackBar({ title }: { title?: string }) {
   const barHeight = 48;
 
   return (
-    <View style={[styles.row, { height: insets.top + barHeight, paddingTop: insets.top }]}>
+    <View
+      style={[
+        styles.row,
+        {
+          minHeight: insets.top + barHeight,
+          paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: Math.max(spacing.sm, insets.right),
+        },
+      ]}
+    >
       {/* Immediate-response back button falling back to the main Settings tab if stack history is empty */}
       <FastPressable
         onPress={() => safeRouterBack(router, '/(tabs)/settings')}
@@ -49,11 +60,23 @@ export function SettingsBackBar({ title }: { title?: string }) {
 
       {/* Centered title overlay kept non-interactive so it never blocks touches on the back button */}
       <View
-        style={[styles.titleWrap, { top: insets.top, height: barHeight }]}
+        style={[
+          styles.titleWrap,
+          {
+            top: insets.top,
+            minHeight: barHeight,
+            paddingLeft: 72 + insets.left,
+            paddingRight: 72 + insets.right,
+          },
+        ]}
         pointerEvents="none"
       >
         {title ? (
-          <Text style={[styles.title, { color: T.text }]} numberOfLines={1}>
+          <Text
+            style={[styles.title, { color: T.text }]}
+            numberOfLines={1}
+            maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+          >
             {title}
           </Text>
         ) : null}
@@ -68,13 +91,11 @@ const styles = StyleSheet.create({
     position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 52,
-    paddingRight: spacing.sm,
   },
 
   button: {
     width: 52,
-    height: 48,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -83,7 +104,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    paddingHorizontal: 72,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -30,6 +30,7 @@ import { IosSettingsStackBackButton } from '../../ui/components/IosSettingsStack
 import { AppLogo } from '../../ui/components/AppLogo';
 import { openSidebarDrawerImmediately, scheduleAfterSidebarOpenVisual } from '../../ui/components/sidebarDrawerController';
 import { makeUserGuideStyles, type UserGuideStyles } from './UserGuideScreen.styles';
+import { MAX_FONT_SIZE_MULTIPLIER } from '../../ui/theme/typography';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
 import { useTranslation } from '../../i18n/useTranslation';
 import {
@@ -110,7 +111,11 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
         style={bodyStyles.scroll}
         contentContainerStyle={[
           bodyStyles.scrollContent,
-          { paddingBottom: Math.max(24, insets.bottom + 24) },
+          {
+            paddingLeft: 16 + insets.left,
+            paddingRight: 16 + insets.right,
+            paddingBottom: Math.max(24, insets.bottom + 24),
+          },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -169,6 +174,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
               latencyLabel="userGuide.filter.all"
               style={[
                 bodyStyles.filterChip,
+                { minHeight: 36 },
                 selectedSectionId === 'all' && bodyStyles.filterChipActive,
               ]}
               accessibilityRole="button"
@@ -179,6 +185,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
                 color={selectedSectionId === 'all' ? bodySectionIconColor : (bodyIsDark ? 'rgba(235,235,245,0.54)' : '#64748B')}
               />
               <Text
+                maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
                 style={[
                   bodyStyles.filterChipText,
                   selectedSectionId === 'all' && bodyStyles.filterChipTextActive,
@@ -196,7 +203,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
                   key={section.id}
                   onPress={() => setSelectedSectionId(section.id)}
                   latencyLabel={`userGuide.filter.${section.id}`}
-                  style={[bodyStyles.filterChip, active && bodyStyles.filterChipActive]}
+                  style={[bodyStyles.filterChip, { minHeight: 36 }, active && bodyStyles.filterChipActive]}
                   accessibilityRole="button"
                 >
                   <Ionicons
@@ -205,6 +212,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
                     color={active ? bodySectionIconColor : (bodyIsDark ? 'rgba(235,235,245,0.54)' : '#64748B')}
                   />
                   <Text
+                    maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
                     style={[bodyStyles.filterChipText, active && bodyStyles.filterChipTextActive]}
                     numberOfLines={1}
                   >
@@ -244,6 +252,8 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
       bodySectionIconColor,
       bodyStyles,
       insets.bottom,
+      insets.left,
+      insets.right,
       keepSectionsPopulated,
       selectedSectionId,
       summary.bulletCount,
@@ -257,7 +267,16 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
   return (
     <Screen noBottomInset style={styles.screen}>
       {/* Sticky header bar with sidebar drawer trigger, screen title, and MANUAL badge */}
-      <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: Math.max(insets.top, 0) + 8,
+            paddingLeft: 18 + insets.left,
+            paddingRight: 18 + insets.right,
+          },
+        ]}
+      >
         <View style={styles.headerLeft}>
           {showIosStackBack ? (
             <IosSettingsStackBackButton
@@ -278,11 +297,11 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
               <AppMenuIcon color={menuIconColor} />
             </FastPressable>
           )}
-          <Text style={styles.headerTitle} numberOfLines={1}>{t('User Guide')}</Text>
+          <Text style={styles.headerTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('User Guide')}</Text>
         </View>
         <View style={styles.headerBadge}>
           <Ionicons name="book-outline" size={11} color={sectionIconColor} />
-          <Text style={styles.headerBadgeText}>{t('MANUAL')}</Text>
+          <Text style={styles.headerBadgeText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('MANUAL')}</Text>
         </View>
       </View>
 
@@ -340,10 +359,11 @@ function SummaryCard({
         numberOfLines={1}
         adjustsFontSizeToFit
         minimumFontScale={0.78}
+        maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}
       >
         {value}
       </Text>
-      <Text style={styles.summaryLabel} numberOfLines={1}>{label}</Text>
+      <Text style={styles.summaryLabel} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{label}</Text>
     </View>
   );
 }

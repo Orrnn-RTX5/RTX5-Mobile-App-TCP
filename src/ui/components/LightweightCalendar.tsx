@@ -13,7 +13,7 @@ import React, { memo, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { FastPressable } from './FastPressable';
-import { FONT_SIZE, FONT_WEIGHT } from '../theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, MAX_FONT_SIZE_MULTIPLIER } from '../theme/typography';
 import {
   CALENDAR_MONTH_NAMES,
   CALENDAR_WEEKDAY_LABELS,
@@ -131,7 +131,11 @@ export const LightweightCalendar = memo(function LightweightCalendar({
           <Ionicons name="chevron-back" size={18} color={arrowColor} />
         </FastPressable>
 
-        <Text style={[styles.monthText, { color: monthTextColor }]} numberOfLines={1}>
+        <Text
+          style={[styles.monthText, { color: monthTextColor }]}
+          numberOfLines={1}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+        >
           {monthTitle}
         </Text>
 
@@ -149,7 +153,12 @@ export const LightweightCalendar = memo(function LightweightCalendar({
       <View style={styles.weekRow}>
         {CALENDAR_WEEKDAY_LABELS.map((label) => (
           <View key={label} style={styles.dayCell}>
-            <Text style={[styles.weekdayText, { color: sectionTitleColor }]}>{label}</Text>
+            <Text
+              style={[styles.weekdayText, { color: sectionTitleColor }]}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+            >
+              {label}
+            </Text>
           </View>
         ))}
       </View>
@@ -199,6 +208,7 @@ export const LightweightCalendar = memo(function LightweightCalendar({
                   ]}
                 >
                   <Text
+                    maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}
                     style={[
                       styles.dayText,
                       { color: textColor },
@@ -240,13 +250,14 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
   },
   arrowButton: {
-    width: 32,
-    height: 32,
+    minWidth: 32,
+    minHeight: 32,
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
   monthText: {
+    flexShrink: 1,
     fontSize: FONT_SIZE.lg,
     fontWeight: FONT_WEIGHT.uiSemibold,
   },
@@ -266,9 +277,11 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   dayButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    minWidth: 34,
+    minHeight: 34,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },

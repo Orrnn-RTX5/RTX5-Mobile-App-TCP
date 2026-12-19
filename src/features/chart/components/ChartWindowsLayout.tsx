@@ -54,6 +54,11 @@ export type ChartWindowPaneFrame = AuxiliaryChartSurfaceFrame & Readonly<{
 // Older name for the same type.
 export type AuxiliaryChartPaneFrame = ChartWindowPaneFrame;
 
+// Stable empty fallback collections so memoized AuxiliaryChartPane does not receive
+// fresh `[]` identities on every parent render when a pane has no drawings/overlays.
+const EMPTY_AUXILIARY_DRAWINGS: readonly PersistedChartDrawing[] = [];
+const EMPTY_AUXILIARY_OVERLAY_PRICE_LINES: readonly PreviewOverlayPriceLine[] = [];
+
 /**
  * Props from the chart screen: the window state (panes, active pane, layout), per-pane data (look
  * settings, drawings, view commands, price lines), the user's open positions, the main chart as
@@ -302,11 +307,23 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
     onClaimPane(stateRef.current.activePaneId);
   }, [onClaimPane]);
 
+  const auxiliaryPaneId = auxiliaryPane?.id ?? null;
+
   // A finger touched the light pane: tell the screen that pane now owns the toolbar.
   const handleAuxiliaryPaneTouchStart = useCallback(() => {
-    if (!auxiliaryPane) return;
-    onClaimPane(auxiliaryPane.id);
-  }, [auxiliaryPane, onClaimPane]);
+    if (!auxiliaryPaneId) return;
+    onClaimPane(auxiliaryPaneId);
+  }, [auxiliaryPaneId, onClaimPane]);
+
+  const handleAuxiliarySelectPane = useCallback(() => {
+    if (!auxiliaryPaneId) return;
+    onSelectPane(auxiliaryPaneId);
+  }, [auxiliaryPaneId, onSelectPane]);
+
+  const handleAuxiliarySymbolPress = useCallback(() => {
+    if (!auxiliaryPaneId) return;
+    onOpenPaneSymbolPicker?.(auxiliaryPaneId);
+  }, [auxiliaryPaneId, onOpenPaneSymbolPicker]);
 
   // The light pane measured where its chart sits. Pass it on, but only when that pane is still the
   // one on screen (an old measure from a pane that just left is ignored).
@@ -379,9 +396,9 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
       visualPreferences={auxiliaryVisualPreferences}
 
       // This pane's own drawings, view command and price lines.
-      drawings={drawingsByPane?.[auxiliaryPane.id] ?? []}
+      drawings={drawingsByPane?.[auxiliaryPane.id] ?? EMPTY_AUXILIARY_DRAWINGS}
       viewportCommand={viewportCommandsByPane?.[auxiliaryPane.id]}
-      overlayPriceLines={overlayPriceLinesByPane?.[auxiliaryPane.id] ?? []}
+      overlayPriceLines={overlayPriceLinesByPane?.[auxiliaryPane.id] ?? EMPTY_AUXILIARY_OVERLAY_PRICE_LINES}
       positions={positions}
 
       // Touch and tap handlers: claim on first touch, select on tap, tap menu on double tap,
@@ -389,9 +406,9 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
       onChartSurfaceFrameChange={handleAuxiliaryChartSurfaceFrameChange}
       onPaneTouchStart={handleAuxiliaryPaneTouchStart}
       onTapIntent={handleAuxiliaryPaneTouchStart}
-      onPress={() => onSelectPane(auxiliaryPane.id)}
+      onPress={handleAuxiliarySelectPane}
       onDoublePress={handleAuxiliaryDoubleTap}
-      onSymbolPress={() => onOpenPaneSymbolPicker?.(auxiliaryPane.id)}
+      onSymbolPress={handleAuxiliarySymbolPress}
       renderTradeRow={renderAuxiliaryTradeRow}
       testID={`chart-window-pane-${auxiliaryPane.id}`}
     />

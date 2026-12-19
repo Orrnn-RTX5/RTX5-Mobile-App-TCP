@@ -20,6 +20,7 @@ import { apiClient } from './apiClient';
 import { brokerApi } from './brokerApi';
 import { createFeedWebSocket } from './ws/feedWebSocket';
 import { resolveFullJitterBackoffMs } from './ws/reconnectBackoff';
+import { isSocketAuthenticationFailure } from './ws/socketClosePolicy';
 import { getAccountSpreadMarkup } from '../market/accountSpreadMarkup';
 import { applySpreadMarkupToBookLevels } from '../market/spreadMarkup';
 import {
@@ -30,6 +31,8 @@ import {
 export const DEPTH_DEFAULT_LEVELS = 10;
 export const DEPTH_UNAVAILABLE_501_MESSAGE = 'Depth unavailable (501)';
 export const FRAME_BINARY_DEPTH_BATCH = 0x24;
+export const DEPTH_WS_HEARTBEAT_INTERVAL_MS = 20_000;
+export const DEPTH_WS_SILENCE_TIMEOUT_MS = 45_000;
 
 const BINARY_SYMBOL_MAX_BYTES = 16;
 const BINARY_DEPTH_MAX_LEVELS = 10;
@@ -500,6 +503,8 @@ export async function fetchOrderBookDepth(
 export interface DepthSubscriptionCallbacks {
   levels?: number;
   platformOs?: string;
+  heartbeatIntervalMs?: number;
+  silenceTimeoutMs?: number;
   onSnapshot: (book: OrderBookSnapshot) => void;
   onUnavailable: (message: string) => void;
 }
@@ -507,8 +512,8 @@ export interface DepthSubscriptionCallbacks {
 type LazyAppState = {
   currentState?: string;
   addEventListener?: (
-    type: 'change',
-    listener: (nextState: string) => void,
+    type: 'change' | 'blur' | 'focus',
+    listener: (nextState?: string) => void,
   ) => { remove?: () => void } | undefined;
 };
 
@@ -541,17 +546,41 @@ export function subscribeOrderBookDepth(
 
   const appState = loadReactNativeAppStateSafe();
   let active = true;
+  let authFailed = false;
   let isBackground = appState?.currentState === 'background';
   const restController = typeof AbortController !== 'undefined' ? new AbortController() : null;
   let ws: WebSocket | null = null;
   let wsGeneration = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectAttempts = 0;
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  let lastFrameAt = 0;
+  let pingUnsupported = false;
+
+  const resolvedHeartbeatIntervalMs =
+    typeof callbacks.heartbeatIntervalMs === 'number' &&
+    Number.isFinite(callbacks.heartbeatIntervalMs) &&
+    callbacks.heartbeatIntervalMs > 0
+      ? callbacks.heartbeatIntervalMs
+      : DEPTH_WS_HEARTBEAT_INTERVAL_MS;
+  const resolvedSilenceTimeoutMs =
+    typeof callbacks.silenceTimeoutMs === 'number' &&
+    Number.isFinite(callbacks.silenceTimeoutMs) &&
+    callbacks.silenceTimeoutMs > 0
+      ? callbacks.silenceTimeoutMs
+      : DEPTH_WS_SILENCE_TIMEOUT_MS;
 
   const clearReconnectTimer = (): void => {
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
+    }
+  };
+
+  const stopHeartbeat = (): void => {
+    if (heartbeatTimer !== null) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
     }
   };
 
@@ -586,6 +615,7 @@ export function subscribeOrderBookDepth(
     isTimedFetchOtaReloadQuiesced();
 
   const closeDepthSocket = (sendUnsubscribe = true): void => {
+    stopHeartbeat();
     clearReconnectTimer();
     wsGeneration += 1;
     const current = ws;
@@ -610,7 +640,7 @@ export function subscribeOrderBookDepth(
   };
 
   const scheduleReconnect = (): void => {
-    if (reconnectTimer || !active || isLifecycleSuspended()) return;
+    if (reconnectTimer || !active || authFailed || isLifecycleSuspended()) return;
     if (identity && !isActiveBrokerSessionCurrent(identity)) return;
     const delayMs = resolveFullJitterBackoffMs({
       attempt: reconnectAttempts,
@@ -624,13 +654,55 @@ export function subscribeOrderBookDepth(
     }, delayMs);
   };
 
+  const startHeartbeat = (socket: WebSocket, generation: number): void => {
+    stopHeartbeat();
+    if (
+      !active ||
+      authFailed ||
+      isLifecycleSuspended() ||
+      ws !== socket ||
+      generation !== wsGeneration ||
+      (appState?.currentState && appState.currentState !== 'active')
+    ) {
+      return;
+    }
+    lastFrameAt = Date.now();
+    heartbeatTimer = setInterval(() => {
+      if (
+        !active ||
+        authFailed ||
+        isLifecycleSuspended() ||
+        ws !== socket ||
+        generation !== wsGeneration ||
+        (appState?.currentState && appState.currentState !== 'active')
+      ) {
+        stopHeartbeat();
+        return;
+      }
+      if (Date.now() - lastFrameAt >= resolvedSilenceTimeoutMs) {
+        // Silently dead depth socket: tear down without writing onto dead transport and reconnect.
+        closeDepthSocket(false);
+        scheduleReconnect();
+        return;
+      }
+      if (!pingUnsupported && socket.readyState === WebSocket.OPEN) {
+        try {
+          socket.send(JSON.stringify({ type: 'ping' }));
+        } catch {
+          // Ignore send failure on closing socket; silence watchdog or onclose handles recovery.
+        }
+      }
+    }, resolvedHeartbeatIntervalMs);
+    (heartbeatTimer as { unref?: () => void }).unref?.();
+  };
+
   const openDepthSocket = (): void => {
-    if (!active || isLifecycleSuspended() || ws) return;
+    if (!active || authFailed || isLifecycleSuspended() || ws) return;
     clearReconnectTimer();
     const generation = ++wsGeneration;
     void resolveWsUrl()
       .then((wsUrl) => {
-        if (!active || isLifecycleSuspended() || generation !== wsGeneration || !wsUrl) return;
+        if (!active || authFailed || isLifecycleSuspended() || generation !== wsGeneration || !wsUrl) return;
         if (identity && !isActiveBrokerSessionCurrent(identity)) return;
         const channel = `depth.${cleanSymbol}`;
         const resolvedPlatformOs = callbacks.platformOs ?? (
@@ -641,21 +713,38 @@ export function subscribeOrderBookDepth(
         const socket = createFeedWebSocket(wsUrl, resolvedPlatformOs);
         ws = socket;
         socket.onopen = () => {
-          if (!active || isLifecycleSuspended() || ws !== socket || generation !== wsGeneration) {
+          if (!active || authFailed || isLifecycleSuspended() || ws !== socket || generation !== wsGeneration) {
             try { socket.close(); } catch { /* ignore */ }
             return;
           }
+          pingUnsupported = false;
           try {
             socket.send(JSON.stringify({ type: 'subscribe', channel }));
           } catch {
             // Ignore send failure on closing socket.
           }
+          startHeartbeat(socket, generation);
         };
         socket.onmessage = (event) => {
           if (!active || isBackground || ws !== socket || generation !== wsGeneration) return;
           if (identity && !isActiveBrokerSessionCurrent(identity)) return;
+          lastFrameAt = Date.now();
           try {
             const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
+            const msgType = typeof msg.type === 'string' ? msg.type.trim().toLowerCase() : '';
+            if (msgType === 'pong' || msgType === 'heartbeat' || msgType === 'ack') {
+              return;
+            }
+            if (
+              msgType === 'error' &&
+              typeof msg.code === 'string' &&
+              msg.code.trim().toLowerCase() === 'unsupported_request' &&
+              typeof msg.request === 'string' &&
+              msg.request.trim().toLowerCase() === 'ping'
+            ) {
+              pingUnsupported = true;
+              return;
+            }
             const rawChannel = typeof msg.channel === 'string' ? msg.channel.trim() : '';
             const expectedChannelUpper = channel.toUpperCase();
             const msgChannelLower = rawChannel.toLowerCase();
@@ -663,7 +752,6 @@ export function subscribeOrderBookDepth(
             const channelMatches = msgChannelLower === expectedChannel
               || rawChannel.toUpperCase() === expectedChannelUpper
               || (msgChannelLower.startsWith('depth.') && normalizeDepthSymbol(rawChannel.slice(6)) === cleanSymbol);
-            const msgType = typeof msg.type === 'string' ? msg.type.trim().toLowerCase() : '';
             if (!channelMatches && msgType !== 'depth') return;
             const book = normalizeOrderBookPayload(msg.data ?? msg, cleanSymbol, maxLevels, 'ws');
             if (book && book.symbol === cleanSymbol) {
@@ -674,10 +762,17 @@ export function subscribeOrderBookDepth(
             // Ignore non-JSON or unrelated frames.
           }
         };
-        socket.onclose = () => {
+        socket.onclose = (event) => {
           if (ws === socket) {
+            stopHeartbeat();
             ws = null;
-            if (active && !isLifecycleSuspended()) {
+            const closeCode = (event as { code?: unknown } | undefined)?.code;
+            if (isSocketAuthenticationFailure(closeCode)) {
+              authFailed = true;
+              clearReconnectTimer();
+              return;
+            }
+            if (active && !authFailed && !isLifecycleSuspended()) {
               scheduleReconnect();
             }
           }
@@ -688,7 +783,7 @@ export function subscribeOrderBookDepth(
       })
       .catch(() => {
         // REST / 501 status remains authoritative if WS fails; retry WS with backoff while active.
-        if (active && !isLifecycleSuspended() && !ws && generation === wsGeneration) {
+        if (active && !authFailed && !isLifecycleSuspended() && !ws && generation === wsGeneration) {
           scheduleReconnect();
         }
       });
@@ -702,14 +797,33 @@ export function subscribeOrderBookDepth(
       closeDepthSocket(false);
       return;
     }
+    if (nextState === 'inactive') {
+      stopHeartbeat();
+      return;
+    }
     if (nextState === 'active') {
       const wasBackground = isBackground;
       isBackground = false;
+      if (authFailed) return;
       reconnectAttempts = 0;
       clearReconnectTimer();
       if (wasBackground || !ws) {
         openDepthSocket();
+      } else if (ws.readyState === WebSocket.OPEN) {
+        startHeartbeat(ws, wsGeneration);
       }
+    }
+  });
+
+  const appStateBlurSub = appState?.addEventListener?.('blur', () => {
+    if (!active) return;
+    stopHeartbeat();
+  });
+
+  const appStateFocusSub = appState?.addEventListener?.('focus', () => {
+    if (!active || authFailed || isLifecycleSuspended()) return;
+    if (ws && ws.readyState === WebSocket.OPEN && (!appState?.currentState || appState.currentState === 'active')) {
+      startHeartbeat(ws, wsGeneration);
     }
   });
 
@@ -719,7 +833,10 @@ export function subscribeOrderBookDepth(
 
   return () => {
     active = false;
+    stopHeartbeat();
     try { appStateSub?.remove?.(); } catch { /* ignore */ }
+    try { appStateBlurSub?.remove?.(); } catch { /* ignore */ }
+    try { appStateFocusSub?.remove?.(); } catch { /* ignore */ }
     try { restController?.abort(); } catch { /* ignore */ }
     closeDepthSocket(!isLifecycleSuspended() && (!appState || appState.currentState === 'active'));
   };

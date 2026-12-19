@@ -66,6 +66,8 @@ function buildOverlayGeometrySig(state: ReplayStoreState): string {
   ].join('::');
 }
 
+const REPLAY_INDICATOR_MAX_MIRROR_BARS = 5_000;
+
 export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgeParams) {
   const {
     panelId,
@@ -375,10 +377,23 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
         lastAppliedDataRevision = Math.max(lastAppliedDataRevision, flushedRevision);
       }
       onUpdateReplayOhlcRef.current?.(latest);
-      indicatorSchedulerRef.current?.applyIncremental(latest, {
-        isPlaying: state.status === 'playing',
-        speed: state.speed,
-      });
+      const indicatorScheduler = indicatorSchedulerRef.current;
+      if (indicatorScheduler) {
+        const indicatorSyncOpts = {
+          isPlaying: state.status === 'playing',
+          speed: state.speed,
+        };
+        for (let i = 0; i < batchCandles.length; i += 1) {
+          indicatorScheduler.applyIncremental(batchCandles[i], indicatorSyncOpts);
+        }
+        if (indicatorScheduler.getMirroredLength() > REPLAY_INDICATOR_MAX_MIRROR_BARS) {
+          const boundedCandles =
+            state.candles.length > REPLAY_INDICATOR_MAX_MIRROR_BARS
+              ? state.candles.slice(-REPLAY_INDICATOR_MAX_MIRROR_BARS)
+              : state.candles;
+          indicatorScheduler.replaceAll(boundedCandles, indicatorSyncOpts);
+        }
+      }
     };
 
     const scheduleBatchFlush = () => {
@@ -505,7 +520,11 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
             lastAppliedDataRevision = state.dataRevision;
             lastQueuedDataRevision = state.dataRevision;
             onUpdateReplayOhlcRef.current?.(state.latestCandle);
-            indicatorSchedulerRef.current?.replaceAll(state.candles, {
+            const boundedIndicatorCandles =
+              state.candles.length > REPLAY_INDICATOR_MAX_MIRROR_BARS
+                ? state.candles.slice(-REPLAY_INDICATOR_MAX_MIRROR_BARS)
+                : state.candles;
+            indicatorSchedulerRef.current?.replaceAll(boundedIndicatorCandles, {
               isPlaying: state.status === 'playing',
               speed: state.speed,
             });

@@ -39,6 +39,7 @@ import {
   runSessionBoundQuery,
   useActiveBrokerQuerySession,
 } from './authenticatedQueryScope';
+import { createBoundedQueryRetry } from './retryPolicy';
 
 // Root query key identifier for all calculator queries.
 export const CALCULATOR_KEY = 'calc';
@@ -100,8 +101,8 @@ export function useMarginCalculation(payload: MarginCalcPayload | null) {
     // Cache for 30s — live prices shift margin slightly but not dramatically
     staleTime: 30_000,
 
-    // Retry once on transient failure.
-    retry: 1,
+    // Retry once on transient failure (skipping 4xx/aborts/suspension).
+    retry: createBoundedQueryRetry(1),
   });
 }
 
@@ -150,7 +151,7 @@ export function useProfitCalculation(payload: ProfitCalcPayload | null) {
     // Keep identical profit scenario results fresh for 30 seconds.
     staleTime: 30_000,
 
-    // Retry once on transient failure.
-    retry: 1,
+    // Retry once on transient failure (skipping 4xx/aborts/suspension).
+    retry: createBoundedQueryRetry(1),
   });
 }

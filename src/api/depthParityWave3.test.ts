@@ -373,3 +373,167 @@ test('OrderTicketScreen enforces live volume draft validation, SL/TP validation 
   assert.equal(validSltp.requests[0].price_sl, 1.0970);
   assert.equal(validSltp.requests[0].price_tp, 1.1050);
 });
+
+test('subscribeOrderBookDepth stops reconnect permanently on auth-failure close codes (1008/4001/4401/4403)', async () => {
+  for (const authCloseCode of [1008, 4001, 4401, 4403]) {
+    __resetActiveBrokerSessionForTests();
+    activateBrokerSession(
+      beginActiveBrokerSessionTransition(),
+      {
+        brokerId: 'broker-a',
+        accountLogin: '10001',
+        apiBase: 'https://services.broker-a.com/api/v2',
+        feedWsBase: 'wss://services.broker-a.com/ws/feed',
+        tradeWsBase: 'wss://services.broker-a.com/ws/v2',
+        feedStatusUrl: 'https://services.broker-a.com/ws/feed/status',
+        servicesDomain: 'services.broker-a.com',
+        configVersion: 'cfg-1',
+      },
+      { accessToken: 'token-a', refreshToken: 'refresh-a', expiresAt: '2099-01-01T00:00:00.000Z' },
+    );
+
+    const originalFetch = globalThis.fetch;
+    const originalWebSocket = globalThis.WebSocket;
+    const originalSetTimeout = globalThis.setTimeout;
+    const sockets: Array<{ onopen?: () => void; onclose?: (e?: { code?: number }) => void; close: () => void; readyState: number }> = [];
+    let scheduledReconnectTimers = 0;
+
+    class AuthFailWebSocket {
+      static OPEN = 1;
+      readyState = 1;
+      onopen?: () => void;
+      onmessage?: (event: { data: string }) => void;
+      onclose?: (event?: { code?: number }) => void;
+      send() {}
+      close() { this.readyState = 3; }
+      constructor(_url: string) {
+        sockets.push(this);
+        queueMicrotask(() => this.onopen?.());
+      }
+    }
+
+    globalThis.fetch = (async () => new Response(
+      JSON.stringify({ error: 'DEPTH_UNSUPPORTED' }),
+      { status: 501, headers: { 'Content-Type': 'application/json' } },
+    )) as typeof fetch;
+    (globalThis as Record<string, unknown>).WebSocket = AuthFailWebSocket;
+    (globalThis as Record<string, unknown>).setTimeout = ((fn: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+      if (typeof delay === 'number' && delay >= 0 && delay <= 30_000) {
+        scheduledReconnectTimers += 1;
+      }
+      return originalSetTimeout(fn, delay, ...args);
+    }) as typeof setTimeout;
+
+    let unsubscribe = () => {};
+    try {
+      unsubscribe = subscribeOrderBookDepth('EURUSD', {
+        onSnapshot: () => {},
+        onUnavailable: () => {},
+      });
+
+      await new Promise((r) => originalSetTimeout(r, 25));
+      assert.equal(sockets.length, 1);
+
+      scheduledReconnectTimers = 0;
+      sockets[0].readyState = 3;
+      sockets[0].onclose?.({ code: authCloseCode });
+
+      await new Promise((r) => originalSetTimeout(r, 25));
+      assert.equal(
+        scheduledReconnectTimers,
+        0,
+        `Auth-failure close code ${authCloseCode} must stop reconnect scheduling permanently`,
+      );
+      assert.equal(sockets.length, 1);
+    } finally {
+      unsubscribe();
+      globalThis.fetch = originalFetch;
+      (globalThis as Record<string, unknown>).WebSocket = originalWebSocket;
+      (globalThis as Record<string, unknown>).setTimeout = originalSetTimeout;
+      __resetActiveBrokerSessionForTests();
+    }
+  }
+});
+
+test('subscribeOrderBookDepth heartbeat pings while open and recovers silently dead sockets', async () => {
+  __resetActiveBrokerSessionForTests();
+  activateBrokerSession(
+    beginActiveBrokerSessionTransition(),
+    {
+      brokerId: 'broker-a',
+      accountLogin: '10001',
+      apiBase: 'https://services.broker-a.com/api/v2',
+      feedWsBase: 'wss://services.broker-a.com/ws/feed',
+      tradeWsBase: 'wss://services.broker-a.com/ws/v2',
+      feedStatusUrl: 'https://services.broker-a.com/ws/feed/status',
+      servicesDomain: 'services.broker-a.com',
+      configVersion: 'cfg-1',
+    },
+    { accessToken: 'token-a', refreshToken: 'refresh-a', expiresAt: '2099-01-01T00:00:00.000Z' },
+  );
+
+  const originalFetch = globalThis.fetch;
+  const originalWebSocket = globalThis.WebSocket;
+  const originalMathRandom = Math.random;
+  const sentFrames: Array<Record<string, unknown>> = [];
+  const sockets: Array<{ closed: boolean; readyState: number; onopen?: () => void; onmessage?: (e: { data: string }) => void }> = [];
+
+  class WatchdogWebSocket {
+    static OPEN = 1;
+    readyState = 1;
+    closed = false;
+    onopen?: () => void;
+    onmessage?: (event: { data: string }) => void;
+    onclose?: (event?: { code?: number }) => void;
+    send(raw: string) {
+      sentFrames.push(JSON.parse(raw) as Record<string, unknown>);
+    }
+    close() {
+      this.closed = true;
+      this.readyState = 3;
+    }
+    constructor(_url: string) {
+      sockets.push(this);
+      queueMicrotask(() => this.onopen?.());
+    }
+  }
+
+  Math.random = () => 0.02; // keeps reconnect backoff ~20ms for deterministic recovery assertion
+  globalThis.fetch = (async () => new Response(
+    JSON.stringify({ error: 'DEPTH_UNSUPPORTED' }),
+    { status: 501, headers: { 'Content-Type': 'application/json' } },
+  )) as typeof fetch;
+  (globalThis as Record<string, unknown>).WebSocket = WatchdogWebSocket;
+
+  let unsubscribe = () => {};
+  try {
+    unsubscribe = subscribeOrderBookDepth('EURUSD', {
+      heartbeatIntervalMs: 30,
+      silenceTimeoutMs: 110,
+      onSnapshot: () => {},
+      onUnavailable: () => {},
+    });
+
+    // Wait up to 600ms for ping + silence timeout + reconnect (resilient to parallel CI timer jitter).
+    const deadline = Date.now() + 600;
+    while (
+      Date.now() < deadline &&
+      !(sentFrames.some((f) => f.type === 'ping') && sockets[0]?.closed && sockets.length >= 2)
+    ) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+
+    assert.ok(
+      sentFrames.some((f) => f.type === 'ping'),
+      'Open depth socket must send periodic heartbeat ping frames',
+    );
+    assert.equal(sockets[0]?.closed, true, 'Silently dead depth socket must be closed by watchdog');
+    assert.ok(sockets.length >= 2, `Silently dead depth socket must reconnect cleanly (got ${sockets.length} sockets)`);
+  } finally {
+    unsubscribe();
+    Math.random = originalMathRandom;
+    globalThis.fetch = originalFetch;
+    (globalThis as Record<string, unknown>).WebSocket = originalWebSocket;
+    __resetActiveBrokerSessionForTests();
+  }
+});

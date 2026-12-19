@@ -27,6 +27,7 @@
 
 import { createCoalescedWriter } from '../../../utils/coalescedWriter';
 import { registerMemoryPressureListener } from '../../../utils/memoryPressure';
+import { getMemoryBudgetScale } from '../../../utils/devicePerformanceTier';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { sanitizeCandlesForChart } from '../normalization/chartAdapter';
@@ -115,9 +116,31 @@ const normalizeCacheKey = (symbol: string, timeframe: string) => {
 /** Maximum number of bars persisted per chart context (4x viewport, 80% less RAM/JSON). */
 const MAX_PERSISTED_CANDLES_PER_ENTRY = Math.min(500, MAX_CANDLE_SERIES_LENGTH);
 
+const getEffectiveMaxPersistedCandlesPerEntry = (): number => {
+  const scale = getMemoryBudgetScale();
+  if (scale >= 1) {
+    return MAX_PERSISTED_CANDLES_PER_ENTRY;
+  }
+  return Math.min(
+    MAX_PERSISTED_CANDLES_PER_ENTRY,
+    Math.max(200, Math.round(MAX_PERSISTED_CANDLES_PER_ENTRY * scale)),
+  );
+};
+
+const getEffectiveMaxPersistedEntries = (): number => {
+  const scale = getMemoryBudgetScale();
+  if (scale >= 1) {
+    return MAX_PERSISTED_CANDLE_CACHE_ENTRIES;
+  }
+  return Math.min(
+    MAX_PERSISTED_CANDLE_CACHE_ENTRIES,
+    Math.max(2, Math.round(MAX_PERSISTED_CANDLE_CACHE_ENTRIES * scale)),
+  );
+};
+
 /** Ensures a restored array of candles fits within safe memory limits. */
 const sanitizeCandles = (candles: Candle[], timeframe: string): Candle[] =>
-  sanitizeCandlesForChart(candles, { timeframe }).slice(-MAX_PERSISTED_CANDLES_PER_ENTRY);
+  sanitizeCandlesForChart(candles, { timeframe }).slice(-getEffectiveMaxPersistedCandlesPerEntry());
 
 /** 
  * Enforces a maximum number of cached chart series on disk. 
@@ -128,7 +151,7 @@ const trimEntries = (entries: Record<string, PersistedCandleCacheEntry>) => {
     (left, right) => right[1].updatedAt - left[1].updatedAt,
   );
 
-  return Object.fromEntries(ordered.slice(0, MAX_PERSISTED_CANDLE_CACHE_ENTRIES));
+  return Object.fromEntries(ordered.slice(0, getEffectiveMaxPersistedEntries()));
 };
 
 /**

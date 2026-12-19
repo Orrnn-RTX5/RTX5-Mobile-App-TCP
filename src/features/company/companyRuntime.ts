@@ -9,6 +9,8 @@
 export const DEFAULT_COMPANY_URL = 'https://orrnn.com';
 export const MAX_COMPANY_URL_LENGTH = 2048;
 export const COMPANY_FALLBACK_MESSAGE = 'Broker company information';
+export const COMPANY_WEBVIEW_LOAD_TIMEOUT_MS = 20_000;
+export const IOS_WEBVIEW_ERROR_CANCELLED = -999;
 
 /**
  * Matches credential-bearing authority segments (`https://user@host` or
@@ -18,8 +20,119 @@ export const COMPANY_FALLBACK_MESSAGE = 'Broker company information';
  */
 const AUTHORITY_CREDENTIALS_REGEX = /^https?:\/\/[^/?#]*@/i;
 
-/** Strict scheme pre-check rejecting relative, protocol-relative, and non-http(s) URLs. */
-const HTTP_SCHEME_PREFIX_REGEX = /^https?:\/\//i;
+/** Strict scheme pre-check enforcing HTTPS-only URLs (rejects http:, relative, protocol-relative, and non-https schemes). */
+const HTTPS_SCHEME_PREFIX_REGEX = /^https:\/\//i;
+
+/**
+ * Rejects `localhost`, `.localhost`, IPv6 literals (`[::1]`, `::1`, `fe80::1`),
+ * all IPv4 literals (private/link-local/loopback `127.*`, `10.*`, `172.16-31.*`,
+ * `192.168.*`, `169.254.*`, public IPv4, shorthand `127.1`, integer/hex/octal IPv4),
+ * and single-label intranet hostnames to prevent cleartext/SSRF-pivot exposure.
+ */
+export function isBlockedCompanyHostname(rawHostname: string): boolean {
+  const host = rawHostname.trim().toLowerCase().replace(/\.+$/, '');
+  if (!host) return true;
+
+  if (host === 'localhost' || host.endsWith('.localhost')) {
+    return true;
+  }
+
+  // Reject any IPv6 literal (bracketed or unbracketed)
+  if (host.includes(':') || host.startsWith('[') || host.endsWith(']')) {
+    return true;
+  }
+
+  const labels = host.split('.');
+  if (labels.some((label) => label.length === 0)) {
+    return true;
+  }
+
+  // Reject any raw IPv4 literal (dotted-quad, shorthand, decimal, octal, or 0x hex)
+  if (labels.every((label) => /^(?:\d+|0x[0-9a-f]+)$/i.test(label))) {
+    return true;
+  }
+
+  // Require a public multi-label DNS hostname with an alphabetic or punycode TLD
+  if (labels.length < 2) {
+    return true;
+  }
+
+  const tld = labels[labels.length - 1];
+  if (!/^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/.test(tld)) {
+    return true;
+  }
+
+  return false;
+}
+
+function normalizeComparableDocumentUrl(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const normalizedPath = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin.toLowerCase()}${normalizedPath}${parsed.search}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Returns true only when an HTTP >= 400 error applies to the WebView's active
+ * main-document URL (ignoring subresource 404s such as `/favicon.ico` or images).
+ */
+export function isCompanyMainDocumentHttpError(params: {
+  statusCode: number;
+  errorUrl?: string | null;
+  mainUrl?: string | null;
+  currentUrl?: string | null;
+}): boolean {
+  if (!Number.isFinite(params.statusCode) || params.statusCode < 400) {
+    return false;
+  }
+
+  const normalizedError = normalizeComparableDocumentUrl(params.errorUrl);
+  const candidates = [
+    normalizeComparableDocumentUrl(params.currentUrl),
+    normalizeComparableDocumentUrl(params.mainUrl),
+  ].filter((candidate): candidate is string => candidate !== null);
+
+  if (candidates.length === 0) {
+    return false;
+  }
+
+  if (!normalizedError) {
+    return true;
+  }
+
+  return candidates.some((candidate) => candidate === normalizedError);
+}
+
+/**
+ * Returns true for expected cancellation errors such as iOS `NSURLErrorCancelled`
+ * (`code: -999`) emitted when hiding the tab calls `stopLoading()` or a redirect
+ * supersedes an in-flight navigation.
+ */
+export function isIgnorableCompanyWebViewError(
+  nativeEvent: { code?: number; domain?: string; description?: string } | null | undefined,
+  active: boolean,
+): boolean {
+  if (!nativeEvent) {
+    return !active;
+  }
+  if (nativeEvent.code === IOS_WEBVIEW_ERROR_CANCELLED) {
+    return true;
+  }
+  const description = typeof nativeEvent.description === 'string' ? nativeEvent.description : '';
+  if (/NSURLErrorDomain\s+error\s+-999\b|NSURLErrorCancelled/i.test(description)) {
+    return true;
+  }
+  if (!active && /\bcancell?ed\b/i.test(description)) {
+    return true;
+  }
+  return false;
+}
 
 const SANITIZE_CACHE_MAX_ENTRIES = 64;
 const sanitizeUrlCache = new Map<string, string | null>();
@@ -65,14 +178,16 @@ export interface CompanyViewState {
 /**
  * Strictly sanitizes a candidate Company URL.
  *
- * Returns a normalized absolute `http:` or `https:` URL string ONLY when all
- * security invariants pass; otherwise returns `null`:
+ * Returns a normalized absolute `https:` URL string ONLY when all security
+ * invariants pass; otherwise returns `null`:
  * 1. Must be a non-empty string with trimmed length <= 2048.
- * 2. Must use strictly `http:` or `https:` protocol (rejects `javascript:`,
+ * 2. Must use strictly `https:` protocol (rejects `http:`, `javascript:`,
  *    `data:`, `file:`, `vbscript:`, `ftp:`, relative `/path`, protocol-relative `//host`).
  * 3. Must NOT embed credentials (`user@` / `user:pass@`) — checked via BOTH
  *    `parsed.username`/`parsed.password` AND authority regex for Hermes safety.
- * 4. Must contain a valid non-empty hostname without whitespace or control chars.
+ * 4. Must contain a valid public DNS hostname — rejects `localhost`, `.localhost`,
+ *    and all IPv4/IPv6 literals (`127.*`, `10.*`, `172.16-31.*`, `192.168.*`,
+ *    `169.254.*`, `::1`, etc.) to prevent cleartext/SSRF-pivot exposure.
  */
 export function sanitizeCompanyUrl(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -92,8 +207,8 @@ export function sanitizeCompanyUrl(value: unknown): string | null {
     return cacheSanitizedCompanyUrl(trimmed, null);
   }
 
-  // Reject relative paths (`/about`), protocol-relative (`//orrnn.com`), and non-http(s) schemes
-  if (!HTTP_SCHEME_PREFIX_REGEX.test(trimmed)) {
+  // Reject cleartext http:, relative paths (`/about`), protocol-relative (`//orrnn.com`), and non-https schemes
+  if (!HTTPS_SCHEME_PREFIX_REGEX.test(trimmed)) {
     return cacheSanitizedCompanyUrl(trimmed, null);
   }
 
@@ -110,7 +225,7 @@ export function sanitizeCompanyUrl(value: unknown): string | null {
   }
 
   const protocol = (parsed.protocol || '').toLowerCase();
-  if (protocol !== 'https:' && protocol !== 'http:') {
+  if (protocol !== 'https:') {
     return cacheSanitizedCompanyUrl(trimmed, null);
   }
 
@@ -120,7 +235,7 @@ export function sanitizeCompanyUrl(value: unknown): string | null {
   }
 
   const hostname = (parsed.hostname || '').trim();
-  if (hostname.length === 0) {
+  if (hostname.length === 0 || isBlockedCompanyHostname(hostname)) {
     return cacheSanitizedCompanyUrl(trimmed, null);
   }
 
@@ -176,8 +291,8 @@ export function resolveCompanyUrl(options?: ResolveCompanyUrlOptions): string | 
 
 /**
  * WebView navigation guard used in `onShouldStartLoadWithRequest`.
- * Blocks any non-http(s) scheme (`javascript:`, `data:`, `file:`, `vbscript:`)
- * and any credential-bearing URL.
+ * Blocks any non-https scheme (`http:`, `javascript:`, `data:`, `file:`, `vbscript:`),
+ * credential-bearing URLs, `localhost`, and raw IPv4/IPv6 literals.
  */
 export function shouldAllowCompanyWebViewNavigation(url: unknown): boolean {
   return sanitizeCompanyUrl(url) !== null;

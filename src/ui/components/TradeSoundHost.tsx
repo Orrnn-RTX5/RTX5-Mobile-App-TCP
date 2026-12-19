@@ -7,15 +7,15 @@
 // Lifecycle & RAM guarantees:
 //   - Mounted inside `DeferredRootRetainedHosts` (0 ms Frame-0 startup cost).
 //   - Returns `null` on Web (Web uses direct `globalThis.Audio` in `tradeSoundEngine`).
-//   - Waits until the trader is logged in + 2.5 s post-paint idle (or wakes
-//     instantly if a trade sound fires earlier) so guest mode uses 0 bytes.
+//   - Waits until the trader is logged in + 6 s continuous post-paint foreground settle
+//     (or wakes instantly if a trade sound fires earlier) so guest mode uses 0 bytes.
 //   - Uses `androidLayerType="none"` (0 offscreen GPU FBO memory) and releases
 //     cleanly on OS `memoryWarning`, remounting transparently on the next trade.
 //   - Keeps iOS-only WKWebView props strictly gated behind `Platform.OS === 'ios'`
 //     so Android Fabric never encounters an unsupported prop cast.
 // =============================================================================
 
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, DeviceEventEmitter, NativeModules, Platform, StyleSheet, View } from 'react-native';
 import WebView, { type WebViewMessageEvent, type WebViewProps } from 'react-native-webview';
 
@@ -33,11 +33,16 @@ import {
 } from '../../services/tradeSoundEngine';
 import { TRADE_SOUND_WEBVIEW_HTML } from '../../services/tradeSoundWav';
 import { useUserPreferences } from '../../state/userPreferences';
-import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
+import {
+  hasConfirmedHighRamDevice,
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../utils/devicePerformanceTier';
 import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 
-const AUDIO_HOST_IDLE_PREWARM_MS = 2_500;
+const AUDIO_HOST_IDLE_PREWARM_MS = 6_000;
 const AUDIO_HOST_IDLE_UNMOUNT_MS = 60_000;
+const AUDIO_HOST_CONSERVE_IDLE_UNMOUNT_MS = 5_000;
 
 const AUDIO_WEBVIEW_SOURCE = {
   html: TRADE_SOUND_WEBVIEW_HTML,
@@ -199,20 +204,36 @@ function WebViewTradeSoundHost({
 }) {
   const [mounted, setMounted] = useState(false);
   const [generation, setGeneration] = useState(0);
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+  const highRamConfirmed = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    hasConfirmedHighRamDevice,
+    hasConfirmedHighRamDevice,
+  );
   const webViewRef = useRef<WebView | null>(null);
+  const mountedRef = useRef(mounted);
+  mountedRef.current = mounted;
   const readyRef = useRef(false);
   const pendingProcessRecoveryRef = useRef(false);
   const idleUnmountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingIdleUnmountRef = useRef(false);
   const hasPrewarmedOnceRef = useRef(false);
 
-  const clearIdleUnmountTimer = useCallback(() => {
+  const cancelIdleUnmountTimerOnly = useCallback(() => {
     if (idleUnmountTimerRef.current) {
       clearTimeout(idleUnmountTimerRef.current);
       idleUnmountTimerRef.current = null;
     }
-    pendingIdleUnmountRef.current = false;
   }, []);
+
+  const clearIdleUnmountTimer = useCallback(() => {
+    cancelIdleUnmountTimerOnly();
+    pendingIdleUnmountRef.current = false;
+  }, [cancelIdleUnmountTimerOnly]);
 
   // Stop Chromium loading work right before Fabric drops the hidden WebView
   // so no render/load callback can race the native teardown.
@@ -222,6 +243,9 @@ function WebViewTradeSoundHost({
 
   const scheduleIdleUnmount = useCallback(() => {
     clearIdleUnmountTimer();
+    const idleUnmountMs = shouldConserveDeviceMemory()
+      ? AUDIO_HOST_CONSERVE_IDLE_UNMOUNT_MS
+      : AUDIO_HOST_IDLE_UNMOUNT_MS;
     idleUnmountTimerRef.current = setTimeout(() => {
       idleUnmountTimerRef.current = null;
       if (AppState.currentState !== 'active') {
@@ -234,7 +258,7 @@ function WebViewTradeSoundHost({
       pendingProcessRecoveryRef.current = false;
       stopAudioWebViewBeforeUnmount();
       setMounted(false);
-    }, AUDIO_HOST_IDLE_UNMOUNT_MS);
+    }, idleUnmountMs);
   }, [clearIdleUnmountTimer, stopAudioWebViewBeforeUnmount]);
 
   // Clear the idle auto-unmount timer on unmount.
@@ -251,7 +275,8 @@ function WebViewTradeSoundHost({
     }
   }, [clearIdleUnmountTimer, stopAudioWebViewBeforeUnmount, tradeSoundsEnabled]);
 
-  // Lazy pre-warm 2.5 s after login on iOS while foregrounded so the first trade plays in <5 ms.
+  // Lazy pre-warm after 6 s of continuous foreground settle on high-RAM iOS devices without
+  // native Rtx5DeviceAudio so hidden WKWebView XPC IPC never collides with launch or foreground resume.
   // On Android and memory-conserving devices (<= 4 GB RAM / low-end tier), skip eager cold-start
   // idle WebView creation (avoids spawning a 30-80 MB hidden renderer process when viewing Quotes);
   // `subscribeTradeSoundWakeup` mounts on demand on first trade and flushes within the 2.5 s queue TTL.
@@ -260,15 +285,26 @@ function WebViewTradeSoundHost({
       hasPrewarmedOnceRef.current = false;
     }
     if (Platform.OS === 'android' || !isLoggedIn || !tradeSoundsEnabled || mounted) return undefined;
-    if (shouldConserveDeviceMemory()) return undefined;
+    if (conserveMemory || !highRamConfirmed || shouldConserveDeviceMemory()) return undefined;
     if (hasPrewarmedOnceRef.current) return undefined;
 
     let timer: ReturnType<typeof setTimeout> | null = null;
     const scheduleWarm = () => {
-      if (timer || AppState.currentState !== 'active' || shouldConserveDeviceMemory()) return;
+      if (
+        timer ||
+        AppState.currentState !== 'active' ||
+        shouldConserveDeviceMemory() ||
+        !hasConfirmedHighRamDevice()
+      ) {
+        return;
+      }
       timer = setTimeout(() => {
         timer = null;
-        if (AppState.currentState === 'active' && !shouldConserveDeviceMemory()) {
+        if (
+          AppState.currentState === 'active' &&
+          !shouldConserveDeviceMemory() &&
+          hasConfirmedHighRamDevice()
+        ) {
           hasPrewarmedOnceRef.current = true;
           setMounted(true);
         }
@@ -289,7 +325,7 @@ function WebViewTradeSoundHost({
       sub.remove();
       if (timer) clearTimeout(timer);
     };
-  }, [isLoggedIn, tradeSoundsEnabled, mounted]);
+  }, [conserveMemory, highRamConfirmed, isLoggedIn, tradeSoundsEnabled, mounted]);
 
   // Wake immediately if any Buy/Sell/Close executes before idle pre-warm or after memory/idle eviction,
   // and reset the 60 s idle auto-unmount timer so the audio WebView stays warm during active bursts.
@@ -299,45 +335,77 @@ function WebViewTradeSoundHost({
       !isDeviceSilent() &&
       AppState.currentState === 'active'
     ) {
+      const needsReloadForExplicitTrade =
+        pendingIdleUnmountRef.current && mountedRef.current && !readyRef.current;
       hasPrewarmedOnceRef.current = true;
+      pendingProcessRecoveryRef.current = false;
       scheduleIdleUnmount();
-      setMounted(true);
+      if (needsReloadForExplicitTrade) {
+        setGeneration((current) => current + 1);
+      } else {
+        setMounted(true);
+      }
     }
   }), [scheduleIdleUnmount]);
 
   // Release hidden WebView on severe memory pressure while foregrounded; if memoryWarning
-  // arrives in OS background, defer teardown/rebuild until foreground return so iOS never
-  // runs WKWebView/JavaScriptCore finalization on Thread #0 while suspended.
+  // arrives while not active, disarm process recovery and defer unmount until safe foreground
+  // return so iOS never runs WKWebView/JavaScriptCore finalization on Thread #0 while suspended
+  // and NEVER spawns a fresh 30-80 MB WKWebView on resume unless an explicit trade sound fires.
   useEffect(() => registerMemoryPressureListener((reason) => {
     if (reason === 'memoryWarning') {
-      clearIdleUnmountTimer();
+      cancelIdleUnmountTimerOnly();
       readyRef.current = false;
+      pendingProcessRecoveryRef.current = false;
       if (AppState.currentState !== 'active') {
-        pendingProcessRecoveryRef.current = true;
+        if (mountedRef.current) {
+          pendingIdleUnmountRef.current = true;
+        }
         return;
       }
-      pendingProcessRecoveryRef.current = false;
+      pendingIdleUnmountRef.current = false;
       stopAudioWebViewBeforeUnmount();
       setMounted(false);
     }
-  }), [clearIdleUnmountTimer, stopAudioWebViewBeforeUnmount]);
+  }), [cancelIdleUnmountTimerOnly, stopAudioWebViewBeforeUnmount]);
 
-  // Start the 60 s idle auto-unmount countdown whenever the hidden WebView mounts so
-  // the ~30-80 MB audio renderer process is reclaimed cleanly after trading pauses.
+  // Start the idle auto-unmount countdown whenever the hidden WebView mounts (or memory
+  // conservation toggles) so the ~30-80 MB audio renderer process is reclaimed cleanly.
+  // Preserve any pending deferred unmount flag across reactive `conserveMemory` flips.
   useEffect(() => {
     if (!mounted) {
       clearIdleUnmountTimer();
       return undefined;
     }
+    if (pendingIdleUnmountRef.current) {
+      return () => cancelIdleUnmountTimerOnly();
+    }
     scheduleIdleUnmount();
-    return () => clearIdleUnmountTimer();
-  }, [clearIdleUnmountTimer, mounted, scheduleIdleUnmount]);
+    return () => cancelIdleUnmountTimerOnly();
+  }, [cancelIdleUnmountTimerOnly, clearIdleUnmountTimer, conserveMemory, mounted, scheduleIdleUnmount]);
 
   // Resume iOS/Android Web Audio context cleanly when returning from background,
-  // and apply any deferred idle-unmount or WKWebView/Chromium process-termination recovery only in foreground.
+  // unmount on background transition when conserving memory (deferring to safe foreground
+  // on low-RAM iOS to preserve the iOS Thread #0 suspension safety invariant), and apply any
+  // deferred unmount or WKWebView/Chromium process-termination recovery only in foreground.
   useEffect(() => {
     if (!mounted) return undefined;
     const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' && shouldConserveDeviceMemory()) {
+        cancelIdleUnmountTimerOnly();
+        readyRef.current = false;
+        pendingProcessRecoveryRef.current = false;
+        if (Platform.OS === 'ios') {
+          // Defer WKWebView teardown to safe foreground idle rather than tearing down
+          // JSC/WebKit synchronously on `'background'` while iOS suspends Thread #0.
+          pendingIdleUnmountRef.current = true;
+          return;
+        }
+        pendingIdleUnmountRef.current = false;
+        stopAudioWebViewBeforeUnmount();
+        setMounted(false);
+        return;
+      }
       if (nextState !== 'active') {
         return;
       }
@@ -352,6 +420,11 @@ function WebViewTradeSoundHost({
       if (pendingProcessRecoveryRef.current) {
         pendingProcessRecoveryRef.current = false;
         readyRef.current = false;
+        if (shouldConserveDeviceMemory()) {
+          stopAudioWebViewBeforeUnmount();
+          setMounted(false);
+          return;
+        }
         setGeneration((current) => current + 1);
         return;
       }
@@ -366,7 +439,7 @@ function WebViewTradeSoundHost({
       }
     });
     return () => sub.remove();
-  }, [mounted, stopAudioWebViewBeforeUnmount]);
+  }, [cancelIdleUnmountTimerOnly, mounted, stopAudioWebViewBeforeUnmount]);
 
   const playSound = useCallback((kind: TradeSoundKind) => {
     if (
@@ -425,12 +498,22 @@ function WebViewTradeSoundHost({
     // iOS devices Jetsam kills hidden WebContent processes ~15-20s after entering background,
     // and remounting immediately triggers in-process WebKit/JSC teardown while suspended.
     if (AppState.currentState !== 'active') {
+      if (pendingIdleUnmountRef.current || shouldConserveDeviceMemory()) {
+        pendingProcessRecoveryRef.current = false;
+        pendingIdleUnmountRef.current = true;
+        return;
+      }
       pendingProcessRecoveryRef.current = true;
       return;
     }
     pendingProcessRecoveryRef.current = false;
+    if (shouldConserveDeviceMemory()) {
+      stopAudioWebViewBeforeUnmount();
+      setMounted(false);
+      return;
+    }
     setGeneration((current) => current + 1);
-  }, []);
+  }, [stopAudioWebViewBeforeUnmount]);
 
   if (!mounted) {
     return null;

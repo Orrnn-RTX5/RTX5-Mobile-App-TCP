@@ -967,12 +967,18 @@ test('android sidebar switches cleanly without ghosting, profile height jump, or
   // on Android, and their bottom padding is not platform-conditional.
   assert.match(userGuideSource, /useState\(Platform\.OS !== 'android'\)/);
   assert.match(userGuideSource, /requestAnimationFrame\(\(\) => setAllSectionsReady\(true\)\)/);
-  assert.match(userGuideSource, /\{ paddingBottom: Math\.max\(24, insets\.bottom \+ 24\) \},/);
-  assert.doesNotMatch(userGuideSource, /Platform\.OS === 'ios' && \{ paddingBottom: Math\.max\(24, insets\.bottom \+ 24\) \}/);
+  assert.match(
+    userGuideSource,
+    /\{\s*(?:paddingLeft: 16 \+ insets\.left,\s*paddingRight: 16 \+ insets\.right,\s*)?paddingBottom: Math\.max\(24, insets\.bottom \+ 24\),?\s*\},/,
+  );
+  assert.doesNotMatch(userGuideSource, /Platform\.OS === 'ios' && \{[^}]*paddingBottom: Math\.max\(24, insets\.bottom \+ 24\)/);
   assert.match(helpSource, /useState\(Platform\.OS !== 'android'\)/);
   assert.match(helpSource, /requestAnimationFrame\(\(\) => setAllFaqsReady\(true\)\)/);
-  assert.match(helpSource, /\{ paddingBottom: Math\.max\(24, insets\.bottom \+ 24\) \},/);
-  assert.doesNotMatch(helpSource, /Platform\.OS === 'ios' && \{ paddingBottom: Math\.max\(24, insets\.bottom \+ 24\) \}/);
+  assert.match(
+    helpSource,
+    /\{\s*(?:paddingLeft: 16 \+ insets\.left,\s*paddingRight: 16 \+ insets\.right,\s*)?paddingBottom: Math\.max\(24, insets\.bottom \+ 24\),?\s*\},/,
+  );
+  assert.doesNotMatch(helpSource, /Platform\.OS === 'ios' && \{[^}]*paddingBottom: Math\.max\(24, insets\.bottom \+ 24\)/);
 
   // Journal and News keep a shared session-scoped cache across mounts, so
   // a cold reopen paints cached rows instead of waiting on the network.

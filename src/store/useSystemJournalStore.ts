@@ -22,6 +22,7 @@
 // Import `create` from Zustand to construct the reactive in-memory store.
 import { create } from 'zustand';
 import { registerMemoryPressureListener } from '../utils/memoryPressure';
+import { getMemoryBudgetScale } from '../utils/devicePerformanceTier';
 
 // Union type representing the allowed severity levels for a system journal entry.
 export type SystemJournalEntryType = 'info' | 'success' | 'warning' | 'error';
@@ -71,8 +72,9 @@ interface SystemJournalState {
 // Hard cap on the number of entries held in memory; entries beyond index 199 are truncated.
 const MAX_SYSTEM_JOURNAL_ENTRIES = 200;
 
-// Cap applied when OS memory pressure or background/manual trim fires.
+// Cap applied when OS background trim fires; `memoryWarning` trims tighter to 40.
 const PRESSURE_MAX_SYSTEM_JOURNAL_ENTRIES = 50;
+const MEMORY_WARNING_MAX_SYSTEM_JOURNAL_ENTRIES = 40;
 
 // Coalescing window in milliseconds (1,000 ms = 1 second) for suppressing consecutive identical messages.
 const DEDUPLICATION_WINDOW_MS = 1_000;
@@ -151,11 +153,21 @@ export const useSystemJournalStore = create<SystemJournalState>((set) => ({
   clearEntries: () => set({ entries: [] }),
 }));
 
-registerMemoryPressureListener(() => {
+registerMemoryPressureListener((reason) => {
+  if (useSystemJournalStore.getState().entries.length <= MEMORY_WARNING_MAX_SYSTEM_JOURNAL_ENTRIES) {
+    return;
+  }
+  const maxKeep =
+    reason === 'memoryWarning' || reason === 'manual'
+      ? MEMORY_WARNING_MAX_SYSTEM_JOURNAL_ENTRIES
+      : Math.max(
+          MEMORY_WARNING_MAX_SYSTEM_JOURNAL_ENTRIES,
+          Math.round(PRESSURE_MAX_SYSTEM_JOURNAL_ENTRIES * getMemoryBudgetScale()),
+        );
   useSystemJournalStore.setState((state) => {
-    if (state.entries.length <= PRESSURE_MAX_SYSTEM_JOURNAL_ENTRIES) {
+    if (state.entries.length <= maxKeep) {
       return state;
     }
-    return { entries: state.entries.slice(0, PRESSURE_MAX_SYSTEM_JOURNAL_ENTRIES) };
+    return { entries: state.entries.slice(0, maxKeep) };
   });
 });

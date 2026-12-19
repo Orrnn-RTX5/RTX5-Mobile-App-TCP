@@ -78,6 +78,10 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+function getDaysInUtcMonth(year: number, monthIndex: number): number {
+  return new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+}
+
 function parseUtcDateFromInputs(dateInput: string, timeInput: string): Date {
   const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateInput.trim());
   const timeMatch = /^(\d{2}):(\d{2})$/.exec(timeInput.trim());
@@ -87,7 +91,7 @@ function parseUtcDateFromInputs(dateInput: string, timeInput: string): Date {
     const da = Number(dateMatch[3]);
     const hh = Number(timeMatch[1]);
     const mm = Number(timeMatch[2]);
-    if (mo >= 0 && mo <= 11 && da >= 1 && da <= 31 && hh <= 23 && mm <= 59) {
+    if (mo >= 0 && mo <= 11 && da >= 1 && da <= getDaysInUtcMonth(y, mo) && hh <= 23 && mm <= 59) {
       const ms = Date.UTC(y, mo, da, hh, mm, 0);
       if (Number.isFinite(ms)) return new Date(ms);
     }
@@ -241,8 +245,14 @@ export const ReplayDatePickerModal: React.FC = () => {
   const shiftMonth = (delta: number) => {
     triggerReplayHapticSelection();
     const next = new Date(Date.UTC(viewYear, viewMonth + delta, 1));
-    setViewYear(next.getUTCFullYear());
-    setViewMonth(next.getUTCMonth());
+    const nextYear = next.getUTCFullYear();
+    const nextMonth = next.getUTCMonth();
+    const clampedDay = Math.min(selectedDay, getDaysInUtcMonth(nextYear, nextMonth));
+    setViewYear(nextYear);
+    setViewMonth(nextMonth);
+    setSelectedDay(clampedDay);
+    setDateInput(`${nextYear}-${pad2(nextMonth + 1)}-${pad2(clampedDay)}`);
+    setError(null);
   };
 
   const handleSelectDay = (day: number) => {
@@ -268,7 +278,7 @@ export const ReplayDatePickerModal: React.FC = () => {
     const da = Number(dateMatch[3]);
     const hh = Number(timeMatch[1]);
     const mm = Number(timeMatch[2]);
-    if (mo < 0 || mo > 11 || da < 1 || da > 31 || hh > 23 || mm > 59) {
+    if (mo < 0 || mo > 11 || da < 1 || da > getDaysInUtcMonth(y, mo) || hh > 23 || mm > 59) {
       setError('Please enter a valid UTC date and time');
       return;
     }
@@ -408,7 +418,7 @@ export const ReplayDatePickerModal: React.FC = () => {
                           const yr = Number(m[1]);
                           const mo = Number(m[2]) - 1;
                           const da = Number(m[3]);
-                          if (mo >= 0 && mo <= 11 && da >= 1 && da <= 31) {
+                          if (mo >= 0 && mo <= 11 && da >= 1 && da <= getDaysInUtcMonth(yr, mo)) {
                             setViewYear(yr);
                             setViewMonth(mo);
                             setSelectedDay(da);

@@ -25,6 +25,26 @@ import { inspectBugReportFile, isPlainTextBytes, scrubBugReportLog } from './bug
 // Minimal metadata describing a file returned from the document picker.
 type PickedFile = { uri: string; name: string; file?: globalThis.File };
 
+// Reads only the leading header bytes needed for magic-byte format detection,
+// always closing native file handles in `finally` without loading full files into RAM.
+async function readFileHeaderBytes(
+  nativeFile: { open: () => { readBytes: (length: number) => Promise<Uint8Array>; close: () => void }; size: number } | undefined,
+  blob: Blob | undefined,
+  size: number,
+  maxBytes = 48,
+): Promise<Uint8Array> {
+  const byteCount = Math.min(size, maxBytes);
+  if (nativeFile) {
+    const handle = nativeFile.open();
+    try {
+      return await handle.readBytes(byteCount);
+    } finally {
+      handle.close();
+    }
+  }
+  return new Uint8Array(await blob!.slice(0, byteCount).arrayBuffer());
+}
+
 // Validates, optionally converts (HEIC -> PNG) or scrubs (plain-text log), and verifies a selected attachment.
 export async function prepareBugReportAttachment(asset: PickedFile, options: BugReportOptions): Promise<BugReportAttachment> {
   // Load optional native capabilities only after a file has been selected.
@@ -42,12 +62,8 @@ export async function prepareBugReportAttachment(asset: PickedFile, options: Bug
   if (!size) throw new BugReportError('validation', 'Empty or unreadable attachments cannot be uploaded.');
   if (size > options.maxFileBytes) throw new BugReportError('validation', 'This file exceeds the broker attachment size limit.');
 
-  // Step 2: Read the first 48 bytes to detect the actual image file format from magic bytes.
-  let header: Uint8Array;
-  if (nativeFile) {
-    const handle = nativeFile.open();
-    try { header = await handle.readBytes(Math.min(size, 48)); } finally { handle.close(); }
-  } else header = new Uint8Array(await blob!.slice(0, 48).arrayBuffer());
+  // Step 2: Read only the first 48 bytes to detect the actual image file format from magic bytes.
+  const header = await readFileHeaderBytes(nativeFile, blob, size, 48);
 
   let mimeType = inspectBugReportFile(header);
   const imageTools = mimeType?.startsWith('image/') ? await import('expo-image-manipulator') : undefined;
@@ -57,18 +73,31 @@ export async function prepareBugReportAttachment(asset: PickedFile, options: Bug
   if (mimeType === 'image/heic') {
     try {
       const context = imageTools!.ImageManipulator.manipulate(uri);
-      const image = await context.renderAsync();
-      const converted = await image.saveAsync({ format: imageTools!.SaveFormat.PNG });
-      context.release(); image.release();
-      uri = converted.uri;
+      let image: Awaited<ReturnType<typeof context.renderAsync>> | undefined;
+      let convertedUri: string;
+      try {
+        image = await context.renderAsync();
+        const converted = await image.saveAsync({ format: imageTools!.SaveFormat.PNG });
+        convertedUri = converted.uri;
+      } finally {
+        try { image?.release(); } catch { /* ignore release failure */ }
+        try { context.release(); } catch { /* ignore release failure */ }
+      }
+      uri = convertedUri;
       name = name.replace(/\.[^.]+$/, '') + '.png';
       nativeFile = Platform.OS === 'web' ? undefined : new File(uri);
       blob = Platform.OS === 'web' ? await (await fetch(uri)).blob() : undefined;
       ownedCache = Platform.OS !== 'web';
-      const convertedHeader = nativeFile ? (await nativeFile.bytes()).subarray(0, 48) : new Uint8Array(await blob!.slice(0, 48).arrayBuffer());
+      const convertedSize = nativeFile?.size ?? blob?.size ?? 0;
+      if (!convertedSize) throw new Error('Conversion produced an empty file');
+      // Read only the 48-byte PNG header via handle + try/finally instead of loading the full image buffer into RAM.
+      const convertedHeader = await readFileHeaderBytes(nativeFile, blob, convertedSize, 48);
       mimeType = inspectBugReportFile(convertedHeader);
       if (mimeType !== 'image/png') throw new Error('Conversion failed');
     } catch {
+      if (ownedCache) {
+        try { nativeFile?.delete(); } catch { /* ignore cleanup failure */ }
+      }
       throw new BugReportError('validation', 'This HEIC image could not be converted. Choose a PNG or JPEG, or send the report without it.');
     }
   }
@@ -79,21 +108,47 @@ export async function prepareBugReportAttachment(asset: PickedFile, options: Bug
     // Decode with the platform image library; magic bytes alone cannot prove an image is valid.
     try {
       const decoder = imageTools!.ImageManipulator.manipulate(uri);
-      const image = await decoder.renderAsync();
-      image.release(); decoder.release();
+      let image: Awaited<ReturnType<typeof decoder.renderAsync>> | undefined;
+      try {
+        image = await decoder.renderAsync();
+      } finally {
+        try { image?.release(); } catch { /* ignore release failure */ }
+        try { decoder.release(); } catch { /* ignore release failure */ }
+      }
     } catch {
-      if (ownedCache) nativeFile?.delete();
+      if (ownedCache) {
+        try { nativeFile?.delete(); } catch { /* ignore cleanup failure */ }
+      }
       throw new BugReportError('validation', 'This image could not be decoded. Choose another image.');
     }
   }
 
   // Step 5: If not a recognized image, require strict UTF-8 plain text and scrub secrets into a clean cache file.
   if (!mimeType) {
-    const bytes = nativeFile ? await nativeFile.bytes() : new Uint8Array(await blob!.arrayBuffer());
-    if (!isPlainTextBytes(bytes)) throw new BugReportError('validation', 'The selected file is not a supported plain-text log.');
+    let rawText: string;
+    let bytes: Uint8Array | undefined;
+    try {
+      if (nativeFile) {
+        const handle = nativeFile.open();
+        try {
+          bytes = await handle.readBytes(size);
+        } finally {
+          handle.close();
+        }
+      } else {
+        bytes = new Uint8Array(await blob!.arrayBuffer());
+      }
+      if (!isPlainTextBytes(bytes)) {
+        throw new BugReportError('validation', 'The selected file is not a supported plain-text log.');
+      }
+      rawText = typeof TextDecoder !== 'undefined'
+        ? new TextDecoder('utf-8').decode(bytes)
+        : (nativeFile ? await nativeFile.text() : await blob!.text());
+    } finally {
+      bytes = undefined;
+    }
     const capture = captureActiveBrokerSession();
-    const text = nativeFile ? await nativeFile.text() : await blob!.text();
-    textPreview = scrubBugReportLog(text, [...selectionSecrets, capture?.credentials.accessToken ?? '', capture?.credentials.refreshToken ?? '']);
+    textPreview = scrubBugReportLog(rawText, [...selectionSecrets, capture?.credentials.accessToken ?? '', capture?.credentials.refreshToken ?? '']);
     mimeType = 'text/plain';
     if (Platform.OS === 'web') blob = new Blob([textPreview], { type: mimeType });
     else {

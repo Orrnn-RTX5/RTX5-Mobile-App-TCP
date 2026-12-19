@@ -205,6 +205,7 @@ test('history list carries no pull-to-refresh surface but still refetches on foc
   assert.doesNotMatch(source, /refreshControl=/);
 
   // Removing the spinner must not leave the screen with no way to pick up trades
-  // closed elsewhere — the tab-focus refetch is what covers that now.
-  assert.match(source, /refetchPositionHistory\(\);\s*refetchDeals\(\);\s*refetchOrders\(\);/);
+  // closed elsewhere — the tab-focus refetch is what covers that now (while keeping
+  // heavy /orders scans gated to Orders-displaying tabs).
+  assert.match(source, /refetchPositionHistory\(\);\s*refetchDeals\(\);[\s\S]*refetchOrders\(\);/);
 });

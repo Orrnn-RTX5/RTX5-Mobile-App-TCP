@@ -139,10 +139,10 @@ test('History refetches after deferred focus activation and after foreground res
 
   // Play a sequence of redraws: hidden, shown but not yet active, active twice, inactive (app in
   // background), active again. Two of these are "became active", so each list must reload exactly
-  // twice.
+  // twice when an Orders-displaying tab is active, while Positions/Deals tabs skip orders scans.
   for (const [focused, active] of [[false, false], [true, false], [true, true], [true, true], [true, false], [true, true]]) {
     runInNewContext(effect, {
-      isScreenFocused: focused, historyDataActive: active,
+      isScreenFocused: focused, historyDataActive: active, ordersTabActive: true,
       useRef: () => ref, useEffect: (callback: () => void) => callback(),
       refetchPositionHistory: () => { refreshes.positions++; },
       refetchDeals: () => { refreshes.deals++; },
@@ -151,4 +151,18 @@ test('History refetches after deferred focus activation and after foreground res
   }
 
   assert.deepEqual(refreshes, { positions: 2, deals: 2, orders: 2 });
+
+  const positionsTabRef = { current: false };
+  const positionsTabRefreshes = { positions: 0, deals: 0, orders: 0 };
+  for (const [focused, active] of [[false, false], [true, true]]) {
+    runInNewContext(effect, {
+      isScreenFocused: focused, historyDataActive: active, ordersTabActive: false,
+      useRef: () => positionsTabRef, useEffect: (callback: () => void) => callback(),
+      refetchPositionHistory: () => { positionsTabRefreshes.positions++; },
+      refetchDeals: () => { positionsTabRefreshes.deals++; },
+      refetchOrders: () => { positionsTabRefreshes.orders++; },
+    });
+  }
+
+  assert.deepEqual(positionsTabRefreshes, { positions: 1, deals: 1, orders: 0 });
 });

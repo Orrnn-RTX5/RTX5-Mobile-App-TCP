@@ -14,11 +14,17 @@
 
 import { memo } from 'react';
 import { ChartScreen } from '../../src/features/chart/ChartScreen';
+import { LazyTabGate } from '../../src/ui/components/RetainedRoutePrewarm';
 
 const MemoChartScreen = memo(ChartScreen);
 
 // Export the default route component required by Expo Router for the `/chart` tab.
 export default function ChartRoute() {
-  // Render the memoized ChartScreen component directly inside this tab slot.
-  return <MemoChartScreen />;
+  // Defer mounting the heavy Chart subtree until the tab is focused (stopping iOS 26
+  // NativeTabs Frame-0 eager mount while letting ChartScreen manage WebView eviction).
+  return (
+    <LazyTabGate tabName="chart" evictOnMemoryWarning={false}>
+      <MemoChartScreen />
+    </LazyTabGate>
+  );
 }

@@ -19,6 +19,7 @@ import {
   FONT_WEIGHT,
   LETTER_SPACING,
   LINE_HEIGHT,
+  MAX_FONT_SIZE_MULTIPLIER,
   TABULAR_NUMS,
   TEXT_METRICS,
 } from '../../../ui/theme/typography';
@@ -139,7 +140,11 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
       accessibilityLabel="News filters"
       style={[
         styles.underlineTabRow,
-        !isTablet && { borderBottomColor: palette.borderDivider },
+        !isTablet && {
+          borderBottomColor: palette.borderDivider,
+          paddingLeft: 16 + insets.left,
+          paddingRight: 16 + insets.right,
+        },
         isTablet && styles.underlineTabRowTablet,
       ]}
     >
@@ -172,6 +177,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
               ) : null}
               <Text
                 numberOfLines={1}
+                maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
                 style={[
                   styles.underlineTabText,
                   {
@@ -184,6 +190,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
               </Text>
               {badgeValue !== null && badgeValue > 0 ? (
                 <Text
+                  maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
                   style={[
                     styles.underlineTabCount,
                     {
@@ -215,7 +222,13 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
     <ScrollView
       horizontal
       style={styles.topicScroll}
-      contentContainerStyle={styles.topicScrollContent}
+      contentContainerStyle={[
+        styles.topicScrollContent,
+        {
+          paddingLeft: 16 + insets.left,
+          paddingRight: 16 + insets.right,
+        },
+      ]}
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="always"
       canCancelContentTouches={Platform.OS === 'ios'}
@@ -240,6 +253,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
         />
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
           style={[
             styles.topicChipText,
             {
@@ -286,6 +300,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
             ) : null}
             <Text
               numberOfLines={1}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
               style={[
                 styles.topicChipText,
                 {
@@ -324,6 +339,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
         />
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
           style={[
             styles.tabletSelectPillText,
             { color: scope === 'symbol' ? palette.accentBrand : palette.textHeadline },
@@ -354,6 +370,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
         />
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
           style={[
             styles.tabletSelectPillText,
             { color: category !== 'all' ? palette.accentBrand : palette.textHeadline },
@@ -367,6 +384,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
       {!isNarrowPhone ? (
         <Text
           numberOfLines={1}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
           style={[styles.recordCount, { color: palette.textMuted }]}
         >
           {visibleCount} stories
@@ -391,7 +409,10 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
         <Animated.View style={{ transform: [{ rotate: spinInterpolation }] }}>
           <Ionicons name="refresh" size={13.5} color={palette.textHeadline} />
         </Animated.View>
-        <Text style={[styles.tabletRefreshText, { color: palette.textHeadline }]}>
+        <Text
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+          style={[styles.tabletRefreshText, { color: palette.textHeadline }]}
+        >
           {loading ? 'Syncing…' : 'Refresh'}
         </Text>
       </Pressable>
@@ -410,7 +431,15 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
         ]}
       >
         {isTablet ? (
-          <View style={styles.tabletBar}>
+          <View
+            style={[
+              styles.tabletBar,
+              {
+                paddingLeft: 16 + insets.left,
+                paddingRight: 16 + insets.right,
+              },
+            ]}
+          >
             {renderUnderlineTabs()}
             {renderTabletControls()}
           </View>
@@ -434,17 +463,23 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
               {
                 backgroundColor: palette.warningBannerBg,
                 borderTopColor: palette.importantBorder,
+                paddingLeft: 16 + insets.left,
+                paddingRight: 16 + insets.right,
               },
             ]}
           >
             <Ionicons name="warning-outline" size={14} color={palette.warningBanner} />
             <Text
               numberOfLines={2}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
               style={[styles.warningBannerText, { color: palette.warningBanner }]}
             >
               {bannerMessage}
             </Text>
-            <Text style={[styles.warningRetryText, { color: palette.warningBanner }]}>
+            <Text
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+              style={[styles.warningRetryText, { color: palette.warningBanner }]}
+            >
               Retry
             </Text>
           </Pressable>
@@ -681,12 +716,12 @@ const styles = StyleSheet.create({
     alignItems: 'stretch',
     paddingHorizontal: 16,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    height: 40,
+    minHeight: 40,
   },
   underlineTabRowTablet: {
     paddingHorizontal: 0,
     borderBottomWidth: 0,
-    height: 44,
+    minHeight: 44,
     gap: 6,
   },
   underlineTabBtn: {

@@ -4698,3 +4698,30 @@ test('Performance guards coalesce badge updates during scroll motion and avoid s
   // Clean up any pending settle timer cleanly via remove().
   manager.remove();
 });
+
+test('crosshair volume formatting inserts thousands commas and Fib Golden Pocket / OTE zones can enable', () => {
+  // 1. Escaped regex in stringified enhancedDrawingToolsString properly formats thousands separators.
+  assert.match(ENHANCED_DRAWING_TOOLS_JS, /replace\(\/\\B\(\?=\(\\d\{3\}\)\+\(\?!\\d\)\)\/g,\s*','\)/);
+
+  const harness = createFakeChartEnvironment();
+  // 2. Fib zone runtime allows enabling Golden Pocket & OTE zones (defaults are false).
+  harness.manager.setSerializedDrawings([
+    {
+      id: 'fib-zones-enabled',
+      kind: 'fib',
+      type: 'fibRetracement',
+      points: [
+        { time: 1, price: 100 },
+        { time: 10, price: 200 },
+      ],
+      goldenPocket: { enabled: true, from: 0.618, to: 0.65, showLabel: true },
+      oteZone: { enabled: true, from: 0.62, to: 0.79, showLabel: true },
+    },
+  ]);
+
+  const saved = harness.latestDrawings();
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].goldenPocket?.enabled, true);
+  assert.equal(saved[0].oteZone?.enabled, true);
+  harness.manager.remove();
+});

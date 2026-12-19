@@ -76,13 +76,108 @@ const removedFor = (namespace: string): Set<number> => {
 const comparePendingOrdersNewestFirst = (a: PendingOrderReadModel, b: PendingOrderReadModel): number =>
   (b.timeSetup - a.timeSetup) || (a.ticket - b.ticket);
 
-// Parses a finite numeric `stateVersion` when present; returns null for missing, blank, or non-finite values.
-const parseFiniteStateVersion = (value: unknown): number | null => {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'string' && value.trim() === '') return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
+type ParsedStateVersion =
+  | { kind: 'bigint'; value: bigint }
+  | { kind: 'digits'; negative: boolean; digits: string }
+  | { kind: 'number'; value: number };
+
+const INTEGER_STATE_VERSION_PATTERN = /^([+-]?)(\d+)$/;
+
+const stripLeadingZeroDigits = (digits: string): string => {
+  let index = 0;
+  while (index < digits.length - 1 && digits.charCodeAt(index) === 48) {
+    index += 1;
+  }
+  return index > 0 ? digits.slice(index) : digits;
 };
+
+/**
+ * Pure arbitrary-precision unsigned integer string comparator (length then lexicographical),
+ * used as a 64-bit-safe fallback whenever `BigInt` is unavailable.
+ */
+export function compareUnsignedDigitStrings(left: string, right: string): -1 | 0 | 1 {
+  const a = stripLeadingZeroDigits(left);
+  const b = stripLeadingZeroDigits(right);
+  if (a.length !== b.length) return a.length < b.length ? -1 : 1;
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+// Parses a `stateVersion` without 53-bit `Number()` precision loss for 64-bit integer strings.
+const parseStateVersion = (value: unknown): ParsedStateVersion | null => {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'bigint') {
+    return { kind: 'bigint', value };
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return null;
+    if (Number.isSafeInteger(value)) {
+      if (typeof BigInt === 'function') {
+        return { kind: 'bigint', value: BigInt(value) };
+      }
+      return { kind: 'digits', negative: value < 0, digits: String(Math.abs(value)) };
+    }
+    return { kind: 'number', value };
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const intMatch = INTEGER_STATE_VERSION_PATTERN.exec(trimmed);
+    if (intMatch) {
+      if (typeof BigInt === 'function') {
+        try {
+          return { kind: 'bigint', value: BigInt(trimmed) };
+        } catch {
+          // Fall through to pure-digit comparison if runtime BigInt parsing fails.
+        }
+      }
+      const digits = stripLeadingZeroDigits(intMatch[2]);
+      const negative = intMatch[1] === '-' && digits !== '0';
+      return { kind: 'digits', negative, digits };
+    }
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? { kind: 'number', value: parsed } : null;
+  }
+  return null;
+};
+
+/**
+ * Compares two `stateVersion` values (64-bit integer strings, numbers, or bigints)
+ * without 53-bit IEEE-754 precision loss. Returns `-1` if `left < right`, `0` if equal,
+ * `1` if `left > right`, or `null` if either value is missing/non-numeric.
+ */
+export function comparePendingOrderStateVersions(
+  left: unknown,
+  right: unknown,
+): -1 | 0 | 1 | null {
+  const a = parseStateVersion(left);
+  const b = parseStateVersion(right);
+  if (!a || !b) return null;
+
+  if (a.kind === 'bigint' && b.kind === 'bigint') {
+    return a.value < b.value ? -1 : a.value > b.value ? 1 : 0;
+  }
+  if (a.kind === 'digits' && b.kind === 'digits') {
+    if (a.negative !== b.negative) return a.negative ? -1 : 1;
+    const mag = compareUnsignedDigitStrings(a.digits, b.digits);
+    return a.negative ? (mag === 0 ? 0 : mag === 1 ? -1 : 1) : mag;
+  }
+
+  const numA =
+    a.kind === 'bigint'
+      ? Number(a.value)
+      : a.kind === 'digits'
+        ? Number((a.negative ? '-' : '') + a.digits)
+        : a.value;
+  const numB =
+    b.kind === 'bigint'
+      ? Number(b.value)
+      : b.kind === 'digits'
+        ? Number((b.negative ? '-' : '') + b.digits)
+        : b.value;
+  if (!Number.isFinite(numA) || !Number.isFinite(numB)) return null;
+  return numA < numB ? -1 : numA > numB ? 1 : 0;
+}
 
 // Commits a full pending-orders snapshot if `owner` is current and `startedRevision` has not been superseded.
 export function publishPendingOrdersSnapshot(
@@ -105,13 +200,13 @@ export function publishPendingOrdersSnapshot(
       dedupedByTicket.set(order.ticket, order);
       continue;
     }
-    const existingVersion = parseFiniteStateVersion(existing.stateVersion);
-    const nextVersion = parseFiniteStateVersion(order.stateVersion);
-    if (existingVersion !== null && nextVersion !== null) {
-      if (nextVersion >= existingVersion) {
+    const hasExistingVersion = parseStateVersion(existing.stateVersion) !== null;
+    const versionCmp = comparePendingOrderStateVersions(order.stateVersion, existing.stateVersion);
+    if (versionCmp !== null) {
+      if (versionCmp >= 0) {
         dedupedByTicket.set(order.ticket, order);
       }
-    } else if (existingVersion === null) {
+    } else if (!hasExistingVersion) {
       dedupedByTicket.set(order.ticket, order);
     }
   }
@@ -133,8 +228,9 @@ export function upsertPendingOrder(owner: ActiveBrokerSessionOwnerStamp, order: 
   const orders = state.cacheNamespace === owner.cacheNamespace ? state.orders : [];
   const old = orders.find(row => row.ticket === order.ticket);
 
-  // Reject out-of-order updates carrying an older `stateVersion`.
-  if (old?.stateVersion && order.stateVersion && Number(order.stateVersion) < Number(old.stateVersion)) return;
+  // Reject out-of-order updates carrying an older 64-bit-safe `stateVersion`.
+  const versionCmp = old ? comparePendingOrderStateVersions(order.stateVersion, old.stateVersion) : null;
+  if (versionCmp !== null && versionCmp < 0) return;
   usePendingOrdersState.setState({
     cacheNamespace: owner.cacheNamespace,
     orders: [...orders.filter(row => row.ticket !== order.ticket), order].sort(comparePendingOrdersNewestFirst),

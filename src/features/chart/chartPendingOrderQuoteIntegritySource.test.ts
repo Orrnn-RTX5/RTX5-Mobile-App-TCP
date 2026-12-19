@@ -28,10 +28,12 @@ const source = readFileSync(
 
 // The default prices for a new pending order come only from a healthy bid/ask.
 test('native chart draft defaults require healthy Bid/Ask and broker minimum distance', () => {
-  // Cut out the default price function.
+  // Cut out the default price function up to its closing `useCallback(...)` delimiter.
   const start = source.indexOf('const resolveDefaultPendingPrice');
-  const end = source.indexOf('const injectChartScript', start);
-  const resolver = source.slice(start, end);
+  assert.notEqual(start, -1, 'resolveDefaultPendingPrice must exist in ChartScreen.native.tsx');
+  const endMatch = source.slice(start).match(/\r?\n  \);/);
+  assert.ok(endMatch?.index !== undefined, 'resolveDefaultPendingPrice closing delimiter must exist');
+  const resolver = source.slice(start, start + endMatch.index + endMatch[0].length);
 
   // It checks the quote is allowed (fresh and valid) and returns 0 (no default) if not. Only then
   // it reads the bid and ask, and passes the broker's stops level (minimum distance between the

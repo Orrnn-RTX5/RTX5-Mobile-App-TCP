@@ -36,6 +36,11 @@ import { useState } from 'react';
 import {
   KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import type { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  INDICATORS_AVAILABLE,
+} from '../../../config/indicatorAvailability';
+import { useTranslation } from '../../../i18n/useTranslation';
+import { safeRouterBack } from '../../../utils/navigation';
 import { ActionSheet } from '../../../ui/components/ActionSheet';
 import { Screen } from '../../../ui/components/Screen';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
@@ -59,8 +64,8 @@ import type { IndicatorConfigStyles } from './styles';
 
 /**
  * The body of the indicator settings screen. metaId is the indicator's id; styles, colors, dark
- * mode and safe-area sizes come from the screen file; onDone runs for both the back arrow and
- * Done.
+ * mode and safe-area sizes come from the screen file; onCancel discards changes on Back, and
+ * onDone saves/applies changes on Done.
  */
 export function ConfigBody({
   metaId,
@@ -69,6 +74,7 @@ export function ConfigBody({
   insets,
   T,
   onDone,
+  onCancel,
 }: {
   metaId: string;
   styles: IndicatorConfigStyles;
@@ -76,7 +82,10 @@ export function ConfigBody({
   insets: ReturnType<typeof useSafeAreaInsets>;
   T: ReturnType<typeof useTheme>;
   onDone: () => void;
+  onCancel?: () => void;
 }) {
+  const { t } = useTranslation();
+
   // Read the indicator being edited and its current values, lines, levels and visualization
   // options from the temporary edit store, plus the functions that change them.
   const meta = useIndicatorEditState((s) => s.meta);
@@ -87,6 +96,16 @@ export function ConfigBody({
   const setValue = useIndicatorEditState((s) => s.setValue);
   const addLevel = useIndicatorEditState((s) => s.addLevel);
   const setVisualization = useIndicatorEditState((s) => s.setVisualization);
+  const clear = useIndicatorEditState((s) => s.clear);
+
+  const handleCancel = () => {
+    if (onCancel) {
+      onCancel();
+      return;
+    }
+    clear();
+    safeRouterBack(router, '/chart/indicators');
+  };
 
   // useState = a value the screen remembers; changing it redraws the screen. Here: the number
   // being typed in the number box (which setting, its label, the typed text, its decimals, and
@@ -109,6 +128,11 @@ export function ConfigBody({
 
   // Saves the number typed in the number box, then closes the box.
   const commitNumber = () => {
+    if (!INDICATORS_AVAILABLE) {
+      setNumberEdit(null);
+      return;
+    }
+
     // The box is not open: nothing to save.
     if (!numberEdit) return;
 
@@ -173,20 +197,21 @@ export function ConfigBody({
         // Row with the setting name on the left and the value on the right.
         return (
           <Row
-            label={param.label}
+            label={t(param.label)}
             rightText={display}
 
             // A tap opens the number box with the shown value, remembering which setting it is
             // for.
-            onPress={() =>
+            onPress={() => {
+              if (!INDICATORS_AVAILABLE) return;
               setNumberEdit({
                 key: param.key,
-                label: param.label,
+                label: t(param.label),
                 value: display,
                 decimals: param.decimals,
                 target: 'param',
-              })
-            }
+              });
+            }}
             T={T}
             isDark={isDark}
           />
@@ -211,18 +236,22 @@ export function ConfigBody({
 
         return (
           <Row
-            label={param.label}
-            rightText={currentOption?.label ?? String(current)}
-            onPress={() =>
+            label={t(param.label)}
+            rightText={currentOption ? t(currentOption.label) : String(current)}
+            onPress={() => {
+              if (!INDICATORS_AVAILABLE) return;
               // Open the sheet at once; the helper also records if the tap was slow.
               runImmediateAction('chart.indicatorConfig.selectSheet.open', () =>
                 setSelectSheet({
-                  title: param.label,
-                  options,
-                  onPick: (v) => setValue(param.key, v),
+                  title: t(param.label),
+                  options: options.map((opt) => ({ value: opt.value, label: t(opt.label) })),
+                  onPick: (v) => {
+                    if (!INDICATORS_AVAILABLE) return;
+                    setValue(param.key, v);
+                  },
                 }),
-              )
-            }
+              );
+            }}
             T={T}
             isDark={isDark}
           />
@@ -235,13 +264,17 @@ export function ConfigBody({
           // Row with the setting name and a switch.
           <View style={styles.rowWrap}>
             <Row
-              label={param.label}
+              label={t(param.label)}
               rightNode={
                 // The switch saves the new yes/no value at once. Its "on" color is the theme's buy
                 // color.
                 <Switch
                   value={!!current}
-                  onValueChange={(v) => setValue(param.key, v)}
+                  disabled={!INDICATORS_AVAILABLE}
+                  onValueChange={(v) => {
+                    if (!INDICATORS_AVAILABLE) return;
+                    setValue(param.key, v);
+                  }}
                   trackColor={{ false: isDark ? '#3F4B5C' : '#D1D5DB', true: T.trading.buy.primary }}
                   thumbColor="#FFFFFF"
                 />
@@ -266,24 +299,26 @@ export function ConfigBody({
       >
         {/* Top bar, placed below the phone's status bar area. */}
         <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
-          {/* Back arrow: same as Done. */}
+          {/* Back arrow: cancels and returns without applying changes. */}
           <Pressable
-            onPress={() => { onDone(); }}
+            onPress={handleCancel}
             activateOnPressIn
             hitSlop={16}
             style={styles.headerBackBtn}
+            accessibilityRole="button"
+            accessibilityLabel={t('Back')}
           >
             <Ionicons name="arrow-back" size={24} color={T.text} />
           </Pressable>
 
           {/* The indicator's full name, centered, on one line. */}
           <View style={styles.headerTitleWrap} pointerEvents="none">
-            <Text style={styles.headerTitle} numberOfLines={1}>{fallbackMeta.name}</Text>
+            <Text style={styles.headerTitle} numberOfLines={1}>{t(fallbackMeta.name)}</Text>
           </View>
 
           {/* "Done" button on the right. */}
           <Pressable onPress={onDone} hitSlop={16} style={styles.headerDoneBtn}>
-            <Text style={styles.headerDoneText}>Done</Text>
+            <Text style={styles.headerDoneText}>{t('Done')}</Text>
           </Pressable>
         </View>
 
@@ -298,7 +333,7 @@ export function ConfigBody({
               rows. */}
           {fallbackMeta.parameters.length > 0 && (
             <>
-              <SectionHeader title="Parameters" isDark={isDark} />
+              <SectionHeader title={t('Parameters')} isDark={isDark} />
               <Card isDark={isDark}>
                 {fallbackMeta.parameters.map((param, idx) => (
                   <View key={param.key}>
@@ -311,23 +346,24 @@ export function ConfigBody({
           )}
 
           {/* Style section: one row per drawn line. */}
-          <SectionHeader title="Style" isDark={isDark} />
+          <SectionHeader title={t('Style')} isDark={isDark} />
           <Card isDark={isDark}>
             {displayLines.map((line, idx) => (
               <View key={line.key}>
                 {/* Line name with a small preview of the line. A tap opens the line style screen
                     for this line. */}
                 <Row
-                  label={line.name}
+                  label={t(line.name)}
                   rightNode={<LinePreview color={line.color} style={line.style} width={line.width} />}
 
-                  // Open the line style screen and tell it which line to edit.
-                  onPress={() =>
+                  // Open the line style screen and tell it which line to edit (guarded when locked).
+                  onPress={() => {
+                    if (!INDICATORS_AVAILABLE) return;
                     router.push({
                       pathname: '/chart/indicator-line-style',
                       params: { lineKey: line.key },
-                    })
-                  }
+                    });
+                  }}
                   T={T}
                   isDark={isDark}
                 />
@@ -339,7 +375,7 @@ export function ConfigBody({
           {/* Levels section, only for indicators that support level lines. */}
           {fallbackMeta.levelsEnabled && (
             <>
-              <SectionHeader title="Levels" isDark={isDark} />
+              <SectionHeader title={t('Levels')} isDark={isDark} />
               <Card isDark={isDark}>
                 {displayLevels.map((lvl, idx) => (
                   <View key={lvl.id}>
@@ -349,13 +385,14 @@ export function ConfigBody({
                       label={String(lvl.value)}
                       rightNode={<LinePreview color={lvl.color} style={lvl.style} width={lvl.width} />}
 
-                      // Open the level screen and tell it which level to edit.
-                      onPress={() =>
+                      // Open the level screen and tell it which level to edit (guarded when locked).
+                      onPress={() => {
+                        if (!INDICATORS_AVAILABLE) return;
                         router.push({
                           pathname: '/chart/indicator-level',
                           params: { levelId: lvl.id },
-                        })
-                      }
+                        });
+                      }}
                       T={T}
                       isDark={isDark}
                     />
@@ -368,7 +405,7 @@ export function ConfigBody({
 
                 {/* "Add level" row: adds a new level to the store and opens it in the level screen. */}
                 <Pressable
-
+                  disabled={!INDICATORS_AVAILABLE}
                   // A light highlight while the finger is on the row.
                   style={({ pressed }) => [
                     styles.addRow,
@@ -378,6 +415,7 @@ export function ConfigBody({
                   // Add a new level to the store (it returns the new level's id) and open it right
                   // away.
                   onPress={() => {
+                    if (!INDICATORS_AVAILABLE) return;
                     const id = addLevel();
                     router.push({
                       pathname: '/chart/indicator-level',
@@ -387,23 +425,27 @@ export function ConfigBody({
                 >
                   {/* Plus icon and "Add level" text in the theme's buy color. */}
                   <Ionicons name="add" size={20} color={T.trading.buy.primary} />
-                  <Text style={[styles.addRowText, { color: T.trading.buy.primary }]}>Add level</Text>
+                  <Text style={[styles.addRowText, { color: T.trading.buy.primary }]}>{t('Add level')}</Text>
                 </Pressable>
               </Card>
             </>
           )}
 
           {/* Visualization section. */}
-          <SectionHeader title="Visualization" isDark={isDark} />
+          <SectionHeader title={t('Visualization')} isDark={isDark} />
           <Card isDark={isDark}>
             {/* "Show in data window" switch. */}
             <Row
-              label="Show in data window"
+              label={t('Show in data window')}
               rightNode={
                 // Each visualization switch saves its new value at once in the store.
                 <Switch
                   value={viz.showInDataWindow}
-                  onValueChange={(v) => setVisualization({ showInDataWindow: v })}
+                  disabled={!INDICATORS_AVAILABLE}
+                  onValueChange={(v) => {
+                    if (!INDICATORS_AVAILABLE) return;
+                    setVisualization({ showInDataWindow: v });
+                  }}
                   trackColor={{ false: isDark ? '#3F4B5C' : '#D1D5DB', true: T.trading.buy.primary }}
                   thumbColor="#FFFFFF"
                 />
@@ -416,11 +458,15 @@ export function ConfigBody({
 
             {/* "All timeframes" switch. */}
             <Row
-              label="All timeframes"
+              label={t('All timeframes')}
               rightNode={
                 <Switch
                   value={viz.allTimeframes}
-                  onValueChange={(v) => setVisualization({ allTimeframes: v })}
+                  disabled={!INDICATORS_AVAILABLE}
+                  onValueChange={(v) => {
+                    if (!INDICATORS_AVAILABLE) return;
+                    setVisualization({ allTimeframes: v });
+                  }}
                   trackColor={{ false: isDark ? '#3F4B5C' : '#D1D5DB', true: T.trading.buy.primary }}
                   thumbColor="#FFFFFF"
                 />
@@ -439,12 +485,16 @@ export function ConfigBody({
                 {/* "Fixed minimum" switch. When on, a "Minimum" row appears below; a tap opens the
                     number box. */}
                 <Row
-                  label="Fixed minimum"
+                  label={t('Fixed minimum')}
                   rightNode={
                     // Turn the fixed minimum on or off.
                     <Switch
                       value={viz.fixedMinEnabled}
-                      onValueChange={(v) => setVisualization({ fixedMinEnabled: v })}
+                      disabled={!INDICATORS_AVAILABLE}
+                      onValueChange={(v) => {
+                        if (!INDICATORS_AVAILABLE) return;
+                        setVisualization({ fixedMinEnabled: v });
+                      }}
                       trackColor={{ false: isDark ? '#3F4B5C' : '#D1D5DB', true: T.trading.buy.primary }}
                       thumbColor="#FFFFFF"
                     />
@@ -461,16 +511,17 @@ export function ConfigBody({
 
                     {/* Shows the minimum; a tap opens the number box for it. */}
                     <Row
-                      label="Minimum"
+                      label={t('Minimum')}
                       rightText={String(viz.fixedMin)}
-                      onPress={() =>
+                      onPress={() => {
+                        if (!INDICATORS_AVAILABLE) return;
                         setNumberEdit({
                           key: 'fixedMin',
-                          label: 'Minimum',
+                          label: t('Minimum'),
                           value: String(viz.fixedMin),
                           target: 'fixedMin',
-                        })
-                      }
+                        });
+                      }}
                       T={T}
                       isDark={isDark}
                     />
@@ -481,12 +532,16 @@ export function ConfigBody({
                 {/* "Fixed maximum" switch. When on, a "Maximum" row appears below; a tap opens the
                     number box. */}
                 <Row
-                  label="Fixed maximum"
+                  label={t('Fixed maximum')}
                   rightNode={
                     // Turn the fixed maximum on or off.
                     <Switch
                       value={viz.fixedMaxEnabled}
-                      onValueChange={(v) => setVisualization({ fixedMaxEnabled: v })}
+                      disabled={!INDICATORS_AVAILABLE}
+                      onValueChange={(v) => {
+                        if (!INDICATORS_AVAILABLE) return;
+                        setVisualization({ fixedMaxEnabled: v });
+                      }}
                       trackColor={{ false: isDark ? '#3F4B5C' : '#D1D5DB', true: T.trading.buy.primary }}
                       thumbColor="#FFFFFF"
                     />
@@ -503,16 +558,17 @@ export function ConfigBody({
 
                     {/* Shows the maximum; a tap opens the number box for it. */}
                     <Row
-                      label="Maximum"
+                      label={t('Maximum')}
                       rightText={String(viz.fixedMax)}
-                      onPress={() =>
+                      onPress={() => {
+                        if (!INDICATORS_AVAILABLE) return;
                         setNumberEdit({
                           key: 'fixedMax',
-                          label: 'Maximum',
+                          label: t('Maximum'),
                           value: String(viz.fixedMax),
                           target: 'fixedMax',
-                        })
-                      }
+                        });
+                      }}
                       T={T}
                       isDark={isDark}
                     />
@@ -583,10 +639,10 @@ export function ConfigBody({
                 {/* Cancel (close without saving) and OK (save). */}
                 <View style={styles.modalActions}>
                   <Pressable style={styles.modalBtn} onPress={() => setNumberEdit(null)}>
-                    <Text style={styles.modalBtnText}>Cancel</Text>
+                    <Text style={styles.modalBtnText}>{t('Cancel')}</Text>
                   </Pressable>
                   <Pressable style={[styles.modalBtn, styles.modalBtnPrimary]} onPress={commitNumber}>
-                    <Text style={[styles.modalBtnText, styles.modalBtnTextPrimary]}>OK</Text>
+                    <Text style={[styles.modalBtnText, styles.modalBtnTextPrimary]}>{t('OK')}</Text>
                   </Pressable>
                 </View>
               </Pressable>

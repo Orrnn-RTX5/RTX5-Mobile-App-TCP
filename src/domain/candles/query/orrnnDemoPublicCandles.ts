@@ -30,6 +30,7 @@ import {
 } from '../core/candles';
 import type { CandleParams } from '../stream/liveCandleStream';
 import { candleKeys } from './candles';
+import { createBoundedQueryRetry } from '../../../query/retryPolicy';
 
 export const ORRNN_DEMO_PUBLIC_CANDLE_INITIAL_LIMIT = 120;
 export const ORRNN_DEMO_PUBLIC_CANDLE_LIMIT = 500;
@@ -156,7 +157,7 @@ export const getOrrnnDemoPublicCandleQueryOptions = (
     notifyOnChangeProps: enabled ? undefined : ['data'],
     staleTime: ORRNN_DEMO_PUBLIC_CANDLE_STALE_MS,
     gcTime: ORRNN_DEMO_PUBLIC_CANDLE_GC_MS,
-    retry: 4,
+    retry: createBoundedQueryRetry(4),
     retryDelay: (attemptIndex) => PUBLIC_CANDLE_RETRY_DELAYS_MS[
       Math.min(attemptIndex, PUBLIC_CANDLE_RETRY_DELAYS_MS.length - 1)
     ],

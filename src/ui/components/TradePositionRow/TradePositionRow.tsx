@@ -834,6 +834,13 @@ function TradePositionRowComponent({
   // terminal). A tap that moved, started during a swipe, or lands inside the swipe
   // suppress window never counts as the second tap and simply runs the normal toggle.
   const handleCardPress = () => {
+    if (overlayOpenRef.current || overlayAnimatingRef.current) {
+      rowTouchStartRef.current = null;
+      lastCardTapAtRef.current = 0;
+      closeOverlay();
+      return;
+    }
+
     const moved = Boolean(rowTouchStartRef.current?.moved);
     const now = Date.now();
     if (
@@ -1051,11 +1058,7 @@ function TradePositionRowComponent({
                 unstable_pressDelay={0}
                 accessibilityRole="button"
                 accessibilityLabel="Modify Position"
-                style={[
-                  styles.limitsPill,
-                  plain && styles.limitsPillPlain,
-                  { backgroundColor: T.accentGlow, borderColor: `${T.accent}45` },
-                ]}
+                style={[styles.limitsPill, plain && styles.limitsPillPlain]}
               >
                 <Ionicons name="create-outline" size={13} color={T.accent} style={styles.limitsPillIcon} />
                 <Text
@@ -1087,8 +1090,8 @@ function TradePositionRowComponent({
             {/* Cell 3: Rollover Swap fee (highlighted in loss red when non-zero). */}
             <View style={styles.detailCell}>
               <Text maxFontSizeMultiplier={1.35} style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Swap</Text>
-              <Text maxFontSizeMultiplier={1.35} style={[styles.detailValue, plain && styles.detailValuePlain, { color: item.swap !== 0 ? T.trading.loss : detailColor }]}>
-                {item.swap.toFixed(2)}
+              <Text maxFontSizeMultiplier={1.35} style={[styles.detailValue, plain && styles.detailValuePlain, { color: (Number.isFinite(item.swap) ? item.swap : 0) !== 0 ? T.trading.loss : detailColor }]}>
+                {Number.isFinite(item.swap) ? item.swap.toFixed(2) : '0.00'}
               </Text>
             </View>
 

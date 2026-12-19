@@ -52,8 +52,29 @@ const formatMetric = (value: number) => `${Math.round(value)}ms`;
 
 // Render the floating top-right dev interaction diagnostics badge and expandable inspector panel.
 export function UiInteractionDiagnosticsOverlay() {
-  // Read whether the diagnostics HUD is enabled and subscribe to recorded performance samples.
+  // Zero-cost production fast-path: short-circuit before running any Zustand,
+  // theme, safe-area, or window-dimension hooks when `!DEV_ENABLED`.
+  if (!DEV_ENABLED) {
+    return null;
+  }
+
+  return <UiInteractionDiagnosticsOverlayDev />;
+}
+
+function UiInteractionDiagnosticsOverlayDev() {
+  // Read whether the diagnostics HUD is enabled before subscribing to samples or layout hooks.
   const enabled = useUiInteractionDiagnostics((state) => state.enabled);
+
+  // Render nothing in production builds or when the developer has disabled the HUD.
+  if (!DEV_ENABLED || !enabled) {
+    return null;
+  }
+
+  return <UiInteractionDiagnosticsOverlayContent />;
+}
+
+function UiInteractionDiagnosticsOverlayContent() {
+  // Subscribe to recorded performance samples only while dev diagnostics HUD is enabled.
   const samples = useUiInteractionDiagnostics((state) => state.samples);
   const clearSamples = useUiInteractionDiagnostics((state) => state.clearSamples);
 
@@ -99,11 +120,6 @@ export function UiInteractionDiagnosticsOverlay() {
       setSelectedSampleId(null);
     }
   }, [expanded, samples, selectedSampleId]);
-
-  // Render nothing in production builds or when the developer has disabled the HUD.
-  if (!DEV_ENABLED || !enabled) {
-    return null;
-  }
 
   // Render an absolute-fill pass-through layer (`box-none`) anchoring the badge and panel to the top-right corner.
   return (

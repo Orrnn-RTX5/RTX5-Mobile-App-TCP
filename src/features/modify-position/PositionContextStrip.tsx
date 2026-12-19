@@ -1,16 +1,12 @@
-// Executive position summary card shown at the top of the Modify Position sheet.
-// Gives the trader immediate institutional context: direction, volume, ticket,
-// floating P&L, entry-to-live market progression, and active protection levels.
+// Plain full-bleed position telemetry strip shown at the top of the Modify Position screen.
+// Displays only essential trading context: direction + lot size, entry-to-live
+// market progression, floating P&L, and active stop/target levels.
 
 import React, { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import Ionicons from '@expo/vector-icons/Ionicons';
-import { LinearGradient } from 'expo-linear-gradient';
-
 import { formatLivePositionPnl } from '../trade/livePositionMetrics';
 import {
-  FONT_FAMILY,
   FONT_SIZE,
   FONT_WEIGHT,
   TABULAR_NUMS,
@@ -91,19 +87,6 @@ export const PositionContextStrip = memo(function PositionContextStrip({
         : palette.lossText
       : palette.metaText;
 
-  // Signed points from the entry price, favor-positive for the position side.
-  const signedPts: number | null =
-    kind === 'position' &&
-    livePrice !== null &&
-    digits !== null &&
-    position.openPrice > 0
-      ? Math.round(
-          (isBuy ? livePrice - position.openPrice : position.openPrice - livePrice) *
-            Math.pow(10, digits),
-        )
-      : null;
-  const showDelta = signedPts !== null && signedPts !== 0;
-
   const resolvedSlText =
     hasSl && slPrice !== null && slPrice > 0
       ? formatPriceWithDigits(slPrice, digits)
@@ -114,439 +97,248 @@ export const PositionContextStrip = memo(function PositionContextStrip({
       : null;
 
   return (
-    <View style={[styles.container, { borderColor: palette.heroBorder }]}>
-      <LinearGradient
-        colors={
-          isBuy
-            ? [palette.heroBuyGradientStart, palette.heroBuyGradientEnd]
-            : [palette.heroSellGradientStart, palette.heroSellGradientEnd]
-        }
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-      >
-        {/* Crisp directional accent bar flush along the left edge. */}
-        <View
-          style={[
-            styles.accentBar,
-            { backgroundColor: isBuy ? palette.buyBtnBg : palette.sellBtnBg },
-          ]}
-        />
-
-        <View
-          style={[
-            styles.content,
-            {
-              paddingVertical: compact ? 10 : 12,
-              gap: compact ? 8 : 10,
-            },
-          ]}
-        >
-          {/* Top row: directional identity + lot size + ticket on left, Floating P&L on right. */}
-          <View style={styles.topRow}>
-            <View style={styles.topLeft}>
-              <View
-                style={[
-                  styles.sidePill,
-                  {
-                    backgroundColor: isBuy ? palette.sideBuyBg : palette.sideSellBg,
-                    borderColor: isBuy ? palette.sideBuyBorder : palette.sideSellBorder,
-                  },
-                ]}
-              >
-                <Text
-                  maxFontSizeMultiplier={1.35}
-                  style={[
-                    styles.sidePillText,
-                    { color: isBuy ? palette.sideBuyText : palette.sideSellText },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {sideLabel}
-                </Text>
-              </View>
-
-              <Text
-                maxFontSizeMultiplier={1.35}
-                style={[styles.volumeText, { color: palette.titleText }]}
-                numberOfLines={1}
-              >
-                {`${formatVolumeShort(position.volume)} lots`}
-              </Text>
-
-              <View
-                style={[
-                  styles.ticketPill,
-                  {
-                    backgroundColor: palette.metricPillBg,
-                    borderColor: palette.metricPillBorder,
-                  },
-                ]}
-              >
-                <Text
-                  maxFontSizeMultiplier={1.35}
-                  style={[styles.ticketText, { color: palette.metaText }]}
-                  numberOfLines={1}
-                >
-                  {`#${position.id}`}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.rightGroup}>
-              {livePnl !== null ? (
-                <View style={styles.pnlStack}>
-                  <Text
-                    maxFontSizeMultiplier={1.35}
-                    style={[styles.pnlLabel, { color: palette.unitText }]}
-                    numberOfLines={1}
-                  >
-                    FLOATING P&L
-                  </Text>
-                  <Text
-                    maxFontSizeMultiplier={1.3}
-                    style={[
-                      styles.pnlValue,
-                      {
-                        color: livePnl >= 0 ? palette.profitText : palette.lossText,
-                      },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {formatLivePositionPnl(livePnl)}
-                  </Text>
-                </View>
-              ) : isPending ? (
-                <View
-                  style={[
-                    styles.pendingPill,
-                    {
-                      backgroundColor: palette.metricPillBg,
-                      borderColor: palette.metricPillBorder,
-                    },
-                  ]}
-                >
-                  <Ionicons name="time-outline" size={12} color={palette.metaText} />
-                  <Text
-                    maxFontSizeMultiplier={1.35}
-                    style={[styles.pendingText, { color: palette.metaText }]}
-                    numberOfLines={1}
-                  >
-                    PENDING
-                  </Text>
-                </View>
-              ) : null}
-            </View>
+    <View
+      style={[
+        styles.container,
+        {
+          borderBottomColor: palette.divider,
+          paddingVertical: compact ? 8 : 10,
+        },
+      ]}
+    >
+      <View style={styles.mainRow}>
+        {/* Left stack: semantic direction + volume, and entry -> live progression. */}
+        <View style={styles.leftStack}>
+          <View style={styles.identityLine}>
+            <Text
+              maxFontSizeMultiplier={1.35}
+              style={[
+                styles.sideVolumeText,
+                { color: isBuy ? palette.sideBuyText : palette.sideSellText },
+              ]}
+              numberOfLines={1}
+            >
+              {`${sideLabel} ${formatVolumeShort(position.volume)}`}
+            </Text>
+            <Text
+              maxFontSizeMultiplier={1.35}
+              style={[styles.lotsUnitText, { color: palette.metaText }]}
+              numberOfLines={1}
+            >
+              lots
+            </Text>
           </View>
 
-          {/* Hairline divider between position identity and market telemetry. */}
-          <View style={[styles.divider, { backgroundColor: palette.heroDivider }]} />
-
-          {/* Bottom telemetry bar: Entry -> Live market + signed pts delta on left, Stop Loss & Take Profit status on right. */}
-          <View style={styles.bottomRow}>
-            <View style={styles.bottomLeft}>
-              <Text
-                maxFontSizeMultiplier={1.35}
-                style={[styles.microLabel, { color: palette.unitText }]}
-                numberOfLines={1}
-              >
-                {isPending ? 'TRIGGER' : 'ENTRY'}
-              </Text>
-              <Text
-                maxFontSizeMultiplier={1.35}
-                style={[styles.priceText, { color: palette.titleText }]}
-                numberOfLines={1}
-              >
-                {formatPriceWithDigits(position.openPrice, digits)}
-              </Text>
-              {hasLivePrice && livePrice !== null ? (
-                <>
-                  <Ionicons name="arrow-forward" size={11} color={palette.unitText} />
-                  <Text
-                    maxFontSizeMultiplier={1.35}
-                    style={[styles.priceText, { color: livePriceColor }]}
-                    numberOfLines={1}
-                  >
-                    {formatPriceWithDigits(livePrice, digits)}
-                  </Text>
-                  {showDelta && signedPts !== null ? (
-                    <View
-                      style={[
-                        styles.deltaChip,
-                        {
-                          backgroundColor:
-                            signedPts >= 0 ? palette.tpSoftBadgeBg : palette.slSoftBadgeBg,
-                        },
-                      ]}
-                    >
-                      <Text
-                        maxFontSizeMultiplier={1.3}
-                        style={[
-                          styles.deltaText,
-                          {
-                            color: signedPts >= 0 ? palette.profitText : palette.lossText,
-                          },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {`${signedPts >= 0 ? '+' : ''}${signedPts} pts`}
-                      </Text>
-                    </View>
-                  ) : null}
-                </>
-              ) : null}
-            </View>
-
-            <View style={styles.bottomRight}>
-              <View
-                style={[
-                  styles.protectionPill,
-                  {
-                    backgroundColor: hasSl ? palette.slSoftBadgeBg : palette.metricPillBg,
-                    borderColor: hasSl ? palette.slSurfaceBorder : palette.metricPillBorder,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.protectionDot,
-                    {
-                      backgroundColor: hasSl ? palette.slAccent : palette.unitText,
-                      opacity: hasSl ? 1 : 0.45,
-                    },
-                  ]}
-                />
+          <View style={styles.priceProgressionLine}>
+            <Text
+              maxFontSizeMultiplier={1.35}
+              style={[styles.priceText, { color: palette.metaText }]}
+              numberOfLines={1}
+            >
+              {formatPriceWithDigits(position.openPrice, digits)}
+            </Text>
+            {hasLivePrice && livePrice !== null ? (
+              <>
                 <Text
                   maxFontSizeMultiplier={1.35}
-                  style={[
-                    styles.protectionText,
-                    { color: hasSl ? palette.slSoftBadgeText : palette.unitText },
-                  ]}
+                  style={[styles.arrowText, { color: palette.unitText }]}
                   numberOfLines={1}
                 >
-                  {resolvedSlText ? `Stop ${resolvedSlText}` : 'Stop Loss'}
+                  →
                 </Text>
-              </View>
-
-              <View
-                style={[
-                  styles.protectionPill,
-                  {
-                    backgroundColor: hasTp ? palette.tpSoftBadgeBg : palette.metricPillBg,
-                    borderColor: hasTp ? palette.tpSurfaceBorder : palette.metricPillBorder,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.protectionDot,
-                    {
-                      backgroundColor: hasTp ? palette.tpAccent : palette.unitText,
-                      opacity: hasTp ? 1 : 0.45,
-                    },
-                  ]}
-                />
                 <Text
                   maxFontSizeMultiplier={1.35}
-                  style={[
-                    styles.protectionText,
-                    { color: hasTp ? palette.tpSoftBadgeText : palette.unitText },
-                  ]}
+                  style={[styles.livePriceText, { color: livePriceColor }]}
                   numberOfLines={1}
                 >
-                  {resolvedTpText ? `Target ${resolvedTpText}` : 'Take Profit'}
+                  {formatPriceWithDigits(livePrice, digits)}
                 </Text>
-              </View>
-            </View>
+              </>
+            ) : null}
           </View>
         </View>
-      </LinearGradient>
+
+        {/* Right stack: bold floating P&L (or PENDING). */}
+        <View style={styles.rightStack}>
+          {livePnl !== null ? (
+            <Text
+              maxFontSizeMultiplier={1.3}
+              style={[
+                styles.pnlValue,
+                {
+                  color: livePnl >= 0 ? palette.profitText : palette.lossText,
+                },
+              ]}
+              numberOfLines={1}
+            >
+              {formatLivePositionPnl(livePnl)}
+            </Text>
+          ) : isPending ? (
+            <Text
+              maxFontSizeMultiplier={1.35}
+              style={[styles.pendingText, { color: palette.metaText }]}
+              numberOfLines={1}
+            >
+              PENDING
+            </Text>
+          ) : null}
+        </View>
+      </View>
+
+      {/* Active protection levels inline text: dot-free with subtle semantic value tint. */}
+      {hasSl || hasTp ? (
+        <View style={styles.protectionLine}>
+          {hasSl ? (
+            <Text
+              maxFontSizeMultiplier={1.35}
+              style={[styles.protectionItem, { color: palette.metaText }]}
+              numberOfLines={1}
+            >
+              {resolvedSlText ? (
+                <>
+                  {'Stop '}
+                  <Text style={[styles.protectionValue, { color: palette.lossText }]}>
+                    {resolvedSlText}
+                  </Text>
+                </>
+              ) : (
+                'Stop Loss'
+              )}
+            </Text>
+          ) : null}
+          {hasSl && hasTp ? (
+            <Text
+              maxFontSizeMultiplier={1.35}
+              style={[styles.protectionSep, { color: palette.unitText }]}
+              numberOfLines={1}
+            >
+              ·
+            </Text>
+          ) : null}
+          {hasTp ? (
+            <Text
+              maxFontSizeMultiplier={1.35}
+              style={[styles.protectionItem, { color: palette.metaText }]}
+              numberOfLines={1}
+            >
+              {resolvedTpText ? (
+                <>
+                  {'Target '}
+                  <Text style={[styles.protectionValue, { color: palette.profitText }]}>
+                    {resolvedTpText}
+                  </Text>
+                </>
+              ) : (
+                'Take Profit'
+              )}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 });
 
 const styles = StyleSheet.create({
   container: {
-    borderRadius: 14,
-    borderWidth: 1,
-    overflow: 'hidden',
+    paddingHorizontal: 16,
+    backgroundColor: 'transparent',
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  accentBar: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-    width: 3,
-    zIndex: 1,
-  },
-  content: {
-    paddingLeft: 15,
-    paddingRight: 13,
-  },
-  topRow: {
+  mainRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
   },
-  topLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    flexShrink: 1,
-    flexWrap: 'wrap',
+  leftStack: {
+    flex: 1,
     minWidth: 0,
+    gap: 3,
   },
-  rightGroup: {
-    alignItems: 'flex-end',
-    flexShrink: 0,
+  identityLine: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    flexWrap: 'wrap',
+    gap: 5,
   },
-  pnlStack: {
-    alignItems: 'flex-end',
-    gap: 2,
-  },
-  pnlLabel: {
-    fontSize: FONT_SIZE.nano,
+  sideVolumeText: {
+    fontSize: FONT_SIZE.lg,
     fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: 0.7,
-    textTransform: 'uppercase',
+    letterSpacing: -0.1,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+    flexShrink: 1,
+  },
+  lotsUnitText: {
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.regular,
     includeFontPadding: false,
   },
-  pnlValue: {
-    fontSize: FONT_SIZE.xl,
-    fontWeight: FONT_WEIGHT.bold,
-    fontFamily: FONT_FAMILY.mono,
+  priceProgressionLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 5,
+  },
+  priceText: {
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.regular,
     fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
   },
-  pendingPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+  arrowText: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
+    includeFontPadding: false,
+  },
+  livePriceText: {
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+  },
+  rightStack: {
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    flexShrink: 0,
+    gap: 2,
+  },
+  pnlValue: {
+    fontSize: FONT_SIZE.hero,
+    fontWeight: FONT_WEIGHT.bold,
+    letterSpacing: -0.5,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
   },
   pendingText: {
     fontSize: FONT_SIZE.micro,
     fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-    includeFontPadding: false,
-  },
-  sidePill: {
-    borderWidth: 1,
-    borderRadius: 7,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sidePillText: {
-    fontSize: FONT_SIZE.micro,
-    fontWeight: FONT_WEIGHT.bold,
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
-    includeFontPadding: false,
-  },
-  volumeText: {
-    fontSize: FONT_SIZE.base,
-    fontWeight: FONT_WEIGHT.semibold,
-    fontFamily: FONT_FAMILY.mono,
-    fontVariant: TABULAR_NUMS,
-    includeFontPadding: false,
-    flexShrink: 1,
-  },
-  ticketPill: {
-    borderWidth: 1,
-    borderRadius: 6,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ticketText: {
-    fontSize: FONT_SIZE.micro,
-    fontFamily: FONT_FAMILY.mono,
-    fontVariant: TABULAR_NUMS,
-    includeFontPadding: false,
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-  },
-  bottomRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    columnGap: 10,
-    rowGap: 7,
-  },
-  bottomLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 5,
-    flexShrink: 1,
-    minWidth: 0,
-  },
-  microLabel: {
-    fontSize: FONT_SIZE.nano,
-    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0.7,
     textTransform: 'uppercase',
     includeFontPadding: false,
   },
-  priceText: {
-    fontSize: FONT_SIZE.xs,
-    fontWeight: FONT_WEIGHT.semibold,
-    fontFamily: FONT_FAMILY.mono,
-    fontVariant: TABULAR_NUMS,
-    includeFontPadding: false,
-    flexShrink: 1,
-  },
-  deltaChip: {
-    borderRadius: 5,
-    paddingHorizontal: 5,
-    paddingVertical: 2,
-  },
-  deltaText: {
-    fontSize: FONT_SIZE.nano,
-    fontWeight: FONT_WEIGHT.semibold,
-    fontFamily: FONT_FAMILY.mono,
-    fontVariant: TABULAR_NUMS,
-    includeFontPadding: false,
-  },
-  bottomRight: {
+  protectionLine: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: 6,
-    flexShrink: 1,
+    marginTop: 6,
   },
-  protectionPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    flexShrink: 1,
-  },
-  protectionDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-    flexShrink: 0,
-  },
-  protectionText: {
-    fontSize: FONT_SIZE.micro,
-    fontWeight: FONT_WEIGHT.semibold,
-    fontFamily: FONT_FAMILY.mono,
+  protectionItem: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
     fontVariant: TABULAR_NUMS,
-    letterSpacing: 0.2,
     includeFontPadding: false,
-    flexShrink: 1,
+  },
+  protectionValue: {
+    fontWeight: FONT_WEIGHT.medium,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+  },
+  protectionSep: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
+    includeFontPadding: false,
   },
 });

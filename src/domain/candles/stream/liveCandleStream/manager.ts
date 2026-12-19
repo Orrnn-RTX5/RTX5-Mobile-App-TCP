@@ -59,17 +59,21 @@ import {
   DEFAULT_HISTORY_LIMIT,
   EMPTY_CANDLES,
   FLUSH_INTERVAL_MS,
-  MAX_BUFFERED_LIVE_EVENTS,
   INITIAL_HISTORY_LIMIT,
-  MAX_RENDERED_HISTORY_CANDLES,
-  MAX_RETAINED_HISTORY_CANDLES,
   PAGINATED_HISTORY_LIMIT,
+  getEffectiveMaxBufferedLiveEvents,
+  getEffectiveMaxRenderedHistoryCandles,
+  getEffectiveMaxRetainedHistoryCandles,
   type BufferedLiveEvent,
   type CandleParams,
   type StreamEntry,
   type StreamListener,
   type UnorderedLiveEvent,
 } from './types';
+import {
+  getMemoryBudgetScale,
+  shouldConserveDeviceMemory,
+} from '../../../../utils/devicePerformanceTier';
 import {
   getEventTime,
   isSameSeries,
@@ -115,6 +119,17 @@ const ANDROID_FLUSH_INTERVAL_MS = 33;
 
 // Global LRU cap on live stream entries; evicts idle (`consumers === 0`) entries oldest-first.
 const MAX_LIVE_STREAM_ENTRIES = 16;
+
+const getEffectiveMaxLiveStreamEntries = (): number => {
+  const scale = getMemoryBudgetScale();
+  if (scale >= 1) {
+    return MAX_LIVE_STREAM_ENTRIES;
+  }
+  return Math.min(
+    MAX_LIVE_STREAM_ENTRIES,
+    Math.max(3, Math.round(MAX_LIVE_STREAM_ENTRIES * scale)),
+  );
+};
 
 // Slack above `MAX_BUFFERED_LIVE_EVENTS` before batch-splicing so stalled history
 // loading trims in amortized chunks instead of copying 4,096 refs on every tick.
@@ -427,8 +442,9 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       return;
     }
 
+    const effectiveMaxRendered = getEffectiveMaxRenderedHistoryCandles();
     const activeRenderLimit = Math.min(
-      MAX_RENDERED_HISTORY_CANDLES,
+      effectiveMaxRendered,
       Math.max(INITIAL_HISTORY_LIMIT, entry.renderHistoryLimit || INITIAL_HISTORY_LIMIT),
     );
 
@@ -437,7 +453,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       // those first; pagination should hit the network only after local truth
       // has been exhausted.
       entry.renderHistoryLimit = Math.min(
-        MAX_RENDERED_HISTORY_CANDLES,
+        effectiveMaxRendered,
         entry.historyCandles.length,
         activeRenderLimit + PAGINATED_HISTORY_LIMIT,
       );
@@ -446,7 +462,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       return;
     }
 
-    if (activeRenderLimit >= MAX_RENDERED_HISTORY_CANDLES && entry.candles.length >= MAX_RENDERED_HISTORY_CANDLES) {
+    if (activeRenderLimit >= effectiveMaxRendered && entry.candles.length >= effectiveMaxRendered) {
       return;
     }
 
@@ -480,7 +496,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       : INITIAL_HISTORY_LIMIT;
 
     const requestedLimit = Math.min(
-      MAX_RENDERED_HISTORY_CANDLES,
+      getEffectiveMaxRenderedHistoryCandles(),
       Math.max(INITIAL_HISTORY_LIMIT, finiteRequestedLimit),
     );
 
@@ -553,7 +569,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       : INITIAL_HISTORY_LIMIT;
 
     const safeRenderLimit = Math.min(
-      MAX_RENDERED_HISTORY_CANDLES,
+      getEffectiveMaxRenderedHistoryCandles(),
       Math.max(INITIAL_HISTORY_LIMIT, finiteRenderLimit),
     );
 
@@ -561,7 +577,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     // much smaller tail. A closed-market recovery can expose these exact bars
     // synchronously instead of throwing them away and calling REST again.
     const safeCandles = sanitizeCandlesForChart(candles, { timeframe: entry.timeframe })
-      .slice(-MAX_RETAINED_HISTORY_CANDLES);
+      .slice(-getEffectiveMaxRetainedHistoryCandles());
     if (safeCandles.length === 0) {
       return;
     }
@@ -793,7 +809,12 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
   public commit(entry: StreamEntry): void {
     // Keep the live forming-candle map bounded on long-running sessions so old buckets
     // covered by history or beyond the retention window cannot grow indefinitely.
-    const maxLiveMapSize = DEFAULT_HISTORY_LIMIT + 128;
+    const scale = getMemoryBudgetScale();
+    const effectiveLiveHistoryLimit =
+      scale >= 1
+        ? DEFAULT_HISTORY_LIMIT
+        : Math.min(DEFAULT_HISTORY_LIMIT, Math.max(500, Math.round(DEFAULT_HISTORY_LIMIT * scale)));
+    const maxLiveMapSize = effectiveLiveHistoryLimit + 128;
     if (entry.liveCandleMap.size > maxLiveMapSize) {
       const cutoff = entry.historyLastTime;
       if (cutoff !== null) {
@@ -805,7 +826,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       }
       if (entry.liveCandleMap.size > maxLiveMapSize) {
         const sortedTimes = Array.from(entry.liveCandleMap.keys()).sort((a, b) => a - b);
-        const dropCount = sortedTimes.length - DEFAULT_HISTORY_LIMIT;
+        const dropCount = sortedTimes.length - effectiveLiveHistoryLimit;
         for (let i = 0; i < dropCount; i += 1) {
           entry.liveCandleMap.delete(sortedTimes[i]);
         }
@@ -819,7 +840,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     // never re-pulled or replaced, so a finalized candle stays exactly as it
     // looked while forming (no reload/flicker, no live→history shape change).
     const renderHistoryLimit = Math.min(
-      MAX_RENDERED_HISTORY_CANDLES,
+      getEffectiveMaxRenderedHistoryCandles(),
       Math.max(INITIAL_HISTORY_LIMIT, entry.renderHistoryLimit || INITIAL_HISTORY_LIMIT),
     );
 
@@ -1110,9 +1131,10 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
 
     // Enforce global LRU cap on live stream entries by evicting oldest idle
     // (`consumers === 0`) entries first before allocating a new stream.
-    if (this.entries.size >= MAX_LIVE_STREAM_ENTRIES) {
+    const maxLiveEntries = getEffectiveMaxLiveStreamEntries();
+    if (this.entries.size >= maxLiveEntries) {
       for (const [candidateKey, candidate] of this.entries) {
-        if (this.entries.size < MAX_LIVE_STREAM_ENTRIES) {
+        if (this.entries.size < maxLiveEntries) {
           break;
         }
         if (candidate.consumers <= 0 && candidate.listeners.size === 0) {
@@ -1374,22 +1396,27 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     }
 
     // Amortized chunked trim avoids copying 4,096 refs on every tick when
-    // `historyLoading` stalls or a burst exceeds `MAX_BUFFERED_LIVE_EVENTS`.
+    // `historyLoading` stalls or a burst exceeds the scaled event buffer cap.
+    const maxBufferedEvents = getEffectiveMaxBufferedLiveEvents();
+    const trimSlack = Math.min(
+      LIVE_BUFFER_TRIM_SLACK,
+      Math.max(128, Math.round(LIVE_BUFFER_TRIM_SLACK * getMemoryBudgetScale())),
+    );
     if (entry.historyLoading) {
       entry.bufferedEvents.push(event);
-      if (entry.bufferedEvents.length > MAX_BUFFERED_LIVE_EVENTS + LIVE_BUFFER_TRIM_SLACK) {
-        entry.bufferedEvents.splice(0, entry.bufferedEvents.length - MAX_BUFFERED_LIVE_EVENTS);
+      if (entry.bufferedEvents.length > maxBufferedEvents + trimSlack) {
+        entry.bufferedEvents.splice(0, entry.bufferedEvents.length - maxBufferedEvents);
       }
 
       return;
     }
 
     entry.pendingEvents.push(event);
-    if (entry.pendingEvents.length > MAX_BUFFERED_LIVE_EVENTS + LIVE_BUFFER_TRIM_SLACK) {
+    if (entry.pendingEvents.length > maxBufferedEvents + trimSlack) {
       // Burst of live events: keep only the most recent ones and flush them. We
       // intentionally do NOT re-pull history here — history loads only on a fresh
       // open / symbol / timeframe change, never as an automatic resync.
-      entry.pendingEvents.splice(0, entry.pendingEvents.length - MAX_BUFFERED_LIVE_EVENTS);
+      entry.pendingEvents.splice(0, entry.pendingEvents.length - maxBufferedEvents);
     }
 
     this.scheduleFlush(entry);
@@ -1538,16 +1565,15 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
 
   /**
    * Releases idle candle streams, stale prefetches, and deep off-screen candle history
-   * under OS memory warnings or app backgrounding so 2 GB-class devices stay well under
+   * under OS memory warnings or app backgrounding so constrained devices stay well under
    * Jetsam / Android LMK limits without clearing the active visible viewport.
    */
   public trimMemoryForPressure(reason: 'background' | 'memoryWarning' | 'manual' | 'tradeClose'): void {
+    const scale = getMemoryBudgetScale();
     const maxRetainedBars =
       reason === 'memoryWarning' || reason === 'manual'
-        ? 400
-        : isAndroidRuntime
-          ? 800
-          : 1200;
+        ? Math.max(200, Math.round(400 * scale))
+        : Math.max(400, Math.round(1200 * scale));
 
     // Drop speculative history prefetches immediately.
     if (this.historyPrefetches.size > 0) {
@@ -1625,6 +1651,84 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
         lastCommittedSeriesMeta.delete(entry);
       }
     }
+  }
+
+  /**
+   * Foreground housekeeping sweep that evicts idle (`consumers === 0`) candle
+   * streams above the capability-scaled idle budget and trims retained candle
+   * arrays on remaining streams according to `getMemoryBudgetScale()`.
+   * Returns the count of evicted or trimmed stream entries.
+   */
+  public trimIdleStreamsForForegroundSweep(): number {
+    const scale = getMemoryBudgetScale();
+    const maxIdleStreams = shouldConserveDeviceMemory()
+      ? (scale <= 0.25 ? 0 : 1)
+      : Math.max(1, Math.round(4 * scale));
+    const maxRetainedBars = getEffectiveMaxRetainedHistoryCandles();
+    const maxRenderedBars = getEffectiveMaxRenderedHistoryCandles();
+    const maxLiveBuckets = Math.max(64, Math.round(256 * scale));
+
+    let affectedCount = 0;
+
+    // Collect idle streams in oldest-to-newest LRU order.
+    const idleKeys: string[] = [];
+    for (const [key, entry] of this.entries) {
+      if (entry.consumers <= 0 && entry.listeners.size === 0) {
+        idleKeys.push(key);
+      }
+    }
+
+    const idleToEvict = Math.max(0, idleKeys.length - maxIdleStreams);
+    for (let i = 0; i < idleToEvict; i += 1) {
+      this.disposeEntry(idleKeys[i]);
+      affectedCount += 1;
+    }
+
+    // Enforce the capability-scaled total entry cap against any remaining idle entries.
+    const maxTotalEntries = getEffectiveMaxLiveStreamEntries();
+    if (this.entries.size > maxTotalEntries) {
+      for (let i = idleToEvict; i < idleKeys.length && this.entries.size > maxTotalEntries; i += 1) {
+        if (this.entries.has(idleKeys[i])) {
+          this.disposeEntry(idleKeys[i]);
+          affectedCount += 1;
+        }
+      }
+    }
+
+    for (const entry of this.entries.values()) {
+      let trimmed = false;
+      if (entry.historyCandles.length > maxRetainedBars) {
+        entry.historyCandles = entry.historyCandles.slice(-maxRetainedBars);
+        entry.historyPaginationCursorTime = entry.historyCandles[0]?.time ?? null;
+        trimmed = true;
+      }
+
+      if (entry.candles.length > maxRenderedBars) {
+        entry.candles = entry.candles.slice(-maxRenderedBars);
+        entry.renderHistoryLimit = Math.min(entry.renderHistoryLimit, maxRenderedBars);
+        trimmed = true;
+      }
+
+      if (
+        entry.consumers <= 0 &&
+        entry.listeners.size === 0 &&
+        entry.liveCandleMap.size > maxLiveBuckets
+      ) {
+        const sortedTimes = Array.from(entry.liveCandleMap.keys()).sort((a, b) => a - b);
+        const dropCount = sortedTimes.length - maxLiveBuckets;
+        for (let i = 0; i < dropCount; i += 1) {
+          entry.liveCandleMap.delete(sortedTimes[i]);
+        }
+        trimmed = true;
+      }
+
+      if (trimmed) {
+        lastCommittedSeriesMeta.delete(entry);
+        affectedCount += 1;
+      }
+    }
+
+    return affectedCount;
   }
 
   /** Returns read-only memory statistics for diagnostics. */

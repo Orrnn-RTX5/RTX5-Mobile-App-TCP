@@ -84,6 +84,7 @@ import { cancelBulkPendingOrdersImmediately } from '../pendingBulkFlow';
 import { usePendingOrdersQuery } from '../../../query/pendingOrders';
 import { AccountPageGate } from '../../auth/AccountPageGate';
 import {
+  hasConfirmedHighRamDevice,
   shouldConserveDeviceMemory,
   subscribeDeviceMemoryConservation,
 } from '../../../utils/devicePerformanceTier';
@@ -273,7 +274,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     shouldConserveDeviceMemory,
     shouldConserveDeviceMemory,
   );
-  const androidLowMemoryListThrottling = Platform.OS === 'android' && conserveMemory;
+  const lowMemoryListThrottling = conserveMemory;
   const scrollSummary = shouldScrollTradingSummary(useResponsiveLayout());
   // Strictly iOS-only sticky Floating Profit/Loss hero:
   // - Pulling down past top (`scrollY < 0`): translates down 1:1 on the native UI thread so
@@ -1055,10 +1056,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
         });
 
         // Warm up the order-ticket screen module and symbol data while the user reads the action menu.
-        preloadDeferredRouteModule(
-          ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
-          loadOrderTicketScreenRoute,
-        );
+        if (!shouldConserveDeviceMemory() && hasConfirmedHighRamDevice()) {
+          preloadDeferredRouteModule(
+            ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
+            loadOrderTicketScreenRoute,
+          );
+        }
 
         prefetchOrderTicketData(String(resolvedLogin ?? ''), item.symbol);
       });
@@ -1115,6 +1118,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   // atomically on Frame 0 on both iOS and Android without a mid-transition skeleton swap.
   useEffect(() => {
     if (!isLiveScreenFocused) return;
+    if (shouldConserveDeviceMemory() || !hasConfirmedHighRamDevice()) return;
     void preloadDeferredRouteModule(
       ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
       loadOrderTicketScreenRoute,
@@ -1270,12 +1274,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
               showsVerticalScrollIndicator={false}
               initialNumToRender={TRADE_INITIAL_POSITION_RENDER_COUNT}
               maxToRenderPerBatch={TRADE_POSITION_RENDER_BATCH_SIZE}
-              windowSize={5}
-              updateCellsBatchingPeriod={16}
+              windowSize={lowMemoryListThrottling ? (isScreenFocused ? 3 : 1) : 5}
+              updateCellsBatchingPeriod={lowMemoryListThrottling ? 50 : 16}
               removeClippedSubviews={false}
               viewabilityConfig={TRADE_POSITION_VIEWABILITY_CONFIG}
               onViewableItemsChanged={handleViewablePositionRowsChanged}
-              scrollEventThrottle={1}
+              scrollEventThrottle={16}
               onScroll={iosHeroScrollEvent}
               {...tradeIosScrollPauseHandlers}
               extraData={flatListExtraData}
@@ -1308,12 +1312,16 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
               showsVerticalScrollIndicator={false}
               initialNumToRender={TRADE_INITIAL_POSITION_RENDER_COUNT}
               maxToRenderPerBatch={
-                androidLowMemoryListThrottling
+                lowMemoryListThrottling
                   ? Math.min(TRADE_POSITION_RENDER_BATCH_SIZE, 4)
                   : TRADE_POSITION_RENDER_BATCH_SIZE
               }
-              windowSize={Platform.OS === 'android' ? 3 : 5}
-              updateCellsBatchingPeriod={androidLowMemoryListThrottling ? 50 : 16}
+              windowSize={
+                lowMemoryListThrottling
+                  ? (isScreenFocused ? 3 : 1)
+                  : (Platform.OS === 'android' ? 3 : 5)
+              }
+              updateCellsBatchingPeriod={lowMemoryListThrottling ? 50 : 16}
               removeClippedSubviews={Platform.OS === 'android'}
               viewabilityConfig={TRADE_POSITION_VIEWABILITY_CONFIG}
               onViewableItemsChanged={handleViewablePositionRowsChanged}

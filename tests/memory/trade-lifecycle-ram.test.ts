@@ -52,6 +52,11 @@ import {
   __resetMemoryPressureForTests,
 } from '../../src/utils/memoryPressure';
 import {
+  __resetDevicePerformanceTierForTests,
+  getMemoryBudgetScale,
+  shouldConserveDeviceMemory,
+} from '../../src/utils/devicePerformanceTier';
+import {
   buildOpenPositionsCacheSignature,
 } from '../../src/state/positionsState.helpers';
 import { buildChartPositionStructuralSignature } from '../../src/features/chart/chartRenderIsolation';
@@ -327,87 +332,135 @@ test('3. memoryPressure coalesces duplicate tradeClose trims but runs memoryWarn
 // 4. History / deal merge / opening retention / chart overlay bounds
 // ---------------------------------------------------------------------------
 test('4a. deals and position-history loaders stop at their record caps', async () => {
-  assert.equal(ACCOUNT_DEALS_MAX_PAGES, 10);
-  assert.equal(MAX_CHART_MERGED_DEALS, 4_000);
-  assert.equal(POSITION_HISTORY_MAX_RECORDS, 5_000);
+  __resetDevicePerformanceTierForTests();
+  __resetMemoryPressureForTests();
 
-  const dealRow = (i: number): Deal => ({
-    ticket: 10_000 + i,
-    order_ticket: 10_000 + i,
-    position_ticket: 20_000 + i,
-    account_login: 200_082,
-    symbol: 'EURUSD',
-    action: 'deal_buy',
-    entry: 'entry_in',
-    volume: 0.1,
-    price: 1.1,
-    profit: 0,
-    swap: 0,
-    commission: 0,
-    fee: 0,
-    magic: 0,
-    comment: '',
-    time: 1_800_000_000 + i,
-  });
+  try {
+    assert.equal(ACCOUNT_DEALS_MAX_PAGES, 10);
+    assert.equal(MAX_CHART_MERGED_DEALS, 4_000);
+    assert.equal(POSITION_HISTORY_MAX_RECORDS, 5_000);
 
-  // 5,000 distinct deals merged through the chart refresh helper must keep
-  // only the newest 4,000.
-  const previous = {
-    deals: Array.from({ length: 2_500 }, (_, i) => dealRow(i)),
-    complete: true,
-    reason: null,
-    fullFetchedAt: 1_800_000_000_000,
-  } as any;
-  const incoming = {
-    deals: Array.from({ length: 2_500 }, (_, i) => dealRow(2_500 + i)),
-    complete: true,
-    reason: null,
-    fullFetchedAt: 1_800_000_000_000,
-  } as any;
+    const dealRow = (i: number): Deal => ({
+      ticket: 10_000 + i,
+      order_ticket: 10_000 + i,
+      position_ticket: 20_000 + i,
+      account_login: 200_082,
+      symbol: 'EURUSD',
+      action: 'deal_buy',
+      entry: 'entry_in',
+      volume: 0.1,
+      price: 1.1,
+      profit: 0,
+      swap: 0,
+      commission: 0,
+      fee: 0,
+      magic: 0,
+      comment: '',
+      time: 1_800_000_000 + i,
+    });
 
-  const merged = mergeChartDealHistory(previous, incoming);
-  assert.equal(merged.deals.length, 4_000, 'mergeChartDealHistory must cap 5,000 deals to the newest 4,000');
-  assert.equal(merged.complete, false);
-  assert.equal(merged.reason, 'page-limit');
-  const mergedTimes = merged.deals.map((d: Deal) => d.time);
-  assert.equal(Math.max(...mergedTimes), 1_800_000_000 + 4_999, 'newest deal must be retained');
-  assert.equal(Math.min(...mergedTimes), 1_800_000_000 + 1_000, 'only the oldest 1,000 deals may be dropped');
+    // 5,000 distinct deals merged through the chart refresh helper must keep
+    // only the newest 4,000.
+    const previous = {
+      deals: Array.from({ length: 2_500 }, (_, i) => dealRow(i)),
+      complete: true,
+      reason: null,
+      fullFetchedAt: 1_800_000_000_000,
+    } as any;
+    const incoming = {
+      deals: Array.from({ length: 2_500 }, (_, i) => dealRow(2_500 + i)),
+      complete: true,
+      reason: null,
+      fullFetchedAt: 1_800_000_000_000,
+    } as any;
 
-  // Position history fed with huge windows (499 fresh rows per 60-second
-  // window, far older history available behind them) must stop cleanly at
-  // the 5,000-record cap instead of walking forever.
-  const now = 1_800_000_000;
-  let fetchCalls = 0;
-  let windowCounter = 0;
-  const history = await getPositionHistory(200_082, {
-    from: now - 1_000_000,
-    to: now,
-    nowSeconds: now,
-    windowSeconds: 60,
-    fetchWindow: async (_login: number, from: number, to: number) => {
-      fetchCalls += 1;
-      windowCounter += 1;
-      const baseTicket = 500_000 + windowCounter * 1_000;
-      return Array.from({ length: 499 }, (_, i) => ({
-        ticket: baseTicket + i,
-        account_login: 200_082,
-        symbol: 'EURUSD',
-        side: 'buy',
-        volume: 0.01,
-        price_open: 1.1,
-        price_close: 1.2,
-        profit: 1,
-        swap: 0,
-        time_create: from,
-        time_update: to,
-        time_close: to,
-      })) as ClosedPosition[];
-    },
-  });
+    const merged = mergeChartDealHistory(previous, incoming);
+    assert.equal(merged.deals.length, 4_000, 'mergeChartDealHistory must cap 5,000 deals to the newest 4,000');
+    assert.equal(merged.complete, false);
+    assert.equal(merged.reason, 'page-limit');
+    const mergedTimes = merged.deals.map((d: Deal) => d.time);
+    assert.equal(Math.max(...mergedTimes), 1_800_000_000 + 4_999, 'newest deal must be retained');
+    assert.equal(Math.min(...mergedTimes), 1_800_000_000 + 1_000, 'only the oldest 1,000 deals may be dropped');
 
-  assert.ok(history.length <= POSITION_HISTORY_MAX_RECORDS, `history must stop at <= 5,000 records, got ${history.length}`);
-  assert.equal(history.length, 5_000);
-  assert.ok(fetchCalls <= 15, `history walk must stop fetching at the cap, made ${fetchCalls} window calls`);
+    // Position history fed with huge windows (499 fresh rows per 60-second
+    // window, far older history available behind them) must stop cleanly at
+    // the 5,000-record cap instead of walking forever.
+    const now = 1_800_000_000;
+    const makeWindowFetcher = (onCall: () => void) => {
+      let windowCounter = 0;
+      return async (_login: number, from: number, to: number) => {
+        onCall();
+        windowCounter += 1;
+        const baseTicket = 500_000 + windowCounter * 1_000;
+        return Array.from({ length: 499 }, (_, i) => ({
+          ticket: baseTicket + i,
+          account_login: 200_082,
+          symbol: 'EURUSD',
+          side: 'buy',
+          volume: 0.01,
+          price_open: 1.1,
+          price_close: 1.2,
+          profit: 1,
+          swap: 0,
+          time_create: from,
+          time_update: to,
+          time_close: to,
+        })) as ClosedPosition[];
+      };
+    };
+
+    let fetchCalls = 0;
+    const history = await getPositionHistory(200_082, {
+      from: now - 1_000_000,
+      to: now,
+      nowSeconds: now,
+      windowSeconds: 60,
+      fetchWindow: makeWindowFetcher(() => {
+        fetchCalls += 1;
+      }),
+    });
+
+    assert.ok(history.length <= POSITION_HISTORY_MAX_RECORDS, `history must stop at <= 5,000 records, got ${history.length}`);
+    assert.equal(history.length, 5_000);
+    assert.ok(fetchCalls <= 15, `history walk must stop fetching at the cap, made ${fetchCalls} window calls`);
+
+    // Under live memoryWarning / memory-conservation mode, getPositionHistory
+    // scales down its record cap to avoid loading 5,000 rows into constrained RAM.
+    dispatchMemoryPressureTrim('memoryWarning');
+    assert.equal(shouldConserveDeviceMemory(), true);
+    const expectedConservingCap = Math.max(
+      1_000,
+      Math.round(POSITION_HISTORY_MAX_RECORDS * getMemoryBudgetScale()),
+    );
+    assert.ok(
+      expectedConservingCap < POSITION_HISTORY_MAX_RECORDS,
+      `conserving cap (${expectedConservingCap}) must be lower than default cap (${POSITION_HISTORY_MAX_RECORDS})`,
+    );
+
+    let conservingFetchCalls = 0;
+    const conservingHistory = await getPositionHistory(200_082, {
+      from: now - 1_000_000,
+      to: now,
+      nowSeconds: now,
+      windowSeconds: 60,
+      fetchWindow: makeWindowFetcher(() => {
+        conservingFetchCalls += 1;
+      }),
+    });
+
+    assert.equal(
+      conservingHistory.length,
+      expectedConservingCap,
+      `under memoryWarning, history must stop at scaled cap ${expectedConservingCap}, got ${conservingHistory.length}`,
+    );
+    assert.ok(
+      conservingFetchCalls < fetchCalls,
+      `under memoryWarning, history walk must make fewer fetches (${conservingFetchCalls} vs ${fetchCalls})`,
+    );
+  } finally {
+    __resetDevicePerformanceTierForTests();
+    __resetMemoryPressureForTests();
+  }
 });
 
 test('4b. chart trade-opening retention and trade-history overlay stay bounded', () => {
@@ -651,10 +704,18 @@ test('7. UI lazy overlays, list windows and post-close reclamation wiring contra
   assert.match(rowSource, /const \[overlayMounted, setOverlayMounted\] = useState\(false\);/);
   assert.match(rowSource, /\{active && overlayMounted \? \(/);
 
-  // TradeScreen: small Android FlatList window and the row-visibility store is
-  // cleared when there are no renderable positions left.
+  // TradeScreen: cross-platform low-memory FlatList window sizing (conserveMemory -> 3 / 1,
+  // Android default 3, standard iOS 5) and row-visibility store cleared when flat.
   const tradeScreenSource = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
-  assert.match(tradeScreenSource, /windowSize=\{Platform\.OS === 'android' \? 3 : 5\}/);
+  assert.match(tradeScreenSource, /const lowMemoryListThrottling = conserveMemory;/);
+  assert.match(
+    tradeScreenSource,
+    /windowSize=\{lowMemoryListThrottling \? \(isScreenFocused \? 3 : 1\) : 5\}/,
+  );
+  assert.match(
+    tradeScreenSource,
+    /windowSize=\{\s*lowMemoryListThrottling\s*\?\s*\(isScreenFocused \? 3 : 1\)\s*:\s*\(Platform\.OS === 'android' \? 3 : 5\)\s*\}/,
+  );
   assert.match(
     tradeScreenSource,
     /if \(renderablePositions\.length === 0\) \{\s*positionVisibilityStore\.setVisibleIds\(new Set\(\)\);/,

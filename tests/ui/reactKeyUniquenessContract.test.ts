@@ -445,21 +445,39 @@ test('pipeline 2: BrokersScreen brokerKeyExtractor and buildBrokerDirectoryRows 
   assert.notEqual(rows[0].id, rows[1].id);
   assert.equal(new Set(rows.map((r) => r.id)).size, rows.length);
 
-  // Verify BrokersScreen.tsx extracts canonical lowercase `brokerId` (matching `rowsByBrokerId`).
+  // Verify BrokersScreen.tsx extracts composite `(brokerId, serverUrl)` keys (matching
+  // `rowsByBrokerId` for identity-only rows and preventing multi-server collisions).
   const brokersScreenSource = readFileSync(
     resolve(PROJECT_ROOT, 'src/features/settings/BrokersScreen/BrokersScreen.tsx'),
     'utf8',
   );
   assert.match(
     brokersScreenSource,
-    /const brokerKeyExtractor = \(item: BrokerDirectoryRow\) => item\.brokerId\.trim\(\)\.toLowerCase\(\) \|\| item\.id;/,
+    /const brokerKeyExtractor = \(item: BrokerDirectoryRow\) => \{\s*const brokerKey = item\.brokerId\.trim\(\)\.toLowerCase\(\);\s*const serverKey = item\.selectable \? item\.serverUrl\.trim\(\)\.toLowerCase\(\) : '';\s*if \(brokerKey && serverKey\) return `\$\{brokerKey\}\|\$\{serverKey\}`;\s*return brokerKey \|\| item\.id;\s*\};/,
   );
   assert.match(brokersScreenSource, /keyExtractor=\{brokerKeyExtractor\}/);
 
-  const canonicalKey = (item: BrokerDirectoryRow) => item.brokerId.trim().toLowerCase() || item.id;
+  const canonicalKey = (item: BrokerDirectoryRow) => {
+    const brokerKey = item.brokerId.trim().toLowerCase();
+    const serverKey = item.selectable ? item.serverUrl.trim().toLowerCase() : '';
+    if (brokerKey && serverKey) return `${brokerKey}|${serverKey}`;
+    return brokerKey || item.id;
+  };
   const extractedKeys = rows.map(canonicalKey);
   assert.deepEqual(extractedKeys, ['alpha-broker', 'beta-broker']);
   assert.equal(new Set(extractedKeys).size, extractedKeys.length);
+
+  // Multi-server brokers sharing a canonical brokerId must produce distinct composite keys.
+  const multiServerSample = [
+    { ...rows[0], selectable: true as const, serverUrl: 'https://live.alpha.example' },
+    { ...rows[0], selectable: true as const, serverUrl: 'https://demo.alpha.example' },
+  ] as unknown as BrokerDirectoryRow[];
+  const compositeKeys = multiServerSample.map(canonicalKey);
+  assert.deepEqual(compositeKeys, [
+    'alpha-broker|https://live.alpha.example',
+    'alpha-broker|https://demo.alpha.example',
+  ]);
+  assert.equal(new Set(compositeKeys).size, compositeKeys.length);
 });
 
 test('pipeline 3: sanitizePersistedChartDrawings and buildObjectsDisplayDrawings deduplicate drawing IDs and disambiguate duplicate legacy labels', () => {

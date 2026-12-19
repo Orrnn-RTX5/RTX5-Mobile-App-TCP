@@ -17,6 +17,7 @@ import { memo } from 'react';
 
 // Import the main SettingsScreen component that renders account cards and app configuration rows.
 import { SettingsScreen } from '../../src/features/settings/SettingsScreen';
+import { LazyTabGate } from '../../src/ui/components/RetainedRoutePrewarm';
 
 // Memo barrier: navigator re-renders (route pushes, tab-bar option churn) must
 // not cascade into the screen body — SettingsScreen takes no props, so it only
@@ -25,6 +26,10 @@ const MemoSettingsScreen = memo(SettingsScreen);
 
 // Export the default route component required by Expo Router for the `/settings` tab.
 export default function SettingsRoute() {
-  // Render the memoized SettingsScreen inside the Settings tab slot.
-  return <MemoSettingsScreen />;
+  // Defer mounting Settings until first focus and evict after 60s idle blur on memory-conserving devices.
+  return (
+    <LazyTabGate tabName="settings" evictAfterBlurMs={60_000}>
+      <MemoSettingsScreen />
+    </LazyTabGate>
+  );
 }

@@ -9,8 +9,6 @@ export {
   type HostedModifyPositionModalProps,
 } from './ModifyPositionModalHost';
 export { ModifyPositionForm, type ModifyPositionFormProps } from './ModifyPositionForm';
-export { MiniTickChart, type MiniTickChartProps } from './MiniTickChart';
-export { MiniMarketDepth, type MiniMarketDepthProps } from './MiniMarketDepth';
 export { LiveQuoteStrip, type LiveQuoteStripProps } from './LiveQuoteStrip';
 export {
   modifyPositionModalController,

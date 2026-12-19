@@ -2127,9 +2127,9 @@ test('14: form accepts live-preview flags, hides clear during preview, and style
   );
 });
 
-test('14: SL/TP inputs select on focus, commit on Done, and steppers carry hit slop', () => {
+test('14: SL/TP inputs select on focus, commit on Done, and steppers carry hit slop (zero Note or points inputs)', () => {
   const start = formSource.indexOf('Side-by-side Stop Loss');
-  const end = formSource.indexOf('Subtle integrated Comment row', start);
+  const end = formSource.indexOf('Live two-sided Bid / Ask', start);
   assert.ok(start >= 0 && end > start, 'SL/TP section of the form must be locatable');
   const slice = formSource.slice(start, end);
 
@@ -2144,6 +2144,18 @@ test('14: SL/TP inputs select on focus, commit on Done, and steppers carry hit s
     slice.split('hitSlop={4}').length - 1 >= 4,
     'all four SL/TP steppers carry hitSlop={4}',
   );
+
+  // Minimalist contract: Note (Comment) row and points offset sub-inputs are omitted from UI.
+  assert.ok(!formSource.includes('Optional order note'), 'Note input must not be rendered');
+  assert.ok(!formSource.includes('accessibilityLabel="Comment"'), 'Comment input must not be rendered');
+  assert.ok(!formSource.includes('accessibilityLabel="Stop Loss points"'), 'SL points input must not be rendered');
+  assert.ok(!formSource.includes('accessibilityLabel="Take Profit points"'), 'TP points input must not be rendered');
+
+  // PositionContextStrip and LiveQuoteStrip omit pts readouts.
+  const heroSource = readFileSync(path.join(featureDir, 'PositionContextStrip.tsx'), 'utf8');
+  const quoteStripSource = readFileSync(path.join(featureDir, 'LiveQuoteStrip.tsx'), 'utf8');
+  assert.ok(!heroSource.includes('pts'), 'PositionContextStrip must not display pts delta');
+  assert.ok(!quoteStripSource.includes('pts'), 'LiveQuoteStrip must not display pts spread');
 });
 
 // ---------------------------------------------------------------------------
@@ -2235,25 +2247,36 @@ test('15: computeModifyPositionPhoneLayout keeps chart and footer safe on every 
   assert.ok(proMax.footerBottomPadding >= 34);
 });
 
-test('15: phone layout pins the action dock outside the scroll view with root safe-area insets', () => {
-  // The dock is rendered in the sticky footer after the phone ScrollView closes.
+test('15: phone layout elevates the action dock inline below live Bid/Ask with clean default Modify label and safe-area clearance', () => {
+  // The action dock renders inline directly below live Bid/Ask inside ModifyPositionForm
+  // on both phones and tablets (no bottom-pinned phoneFooterDock gap).
   const phoneBodyStart = modalSource.indexOf('styles.phoneBody');
   assert.ok(phoneBodyStart >= 0, 'phone body wrapper must exist');
   const phoneSection = modalSource.slice(phoneBodyStart);
-  const scrollClose = phoneSection.indexOf('</ScrollView>');
-  const dockStart = phoneSection.indexOf('styles.phoneFooterDock');
-  const dockNodeRender = phoneSection.indexOf('{actionDockNode}');
-  assert.ok(scrollClose >= 0 && dockStart > scrollClose, 'footer dock must sit outside (after) the ScrollView');
-  assert.ok(dockNodeRender > dockStart, 'actionDockNode must render inside the footer dock');
-  assert.ok(modalSource.includes('<ModifyPositionActionDock'), 'modal builds the shared action dock');
-  assert.ok(modalSource.includes('const actionDockNode'), 'modal defines the pinned action dock node');
-
-  // The form hides its inline dock on phones and tightens spacing when compact.
-  assert.ok(modalSource.includes('hideActionDock={!isTabletLayout}'), 'phone form hides the inline dock');
+  assert.ok(!phoneSection.includes('styles.phoneFooterDock'), 'bottom-pinned phoneFooterDock must be removed');
+  assert.ok(
+    phoneSection.includes('Math.max(phoneLayout.footerBottomPadding, 20)'),
+    'phone ScrollView must clear safe-area bottom inset',
+  );
+  assert.ok(modalSource.includes('hideActionDock={false}'), 'inline action dock stays visible on phones and tablets');
   assert.ok(modalSource.includes('compact={phoneLayout.isCompactPhone}'), 'compact tier reaches form and dock');
+
+  // Inside the form, ModifyPositionActionDock renders immediately after quoteStripNode.
+  const quoteAt = formSource.indexOf('{quoteStripNode ? <View>{quoteStripNode}</View> : null}');
+  const dockAt = formSource.indexOf('<ModifyPositionActionDock', quoteAt);
+  assert.ok(quoteAt >= 0 && dockAt > quoteAt, 'action dock must sit directly below quoteStripNode');
   assert.ok(formSource.includes('export const ModifyPositionActionDock'), 'form exports the reusable dock');
   assert.ok(formSource.includes('hideActionDock?: boolean;'), 'form accepts hideActionDock');
   assert.ok(formSource.includes('compact?: boolean;'), 'form and dock accept compact');
+
+  // Button label contract: clean "Modify" by default when untouched; details only on edit or partial close.
+  const labelStart = modalSource.indexOf('const isPartialClose');
+  const labelEnd = modalSource.indexOf('const formNode', labelStart);
+  assert.ok(labelStart >= 0 && labelEnd > labelStart, 'button label computation must be locatable');
+  const labelSlice = modalSource.slice(labelStart, labelEnd);
+  assert.ok(labelSlice.includes("const modifyButtonLabel = !isDirty\n    ? 'Modify'"), 'default Modify label when not dirty');
+  assert.ok(labelSlice.includes('Partial Close #${position.id}'), 'partial close reveals details on button');
+  assert.ok(labelSlice.includes("? `Partial Close #${position.id} · ${displayActionVolume} ${position.symbol}`\n    : 'Close'"), 'default Close label unless partial closing');
 
   // Root insets are read outside the Modal and passed into the keyed content.
   const outerStart = modalSource.indexOf('export function ModifyPositionModal');
@@ -2277,5 +2300,66 @@ test('15: phone layout pins the action dock outside the scroll view with root sa
     'effective top inset takes the larger of Modal and root',
   );
 });
+
+test('16: Step 2A partial close forwards closeResponse & triggers feedback; runtime deps guard comment PUT; Modify CTA shows closed delta', async () => {
+  // Step 2A partial close must forward closeResponse to onCommitPartialCloseLocal and fire onFeedbackSuccess.
+  const brokerResponse = { status: 'closed', profit: 14.5, deal_ticket: 9001 };
+  const recordedCloses: Array<{ ticketId: number; partialVolume?: number }> = [];
+  const receivedCloseResponses: unknown[] = [];
+  const rec = makeDeps({
+    closePosition: async (ticketId, partialVolume) => {
+      recordedCloses.push({ ticketId, partialVolume });
+      return brokerResponse;
+    },
+    onCommitPartialCloseLocal: (ticketId, remainingVolume, closeResponse) => {
+      rec.commitPartialCalls.push({ ticketId, remainingVolume });
+      receivedCloseResponses.push(closeResponse);
+    },
+  });
+  const outcome = await executeModifyPositionSubmit(
+    {
+      position: makePosition({ volume: 1, side: 'BUY' }),
+      initialLevels: { sl: 0, tp: 0, comment: '' },
+      volumeInput: '0.70',
+      slInput: '',
+      tpInput: '',
+      commentInput: '',
+      digits: 2,
+      tickSize: null,
+      volumeConstraints: makeConstraints(),
+      hasProtectionReference: true,
+    },
+    rec.deps,
+  );
+  assert.equal(outcome.ok, true);
+  assert.deepEqual(recordedCloses, [{ ticketId: 123, partialVolume: 0.3 }]);
+  assert.deepEqual(rec.commitPartialCalls, [{ ticketId: 123, remainingVolume: 0.7 }]);
+  assert.deepEqual(receivedCloseResponses, [brokerResponse]);
+  assert.deepEqual(rec.feedbackSuccess, ['BUY']);
+
+  // Modify-mode volume decrease CTA must format the closed delta (displayCloseDeltaVolume), not remaining volume.
+  assert.ok(
+    modalSource.includes('volumeDelta.direction === \'decrease\'\n        ? `Partial Close #${position.id} · ${displayCloseDeltaVolume} ${position.symbol}`'),
+    'Modify-mode partial close CTA must show closed delta volume',
+  );
+
+  // Comment-bearing PUT /positions/:id in modifyPositionRuntimeDeps.ts must enforce bar-replay, SL/TP capability, and Terminal Journal.
+  const commentBranchStart = runtimeDepsSource.indexOf('if (payload.comment !== undefined)');
+  const commentBranchEnd = runtimeDepsSource.indexOf('return positionsApi.modifyPosition(', commentBranchStart);
+  assert.ok(commentBranchStart >= 0 && commentBranchEnd > commentBranchStart);
+  const commentBranch = runtimeDepsSource.slice(commentBranchStart, commentBranchEnd);
+  assert.match(commentBranch, /assertLiveOrdersAllowed\('positions:modifyPosition'\)/);
+  assert.match(commentBranch, /assertActiveExistingPositionSltpAllowed\(\)/);
+  assert.match(commentBranch, /recordModifyPositionJournalRequest\(/);
+  assert.match(commentBranch, /recordModifyPositionGatewayLatency\(/);
+  assert.match(commentBranch, /recordModifyPositionJournalSuccess\(/);
+  assert.match(commentBranch, /recordModifyPositionJournalFailure\(/);
+
+  // Unmounted MiniTickChart / MiniMarketDepth exports are removed from barrel index.ts.
+  const indexSource = readFileSync(path.resolve(__dirname, '../index.ts'), 'utf8');
+  assert.ok(!indexSource.includes('MiniTickChart'));
+  assert.ok(!indexSource.includes('MiniMarketDepth'));
+});
+
 
 

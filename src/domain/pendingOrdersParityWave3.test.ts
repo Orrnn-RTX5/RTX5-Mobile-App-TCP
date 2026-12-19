@@ -509,6 +509,7 @@ test('BUG-0147 PendingOrderScreen tracks isDirty, disables type/volume, preserve
     '../../ui/components/FastPressable': { FastPressable: 'Button' },
     '../../ui/components/Screen': { Screen: 'Screen' },
     '../../hooks/useInvestorReadOnlySession': { blockInvestorTradeAction: () => false, useInvestorReadOnlySession: () => false },
+    '../../hooks/useAppForeground': { useAppForeground: () => true },
     '../../api/tradingErrors': { classifyTradingError: (e: Error) => ({ message: e.message }) },
     '../../utils/navigation': { safeRouterBack },
   };

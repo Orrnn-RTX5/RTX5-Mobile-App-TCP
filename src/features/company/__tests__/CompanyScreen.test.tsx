@@ -34,18 +34,31 @@ test('CompanyScreen enforces minimal toolbar parity, WebView security, lazy moun
   assert.doesNotMatch(renderedJsx, /<Text[^>]*>[\s\S]*resolvedUrl[\s\S]*<\/Text>/);
 
   // Strict WebView security props
-  assert.match(screenSource, /originWhitelist=\{\['https:\/\/\*', 'http:\/\/\*'\]\}/);
+  assert.match(screenSource, /originWhitelist=\{\['https:\/\/\*'\]\}/);
+  assert.match(screenSource, /allowFileAccess=\{false\}/);
+  assert.match(screenSource, /mixedContentMode="never"/);
+  assert.match(screenSource, /androidLayerType="none"/);
   assert.match(screenSource, /javaScriptEnabled/);
   assert.match(screenSource, /domStorageEnabled/);
   assert.match(screenSource, /setSupportMultipleWindows=\{false\}/);
   assert.match(screenSource, /allowsBackForwardNavigationGestures/);
+  assert.match(screenSource, /onLoadStart=\{handleLoadStart\}/);
   assert.match(screenSource, /onShouldStartLoadWithRequest=\{handleShouldStartLoadWithRequest\}/);
   assert.match(screenSource, /shouldAllowCompanyWebViewNavigation\(request\.url\)/);
   assert.match(screenSource, /onError=\{handleError\}/);
+  assert.match(screenSource, /isIgnorableCompanyWebViewError\(/);
   assert.match(screenSource, /onHttpError=\{handleHttpError\}/);
+  assert.match(screenSource, /isCompanyMainDocumentHttpError\(/);
+  assert.match(screenSource, /COMPANY_WEBVIEW_LOAD_TIMEOUT_MS/);
   assert.match(screenSource, /onRenderProcessGone=\{handleProcessTerminated\}/);
   assert.match(screenSource, /onContentProcessDidTerminate=\{handleProcessTerminated\}/);
   assert.match(screenSource, /<RetainedLazyMount active=\{active\}>/);
+
+  // Accessibility & typography hardening (no rigid height on toolbar text container, clamped chrome font scaling)
+  assert.match(screenSource, /minHeight:\s*toolbarHeight/);
+  assert.doesNotMatch(screenSource, /\bheight:\s*toolbarHeight\b/);
+  assert.match(screenSource, /maxFontSizeMultiplier=\{MAX_FONT_SIZE_MULTIPLIER\.chrome\}/);
+  assert.doesNotMatch(screenSource, /fontSize:\s*\d+/);
 
   // Uses FastPressable and strict TypeScript (no `any`)
   assert.match(screenSource, /FastPressable as Pressable/);

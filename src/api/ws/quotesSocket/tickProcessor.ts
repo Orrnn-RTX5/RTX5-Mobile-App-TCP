@@ -153,9 +153,9 @@ export interface TickProcessorBridge {
   // Gives one tick to the listeners of ONE symbol (for example a Quotes row).
   emitSymbolTick(symbol: string, tick: QuoteTickEvent): void;
 
-  // True when at least one screen reads prices from the store. When false we
-  // skip building the store record, which saves work.
-  shouldStageQuoteUpdate(): boolean;
+  // True when at least one screen reads prices for `symbol` (or wildcard) from the store.
+  // When false we skip building the store record, which saves work and avoids full-map churn.
+  shouldStageQuoteUpdate(symbol?: string): boolean;
 
   // Writes a debug log line. The last number is how many times the same event
   // may be printed, so a busy feed does not flood the log.
@@ -1115,9 +1115,9 @@ export const processTick = (
   }
 
   // STEP F: put a full record into the waiting list for the price store.
-  // No screen reads prices from the store right now (only row listeners,
-  // which already got the tick above). Then skip the work below.
-  if (!bridge.shouldStageQuoteUpdate()) {
+  // No screen reads prices for this symbol from the store right now (only row
+  // listeners or other symbols). Skip staging to eliminate unneeded Zustand churn.
+  if (!bridge.shouldStageQuoteUpdate(normalizedUpdate.symbol)) {
     // Return true only when a candle tick was staged for the flush pipeline.
     return candleStaged;
   }

@@ -1296,6 +1296,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     // The logo: the current one, or the old saved one, or empty.
     const nextLogoUrl = activeBrokerLogoUrl || existing?.logoUrl || '';
 
+    // The raw group: the current one, or the old saved one, or empty (never `undefined`,
+    // which previously caused `(existing.rawGroup ?? '') === undefined` to loop forever).
+    const nextRawGroup = activeAccount.group || existing?.rawGroup || '';
+
     // The account kind to save. When it is unknown, build an "unknown" entry.
     // The polled list/detail query is display data, not a canonical session
     // refresh. Reuse the already provenance-guarded active environment so a
@@ -1316,6 +1320,25 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           isDemoAccount: activeAccountType === 'demo',
         };
 
+    // Reconcile against any previously saved environment authority for this exact account
+    // before comparing so a lower-priority source (e.g. 'initial-fallback' or 'unknown')
+    // never triggers a spurious diff against higher-priority saved provenance.
+    const previousSavedEnvironment: AccountEnvironmentState | null =
+      existing && existing.accountType !== 'unknown'
+        ? {
+            accountKey: activeKey,
+            accountType: existing.accountType,
+            accountEnvironmentSource: existing.accountEnvironmentSource,
+            isDemoAccount: existing.accountType === 'demo',
+          }
+        : null;
+    const effectiveEnvironment =
+      mergeAccountEnvironment(previousSavedEnvironment, {
+        accountKey: activeKey,
+        resolved: nextEnvironment.accountType,
+        source: nextEnvironment.accountEnvironmentSource,
+      }) ?? nextEnvironment;
+
     // When the saved entry already has exactly the same values,
     if (
       existing
@@ -1323,9 +1346,9 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       && existing.server === nextServer
       && (existing.serverUrl ?? '') === nextServerUrl
       && (existing.logoUrl ?? '') === nextLogoUrl
-      && existing.accountType === nextEnvironment.accountType
-      && existing.accountEnvironmentSource === nextEnvironment.accountEnvironmentSource
-      && (existing.rawGroup ?? '') === activeAccount.group
+      && existing.accountType === effectiveEnvironment.accountType
+      && existing.accountEnvironmentSource === effectiveEnvironment.accountEnvironmentSource
+      && (existing.rawGroup ?? '') === nextRawGroup
       && areSavedAccountSnapshotsEqual(existing.snapshot, snapshot)
     ) {
       // nothing changed: do not save (this also avoids an endless save loop).
@@ -1341,10 +1364,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
 
       // An empty address is saved as "undefined" (no value).
       serverUrl: nextServerUrl || undefined,
-      logoUrl: nextLogoUrl,
-      accountType: nextEnvironment.accountType,
-      accountEnvironmentSource: nextEnvironment.accountEnvironmentSource,
-      rawGroup: activeAccount.group,
+      logoUrl: nextLogoUrl || undefined,
+      accountType: effectiveEnvironment.accountType,
+      accountEnvironmentSource: effectiveEnvironment.accountEnvironmentSource,
+      rawGroup: nextRawGroup || undefined,
 
       // Keep the old "last used" time, or use now for a new entry.
       lastUsedAt: existing?.lastUsedAt ?? Date.now(),
@@ -1807,18 +1830,11 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     // Handoff: health is {server_url}/health on the service root.
     const serverUrl = toBrokerServiceRoot(endpointSet.endpoints.apiBase) || savedServerUrl;
 
-    // Start the health check and local Binary TCP bridge switch in parallel so
-    // cross-broker switches overlap TCP redial while the user expands or taps Switch.
+    // Only run a read-only server health check while expanding or pressing down.
+    // Never call `switchTcpBroker` here — switching the local Binary TCP bridge
+    // before the user explicitly commits Switch would hijack the active session's
+    // live connection just by expanding a collapsed saved account row.
     void ensureSavedAccountBrokerHealth(serverUrl).catch(() => undefined);
-    const warmBrokerId = endpointSet.endpoints.brokerId.trim();
-    const warmTcpAddr = endpointSet.endpoints.tcpAddr;
-    if (warmBrokerId || warmTcpAddr) {
-      void switchTcpBroker({
-        brokerId: warmBrokerId,
-        name: row.server || warmBrokerId,
-        tcpAddr: warmTcpAddr,
-      });
-    }
   }, [brokerServers, ensureSavedAccountBrokerHealth, isScreenFocused]);
 
   // ---- C4. SWITCHING TO A SAVED ACCOUNT -------------------------------------------
@@ -2028,6 +2044,21 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       // The server is not healthy: stop with its error.
       if (!brokerHealthResult.ok) {
         throw brokerHealthResult.error;
+      }
+
+      // Switch the local Binary TCP bridge strictly after the user explicitly
+      // tapped Switch and password + health checks succeeded.
+      const switchBrokerId = endpoints.brokerId.trim();
+      const switchTcpAddr = endpoints.tcpAddr;
+      if (switchBrokerId || switchTcpAddr) {
+        await switchTcpBroker(
+          {
+            brokerId: switchBrokerId,
+            name: row.server || switchBrokerId,
+            tcpAddr: switchTcpAddr,
+          },
+          loginAbortController.signal,
+        );
       }
 
       // STEP 5: log in with the saved login id and password, on the exact server:

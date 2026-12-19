@@ -392,21 +392,21 @@ export const tradePositionRowStyles = StyleSheet.create({
     ...TYPE.dataValue,
   },
 
-  // Institutional Modify Position action pill inside the expanded details row.
+  // Institutional Modify Position inline action inside the expanded details row (background-free).
   limitsPill: {
     // Lay out edit icon, action label, and chevron icon side by side.
     flexDirection: 'row',
 
-    // Vertically center icons and text inside the pill.
+    // Vertically center icons and text inside the inline action.
     alignItems: 'center',
 
     // Comfortable tap target height while staying crisp inside the expanded row.
     minHeight: 34,
 
-    // Let the pill shrink inside its cell on narrow phones or large fontScale.
+    // Let the inline action shrink inside its cell on narrow phones or large fontScale.
     flexShrink: 1,
 
-    // Never let the pill grow wider than its detail cell.
+    // Never let the inline action grow wider than its detail cell.
     maxWidth: '100%',
 
     // Hug content width on the left edge of the cell.
@@ -415,22 +415,21 @@ export const tradePositionRowStyles = StyleSheet.create({
     // 5px gap between icon, label, and trailing chevron.
     gap: 5,
 
-    // Generous institutional horizontal and vertical padding.
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-
-    // Crisp 9px rounded corners on the action pill.
-    borderRadius: 9,
-
-    // 1px perimeter border tinted from the accent color at render time.
-    borderWidth: 1,
+    // Clean, background-free inline accent action (zero fill box or border).
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    borderRadius: 0,
+    paddingHorizontal: 0,
+    paddingVertical: 4,
   },
 
-  // iPhone plain-mode refinements for the Modify Position action pill.
+  // iPhone plain-mode refinements for the Modify Position inline action.
   limitsPillPlain: {
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 8,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    borderRadius: 0,
+    paddingHorizontal: 0,
+    paddingVertical: 4,
   },
 
   // Action label inside `limitsPill`: bold institutional legibility with safe single-line shrink.

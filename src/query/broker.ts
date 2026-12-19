@@ -41,6 +41,8 @@ import {
   runSessionBoundQuery,
   useActiveBrokerQuerySession,
 } from './authenticatedQueryScope';
+import { shouldRetryQuery } from './retryPolicy';
+import { syncBrokerTimezoneFromConfig } from '../utils/brokerTime';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TanStack Query hook for GET /broker/config
@@ -87,9 +89,11 @@ export const getBrokerConfigQueryKey = (
  * Does NOT retry on:
  *   - Client errors (401, 403, 404, 422) — won't resolve without user action
  */
-function shouldRetryBrokerConfig(failureCount: number, error: Error): boolean {
-  // Stop retrying after 2 failed attempts.
-  if (failureCount >= 2) return false; // Max 2 retries
+export function shouldRetryBrokerConfig(failureCount: number, error: Error): boolean {
+  // Respect global abort, stale-session, background-suspend, OTA-quiesce, 4xx, and max-retry guards.
+  if (!shouldRetryQuery(failureCount, error, 2)) {
+    return false;
+  }
 
   // Never retry a directory payload that violated the expected schema contract.
   if (error instanceof BrokerDirectoryContractError) {
@@ -137,7 +141,11 @@ export function useBrokerConfig(brokerId?: string, enabled?: boolean) {
     // Run the request inside `runSessionBoundQuery` so session switches discard stale responses.
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
-      () => getBrokerConfig(brokerId),
+      async () => {
+        const config = await getBrokerConfig(brokerId);
+        syncBrokerTimezoneFromConfig(config, brokerId ?? config?.broker_id);
+        return config;
+      },
     ),
 
     // Enable only when an active session exists and `enabled` (or `Boolean(brokerId)`) is true.

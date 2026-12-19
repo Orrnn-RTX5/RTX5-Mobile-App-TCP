@@ -602,13 +602,13 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
       liveAsk: ask,
       liveQuote: quote
         ? {
-            ...quote,
-            profitCurrency: instrumentMeta?.profitCurrency ?? quote.profitCurrency,
-            baseCurrency: instrumentMeta?.baseCurrency ?? quote.baseCurrency,
-            contractSize: instrumentMeta?.contractSize ?? quote.contractSize,
-            digits: safeDisplayDecimals,
-            point: instrumentMeta?.point ?? quote.point,
-          }
+          ...quote,
+          profitCurrency: instrumentMeta?.profitCurrency ?? quote.profitCurrency,
+          baseCurrency: instrumentMeta?.baseCurrency ?? quote.baseCurrency,
+          contractSize: instrumentMeta?.contractSize ?? quote.contractSize,
+          digits: safeDisplayDecimals,
+          point: instrumentMeta?.point ?? quote.point,
+        }
         : undefined,
       accountCurrency,
       priceDigits: safeDisplayDecimals,

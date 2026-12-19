@@ -158,7 +158,7 @@ test('rapid chart trades use one uncapped MT5-style receipt row per accepted tap
   // events, but it still frees the saved SL/TP draft of the trade.
   assert.match(
     handlerSource,
-    /const mountedRef = React\.useRef\(true\)[\s\S]*mountedRef\.current = false/,
+    /const mountedRef = (?:React\.)?useRef\(true\)[\s\S]*mountedRef\.current = false/,
   );
 
   assert.match(
@@ -168,7 +168,7 @@ test('rapid chart trades use one uncapped MT5-style receipt row per accepted tap
 
   assert.match(
     handlerSource,
-    /const emitTradeQueueEvent = React\.useCallback\([\s\S]*if \(!mountedRef\.current\) return;/,
+    /const emitTradeQueueEvent = (?:React\.)?useCallback\([\s\S]*if \(!mountedRef\.current\) return;/,
   );
 
   // The chart creates the receipt stack controller and passes each trade event to it.

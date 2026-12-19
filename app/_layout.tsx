@@ -66,7 +66,15 @@ import { ThemeProvider, DarkTheme, DefaultTheme } from '@react-navigation/native
 import { enableFreeze } from 'react-native-screens';
 
 // Import the global context wrapper (React Query, SafeAreaProvider, gesture root, etc.) for the whole app.
-import { AppProviders, appQueryClient } from '../src/state/providers/AppProviders';
+import {
+  AppProviders,
+  appQueryClient,
+  setRootLayoutLifecycleOwnerActive,
+} from '../src/state/providers/AppProviders';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../src/utils/devicePerformanceTier';
 import {
   abortAllInFlightTimedFetches,
   abortInFlightSuspendableTimedFetches,
@@ -1015,6 +1023,11 @@ function DeferredHostsMountGate({ onReady }: { onReady: () => void }) {
 const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
   const [mounted, setMounted] = useState(false);
   const [mountStage, setMountStage] = useState(1);
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
   const handleReady = useCallback(() => {
     setMounted(true);
   }, []);
@@ -1029,11 +1042,11 @@ const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
         setMountStage((current) => (current < 3 ? current + 1 : current));
       },
       {
-        delayMs: mountStage === 1 ? 80 : 180,
+        delayMs: conserveMemory ? 350 : (mountStage === 1 ? 80 : 180),
         timeoutMs: 800,
       },
     );
-  }, [mountStage, mounted]);
+  }, [conserveMemory, mountStage, mounted]);
 
   if (!mounted) {
     return <DeferredHostsMountGate onReady={handleReady} />;
@@ -1062,8 +1075,8 @@ const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
           <SidebarDestinationHost />
 
           {/* About row details (Privacy / Contact / Deletion) — above About host.
-              On Android, About & Report Bug push native Stack routes directly, so skip mounting this unused host. */}
-          {Platform.OS !== 'android' ? <AboutDetailDestinationHost /> : null}
+              Both iOS and Android push native Stack routes directly from AboutScreen, so skip mounting this unused host on mobile. */}
+          {Platform.OS === 'web' ? <AboutDetailDestinationHost /> : null}
 
           {/* Pre-mounted Brokers list host for zero-lag opening from Sidebar, Login, or Accounts. */}
           <BrokersLaunchHost />
@@ -1075,8 +1088,8 @@ const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
               <QuotesAddSymbolHost />
 
               {/* History clock filter — retained host like Chart options.
-                  On Android, History Filter pushes `/history/filter` onto the native Stack directly, so skip mounting this unused host. */}
-              {Platform.OS !== 'android' ? <HistoryFilterHost /> : null}
+                  Both iOS and Android push `/history/filter` onto the native Stack directly, so skip mounting this unused host on mobile. */}
+              {Platform.OS === 'web' ? <HistoryFilterHost /> : null}
 
               {/* Close / Close By / Modify — retained host (no stack push on open/back). */}
               <TradePositionActionHost />
@@ -1093,8 +1106,8 @@ const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
           ) : null}
         </RetainedRoutePrewarmProvider>
 
-        {/* Stage 3: Low-priority utility hosts (accelerometer, RAM monitor, sound host). */}
-        {mountStage >= 3 ? <ShakeToReportBugHost /> : null}
+        {/* Stage 3: Low-priority utility hosts (accelerometer skipped on memory-conserving devices). */}
+        {mountStage >= 3 && !conserveMemory ? <ShakeToReportBugHost /> : null}
       </ThemeModeRenderPriorityContext.Provider>
 
       {/* Unified Modify Position modal host (modify / partial close / pending orders) opened from Trade and Chart. */}
@@ -1244,6 +1257,13 @@ async function waitForLoopbackBridgeReadyOnResume(): Promise<void> {
   });
 }
 
+// Isolated memoized sibling leaf outside ErrorBoundary so `Updates.useUpdates()`
+// download-progress ticks never re-render `<ErrorBoundary><AppProviders><InnerLayout />`.
+const OtaUpdateHost = memo(function OtaUpdateHost() {
+  const otaUpdatePrompt = useOtaUpdateOnLaunch();
+  return <OtaUpdateModal {...otaUpdatePrompt} />;
+});
+
 // Top-level Expo Router layout component wrapping providers, startup splash gating, lifecycle hooks, and OTA modal.
 function RootLayout() {
   // Subscribe to Safe OTA Recovery state (also protects direct RootLayout mounts outside entry-classic.js).
@@ -1252,9 +1272,6 @@ function RootLayout() {
     getOtaRecoverySnapshot,
     getOtaRecoverySnapshot,
   );
-
-  // Check for over-the-air updates at launch and get the state/handlers needed by <OtaUpdateModal>.
-  const otaUpdatePrompt = useOtaUpdateOnLaunch();
 
   // Activate background chart data analysis subscriptions.
   useDataAnalyzer();
@@ -1324,15 +1341,45 @@ function RootLayout() {
 
   // Save buffered Terminal Journal logs to storage whenever the app leaves the foreground or unmounts.
   useEffect(() => {
+    let androidBackgroundFlushTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearAndroidBackgroundFlushTimer = () => {
+      if (androidBackgroundFlushTimer !== null) {
+        clearTimeout(androidBackgroundFlushTimer);
+        androidBackgroundFlushTimer = null;
+      }
+    };
+
     // Listen for OS app-state changes ('active', 'background', 'inactive').
     const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') {
+        clearAndroidBackgroundFlushTimer();
+        return;
+      }
       // Flush pending journal logs only on true backgrounding (skip transient iOS
       // 'inactive' banners/Control Center to avoid SQLite WAL lock contention).
-      if (state === 'background') void flushTerminalJournalStorage();
+      // On Android, defer by 300ms so synchronous JSON.stringify + AsyncStorage JNI
+      // never stalls MainActivity.onPause on low-RAM devices.
+      if (state === 'background') {
+        if (Platform.OS === 'android') {
+          clearAndroidBackgroundFlushTimer();
+          androidBackgroundFlushTimer = setTimeout(() => {
+            androidBackgroundFlushTimer = null;
+            if (AppState.currentState === 'background') {
+              void flushTerminalJournalStorage();
+            }
+          }, 300);
+        } else {
+          void flushTerminalJournalStorage();
+        }
+      }
     });
 
     // On unmount, remove the AppState listener and perform one final journal flush.
-    return () => { subscription.remove(); void flushTerminalJournalStorage(); };
+    return () => {
+      clearAndroidBackgroundFlushTimer();
+      subscription.remove();
+      void flushTerminalJournalStorage();
+    };
   }, []);
 
   // On iOS, safely blur any active native UITextInput and dismiss the keyboard when entering
@@ -1447,7 +1494,7 @@ function RootLayout() {
     };
     ramProbeCleanupRef.current = clearPending;
 
-    const runProbe = async (allowIosFollowUp: boolean) => {
+    const runProbe = async (allowPostSentryFollowUp: boolean) => {
       if (disposed || !ramProbeMountedRef.current || deviceRamProbeCompleted) {
         return;
       }
@@ -1468,15 +1515,15 @@ function RootLayout() {
           }) => Promise<number | null> | number | null;
         };
         const ramBytes = await mod?.probeDeviceTotalRamOnce?.({
-          bypassCooldown: !allowIosFollowUp,
+          bypassCooldown: !allowPostSentryFollowUp,
         });
         if (typeof ramBytes === 'number' && ramBytes > 0) {
           deviceRamProbeCompleted = true;
           return;
         }
         if (
-          allowIosFollowUp &&
-          Platform.OS === 'ios' &&
+          allowPostSentryFollowUp &&
+          (Platform.OS === 'ios' || Platform.OS === 'android') &&
           !disposed &&
           ramProbeMountedRef.current &&
           !deviceRamProbeCompleted
@@ -1498,19 +1545,63 @@ function RootLayout() {
       }
     };
 
-    cancelIdle = scheduleIdleWork(() => {
+    // Run immediately on the next microtask once the native bridge is ready so
+    // `observedTotalDeviceRamBytes` resolves before speculative startup prewarms.
+    let microtaskCancelled = false;
+    cancelIdle = () => {
+      microtaskCancelled = true;
+    };
+    void Promise.resolve().then(() => {
+      if (microtaskCancelled || disposed) return;
       cancelIdle = undefined;
       void runProbe(true);
-    }, { delayMs: 150, timeoutMs: 2000 });
+    });
   }, []);
 
   useEffect(() => {
     ramProbeMountedRef.current = true;
+    scheduleStartupDeviceRamProbe();
     return () => {
       ramProbeMountedRef.current = false;
       ramProbeCleanupRef.current?.();
       ramProbeCleanupRef.current = null;
     };
+  }, [scheduleStartupDeviceRamProbe]);
+
+  const retryStartupDeviceRamProbeAfterSentry = useCallback(() => {
+    if (
+      deviceRamProbeCompleted ||
+      !ramProbeMountedRef.current ||
+      (Platform.OS !== 'ios' && Platform.OS !== 'android')
+    ) {
+      return;
+    }
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const tierMod = require('../src/utils/devicePerformanceTier') as {
+        getObservedTotalDeviceRamBytes?: () => number | null;
+      };
+      const alreadyObserved = tierMod?.getObservedTotalDeviceRamBytes?.();
+      if (typeof alreadyObserved === 'number' && alreadyObserved > 0) {
+        deviceRamProbeCompleted = true;
+        return;
+      }
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require('../src/services/memoryDiagnostics') as {
+        probeDeviceTotalRamOnce?: (options?: {
+          bypassCooldown?: boolean;
+        }) => Promise<number | null> | number | null;
+      };
+      void Promise.resolve(mod?.probeDeviceTotalRamOnce?.({ bypassCooldown: true }))
+        .then((ramBytes) => {
+          if (typeof ramBytes === 'number' && ramBytes > 0) {
+            deviceRamProbeCompleted = true;
+          }
+        })
+        .catch(() => undefined);
+    } catch {
+      // Optional memory diagnostics module may be unavailable in pure test runtimes.
+    }
   }, []);
 
   // Initialize Sentry native/JS SDK right after the first visual frame paints (with a
@@ -1523,6 +1614,7 @@ function RootLayout() {
     const initTelemetryAndRamTier = () => {
       ensureSentryInitialized();
       scheduleStartupDeviceRamProbe();
+      retryStartupDeviceRamProbeAfterSentry();
     };
 
     const fallbackTimer = setTimeout(() => {
@@ -1541,7 +1633,7 @@ function RootLayout() {
       clearTimeout(fallbackTimer);
       cancelFrame();
     };
-  }, [scheduleStartupDeviceRamProbe, startupReadyForTelemetry]);
+  }, [retryStartupDeviceRamProbeAfterSentry, scheduleStartupDeviceRamProbe, startupReadyForTelemetry]);
 
   // Log a one-time diagnostic snapshot when RootLayout first mounts.
   useEffect(() => {
@@ -1603,6 +1695,10 @@ function RootLayout() {
   useEffect(() => {
     // Only run foreground recovery when startup restore is finished and the user is signed in.
     if (!sessionRestoreComplete || !isLoggedIn) return;
+
+    // Claim authoritative ownership of the logged-in AppState suspend/abort pass so
+    // `AppProviders` skips redundant duplicate abort calls per transition.
+    setRootLayoutLifecycleOwnerActive(true);
 
     // Create a coordinator that validates tokens, resumes WebSockets, and refreshes account data on wake-up.
     const recovery = createForegroundSessionRecovery({
@@ -1730,6 +1826,7 @@ function RootLayout() {
 
     // Clean up timers and event listeners when logging out or unmounting.
     return () => {
+      setRootLayoutLifecycleOwnerActive(false);
       recovery.dispose();
       subscription.remove();
       unsubscribeNetwork();
@@ -1899,7 +1996,7 @@ function RootLayout() {
   // which used to unmount the install modal so users could never recover.
   return (
     <>
-      {/* Catch UI crashes inside ErrorBoundary while keeping OtaUpdateModal mounted right outside it for recovery updates. */}
+      {/* Catch UI crashes inside ErrorBoundary while keeping OtaUpdateHost mounted right outside it for recovery updates. */}
       <ErrorBoundary>
         {/* Provide React Query, SafeArea, GestureHandler, and global state contexts to the app tree. */}
         <AppProviders>
@@ -1907,7 +2004,7 @@ function RootLayout() {
           {hasHydrated && sessionRestoreComplete && fontsReady ? <InnerLayout /> : <StartupLogoScreen />}
         </AppProviders>
       </ErrorBoundary>
-      <OtaUpdateModal {...otaUpdatePrompt} />
+      <OtaUpdateHost />
     </>
   );
 }

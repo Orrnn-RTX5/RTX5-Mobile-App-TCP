@@ -239,6 +239,10 @@ import { pauseLiveSymbolQuoteNotifications } from '../../../query/websocket';
 // WebSocket service handle used to defer reconnect work while an animation/interaction runs.
 import { quotesWsService } from '../../../api/ws/quotesSocket';
 import { useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
+import {
+  hasConfirmedHighRamDevice,
+  shouldConserveDeviceMemory,
+} from '../../../utils/devicePerformanceTier';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // ---- B. CONSTANTS, ICON BADGE COLORS & TYPES -------------------------------
@@ -547,6 +551,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const showNewAccountEntry = useBrokerSignUpGate(demoSignUpServerUrl).demo;
 
   const warmRegisterScreen = useCallback(() => {
+    if (shouldConserveDeviceMemory() || !hasConfirmedHighRamDevice()) return;
     void preloadRegisterScreen().catch(() => undefined);
   }, []);
 
@@ -560,7 +565,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const [firstPaintReady, setFirstPaintReady] = useState(false);
 
   useEffect(() => {
-    if (pendingThemeMode !== null && pendingThemeMode !== appliedThemeMode) {
+    if (pendingThemeMode !== null && pendingThemeMode === appliedThemeMode) {
       setPendingThemeMode(null);
     }
   }, [appliedThemeMode, pendingThemeMode]);
@@ -846,7 +851,9 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
         // Preload AccountsScreen on both Android and iOS once Settings is focused so tapping
         // the top active account card opens Accounts immediately with zero module-parse stall.
         if (isAccountConnected) {
-          void preloadAccountsScreen().catch(() => undefined);
+          if (!shouldConserveDeviceMemory() && hasConfirmedHighRamDevice()) {
+            void preloadAccountsScreen().catch(() => undefined);
+          }
         }
 
         const prefetch = (router as PrefetchRouter).prefetch;
@@ -934,6 +941,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     }
 
     if (routePath === '/settings/accounts') {
+      if (shouldConserveDeviceMemory() || !hasConfirmedHighRamDevice()) return;
       void preloadAccountsScreen().catch(() => undefined);
     }
 
@@ -1097,7 +1105,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     return ([
       { title: 'Accounts', sub: 'Manage trading accounts', icon: 'person-circle-outline', tone: 'primary', routePath: '/settings/accounts' },
       { title: 'New Account', sub: '', icon: 'person-add-outline', tone: 'primary', routePath: '/register-entry' },
-      { title: 'Economic Calender', sub: '', icon: 'calendar-outline', tone: 'primary', routePath: '/settings/economic-calendar' },
+      { title: 'Economic Calendar', sub: '', icon: 'calendar-outline', tone: 'primary', routePath: '/settings/economic-calendar' },
       { title: 'Language', sub: currentLanguageNative, icon: 'globe-outline', tone: 'primary', keywords: ['Language Preference', 'Interface'], routePath: '/settings/interface' },
       { title: 'Charts', sub: '', icon: 'stats-chart-outline', tone: 'primary', iconKind: 'charts', keywords: ['Chart', 'Live Chart', 'Candlestick'], action: 'charts' },
       { title: 'News', sub: 'Market news', icon: 'newspaper-outline', tone: 'primary', keywords: ['Market News', 'Headlines', 'Feed'], routePath: '/news' },
@@ -1480,7 +1488,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 iconBg={iconPalettes.primary.bg}
                 iconBorderColor={iconPalettes.primary.border}
                 chevronColor={rowChevronColor}
-                title={t('Economic Calender')}
+                title={t('Economic Calendar')}
                 sub=""
                 onPress={() => openReadySettingsRoute('/settings/economic-calendar')}
                 onPressIn={handlePrepareEconomicCalendar}

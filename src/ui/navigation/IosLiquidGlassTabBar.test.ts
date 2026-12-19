@@ -448,3 +448,11 @@ test('iOS built-in NativeTabs runtime activates safely on iOS 16.4–26+ binarie
   assert.match(layoutSource, /loadIosNativeLiquidGlassTabsRuntime\(Platform\.OS\)/);
   assert.match(layoutSource, /<IosNativeLiquidGlassTabs[\s\S]*isLiquidGlass=\{iosNativeTabsRuntime\.isLiquidGlass\}/);
 });
+
+test('IosLiquidGlassTabBar clears fast tab visual state when tabPress is defaultPrevented', () => {
+  assert.match(iosBarSource, /clearFastTabVisual/);
+  assert.match(
+    iosBarSource,
+    /const visualRevision =\s*index !== stateIndexRef\.current\s*\?\s*showFastTabVisual\(route\.name as FastTabRouteName\)\s*:\s*null;[\s\S]*if \(event\.defaultPrevented\) \{[\s\S]*clearFastTabVisual\(visualRevision \?\? undefined\);/,
+  );
+});

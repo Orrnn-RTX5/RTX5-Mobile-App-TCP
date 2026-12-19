@@ -78,7 +78,11 @@ type PrewarmNetworkQualityModule = {
 
 type PrewarmDeviceTierModule = {
   shouldConserveDeviceMemory?: () => boolean;
+  hasConfirmedHighRamDevice?: () => boolean;
+  getObservedTotalDeviceRamBytes?: () => number | null;
 };
+
+const FOUR_GB_CONSERVATION_THRESHOLD_BYTES = 4.25 * 1024 * 1024 * 1024;
 
 // Lazy, sandbox-safe lookups so isolated VM unit tests that do not mock networkQuality
 // or devicePerformanceTier still evaluate cleanly while native runtime honors both guards.
@@ -102,6 +106,25 @@ const shouldSkipSpeculativeTradeHistoryPrewarm = (): boolean => {
     const tier = require('../utils/devicePerformanceTier') as PrewarmDeviceTierModule;
     if (tier?.shouldConserveDeviceMemory?.()) {
       return true;
+    }
+    if (typeof tier?.hasConfirmedHighRamDevice === 'function') {
+      if (!tier.hasConfirmedHighRamDevice()) {
+        return true;
+      }
+    } else if (typeof tier?.getObservedTotalDeviceRamBytes === 'function') {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const rn = require('react-native') as { Platform?: { OS?: string } };
+        const os = rn?.Platform?.OS;
+        if (os === 'ios' || os === 'android') {
+          const observed = tier.getObservedTotalDeviceRamBytes();
+          if (observed === null || observed <= FOUR_GB_CONSERVATION_THRESHOLD_BYTES) {
+            return true;
+          }
+        }
+      } catch {
+        // Non-RN test environment falls through cleanly.
+      }
     }
   } catch {
     // Safe fallback when devicePerformanceTier is unavailable in isolated tests.
@@ -301,10 +324,14 @@ async function hydratePersistedTradeHistory(
 
       const historyDealsKey = buildAccountDealsQueryKey(cacheNamespace, loginNum, dealsFrom, dealsTo);
       if (!appQueryClient.getQueryData(historyDealsKey)) {
-        appQueryClient.setQueryData(historyDealsKey, {
-          ...fullDealResult,
-          deals: filterDealsByTimeRange(parsed.deals, dealsFrom, dealsToExclusive),
-        });
+        const historyDealResult =
+          dealsFrom === undefined && dealsToExclusive === undefined
+            ? fullDealResult
+            : {
+              ...fullDealResult,
+              deals: filterDealsByTimeRange(parsed.deals, dealsFrom, dealsToExclusive),
+            };
+        appQueryClient.setQueryData(historyDealsKey, historyDealResult);
       }
     }
 
@@ -516,10 +543,13 @@ export function hydrateAndPrewarmTradeHistory(
               if (shouldCommitPrewarmDeals(chartDealsKey, partial)) {
                 appQueryClient.setQueryData(chartDealsKey, partial);
               }
-              const rangedPartial: DealHistoryResult = {
-                ...partial,
-                deals: filterDealsByTimeRange(partial.deals, dealsFrom, dealsToExclusive),
-              };
+              const rangedPartial: DealHistoryResult =
+                dealsFrom === undefined && dealsToExclusive === undefined
+                  ? partial
+                  : {
+                    ...partial,
+                    deals: filterDealsByTimeRange(partial.deals, dealsFrom, dealsToExclusive),
+                  };
               if (shouldCommitPrewarmDeals(historyDealsKey, rangedPartial)) {
                 appQueryClient.setQueryData(historyDealsKey, rangedPartial);
               }
@@ -546,10 +576,13 @@ export function hydrateAndPrewarmTradeHistory(
         if (shouldCommitPrewarmDeals(chartDealsKey, result)) {
           appQueryClient.setQueryData(chartDealsKey, result);
         }
-        const rangedResult: DealHistoryResult = {
-          ...result,
-          deals: filterDealsByTimeRange(result.deals, dealsFrom, dealsToExclusive),
-        };
+        const rangedResult: DealHistoryResult =
+          dealsFrom === undefined && dealsToExclusive === undefined
+            ? result
+            : {
+              ...result,
+              deals: filterDealsByTimeRange(result.deals, dealsFrom, dealsToExclusive),
+            };
         if (shouldCommitPrewarmDeals(historyDealsKey, rangedResult)) {
           appQueryClient.setQueryData(historyDealsKey, rangedResult);
         }

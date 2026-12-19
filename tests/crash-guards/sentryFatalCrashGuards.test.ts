@@ -47,6 +47,8 @@ import { resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { create as createZustand } from 'zustand';
+import { persist as persistZustand } from 'zustand/middleware';
 
 import {
   BIN_ACTION_PLACE_MARKET,
@@ -57,6 +59,7 @@ import {
   resetBinaryOrderFastLaneSocket,
 } from '../../src/api/binaryTcpOrderClient';
 import { PublicMarketSocketService } from '../../src/api/ws/publicMarketSocketCore';
+import * as accountTypeDomain from '../../src/domain/accountType';
 import {
   activateBrokerSession,
   beginActiveBrokerSessionTransition,
@@ -66,6 +69,7 @@ import {
   getPublicBrokerContext,
   setPublicBrokerContext,
 } from '../../src/state/publicBrokerContext';
+import { createSavedAccountCredentialQueue } from '../../src/state/savedAccountCredentialQueue';
 import { publicBrokerFixture } from '../../src/testFixtures/publicBroker';
 import { useTradingState } from '../../src/state/tradingState';
 import {
@@ -478,6 +482,7 @@ test('iOS SIGPIPE Bug B: PublicMarketSocketService preserves wake barrier across
 
 test('binaryTcpOrderClient suppresses prewarm/dials while lifecycle-suspended and resets open fast-lane WS on background', async (t) => {
   const originalWebSocket = globalThis.WebSocket;
+  const originalFetch = globalThis.fetch;
   const openedSockets: FakeWebSocket[] = [];
 
   class TrackingWebSocket extends FakeWebSocket {
@@ -488,6 +493,9 @@ test('binaryTcpOrderClient suppresses prewarm/dials while lifecycle-suspended an
   }
 
   globalThis.WebSocket = TrackingWebSocket as unknown as typeof WebSocket;
+  globalThis.fetch = (async () => {
+    throw new Error('fetch disabled in unit test');
+  }) as unknown as typeof fetch;
   activateBrokerSession(
     beginActiveBrokerSessionTransition(),
     {
@@ -517,6 +525,7 @@ test('binaryTcpOrderClient suppresses prewarm/dials while lifecycle-suspended an
     setTimedFetchBackgroundSuspended(false);
     setTimedFetchOtaReloadQuiesced(false);
     globalThis.WebSocket = originalWebSocket;
+    globalThis.fetch = originalFetch;
   });
 
   // 1. Prewarm while foreground-active opens the loopback fast-lane socket.
@@ -680,10 +689,10 @@ test('iOS Build #44 native SIGPIPE guards and OTA Modal / Safe Recovery touch & 
 });
 
 // =============================================================================
-// 6. Android 14 Go ANR (#7906304135) — Large Heap + Low-Memory Prewarm & List Throttling
+// 6. Low-Memory ANR & Jetsam Guard (#7906304135 / #7907380361) — Large Heap + Cross-Platform List Throttling
 // =============================================================================
 
-test('Android 14 Go ANR (#7906304135): largeHeap enabled, RetainedRoutePrewarm subscribes to memory conservation, and primary Android FlatLists throttle under conserveMemory', () => {
+test('Low-memory ANR & Jetsam guard (#7906304135): largeHeap enabled, RetainedRoutePrewarm gates on high-RAM/conservation, and primary FlatLists throttle cross-platform under lowMemoryListThrottling', () => {
   // 1. Both the Expo config plugin and generated AndroidManifest enable android:largeHeap="true".
   const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
   assert.match(bridgePlugin, /mainApplication\.\$\['android:largeHeap'\]\s*=\s*'true';/);
@@ -691,32 +700,37 @@ test('Android 14 Go ANR (#7906304135): largeHeap enabled, RetainedRoutePrewarm s
   const manifest = readSource('android/app/src/main/AndroidManifest.xml');
   assert.match(manifest, /<application\b[^>]*\bandroid:largeHeap="true"/);
 
-  // 2. RetainedRoutePrewarm subscribes reactively to device memory conservation and gates prewarmAllowed.
+  // 2. RetainedRoutePrewarm subscribes reactively to device memory conservation & confirmed high RAM.
   const prewarm = readSource('src/ui/components/RetainedRoutePrewarm.tsx');
   assert.match(prewarm, /subscribeDeviceMemoryConservation/);
+  assert.match(prewarm, /useSyncExternalStore\(\s*subscribeDeviceMemoryConservation,\s*hasConfirmedHighRamDevice,\s*hasConfirmedHighRamDevice,?\s*\)/);
   assert.match(prewarm, /useSyncExternalStore\(\s*subscribeDeviceMemoryConservation,\s*shouldConserveDeviceMemory,\s*shouldConserveDeviceMemory,?\s*\)/);
+  assert.match(prewarm, /const allowed = startupAllowed && highRamConfirmed;/);
   assert.match(prewarm, /const prewarmAllowed = allowed && firstPaintComplete && !conserveMemory;/);
 
   // 3. QuotesScreen, TradeScreen, and HistoryScreen all subscribe to memory conservation and
-  //    throttle Android FlatList batching when `androidLowMemoryListThrottling` is active.
+  //    throttle FlatList batching/windows cross-platform (Android Go AND low-RAM iOS) via `lowMemoryListThrottling = conserveMemory`.
   const quotes = readSource('src/features/quotes/QuotesScreen.tsx');
   assert.match(quotes, /const conserveMemory = useSyncExternalStore\(\s*subscribeDeviceMemoryConservation,\s*shouldConserveDeviceMemory,\s*shouldConserveDeviceMemory,?\s*\)/);
-  assert.match(quotes, /const androidLowMemoryListThrottling = Platform\.OS === 'android' && conserveMemory;/);
-  assert.match(quotes, /maxToRenderPerBatch=\{Platform\.OS === 'ios' \? 6 : \(androidLowMemoryListThrottling \? 4 : 8\)\}/);
-  assert.match(quotes, /updateCellsBatchingPeriod=\{androidLowMemoryListThrottling \? 50 : 16\}/);
-  assert.match(quotes, /windowSize=\{androidLowMemoryListThrottling \? 3 : 5\}/);
+  assert.match(quotes, /const lowMemoryListThrottling = conserveMemory;/);
+  assert.match(quotes, /maxToRenderPerBatch=\{lowMemoryListThrottling \? 4 : \(Platform\.OS === 'ios' \? 6 : 8\)\}/);
+  assert.match(quotes, /updateCellsBatchingPeriod=\{lowMemoryListThrottling \? 50 : 16\}/);
+  assert.match(quotes, /windowSize=\{lowMemoryListThrottling \? \(isScreenFocused \? 3 : 1\) : 5\}/);
 
   const trade = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
   assert.match(trade, /const conserveMemory = React\.useSyncExternalStore\(\s*subscribeDeviceMemoryConservation,\s*shouldConserveDeviceMemory,\s*shouldConserveDeviceMemory,?\s*\)/);
-  assert.match(trade, /const androidLowMemoryListThrottling = Platform\.OS === 'android' && conserveMemory;/);
-  assert.match(trade, /maxToRenderPerBatch=\{\s*androidLowMemoryListThrottling\s*\?\s*Math\.min\(TRADE_POSITION_RENDER_BATCH_SIZE,\s*4\)\s*:\s*TRADE_POSITION_RENDER_BATCH_SIZE\s*\}/);
-  assert.match(trade, /updateCellsBatchingPeriod=\{androidLowMemoryListThrottling \? 50 : 16\}/);
+  assert.match(trade, /const lowMemoryListThrottling = conserveMemory;/);
+  assert.match(trade, /maxToRenderPerBatch=\{\s*lowMemoryListThrottling\s*\?\s*Math\.min\(TRADE_POSITION_RENDER_BATCH_SIZE,\s*4\)\s*:\s*TRADE_POSITION_RENDER_BATCH_SIZE\s*\}/);
+  assert.match(trade, /windowSize=\{lowMemoryListThrottling \? \(isScreenFocused \? 3 : 1\) : 5\}/);
+  assert.match(trade, /windowSize=\{\s*lowMemoryListThrottling\s*\?\s*\(isScreenFocused \? 3 : 1\)\s*:\s*\(Platform\.OS === 'android' \? 3 : 5\)\s*\}/);
+  assert.match(trade, /updateCellsBatchingPeriod=\{lowMemoryListThrottling \? 50 : 16\}/);
 
   const history = readSource('src/features/history/HistoryScreen.tsx');
   assert.match(history, /const conserveMemory = useSyncExternalStore\(\s*subscribeDeviceMemoryConservation,\s*shouldConserveDeviceMemory,\s*shouldConserveDeviceMemory,?\s*\)/);
-  assert.match(history, /const androidLowMemoryListThrottling = Platform\.OS === 'android' && conserveMemory;/);
-  assert.match(history, /maxToRenderPerBatch=\{Platform\.OS === 'ios' \? 6 : \(androidLowMemoryListThrottling \? 4 : 8\)\}/);
-  assert.match(history, /updateCellsBatchingPeriod=\{Platform\.OS === 'ios' \? 32 : \(androidLowMemoryListThrottling \? 50 : 16\)\}/);
+  assert.match(history, /const lowMemoryListThrottling = conserveMemory;/);
+  assert.match(history, /maxToRenderPerBatch=\{lowMemoryListThrottling \? 4 : \(Platform\.OS === 'ios' \? 6 : 8\)\}/);
+  assert.match(history, /updateCellsBatchingPeriod=\{lowMemoryListThrottling \? 50 : \(Platform\.OS === 'ios' \? 32 : 16\)\}/);
+  assert.match(history, /const effectiveListWindowSize = lowMemoryListThrottling\s*\?\s*\(isScreenFocused \? 3 : 1\)\s*:\s*listWindowSize;/);
 });
 
 // =============================================================================
@@ -903,4 +917,767 @@ test('Node 24 Metro ERR_INVALID_STATE guard: patcher, live @expo/cli errors.js, 
   assert.match(usbLauncher, /const drainResponseBody = async \(response\) => \{/);
   assert.match(usbLauncher, /if \(typeof body\.cancel === 'function' && !body\.locked\)/);
   assert.match(usbLauncher, /if \(err\?\.code !== 'ERR_INVALID_STATE'\) \{\s*throw err;\s*\}/);
+});
+
+// =============================================================================
+// 10. Sentry #7907380361 — iOS Build #43 OTA SIGPIPE Shield (`src/services/sentry.ts`)
+// =============================================================================
+
+function loadSentryModuleInNode() {
+  const source = readSource('src/services/sentry.ts');
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+
+  const modExports: Record<string, unknown> = {};
+  const modObj = { exports: modExports };
+  runInNewContext(transpiled, {
+    __DEV__: false,
+    exports: modExports,
+    module: modObj,
+    process: {
+      env: {
+        EXPO_PUBLIC_SENTRY_DSN: 'https://example@o1.ingest.sentry.io/1',
+        EXPO_PUBLIC_APP_ENV: 'production',
+      },
+    },
+    require: (specifier: string) => {
+      switch (specifier) {
+        case 'expo-constants':
+          return {
+            __esModule: true,
+            default: {
+              expoConfig: {
+                extra: {
+                  sentryDsn: 'https://example@o1.ingest.sentry.io/1',
+                  appEnv: 'production',
+                },
+              },
+            },
+          };
+        case 'react-native':
+          return {
+            Dimensions: { get: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }) },
+            NativeModules: {},
+            Platform: { OS: 'ios', Version: '18.0', constants: {} },
+          };
+        case '@sentry/react-native':
+          return {
+            init: () => undefined,
+            setTag: () => undefined,
+            setContext: () => undefined,
+            wrap: <T,>(component: T) => component,
+            withScope: (fn: (s: { setContext: () => void }) => void) =>
+              fn({ setContext: () => undefined }),
+            captureException: () => undefined,
+          };
+        case '../config/appDisplayVersion':
+          return { APP_DISPLAY_VERSION: '1.11.18' };
+        case '../utils/devicePerformanceTier':
+          return {
+            getMemoryBudgetScale: () => 1,
+            isLowEndDeviceTier: () => false,
+            shouldConserveDeviceMemory: () => false,
+            subscribeDeviceMemoryConservation: () => () => undefined,
+          };
+        case '../utils/securityRedaction':
+          return {
+            redactDiagnosticValue: <T,>(v: T) => v,
+            redactSensitiveString: (v: string) => v,
+          };
+        default:
+          throw new Error(`Unexpected require in sentry VM test: ${specifier}`);
+      }
+    },
+  });
+
+  return modObj.exports as {
+    MIN_IOS_NATIVE_SIGPIPE_GUARD_BUILD: number;
+    resolveEnableNativeCrashHandling: (options?: {
+      platform?: string;
+      hasNativeSigpipeGuard?: boolean;
+      nativeBuildVersion?: string | number | null;
+    }) => boolean;
+  };
+}
+
+test('Sentry #7907380361: iOS Build #43 OTA SIGPIPE shield disables legacy native crash handler while preserving native contexts, dynamic breadcrumbs, and zero model hardcoding', () => {
+  const {
+    MIN_IOS_NATIVE_SIGPIPE_GUARD_BUILD,
+    resolveEnableNativeCrashHandling,
+  } = loadSentryModuleInNode();
+
+  assert.equal(MIN_IOS_NATIVE_SIGPIPE_GUARD_BUILD, 44);
+
+  // Runtime matrix verification across platforms, build versions, and capability flags.
+  assert.equal(
+    resolveEnableNativeCrashHandling({ platform: 'android', nativeBuildVersion: '43', hasNativeSigpipeGuard: false }),
+    true,
+    'Android must keep native crash handling enabled',
+  );
+  assert.equal(
+    resolveEnableNativeCrashHandling({ platform: 'web', nativeBuildVersion: null, hasNativeSigpipeGuard: false }),
+    true,
+    'Web must keep native crash handling flag true',
+  );
+  assert.equal(
+    resolveEnableNativeCrashHandling({ platform: 'ios', nativeBuildVersion: '43', hasNativeSigpipeGuard: false }),
+    false,
+    'iOS Build #43 without native SIGPIPE guard must disable native crash handler over OTA',
+  );
+  assert.equal(
+    resolveEnableNativeCrashHandling({ platform: 'ios', nativeBuildVersion: '44', hasNativeSigpipeGuard: false }),
+    true,
+    'iOS Build #44+ must re-enable native crash handling',
+  );
+  assert.equal(
+    resolveEnableNativeCrashHandling({ platform: 'ios', nativeBuildVersion: '1', hasNativeSigpipeGuard: true }),
+    true,
+    'iOS dev/custom build advertising Rtx5BridgeCapabilities.sigpipeGuard must enable native crash handling',
+  );
+  assert.equal(
+    resolveEnableNativeCrashHandling({ platform: 'ios', nativeBuildVersion: '1', hasNativeSigpipeGuard: false }),
+    false,
+    'iOS Build #1 without native SIGPIPE guard must fail closed',
+  );
+  assert.equal(
+    resolveEnableNativeCrashHandling({ platform: 'ios', nativeBuildVersion: null, hasNativeSigpipeGuard: false }),
+    false,
+    'iOS with unknown/null nativeBuildVersion and no guard capability must fail closed',
+  );
+
+  // Source contracts for src/services/sentry.ts.
+  const sentrySource = readSource('src/services/sentry.ts');
+  assert.match(sentrySource, /enableNative:\s*true,/);
+  assert.match(sentrySource, /enableNativeCrashHandling:\s*nativeCrashHandlingEnabled,/);
+  assert.match(
+    sentrySource,
+    /Sentry\.setTag\(\s*'native_crash_handler',\s*nativeCrashHandlingEnabled \? 'on' : 'off_legacy_ios_sigpipe',?\s*\)/,
+  );
+  assert.match(sentrySource, /subscribeDeviceMemoryConservation\(/);
+  assert.match(sentrySource, /getMemoryBudgetScale\(\)/);
+  assert.match(sentrySource, /Math\.max\(20,\s*Math\.round\(50 \* scale\)\)/);
+  assert.match(sentrySource, /maxBreadcrumbs,/);
+
+  // Zero hardcoded device model names or OS versions in sentry.ts.
+  assert.doesNotMatch(
+    sentrySource,
+    /moto\s*g54|MT6855|iPhone\s*15\s*Pro|iPhone\s*11|iPhone\s*XR|iPhone\s*8|iPhone12,1|D83AP|D431AP|N841AP|D211AP|26\.2\.1|26\.5\.2|26\.6/i,
+    'src/services/sentry.ts must never hardcode device model names or OS versions',
+  );
+});
+
+// =============================================================================
+// 11. Build #44 Native SIGPIPE Swizzles + Capabilities + iOS Audio + Go SO_NOSIGPIPE
+// =============================================================================
+
+test('Build #44 native hardening: Swift/ObjC Sentry swizzles guard SIGPIPE before & after gOrig, Rtx5BridgeCapabilities & Rtx5DeviceAudio are exported and force-linked, and Go crypto_tunnel.go copies are byte-identical with setConnNoSigPipe', () => {
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+
+  // 1. Swift _TtC6Sentry9SentrySDK and pure-ObjC SentrySDKInternal (+startWithOptions: & +installIntegrations) swizzles.
+  assert.match(bridgePlugin, /NSClassFromString\(@"_TtC6Sentry9SentrySDK"\)/);
+  assert.match(bridgePlugin, /NSClassFromString\(@"SentrySDKInternal"\)/);
+  assert.match(bridgePlugin, /NSSelectorFromString\(@"installIntegrations"\)/);
+  assert.match(bridgePlugin, /SEL internalStartSel = @selector\(startWithOptions:\);/);
+
+  // Helper confirms rtx5ReassertSigpipeOnMainIfNeeded calls rtx5IgnoreSigpipe() synchronously.
+  const reassertStart = bridgePlugin.indexOf('static void rtx5ReassertSigpipeOnMainIfNeeded(void)');
+  const reassertEnd = bridgePlugin.indexOf('static nw_path_monitor_t', reassertStart);
+  assert.ok(reassertStart > 0 && reassertEnd > reassertStart);
+  assert.match(bridgePlugin.slice(reassertStart, reassertEnd), /rtx5IgnoreSigpipe\(\);/);
+
+  // Every swizzled Sentry block must call rtx5IgnoreSigpipe() BEFORE gOrig... and re-assert AFTER gOrig...
+  const swizzleSectionStart = bridgePlugin.indexOf('+ (void)installSentrySigpipeGuard {');
+  const swizzleSectionEnd = bridgePlugin.indexOf('+ (int)interfaceTypeMaskForPath:', swizzleSectionStart);
+  assert.ok(swizzleSectionStart > 0 && swizzleSectionEnd > swizzleSectionStart);
+  const swizzleSection = bridgePlugin.slice(swizzleSectionStart, swizzleSectionEnd);
+  const blockMatches = Array.from(
+    swizzleSection.matchAll(/imp_implementationWithBlock\([\s\S]*?method_setImplementation\(/g),
+  );
+  assert.ok(blockMatches.length >= 10, `Expected at least 10 swizzled Sentry blocks, got ${blockMatches.length}`);
+  for (const [block] of blockMatches) {
+    const beforeIdx = block.indexOf('rtx5IgnoreSigpipe();');
+    const origIdx = block.search(/gOrig[A-Za-z0-9_]+\(/);
+    const afterReassertIdx = block.indexOf('rtx5ReassertSigpipeOnMainIfNeeded();', origIdx);
+    const afterIgnoreIdx = block.indexOf('rtx5IgnoreSigpipe();', origIdx);
+    assert.ok(
+      beforeIdx >= 0 && origIdx > beforeIdx,
+      `Swizzled block must call rtx5IgnoreSigpipe() BEFORE invoking gOrig*: ${block.slice(0, 140)}`,
+    );
+    assert.ok(
+      afterReassertIdx > origIdx || afterIgnoreIdx > origIdx,
+      `Swizzled block must re-assert rtx5IgnoreSigpipe() AFTER invoking gOrig*: ${block.slice(0, 140)}`,
+    );
+  }
+
+  // 2. Rtx5BridgeCapabilities exports sigpipeGuard, backgroundSuspend, and physicalMemoryBytes.
+  const capsStart = bridgePlugin.indexOf('@implementation Rtx5BridgeCapabilities');
+  const capsEnd = bridgePlugin.indexOf('@end', capsStart);
+  assert.ok(capsStart > 0 && capsEnd > capsStart);
+  const capsBlock = bridgePlugin.slice(capsStart, capsEnd);
+  assert.match(capsBlock, /RCT_EXPORT_MODULE\(\);/);
+  assert.match(capsBlock, /@"sigpipeGuard":\s*@YES/);
+  assert.match(capsBlock, /@"backgroundSuspend":\s*@YES/);
+  assert.match(capsBlock, /@"physicalMemoryBytes":\s*@\(\(double\)\[NSProcessInfo processInfo\]\.physicalMemory\)/);
+
+  // 3. iOS Rtx5DeviceAudio exports playTradeSound:.
+  const audioStart = bridgePlugin.indexOf('@implementation Rtx5DeviceAudio');
+  const audioEnd = bridgePlugin.indexOf('@end', audioStart);
+  assert.ok(audioStart > 0 && audioEnd > audioStart);
+  const audioBlock = bridgePlugin.slice(audioStart, audioEnd);
+  assert.match(audioBlock, /RCT_EXPORT_MODULE\(\);/);
+  assert.match(audioBlock, /RCT_EXPORT_METHOD\(playTradeSound:\(nullable NSString \*\)kind\)/);
+
+  // 4. Podspec OTHER_LDFLAGS force-links both Rtx5BridgeCapabilities and Rtx5DeviceAudio ObjC classes.
+  const podspecStart = bridgePlugin.indexOf('const podspecContent = [');
+  const podspecEnd = bridgePlugin.indexOf('].join', podspecStart);
+  assert.ok(podspecStart > 0 && podspecEnd > podspecStart);
+  const podspecBlock = bridgePlugin.slice(podspecStart, podspecEnd);
+  assert.match(podspecBlock, /OTHER_LDFLAGS/);
+  assert.match(podspecBlock, /-Wl,-u,_OBJC_CLASS_\$_Rtx5BridgeCapabilities/);
+  assert.match(podspecBlock, /-Wl,-u,_OBJC_CLASS_\$_Rtx5DeviceAudio/);
+
+  // 5. Both Go crypto_tunnel.go copies call setConnNoSigPipe(c) inside configureTCPSocket and are byte-identical.
+  const pkgTunnelRaw = readFileSync(
+    resolve(process.cwd(), 'native/rtx5-mobile-bridge/pkg/rtx5-tcp-protocol/crypto_tunnel.go'),
+  );
+  const vendorTunnelRaw = readFileSync(
+    resolve(process.cwd(), 'native/rtx5-mobile-bridge/desktop-clients/vendor/rtx5-tcp-protocol/crypto_tunnel.go'),
+  );
+  assert.equal(
+    Buffer.compare(pkgTunnelRaw, vendorTunnelRaw),
+    0,
+    'pkg/rtx5-tcp-protocol/crypto_tunnel.go and vendor/rtx5-tcp-protocol/crypto_tunnel.go must be byte-identical',
+  );
+  const pkgTunnelText = pkgTunnelRaw.toString('utf8');
+  assert.match(pkgTunnelText, /func configureTCPSocket\(c net\.Conn\)\s*\{\s*setConnNoSigPipe\(c\)/);
+});
+
+// =============================================================================
+// 12. iOS 4 GB RAM & Part-by-Part Memory / Runtime Optimization Contracts
+// =============================================================================
+
+test('iOS 4 GB RAM & part-by-part optimization contracts: sync RAM capability, LazyTabGate tabs, AppProviders GC/sweep, iOS Chart canvas collapse, monomorphic hot quotes, and foreground-gated intervals', () => {
+  // 1. devicePerformanceTier.ts reads Rtx5BridgeCapabilities.physicalMemoryBytes synchronously and exports hasConfirmedHighRamDevice().
+  const tierSource = readSource('src/utils/devicePerformanceTier.ts');
+  assert.match(tierSource, /function trySeedObservedIosTotalRamSync\(/);
+  assert.match(tierSource, /rn\?\.NativeModules\?\.Rtx5BridgeCapabilities\?\.physicalMemoryBytes/);
+  assert.match(tierSource, /export function hasConfirmedHighRamDevice\(\): boolean/);
+
+  // 2. app/(tabs)/{chart,trade,history,settings}.tsx wrap screens in LazyTabGate.
+  for (const tabFile of [
+    'app/(tabs)/chart.tsx',
+    'app/(tabs)/trade.tsx',
+    'app/(tabs)/history.tsx',
+    'app/(tabs)/settings.tsx',
+  ]) {
+    const tabSource = readSource(tabFile);
+    assert.match(
+      tabSource,
+      /import \{ LazyTabGate \} from '\.\.\/\.\.\/src\/ui\/components\/RetainedRoutePrewarm'/,
+      `${tabFile} must import LazyTabGate`,
+    );
+    assert.match(
+      tabSource,
+      /<LazyTabGate\b[^>]*>[\s\S]*?<\/LazyTabGate>/,
+      `${tabFile} must wrap its screen in LazyTabGate`,
+    );
+  }
+
+  // 3. AppProviders.tsx covers heavy query heads, scales gcTime via getMemoryBudgetScale(),
+  //    and does NOT skip dataUpdatedAt === 0 inactive heavy queries.
+  const providersSource = readSource('src/state/providers/AppProviders.tsx');
+  const heavyStart = providersSource.indexOf('const isHeavyMemoryQueryHead =');
+  const heavyEnd = providersSource.indexOf(';', heavyStart);
+  assert.ok(heavyStart > 0 && heavyEnd > heavyStart);
+  const heavyBlock = providersSource.slice(heavyStart, heavyEnd);
+  for (const head of ['market-status', 'accountDetail', 'brokerConfig', 'brokerServers', 'calc']) {
+    assert.ok(
+      heavyBlock.includes(`head === '${head}'`),
+      `isHeavyMemoryQueryHead must include '${head}'`,
+    );
+  }
+  assert.match(
+    providersSource,
+    /export function computeDynamicQueryGcTime[\s\S]*?baseMs \* getMemoryBudgetScale\(\) \* warningMultiplier/,
+  );
+  assert.match(providersSource, /gcTime:\s*computeDynamicQueryGcTime\(afterMemoryWarning\)/);
+  assert.match(
+    providersSource,
+    /query\.state\.dataUpdatedAt === 0 \|\| query\.state\.dataUpdatedAt < staleCutoffMs/,
+  );
+  assert.match(
+    providersSource,
+    /const isUnstampedHydrated = query\.state\.dataUpdatedAt <= 0;[\s\S]*?isHeavyMemoryQueryHead\(head\) &&\s*\(isUnstampedHydrated \|\| query\.state\.dataUpdatedAt < staleCutoffMs\)/,
+  );
+  assert.doesNotMatch(
+    providersSource,
+    /query\.state\.dataUpdatedAt > 0 &&\s*query\.state\.dataUpdatedAt < staleCutoffMs/,
+    'AppProviders must NOT skip dataUpdatedAt === 0 inactive heavy queries',
+  );
+
+  // 4. ChartWebViewHtml.ts collapses hidden chart canvases on BOTH Android and iOS (no !isAndroidWebView skip) and stays 100% ASCII.
+  const chartHtmlSource = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
+  const collapseStart = chartHtmlSource.indexOf('function collapseHiddenAndroidChartCanvases()');
+  const collapseEnd = chartHtmlSource.indexOf('function restoreHiddenAndroidChartCanvases()', collapseStart);
+  assert.ok(collapseStart > 0 && collapseEnd > collapseStart);
+  const collapseBody = chartHtmlSource.slice(collapseStart, collapseEnd);
+  assert.doesNotMatch(
+    collapseBody,
+    /if\s*\(\s*!isAndroidWebView/,
+    'collapseHiddenAndroidChartCanvases must run on iOS as well as Android (no !isAndroidWebView skip)',
+  );
+  assert.match(collapseBody, /chart\.resize\(1,\s*1\)/);
+  assert.equal(/[^\x00-\x7F]/.test(chartHtmlSource), false, 'ChartWebViewHtml.ts must remain 100% pure ASCII');
+
+  // 5. Hot quote objects in flushPipeline.ts and tradingState.ts avoid hidden-class `delete` deoptimizations.
+  for (const hotQuotePath of [
+    'src/api/ws/quotesSocket/flushPipeline.ts',
+    'src/state/tradingState.ts',
+  ]) {
+    const hotSrc = readSource(hotQuotePath);
+    assert.doesNotMatch(
+      hotSrc,
+      /\bdelete\s+(?:updated|merged)\./,
+      `${hotQuotePath} must not use delete updated.* / delete merged.* on hot quote objects`,
+    );
+  }
+
+  // 6. PendingOrderScreen.tsx and DemoAccountScreen.tsx guard live timers/intervals with useAppForeground().
+  const pendingOrderSource = readSource('src/features/trade/PendingOrderScreen.tsx');
+  assert.match(pendingOrderSource, /import \{ useAppForeground \} from '\.\.\/\.\.\/hooks\/useAppForeground';/);
+  assert.match(pendingOrderSource, /const appForeground = useAppForeground\(\);/);
+  assert.match(pendingOrderSource, /enabled=\{focused && scopeCurrent && appForeground\}/);
+  assert.match(pendingOrderSource, /if \(phase === 'suspend'\) \{\s*stopVolumeHold\(\);\s*\}/);
+
+  const demoAccountSource = readSource('src/features/auth/DemoAccountScreen.tsx');
+  assert.match(demoAccountSource, /import \{ useAppForeground \} from '\.\.\/\.\.\/hooks\/useAppForeground';/);
+  assert.match(demoAccountSource, /const appForeground = useAppForeground\(\);/);
+  assert.match(
+    demoAccountSource,
+    /if \(!appForeground\) \{\s*setVisible\(true\);\s*return;\s*\}[\s\S]{0,120}setInterval\(/,
+  );
+});
+
+// =============================================================================
+// 13. Sentry #7906493559 — AccountsScreen `Maximum update depth exceeded` Guard
+// =============================================================================
+
+function loadSavedAccountsModuleInNode() {
+  const source = readSource('src/state/savedAccounts.ts');
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+
+  const asyncStore = new Map<string, string>();
+  const modExports: Record<string, unknown> = {};
+  const modObj = { exports: modExports };
+
+  runInNewContext(transpiled, {
+    exports: modExports,
+    module: modObj,
+    console,
+    setTimeout,
+    clearTimeout,
+    require: (specifier: string) => {
+      switch (specifier) {
+        case '@react-native-async-storage/async-storage':
+          return {
+            __esModule: true,
+            default: {
+              getItem: async (key: string) => asyncStore.get(key) ?? null,
+              setItem: async (key: string, value: string) => {
+                asyncStore.set(key, value);
+              },
+              removeItem: async (key: string) => {
+                asyncStore.delete(key);
+              },
+            },
+          };
+        case 'zustand':
+          return { create: createZustand };
+        case 'zustand/middleware':
+          return { persist: persistZustand };
+        case '../utils/afterVisualFrame':
+          return {
+            scheduleAfterVisualFrame: (cb: () => void) => {
+              cb();
+              return () => undefined;
+            },
+          };
+        case '../utils/secureStorage':
+          return {
+            getSecureItemAsync: async () => null,
+            isNativeSecureStoragePlatform: () => false,
+            removeSecureItemAsync: async () => undefined,
+            setSecureItemAsync: async () => undefined,
+          };
+        case '../domain/accountType':
+          return accountTypeDomain;
+        case './terminalJournalState':
+          return { recordAccountJournalEvent: () => undefined };
+        case './savedAccountCredentialQueue':
+          return { createSavedAccountCredentialQueue };
+        case './savedLoginCredentials':
+          return { readSavedLoginCredentials: async () => null };
+        default:
+          throw new Error(`Unexpected require in savedAccounts VM test: ${specifier}`);
+      }
+    },
+  });
+
+  type SavedAccountRecord = {
+    login: string;
+    name: string;
+    brokerId: string;
+    server: string;
+    serverUrl?: string;
+    logoUrl?: string;
+    accountType: accountTypeDomain.AccountEnvironment;
+    accountEnvironmentSource: accountTypeDomain.AccountEnvironmentSource;
+    rawGroup?: string;
+    lastUsedAt: number;
+    hasCredentials: boolean;
+  };
+
+  return modObj.exports as {
+    useSavedAccounts: {
+      getState: () => {
+        accounts: SavedAccountRecord[];
+        upsertAccount: (account: SavedAccountRecord) => void;
+      };
+      subscribe: (listener: () => void) => () => void;
+    };
+    awaitSavedAccountsHydrated: (timeoutMs?: number) => Promise<void>;
+    flushSavedAccountsPersistence: () => Promise<void>;
+  };
+}
+
+test('Sentry #7906493559: useSavedAccounts.upsertAccount is a zero-notification no-op for equivalent/lower-authority upserts, promotes on newer lastUsedAt, and AccountsScreen normalizes nextRawGroup + effectiveEnvironment before diffing', async (t) => {
+  const {
+    useSavedAccounts,
+    awaitSavedAccountsHydrated,
+    flushSavedAccountsPersistence,
+  } = loadSavedAccountsModuleInNode();
+  await awaitSavedAccountsHydrated();
+  await settle();
+
+  const baseDemoAccount = {
+    login: '500101',
+    name: 'Demo Trader',
+    brokerId: 'Nexa',
+    server: 'Nexa-Demo',
+    serverUrl: 'https://demo.nexa.test',
+    logoUrl: 'https://demo.nexa.test/logo.png',
+    accountType: 'demo' as const,
+    accountEnvironmentSource: 'backend-explicit' as const,
+    rawGroup: 'demo\\std',
+    lastUsedAt: 1_700_000_000_000,
+    hasCredentials: true,
+  };
+
+  const newerAccount = {
+    login: '500102',
+    name: 'Other Trader',
+    brokerId: 'Nexa',
+    server: 'Nexa-Live',
+    accountType: 'real' as const,
+    accountEnvironmentSource: 'backend-explicit' as const,
+    rawGroup: 'real\\pro',
+    lastUsedAt: 1_700_000_001_000,
+    hasCredentials: false,
+  };
+
+  useSavedAccounts.getState().upsertAccount(baseDemoAccount);
+  useSavedAccounts.getState().upsertAccount(newerAccount);
+  assert.equal(useSavedAccounts.getState().accounts[0]?.login, '500102');
+  assert.equal(useSavedAccounts.getState().accounts[1]?.login, '500101');
+
+  let listenerNotifications = 0;
+  const unsubscribe = useSavedAccounts.subscribe(() => {
+    listenerNotifications += 1;
+  });
+  t.after(async () => {
+    unsubscribe();
+    await flushSavedAccountsPersistence();
+  });
+
+  // (a) Equivalent/lower-authority upserts (`rawGroup: undefined`, `accountType: 'unknown'`, or
+  //     weaker `'initial-fallback'`) must return the EXACT SAME `accounts` array reference and
+  //     emit 0 Zustand listener notifications (zero infinite update loop).
+  const accountsRefBefore = useSavedAccounts.getState().accounts;
+
+  useSavedAccounts.getState().upsertAccount({
+    ...baseDemoAccount,
+    rawGroup: undefined,
+  });
+  assert.equal(
+    useSavedAccounts.getState().accounts,
+    accountsRefBefore,
+    'Upserting with rawGroup: undefined must keep the exact same accounts array reference',
+  );
+  assert.equal(listenerNotifications, 0, 'No-op rawGroup: undefined upsert must emit 0 Zustand notifications');
+
+  useSavedAccounts.getState().upsertAccount({
+    ...baseDemoAccount,
+    accountType: 'unknown',
+    accountEnvironmentSource: 'unknown',
+    rawGroup: undefined,
+    hasCredentials: false,
+  });
+  assert.equal(
+    useSavedAccounts.getState().accounts,
+    accountsRefBefore,
+    'Upserting lower-authority accountType: "unknown" must keep the exact same accounts array reference',
+  );
+  assert.equal(listenerNotifications, 0, 'Lower-authority unknown upsert must emit 0 Zustand notifications');
+
+  useSavedAccounts.getState().upsertAccount({
+    ...baseDemoAccount,
+    accountType: 'real',
+    accountEnvironmentSource: 'initial-fallback',
+    rawGroup: undefined,
+  });
+  assert.equal(
+    useSavedAccounts.getState().accounts,
+    accountsRefBefore,
+    'Upserting weaker initial-fallback must keep the exact same accounts array reference',
+  );
+  assert.equal(listenerNotifications, 0, 'Weaker initial-fallback upsert must emit 0 Zustand notifications');
+  assert.equal(useSavedAccounts.getState().accounts[1]?.accountType, 'demo');
+  assert.equal(useSavedAccounts.getState().accounts[1]?.accountEnvironmentSource, 'backend-explicit');
+  assert.equal(useSavedAccounts.getState().accounts[1]?.rawGroup, 'demo\\std');
+
+  // (b) Explicitly updating `lastUsedAt` to a newer timestamp must promote the account to index 0.
+  const promotedAt = 1_700_000_005_000;
+  useSavedAccounts.getState().upsertAccount({
+    ...baseDemoAccount,
+    accountType: 'unknown',
+    accountEnvironmentSource: 'unknown',
+    rawGroup: undefined,
+    lastUsedAt: promotedAt,
+  });
+  const accountsAfterPromote = useSavedAccounts.getState().accounts;
+  assert.notEqual(accountsAfterPromote, accountsRefBefore, 'Newer lastUsedAt must update accounts array');
+  assert.equal(listenerNotifications, 1, 'Newer lastUsedAt must emit exactly 1 Zustand notification');
+  assert.equal(accountsAfterPromote[0]?.login, '500101', 'Updated account must promote to index 0');
+  assert.equal(accountsAfterPromote[0]?.lastUsedAt, promotedAt);
+  assert.equal(accountsAfterPromote[0]?.accountType, 'demo');
+  assert.equal(accountsAfterPromote[0]?.accountEnvironmentSource, 'backend-explicit');
+  assert.equal(accountsAfterPromote[0]?.rawGroup, 'demo\\std');
+
+  // Source check: AccountsScreen.tsx normalizes `nextRawGroup` (never undefined) and computes
+  // `effectiveEnvironment` via `mergeAccountEnvironment` BEFORE the equality check.
+  const accountsScreen = readSource('src/features/settings/AccountsScreen.tsx');
+  const rawGroupIdx = accountsScreen.indexOf("const nextRawGroup = activeAccount.group || existing?.rawGroup || '';");
+  const effectiveEnvIdx = accountsScreen.indexOf('const effectiveEnvironment =');
+  const mergeCallIdx = accountsScreen.indexOf('mergeAccountEnvironment(previousSavedEnvironment,', effectiveEnvIdx);
+  const equalityCheckIdx = accountsScreen.indexOf('&& existing.accountType === effectiveEnvironment.accountType', effectiveEnvIdx);
+  const rawGroupEqIdx = accountsScreen.indexOf("&& (existing.rawGroup ?? '') === nextRawGroup", equalityCheckIdx);
+  const upsertCallIdx = accountsScreen.indexOf('upsertSavedAccount({', rawGroupEqIdx);
+
+  assert.ok(rawGroupIdx > 0, 'AccountsScreen.tsx must normalize nextRawGroup to a non-undefined string');
+  assert.ok(
+    effectiveEnvIdx > rawGroupIdx && mergeCallIdx > effectiveEnvIdx,
+    'AccountsScreen.tsx must compute effectiveEnvironment via mergeAccountEnvironment(previousSavedEnvironment, ...)',
+  );
+  assert.ok(
+    equalityCheckIdx > mergeCallIdx && rawGroupEqIdx > equalityCheckIdx && upsertCallIdx > rawGroupEqIdx,
+    'AccountsScreen.tsx must compare existing against effectiveEnvironment and nextRawGroup BEFORE calling upsertSavedAccount',
+  );
+  assert.match(
+    accountsScreen.slice(equalityCheckIdx, upsertCallIdx),
+    /existing\.accountEnvironmentSource === effectiveEnvironment\.accountEnvironmentSource/,
+  );
+});
+
+// =============================================================================
+// 14. Sentry #7903032228 — iOS `AppHang` (4.1–4.9s on `background -> active`)
+// =============================================================================
+
+test('Sentry #7903032228: iOS foreground-resume AppHang guards stagger OTA launch checks, cool down startup work, delay TradeSoundHost prewarm >= 5s, set appHangTimeoutInterval: 5, and dispatch AVAudioSession off-main', () => {
+  // 1. src/utils/otaUpdates.ts defers pending launch OTA checks on foreground resume via foregroundCheckTimer
+  //    (no immediate 0ms `void checkForAvailableUpdate('launch')` directly on `active`).
+  const otaSource = readSource('src/utils/otaUpdates.ts');
+  const pendingBlockStart = otaSource.indexOf('if (launchCheckPendingRef.current && !launchCheckCompletedRef.current)');
+  const pendingBlockEnd = otaSource.indexOf('// If the update modal is flagged visible', pendingBlockStart);
+  assert.ok(pendingBlockStart > 0 && pendingBlockEnd > pendingBlockStart);
+  const pendingBlock = otaSource.slice(pendingBlockStart, pendingBlockEnd);
+  const timerSetIdx = pendingBlock.indexOf('foregroundCheckTimer = setTimeout(');
+  const launchCallIdx = pendingBlock.indexOf("void checkForAvailableUpdate('launch');");
+  assert.ok(
+    timerSetIdx > 0 && launchCallIdx > timerSetIdx,
+    'otaUpdates.ts must defer pending launch OTA checks inside foregroundCheckTimer = setTimeout(...)',
+  );
+  assert.match(pendingBlock, /Math\.max\(OTA_CHECK_DELAY_MS,\s*2500\)/);
+
+  // 2. src/utils/startupWorkGate.ts applies a foreground-resume cooldown timer on background -> active.
+  const workGateSource = readSource('src/utils/startupWorkGate.ts');
+  const cooldownMatch = workGateSource.match(/const FOREGROUND_RESUME_SETTLE_COOLDOWN_MS = (\d+);/);
+  assert.ok(
+    cooldownMatch && Number(cooldownMatch[1]) >= 500,
+    'startupWorkGate.ts must define a positive FOREGROUND_RESUME_SETTLE_COOLDOWN_MS',
+  );
+  assert.match(workGateSource, /export const isStartupBackgroundWorkAllowed = \(\): boolean =>\s*!resumeSettlePending &&/);
+  assert.match(
+    workGateSource,
+    /if \(state === 'active'\) \{\s*if \(wasBackgrounded\) \{[\s\S]*?resumeSettlePending = true;[\s\S]*?resumeSettleTimer = setTimeout\([\s\S]*?FOREGROUND_RESUME_SETTLE_COOLDOWN_MS\);/,
+  );
+
+  // 3. src/ui/components/TradeSoundHost.tsx uses AUDIO_HOST_IDLE_PREWARM_MS = 6_000 (>= 5_000).
+  const tradeSoundSource = readSource('src/ui/components/TradeSoundHost.tsx');
+  const prewarmMatch = tradeSoundSource.match(/const AUDIO_HOST_IDLE_PREWARM_MS = ([\d_]+);/);
+  assert.ok(prewarmMatch, 'TradeSoundHost.tsx must define AUDIO_HOST_IDLE_PREWARM_MS');
+  const prewarmMs = Number(prewarmMatch[1].replace(/_/g, ''));
+  assert.ok(prewarmMs >= 5_000, `AUDIO_HOST_IDLE_PREWARM_MS must be >= 5000ms (got ${prewarmMs})`);
+
+  // 4. src/services/sentry.ts explicitly sets appHangTimeoutInterval: 5.
+  const sentrySource = readSource('src/services/sentry.ts');
+  assert.match(sentrySource, /enableAppHangTracking:\s*true,/);
+  assert.match(sentrySource, /appHangTimeoutInterval:\s*5,/);
+
+  // 5. withRtx5BinaryTcpBridge.js dispatches AVAudioSession setup off-main (configureAmbientAudioSessionAsync
+  //    on audioQueue / lifecycleQueue) — never synchronously inside handleForegroundResume.
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  const asyncAudioStart = bridgePlugin.indexOf('+ (void)configureAmbientAudioSessionAsync {');
+  const asyncAudioEnd = bridgePlugin.indexOf('+ (BOOL)startBridgeOnceIfNeeded {', asyncAudioStart);
+  assert.ok(asyncAudioStart > 0 && asyncAudioEnd > asyncAudioStart);
+  const asyncAudioBlock = bridgePlugin.slice(asyncAudioStart, asyncAudioEnd);
+  assert.match(asyncAudioBlock, /\[Rtx5DeviceAudio audioQueue\]/);
+  assert.match(asyncAudioBlock, /\[self lifecycleQueue\]/);
+  assert.match(asyncAudioBlock, /dispatch_async\(targetQueue,\s*\^\{[\s\S]*?\[self configureAmbientAudioSession\];/);
+
+  const resumeStart = bridgePlugin.indexOf('+ (void)handleForegroundResume {');
+  const resumeEnd = bridgePlugin.indexOf('@end', resumeStart);
+  assert.ok(resumeStart > 0 && resumeEnd > resumeStart);
+  const resumeBlock = bridgePlugin.slice(resumeStart, resumeEnd);
+  assert.match(resumeBlock, /\[self configureAmbientAudioSessionAsync\];/);
+  assert.doesNotMatch(
+    resumeBlock,
+    /\[self configureAmbientAudioSession\];/,
+    'handleForegroundResume must NEVER call synchronous configureAmbientAudioSession on the main thread',
+  );
+  assert.doesNotMatch(
+    resumeBlock,
+    /\bAVAudioSession\b/,
+    'handleForegroundResume must NEVER touch AVAudioSession directly on the main thread',
+  );
+});
+
+// =============================================================================
+// 15. Sentry #7907569039 — Android 14 Go `Background ANR` + Sync RAM Capability
+// =============================================================================
+
+test('Sentry #7907569039: Android background ANR guards defer background storage/cache/boot-record work, skip WebView IPC/clearCache on background, and read Rtx5BridgeCapabilities synchronously on both iOS and Android', () => {
+  // 1. app/_layout.tsx enables post-Sentry RAM probe follow-up for BOTH 'ios' and 'android',
+  //    and defers Android 'background' flushTerminalJournalStorage().
+  const layoutSource = readSource('app/_layout.tsx');
+  assert.match(
+    layoutSource,
+    /allowPostSentryFollowUp &&\s*\(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\)[\s\S]{0,220}ensureSentryInitialized\(\)/,
+  );
+  assert.match(
+    layoutSource,
+    /const retryStartupDeviceRamProbeAfterSentry = useCallback\(\(\) => \{[\s\S]{0,220}\(Platform\.OS !== 'ios' && Platform\.OS !== 'android'\)/,
+  );
+  assert.match(
+    layoutSource,
+    /if \(state === 'background'\) \{\s*if \(Platform\.OS === 'android'\) \{[\s\S]*?androidBackgroundFlushTimer = setTimeout\(\(\) => \{[\s\S]*?if \(AppState\.currentState === 'background'\) \{\s*void flushTerminalJournalStorage\(\);/,
+  );
+  assert.match(
+    layoutSource,
+    /if \(state === 'active'\) \{\s*clearAndroidBackgroundFlushTimer\(\);/,
+  );
+
+  // 2. src/state/providers/AppProviders.tsx defers Android 'background' trimInactiveQueryCaches('background')
+  //    and cancels the timer on 'active' and 'memoryWarning'.
+  const providersSource = readSource('src/state/providers/AppProviders.tsx');
+  assert.match(providersSource, /const ANDROID_BACKGROUND_TRIM_DEFER_MS = \d+;/);
+  assert.match(
+    providersSource,
+    /const scheduleBackgroundTrim = \(\) => \{\s*if \(Platform\.OS !== 'android'\) \{\s*trimInactiveQueryCaches\('background'\);\s*return;\s*\}\s*clearAndroidBackgroundTrimTimer\(\);\s*androidBackgroundTrimTimerRef\.current = setTimeout\(\(\) => \{[\s\S]*?if \(AppState\.currentState === 'background'\) \{\s*trimInactiveQueryCaches\('background'\);\s*\}/,
+  );
+  assert.match(
+    providersSource,
+    /AppState\.addEventListener\('memoryWarning', \(\) => \{\s*clearAndroidBackgroundTrimTimer\(\);/,
+  );
+  assert.match(
+    providersSource,
+    /else if \(state === 'active'\) \{\s*clearAndroidBackgroundTrimTimer\(\);/,
+  );
+
+  // 3. src/utils/otaCrashRecovery.ts defers Android 'background' clearBootRecord().
+  const crashRecoverySource = readSource('src/utils/otaCrashRecovery.ts');
+  assert.match(crashRecoverySource, /const ANDROID_BACKGROUND_CLEAR_BOOT_RECORD_DEFER_MS = \d+;/);
+  assert.match(
+    crashRecoverySource,
+    /if \(nextState === 'background' && !bootCrashRecordedThisSession && !bootHealthy\) \{\s*if \(deps\.platformOs\(\) === 'android'\) \{[\s\S]*?androidBackgroundClearTimer = setTimeout\(\(\) => \{[\s\S]*?void clearBootRecord\(\);[\s\S]*?ANDROID_BACKGROUND_CLEAR_BOOT_RECORD_DEFER_MS\);/,
+  );
+  assert.match(
+    crashRecoverySource,
+    /if \(nextState === 'active'\) \{\s*clearPendingAndroidBackgroundClear\(\);/,
+  );
+
+  // 4. src/features/chart/ChartScreen.native.tsx skips injectJavaScript & synchronous clearCache on Android 'background'.
+  const chartSource = readSource('src/features/chart/ChartScreen.native.tsx');
+  const trimInternalStart = chartSource.indexOf("if (options?.skipWebViewInject || AppState.currentState === 'background')");
+  const trimInternalEnd = chartSource.indexOf('const trimIosWebViewMemory = () => {', trimInternalStart);
+  assert.ok(trimInternalStart > 0 && trimInternalEnd > trimInternalStart);
+  const trimInternalBlock = chartSource.slice(trimInternalStart, trimInternalEnd);
+  const injectIdx = trimInternalBlock.indexOf('webViewRef.current?.injectJavaScript(');
+  const clearCacheTimerIdx = trimInternalBlock.indexOf('deferredAndroidCacheClearTimer = setTimeout(');
+  const clearCacheCallIdx = trimInternalBlock.indexOf('clearCache?.(true)');
+  assert.ok(
+    injectIdx > 0 && clearCacheTimerIdx > injectIdx && clearCacheCallIdx > clearCacheTimerIdx,
+    'ChartScreen.native.tsx must guard injectJavaScript behind background/skip check and defer Android clearCache inside a foreground-checked timer',
+  );
+  assert.match(
+    trimInternalBlock.slice(clearCacheTimerIdx),
+    /if \(!isAppForegroundRef\.current \|\| AppState\.currentState !== 'active'\) \{\s*return;\s*\}/,
+  );
+  assert.match(
+    chartSource,
+    /if \(state === 'background'\) \{[\s\S]{0,360}trimWebViewMemoryInternal\(true,\s*\{\s*skipWebViewInject:\s*true\s*\}\);/,
+  );
+  assert.match(
+    chartSource,
+    /skipWebViewInject:\s*reason === 'background' \|\|\s*AppState\.currentState !== 'active'/,
+  );
+
+  // 5. withRtx5BinaryTcpBridge.js defines Android Rtx5BridgeCapabilitiesModule exporting physicalMemoryBytes
+  //    and isLowRamDevice, and devicePerformanceTier.ts reads NativeModules.Rtx5BridgeCapabilities synchronously
+  //    on BOTH iOS and Android.
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  const androidCapsStart = bridgePlugin.indexOf('class Rtx5BridgeCapabilitiesModule(');
+  const androidCapsEnd = bridgePlugin.indexOf('const ANDROID_DEVICE_AUDIO_PACKAGE_KT =', androidCapsStart);
+  assert.ok(androidCapsStart > 0 && androidCapsEnd > androidCapsStart);
+  const androidCapsBlock = bridgePlugin.slice(androidCapsStart, androidCapsEnd);
+  assert.match(androidCapsBlock, /override fun getName\(\): String = "Rtx5BridgeCapabilities"/);
+  assert.match(androidCapsBlock, /constants\["physicalMemoryBytes"\] = physicalMemoryBytes/);
+  assert.match(androidCapsBlock, /constants\["isLowRamDevice"\] = isLowRamDevice/);
+  assert.match(androidCapsBlock, /isLowRamDevice = activityManager\.isLowRamDevice/);
+  assert.match(bridgePlugin, /Rtx5BridgeCapabilitiesModule\(reactContext\),/);
+  assert.match(bridgePlugin, /Rtx5BridgeCapabilitiesModule\.kt/);
+
+  const tierSource = readSource('src/utils/devicePerformanceTier.ts');
+  const syncCapsStart = tierSource.indexOf('function trySeedObservedNativeBridgeCapabilitiesSync(');
+  const syncCapsEnd = tierSource.indexOf('function trySeedObservedAndroidTotalRamSync(', syncCapsStart);
+  assert.ok(syncCapsStart > 0 && syncCapsEnd > syncCapsStart);
+  const syncCapsBlock = tierSource.slice(syncCapsStart, syncCapsEnd);
+  assert.match(syncCapsBlock, /if \(os !== 'ios' && os !== 'android'\)/);
+  assert.match(syncCapsBlock, /rn\?\.NativeModules\?\.Rtx5BridgeCapabilities/);
+  assert.match(syncCapsBlock, /caps\.isLowRamDevice === true/);
+  assert.match(syncCapsBlock, /rn\?\.NativeModules\?\.Rtx5BridgeCapabilities\?\.physicalMemoryBytes/);
+  const androidSyncStart = tierSource.indexOf('function trySeedObservedAndroidTotalRamSync(');
+  const iosSyncStart = tierSource.indexOf('function trySeedObservedIosTotalRamSync(', androidSyncStart);
+  const iosSyncEnd = tierSource.indexOf('export function isLowEndDeviceTier()', iosSyncStart);
+  assert.ok(androidSyncStart > 0 && iosSyncStart > androidSyncStart && iosSyncEnd > iosSyncStart);
+  assert.match(
+    tierSource.slice(androidSyncStart, iosSyncStart),
+    /trySeedObservedNativeBridgeCapabilitiesSync\(rn\);/,
+  );
+  assert.match(
+    tierSource.slice(iosSyncStart, iosSyncEnd),
+    /trySeedObservedNativeBridgeCapabilitiesSync\(rn\);/,
+  );
 });

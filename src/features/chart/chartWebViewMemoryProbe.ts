@@ -25,7 +25,34 @@ interface PendingProbe {
 
 // Module-level state for probe registration and pending requests
 let registeredProbe: (() => void) | null = null;
-let pendingProbe: PendingProbe | null = null;
+const pendingProbes: PendingProbe[] = [];
+
+function createEmptyMemorySnapshot(mounted: boolean): ChartWebViewMemorySnapshot {
+  return {
+    mounted,
+    sampledAtMs: Date.now(),
+    usedJSHeapSizeBytes: null,
+    totalJSHeapSizeBytes: null,
+    jsHeapSizeLimitBytes: null,
+    canvasCount: 0,
+    canvasBitmapBytes: 0,
+    rawCandlesCount: 0,
+    snapshotCacheCount: 0,
+    domNodeCount: 0,
+    drawingCount: 0,
+    undoSnapshotCount: 0,
+    dpr: null,
+  };
+}
+
+function drainPendingProbes(snapshot: ChartWebViewMemorySnapshot): void {
+  if (pendingProbes.length === 0) return;
+  const waiters = pendingProbes.splice(0, pendingProbes.length);
+  for (const waiter of waiters) {
+    clearTimeout(waiter.timeoutId);
+    waiter.resolve(snapshot);
+  }
+}
 
 /**
  * Register a callback to be invoked when WebView memory stats are requested.
@@ -36,6 +63,7 @@ export function registerChartWebViewMemoryProbe(requester: () => void): () => vo
   return () => {
     if (registeredProbe === requester) {
       registeredProbe = null;
+      drainPendingProbes(createEmptyMemorySnapshot(false));
     }
   };
 }
@@ -48,15 +76,17 @@ export function isChartWebViewProbeRegistered(): boolean {
 }
 
 /**
- * Publish memory statistics from the WebView to the pending probe.
+ * Publish memory statistics from the WebView to all pending probes.
  * Called by ChartScreen when receiving WEBVIEW_MEMORY_STATS messages.
  */
 export function publishChartWebViewMemoryStats(payload: Record<string, unknown>): void {
-  if (!pendingProbe) return;
+  if (pendingProbes.length === 0) return;
 
   const snapshot: ChartWebViewMemorySnapshot = {
     mounted: true,
-    sampledAtMs: payload.sampledAtMs as number || Date.now(),
+    sampledAtMs: typeof payload.sampledAtMs === 'number' && Number.isFinite(payload.sampledAtMs)
+      ? payload.sampledAtMs
+      : Date.now(),
     usedJSHeapSizeBytes: typeof payload.usedJSHeapSize === 'number' ? payload.usedJSHeapSize : null,
     totalJSHeapSizeBytes: typeof payload.totalJSHeapSize === 'number' ? payload.totalJSHeapSize : null,
     jsHeapSizeLimitBytes: typeof payload.jsHeapSizeLimit === 'number' ? payload.jsHeapSizeLimit : null,
@@ -70,95 +100,46 @@ export function publishChartWebViewMemoryStats(payload: Record<string, unknown>)
     dpr: typeof payload.dpr === 'number' ? payload.dpr : null,
   };
 
-  clearTimeout(pendingProbe.timeoutId);
-  const resolver = pendingProbe.resolve;
-  pendingProbe = null;
-  resolver(snapshot);
+  drainPendingProbes(snapshot);
 }
 
 /**
  * Request memory statistics from the mounted Chart WebView.
  * If no probe is registered (Chart WebView not mounted), resolves immediately with mounted: false.
- * If registered, enqueues a pending resolver with timeout and invokes the registered requester.
+ * If registered, enqueues a pending resolver with timeout and coalesces concurrent requests
+ * so every caller resolves cleanly without leaking hung promises.
  */
 export function requestChartWebViewMemoryStats(timeoutMs = 650): Promise<ChartWebViewMemorySnapshot> {
   // No probe registered - Chart WebView not mounted yet
   if (!registeredProbe) {
-    return Promise.resolve({
-      mounted: false,
-      sampledAtMs: Date.now(),
-      usedJSHeapSizeBytes: null,
-      totalJSHeapSizeBytes: null,
-      jsHeapSizeLimitBytes: null,
-      canvasCount: 0,
-      canvasBitmapBytes: 0,
-      rawCandlesCount: 0,
-      snapshotCacheCount: 0,
-      domNodeCount: 0,
-      drawingCount: 0,
-      undoSnapshotCount: 0,
-      dpr: null,
-    });
+    return Promise.resolve(createEmptyMemorySnapshot(false));
   }
 
   return new Promise((resolve) => {
-    // Clear any existing pending probe (one request at a time)
-    if (pendingProbe) {
-      clearTimeout(pendingProbe.timeoutId);
-    }
-
-    // Set up timeout fallback
-    const timeoutId = setTimeout(() => {
-      if (pendingProbe && pendingProbe.timeoutId === timeoutId) {
-        pendingProbe = null;
-        resolve({
-          mounted: true,
-          sampledAtMs: Date.now(),
-          usedJSHeapSizeBytes: null,
-          totalJSHeapSizeBytes: null,
-          jsHeapSizeLimitBytes: null,
-          canvasCount: 0,
-          canvasBitmapBytes: 0,
-          rawCandlesCount: 0,
-          snapshotCacheCount: 0,
-          domNodeCount: 0,
-          drawingCount: 0,
-          undoSnapshotCount: 0,
-          dpr: null,
-        });
-      }
-    }, timeoutMs);
-
-    // Store pending resolver
-    pendingProbe = {
+    const shouldInvokeProbe = pendingProbes.length === 0;
+    const entry: PendingProbe = {
       resolve,
-      timeoutId,
+      timeoutId: setTimeout(() => {
+        const idx = pendingProbes.indexOf(entry);
+        if (idx !== -1) {
+          pendingProbes.splice(idx, 1);
+          resolve(createEmptyMemorySnapshot(true));
+        }
+      }, timeoutMs),
     };
 
-    // Invoke the registered probe function (try/catch for safety)
+    pendingProbes.push(entry);
+
+    if (!shouldInvokeProbe) {
+      return;
+    }
+
+    // Invoke the registered probe function once for all coalesced waiters
     try {
       registeredProbe!();
     } catch (_e) {
-      // Probe failed - resolve immediately with empty stats
-      if (pendingProbe) {
-        clearTimeout(pendingProbe.timeoutId);
-        pendingProbe = null;
-      }
-      resolve({
-        mounted: true,
-        sampledAtMs: Date.now(),
-        usedJSHeapSizeBytes: null,
-        totalJSHeapSizeBytes: null,
-        jsHeapSizeLimitBytes: null,
-        canvasCount: 0,
-        canvasBitmapBytes: 0,
-        rawCandlesCount: 0,
-        snapshotCacheCount: 0,
-        domNodeCount: 0,
-        drawingCount: 0,
-        undoSnapshotCount: 0,
-        dpr: null,
-      });
+      // Probe failed - resolve all pending waiters immediately with empty stats
+      drainPendingProbes(createEmptyMemorySnapshot(true));
     }
   });
 }

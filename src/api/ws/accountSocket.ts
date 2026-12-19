@@ -133,6 +133,40 @@ import {
 // Hides secrets (tokens, passwords) before something is written to the log.
 import { redactDiagnosticValue } from '../../utils/securityRedaction';
 
+type LazyNetInfoState = {
+  isConnected?: boolean | null;
+  isInternetReachable?: boolean | null;
+};
+
+type LazyNetInfoModule = {
+  fetch?: () => Promise<LazyNetInfoState>;
+  addEventListener?: (listener: (state: LazyNetInfoState) => void) => () => void;
+};
+
+const loadNetInfoSafe = (): LazyNetInfoModule | null => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('@react-native-community/netinfo') as { default?: LazyNetInfoModule } & LazyNetInfoModule;
+    return mod?.default ?? mod ?? null;
+  } catch {
+    return null;
+  }
+};
+
+type LazyApiLatencyModule = {
+  isTimedFetchBackgroundSuspended?: () => boolean;
+  isTimedFetchOtaReloadQuiesced?: () => boolean;
+};
+
+const loadApiLatencySafe = (): LazyApiLatencyModule | null => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('../../utils/apiLatency') as LazyApiLatencyModule;
+  } catch {
+    return null;
+  }
+};
+
 // ----------------------------------------------------------------------------
 // SECTION 2: DEBUG LOGGING
 // The log notes of this socket are OFF by default. A developer can switch
@@ -496,6 +530,11 @@ class AccountWebSocketService {
   // It stops two connection attempts from running at the same time.
   private isResolvingSocketUrl = false;
 
+  // Lazy NetInfo listener waiting for connectivity to return after offline drops.
+  private netInfoUnsubscribe: (() => void) | null = null;
+  private netInfoSessionKey: string | null = null;
+  private isCheckingNetworkForReconnect = false;
+
   // The constructor is private so nobody can create a second object.
   private constructor() {}
 
@@ -540,6 +579,7 @@ class AccountWebSocketService {
 
     // Cancel a retry that may still be waiting from before.
     this.clearReconnectTimer();
+    this.clearNetInfoListener();
 
     // A socket session is stored and it is NOT the one wanted now (the user
     // switched account, broker or login session):
@@ -559,8 +599,8 @@ class AccountWebSocketService {
       this.teardownSocket(false);
     }
 
-    // The app is in the background: do not open now. Resume will do it.
-    if (this.isSuspended) return;
+    // The app is in the background or lifecycle-suspended: do not open now.
+    if (this.isLifecycleSuspended()) return;
 
     // Start connecting. "void" means we do not wait for the result here.
     void this.doConnect();
@@ -578,8 +618,9 @@ class AccountWebSocketService {
     // Forget the session of the socket.
     this.activeSession = null;
 
-    // Cancel a waiting retry.
+    // Cancel a waiting retry and any offline network listener.
     this.clearReconnectTimer();
+    this.clearNetInfoListener();
 
     // Empty the positions list, so the next account never sees these trades.
     usePositionsState.getState().clearPositions();
@@ -598,8 +639,9 @@ class AccountWebSocketService {
     // Mark the service as paused. Every callback checks this flag.
     this.isSuspended = true;
 
-    // Cancel a waiting retry.
+    // Cancel a waiting retry and any offline network listener.
     this.clearReconnectTimer();
+    this.clearNetInfoListener();
 
     // Close the socket only. The false below means: keep the account numbers
     // and the positions in the stores, so the screens still show the last
@@ -654,6 +696,7 @@ class AccountWebSocketService {
     // already open or opening. We must never create a second socket.
     if (
       this.isSuspended ||
+      this.isLifecycleSuspended() ||
       this.isResolvingSocketUrl ||
       this.ws?.readyState === WebSocket.OPEN ||
       this.ws?.readyState === WebSocket.CONNECTING
@@ -686,7 +729,7 @@ class AccountWebSocketService {
       // Only react if the app is on screen, the session is still the current
       // one and a connection is still wanted.
       if (
-        !this.isSuspended &&
+        !this.isLifecycleSuspended() &&
         isActiveBrokerSessionCurrent(session.identity) &&
         this.shouldReconnect
       ) {
@@ -708,12 +751,13 @@ class AccountWebSocketService {
     if (
       !this.shouldReconnect ||
       this.isSuspended ||
+      this.isLifecycleSuspended() ||
       !wsUrl ||
       !isActiveBrokerSessionCurrent(session.identity)
     ) {
-      // If a connection is still wanted and a usable session exists now,
-      // start again from the top for that session.
-      if (this.shouldReconnect && this.resolveSession()) {
+      // If a connection is still wanted, we are not suspended, and a usable
+      // session exists now, start again from the top for that session.
+      if (!this.isLifecycleSuspended() && this.shouldReconnect && this.resolveSession()) {
         void this.doConnect();
       }
 
@@ -750,8 +794,9 @@ class AccountWebSocketService {
         // The connection is ready.
         this.isConnected = true;
 
-        // It worked, so forget the earlier failed tries.
+        // It worked, so forget the earlier failed tries and any offline watcher.
         this.reconnectAttempts = 0;
+        this.clearNetInfoListener();
 
         // Start the ping timer that keeps the line alive.
         this.startHeartbeat(session);
@@ -966,19 +1011,11 @@ class AccountWebSocketService {
     if (this.isSuspended || AppState.currentState === 'background') {
       return true;
     }
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const apiLatency = require('../../utils/apiLatency') as {
-        isTimedFetchBackgroundSuspended?: () => boolean;
-        isTimedFetchOtaReloadQuiesced?: () => boolean;
-      };
-      return Boolean(
-        apiLatency?.isTimedFetchBackgroundSuspended?.() ||
-        apiLatency?.isTimedFetchOtaReloadQuiesced?.(),
-      );
-    } catch {
-      return false;
-    }
+    const apiLatency = loadApiLatencySafe();
+    return Boolean(
+      apiLatency?.isTimedFetchBackgroundSuspended?.() ||
+      apiLatency?.isTimedFetchOtaReloadQuiesced?.(),
+    );
   }
 
   private send(message: Record<string, unknown>): void {
@@ -996,13 +1033,20 @@ class AccountWebSocketService {
   // SECTION 7.7: RECONNECT AFTER A FAILURE
   // -------------------------------------------------------------------------
 
+  private getSessionKey(session: AccountWsSession): string {
+    return `${session.identity.brokerId}:${session.identity.accountLogin}:${session.identity.sessionEpoch}`;
+  }
+
   // Plans the next connection try after a failure.
   private attemptReconnect(session: AccountWsSession): void {
-    // Do nothing when no connection is wanted, the app is in the background,
-    // or the session is not the current one any more.
+    // Do nothing when no connection is wanted, the app is in the background /
+    // lifecycle-suspended, a retry or network probe is already waiting, or the
+    // session is not the current one any more.
     if (
       !this.shouldReconnect ||
-      this.isSuspended ||
+      this.isLifecycleSuspended() ||
+      this.reconnectTimer ||
+      this.isCheckingNetworkForReconnect ||
       !isActiveBrokerSessionCurrent(session.identity)
     ) {
       return;
@@ -1018,15 +1062,70 @@ class AccountWebSocketService {
       return;
     }
 
-    // All allowed tries are used up:
+    // All allowed burst tries are used up: attach a NetInfo online recovery
+    // listener so connectivity restoration automatically reconnects instead of
+    // staying permanently dead after 5 offline attempts.
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      // write a note for developers,
-      warnAccountWsDiagnostic('[Account WS] Max reconnect attempts reached. Giving up until next login.');
+      warnAccountWsDiagnostic('[Account WS] Max reconnect attempts reached; awaiting network recovery.');
+      if (!this.attachNetInfoReconnectListener(session)) {
+        this.shouldReconnect = false;
+      }
+      return;
+    }
 
-      // stop wanting a connection (a new connect request starts again),
-      this.shouldReconnect = false;
+    const netInfo = loadNetInfoSafe();
+    if (netInfo?.fetch) {
+      this.isCheckingNetworkForReconnect = true;
+      void netInfo
+        .fetch()
+        .then((network) => {
+          this.isCheckingNetworkForReconnect = false;
+          if (
+            !this.shouldReconnect ||
+            this.isLifecycleSuspended() ||
+            this.reconnectTimer ||
+            !isActiveBrokerSessionCurrent(session.identity)
+          ) {
+            return;
+          }
+          if (network?.isConnected === false) {
+            this.attachNetInfoReconnectListener(session);
+            return;
+          }
+          this.scheduleBackoffReconnect(session);
+        })
+        .catch(() => {
+          this.isCheckingNetworkForReconnect = false;
+          if (
+            !this.shouldReconnect ||
+            this.isLifecycleSuspended() ||
+            this.reconnectTimer ||
+            !isActiveBrokerSessionCurrent(session.identity)
+          ) {
+            return;
+          }
+          this.scheduleBackoffReconnect(session);
+        });
+      return;
+    }
 
-      // and leave.
+    this.scheduleBackoffReconnect(session);
+  }
+
+  private scheduleBackoffReconnect(session: AccountWsSession): void {
+    if (
+      !this.shouldReconnect ||
+      this.isLifecycleSuspended() ||
+      this.reconnectTimer ||
+      !isActiveBrokerSessionCurrent(session.identity)
+    ) {
+      return;
+    }
+
+    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+      if (!this.attachNetInfoReconnectListener(session)) {
+        this.shouldReconnect = false;
+      }
       return;
     }
 
@@ -1046,13 +1145,60 @@ class AccountWebSocketService {
     this.scheduleRetry(timeout, session);
   }
 
+  private attachNetInfoReconnectListener(session: AccountWsSession): boolean {
+    const nextSessionKey = this.getSessionKey(session);
+    if (this.netInfoUnsubscribe) {
+      if (this.netInfoSessionKey === nextSessionKey) {
+        return true;
+      }
+      this.clearNetInfoListener();
+    }
+
+    const netInfo = loadNetInfoSafe();
+    if (!netInfo?.addEventListener) {
+      return false;
+    }
+
+    this.netInfoSessionKey = nextSessionKey;
+    this.netInfoUnsubscribe = netInfo.addEventListener((nextNetwork) => {
+      if (
+        this.isLifecycleSuspended() ||
+        AppState.currentState !== 'active' ||
+        !this.shouldReconnect ||
+        nextNetwork?.isConnected !== true ||
+        !isActiveBrokerSessionCurrent(session.identity)
+      ) {
+        return;
+      }
+
+      this.clearNetInfoListener();
+      this.clearReconnectTimer();
+      this.reconnectAttempts = 0;
+      void this.doConnect();
+    });
+    return true;
+  }
+
+  private clearNetInfoListener(): void {
+    this.isCheckingNetworkForReconnect = false;
+    this.netInfoSessionKey = null;
+    if (this.netInfoUnsubscribe) {
+      try {
+        this.netInfoUnsubscribe();
+      } catch {
+        // Ignore cleanup errors.
+      }
+      this.netInfoUnsubscribe = null;
+    }
+  }
+
   // Starts the timer that connects again after the given wait.
   private scheduleRetry(timeoutMs: number, session: AccountWsSession): void {
     // Do nothing when no connection is wanted, the app is in the background,
     // a retry is already waiting, or the session is not current any more.
     if (
       !this.shouldReconnect ||
-      this.isSuspended ||
+      this.isLifecycleSuspended() ||
       this.reconnectTimer ||
       !isActiveBrokerSessionCurrent(session.identity)
     ) {
@@ -1064,9 +1210,9 @@ class AccountWebSocketService {
       // The timer has fired, so it is not waiting any more.
       this.reconnectTimer = null;
 
-      // Connect again unless the app went to the background or the session
-      // changed while we waited.
-      if (!this.isSuspended && isActiveBrokerSessionCurrent(session.identity)) {
+      // Connect again unless the app went to the background / lifecycle-suspended
+      // or the session changed while we waited.
+      if (!this.isLifecycleSuspended() && isActiveBrokerSessionCurrent(session.identity)) {
         void this.doConnect();
       }
     }, timeoutMs);
@@ -1096,6 +1242,17 @@ class AccountWebSocketService {
 
     // Start the repeating timer.
     this.heartbeatInterval = setInterval(() => {
+      // On transient iOS `inactive` (Face ID, notification banner, incoming call, Control Center),
+      // skip this single ping tick without permanently killing `this.heartbeatInterval`.
+      const apiLatency = loadApiLatencySafe();
+      const isHardSuspended =
+        this.isSuspended ||
+        AppState.currentState === 'background' ||
+        Boolean(apiLatency?.isTimedFetchOtaReloadQuiesced?.());
+      if (!isHardSuspended && Boolean(apiLatency?.isTimedFetchBackgroundSuspended?.())) {
+        return;
+      }
+
       // Never send heartbeat frames while background-suspended or OTA-quiesced.
       if (this.isLifecycleSuspended()) {
         this.stopHeartbeat();
@@ -1181,8 +1338,9 @@ class AccountWebSocketService {
     // that no connection is wanted and do nothing.
     this.isResolvingSocketUrl = false;
 
-    // Cancel a waiting retry.
+    // Cancel a waiting retry and any offline network listener.
     this.clearReconnectTimer();
+    this.clearNetInfoListener();
 
     // Close the socket quietly and keep the account numbers.
     this.teardownSocket(false);

@@ -504,3 +504,36 @@ test('stale closing server candle cannot overwrite fresher quote-driven active c
   assert.equal(candleMap.get(BUCKET)?.close, 1.0818);
   assert.equal(candleMap.get(BUCKET)?.closed, false);
 });
+
+// Accept an authoritative closing WS bar that omits `updateTime` even after intra-bar quote ticks advanced `lastQuoteTime`
+test('authoritative closing WS candle without updateTime is never dropped after intra-bar quote ticks', () => {
+  const candleMap = buildEmptyMap();
+  applyQuoteTickExtensionToCandleMap(
+    candleMap,
+    { price: 1.0818, time: BUCKET + 45, volume: 1 },
+    TIMEFRAME,
+    { historyCutoffTime: BUCKET - 60 },
+  );
+
+  const closingBarWithoutUpdateTime = applyLiveCandleToCandleMap(
+    candleMap,
+    {
+      time: BUCKET,
+      open: 1.0805,
+      high: 1.0822,
+      low: 1.0799,
+      close: 1.0819,
+      volume: 42,
+      closed: true,
+    },
+    TIMEFRAME,
+    { historyCutoffTime: BUCKET - 60 },
+  );
+
+  assert.equal(closingBarWithoutUpdateTime.ignored, false);
+  assert.equal(closingBarWithoutUpdateTime.changed, true);
+  assert.equal(candleMap.get(BUCKET)?.closed, true);
+  assert.equal(candleMap.get(BUCKET)?.close, 1.0819);
+  assert.equal(candleMap.get(BUCKET)?.volume, 42);
+  assert.equal(candleMap.get(BUCKET)?.lastUpdateTime, BUCKET + 45);
+});

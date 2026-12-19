@@ -262,6 +262,7 @@ export function buildBrokerDirectoryRows(
   entries?: readonly BrokerDirectoryEntry[],
 ): BrokerDirectoryRow[] {
   const rowsByBrokerId = new Map<string, BrokerDirectoryRow>();
+  const selectableBrokerKeys = new Set<string>();
 
   for (const entry of entries ?? []) {
     let row: BrokerDirectoryRow;
@@ -320,12 +321,24 @@ export function buildBrokerDirectoryRows(
       };
     }
 
-    // Deduplicate by lowercase broker ID, preferring a selectable row over an identity-only row.
+    // Key selectable rows by composite (brokerId, serverUrl) so multi-server brokers
+    // are preserved rather than silently collapsed, while still preferring validated
+    // selectable servers over identity-only placeholders for the same broker ID.
     const brokerKey = row.brokerId.trim().toLowerCase();
     if (!brokerKey) continue;
-    const existing = rowsByBrokerId.get(brokerKey);
-    if (!existing || (!existing.selectable && row.selectable)) {
-      rowsByBrokerId.set(brokerKey, row);
+    if (row.selectable) {
+      const serverKey = row.serverUrl.trim().toLowerCase();
+      const compositeKey = `${brokerKey}|${serverKey}`;
+      rowsByBrokerId.delete(`${brokerKey}|`);
+      selectableBrokerKeys.add(brokerKey);
+      if (!rowsByBrokerId.has(compositeKey)) {
+        rowsByBrokerId.set(compositeKey, row);
+      }
+    } else if (!selectableBrokerKeys.has(brokerKey)) {
+      const identityKey = `${brokerKey}|`;
+      if (!rowsByBrokerId.has(identityKey)) {
+        rowsByBrokerId.set(identityKey, row);
+      }
     }
   }
 

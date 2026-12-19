@@ -28,6 +28,7 @@ import {
   applyIosLoopbackConnectionCloseHeader,
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
+  subscribeTimedFetchLifecycle,
 } from '../../utils/apiLatency';
 import { resolveFullJitterBackoffMs } from './reconnectBackoff';
 
@@ -393,6 +394,7 @@ export class BinaryTradeEventSubscriber {
   private activeOrigin: string | null = null;
   private boundKey: string | null = null;
   private target: BinaryTradeEventStreamTarget | null = null;
+  private lifecycleUnsubscribe: (() => void) | null = null;
 
   public start(target: BinaryTradeEventStreamTarget): void {
     const origin = resolveLocalBridgeOrigin(target.apiBase);
@@ -429,6 +431,8 @@ export class BinaryTradeEventSubscriber {
       return;
     }
 
+    this.ensureLifecycleSubscription();
+
     if (this.boundKey !== nextKey) {
       this.boundKey = nextKey;
       if (!this.accountSubUnsupported) {
@@ -449,6 +453,7 @@ export class BinaryTradeEventSubscriber {
 
   public stop(unbindAccount = false): void {
     const previousOrigin = this.activeOrigin;
+    this.clearLifecycleSubscription();
     this.generation += 1;
     this.running = false;
     this.target = null;
@@ -486,6 +491,57 @@ export class BinaryTradeEventSubscriber {
     if (unbindAccount) {
       this.activeOrigin = null;
     }
+  }
+
+  private ensureLifecycleSubscription(): void {
+    if (this.lifecycleUnsubscribe) {
+      return;
+    }
+    this.lifecycleUnsubscribe = subscribeTimedFetchLifecycle(() => {
+      if (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced()) {
+        this.abortInFlightForLifecycleSuspension();
+      }
+    });
+  }
+
+  private clearLifecycleSubscription(): void {
+    if (this.lifecycleUnsubscribe) {
+      try {
+        this.lifecycleUnsubscribe();
+      } catch {
+        // Ignore lifecycle unsubscribe cleanup errors.
+      }
+      this.lifecycleUnsubscribe = null;
+    }
+  }
+
+  private abortInFlightForLifecycleSuspension(): void {
+    this.generation += 1;
+    this.running = false;
+    this.boundKey = null;
+
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
+    if (this.abortController) {
+      try {
+        this.abortController.abort();
+      } catch {
+        // Ignore abort cleanup errors.
+      }
+      this.abortController = null;
+    }
+
+    for (const subController of Array.from(this.accountSubControllers)) {
+      try {
+        subController.abort();
+      } catch {
+        // Ignore abort cleanup errors.
+      }
+    }
+    this.accountSubControllers.clear();
   }
 
   private restartStream(): void {
@@ -710,6 +766,11 @@ export class BinaryTradeEventSubscriber {
         this.reconnectAttempts += 1;
         this.reconnectTimer = setTimeout(() => {
           this.reconnectTimer = null;
+          if (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced()) {
+            this.running = false;
+            this.boundKey = null;
+            return;
+          }
           void this.connectLoop(runGen);
         }, delayMs);
       } else if (this.generation === runGen && (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced())) {

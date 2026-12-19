@@ -25,6 +25,7 @@ import test from 'node:test';
 import {
   getChartDrawingBucketKey,
   getChartDrawingLabels,
+  MAX_PERSISTED_CHART_DRAWINGS_PER_SYMBOL,
   sanitizePersistedChartDrawings,
 } from './drawingPersistence';
 
@@ -559,4 +560,25 @@ test('sanitizePersistedChartDrawings supports the added TradingView-style drawin
   assert.equal(drawings[13]?.ratios?.[1]?.visible, false);
   assert.equal(drawings[13]?.ratios?.[2]?.target, null);
   assert.equal(drawings[13]?.ratios?.[2]?.id, 'ratio_3');
+});
+
+test('sanitizePersistedChartDrawings caps drawings per symbol to prevent SQLite CursorWindow overflow', () => {
+  const oversized = Array.from({ length: MAX_PERSISTED_CHART_DRAWINGS_PER_SYMBOL + 35 }, (_, idx) => ({
+    id: `tline_${idx + 1}`,
+    kind: 'trendline',
+    label: `Trend ${idx + 1}`,
+    points: [
+      { time: 1710000000 + idx * 60, price: 1.1 + idx * 0.0001 },
+      { time: 1710003600 + idx * 60, price: 1.12 + idx * 0.0001 },
+    ],
+  }));
+
+  const capped = sanitizePersistedChartDrawings(oversized);
+  assert.equal(capped.length, MAX_PERSISTED_CHART_DRAWINGS_PER_SYMBOL);
+  assert.equal(capped[0]?.id, 'tline_36', 'oldest drawings should be dropped first');
+  assert.equal(
+    capped[capped.length - 1]?.id,
+    `tline_${MAX_PERSISTED_CHART_DRAWINGS_PER_SYMBOL + 35}`,
+    'newest drawings should be retained',
+  );
 });

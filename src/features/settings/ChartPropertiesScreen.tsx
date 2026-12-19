@@ -585,12 +585,11 @@ export function ChartPropertiesScreen({
 
   const colorEditorOpen = activeColorKey !== null;
 
-  // A hosted destination exists only after the user selects it and mounts
-  // behind Chart Preferences for its first layout. Prime the direct quote
-  // during that hidden layout so cached/live Bid is ready on the first visible
-  // frame; routed opens use navigation focus. Keep quote renders paused while
-  // the color editor is handling gestures.
-  const quoteActive = (hosted || navigationFocused) && !colorEditorOpen;
+  // Gate live quote subscriptions strictly on active screen visibility
+  // (`hosted ? hostedActive : navigationFocused`) so blurred hosted previews
+  // never leak active quote subscriptions, and keep quotes paused while the
+  // color editor is handling gestures.
+  const quoteActive = isScreenFocused && !colorEditorOpen;
   const previewActive = previewContentReady && isScreenFocused && !colorEditorOpen;
 
   // Reset the back-navigation lock whenever this screen becomes focused again, and

@@ -110,24 +110,41 @@ export async function probeSelectedBrokerHealth(
   try {
     const response = await requester(healthUrl);
     const available = await confirmBrokerSignInAvailability(serverUrl, response, requester);
-    if (available && requester === requestSelectedBrokerHealth) {
-      selectedBrokerHealthCache.set(healthUrl, Date.now() + SELECTED_BROKER_HEALTH_CACHE_TTL_MS);
+    if (requester === requestSelectedBrokerHealth) {
+      if (available) {
+        selectedBrokerHealthCache.set(healthUrl, Date.now() + SELECTED_BROKER_HEALTH_CACHE_TTL_MS);
+      } else {
+        // Never negative-cache transient unavailability so immediate retry/tap recovers cleanly.
+        selectedBrokerHealthCache.delete(healthUrl);
+      }
     }
 
     return available;
   } catch (firstError) {
-    if (!isHealthProbeTimeout(firstError)) return false;
+    if (!isHealthProbeTimeout(firstError)) {
+      if (requester === requestSelectedBrokerHealth) {
+        selectedBrokerHealthCache.delete(healthUrl);
+      }
+      return false;
+    }
   }
 
   try {
     const response = await requester(healthUrl);
     const available = await confirmBrokerSignInAvailability(serverUrl, response, requester);
-    if (available && requester === requestSelectedBrokerHealth) {
-      selectedBrokerHealthCache.set(healthUrl, Date.now() + SELECTED_BROKER_HEALTH_CACHE_TTL_MS);
+    if (requester === requestSelectedBrokerHealth) {
+      if (available) {
+        selectedBrokerHealthCache.set(healthUrl, Date.now() + SELECTED_BROKER_HEALTH_CACHE_TTL_MS);
+      } else {
+        selectedBrokerHealthCache.delete(healthUrl);
+      }
     }
 
     return available;
   } catch {
+    if (requester === requestSelectedBrokerHealth) {
+      selectedBrokerHealthCache.delete(healthUrl);
+    }
     return false;
   }
 }

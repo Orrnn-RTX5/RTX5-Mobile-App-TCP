@@ -17,10 +17,29 @@
 
 import type { JournalLogEntry } from './journalModel';
 import { registerMemoryPressureListener } from '../../../../utils/memoryPressure';
+import { getMemoryBudgetScale } from '../../../../utils/devicePerformanceTier';
 
 // Safety caps keeping cached filter responses bounded in memory.
 export const JOURNAL_CACHE_MAX_ENTRIES = 8;
 export const JOURNAL_CACHE_MAX_ROWS = 4_000;
+
+const getEffectiveJournalMaxEntries = (): number => {
+  const scale = getMemoryBudgetScale();
+  if (scale >= 1) return JOURNAL_CACHE_MAX_ENTRIES;
+  return Math.min(
+    JOURNAL_CACHE_MAX_ENTRIES,
+    Math.max(2, Math.round(JOURNAL_CACHE_MAX_ENTRIES * scale)),
+  );
+};
+
+const getEffectiveJournalMaxRows = (): number => {
+  const scale = getMemoryBudgetScale();
+  if (scale >= 1) return JOURNAL_CACHE_MAX_ROWS;
+  return Math.min(
+    JOURNAL_CACHE_MAX_ROWS,
+    Math.max(1_000, Math.round(JOURNAL_CACHE_MAX_ROWS * scale)),
+  );
+};
 
 type TrackedJournalCacheHandle = {
   clear: () => void;
@@ -89,13 +108,15 @@ export function createJournalResultCache() {
 
       // The active screen still renders the full response; only optional cached
       // copies are bounded. Never truncate journal results to fit the cache.
-      if (rows.length > JOURNAL_CACHE_MAX_ROWS) {
+      const maxEntries = getEffectiveJournalMaxEntries();
+      const maxRows = getEffectiveJournalMaxRows();
+      if (rows.length > maxRows) {
         if (entries.size === 0) activeJournalCaches.delete(cache);
         return;
       }
       entries.set(key, rows);
       rowCount += rows.length;
-      while (entries.size > JOURNAL_CACHE_MAX_ENTRIES || rowCount > JOURNAL_CACHE_MAX_ROWS) {
+      while (entries.size > maxEntries || rowCount > maxRows) {
         remove(entries.keys().next().value!);
       }
       if (entries.size > 0) {

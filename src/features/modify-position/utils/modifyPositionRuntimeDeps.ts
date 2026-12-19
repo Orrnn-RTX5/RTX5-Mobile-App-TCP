@@ -7,7 +7,16 @@
 import { unstable_batchedUpdates } from 'react-native';
 import type { QueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../api/apiClient';
+import { assertActiveExistingPositionSltpAllowed } from '../../../api/sltpCapabilityGuard';
 import { createTradingApiError } from '../../../api/tradingErrors';
+import { assertLiveOrdersAllowed } from '../../bar-replay/liveOrderGuard';
+import {
+  recordModifyPositionGatewayLatency,
+  recordModifyPositionJournalFailure,
+  recordModifyPositionJournalRequest,
+  recordModifyPositionJournalSuccess,
+} from '../../../state/terminalJournalState';
+import { getApiLatencyNow } from '../../../utils/apiLatency';
 import { getCachedInstrumentMeta } from '../../../api/instrumentMeta';
 import { positionsApi, type ClosePositionResponse } from '../../../api/positions';
 import { placeMarketOrder as placeMarketOrderApi } from '../../../api/orders/placeMarketOrder';
@@ -212,26 +221,56 @@ export function createProductionModifyPositionDeps(options: {
 
     modifyPosition: async (ticketId, payload, symbol) => {
       if (payload.comment !== undefined) {
-        // The SL/TP-only fast lane cannot carry a comment, so a comment change
-        // goes through the REST modify endpoint with the changed fields only.
-        const response = await apiClient(`/positions/${ticketId}`, {
-          method: 'PUT',
-          headers: {
-            accept: 'application/json',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            ...(payload.price_sl !== undefined ? { price_sl: payload.price_sl } : {}),
-            ...(payload.price_tp !== undefined ? { price_tp: payload.price_tp } : {}),
-            comment: payload.comment,
-          }),
-          replayAfterAuthRefresh: false,
-        });
-        if (!response.ok) {
-          const body = await response.json().catch(() => ({}));
-          throw createTradingApiError(response.status, body);
+        // Defense in depth: enforce bar-replay kill-switch, SL/TP capability gate,
+        // and Terminal Journal recording on comment-bearing REST modify calls too.
+        assertLiveOrdersAllowed('positions:modifyPosition');
+        assertActiveExistingPositionSltpAllowed();
+        const requestPayload = {
+          ...(payload.price_sl !== undefined ? { price_sl: payload.price_sl } : {}),
+          ...(payload.price_tp !== undefined ? { price_tp: payload.price_tp } : {}),
+          comment: payload.comment,
+        };
+        const ticketKey = String(ticketId);
+        recordModifyPositionJournalRequest(ticketKey, requestPayload);
+        let failureRecorded = false;
+        const sentAtMs = getApiLatencyNow();
+
+        try {
+          // The SL/TP-only fast lane cannot carry a comment, so a comment change
+          // goes through the REST modify endpoint with the changed fields only.
+          const response = await apiClient(`/positions/${ticketId}`, {
+            method: 'PUT',
+            headers: {
+              accept: 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(requestPayload),
+            replayAfterAuthRefresh: false,
+          });
+          recordModifyPositionGatewayLatency(ticketKey, getApiLatencyNow() - sentAtMs);
+          if (!response.ok) {
+            const body = await response.json().catch(() => ({}));
+            const error = createTradingApiError(response.status, body);
+            failureRecorded = true;
+            recordModifyPositionJournalFailure(ticketKey, requestPayload, error);
+            throw error;
+          }
+          const ackBody =
+            typeof response.clone === 'function'
+              ? await response.clone().json().catch(() => undefined)
+              : undefined;
+          recordModifyPositionJournalSuccess(
+            ticketKey,
+            requestPayload,
+            ackBody && typeof ackBody === 'object' ? ackBody : undefined,
+          );
+          return response;
+        } catch (error) {
+          if (!failureRecorded) {
+            recordModifyPositionJournalFailure(ticketKey, requestPayload, error);
+          }
+          throw error;
         }
-        return response;
       }
 
       // Protection-only change: binary fast lane first, REST fallback inside.

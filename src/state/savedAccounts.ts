@@ -213,6 +213,25 @@ const normalizeSavedAccountSnapshot = (value: unknown): SavedAccountSnapshot | u
   };
 };
 
+// True when two saved-account financial snapshots contain identical values.
+export const areSavedAccountSnapshotsEqual = (
+  left: SavedAccountSnapshot | undefined,
+  right: SavedAccountSnapshot | undefined,
+): boolean => {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.balance === right.balance
+    && left.equity === right.equity
+    && left.freeMargin === right.freeMargin
+    && left.leverage === right.leverage
+    && left.floatingPnl === right.floatingPnl
+    && left.openPositions === right.openPositions
+    && left.currency === right.currency
+    && left.updatedAt === right.updatedAt
+  );
+};
+
 // Validates and normalizes a single persisted `SavedAccount` record, returning `null` if missing `login` or `brokerId`.
 const normalizeSavedAccount = (value: unknown): SavedAccount | null => {
   const account = asRecord(value);
@@ -470,14 +489,11 @@ export const useSavedAccounts = create<SavedAccountsState>()(
         const existingBeforeUpdate = get().accounts.find(
           (a) => buildAccountEnvironmentKey(a.brokerId, a.login) === accountKey,
         );
+        let didChange = false;
 
         set((state) => {
           const existing = state.accounts.find(
             (a) => buildAccountEnvironmentKey(a.brokerId, a.login) === accountKey,
-          );
-
-          const others = state.accounts.filter(
-            (a) => buildAccountEnvironmentKey(a.brokerId, a.login) !== accountKey,
           );
 
           // hasCredentials should never regress from true → false on a
@@ -514,8 +530,40 @@ export const useSavedAccounts = create<SavedAccountsState>()(
               || (existing ? existing.hasCredentials : savedCredentialKeys.has(accountKey)),
           };
 
+          // Structural no-op guard: if every effective field matches the existing entry
+          // and no explicit LRU promotion (`lastUsedAt` bump) is requested, return the
+          // exact same `state` reference so Zustand skips subscriber notifications and
+          // prevents render/effect update loops (Sentry #7906493559).
+          if (
+            existing
+            && existing.login === merged.login
+            && existing.name === merged.name
+            && existing.brokerId === merged.brokerId
+            && existing.server === merged.server
+            && (existing.serverUrl ?? '') === (merged.serverUrl ?? '')
+            && (existing.logoUrl ?? '') === (merged.logoUrl ?? '')
+            && existing.accountType === merged.accountType
+            && existing.accountEnvironmentSource === merged.accountEnvironmentSource
+            && (existing.rawGroup ?? '') === (merged.rawGroup ?? '')
+            && existing.hasCredentials === merged.hasCredentials
+            && existing.lastUsedAt === merged.lastUsedAt
+            && areSavedAccountSnapshotsEqual(existing.snapshot, merged.snapshot)
+            && (state.accounts[0] === existing || account.lastUsedAt === existing.lastUsedAt)
+          ) {
+            return state;
+          }
+
+          didChange = true;
+          const others = state.accounts.filter(
+            (a) => buildAccountEnvironmentKey(a.brokerId, a.login) !== accountKey,
+          );
+
           return { accounts: capSavedAccountsLru([merged, ...others]) };
         });
+
+        if (!didChange) {
+          return;
+        }
 
         // Record an informational or success entry in the local terminal journal.
         recordAccountJournalEvent(

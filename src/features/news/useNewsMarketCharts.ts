@@ -9,7 +9,10 @@
  */
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { subscribeActiveBrokerSession } from '../../state/activeBrokerSession';
+import { subscribePublicBrokerContext } from '../../state/publicBrokerContext';
 import { appQueryClient } from '../../state/providers/AppProviders';
+import { subscribeTcpBrokerSwitch } from '../../state/tcpBrokerSwitchEvents';
 import { useTradingState } from '../../state/tradingState';
 import {
   isLowBandwidthNetwork,
@@ -19,6 +22,7 @@ import {
 import {
   buildNewsChartSeries,
   buildNewsInstrumentIndex,
+  clearNewsMarketChartCaches,
   fetchNewsBrokerInstruments,
   fetchNewsSymbolCandles,
   getCachedNewsChartSeries,
@@ -94,11 +98,37 @@ export function useNewsMarketCharts({
     Record<string, NewsChartSeries>
   >({});
   const [storeSymbolVersion, setStoreSymbolVersion] = useState(0);
+  const [brokerRevision, setBrokerRevision] = useState(0);
   const skipSpeculativeNetwork = useSyncExternalStore(
     subscribeNetworkQuality,
     shouldSkipSpeculativeNewsNetwork,
     shouldSkipSpeculativeNewsNetwork,
   );
+
+  // Clear local and shared chart caches whenever the active broker changes so
+  // stale candles from the previous broker never leak into the new broker's news cards.
+  useEffect(() => {
+    const resetForBrokerSwitch = () => {
+      clearNewsMarketChartCaches();
+      setRemoteInstruments([]);
+      setFetchedSeriesBySymbol({});
+      setBrokerRevision((revision) => revision + 1);
+    };
+
+    const unsubscribeSession = subscribeActiveBrokerSession((event) => {
+      if (event.type === 'activated' || event.type === 'transition') {
+        resetForBrokerSwitch();
+      }
+    });
+    const unsubscribePublic = subscribePublicBrokerContext(resetForBrokerSwitch);
+    const unsubscribeTcpBridge = subscribeTcpBrokerSwitch(resetForBrokerSwitch);
+
+    return () => {
+      unsubscribeSession();
+      unsubscribePublic();
+      unsubscribeTcpBridge();
+    };
+  }, []);
 
   // Subscribe only to symbol-inventory count changes while News is actively visible;
   // throttled so high-frequency trading-store mutations do not scan both maps per tick.
@@ -169,7 +199,7 @@ export function useNewsMarketCharts({
     return () => {
       controller.abort();
     };
-  }, [active, enabled, skipSpeculativeNetwork]);
+  }, [active, brokerRevision, enabled, skipSpeculativeNetwork]);
 
   // Combine live broker instruments with cached query catalog and live quote/candle symbols already in memory.
   const instruments = useMemo<NewsBrokerInstrument[]>(() => {
@@ -206,7 +236,7 @@ export function useNewsMarketCharts({
     }
 
     return merged;
-  }, [active, enabled, remoteInstruments, storeSymbolVersion]);
+  }, [active, brokerRevision, enabled, remoteInstruments, storeSymbolVersion]);
 
   // Build the broker instrument index once per `instruments` change (O(instruments)),
   // avoiding per-article map rebuilds and O(items * instruments) scans during render.
@@ -368,7 +398,7 @@ export function useNewsMarketCharts({
       }
       controller.abort();
     };
-  }, [active, enabled, skipSpeculativeNetwork, symbolListKey]);
+  }, [active, brokerRevision, enabled, skipSpeculativeNetwork, symbolListKey]);
 
   // Produce a stable `itemId -> NewsChartSeries` map containing strictly real series.
   const seriesByItemId = useMemo<ReadonlyMap<number, NewsChartSeries>>(() => {

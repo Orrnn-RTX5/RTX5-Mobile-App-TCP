@@ -147,6 +147,7 @@ import {
 } from '../chart/chartSurfacePrewarmController';
 import { candleMemoryCache } from '../../domain/candles/stream/candleMemoryCache';
 import {
+  hasConfirmedHighRamDevice,
   shouldConserveDeviceMemory,
   subscribeDeviceMemoryConservation,
 } from '../../utils/devicePerformanceTier';
@@ -1601,14 +1602,14 @@ const QuoteCard = React.memo(function QuoteCard({
               />
             </View>
 
-            {/* The bid price, shrunk to fit if needed (88pt column fits short prices natively;
-                engage CoreText shrinking on iOS for 7+ char prices or narrow stacked/zoomed rows). */}
+            {/* The bid price, shrunk to fit if needed (88pt column fits normal 7-9 char forex/gold
+                quotes natively; engage CoreText shrinking on iOS only for > 9 chars or zoomed/stacked rows). */}
             <Text
               style={[sc.priceValue, { color: bidColor }]}
               numberOfLines={1}
               adjustsFontSizeToFit={
                 shouldAdjustFontSize ||
-                (!noData && bidText.length > 6)
+                (!noData && bidText.length > 9)
               }
               minimumFontScale={0.78}
               maxFontSizeMultiplier={1.3}
@@ -1623,7 +1624,7 @@ const QuoteCard = React.memo(function QuoteCard({
                 numberOfLines={1}
                 adjustsFontSizeToFit={
                   shouldAdjustFontSize ||
-                  lowText.length > 6
+                  lowText.length > 9
                 }
                 minimumFontScale={0.78}
                 maxFontSizeMultiplier={1.3}
@@ -1651,7 +1652,7 @@ const QuoteCard = React.memo(function QuoteCard({
               numberOfLines={1}
               adjustsFontSizeToFit={
                 shouldAdjustFontSize ||
-                (!noData && askText.length > 6)
+                (!noData && askText.length > 9)
               }
               minimumFontScale={0.78}
               maxFontSizeMultiplier={1.3}
@@ -1666,7 +1667,7 @@ const QuoteCard = React.memo(function QuoteCard({
                 numberOfLines={1}
                 adjustsFontSizeToFit={
                   shouldAdjustFontSize ||
-                  highText.length > 6
+                  highText.length > 9
                 }
                 minimumFontScale={0.78}
                 maxFontSizeMultiplier={1.3}
@@ -3109,19 +3110,39 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
     quotesAddSymbolHostController.getSnapshot,
   );
 
-  // Becomes true once the hidden screen has been drawn in advance on non-constrained devices.
+  // Becomes true once the hidden screen has been drawn in advance on confirmed high-RAM devices.
   const [prewarmed, setPrewarmed] = useState(false);
   const active = snapshot.visible;
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+  const confirmedHighRam = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    hasConfirmedHighRamDevice,
+    hasConfirmedHighRamDevice,
+  );
 
-  // Draw the hidden screen once during idle on devices with headroom; skip prewarming when
-  // conserving device memory so low-RAM hardware mounts AddSymbolModal strictly on demand.
+  // Draw the hidden screen once during idle on devices with confirmed RAM headroom; skip prewarming
+  // when conserving device memory or before RAM is confirmed so low-RAM hardware mounts strictly on demand.
   useEffect(() => {
     if (prewarmed || shouldConserveDeviceMemory()) return undefined;
+    if (conserveMemory || !confirmedHighRam || !hasConfirmedHighRamDevice()) return undefined;
 
     return scheduleIdleWork(() => {
+      if (shouldConserveDeviceMemory() || !hasConfirmedHighRamDevice()) return;
       setPrewarmed(true);
     }, { delayMs: 320 });
-  }, [prewarmed]);
+  }, [confirmedHighRam, conserveMemory, prewarmed]);
+
+  // If memory conservation activates later (e.g. OS memoryWarning or async <= 4 GB probe) while hidden,
+  // immediately unmount the hidden prewarmed AddSymbolModal tree.
+  useEffect(() => {
+    if (conserveMemory && prewarmed && !active) {
+      setPrewarmed(false);
+    }
+  }, [active, conserveMemory, prewarmed]);
 
   // Release the hidden prewarmed AddSymbolModal React tree under OS memory pressure or backgrounding.
   useEffect(() => registerMemoryPressureListener((reason) => {
@@ -3492,7 +3513,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     shouldConserveDeviceMemory,
     shouldConserveDeviceMemory,
   );
-  const androidLowMemoryListThrottling = Platform.OS === 'android' && conserveMemory;
+  const lowMemoryListThrottling = conserveMemory;
   const {
     animatedFullscreenBackground,
     animatedCardBackground: themedCardBackground,
@@ -4763,8 +4784,11 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       // but only after the dedicated sheet has visibly settled.
       if (prefetchChartHistory) {
         const { chartTimeframe } = useUserPreferences.getState(); const targetSymbol = quoteFeedSymbolByDisplay.get(sym) ?? sym;
-        preloadMountedSidebarTab('/chart');
-        requestChartSurfacePrewarm({ symbol: targetSymbol, timeframe: chartTimeframe });
+        const allowSpeculativePrewarm = !shouldConserveDeviceMemory() && hasConfirmedHighRamDevice();
+        if (allowSpeculativePrewarm) {
+          preloadMountedSidebarTab('/chart');
+          requestChartSurfacePrewarm({ symbol: targetSymbol, timeframe: chartTimeframe });
+        }
         const chartPrefetchPromise = prefetchChartSelectionHistory(targetSymbol, chartTimeframe);
         void chartPrefetchPromise.then((count) => {
           if (count > 0) {
@@ -4776,10 +4800,12 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       // Get the order ticket, quote info placeholders, and Properties module/spec ready for this symbol.
       prepareOrderTicketLaunch(sym, 'quotes');
       prepareQuoteInfoLaunch(sym);
-      void preloadDeferredRouteModule(
-        SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY,
-        loadSymbolPropertiesScreenRoute,
-      );
+      if (!shouldConserveDeviceMemory() && hasConfirmedHighRamDevice()) {
+        void preloadDeferredRouteModule(
+          SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY,
+          loadSymbolPropertiesScreenRoute,
+        );
+      }
       prefetchSymbolSpecification(sym);
     };
 
@@ -5402,11 +5428,11 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             viewabilityConfig={QUOTE_ROW_VIEWABILITY_CONFIG}
             onViewableItemsChanged={handleViewableQuoteRowsChanged}
 
-            // Draw bounded batches per cycle (throttled further on low-RAM Android to avoid starving
-            // UI touch dispatch) and keep windowSize constant across tab switches to avoid remount churn.
-            maxToRenderPerBatch={Platform.OS === 'ios' ? 6 : (androidLowMemoryListThrottling ? 4 : 8)}
-            updateCellsBatchingPeriod={androidLowMemoryListThrottling ? 50 : 16}
-            windowSize={androidLowMemoryListThrottling ? 3 : 5}
+            // Draw bounded batches per cycle (throttled further on low-RAM iOS and Android to avoid
+            // starving UI touch dispatch or ballooning cell memory).
+            maxToRenderPerBatch={lowMemoryListThrottling ? 4 : (Platform.OS === 'ios' ? 6 : 8)}
+            updateCellsBatchingPeriod={lowMemoryListThrottling ? 50 : 16}
+            windowSize={lowMemoryListThrottling ? (isScreenFocused ? 3 : 1) : 5}
 
             // Shown when the list has no rows: the grey loading rows during the first load,
             // otherwise a message card.

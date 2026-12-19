@@ -43,7 +43,14 @@ test('iOS transient inactive lifecycle and gesture/modal lockups are fixed', () 
   // 5. iOS Liquid Glass Tab Bar resets gestures on suspend, clears scroll pause, and avoids 5s same-tab lock
   assert.match(tabBarSource, /registerInteractionLifecycleHandler\(\(phase\) => \{/);
   assert.match(tabBarSource, /forceClearIosScrollPause\(\);/);
-  assert.match(tabBarSource, /if \(index !== stateIndexRef\.current\) \{\s*showFastTabVisual\(/);
+  assert.match(
+    tabBarSource,
+    /const visualRevision =\s*index !== stateIndexRef\.current\s*\?\s*showFastTabVisual\(/,
+  );
+  assert.match(
+    tabBarSource,
+    /if \(event\.defaultPrevented\) \{[\s\S]*clearFastTabVisual\(visualRevision \?\? undefined\);/,
+  );
   assert.match(tabBarSource, /onPanResponderTerminationRequest:\s*\(\)\s*=>\s*!isScrubbingRef\.current/);
 
   // 6. TradePositionRow runs horizontal swipe on unified UI-thread RNGH worklet (zero JS-thread move reads) & settles cleanly on suspend

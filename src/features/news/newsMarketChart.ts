@@ -10,7 +10,12 @@
  *   when live candles are unavailable so the UI never renders fabricated charts.
  */
 
-import { captureActiveBrokerSession } from '../../state/activeBrokerSession';
+import {
+  captureActiveBrokerSession,
+  subscribeActiveBrokerSession,
+} from '../../state/activeBrokerSession';
+import { subscribePublicBrokerContext } from '../../state/publicBrokerContext';
+import { subscribeTcpBrokerSwitch } from '../../state/tcpBrokerSwitchEvents';
 import {
   deriveSymbolCurrencies,
   isNewsAbortError,
@@ -20,6 +25,7 @@ import {
 } from './newsService';
 import type { NewsItem } from './types';
 import { registerMemoryPressureListener } from '../../utils/memoryPressure';
+import { getMemoryBudgetScale, shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
 
 export interface NewsChartCandle {
   time: number;
@@ -544,14 +550,22 @@ function buildRequestHeaders(
   return headers;
 }
 
+type FetchJsonResult =
+  | { ok: true; data: unknown }
+  | { ok: false; transient: boolean; status?: number };
+
+function isTransientHttpStatus(status: number): boolean {
+  return status === 401 || status === 408 || status === 429 || status >= 500;
+}
+
 async function fetchJsonWithTimeout(
   url: string,
   headers: Record<string, string>,
   signal: AbortSignal | undefined,
   fetchImpl: typeof fetch,
   timeoutMs: number,
-): Promise<unknown | null> {
-  if (signal?.aborted) return null;
+): Promise<FetchJsonResult> {
+  if (signal?.aborted) return { ok: false, transient: true };
 
   const controller = new AbortController();
   const onAbort = () => controller.abort();
@@ -567,11 +581,19 @@ async function fetchJsonWithTimeout(
       credentials: 'omit',
       signal: controller.signal,
     });
-    if (!response.ok) return null;
-    return await response.json();
+    if (!response.ok) {
+      return {
+        ok: false,
+        transient: isTransientHttpStatus(response.status),
+        status: response.status,
+      };
+    }
+    return { ok: true, data: await response.json() };
   } catch (error) {
-    if (signal?.aborted || isNewsAbortError(error)) return null;
-    return null;
+    if (signal?.aborted || isNewsAbortError(error)) {
+      return { ok: false, transient: true };
+    }
+    return { ok: false, transient: true };
   } finally {
     clearTimeout(timer);
     if (signal) {
@@ -581,8 +603,13 @@ async function fetchJsonWithTimeout(
 }
 
 function trimCandleCacheIfNeeded(): void {
-  if (candleSeriesCache.size <= MAX_CACHED_CANDLE_SERIES) return;
-  const excess = candleSeriesCache.size - MAX_CACHED_CANDLE_SERIES;
+  const scale = getMemoryBudgetScale();
+  const maxEntries =
+    scale >= 1
+      ? MAX_CACHED_CANDLE_SERIES
+      : Math.min(MAX_CACHED_CANDLE_SERIES, Math.max(12, Math.round(MAX_CACHED_CANDLE_SERIES * scale)));
+  if (candleSeriesCache.size <= maxEntries) return;
+  const excess = candleSeriesCache.size - maxEntries;
   let removed = 0;
   for (const key of candleSeriesCache.keys()) {
     candleSeriesCache.delete(key);
@@ -615,14 +642,14 @@ export async function fetchNewsBrokerInstruments(
   const headers = buildRequestHeaders(ctx);
 
   const task = (async () => {
-    const payload = await fetchJsonWithTimeout(
+    const result = await fetchJsonWithTimeout(
       `${ctx.apiRootBaseUrl}/api/v2/instruments`,
       headers,
       signal,
       fetchImpl,
       timeoutMs,
     );
-    const normalized = normalizeNewsBrokerInstruments(payload);
+    const normalized = result.ok ? normalizeNewsBrokerInstruments(result.data) : [];
     if (normalized.length > 0) {
       instrumentCatalogCache.set(cacheKey, {
         value: normalized,
@@ -689,31 +716,44 @@ export async function fetchNewsSymbolCandles(
   const encoded = encodeURIComponent(symbol);
 
   const task = (async () => {
-    const v2Payload = await fetchJsonWithTimeout(
+    let hadTransientError = false;
+    const v2Result = await fetchJsonWithTimeout(
       `${ctx.apiRootBaseUrl}/api/v2/candles/${encoded}?timeframe=H1&limit=${NEWS_CHART_CANDLE_LIMIT}`,
       headers,
       signal,
       fetchImpl,
       timeoutMs,
     );
-    let candles = normalizeNewsChartCandles(v2Payload, NEWS_CHART_CANDLE_LIMIT);
+    if (!v2Result.ok && v2Result.transient) {
+      hadTransientError = true;
+    }
+    let candles = v2Result.ok
+      ? normalizeNewsChartCandles(v2Result.data, NEWS_CHART_CANDLE_LIMIT)
+      : [];
 
     if (candles.length < 2 && !signal?.aborted) {
-      const v1Payload = await fetchJsonWithTimeout(
+      const v1Result = await fetchJsonWithTimeout(
         `${ctx.apiRootBaseUrl}/api/v1/candles?symbol=${encoded}&tf=1h&limit=${NEWS_CHART_CANDLE_LIMIT}`,
         headers,
         signal,
         fetchImpl,
         timeoutMs,
       );
-      const v1Candles = normalizeNewsChartCandles(v1Payload, NEWS_CHART_CANDLE_LIMIT);
+      if (!v1Result.ok && v1Result.transient) {
+        hadTransientError = true;
+      }
+      const v1Candles = v1Result.ok
+        ? normalizeNewsChartCandles(v1Result.data, NEWS_CHART_CANDLE_LIMIT)
+        : [];
       if (v1Candles.length > candles.length) {
         candles = v1Candles;
       }
     }
 
     const series = buildNewsChartSeries(symbol, candles);
-    if (!signal?.aborted) {
+    // Never negative-cache transient HTTP 401/408/429/5xx, timeout, or network errors as null
+    // for 5 minutes so retries and re-focuses recover immediately.
+    if (!signal?.aborted && (series !== null || !hadTransientError)) {
       candleSeriesCache.set(cacheKey, {
         value: series,
         fetchedAt: Date.now(),
@@ -752,12 +792,44 @@ export function getNewsMarketChartCacheStats(): {
   };
 }
 
-// Register memory pressure listener to trim news chart caches on memory warnings or manual trims.
+// Register memory pressure listener to trim news chart caches on memory warnings,
+// manual trims, or backgrounding when memory conservation is active.
 registerMemoryPressureListener((reason) => {
-  if (reason === 'memoryWarning' || reason === 'manual') {
+  if (
+    instrumentCatalogCache.size === 0 &&
+    instrumentCatalogInFlight.size === 0 &&
+    candleSeriesCache.size === 0 &&
+    candleSeriesInFlight.size === 0
+  ) {
+    return;
+  }
+  if (
+    reason === 'memoryWarning' ||
+    reason === 'manual' ||
+    (reason === 'background' && shouldConserveDeviceMemory())
+  ) {
     instrumentCatalogCache.clear();
     instrumentCatalogInFlight.clear();
     candleSeriesCache.clear();
     candleSeriesInFlight.clear();
   }
 });
+
+// Clear cached instruments and candles immediately whenever the active broker
+// session, guest broker context, or TCP bridge target changes to prevent
+// cross-broker stale candle leakage.
+try {
+  subscribeActiveBrokerSession((event) => {
+    if (event.type === 'activated' || event.type === 'transition') {
+      clearNewsMarketChartCaches();
+    }
+  });
+  subscribePublicBrokerContext(() => {
+    clearNewsMarketChartCaches();
+  });
+  subscribeTcpBrokerSwitch(() => {
+    clearNewsMarketChartCaches();
+  });
+} catch {
+  // Ignore in stripped unit-test sandboxes without broker session subscriptions.
+}

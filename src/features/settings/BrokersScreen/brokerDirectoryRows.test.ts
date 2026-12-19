@@ -262,3 +262,43 @@ test('shared broker ordering pins MetaQuotes then sorts names', () => {
     ['MetaQuotes Ltd.', 'Alpha Broker', 'Zeta Broker'],
   );
 });
+
+// Check that multi-server brokers sharing a broker_id with distinct server_url values are preserved
+test('composite (brokerId, serverUrl) key preserves distinct servers for multi-server brokers', () => {
+  const parsed = parseBrokerDirectoryListingPayload({
+    schema_version: 'broker-directory.rich.v1',
+    brokers: [
+      {
+        ...richDirectoryRecord(),
+        id: 101,
+        broker_id: 'multi-srv',
+        broker_name: 'Multi Broker EU',
+        server_url: 'https://eu.multi-srv.com/api/v2',
+        market_api_url: 'https://eu.multi-srv.com/api/v2',
+        services_domain: 'eu.multi-srv.com',
+        feed_status_https_url: 'https://eu.multi-srv.com/ws/feed/status',
+        feed_wss_url: 'wss://eu.multi-srv.com/ws/feed',
+        trade_wss_url: 'wss://eu.multi-srv.com/ws/v2',
+      },
+      {
+        ...richDirectoryRecord(),
+        id: 102,
+        broker_id: 'multi-srv',
+        broker_name: 'Multi Broker US',
+        server_url: 'https://us.multi-srv.com/api/v2',
+        market_api_url: 'https://us.multi-srv.com/api/v2',
+        services_domain: 'us.multi-srv.com',
+        feed_status_https_url: 'https://us.multi-srv.com/ws/feed/status',
+        feed_wss_url: 'wss://us.multi-srv.com/ws/feed',
+        trade_wss_url: 'wss://us.multi-srv.com/ws/v2',
+      },
+    ],
+  });
+
+  const rows = buildBrokerDirectoryRows(parsed.entries);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(
+    rows.map((row) => row.serverUrl),
+    ['https://eu.multi-srv.com', 'https://us.multi-srv.com'],
+  );
+});

@@ -230,6 +230,9 @@ function loadAppProvidersInIosSandbox(overrides?: {
       '../../domain/candles/stream/candleMemoryCache': {
         candleMemoryCache: { trimToRecent: () => undefined },
       },
+      '../../domain/candles/stream/liveCandleStream': {
+        liveCandleStream: { trimIdleStreamsForForegroundSweep: () => 0 },
+      },
       '../tradingState': {
         useTradingState: { setState: () => undefined },
       },
@@ -246,7 +249,13 @@ function loadAppProvidersInIosSandbox(overrides?: {
         hasProtectedPositionsMutation: () => false,
       },
       '../../utils/devicePerformanceTier': {
+        getMemoryBudgetScale: () => 1,
         shouldConserveDeviceMemory: () => false,
+        subscribeDeviceMemoryConservation: () => () => undefined,
+      },
+      '../../query/retryPolicy': {
+        shouldRetryQuery: (failureCount: number, _error: unknown, maxRetries = 1) =>
+          failureCount < maxRetries,
       },
       '../../utils/memoryPressure': {
         dispatchMemoryPressureTrim: () => undefined,

@@ -583,10 +583,20 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
                     </Text>
                   ) : (
                     simPositions.map((pos) => {
-                      const canHalfClose = pos.volume / 2 >= minVol;
-                      const halfVol = Number(
-                        (Math.max(minVol, Math.floor(pos.volume / 2 / stepVol) * stepVol)).toFixed(2),
-                      );
+                      const safeStep = Number.isFinite(stepVol) && stepVol > 0 ? stepVol : 0.01;
+                      const stepStr = safeStep.toString().toLowerCase();
+                      const volPrecision = stepStr.includes('e-')
+                        ? Math.min(8, Math.max(2, Number(stepStr.split('e-')[1]) || 2))
+                        : stepStr.includes('.')
+                          ? Math.min(8, Math.max(2, stepStr.length - stepStr.indexOf('.') - 1))
+                          : 2;
+                      // Decimal-safe floor with tiny epsilon so IEEE-754 (e.g. 0.06 / 2 / 0.01 = 2.9999999999999996)
+                      // resolves to 0.03 instead of flooring down to 0.02.
+                      const halfSteps = Math.floor((pos.volume / 2) / safeStep + 1e-9);
+                      const halfVol = Number(Math.max(minVol, halfSteps * safeStep).toFixed(volPrecision));
+                      const remainingAfterHalf = Number((pos.volume - halfVol).toFixed(volPrecision));
+                      const canHalfClose =
+                        halfVol >= minVol - 1e-9 && remainingAfterHalf >= minVol - 1e-9;
                       const posPnlCol =
                         pos.unrealizedPnL > 0
                           ? palette.profit

@@ -31,7 +31,7 @@ import Constants from 'expo-constants';
 import { usePathname, useRouter } from 'expo-router';
 
 // Import React memoization, state, ref, and effect hooks.
-import { memo, useCallback, useEffect, useRef, useMemo, useState, Fragment, type MutableRefObject } from 'react';
+import { memo, useCallback, useEffect, useRef, useMemo, useState, useSyncExternalStore, Fragment, type MutableRefObject } from 'react';
 
 // Import React Native core UI primitives, `BackHandler`, `Linking`, `Keyboard`, and window dimension hooks.
 import {
@@ -87,6 +87,10 @@ import type { ThemeMode } from '../../state/userPreferences/types';
 
 // Import default RTX5 brand logo component shown for guests or when no custom broker logo is available.
 import { AppLogo } from './AppLogo';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../utils/devicePerformanceTier';
 
 // Import helper that formats the human-readable app version string (including OTA metadata when present).
 import { resolveAppDisplayVersion } from '../../config/appDisplayVersion';
@@ -1403,6 +1407,16 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   // Select the pre-compiled stylesheet matching the current theme mode (`light` or `dark`).
   const ds = SIDEBAR_STYLES_BY_MODE[themeMode];
 
+  // When conserving device memory, unmount the heavy inner ScrollView/profile/menu subtree
+  // while the drawer is closed and mount it cleanly when opened, keeping the lightweight
+  // outer gesture/animation shell intact for zero-regression slide transitions.
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+  const renderDrawerBody = !conserveMemory || interactive;
+
   // UI-thread Reanimated styles for the translucent backdrop and sliding drawer panel.
   const overlayAnimatedStyle = useAnimatedStyle(() => {
     const closedX = closedTranslateXShared.value;
@@ -1464,53 +1478,57 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
               drawerAnimatedStyle,
             ]}
           >
-          <ScrollView
-            style={ds.menuScroll}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="always"
-            canCancelContentTouches={Platform.OS === 'ios'}
-            contentContainerStyle={{ paddingBottom: Math.max(16, insets.bottom) }}
-          >
-            {/* ── Profile Header (isolated memoized subtree) ── */}
-            <SidebarProfileHeader
-              interactive={interactive}
-              themeMode={themeMode}
-              ds={ds}
-              navigateSidebarRoute={navigateSidebarRoute}
-              brokerConfigRef={brokerConfigRef}
-            />
+          {renderDrawerBody ? (
+            <>
+              <ScrollView
+                style={ds.menuScroll}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="always"
+                canCancelContentTouches={Platform.OS === 'ios'}
+                contentContainerStyle={{ paddingBottom: Math.max(16, insets.bottom) }}
+              >
+                {/* ── Profile Header (isolated memoized subtree) ── */}
+                <SidebarProfileHeader
+                  interactive={interactive}
+                  themeMode={themeMode}
+                  ds={ds}
+                  navigateSidebarRoute={navigateSidebarRoute}
+                  brokerConfigRef={brokerConfigRef}
+                />
 
-            {/* ── Theme Toggle ── */}
-            <SidebarThemeSelector
-              appliedThemeMode={themeMode}
-              onSelectThemeMode={handleThemeModePress}
-            />
+                {/* ── Theme Toggle ── */}
+                <SidebarThemeSelector
+                  appliedThemeMode={themeMode}
+                  onSelectThemeMode={handleThemeModePress}
+                />
 
-            {/* ── Divider ── */}
-            <View style={ds.divider} />
+                {/* ── Divider ── */}
+                <View style={ds.divider} />
 
-            {/* ── Menu Items ── */}
-            <View style={ds.menuContent}>
-              {MENU_ITEMS.map((item) => (
-                <Fragment key={item.label}>
-                  {item.label === 'Company' ? <View style={ds.menuGroupDivider} /> : null}
-                  <SidebarMenuRow
-                    item={item}
-                    displayLabel={t(item.label)}
-                    onPressItem={handleMenuItemPress}
-                    ds={ds}
-                    iconColor={T.textSub}
-                    isActive={isSidebarMenuItemActive(item, activeRoutePath)}
-                    activeIconColor={T.accent}
-                  />
-                </Fragment>
-              ))}
-            </View>
-          </ScrollView>
+                {/* ── Menu Items ── */}
+                <View style={ds.menuContent}>
+                  {MENU_ITEMS.map((item) => (
+                    <Fragment key={item.label}>
+                      {item.label === 'Company' ? <View style={ds.menuGroupDivider} /> : null}
+                      <SidebarMenuRow
+                        item={item}
+                        displayLabel={t(item.label)}
+                        onPressItem={handleMenuItemPress}
+                        ds={ds}
+                        iconColor={T.textSub}
+                        isActive={isSidebarMenuItemActive(item, activeRoutePath)}
+                        activeIconColor={T.accent}
+                      />
+                    </Fragment>
+                  ))}
+                </View>
+              </ScrollView>
 
-          <View style={[ds.drawerFooter, { paddingBottom: Math.max(12, insets.bottom) }]}>
-            <Text style={ds.drawerFooterText} numberOfLines={1}>{appName} · v{appVersion}</Text>
-          </View>
+              <View style={[ds.drawerFooter, { paddingBottom: Math.max(12, insets.bottom) }]}>
+                <Text style={ds.drawerFooterText} numberOfLines={1}>{appName} · v{appVersion}</Text>
+              </View>
+            </>
+          ) : null}
 
           </Animated.View>
         </GestureDetector>
@@ -1551,9 +1569,16 @@ const SidebarThemeSelector = memo(function SidebarThemeSelector({
   // Pick the pre-built sidebar stylesheet for the selected theme mode.
   const ds = SIDEBAR_STYLES_BY_MODE[selectedThemeMode];
 
+  const prevAppliedThemeModeRef = useRef(appliedThemeMode);
+
   // Clear `pendingThemeMode` once `appliedThemeMode` catches up or changes externally.
   useEffect(() => {
-    if (pendingThemeMode !== null && pendingThemeMode !== appliedThemeMode) {
+    const appliedChanged = prevAppliedThemeModeRef.current !== appliedThemeMode;
+    prevAppliedThemeModeRef.current = appliedThemeMode;
+    if (
+      pendingThemeMode !== null &&
+      (pendingThemeMode === appliedThemeMode || appliedChanged)
+    ) {
       setPendingThemeMode(null);
     }
   }, [appliedThemeMode, pendingThemeMode]);

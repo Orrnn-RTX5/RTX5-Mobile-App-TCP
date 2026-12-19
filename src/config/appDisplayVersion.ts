@@ -37,7 +37,7 @@ const APP_DISPLAY_VERSION_OVERRIDE = process.env.EXPO_PUBLIC_APP_DISPLAY_VERSION
 // Step 2: the version number the app shows.
 // "||" means "or": use the override if it is a non-empty text, otherwise use
 // the fixed number '1.1.62'. Raise this number with every release.
-export const APP_DISPLAY_VERSION = APP_DISPLAY_VERSION_OVERRIDE || '1.11.16';
+export const APP_DISPLAY_VERSION = APP_DISPLAY_VERSION_OVERRIDE || '1.20.0';
 
 /**
  * Returns the version text to show on screen.

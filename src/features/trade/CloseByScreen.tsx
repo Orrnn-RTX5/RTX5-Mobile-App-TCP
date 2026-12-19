@@ -36,6 +36,7 @@ import {
   isActiveBrokerSessionProvenanceCurrent,
 } from '../../state/activeBrokerSession';
 import { usePositionsState } from '../../state/positionsState';
+import { beginProtectedPositionsMutation } from '../../state/positionsMutationBarrier';
 import { appQueryClient } from '../../state/providers/AppProviders';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { resolveTradingLoginString } from '../../state/tradingLogin';
@@ -47,6 +48,10 @@ import { formatBackendPrice } from '../../utils/backendPrice';
 import { fmt } from '../../utils/format';
 import { safeRouterBack } from '../../utils/navigation';
 import { useExecutableQuote } from '../quotes/useExecutableQuote';
+import {
+  isLiveTradingBlockedByReplay,
+  REPLAY_TRADING_DISABLED_TOOLTIP,
+} from '../bar-replay/liveOrderGuard';
 import { resolveLivePositionEquityPnl, resolveLivePositionPrice } from './livePositionMetrics';
 import { requestOrrnnDemoTradeAuth } from './tradeAuthPrompt';
 import { findPositionById, positionPairCandidates } from './tradeFlow';
@@ -215,6 +220,16 @@ export function CloseByScreen({
       return null;
     }
 
+    if (isLiveTradingBlockedByReplay()) {
+      setSubmitError(
+        createFrontendTradingError(
+          t('Bar Replay Active'),
+          t(REPLAY_TRADING_DISABLED_TOOLTIP),
+        ),
+      );
+      return null;
+    }
+
     const currentQuoteAvailability = getCurrentCloseByAvailability();
     if (!currentQuoteAvailability.allowed) {
       recordBlockedPriceAction('close_position', currentQuoteAvailability);
@@ -258,7 +273,13 @@ export function CloseByScreen({
   }, [resolvedLogin]);
 
   const handleCloseBy = useCallback(async () => {
-    if (submittingMode !== null || !sourcePosition || !selectedCandidate) {
+    if (submittingMode !== null) {
+      return;
+    }
+    if (blockInvestorTradeAction(t)) {
+      return;
+    }
+    if (!sourcePosition || !selectedCandidate) {
       return;
     }
     const sourceTicket = parsePositiveTicket(sourcePosition.id);
@@ -278,6 +299,7 @@ export function CloseByScreen({
 
     setSubmitError(null);
     setSubmittingMode('single');
+    const releaseMutationBarrier = beginProtectedPositionsMutation();
     try {
       await positionsApi.closeBy({
         account_login: numericLogin,
@@ -291,6 +313,7 @@ export function CloseByScreen({
       setSubmitError(feedback);
       Alert.alert(feedback.title, feedback.message);
     } finally {
+      releaseMutationBarrier();
       setSubmittingMode(null);
     }
   }, [
@@ -305,7 +328,13 @@ export function CloseByScreen({
   ]);
 
   const handleCloseByMultiple = useCallback(async () => {
-    if (submittingMode !== null || !sourcePosition || candidates.length === 0) {
+    if (submittingMode !== null) {
+      return;
+    }
+    if (blockInvestorTradeAction(t)) {
+      return;
+    }
+    if (!sourcePosition || candidates.length === 0) {
       return;
     }
     const guarded = runCloseByGuards();
@@ -335,6 +364,7 @@ export function CloseByScreen({
 
     setSubmitError(null);
     setSubmittingMode('multiple');
+    const releaseMutationBarrier = beginProtectedPositionsMutation();
     try {
       const result = await positionsApi.closeByMultiple({
         account_login: numericLogin,
@@ -352,6 +382,7 @@ export function CloseByScreen({
       setSubmitError(feedback);
       Alert.alert(feedback.title, feedback.message);
     } finally {
+      releaseMutationBarrier();
       setSubmittingMode(null);
     }
   }, [
@@ -407,9 +438,9 @@ export function CloseByScreen({
   const sourcePnl = getLivePnl(sourcePosition);
   const quoteBlocked = !quoteAvailability.allowed;
   const actionsDisabled =
-    submittingMode !== null || investorReadOnly || quoteBlocked || !selectedCandidate;
+    !investorReadOnly && (submittingMode !== null || quoteBlocked || !selectedCandidate);
   const multipleDisabled =
-    submittingMode !== null || investorReadOnly || quoteBlocked || candidates.length === 0;
+    !investorReadOnly && (submittingMode !== null || quoteBlocked || candidates.length === 0);
 
   return (
     <View style={[styles.root, { backgroundColor: screenBg, paddingLeft: insets.left, paddingRight: insets.right }]}>

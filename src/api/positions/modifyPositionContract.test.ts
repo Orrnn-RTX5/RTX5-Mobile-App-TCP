@@ -234,10 +234,13 @@ test('modify position screen dispatches before close and leaves mutation ownersh
 // The submit button:
 //   - is protected against double taps (a ref flag, plus the coordinator's
 //     "busy" state);
-//   - sits below the scrolling area, so it is always visible ("docked");
+//   - sits elevated inline directly below the SL/TP adjusters inside the
+//     ScrollView flow with safe-area bottom clearance and
+//     `keyboardShouldPersistTaps="always"` (matching ModifyPositionIosLayout
+//     and ModifyPositionModal);
 //   - reacts as soon as the finger touches it ("touch-down"), not on release;
 //   - runs the follow-up work after the next frame is drawn.
-test('modify position submit is docked outside the scroll view and activates on touch-down', () => {
+test('modify position submit sits directly below SL/TP with safe-area clearance and activates on touch-down', () => {
   // A ref flag that remembers "a save is running".
   assert.match(screenSource, /const modifySubmittingRef = useRef\(false\)/);
 
@@ -280,17 +283,21 @@ test('modify position submit is docked outside the scroll view and activates on 
   // An older "ids in flight" list is no longer used.
   assert.doesNotMatch(screenSource, /modifyPositionIdsInFlight/);
 
-  // Find the last closing `</ScrollView>` tag in the screen.
+  // Locate the SL/TP stepper row, the elevated submit button, and the outer closing `</ScrollView>`.
+  const stepperRowIndex = screenSource.indexOf('<View style={styles.stepperRow}>');
+  const submitButtonIndex = screenSource.indexOf('testID="modify-position-submit"');
   const scrollCloseIndex = screenSource.lastIndexOf('</ScrollView>');
 
-  // Find the submit button by its `testID`.
-  const submitButtonIndex = screenSource.indexOf('testID="modify-position-submit"');
+  // Verify the submit button sits directly below SL/TP inside the ScrollView flow ...
+  assert.ok(stepperRowIndex > -1, 'SL/TP stepper row must exist');
+  assert.ok(submitButtonIndex > stepperRowIndex, 'submit button must follow SL/TP adjusters');
+  assert.ok(scrollCloseIndex > submitButtonIndex, 'submit button must sit inside the main ScrollView');
 
-  // Verify `</ScrollView>` exists ...
-  assert.ok(scrollCloseIndex > -1);
-
-  // ... and the submit button comes AFTER `</ScrollView>` (docked outside the scroll area).
-  assert.ok(submitButtonIndex > scrollCloseIndex);
+  // ... and the enclosing ScrollView preserves bottom safe-area clearance and persistent taps while keyboard is open.
+  assert.match(
+    screenSource,
+    /<ScrollView[\s\S]*paddingBottom: Math\.max\(insets\.bottom, 20\)[\s\S]*keyboardShouldPersistTaps="always"/,
+  );
 
   // The button reacts on touch-down, and its tap speed is measured under the
   // name "modifyPosition.submit".

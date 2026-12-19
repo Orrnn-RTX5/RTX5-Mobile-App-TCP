@@ -228,3 +228,51 @@ test('ReplayController honors 1x..30x speed scaling, live speed switching, and c
 
   controller.dispose();
 });
+
+test('ReplayController bumps sessionEpoch on cross-base TF switch so stale async fetches are discarded', async () => {
+  const m1Bars = makeBars(1_700_000_000, 120, 60);
+  const d1Bars = makeBars(1_700_000_000 - 100 * 86_400, 120, 86_400);
+  const slowD1Deferred: { resolve?: (bars: ReplayCandle[]) => void } = {};
+  let d1Calls = 0;
+
+  const fetcher: ReplayHistoryFetcher = {
+    fetchCandles: (opts) => {
+      if (opts.timeframe === 'D1') {
+        d1Calls += 1;
+        if (d1Calls === 1) {
+          return new Promise<ReplayCandle[]>((resolve) => {
+            slowD1Deferred.resolve = resolve;
+          });
+        }
+        return Promise.resolve(d1Bars);
+      }
+      return Promise.resolve(m1Bars);
+    },
+  };
+
+  const controller = new ReplayController({
+    symbol: 'EURUSD',
+    timeframe: 'M1',
+    fetcher,
+    nowSecProvider: () => m1Bars[m1Bars.length - 1].time,
+    retryDelaysMs: [0],
+  });
+
+  await controller.startAtTime(m1Bars[100].time, 60, m1Bars);
+
+  // Start first cross-base switch (M1 -> W1, slow) then immediately switch to MN (faster)
+  const staleSwitchPromise = controller.switchTimeframe('W1');
+  const latestSwitchPromise = controller.switchTimeframe('MN');
+
+  const latestOk = await latestSwitchPromise;
+  assert.equal(latestOk, true);
+  assert.equal(controller.getState().timeframe, 'MN');
+
+  // Now resolve the stale first W1 fetch: it must be discarded cleanly without overwriting MN!
+  slowD1Deferred.resolve?.(d1Bars);
+  const staleOk = await staleSwitchPromise;
+  assert.equal(staleOk, false);
+  assert.equal(controller.getState().timeframe, 'MN');
+
+  controller.dispose();
+});

@@ -179,3 +179,87 @@ test('SimulatedReplayBroker respects REPLAY_ALLOW_TRADING_WHILE_PAUSED=false whe
     __setBarReplayFlagOverridesForTests(null);
   }
 });
+
+test('SimulatedReplayBroker enforces stopsLevel in validateSlTp across market, pending, and modify', () => {
+  const broker = new SimulatedReplayBroker(
+    { ...EURUSD_SNAPSHOT, stopsLevel: 50, spreadPoints: 0, commissionPerLot: 0 }, // 50 points = 0.00050
+    { initialBalance: 10_000 },
+    'M1',
+  );
+  broker.seedFromCandle({
+    time: 1_700_000_000,
+    open: 1.1,
+    high: 1.1,
+    low: 1.1,
+    close: 1.1,
+    volume: 10,
+  });
+
+  // BUY SL too close (20 points < 50 points stopsLevel) -> rejected
+  assert.throws(
+    () => broker.placeMarketOrder({ side: 'BUY', volume: 0.1, sl: 1.0998, tp: 1.102, isPlaying: true }),
+    /at least 50 points/i,
+  );
+  // BUY TP too close -> rejected
+  assert.throws(
+    () => broker.placeMarketOrder({ side: 'BUY', volume: 0.1, sl: 1.098, tp: 1.1002, isPlaying: true }),
+    /at least 50 points/i,
+  );
+  // Valid stopsLevel (>= 50 points) -> accepted
+  const pos = broker.placeMarketOrder({ side: 'BUY', volume: 0.1, sl: 1.0995, tp: 1.1005, isPlaying: true });
+  assert.equal(pos.sl, 1.0995);
+  assert.equal(pos.tp, 1.1005);
+
+  // modifyPosition also enforces stopsLevel against current market mark price
+  assert.throws(
+    () => broker.modifyPosition({ positionId: pos.id, sl: 1.0998, isPlaying: true }),
+    /at least 50 points/i,
+  );
+
+  // Pending order enforces stopsLevel against pending order entry price
+  assert.throws(
+    () => broker.placePendingOrder({
+      type: 'BUY_LIMIT',
+      volume: 0.1,
+      price: 1.095,
+      sl: 1.0948,
+      tp: 1.1,
+      isPlaying: true,
+    }),
+    /at least 50 points/i,
+  );
+});
+
+test('SimulatedReplayBroker liquidates worst losing position on stop-out (margin level <= 50%)', () => {
+  const broker = new SimulatedReplayBroker(
+    { ...EURUSD_SNAPSHOT, spreadPoints: 0, commissionPerLot: 0, leverage: 100 },
+    { initialBalance: 1_000 },
+    'M1',
+  );
+  broker.seedFromCandle({
+    time: 1_700_000_000,
+    open: 1.0,
+    high: 1.0,
+    low: 1.0,
+    close: 1.0,
+    volume: 10,
+  });
+
+  // Margin for 0.80 lot at 1.0 with 100x leverage = $800. Stop-out at 50% margin level = $400 equity.
+  broker.placeMarketOrder({ side: 'BUY', volume: 0.8, isPlaying: true });
+  assert.equal(broker.getPositions().length, 1);
+
+  // Drop by 0.0080 -> -$640 PnL -> equity = $360 -> marginLevel = 45% <= 50% -> stop-out liquidation!
+  broker.syncFromBar({
+    time: 1_700_000_060,
+    open: 0.999,
+    high: 1.0,
+    low: 0.992,
+    close: 0.992,
+    volume: 100,
+  });
+
+  assert.equal(broker.getPositions().length, 0, 'position must be liquidated on stop-out');
+  assert.equal(broker.getClosedTrades().length, 1);
+  assert.equal(broker.getMetrics().balance, 360);
+});

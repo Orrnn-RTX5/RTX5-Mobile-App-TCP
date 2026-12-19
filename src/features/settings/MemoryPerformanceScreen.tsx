@@ -44,7 +44,7 @@ import { FastPressable } from '../../ui/components/FastPressable';
 import { IosSettingsStackBackButton } from '../../ui/components/IosSettingsStackBackButton';
 import { Screen } from '../../ui/components/Screen';
 import { GDark, GLight } from '../../ui/theme/glass';
-import { FONT_SIZE, FONT_WEIGHT, TABULAR_NUMS } from '../../ui/theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, MAX_FONT_SIZE_MULTIPLIER, TABULAR_NUMS } from '../../ui/theme/typography';
 import { isIosScrollPaused, useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
 
 type MemoryDiagnosticsModule = typeof import('../../services/memoryDiagnostics');
@@ -725,8 +725,12 @@ export function MemoryPerformanceScreen() {
     : '';
 
   const scrollContentContainerStyle = useMemo(
-    () => ({ paddingBottom: insets.bottom + 24 }),
-    [insets.bottom],
+    () => ({
+      paddingLeft: insets.left,
+      paddingRight: insets.right,
+      paddingBottom: insets.bottom + 24,
+    }),
+    [insets.bottom, insets.left, insets.right],
   );
 
   const scrollRefreshControl = useMemo(
@@ -743,13 +747,26 @@ export function MemoryPerformanceScreen() {
   return (
     <Screen noBottomInset>
       {/* Top Header with Native Stack Back Button and Live 2s Toggle */}
-      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: insets.top + 12,
+            paddingLeft: 16 + insets.left,
+            paddingRight: 16 + insets.right,
+          },
+        ]}
+      >
         <IosSettingsStackBackButton
           color={T.text}
           latencyLabel="memory-performance-back"
           fallbackHref="/(tabs)/settings"
         />
-        <Text style={[styles.headerTitle, { color: T.text }]} numberOfLines={1}>
+        <Text
+          style={[styles.headerTitle, { color: T.text }]}
+          numberOfLines={1}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+        >
           {t('Memory & Performance')}
         </Text>
         <FastPressable
@@ -771,6 +788,7 @@ export function MemoryPerformanceScreen() {
             ]}
           />
           <Text
+            maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
             style={[
               styles.liveChipText,
               { color: isLivePolling ? ACCENT_GREEN : T.textMuted },
@@ -886,7 +904,10 @@ export function MemoryPerformanceScreen() {
             {isOptimizing ? (
               <ActivityIndicator color={ACCENT_BLUE} />
             ) : (
-              <Text style={[styles.actionButtonText, { color: ACCENT_BLUE }]}>
+              <Text
+                maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}
+                style={[styles.actionButtonText, { color: ACCENT_BLUE }]}
+              >
                 {t('Optimize & Free Memory')}
               </Text>
             )}
@@ -899,7 +920,10 @@ export function MemoryPerformanceScreen() {
             accessibilityRole="button"
             style={[styles.actionButton, { backgroundColor: cardBg }]}
           >
-            <Text style={[styles.actionButtonText, { color: T.text }]}>
+            <Text
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}
+              style={[styles.actionButtonText, { color: T.text }]}
+            >
               {copyConfirmationVisible ? t('Copied') : t('Copy Report')}
             </Text>
           </FastPressable>
@@ -1042,6 +1066,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    minHeight: 34,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 12,
@@ -1146,6 +1171,7 @@ const styles = StyleSheet.create({
   },
   actionButton: {
     flex: 1,
+    minHeight: 48,
     padding: 14,
     borderRadius: 14,
     alignItems: 'center',
@@ -1214,6 +1240,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 12,
+    minHeight: 44,
     paddingVertical: 12,
     paddingHorizontal: 16,
   },

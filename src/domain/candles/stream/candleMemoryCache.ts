@@ -22,6 +22,7 @@ import {
   MAX_CANDLE_SERIES_LENGTH,
 } from '../core/candles';
 import { registerMemoryPressureListener } from '../../../utils/memoryPressure';
+import { getMemoryBudgetScale } from '../../../utils/devicePerformanceTier';
 
 // Internal record stored for each cached (symbol, timeframe) chart series.
 type CacheEntry = {
@@ -75,10 +76,29 @@ export class CandleMemoryCache {
     private readonly maxCandlesPerEntry = MAX_CANDLE_SERIES_LENGTH,
   ) {}
 
+  private getEffectiveMaxEntries(): number {
+    const scale = getMemoryBudgetScale();
+    if (scale >= 1) {
+      return this.maxEntries;
+    }
+    return Math.min(this.maxEntries, Math.max(3, Math.round(this.maxEntries * scale)));
+  }
+
+  private getEffectiveMaxCandlesPerEntry(): number {
+    const scale = getMemoryBudgetScale();
+    if (scale >= 1) {
+      return this.maxCandlesPerEntry;
+    }
+    return Math.min(
+      this.maxCandlesPerEntry,
+      Math.max(500, Math.round(this.maxCandlesPerEntry * scale)),
+    );
+  }
+
   // Zero-allocation length check (does not clone cached candle arrays or touch LRU order).
   peekLength(symbol: string, timeframe: string): number {
     const entry = this.entries.get(createCandleStreamKey(symbol, timeframe));
-    return entry ? Math.min(entry.candles.length, this.maxCandlesPerEntry) : 0;
+    return entry ? Math.min(entry.candles.length, this.getEffectiveMaxCandlesPerEntry()) : 0;
   }
 
   // Zero-allocation committed-history length check for prefetch reuse.
@@ -87,14 +107,15 @@ export class CandleMemoryCache {
     if (!entry || !entry.hasCommittedHistory) {
       return 0;
     }
-    return Math.min(entry.candles.length, this.maxCandlesPerEntry);
+    return Math.min(entry.candles.length, this.getEffectiveMaxCandlesPerEntry());
   }
 
   private readEntryCandles(entry: CacheEntry): Candle[] {
     const source = entry.candles;
+    const effectiveMaxCandles = this.getEffectiveMaxCandlesPerEntry();
     const bounded =
-      source.length > this.maxCandlesPerEntry
-        ? source.slice(-this.maxCandlesPerEntry)
+      source.length > effectiveMaxCandles
+        ? source.slice(-effectiveMaxCandles)
         : source;
 
     // Deep-frozen immutable arrays (committed by LiveCandleStreamManager) cannot
@@ -148,9 +169,10 @@ export class CandleMemoryCache {
     options?: CandleMemoryCacheWriteOptions,
   ): Candle[] {
     const key = createCandleStreamKey(symbol, timeframe);
+    const effectiveMaxCandles = this.getEffectiveMaxCandlesPerEntry();
     const safeCandles = preSanitizedCandleArrays.has(candles)
       ? (candles as Candle[])
-      : sanitizeCandlesForChart(candles, { timeframe }).slice(-this.maxCandlesPerEntry);
+      : sanitizeCandlesForChart(candles, { timeframe }).slice(-effectiveMaxCandles);
     const hasCommittedHistory =
       options?.hasCommittedHistory ?? inferSeriesHasCommittedHistory(safeCandles);
     this.entries.delete(key);
@@ -223,9 +245,9 @@ export class CandleMemoryCache {
     this.entries.clear();
   }
 
-  // Enforces the LRU memory cap by keeping only the `maxEntries` most recently accessed charts.
+  // Enforces the LRU memory cap by keeping only the capability-scaled most recently accessed charts.
   private trim(): void {
-    this.trimToRecent(this.maxEntries);
+    this.trimToRecent(this.getEffectiveMaxEntries());
   }
 
   // Returns a strictly increasing sequence number for LRU ordering (more reliable
@@ -233,6 +255,11 @@ export class CandleMemoryCache {
   private nextUpdatedAt(): number {
     this.updateSequence += 1;
     return this.updateSequence;
+  }
+
+  /** Returns the current number of cached series without computing scaled caps. */
+  getEntryCount(): number {
+    return this.entries.size;
   }
 
   /** Returns read-only statistics about cached chart entries. */
@@ -243,7 +270,7 @@ export class CandleMemoryCache {
     }
     return {
       entryCount: this.entries.size,
-      maxEntries: this.maxEntries,
+      maxEntries: this.getEffectiveMaxEntries(),
       totalCandles,
     };
   }
@@ -253,5 +280,13 @@ export class CandleMemoryCache {
 export const candleMemoryCache = new CandleMemoryCache();
 
 registerMemoryPressureListener((reason) => {
-  candleMemoryCache.trimToRecent(reason === 'memoryWarning' || reason === 'manual' ? 1 : 2);
+  if (reason === 'memoryWarning' || reason === 'manual') {
+    candleMemoryCache.trimToRecent(1);
+    return;
+  }
+  if (candleMemoryCache.getEntryCount() <= 1) {
+    return;
+  }
+  const keepCount = Math.max(1, Math.round(2 * getMemoryBudgetScale()));
+  candleMemoryCache.trimToRecent(keepCount);
 });

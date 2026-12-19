@@ -209,6 +209,30 @@ test('androidKeyboardGlideState defers callbacks while glide is active and flush
   assert.equal(runs, 1);
 });
 
+test('markAndroidKeyboardGlidePaused preserves a longer active deadline when a shorter pause arrives', async () => {
+  clearAndroidKeyboardGlidePaused();
+
+  let flushed = 0;
+  markAndroidKeyboardGlidePaused(220);
+  markAndroidKeyboardGlidePaused(25);
+  assert.equal(
+    deferUntilAndroidKeyboardGlideSettled(() => {
+      flushed += 1;
+    }),
+    true,
+  );
+
+  // After the shorter 25ms window has elapsed, the longer 220ms pause MUST remain active.
+  await new Promise((resolve) => setTimeout(resolve, 75));
+  assert.equal(isAndroidKeyboardGlidePaused(), true);
+  assert.equal(flushed, 0);
+
+  // Clean up and confirm the deferred callback flushes once settled.
+  clearAndroidKeyboardGlidePaused();
+  assert.equal(isAndroidKeyboardGlidePaused(), false);
+  assert.equal(flushed, 1);
+});
+
 test('iOS keyboard glide math handles open, close, mid-session resize, and instant hardware keyboards', () => {
   // Duration mapping: instant 0ms honored; UIKit curve 7 ('keyboard') maps to full 450ms settle; custom clamped
   assert.equal(resolveIosKeyboardGlideDurationMs({ duration: 0, easing: 'keyboard' }), 0);

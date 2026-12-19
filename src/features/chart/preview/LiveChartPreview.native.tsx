@@ -79,6 +79,10 @@ import { ChartColorsConfig, ChartDisplaySettings } from '../../../state/userPref
 import { useInstrumentMeta } from '../../../query/instruments';
 import { useAppForeground } from '../../../hooks/useAppForeground';
 import { registerMemoryPressureListener } from '../../../utils/memoryPressure';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../../utils/devicePerformanceTier';
 import { isIosScrollPaused, subscribeIosScrollPause } from '../../../utils/iosScrollPauseState';
 import { hasLiveQuoteFeedData, useMarketData } from '../../../query/websocket';
 import { getDevRefreshKey, hashDevRefreshSource } from '../../../dev/devRefreshKey';
@@ -185,7 +189,7 @@ function buildPreviewHtml(includeDrawingTools: boolean): string {
 <html>
 <head>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-    <script>(function(){try{if(typeof window.queueMicrotask!=='function'){window.queueMicrotask=function(fn){Promise.resolve().then(fn);};}}catch(_qmErr){}try{if(typeof String.prototype.padStart!=='function'){String.prototype.padStart=function(len,pad){var s=String(this);len=len>>0;if(s.length>=len)return s;pad=String(typeof pad!=='undefined'?pad:' ');if(!pad)return s;var needed=len-s.length;while(pad.length<needed){pad+=pad;}return pad.slice(0,needed)+s;};}}catch(_psErr){}try{var d=window.devicePixelRatio;var realDpr=(typeof d==='number'&&isFinite(d)&&d>0)?d:1;window.__rtx5RealDpr=realDpr;var MAX_CANVAS_BACKING_PIXELS=2400000;var computeEffectiveDpr=function(){var vw=Math.max(1,(window.innerWidth||0)||(document.documentElement&&document.documentElement.clientWidth)||390);var vh=Math.max(1,(window.innerHeight||0)||(document.documentElement&&document.documentElement.clientHeight)||720);return Math.max(1,Math.min(realDpr,Math.sqrt(MAX_CANVAS_BACKING_PIXELS/Math.max(1,vw*vh))));};Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:computeEffectiveDpr});}catch(_dprErr){}try{var blockIosPageZoom=function(e){if(e&&typeof e.preventDefault==='function')e.preventDefault();};document.addEventListener('gesturestart',blockIosPageZoom,{passive:false});document.addEventListener('gesturechange',blockIosPageZoom,{passive:false});}catch(_gErr){}})();</script>
+    <script>(function(){try{if(typeof window.queueMicrotask!=='function'){window.queueMicrotask=function(fn){Promise.resolve().then(fn);};}}catch(_qmErr){}try{if(typeof String.prototype.padStart!=='function'){String.prototype.padStart=function(len,pad){var s=String(this);len=len>>0;if(s.length>=len)return s;pad=String(typeof pad!=='undefined'?pad:' ');if(!pad)return s;var needed=len-s.length;while(pad.length<needed){pad+=pad;}return pad.slice(0,needed)+s;};}}catch(_psErr){}try{window.__rtx5ConservePreviewMemory=false;var d=window.devicePixelRatio;var realDpr=(typeof d==='number'&&isFinite(d)&&d>0)?d:1;window.__rtx5RealDpr=realDpr;var MAX_CANVAS_BACKING_PIXELS=2400000;var CONSERVE_MAX_CANVAS_BACKING_PIXELS=700000;var computeEffectiveDpr=function(){var vw=Math.max(1,(window.innerWidth||0)||(document.documentElement&&document.documentElement.clientWidth)||390);var vh=Math.max(1,(window.innerHeight||0)||(document.documentElement&&document.documentElement.clientHeight)||720);var conserving=window.__rtx5ConservePreviewMemory===true;var pixelCap=conserving?CONSERVE_MAX_CANVAS_BACKING_PIXELS:MAX_CANVAS_BACKING_PIXELS;var maxDpr=conserving?Math.min(realDpr,1.5):realDpr;return Math.max(1,Math.min(maxDpr,Math.sqrt(pixelCap/Math.max(1,vw*vh))));};Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:computeEffectiveDpr});}catch(_dprErr){}try{var blockIosPageZoom=function(e){if(e&&typeof e.preventDefault==='function')e.preventDefault();};document.addEventListener('gesturestart',blockIosPageZoom,{passive:false});document.addEventListener('gesturechange',blockIosPageZoom,{passive:false});}catch(_gErr){}})();</script>
     <script>${VALUE_BASED_PRICE_WEBVIEW_JS}</script>
     <script>${LIGHTWEIGHT_CHARTS_JS}</script>
     <script>${RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS}</script>
@@ -270,6 +274,38 @@ ${LIVE_CHART_PREVIEW_TIME_AXIS_SCRIPT}
 ${LIVE_CHART_PREVIEW_VIEWPORT_SCRIPT}
 ${LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT}
 ${LIVE_CHART_PREVIEW_RIGHT_PRICE_AXIS_SCRIPT}
+      (function syncPreviewRightPriceAxisDisplayFlag() {
+        if (typeof renderPreviewRightPriceAxis === 'function') {
+          var _origRenderPreviewRightPriceAxis = renderPreviewRightPriceAxis;
+          renderPreviewRightPriceAxis = function() {
+            var rendered = _origRenderPreviewRightPriceAxis.apply(this, arguments);
+            if (
+              typeof previewRightPriceAxisLayer !== 'undefined' &&
+              previewRightPriceAxisLayer &&
+              previewRightPriceAxisLayer.style
+            ) {
+              previewRightPriceAxisLayer._rtx5Display =
+                previewRightPriceAxisLayer.style.display || '';
+            }
+            return rendered;
+          };
+        }
+        if (typeof clearPreviewRightPriceAxis === 'function') {
+          var _origClearPreviewRightPriceAxis = clearPreviewRightPriceAxis;
+          clearPreviewRightPriceAxis = function() {
+            var cleared = _origClearPreviewRightPriceAxis.apply(this, arguments);
+            if (
+              typeof previewRightPriceAxisLayer !== 'undefined' &&
+              previewRightPriceAxisLayer &&
+              previewRightPriceAxisLayer.style
+            ) {
+              previewRightPriceAxisLayer._rtx5Display =
+                previewRightPriceAxisLayer.style.display || '';
+            }
+            return cleared;
+          };
+        }
+      })();
 ${LIVE_CHART_PREVIEW_AXIS_DIVIDER_SCRIPT}
 ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
 
@@ -491,6 +527,18 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
         }
       }
 
+      window.setPreviewConserveMemory = function(enabled) {
+        try {
+          var nextConserve = enabled === true;
+          var changed = window.__rtx5ConservePreviewMemory !== nextConserve;
+          window.__rtx5ConservePreviewMemory = nextConserve;
+          if (changed && nextConserve && typeof chart !== 'undefined' && chart && !(typeof _previewCollapsedForHiddenAndroid !== 'undefined' && _previewCollapsedForHiddenAndroid)) {
+            if (typeof resizeChartToHost === 'function') {
+              resizeChartToHost();
+            }
+          }
+        } catch (_conservePreviewErr) {}
+      };
       window.trimPreviewMemoryForBackground = function() {
         try {
           if (typeof resetPaneTapPairing === 'function') {
@@ -498,13 +546,15 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           }
           if (Array.isArray(window._lastChartData) && window._lastChartData.length > 600) {
             window._lastChartData.splice(0, window._lastChartData.length - 600);
+            if (typeof series !== 'undefined' && series && typeof series.setData === 'function') {
+              try { series.setData(window._lastChartData); } catch (_trimSeriesErr) {}
+            }
+            if (typeof setVolumeSeriesData === 'function') {
+              try { setVolumeSeriesData(window._lastChartData); } catch (_trimVolErr) {}
+            }
           }
-          var previewIsAndroidWebView =
-            (typeof isAndroidWebView !== 'undefined' && isAndroidWebView) ||
-            (typeof navigator !== 'undefined' && !!navigator && /Android/i.test(navigator.userAgent || ''));
           var previewDocumentHidden = typeof document !== 'undefined' && !!document.hidden;
           if (
-            previewIsAndroidWebView &&
             previewDocumentHidden &&
             typeof chart !== 'undefined' &&
             chart &&
@@ -1742,6 +1792,11 @@ function LiveChartPreviewNativeImpl({
 
   // Pause all subscriptions, timers, and WebView injections while the app is backgrounded.
   const appForeground = useAppForeground();
+  const conserveDeviceMemory = React.useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
   const runtimeActive = active && appForeground;
   const runtimeActiveRef = useRef(runtimeActive);
   runtimeActiveRef.current = runtimeActive;
@@ -2364,9 +2419,20 @@ function LiveChartPreviewNativeImpl({
   }, [resetWebViewBridgeState]);
 
   useEffect(() => {
+    if (!webViewReady || !appForeground || !conserveDeviceMemory) {
+      return;
+    }
+    try {
+      webViewRef.current?.injectJavaScript(
+        'if (typeof window.setPreviewConserveMemory === "function") { window.setPreviewConserveMemory(true); } true;',
+      );
+    } catch (_conserveInjectErr) {}
+  }, [appForeground, conserveDeviceMemory, webViewReady]);
+
+  useEffect(() => {
     if (!runtimeActive) {
       // Only inject while foregrounded (e.g. tab switch); on true backgrounding (`!appForeground`)
-      // skip native->JS IPC so iOS WKWebView XPC is not woken — the in-document
+      // skip native->JS IPC so iOS WKWebView XPC is not woken -- the in-document
       // visibilitychange/pagehide listeners call `trimPreviewMemoryForBackground()` natively.
       if (appForeground) {
         try {
@@ -2455,7 +2521,7 @@ function LiveChartPreviewNativeImpl({
 
     // Only colors or look changed: recolor in place (fast, no data sent).
     if (anythingChanged) {
-      // Colors-only change — instant in-place recolor, no data payload.
+      // Colors-only change -- instant in-place recolor, no data payload.
       webViewRef.current.injectJavaScript(
         `if (typeof applyPreviewColors === 'function') applyPreviewColors(${serializedChartOptions}, ${serializedPreviewCustomColors}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}); true;`,
       );
@@ -2950,6 +3016,11 @@ function LiveChartPreviewNativeImpl({
 
         // The page starts loading (again): forget the old page state.
         onLoadStart={resetWebViewBridgeState}
+        onLoadEnd={() => {
+          cachedPreviewHtml = null;
+          cachedLightweightPreviewHtml = null;
+          cachedLazyDrawingToolsJs = null;
+        }}
 
         // iPhone / Android: the browser process died; reload the page.
         onContentProcessDidTerminate={recoverWebViewProcess}

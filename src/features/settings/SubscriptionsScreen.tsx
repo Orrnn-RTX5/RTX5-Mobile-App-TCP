@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -9,6 +9,7 @@ import {
   type TraderSubscription,
 } from '../../api/subscriptions';
 import { useTranslation } from '../../i18n/useTranslation';
+import { subscribeActiveBrokerSession } from '../../state/activeBrokerSession';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { resolveTradingLoginString } from '../../state/tradingLogin';
 import { useUserPreferences } from '../../state/userPreferences';
@@ -16,9 +17,29 @@ import { FastPressable } from '../../ui/components/FastPressable';
 import { Screen } from '../../ui/components/Screen';
 import { hideSidebarDestination } from '../../ui/components/sidebarDestinationHostController';
 import { GLight, type ThemeColors } from '../../ui/theme/glass';
-import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, MAX_FONT_SIZE_MULTIPLIER } from '../../ui/theme/typography';
 import { useTheme } from '../../ui/theme/useTheme';
 import { safeRouterBack } from '../../utils/navigation';
+
+const SUBSCRIPTIONS_SESSION_CACHE_TTL_MS = 60_000;
+type SubscriptionsCacheEntry = {
+  subscriptions: TraderSubscription[];
+  fetchedAt: number;
+};
+const subscriptionsSessionCache = new Map<string, SubscriptionsCacheEntry>();
+
+try {
+  subscribeActiveBrokerSession((event) => {
+    if (event.type === 'activated' || event.type === 'transition') {
+      subscriptionsSessionCache.clear();
+    }
+  });
+} catch {
+  // Ignore in stripped unit-test runtimes.
+}
+
+const isAbortError = (error: unknown): boolean =>
+  error instanceof Error && (error.name === 'AbortError' || error.name === 'CanceledError');
 
 export type SubscriptionsScreenProps = Readonly<{
   hosted?: boolean;
@@ -49,10 +70,11 @@ export const SubscriptionsScreen = memo(function SubscriptionsScreen({
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const requestAbortRef = useRef<AbortController | null>(null);
 
   const styles = useMemo(
-    () => makeSubscriptionsStyles(T, isDark, insets.top, insets.bottom),
-    [T, isDark, insets.bottom, insets.top],
+    () => makeSubscriptionsStyles(T, isDark, insets.top, insets.bottom, insets.left, insets.right),
+    [T, isDark, insets.bottom, insets.left, insets.right, insets.top],
   );
 
   const handleBack = useCallback(() => {
@@ -68,11 +90,32 @@ export const SubscriptionsScreen = memo(function SubscriptionsScreen({
   }, [hosted, onHostedBack]);
 
   const loadSubscriptions = useCallback(async (isRefresh = false) => {
+    requestAbortRef.current?.abort();
+    requestAbortRef.current = null;
+
     if (!isLoggedIn || !loginString) {
+      subscriptionsSessionCache.clear();
       setSubscriptions([]);
       setErrorMessage(null);
+      setLoading(false);
+      setRefreshing(false);
       return;
     }
+
+    const cacheKey = `${brokerId || ''}:${loginString}`;
+    if (!isRefresh) {
+      const cached = subscriptionsSessionCache.get(cacheKey);
+      if (cached && Date.now() - cached.fetchedAt < SUBSCRIPTIONS_SESSION_CACHE_TTL_MS) {
+        setSubscriptions(cached.subscriptions);
+        setErrorMessage(null);
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+    }
+
+    const controller = new AbortController();
+    requestAbortRef.current = controller;
 
     if (isRefresh) {
       setRefreshing(true);
@@ -81,25 +124,49 @@ export const SubscriptionsScreen = memo(function SubscriptionsScreen({
     }
     setErrorMessage(null);
     try {
-      const response = await fetchActiveSubscriptions({
-        login: loginString,
-        brokerId: brokerId || undefined,
+      const response = await fetchActiveSubscriptions(
+        {
+          login: loginString,
+          brokerId: brokerId || undefined,
+        },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      subscriptionsSessionCache.set(cacheKey, {
+        subscriptions: response.subscriptions,
+        fetchedAt: Date.now(),
       });
       setSubscriptions(response.subscriptions);
     } catch (error) {
+      if (controller.signal.aborted || isAbortError(error)) return;
       setErrorMessage(
         error instanceof Error ? error.message : t('Unable to load active subscriptions.'),
       );
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestAbortRef.current === controller) {
+        requestAbortRef.current = null;
+        setLoading(false);
+        setRefreshing(false);
+      } else if (requestAbortRef.current === null) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [brokerId, isLoggedIn, loginString, t]);
 
   useEffect(() => {
-    if (isFocused) {
-      void loadSubscriptions(false);
+    if (!isFocused) {
+      requestAbortRef.current?.abort();
+      requestAbortRef.current = null;
+      setLoading(false);
+      setRefreshing(false);
+      return undefined;
     }
+    void loadSubscriptions(false);
+    return () => {
+      requestAbortRef.current?.abort();
+      requestAbortRef.current = null;
+    };
   }, [isFocused, loadSubscriptions]);
 
   const accentColor = isDark ? '#347DFF' : '#3B82F6';
@@ -120,7 +187,7 @@ export const SubscriptionsScreen = memo(function SubscriptionsScreen({
           <Ionicons name="arrow-back" size={22} color={T.text} />
         </FastPressable>
         <View style={styles.headerTitleWrap}>
-          <Text style={styles.headerTitle} numberOfLines={1}>{t('Subscriptions')}</Text>
+          <Text style={styles.headerTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('Subscriptions')}</Text>
         </View>
         <View style={styles.headerRightSpacer} />
       </View>
@@ -150,11 +217,11 @@ export const SubscriptionsScreen = memo(function SubscriptionsScreen({
           <View style={[styles.card, styles.errorCard]} accessibilityRole="alert">
             <Text style={styles.errorText}>{errorMessage}</Text>
             <FastPressable
-              onPress={() => { void loadSubscriptions(false); }}
+              onPress={() => { void loadSubscriptions(true); }}
               latencyLabel="subscriptions.retry"
               style={[styles.retryBtn, { backgroundColor: accentColor }]}
             >
-              <Text style={styles.retryBtnText}>{t('Retry')}</Text>
+              <Text style={styles.retryBtnText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}>{t('Retry')}</Text>
             </FastPressable>
           </View>
         ) : null}
@@ -237,6 +304,8 @@ function makeSubscriptionsStyles(
   isDark: boolean,
   safeTop: number,
   safeBottom: number,
+  safeLeft = 0,
+  safeRight = 0,
 ) {
   const cardBg = isDark ? '#1E1E1E' : '#FFFFFF';
   const borderColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)';
@@ -251,7 +320,8 @@ function makeSubscriptionsStyles(
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingHorizontal: 16,
+      paddingLeft: 16 + safeLeft,
+      paddingRight: 16 + safeRight,
       paddingTop: Math.max(safeTop, 0) + 8,
       paddingBottom: 12,
       borderBottomWidth: StyleSheet.hairlineWidth,
@@ -280,7 +350,9 @@ function makeSubscriptionsStyles(
       height: 38,
     },
     content: {
-      padding: 16,
+      paddingTop: 16,
+      paddingLeft: 16 + safeLeft,
+      paddingRight: 16 + safeRight,
       paddingBottom: Math.max(safeBottom, 16) + 20,
       gap: 12,
     },
@@ -312,6 +384,8 @@ function makeSubscriptionsStyles(
     },
     retryBtn: {
       alignSelf: 'flex-start',
+      minHeight: 40,
+      justifyContent: 'center',
       borderRadius: 8,
       paddingHorizontal: 14,
       paddingVertical: 8,

@@ -70,6 +70,7 @@ import {
   getEventsForTab,
   getTabEventCounts,
   isPureHolidayEvent,
+  resolveDefaultWeekDateKey,
   resolveEventMetricDiff,
   toDateKey,
 } from './eventHelpers';
@@ -310,10 +311,15 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   // (e.g. weekends or quiet days) can cleanly auto-show "This Week" once live
   // events arrive without fighting manual tab selection.
   const userSelectedTabRef = useRef(false);
+  const weekDaysRef = useRef<ReturnType<typeof getCurrentWeekDays>>([]);
+  const weekDayHasEventsRef = useRef<Set<string>>(new Set());
   const handleSelectDateTab = useCallback((tab: string) => {
     userSelectedTabRef.current = true;
     if (tab === 'This Week') {
-      setSelectedWeekDateKey(toDateKey(new Date()));
+      const todayKey = toDateKey(new Date());
+      setSelectedWeekDateKey(
+        resolveDefaultWeekDateKey(weekDaysRef.current, weekDayHasEventsRef.current, todayKey),
+      );
     }
     setActiveTab(tab);
     eventListRef.current?.scrollToOffset({ offset: 0, animated: false });
@@ -375,6 +381,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
 
   // All 7 days (Mon–Sun) of the current UTC week for the interactive "This Week" strip.
   const weekDays = useMemo(() => getCurrentWeekDays(), [activeTab, dataEvents.length]);
+  weekDaysRef.current = weekDays;
 
   // Filtered event counts per UTC day across the week so the 7-day strip marks active days with a dot.
   const weekDayHasEvents = useMemo(() => {
@@ -390,6 +397,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     }
     return activeDates;
   }, [dataEvents, selectedCurrency, selectedImpacts]);
+  weekDayHasEventsRef.current = weekDayHasEvents;
 
   // Group events by date tab (and selected weekday inside "This Week") and filter by impact & currency.
   const sections = useMemo(() => {
@@ -438,9 +446,12 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
       return;
     }
     if ((tabCounts['Today'] ?? 0) === 0 && (tabCounts['This Week'] ?? 0) > 0) {
+      setSelectedWeekDateKey(
+        resolveDefaultWeekDateKey(weekDays, weekDayHasEvents, toDateKey(new Date())),
+      );
       setActiveTab('This Week');
     }
-  }, [activeTab, dataEvents.length, tabCounts]);
+  }, [activeTab, dataEvents.length, tabCounts, weekDayHasEvents, weekDays]);
 
   // Compact UTC sync clock for the sticky header subtitle.
   const syncLabel = cachedAt ? formatCalendarUtcClock(cachedAt) : null;
@@ -532,14 +543,19 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     }
   }, [isScreenFocused]);
 
+  const safeLeft = insets.left ?? 0;
+  const safeRight = insets.right ?? 0;
+
   const listContentContainerStyle = useMemo(
     () => [
       styles.content,
       {
+        paddingLeft: safeLeft,
+        paddingRight: safeRight,
         paddingBottom: Platform.OS === 'ios' ? Math.max(36, insets.bottom + 24) : 36,
       },
     ],
-    [insets.bottom, styles.content],
+    [insets.bottom, safeLeft, safeRight, styles.content],
   );
 
   const filtersNarrowed = selectedCurrency !== 'All' || selectedImpacts.size < 4;
@@ -706,7 +722,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   return (
     <Screen noBottomInset={Platform.OS === 'ios'} style={styles.screen}>
       {/* Sticky executive top chrome: clean header, underline date tabs, and currency rail */}
-      <View style={[styles.topChrome, { paddingTop: insets.top }]}>
+      <View style={[styles.topChrome, { paddingTop: insets.top, paddingLeft: safeLeft, paddingRight: safeRight }]}>
         <View style={styles.headerRow}>
           {showIosSettingsBack ? (
             <View style={styles.headerSide}>
@@ -899,7 +915,13 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
       {routeBodyReady ? <>
         {/* Sleek non-blocking cached-data notice strip (outside FlatList so stickyHeaderIndices map 1:1) */}
         {fetchError && dataEvents.length > 0 ? (
-          <View style={styles.warnBanner} accessibilityLiveRegion="polite">
+          <View
+            style={[
+              styles.warnBanner,
+              { paddingLeft: 16 + safeLeft, paddingRight: 16 + safeRight },
+            ]}
+            accessibilityLiveRegion="polite"
+          >
             <Ionicons name="alert-circle-outline" size={15} color={isDark ? '#FBBF24' : '#D97706'} />
             <View style={styles.warnTextWrap}>
               <Text style={styles.warnTitle} numberOfLines={1}>

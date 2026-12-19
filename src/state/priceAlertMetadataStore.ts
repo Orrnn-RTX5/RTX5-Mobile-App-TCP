@@ -287,6 +287,18 @@ function flushBucketWriteNow(cacheNamespace: string): void {
   bucketWriteChains.set(cacheNamespace, nextChain);
 }
 
+function flushAllPendingBucketWritesNow(): void {
+  for (const ns of Array.from(pendingBucketWrites.keys())) {
+    flushBucketWriteNow(ns);
+  }
+}
+
+export function flushPendingAlertMetadataWrites(): Promise<void> {
+  flushAllPendingBucketWritesNow();
+  const inFlight = Array.from(bucketWriteChains.values());
+  return inFlight.length > 0 ? Promise.all(inFlight).then(() => undefined) : Promise.resolve();
+}
+
 function persistBucket(cacheNamespace: string, bucket: ScopedAlertParityBucket): void {
   if (!cacheNamespace) return;
   pendingBucketWrites.set(cacheNamespace, bucket);
@@ -360,6 +372,10 @@ export async function hydrateAlertMetadataScope(cacheNamespace: string): Promise
   if (existing) return existing;
 
   const task = (async () => {
+    const pendingWrite = bucketWriteChains.get(cacheNamespace);
+    if (pendingWrite) {
+      await pendingWrite.catch(() => {});
+    }
     const storage = resolveStorageAdapter();
     const key = getAlertMetadataStorageKey(cacheNamespace);
     try {
@@ -692,6 +708,11 @@ registerMemoryPressureListener((reason) => {
     return;
   }
 
+  // Always flush pending coalesced storage writes BEFORE evicting inactive
+  // namespaces (or entering background) so queued alert metadata edits are
+  // never silently dropped.
+  flushAllPendingBucketWritesNow();
+
   const activeNamespace = captureActiveBrokerSession()?.session.cacheNamespace || lastAccessedNamespace;
   usePriceAlertMetadataStore.setState((state) => {
     const bucketKeys = Object.keys(state.buckets);
@@ -726,12 +747,8 @@ registerMemoryPressureListener((reason) => {
     for (const ns of Array.from(dirtyNamespaces)) {
       if (ns !== activeNamespace) {
         dirtyNamespaces.delete(ns);
-        const timer = pendingBucketDebounceTimers.get(ns);
-        if (timer) {
-          clearTimeout(timer);
-          pendingBucketDebounceTimers.delete(ns);
-        }
-        pendingBucketWrites.delete(ns);
+        // Defensively flush if any write was queued synchronously before eviction.
+        flushBucketWriteNow(ns);
       }
     }
 

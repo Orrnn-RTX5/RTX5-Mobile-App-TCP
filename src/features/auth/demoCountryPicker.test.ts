@@ -64,6 +64,7 @@ function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<
     '../../ui/theme/typography': { FONT_SIZE, FONT_WEIGHT },
     '../../state/themeMode': { useThemeMode: () => 'light' },
     '../../i18n/useTranslation': { useTranslation: () => ({ t: (value: string) => value }) },
+    '../../hooks/useAppForeground': { useAppForeground: () => true },
     './demoAccountStyles': { makeDemoAccountStyles: () => ({}) },
     '../../api/guestAuthentication': { validateDemoForm },
     '../../ui/components/ActionSheet': { ActionSheet: 'ActionSheet' },

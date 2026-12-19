@@ -10,9 +10,9 @@
 // ============================================================================
 
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useIsFocused } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -113,13 +113,28 @@ export function describeBiometricCapability(
 
 export function SecuritySettingsScreen() {
   const isScreenFocused = useIsFocused();
-  return <SecuritySettingsScreenInner isScreenFocused={isScreenFocused} />;
+  const blurPurgeRef = useRef<(() => void) | null>(null);
+
+  useFocusEffect(
+    useCallback(() => () => {
+      blurPurgeRef.current?.();
+    }, []),
+  );
+
+  return (
+    <SecuritySettingsScreenInner
+      isScreenFocused={isScreenFocused}
+      blurPurgeRef={blurPurgeRef}
+    />
+  );
 }
 
 export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenInner({
   isScreenFocused,
+  blurPurgeRef,
 }: {
   isScreenFocused: boolean;
+  blurPurgeRef?: React.MutableRefObject<(() => void) | null>;
 }) {
   const T = useTheme({ active: isScreenFocused });
   const isDark = useIsDarkTheme({ active: isScreenFocused });
@@ -136,8 +151,8 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const styles = useMemo(
-    () => makeSecurityStyles(T, isDark, insets.top, insets.bottom),
-    [T, isDark, insets.top, insets.bottom],
+    () => makeSecurityStyles(T, isDark, insets.top, insets.bottom, insets.left, insets.right),
+    [T, isDark, insets.top, insets.bottom, insets.left, insets.right],
   );
 
   useEffect(() => {
@@ -210,7 +225,27 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
     setStatusMessage(null);
 
     if (!nextEnabled) {
-      setBiometricLockEnabled(false);
+      setToggling(true);
+      try {
+        const authResult = await authenticateWithBiometrics({
+          promptMessage: t('Confirm biometrics to disable lock'),
+          cancelLabel: t('Cancel'),
+          fallbackLabel: Platform.OS === 'ios' ? t('Use Passcode') : undefined,
+          disableDeviceFallback: false,
+        });
+
+        if (!authResult.success) {
+          const message = authResult.message || t('Biometric verification required to disable lock.');
+          setStatusMessage(message);
+          return;
+        }
+
+        setBiometricLockEnabled(false);
+      } catch {
+        setStatusMessage(t('Biometric verification did not succeed.'));
+      } finally {
+        setToggling(false);
+      }
       return;
     }
 
@@ -229,6 +264,7 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
       const authResult = await authenticateWithBiometrics({
         promptMessage: t('Confirm biometrics to enable lock'),
         cancelLabel: t('Cancel'),
+        fallbackLabel: Platform.OS === 'ios' ? t('Use Passcode') : undefined,
       });
 
       if (!authResult.success) {
@@ -255,13 +291,37 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
   const [totpMessage, setTotpMessage] = useState<string | null>(null);
   const [totpError, setTotpError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!isScreenFocused) {
-      setTotpSecretVisible(false);
-    }
-  }, [isScreenFocused]);
+  const purgeSensitiveTotpSetup = useCallback(() => {
+    setTotpSetup(redactTotpEnrollSecrets());
+    setTotpSecretVisible(false);
+    setTotpCodeInput('');
+    setTotpDisableCodeInput('');
+  }, []);
 
   useEffect(() => {
+    if (!blurPurgeRef) return undefined;
+    blurPurgeRef.current = purgeSensitiveTotpSetup;
+    return () => {
+      if (blurPurgeRef.current === purgeSensitiveTotpSetup) {
+        blurPurgeRef.current = null;
+      }
+    };
+  }, [blurPurgeRef, purgeSensitiveTotpSetup]);
+
+  useEffect(() => {
+    if (!isScreenFocused) {
+      purgeSensitiveTotpSetup();
+    }
+  }, [isScreenFocused, purgeSensitiveTotpSetup]);
+
+  useEffect(() => () => {
+    purgeSensitiveTotpSetup();
+  }, [purgeSensitiveTotpSetup]);
+
+  useEffect(() => {
+    purgeSensitiveTotpSetup();
+    setTotpError(null);
+    setTotpMessage(null);
     if (!isLoggedIn || !accountLogin) {
       setTotpEnabled(false);
       return undefined;
@@ -277,7 +337,7 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
     return () => {
       cancelled = true;
     };
-  }, [accountLogin, brokerId, isLoggedIn]);
+  }, [accountLogin, brokerId, isLoggedIn, purgeSensitiveTotpSetup]);
 
   const handleEnrollTotp = useCallback(async () => {
     if (!isLoggedIn) {
@@ -344,7 +404,7 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
 
   const handleDisableTotp = useCallback(async () => {
     const code = sanitizeTotpCode(totpDisableCodeInput);
-    if (code.length > 0 && !isValidTotpOrRecoveryCode(code)) {
+    if (!code || !isValidTotpOrRecoveryCode(code)) {
       setTotpError(t('Enter a 6-digit verification code or 12-character recovery code.'));
       return;
     }
@@ -354,7 +414,7 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
     try {
       const result = await disableTraderTotp({
         broker_id: brokerId || undefined,
-        ...(code ? { code } : {}),
+        code,
       });
       if (result.disabled) {
         setTotpEnabled(false);
@@ -395,7 +455,7 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
           : t('Unavailable');
 
   return (
-    <Screen style={styles.screen}>
+    <Screen style={styles.screen} noBottomInset noSideInset>
       <View style={styles.header}>
         <FastPressable
           onPress={handleBack}
@@ -512,7 +572,10 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
                 ) : null}
                 <TextInput
                   value={totpCodeInput}
-                  onChangeText={(next) => setTotpCodeInput(sanitizeTotpCode(next))}
+                  onChangeText={(next) => {
+                    setTotpCodeInput(sanitizeTotpCode(next));
+                    if (totpError) setTotpError(null);
+                  }}
                   placeholder={t('6-digit or 12-char recovery code')}
                   placeholderTextColor={T.textMuted}
                   keyboardType="default"
@@ -554,7 +617,10 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
                 </Text>
                 <TextInput
                   value={totpDisableCodeInput}
-                  onChangeText={(next) => setTotpDisableCodeInput(sanitizeTotpCode(next))}
+                  onChangeText={(next) => {
+                    setTotpDisableCodeInput(sanitizeTotpCode(next));
+                    if (totpError) setTotpError(null);
+                  }}
                   placeholder={t('6-digit or 12-char recovery code')}
                   placeholderTextColor={T.textMuted}
                   keyboardType="default"
@@ -636,9 +702,13 @@ function makeSecurityStyles(
   isDark: boolean,
   safeTop: number,
   safeBottom: number,
+  safeLeft: number,
+  safeRight: number,
 ) {
   const cardBg = isDark ? '#1E1E1E' : '#FFFFFF';
   const borderColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)';
+  const hLeft = Math.max(safeLeft, 0);
+  const hRight = Math.max(safeRight, 0);
 
   return StyleSheet.create({
     flex: { flex: 1 },
@@ -650,7 +720,8 @@ function makeSecurityStyles(
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingHorizontal: 16,
+      paddingLeft: 16 + hLeft,
+      paddingRight: 16 + hRight,
       paddingTop: Math.max(safeTop, 0) + 8,
       paddingBottom: 12,
       borderBottomWidth: StyleSheet.hairlineWidth,
@@ -679,7 +750,9 @@ function makeSecurityStyles(
       height: 38,
     },
     content: {
-      padding: 16,
+      paddingTop: 16,
+      paddingLeft: 16 + hLeft,
+      paddingRight: 16 + hRight,
       paddingBottom: Math.max(safeBottom, 16) + 20,
       gap: 10,
     },

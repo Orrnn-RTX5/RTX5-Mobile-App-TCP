@@ -51,6 +51,7 @@ import { sanitizeTerminalJournalMessage } from './terminalJournalSecurity';
 
 // Import high-resolution monotonic clock helper for measuring execution latency.
 import { getApiLatencyNow } from '../utils/apiLatency';
+import { registerMemoryPressureListener } from '../utils/memoryPressure';
 import { recordTradeJournalLatencyMs } from './connectionLatency';
 
 // UI: Category tabs/filters available on the Journal screen.
@@ -513,6 +514,21 @@ const terminalJournalPersistence = createDeferredJsonStorage<Pick<TerminalJourna
   scheduleTerminalJournalFlush,
 );
 
+// Suppresses disk writes while trimming in-memory rows under OS `memoryWarning`
+// so AsyncStorage retains the full pre-trim journal history.
+let suppressTerminalJournalPersistWrite = false;
+
+const memoryTrimSafeTerminalJournalStorage: typeof terminalJournalPersistence.storage = {
+  getItem: (name) => terminalJournalPersistence.storage.getItem(name),
+  setItem: (name, value) => {
+    if (suppressTerminalJournalPersistWrite) {
+      return;
+    }
+    return terminalJournalPersistence.storage.setItem(name, value);
+  },
+  removeItem: (name) => terminalJournalPersistence.storage.removeItem(name),
+};
+
 // Export the manual flush helper for tests and shutdown hooks.
 export const flushTerminalJournalStorage = terminalJournalPersistence.flush;
 
@@ -588,7 +604,7 @@ export const useTerminalJournalState = create<TerminalJournalState>()(
     }),
     {
       name: 'terminalJournalEntries',
-      storage: terminalJournalPersistence.storage,
+      storage: memoryTrimSafeTerminalJournalStorage,
       partialize: (state) => ({ entries: state.entries }),
     },
   ),
@@ -597,6 +613,43 @@ export const useTerminalJournalState = create<TerminalJournalState>()(
 installBurstCoalescedSubscribe(useTerminalJournalState, {
   fallbackMs: 1000,
   maxDeferMs: 2500,
+});
+
+const MEMORY_WARNING_MAX_TERMINAL_JOURNAL_ENTRIES = 50;
+
+registerMemoryPressureListener((reason) => {
+  if (reason !== 'memoryWarning' && reason !== 'manual') {
+    return;
+  }
+
+  // Prune stale execution watches and cap in-flight latency tracking maps.
+  pruneExecutionWatches(getApiLatencyNow());
+  while (pendingRequests.size > 20) {
+    const oldestKey = pendingRequests.keys().next().value;
+    if (oldestKey === undefined) break;
+    pendingRequests.delete(oldestKey);
+  }
+
+  if (useTerminalJournalState.getState().entries.length <= MEMORY_WARNING_MAX_TERMINAL_JOURNAL_ENTRIES) {
+    return;
+  }
+
+  // Flush any unsaved entries first, then trim ONLY the in-memory Zustand list
+  // while leaving AsyncStorage persistence intact.
+  void flushTerminalJournalStorage();
+  suppressTerminalJournalPersistWrite = true;
+  try {
+    useTerminalJournalState.setState((state) => {
+      if (state.entries.length <= MEMORY_WARNING_MAX_TERMINAL_JOURNAL_ENTRIES) {
+        return state;
+      }
+      return {
+        entries: state.entries.slice(0, MEMORY_WARNING_MAX_TERMINAL_JOURNAL_ENTRIES),
+      };
+    });
+  } finally {
+    suppressTerminalJournalPersistWrite = false;
+  }
 });
 
 // Convenience imperative wrapper around `useTerminalJournalState.getState().addEntry`.

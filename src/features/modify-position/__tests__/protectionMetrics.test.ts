@@ -1316,29 +1316,36 @@ test('enterprise Modify Position layout removes graph, renders PositionContextSt
   }
 });
 
-test('Risk Protection section wires bidirectional Price + Points inputs, active financial impact telemetry, and omits PROTECTION LIMITS', () => {
+test('Minimalist SL/TP section omits Note, points inputs, and RISK PROTECTION heading while preserving live financial impact telemetry', () => {
   const formSource = readFileSync(path.join(featureDir, 'ModifyPositionForm.tsx'), 'utf8');
+  const heroSource = readFileSync(path.join(featureDir, 'PositionContextStrip.tsx'), 'utf8');
+  const quoteStripSource = readFileSync(path.join(featureDir, 'LiveQuoteStrip.tsx'), 'utf8');
 
-  // Bidirectional Points inputs + unit labels are actively wired (never voided).
-  assert.doesNotMatch(formSource, /void\s+(slPointsDisplay|tpPointsDisplay|pointsDisabled|onSlPointsChange|onTpPointsChange)/);
-  assert.ok(formSource.includes('accessibilityLabel="Stop Loss points"'), 'SL points input must be rendered');
-  assert.ok(formSource.includes('accessibilityLabel="Take Profit points"'), 'TP points input must be rendered');
-  assert.equal(formSource.split('keyboardType="number-pad"').length - 1, 2, 'both SL and TP points inputs use number-pad');
-  assert.ok(formSource.includes('onSlPointsChange('), 'SL points input must invoke onSlPointsChange');
-  assert.ok(formSource.includes('onTpPointsChange('), 'TP points input must invoke onTpPointsChange');
-  assert.ok(formSource.includes('editable={pointsEditable}'), 'points inputs respect pointsDisabled and isSubmitting');
-  assert.equal(formSource.split('\n                    points\n').length - 1, 2, 'both SL and TP columns show the points unit label');
+  // Note (Comment) row and points sub-inputs are omitted from the rendered UI (props voided for compatibility).
+  assert.ok(formSource.includes('void commentInput;'), 'commentInput prop kept compatible via void');
+  assert.ok(formSource.includes('void onCommentChange;'), 'onCommentChange prop kept compatible via void');
+  assert.ok(formSource.includes('void slPointsDisplay;'), 'slPointsDisplay prop kept compatible via void');
+  assert.ok(formSource.includes('void tpPointsDisplay;'), 'tpPointsDisplay prop kept compatible via void');
+  assert.ok(formSource.includes('void pointsDisabled;'), 'pointsDisabled prop kept compatible via void');
+  assert.ok(formSource.includes('void onSlPointsChange;'), 'onSlPointsChange prop kept compatible via void');
+  assert.ok(formSource.includes('void onTpPointsChange;'), 'onTpPointsChange prop kept compatible via void');
+  assert.ok(!formSource.includes('Optional order note'), 'Note input must not be rendered');
+  assert.ok(!formSource.includes('accessibilityLabel="Comment"'), 'Comment input must not be rendered');
+  assert.ok(!formSource.includes('accessibilityLabel="Stop Loss points"'), 'SL points input must not be rendered');
+  assert.ok(!formSource.includes('accessibilityLabel="Take Profit points"'), 'TP points input must not be rendered');
+  assert.ok(!heroSource.includes('pts'), 'PositionContextStrip must omit pts delta');
+  assert.ok(!quoteStripSource.includes('pts'), 'LiveQuoteStrip must omit pts spread');
 
-  // Financial impact telemetry (`slImpact` / `tpImpact`) is actively wired and rendered (never voided).
+  // Financial impact telemetry (`slImpact` / `tpImpact`) stays actively wired and rendered (never voided).
   assert.doesNotMatch(formSource, /void\s+(slImpact|tpImpact)\b/);
   assert.ok(formSource.includes('formatProtectionImpactSummary(slImpact,'), 'SL impact telemetry must be formatted');
   assert.ok(formSource.includes('formatProtectionImpactSummary(tpImpact,'), 'TP impact telemetry must be formatted');
   assert.ok(formSource.includes('slImpactSummary'), 'SL impact readout must be rendered');
   assert.ok(formSource.includes('tpImpactSummary'), 'TP impact readout must be rendered');
 
-  // Replaces old "PROTECTION LIMITS" heading with institutional "RISK PROTECTION" and guards adjustsFontSizeToFit to iOS.
+  // Omits decorative section headings ("PROTECTION LIMITS" / "RISK PROTECTION") and guards adjustsFontSizeToFit to iOS.
   assert.doesNotMatch(formSource, /PROTECTION LIMITS/);
-  assert.ok(formSource.includes('RISK PROTECTION'), 'Risk Protection card header must be rendered');
+  assert.doesNotMatch(formSource, /RISK PROTECTION/);
   assert.doesNotMatch(formSource, /adjustsFontSizeToFit(?!=\{Platform\.OS === 'ios'\})/);
 });
 

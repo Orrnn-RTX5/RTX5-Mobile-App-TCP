@@ -1157,7 +1157,15 @@ function sanitizePersistedChartDrawing(
 }
 
 /**
+ * Safe per-symbol cap for persisted drawings so serialized drawing records
+ * (`rtx5-chart-drawing-records-v1`) cannot grow unbounded and overflow
+ * Android SQLite's 2 MB CursorWindow limit.
+ */
+export const MAX_PERSISTED_CHART_DRAWINGS_PER_SYMBOL = 100;
+
+/**
  * Cleans a whole list of drawings (from the WebView or from storage) and drops broken ones.
+ * Retains at most `MAX_PERSISTED_CHART_DRAWINGS_PER_SYMBOL` most recent valid drawings.
  * Anything that is not a list gives an empty list.
  */
 export function sanitizePersistedChartDrawings(value: unknown): PersistedChartDrawing[] {
@@ -1174,6 +1182,10 @@ export function sanitizePersistedChartDrawings(value: unknown): PersistedChartDr
     }
     seenIds.add(drawing.id);
     sanitized.push(drawing);
+  }
+
+  if (sanitized.length > MAX_PERSISTED_CHART_DRAWINGS_PER_SYMBOL) {
+    return sanitized.slice(-MAX_PERSISTED_CHART_DRAWINGS_PER_SYMBOL);
   }
 
   return sanitized;

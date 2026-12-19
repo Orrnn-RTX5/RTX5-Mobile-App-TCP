@@ -626,3 +626,41 @@ test('news chart geometry produces overshoot-free monotone splines, clean volume
   assert.equal(ticks.length, 4);
   assert.match(ticks[0].label, /^\d{2}:\d{2}$/);
 });
+
+test('fetchNewsSymbolCandles does not negative-cache transient HTTP 401/429/500 errors and recovers immediately on retry', async () => {
+  clearNewsMarketChartCaches();
+  for (const status of [401, 429, 500]) {
+    const symbol = `ERR${status}`;
+    let calls = 0;
+    const first = await fetchNewsSymbolCandles(symbol, undefined, {
+      apiRootBaseUrl: 'https://broker.example.com/api/v2',
+      fetchImpl: async () => {
+        calls += 1;
+        return new Response('transient error', { status });
+      },
+    });
+    assert.equal(first, null, `HTTP ${status} should return null`);
+    assert.ok(calls >= 1);
+
+    // Immediate retry must NOT be blocked by a 5-minute negative cache.
+    let retryCalls = 0;
+    const recovered = await fetchNewsSymbolCandles(symbol, undefined, {
+      apiRootBaseUrl: 'https://broker.example.com/api/v2',
+      fetchImpl: async () => {
+        retryCalls += 1;
+        return new Response(
+          JSON.stringify({
+            candles: [
+              { time: 1700000000, open: 1.1, high: 1.11, low: 1.09, close: 1.105, volume: 100 },
+              { time: 1700003600, open: 1.105, high: 1.12, low: 1.1, close: 1.115, volume: 120 },
+            ],
+          }),
+          { status: 200 },
+        );
+      },
+    });
+    assert.equal(retryCalls, 1, `HTTP ${status} must not be negative-cached`);
+    assert.ok(recovered, `HTTP ${status} retry must recover real candles`);
+    assert.equal(recovered.symbol, symbol);
+  }
+});

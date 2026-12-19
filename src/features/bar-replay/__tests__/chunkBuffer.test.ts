@@ -155,3 +155,43 @@ test('ReplayChunkBuffer does not skip middle bars when server caps forward chunk
 
   buffer.dispose();
 });
+
+test('ReplayChunkBuffer resets cursor bounds when evictToMemoryCap drops head or tail bars', async () => {
+  const full = makeM1Bars(1_700_000_000, 1_400, 60);
+  let fetchCalls = 0;
+  const fetcher: ReplayHistoryFetcher = {
+    fetchCandles: async (opts) => {
+      fetchCalls += 1;
+      return full.filter(
+        (b) =>
+          (opts.from === undefined || b.time >= opts.from) &&
+          (opts.to === undefined || b.time <= opts.to),
+      );
+    },
+  };
+
+  const buffer = new ReplayChunkBuffer({
+    symbol: 'EURUSD',
+    baseTimeframe: 'M1',
+    fetcher,
+    maxCachedBars: 500,
+    nowSecProvider: () => full[full.length - 1].time + 60,
+    retryDelaysMs: [0],
+  });
+
+  // Seed with 1,400 bars centered around index 450 -> evictToMemoryCap drops BOTH front and tail!
+  const cut = full[450].time;
+  const hydrated = buffer.tryHydrateFromSeed(cut, full, 200);
+  assert.ok(hydrated !== null);
+  assert.equal(buffer.getSize(), 500);
+
+  const latestAfterEvict = buffer.getLatestBufferedTimeSec()!;
+  assert.ok(latestAfterEvict < full[full.length - 1].time, 'tail bars should have been evicted');
+
+  // Forward fetch must resume from the retained tail (not skip past evicted tail bars)
+  await buffer.ensureForwardBuffer(latestAfterEvict, 50);
+  assert.ok(fetchCalls >= 1, 'evicted tail must allow forward refilling');
+  assert.ok(buffer.getLatestBufferedTimeSec()! > latestAfterEvict);
+
+  buffer.dispose();
+});

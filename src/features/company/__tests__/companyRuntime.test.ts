@@ -3,9 +3,14 @@ import test from 'node:test';
 
 import {
   COMPANY_FALLBACK_MESSAGE,
+  COMPANY_WEBVIEW_LOAD_TIMEOUT_MS,
   DEFAULT_COMPANY_URL,
+  IOS_WEBVIEW_ERROR_CANCELLED,
   MAX_COMPANY_URL_LENGTH,
   computeCompanyViewState,
+  isBlockedCompanyHostname,
+  isCompanyMainDocumentHttpError,
+  isIgnorableCompanyWebViewError,
   openCompanyInBrowser,
   resolveCompanyUrl,
   sanitizeCompanyUrl,
@@ -13,13 +18,12 @@ import {
 } from '../companyRuntime';
 import { COMPANY_DARK_THEME, COMPANY_LIGHT_THEME, getCompanyTheme } from '../companyTheme';
 
-test('sanitizeCompanyUrl normalizes valid http/https URLs and trims surrounding whitespace', () => {
+test('sanitizeCompanyUrl normalizes valid https URLs and trims surrounding whitespace', () => {
   assert.equal(DEFAULT_COMPANY_URL, 'https://orrnn.com');
   assert.equal(MAX_COMPANY_URL_LENGTH, 2048);
 
   assert.equal(sanitizeCompanyUrl('https://orrnn.com'), 'https://orrnn.com/');
   assert.equal(sanitizeCompanyUrl('  https://orrnn.com/about?ref=app#top  '), 'https://orrnn.com/about?ref=app#top');
-  assert.equal(sanitizeCompanyUrl('http://example.com/company'), 'http://example.com/company');
   assert.equal(sanitizeCompanyUrl('HTTPS://ORRNN.COM'), 'https://orrnn.com/');
   // '@' inside query or hash is NOT an authority credential and must remain allowed
   assert.equal(
@@ -28,8 +32,36 @@ test('sanitizeCompanyUrl normalizes valid http/https URLs and trims surrounding 
   );
 });
 
-test('sanitizeCompanyUrl strictly rejects unsafe schemes, relative paths, credential-bearing URLs, and oversized strings', () => {
+test('sanitizeCompanyUrl strictly enforces https-only and rejects raw IP literals, localhost, unsafe schemes, credentials, and oversized strings', () => {
   const rejected: unknown[] = [
+    // Cleartext HTTP rejected
+    'http://example.com/company',
+    'http://orrnn.com',
+    'HTTP://ORRNN.COM',
+    // Localhost & SSRF IPv4/IPv6 literals rejected
+    'https://localhost',
+    'https://localhost:3000/admin',
+    'https://sub.localhost/api',
+    'https://localhost./path',
+    'https://127.0.0.1/',
+    'https://127.0.0.1:18404/status',
+    'https://127.1/',
+    'https://10.0.0.1/internal',
+    'https://172.16.0.1/admin',
+    'https://172.31.255.254/',
+    'https://192.168.1.1/',
+    'https://169.254.169.254/latest/meta-data/',
+    'https://8.8.8.8/',
+    'https://2130706433/',
+    'https://0x7f000001/',
+    'https://0177.0.0.1/',
+    'https://[::1]/',
+    'https://[::1]:8443/admin',
+    'https://[::ffff:127.0.0.1]/',
+    'https://[fe80::1]/',
+    'https://[2606:4700:4700::1111]/',
+    'https://intranet/dashboard',
+    // Unsafe schemes & malformed URLs
     'javascript:alert(1)',
     'JaVaScRiPt:alert(1)',
     'data:text/html,hi',
@@ -65,7 +97,73 @@ test('sanitizeCompanyUrl strictly rejects unsafe schemes, relative paths, creden
   }
 
   assert.equal(shouldAllowCompanyWebViewNavigation('https://orrnn.com/pricing'), true);
-  assert.equal(shouldAllowCompanyWebViewNavigation('http://orrnn.com'), true);
+  assert.equal(isBlockedCompanyHostname('orrnn.com'), false);
+  assert.equal(isBlockedCompanyHostname('localhost'), true);
+  assert.equal(isBlockedCompanyHostname('127.0.0.1'), true);
+  assert.equal(isBlockedCompanyHostname('::1'), true);
+});
+
+test('isCompanyMainDocumentHttpError ignores subresource 404s and flags only main-document HTTP errors', () => {
+  assert.equal(
+    isCompanyMainDocumentHttpError({
+      statusCode: 404,
+      errorUrl: 'https://orrnn.com/favicon.ico',
+      mainUrl: 'https://orrnn.com/',
+      currentUrl: 'https://orrnn.com/',
+    }),
+    false,
+  );
+  assert.equal(
+    isCompanyMainDocumentHttpError({
+      statusCode: 404,
+      errorUrl: 'https://orrnn.com/assets/logo.png',
+      mainUrl: 'https://orrnn.com/',
+      currentUrl: 'https://orrnn.com/',
+    }),
+    false,
+  );
+  assert.equal(
+    isCompanyMainDocumentHttpError({
+      statusCode: 502,
+      errorUrl: 'https://orrnn.com/',
+      mainUrl: 'https://orrnn.com/',
+      currentUrl: 'https://orrnn.com/',
+    }),
+    true,
+  );
+  assert.equal(
+    isCompanyMainDocumentHttpError({
+      statusCode: 404,
+      errorUrl: 'https://orrnn.com/about/',
+      mainUrl: 'https://orrnn.com/',
+      currentUrl: 'https://orrnn.com/about',
+    }),
+    true,
+  );
+  assert.equal(
+    isCompanyMainDocumentHttpError({
+      statusCode: 200,
+      errorUrl: 'https://orrnn.com/',
+      mainUrl: 'https://orrnn.com/',
+      currentUrl: 'https://orrnn.com/',
+    }),
+    false,
+  );
+});
+
+test('isIgnorableCompanyWebViewError ignores iOS -999 NSURLErrorCancelled and inactive cancellations', () => {
+  assert.equal(COMPANY_WEBVIEW_LOAD_TIMEOUT_MS, 20_000);
+  assert.equal(IOS_WEBVIEW_ERROR_CANCELLED, -999);
+  assert.equal(isIgnorableCompanyWebViewError({ code: -999, description: 'cancelled' }, true), true);
+  assert.equal(
+    isIgnorableCompanyWebViewError(
+      { code: 0, description: 'The operation could not be completed. (NSURLErrorDomain error -999.)' },
+      true,
+    ),
+    true,
+  );
+  assert.equal(isIgnorableCompanyWebViewError({ code: -1, description: 'Request cancelled' }, false), true);
+  assert.equal(isIgnorableCompanyWebViewError({ code: -1009, description: 'The Internet connection appears to be offline.' }, true), false);
 });
 
 test('resolveCompanyUrl honors explicit url override, broker config, env override, and default fallback', () => {

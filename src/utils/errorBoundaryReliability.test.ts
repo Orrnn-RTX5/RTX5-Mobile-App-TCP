@@ -34,30 +34,51 @@ test('root layout is protected by the app error boundary', () => {
   assert.match(source, /<Stack\.Screen name='index' options=\{NO_HEADER_SCREEN_OPTIONS\} \/>/);
   assert.match(source, /<ErrorBoundary>[\s\S]*<InnerLayout \/>[\s\S]*<\/ErrorBoundary>/);
 
-  // OTA install modal must survive a trading-tree crash (was nested inside ErrorBoundary).
+  // OTA install modal must survive a trading-tree crash (was nested inside ErrorBoundary)
+  // and stays isolated in memoized OtaUpdateHost so OTA progress ticks never re-render RootLayout.
   assert.match(
     source,
-    /<\/ErrorBoundary>\s*<OtaUpdateModal \{\.\.\.otaUpdatePrompt\} \/>/,
+    /<\/ErrorBoundary>\s*<OtaUpdateHost \/>/,
+  );
+  assert.match(
+    source,
+    /const OtaUpdateHost = memo\(function OtaUpdateHost\(\) \{[\s\S]*const otaUpdatePrompt = useOtaUpdateOnLaunch\(\);[\s\S]*return <OtaUpdateModal \{\.\.\.otaUpdatePrompt\} \/>;[\s\S]*\}\);/,
   );
 
   assert.match(source, /OtaUpdateModal MUST sit outside ErrorBoundary/);
 });
 
-// Verify `ErrorBoundary.tsx` logs caught errors, increments `resetKey` to remount, and offers an OTA update recovery button.
-test('error boundary reload remounts the crashed subtree through the fast press path', () => {
+// Verify `ErrorBoundary.tsx` logs caught errors, increments `resetKey` to remount, uses anti-brick
+// zero-delay stock `Pressable` buttons, and wraps OTA recovery reloads in `reloadWithTimeout`.
+test('error boundary reload remounts the crashed subtree and recovers OTA through anti-brick Pressable buttons', () => {
   const source = readSource('src/ui/components/ErrorBoundary.tsx');
 
+  assert.match(source, /import \{[^}]*\bPressable\b[^}]*\} from 'react-native'/);
+  assert.doesNotMatch(source, /FastPressable/);
   assert.match(source, /resetKey: number/);
   assert.match(source, /resetKey: 0/);
   assert.match(source, /getDerivedStateFromError\(error: Error\): Partial<State>/);
   assert.match(source, /logStartupError\('error-boundary\.caught'/);
   assert.match(source, /this\.setState\(\(state\) => \(\{[\s\S]*resetKey: state\.resetKey \+ 1/);
   assert.match(source, /<React\.Fragment key=\{this\.state\.resetKey\}>/);
-  assert.match(source, /latencyLabel="errorBoundary\.restart"/);
-  assert.match(source, /accessibilityRole="button"/);
 
-  // Recovery path for users stuck on a crashed OTA build (e.g. 1.1.28).
-  assert.match(source, /latencyLabel="errorBoundary\.installUpdate"/);
+  // Both recovery CTAs use stock RN Pressable hardened for zero-delay immediate tap response.
+  assert.match(
+    source,
+    /<Pressable[\s\S]*?onPress=\{this\.handleInstallUpdate\}[\s\S]*?hitSlop=\{16\}[\s\S]*?pressRetentionOffset=\{ERROR_BOUNDARY_PRESS_RETENTION_OFFSET\}[\s\S]*?accessibilityRole="button"[\s\S]*?unstable_pressDelay=\{0\}/,
+  );
+  assert.match(
+    source,
+    /<Pressable[\s\S]*?onPress=\{this\.handleRestart\}[\s\S]*?hitSlop=\{16\}[\s\S]*?pressRetentionOffset=\{ERROR_BOUNDARY_PRESS_RETENTION_OFFSET\}[\s\S]*?accessibilityRole="button"[\s\S]*?unstable_pressDelay=\{0\}/,
+  );
+
+  // Recovery path for users stuck on a crashed OTA build (e.g. 1.1.28) uses bounded timeout protection.
+  assert.match(source, /const OTA_RELOAD_TIMEOUT_MS = 9_000;/);
+  assert.match(
+    source,
+    /private reloadWithTimeout = async \(\) => \{[\s\S]*?prepareForOtaReload\([\s\S]*?Promise\.race\(\[\s*Updates\.reloadAsync\(\),[\s\S]*?OTA_RELOAD_TIMEOUT_MS/,
+  );
+  assert.match(source, /await this\.reloadWithTimeout\(\)/);
   assert.match(source, /Install latest update/);
   assert.match(source, /Updates\.fetchUpdateAsync/);
   assert.match(source, /Updates\.reloadAsync/);

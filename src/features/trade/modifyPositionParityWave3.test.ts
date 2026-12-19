@@ -51,6 +51,7 @@ test('BUG-0149 ModifyPositionIosLayout disables submit button unless modifyReady
     useState: (v: any) => [typeof v === 'function' ? v() : v, () => {}],
   };
 
+  let mockInvestorReadOnly = false;
   const modules: Record<string, any> = {
     react: fakeReact,
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
@@ -64,6 +65,7 @@ test('BUG-0149 ModifyPositionIosLayout disables submit button unless modifyReady
       TextInput: 'TextInput',
       View: 'View',
     },
+    '../../hooks/useInvestorReadOnlySession': { useInvestorReadOnlySession: () => mockInvestorReadOnly },
     '../../ui/components/FastPressable': { FastPressable: 'FastPressable' },
     '../../ui/components/IosGlassSurface': { IosGlassSurface: 'IosGlassSurface' },
     '../../ui/components/IosOptionSelector': { IosOptionSelector: 'IosOptionSelector' },
@@ -151,6 +153,12 @@ test('BUG-0149 ModifyPositionIosLayout disables submit button unless modifyReady
   assert.equal(renderWith({ canModify: true, hasValidationError: false, hasChanges: false }).props.disabled, true);
   assert.equal(renderWith({ canModify: true, hasValidationError: true, hasChanges: true }).props.disabled, true);
   assert.equal(renderWith({ canModify: false, hasValidationError: false, hasChanges: true }).props.disabled, true);
+
+  // Investor read-only accounts keep the CTA enabled (matching Android) so tapping opens Master Password prompt.
+  mockInvestorReadOnly = true;
+  assert.equal(renderWith({ canModify: true, hasValidationError: false, hasChanges: false }).props.disabled, false);
+  assert.equal(renderWith({ canModify: false, hasValidationError: true, hasChanges: false }).props.disabled, false);
+  mockInvestorReadOnly = false;
   assert.doesNotMatch(iosLayoutSource, /LiveOrderTickExecutionGraph|graphSection|graphTelemetryBar/);
 });
 

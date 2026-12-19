@@ -89,6 +89,10 @@ import {
 } from './livePositionMetrics';
 import { resolveBulkCloseFeedback, runBulkClose } from './bulkClose';
 import {
+  isLiveTradingBlockedByReplay,
+  REPLAY_TRADING_DISABLED_TOOLTIP,
+} from '../bar-replay/liveOrderGuard';
+import {
   CLOSE_BULK_FALLBACK_SYNC_DELAY_MS,
   applyAuthoritativeCloseResponseMetrics,
   applyImmediateCloseBalanceDelta,
@@ -170,38 +174,34 @@ export function BulkOperationScreen() {
       : translated;
   }, [mode, t]);
 
-  // Filter out invalid symbols, then subscribe to live quotes for all open positions when profitable/losing mode needs real-time P/L filtering.
+  // Filter out invalid symbols, then deduplicate and subscribe once to the exact set of symbols needed by this bulk mode.
   const renderablePositions = useMemo(
     () => positions.filter((position) => isRenderablePositionSymbol(position.symbol)),
     [positions],
   );
 
-  const allPositionSymbols = useMemo(
-    () => Array.from(new Set(renderablePositions.map((position) => position.symbol))),
-    [renderablePositions],
-  );
-
-  const allPositionQuotes = useLiveSymbolQuotes(
-    allPositionSymbols,
-    isScreenFocused && appForeground && allPositionSymbols.length > 0 && (mode === 'profitable' || mode === 'losing'),
-    0,
-  );
-
-  // Select only the positions matching the requested bulk mode and subscribe to live Bid/Ask quotes for those symbols.
-  const affectedPositions = useMemo(
-    () => filterPositionsForBulk(renderablePositions, mode, allPositionQuotes),
-    [renderablePositions, mode, allPositionQuotes]
+  const quoteScopePositions = useMemo(
+    () => (mode === 'profitable' || mode === 'losing'
+      ? renderablePositions
+      : filterPositionsForBulk(renderablePositions, mode)),
+    [renderablePositions, mode],
   );
 
   const affectedSymbols = useMemo(
-    () => Array.from(new Set(affectedPositions.map((position) => position.symbol))),
-    [affectedPositions],
+    () => Array.from(new Set(quoteScopePositions.map((position) => position.symbol))),
+    [quoteScopePositions],
   );
 
   const quotes = useLiveSymbolQuotes(
     affectedSymbols,
     isScreenFocused && appForeground && affectedSymbols.length > 0,
     0,
+  );
+
+  // Select only the positions matching the requested bulk mode using the single deduplicated quote map.
+  const affectedPositions = useMemo(
+    () => filterPositionsForBulk(renderablePositions, mode, quotes),
+    [renderablePositions, mode, quotes],
   );
 
   // Track live quote-feed health only while this screen is active so stale-feed checks stay up to date.
@@ -226,16 +226,6 @@ export function BulkOperationScreen() {
     retainedFeedHealthRef.current = feedHealth;
   }
 
-  // Tick once per second while focused and foregrounded so quotes that silently stop updating expire and disable execution automatically.
-  const [quoteFreshnessNow, setQuoteFreshnessNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!isScreenFocused || !appForeground || affectedSymbols.length === 0) return;
-    setQuoteFreshnessNow(Date.now());
-    const timer = setInterval(() => setQuoteFreshnessNow(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, [affectedSymbols.length, appForeground, isScreenFocused]);
-
   // Risk-reducing bulk closes only block when unauthenticated or market is explicitly closed/halted.
   const resolveBulkQuoteBlock = useCallback((now = Date.now()): QuoteActionAvailability | null => {
     for (const position of affectedPositions) {
@@ -248,10 +238,36 @@ export function BulkOperationScreen() {
     return null;
   }, [affectedPositions, quotes]);
 
+  // Re-check once per second while focused and foregrounded, committing state ONLY when the
+  // freshness/availability gate outcome actually changes so steady fresh feeds avoid 1 Hz re-renders.
+  const [quoteFreshnessNow, setQuoteFreshnessNow] = useState(() => Date.now());
+
   const bulkQuoteBlock = useMemo(
-    () => resolveBulkQuoteBlock(quoteFreshnessNow),
+    () => resolveBulkQuoteBlock(Math.max(quoteFreshnessNow, Date.now())),
     [feedHealth, quoteFreshnessNow, resolveBulkQuoteBlock],
   );
+
+  const resolveBulkQuoteBlockRef = useRef(resolveBulkQuoteBlock);
+  resolveBulkQuoteBlockRef.current = resolveBulkQuoteBlock;
+  const bulkQuoteBlockRef = useRef(bulkQuoteBlock);
+  bulkQuoteBlockRef.current = bulkQuoteBlock;
+
+  useEffect(() => {
+    if (!isScreenFocused || !appForeground || affectedSymbols.length === 0) return;
+    const syncFreshnessGate = () => {
+      const nextNow = Date.now();
+      const nextBlock = resolveBulkQuoteBlockRef.current(nextNow);
+      const prevBlock = bulkQuoteBlockRef.current;
+      const nextReason = nextBlock && !nextBlock.allowed ? nextBlock.reason : undefined;
+      const prevReason = prevBlock && !prevBlock.allowed ? prevBlock.reason : undefined;
+      if (Boolean(nextBlock) !== Boolean(prevBlock) || nextReason !== prevReason) {
+        setQuoteFreshnessNow(nextNow);
+      }
+    };
+    syncFreshnessGate();
+    const timer = setInterval(syncFreshnessGate, 1_000);
+    return () => clearInterval(timer);
+  }, [affectedSymbols.length, appForeground, isScreenFocused]);
 
   // Aggregate metrics displayed in the top summary card: combined canonical Floating P/L (`profit + swap`),
   // total lot volume, and unique symbol count.
@@ -293,6 +309,15 @@ export function BulkOperationScreen() {
 
     // Investor (read-only) login: the server would answer 403 INVESTOR_READ_ONLY.
     if (blockInvestorTradeAction(t)) return;
+    if (isLiveTradingBlockedByReplay()) {
+      setStatusError(true);
+      setStatusMessage(
+        formatTradingErrorFeedback(
+          createFrontendTradingError(t('Bar Replay Active'), t(REPLAY_TRADING_DISABLED_TOOLTIP)),
+        ),
+      );
+      return;
+    }
     if (runningRef.current || affectedPositions.length === 0) {
       return;
     }
@@ -645,7 +670,7 @@ export function BulkOperationScreen() {
         <Text style={styles.sectionLabel}>{t('Positions')}</Text>
         <View style={styles.previewCard}>
           {affectedPositions.slice(0, PREVIEW_LIMIT).map((position, index) => {
-            const livePnl = resolveLivePositionPnl(position, quotes[position.symbol]);
+            const livePnl = resolveLivePositionEquityPnl(position, quotes[position.symbol]);
             const isBuy = position.side === 'buy';
 
             return (

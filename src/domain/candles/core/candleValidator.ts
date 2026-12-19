@@ -130,15 +130,34 @@ const hasInvalidOhlcRange = (
   candle.low > candle.high
 );
 
-// Converts a timeframe duration supplied in either milliseconds (`>= 1000`) or seconds (`< 1000`) into seconds, or `null` if non-positive.
-const normalizeExpectedGapSeconds = (timeframeMsOrSeconds?: number | null): number | null => {
-  if (!isFiniteNumber(timeframeMsOrSeconds) || timeframeMsOrSeconds <= 0) {
+// Exact second durations >= 60_000s for higher chart timeframes (D1, W1, MN) that never collide with valid ms timeframes.
+const LARGE_TIMEFRAME_SECONDS_SET = new Set([86_400, 604_800, 2_592_000]);
+
+// Converts an explicit seconds duration, explicit milliseconds duration, or legacy bare numeric duration into seconds, or `null` if non-positive.
+const normalizeExpectedGapSeconds = (
+  timeframeValue?: number | null,
+  unit: 'auto' | 'seconds' | 'ms' = 'auto',
+): number | null => {
+  if (!isFiniteNumber(timeframeValue) || timeframeValue <= 0) {
     return null;
   }
 
-  return timeframeMsOrSeconds >= 1000
-    ? timeframeMsOrSeconds / 1000
-    : timeframeMsOrSeconds;
+  if (unit === 'seconds') {
+    return timeframeValue;
+  }
+
+  if (unit === 'ms') {
+    return timeframeValue / 1000;
+  }
+
+  // Legacy bare-number overload (`validateCandles(candles, duration)`):
+  // smallest standard ms timeframe is M1 (60_000 ms), whereas M20 (1_200 s) through
+  // H12 (43_200 s) are all < 60_000 and D1/W1/MN seconds are exact known durations.
+  if (timeframeValue < 60_000 || LARGE_TIMEFRAME_SECONDS_SET.has(timeframeValue)) {
+    return timeframeValue;
+  }
+
+  return timeframeValue / 1000;
 };
 
 // Normalizes overloaded validation arguments (`number | CandleValidationContext | null`, `symbol`, `timeframe`) into a `ResolvedValidationContext`.
@@ -147,11 +166,12 @@ const resolveValidationContext = (
   symbol?: string,
   timeframe?: string,
 ): ResolvedValidationContext => {
-  // When a context object is provided, extract `timeframeSeconds` (or `timeframeMs`) and merge explicit `symbol`/`timeframe` overrides.
+  // When a context object is provided, keep explicit `timeframeSeconds` (no /1000 rescaling)
+  // strictly separate from explicit `timeframeMs` (always /1000).
   if (typeof timeframeOrContext === 'object' && timeframeOrContext !== null) {
     const timeframeSeconds =
-      normalizeExpectedGapSeconds(timeframeOrContext.timeframeSeconds) ??
-      normalizeExpectedGapSeconds(timeframeOrContext.timeframeMs ?? null);
+      normalizeExpectedGapSeconds(timeframeOrContext.timeframeSeconds, 'seconds') ??
+      normalizeExpectedGapSeconds(timeframeOrContext.timeframeMs ?? null, 'ms');
 
     return {
       context: {
@@ -169,7 +189,7 @@ const resolveValidationContext = (
       ...(symbol ? { symbol } : {}),
       ...(timeframe ? { timeframe } : {}),
     },
-    expectedGapSeconds: normalizeExpectedGapSeconds(timeframeOrContext),
+    expectedGapSeconds: normalizeExpectedGapSeconds(timeframeOrContext, 'auto'),
   };
 };
 
@@ -397,7 +417,10 @@ export const logCandleSeriesDiagnosticsInDevelopment = (
 
   // Resolve context metadata and compute the validation summary.
   const { context, expectedGapSeconds } = resolveValidationContext(timeframeOrContext, symbol, timeframe);
-  const summary = validateCandles(candles, context);
+  const summary = validateCandles(
+    candles,
+    expectedGapSeconds !== null ? { ...context, timeframeSeconds: expectedGapSeconds } : context,
+  );
 
   // Log the summary and up to 20 specific issues when problems or suspicious gaps are present.
   if (hasCandleValidationProblems(summary) || summary.suspiciousGaps > 0) {

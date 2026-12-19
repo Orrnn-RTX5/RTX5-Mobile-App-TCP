@@ -16,8 +16,8 @@
 //     displayed in the Symbol Specification Screen (`src/api/specification.ts`).
 // ============================================================================
 
-// Import symbol normalization helpers for exact quote-key and case-insensitive symbol matching.
-import { normalizeQuoteSymbolKey, normalizeSymbol } from '../domain/symbols';
+// Import symbol normalization helper for canonical uppercase symbol cache keys.
+import { normalizeSymbol } from '../domain/symbols';
 
 // Import price precision helpers to validate digit counts and derive decimals from step sizes.
 import { normalizePriceDigits, resolveDecimalsFromPriceStep } from '../utils/pricePrecision';
@@ -25,6 +25,7 @@ import { normalizePriceDigits, resolveDecimalsFromPriceStep } from '../utils/pri
 // Import helper to derive the 10^-digits quote point from broker digits.
 import { derivePointFromDigits } from '../utils/pricePoint';
 import { registerMemoryPressureListener } from '../utils/memoryPressure';
+import { getMemoryBudgetScale } from '../utils/devicePerformanceTier';
 import {
   buildSpreadMarkupMap,
   readNonNegativeSpreadPoints,
@@ -149,16 +150,31 @@ export interface InstrumentMetaDTO {
   sessions?: Array<[string, string]>;
 }
 
-// Bounded LRU map storing normalized InstrumentMetaDTO objects keyed by `<sessionScope>:<symbolKey>`.
+// Bounded LRU map storing normalized InstrumentMetaDTO objects keyed by `<sessionScope>:<CANONICAL_SYMBOL>`.
 const MAX_INSTRUMENT_META_CACHE_ENTRIES = 600;
 const instrumentMetaCache = new Map<string, InstrumentMetaDTO>();
+
+const getEffectiveMaxInstrumentMetaEntries = (): number => {
+  const scale = getMemoryBudgetScale();
+  if (scale >= 1) {
+    return MAX_INSTRUMENT_META_CACHE_ENTRIES;
+  }
+  return Math.min(
+    MAX_INSTRUMENT_META_CACHE_ENTRIES,
+    Math.max(150, Math.round(MAX_INSTRUMENT_META_CACHE_ENTRIES * scale)),
+  );
+};
 
 registerMemoryPressureListener((reason) => {
   if (reason === 'memoryWarning' || reason === 'manual') {
     instrumentMetaCache.clear();
     return;
   }
-  while (instrumentMetaCache.size > 200) {
+  if (instrumentMetaCache.size <= 60) {
+    return;
+  }
+  const maxBackgroundEntries = Math.max(60, Math.round(200 * getMemoryBudgetScale()));
+  while (instrumentMetaCache.size > maxBackgroundEntries) {
     const oldestKey = instrumentMetaCache.keys().next().value;
     if (oldestKey === undefined) break;
     instrumentMetaCache.delete(oldestKey);
@@ -636,13 +652,14 @@ const getScopedCacheKey = (scope: string | undefined, symbol: string) =>
   `${scope ?? 'default'}:${symbol}`;
 
 /**
- * Stores a normalized `InstrumentMetaDTO` in the in-memory cache under both its
- * exact quote symbol key and its uppercase normalized symbol key for the given session scope.
+ * Stores a normalized `InstrumentMetaDTO` in the in-memory cache under a single
+ * canonical uppercase symbol key for the given session scope (avoiding 2x mixed-case duplication).
  */
 const setBoundedInstrumentMeta = (cacheKey: string, meta: InstrumentMetaDTO) => {
+  const maxEntries = getEffectiveMaxInstrumentMetaEntries();
   instrumentMetaCache.delete(cacheKey);
   instrumentMetaCache.set(cacheKey, meta);
-  while (instrumentMetaCache.size > MAX_INSTRUMENT_META_CACHE_ENTRIES) {
+  while (instrumentMetaCache.size > maxEntries) {
     const oldestKey = instrumentMetaCache.keys().next().value;
     if (oldestKey === undefined) break;
     instrumentMetaCache.delete(oldestKey);
@@ -650,14 +667,9 @@ const setBoundedInstrumentMeta = (cacheKey: string, meta: InstrumentMetaDTO) => 
 };
 
 export const cacheInstrumentMeta = (meta: InstrumentMetaDTO, scope?: string) => {
-  const exactKey = normalizeQuoteSymbolKey(meta.symbol);
-  const normalizedKey = normalizeSymbol(meta.symbol);
-  if (exactKey) {
-    setBoundedInstrumentMeta(getScopedCacheKey(scope, exactKey), meta);
-  }
-
-  if (normalizedKey && normalizedKey !== exactKey) {
-    setBoundedInstrumentMeta(getScopedCacheKey(scope, normalizedKey), meta);
+  const canonicalKey = normalizeSymbol(meta.symbol);
+  if (canonicalKey) {
+    setBoundedInstrumentMeta(getScopedCacheKey(scope, canonicalKey), meta);
   }
 };
 
@@ -666,13 +678,11 @@ export const cacheInstrumentMeta = (meta: InstrumentMetaDTO, scope?: string) => 
  * Used synchronously by UI price formatters, chart views, and order tickets when metadata is already primed.
  */
 export const getCachedInstrumentMeta = (symbol: string, scope?: string): InstrumentMetaDTO | undefined => {
-  const exactKey = normalizeQuoteSymbolKey(symbol);
-  const normalizedKey = normalizeSymbol(symbol);
-
-  return (
-    instrumentMetaCache.get(getScopedCacheKey(scope, exactKey)) ??
-    instrumentMetaCache.get(getScopedCacheKey(scope, normalizedKey))
-  );
+  const canonicalKey = normalizeSymbol(symbol);
+  if (!canonicalKey) {
+    return undefined;
+  }
+  return instrumentMetaCache.get(getScopedCacheKey(scope, canonicalKey));
 };
 
 /**
@@ -1039,9 +1049,9 @@ export const findInstrumentMetaInCatalogPayload = (
   payload: unknown,
   symbol: string,
 ): InstrumentMetaDTO | undefined => {
-  const targetExactKey = normalizeQuoteSymbolKey(symbol);
+  const trimmedTarget = symbol.trim();
   const targetNormalizedKey = normalizeSymbol(symbol);
-  if (!targetExactKey && !targetNormalizedKey) {
+  if (!targetNormalizedKey) {
     return undefined;
   }
 
@@ -1050,16 +1060,11 @@ export const findInstrumentMetaInCatalogPayload = (
 
   for (let i = 0; i < normalized.length; i += 1) {
     const meta = normalized[i];
-    const exactKey = normalizeQuoteSymbolKey(meta.symbol);
-    const normalizedKey = normalizeSymbol(meta.symbol);
-
-    // Return immediately on an exact case-preserving symbol match.
-    if (exactKey && exactKey === targetExactKey) {
+    if (trimmedTarget && meta.symbol.trim() === trimmedTarget) {
       return meta;
     }
 
-    // Record the first case-insensitive match as a fallback if no exact match exists.
-    if (!normalizedMatch && normalizedKey && normalizedKey === targetNormalizedKey) {
+    if (!normalizedMatch && normalizeSymbol(meta.symbol) === targetNormalizedKey) {
       normalizedMatch = meta;
     }
   }

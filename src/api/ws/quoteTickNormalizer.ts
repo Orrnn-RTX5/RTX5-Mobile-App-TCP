@@ -596,6 +596,35 @@ const SERVER_TIME_MS_KEYS = [
 const PRICE_CHANNEL_PREFIXES = new Set(['quote', 'quotes', 'tick', 'ticks', 'price', 'prices']);
 const EMPTY_RAW_KEYS: string[] = [];
 
+// Canonical broker tick keys eligible for the zero-allocation flat fast-path.
+// Any payload containing a key outside this set (legacy aliases, higher-priority
+// timestamp/volume fields, or nested wrapper/session objects) falls through to
+// the full normalizer below with 100% backward compatibility.
+const CANONICAL_TICK_FAST_PATH_KEYS = new Set([
+  'symbol',
+  'bid',
+  'ask',
+  'timestamp',
+  'volume',
+  'open',
+  'high',
+  'low',
+  'close',
+  'change',
+  'change_pct',
+  'spread',
+  'digits',
+  // Harmless envelope/identity fields often present on canonical broker frames
+  'broker_id',
+  'brokerId',
+  'has_quote',
+  'hasQuote',
+  'type',
+]);
+
+const isPresentFieldValue = (value: unknown): boolean =>
+  value !== undefined && value !== null && value !== '';
+
 // ----------------------------------------------------------------------------
 // SECTION 4: FIND THE PLACES TO LOOK INSIDE A MESSAGE
 // ----------------------------------------------------------------------------
@@ -1110,6 +1139,124 @@ const resolveTimestamp = (
 // SECTION 7: THE MAIN FUNCTION - CLEAN ONE PRICE MESSAGE
 // ----------------------------------------------------------------------------
 
+// Zero-allocation fast-path for flat canonical broker ticks carrying only canonical
+// keys (`symbol`, `bid`, `ask`, `timestamp`, `volume`, `open`, `high`, `low`,
+// `close`, `change`, `change_pct`, `spread`, `digits`). Returns `null` whenever
+// any non-canonical alias or nested container key is present so the full normalizer
+// handles all ~160 legacy aliases with identical precedence.
+const tryNormalizeCanonicalFlatTick = (
+  input: Record<string, unknown>,
+  fallbackTimestampMs: number | null,
+): QuoteTickNormalizationResult | null => {
+  if (!isPresentFieldValue(input.symbol)) {
+    return null;
+  }
+
+  for (const key in input) {
+    if (!CANONICAL_TICK_FAST_PATH_KEYS.has(key)) {
+      return null;
+    }
+  }
+
+  const rawSymbol = normalizeQuoteSymbolKey(String(input.symbol));
+  const symbol = normalizeSymbol(rawSymbol);
+  if (!symbol) {
+    return { ok: false, reason: 'missing_symbol', rawKeys: Object.keys(input) };
+  }
+
+  if (input.has_quote === false || input.hasQuote === false) {
+    return { ok: false, reason: 'no_quote', rawKeys: Object.keys(input) };
+  }
+
+  const bid = toFinitePrice(input.bid);
+  const ask = toFinitePrice(input.ask);
+  if (bid === null || ask === null || ask < bid) {
+    return { ok: false, reason: 'missing_bid_ask', rawKeys: Object.keys(input) };
+  }
+
+  const rawClose = input.close;
+  const last = isPresentFieldValue(rawClose) ? (toFinitePrice(rawClose) ?? undefined) : undefined;
+
+  const rawOpen = input.open;
+  const dailyOpen = isPresentFieldValue(rawOpen) ? toFiniteOptionalNumber(rawOpen) : undefined;
+
+  const rawHigh = input.high;
+  const high = isPresentFieldValue(rawHigh) ? toPositiveOptionalNumber(rawHigh) : undefined;
+
+  const rawLow = input.low;
+  const low = isPresentFieldValue(rawLow) ? toPositiveOptionalNumber(rawLow) : undefined;
+
+  const rawChangePct = input.change_pct;
+  const changePct = isPresentFieldValue(rawChangePct) ? toFiniteOptionalNumber(rawChangePct) : undefined;
+
+  const rawChange = input.change;
+  const dailyChange = isPresentFieldValue(rawChange) ? toFiniteOptionalNumber(rawChange) : undefined;
+
+  const rawSpread = input.spread;
+  const spread = isPresentFieldValue(rawSpread) ? toFiniteOptionalNumber(rawSpread) : undefined;
+
+  const rawVolume = input.volume;
+  const volume = isPresentFieldValue(rawVolume) ? toNonNegativeOptionalNumber(rawVolume) : undefined;
+
+  const rawDigits = input.digits;
+  const digits = isPresentFieldValue(rawDigits) ? toFiniteOptionalNumber(rawDigits) : undefined;
+
+  const rawTimestamp = input.timestamp;
+  const coercedTimestamp =
+    rawTimestamp !== undefined && rawTimestamp !== null && rawTimestamp !== 0 && rawTimestamp !== ''
+      ? coerceQuoteTimestampCandidate(rawTimestamp)
+      : null;
+
+  const timestamp = coercedTimestamp !== null ? coercedTimestamp : fallbackTimestampMs;
+  const timestampSource: NormalizedQuoteFeedUpdate['timestampSource'] =
+    coercedTimestamp !== null
+      ? 'feed'
+      : fallbackTimestampMs === null
+        ? 'missing'
+        : 'received_at';
+
+  // Preserve identical property layout to the general path so Hermes retains one monomorphic hidden class.
+  const update: NormalizedQuoteFeedUpdate = {
+    symbol,
+    rawSymbol,
+    bid,
+    ask,
+    last,
+    open: dailyOpen,
+    dailyOpen,
+    previousClose: undefined,
+    high,
+    low,
+    changePct,
+    spread,
+    volume,
+    digits,
+    point: undefined,
+    tickSize: undefined,
+    sequence: undefined,
+    tickId: undefined,
+    source: undefined,
+    authority: undefined,
+    stale: undefined,
+    degraded: undefined,
+    tradable: undefined,
+    ageMs: undefined,
+    ageSec: undefined,
+    timestamp,
+    timestampSource,
+    rawKeys: EMPTY_RAW_KEYS,
+  };
+
+  if (dailyChange !== undefined) {
+    update.dailyChange = dailyChange;
+  }
+
+  return {
+    ok: true,
+    update,
+  };
+};
+
 export const normalizeQuoteTickPayload = (
   // The raw message (any type, because we do not trust what arrives).
   payload: unknown,
@@ -1124,6 +1271,12 @@ export const normalizeQuoteTickPayload = (
   // It is not: fail with "missing payload" (and no field names to report).
   if (!input) {
     return { ok: false, reason: 'missing_payload', rawKeys: [] };
+  }
+
+  // Fast-path: flat canonical broker ticks bypass the ~160 legacy alias lookups with zero allocations.
+  const fastResult = tryNormalizeCanonicalFlatTick(input, fallbackTimestampMs);
+  if (fastResult !== null) {
+    return fastResult;
   }
 
   // Step 2: all the places inside the message where fields may be.

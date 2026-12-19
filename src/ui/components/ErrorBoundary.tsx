@@ -15,14 +15,12 @@
 //          React tree from scratch.
 // =============================================================================
 
-// Import low-latency `FastPressable` aliased as `Pressable` so recovery buttons respond on touch-down.
-import { FastPressable as Pressable } from './FastPressable';
-
 // Import React class `Component` base and error boundary types (`ErrorInfo`, `ReactNode`).
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 
-// Import React Native UI primitives for the dark recovery screen.
-import { ActivityIndicator, Platform, ScrollView, Text, StyleSheet } from 'react-native';
+// Import core React Native UI primitives (stock `Pressable` preserves anti-brick isolation
+// so recovery buttons remain tappable even if app-level gesture/lifecycle state crashed).
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 
 // Import safe-area provider and view so the recovery screen respects notches even if a parent provider crashed.
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -41,7 +39,12 @@ import { captureErrorBoundaryException } from '../../services/sentry';
 
 // Import boot crash recorder so startup ErrorBoundary crashes engage Safe Recovery on next launch.
 import { recordOtaBootCrash } from '../../utils/otaCrashRecovery';
-import { FONT_SIZE, FONT_WEIGHT } from '../theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, MAX_FONT_SIZE_MULTIPLIER } from '../theme/typography';
+
+const ERROR_BOUNDARY_PRESS_RETENTION_OFFSET = { top: 20, bottom: 20, left: 20, right: 20 } as const;
+const ERROR_BOUNDARY_ANDROID_RIPPLE = { color: 'rgba(148, 163, 184, 0.2)', foreground: true } as const;
+const OTA_QUIESCE_TIMEOUT_MS = 1_500;
+const OTA_RELOAD_TIMEOUT_MS = 9_000;
 
 // Props accepted by `ErrorBoundary` (wraps the application's child component tree).
 interface Props {
@@ -120,6 +123,41 @@ export class ErrorBoundary extends Component<Props, State> {
     this.isBoundaryMounted = false;
   }
 
+  // Shared timeout-protected OTA reload helper used by both automatic post-crash recovery
+  // and manual "Install latest update" taps so `Updates.reloadAsync()` can never wedge
+  // the boundary indefinitely if native teardown or reload stalls.
+  private reloadWithTimeout = async () => {
+    let quiesceTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        import('../../utils/otaSessionQuiesce')
+          .then(({ prepareForOtaReload }) => prepareForOtaReload(1400))
+          .catch(() => undefined),
+        new Promise<void>((resolve) => {
+          quiesceTimer = setTimeout(resolve, OTA_QUIESCE_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      if (quiesceTimer !== null) {
+        clearTimeout(quiesceTimer);
+      }
+    }
+
+    let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        Updates.reloadAsync(),
+        new Promise<void>((_, reject) => {
+          reloadTimer = setTimeout(() => reject(new Error('Reload timed out')), OTA_RELOAD_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      if (reloadTimer !== null) {
+        clearTimeout(reloadTimer);
+      }
+    }
+  };
+
   // Automatically checks XPrem for a newer OTA fix or rollback right after a render crash.
   private autoCheckAndApplyOtaFix = () => {
     if (!canInstallOtaFromBoundary() || this.autoCheckInFlight || this.state.installStatus === 'working') {
@@ -129,26 +167,11 @@ export class ErrorBoundary extends Component<Props, State> {
 
     void (async () => {
       try {
-        const reloadWithTimeout = async () => {
-          await Promise.race([
-            import('../../utils/otaSessionQuiesce')
-              .then(({ prepareForOtaReload }) => prepareForOtaReload(1400))
-              .catch(() => undefined),
-            new Promise<void>((resolve) => setTimeout(resolve, 1500)),
-          ]);
-          await Promise.race([
-            Updates.reloadAsync(),
-            new Promise<void>((_, reject) =>
-              setTimeout(() => reject(new Error('Reload timed out')), 9000),
-            ),
-          ]);
-        };
-
         if (Updates.latestContext.isUpdatePending) {
           if (this.isBoundaryMounted) {
             this.setState({ installStatus: 'working', installError: null });
           }
-          await reloadWithTimeout();
+          await this.reloadWithTimeout();
           return;
         }
 
@@ -159,7 +182,7 @@ export class ErrorBoundary extends Component<Props, State> {
           }
           const fetchResult = await Updates.fetchUpdateAsync();
           if (fetchResult.isNew || fetchResult.isRollBackToEmbedded) {
-            await reloadWithTimeout();
+            await this.reloadWithTimeout();
             return;
           }
           if (this.isBoundaryMounted) {
@@ -197,7 +220,8 @@ export class ErrorBoundary extends Component<Props, State> {
   /**
    * Stuck on a crashed OTA build (e.g. 1.1.28): the error UI used to replace the
    * whole tree — including the OTA install modal — so users could not recover.
-   * This path fetches + reloads without needing the modal or a clean remount.
+   * This path fetches + reloads with bounded 9 s timeout protection and safe
+   * recovery fallback without needing the modal or a clean remount.
    */
   private handleInstallUpdate = () => {
     // Ignore taps if OTA updates are unavailable in this environment or an install is already running.
@@ -208,7 +232,7 @@ export class ErrorBoundary extends Component<Props, State> {
     // Show the spinner inside the primary CTA button and clear any previous error message.
     this.setState({ installStatus: 'working', installError: null });
 
-    // Run the async OTA check, download, and app reload sequence.
+    // Run the async OTA check, download, and timeout-protected app reload sequence.
     void (async () => {
       try {
         // Query the Expo Updates server for a newer bundle or rollback directive.
@@ -217,12 +241,8 @@ export class ErrorBoundary extends Component<Props, State> {
           // Download the new OTA bundle or rollback package to local storage.
           const fetchResult = await Updates.fetchUpdateAsync();
           if (fetchResult.isNew || fetchResult.isRollBackToEmbedded) {
-            // Flush in-flight auth/session writes before restarting into the newly downloaded update.
-            await import('../../utils/otaSessionQuiesce')
-              .then(({ prepareForOtaReload }) => prepareForOtaReload())
-              .catch(() => undefined);
-            // Immediately restart the JS/native runtime into the newly downloaded update.
-            await Updates.reloadAsync();
+            // Quiesce in-flight auth/session writes and reload with 9 s timeout protection.
+            await this.reloadWithTimeout();
             return;
           }
         }
@@ -230,25 +250,24 @@ export class ErrorBoundary extends Component<Props, State> {
         // Already pending from a previous download.
         if (Updates.latestContext.isUpdatePending || !Updates.isEmbeddedLaunch) {
           try {
-            await import('../../utils/otaSessionQuiesce')
-              .then(({ prepareForOtaReload }) => prepareForOtaReload())
-              .catch(() => undefined);
             // Reload the app to apply a previously fetched update or recover the current launch.
-            await Updates.reloadAsync();
+            await this.reloadWithTimeout();
             return;
           } catch {
             void import('../../utils/otaSessionQuiesce')
               .then(({ releaseOtaReloadQuiesce }) => releaseOtaReloadQuiesce())
               .catch(() => undefined);
-            // fall through
+            // Fall through to the safe recovery fallback prompt below.
           }
         }
 
         // Inform the user if no newer OTA bundle exists on the update channel.
-        this.setState({
-          installStatus: 'error',
-          installError: 'No newer update was found. Try Reload, or reinstall from the store.',
-        });
+        if (this.isBoundaryMounted) {
+          this.setState({
+            installStatus: 'error',
+            installError: 'No newer update was found. Try Reload, or reinstall from the store.',
+          });
+        }
       } catch (error) {
         void import('../../utils/otaSessionQuiesce')
           .then(({ releaseOtaReloadQuiesce }) => releaseOtaReloadQuiesce())
@@ -260,7 +279,9 @@ export class ErrorBoundary extends Component<Props, State> {
             ? error.message
             : 'Could not download the update. Check your connection and try again.';
 
-        this.setState({ installStatus: 'error', installError: message });
+        if (this.isBoundaryMounted) {
+          this.setState({ installStatus: 'error', installError: message });
+        }
       }
     })();
   };
@@ -285,28 +306,37 @@ export class ErrorBoundary extends Component<Props, State> {
           <Ionicons name="warning-outline" size={64} color="#F87171" style={styles.icon} />
 
           {/* Primary crash headline */}
-          <Text style={styles.title}>Something went wrong</Text>
+          <Text style={styles.title} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>
+            Something went wrong
+          </Text>
 
           {/* Reassuring subtitle explaining that server-side trading positions are unaffected */}
-          <Text style={styles.subtitle}>
+          <Text style={styles.subtitle} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>
             An unexpected error occurred in the trading UI. Your positions are safe on the server.
           </Text>
 
           {/* Optional inline error banner if an OTA update check or download failed */}
           {this.state.installError ? (
-            <Text style={styles.installError}>{this.state.installError}</Text>
+            <Text style={styles.installError} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>
+              {this.state.installError}
+            </Text>
           ) : null}
 
           {/* Primary CTA (production native builds only): check, download, and reload into the latest OTA update */}
           {showOtaInstall ? (
             <Pressable
-              style={[styles.buttonPrimary, installing && styles.buttonDisabled]}
+              style={({ pressed }) => [
+                styles.buttonPrimary,
+                installing && styles.buttonDisabled,
+                pressed && !installing && styles.buttonPressed,
+              ]}
               onPress={this.handleInstallUpdate}
               disabled={installing}
               hitSlop={16}
-              latencyLabel="errorBoundary.installUpdate"
+              pressRetentionOffset={ERROR_BOUNDARY_PRESS_RETENTION_OFFSET}
+              android_ripple={!installing ? ERROR_BOUNDARY_ANDROID_RIPPLE : undefined}
               accessibilityRole="button"
-              activateOnPressIn
+              accessibilityState={{ disabled: installing, busy: installing }}
               unstable_pressDelay={0}
             >
               {/* Show an activity spinner while fetching the update, or a cloud-download icon when idle */}
@@ -317,7 +347,7 @@ export class ErrorBoundary extends Component<Props, State> {
               )}
 
               {/* Button label reflecting current OTA installation progress */}
-              <Text style={styles.buttonText}>
+              <Text style={styles.buttonText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}>
                 {installing ? 'Installing update…' : 'Install latest update'}
               </Text>
             </Pressable>
@@ -325,18 +355,25 @@ export class ErrorBoundary extends Component<Props, State> {
 
           {/* Secondary CTA: remount the React tree in-place by incrementing `resetKey` */}
           <Pressable
-            style={styles.buttonSecondary}
+            style={({ pressed }) => [
+              styles.buttonSecondary,
+              installing && styles.buttonDisabled,
+              pressed && !installing && styles.buttonPressed,
+            ]}
             onPress={this.handleRestart}
             hitSlop={16}
-            latencyLabel="errorBoundary.restart"
+            pressRetentionOffset={ERROR_BOUNDARY_PRESS_RETENTION_OFFSET}
+            android_ripple={!installing ? ERROR_BOUNDARY_ANDROID_RIPPLE : undefined}
             accessibilityRole="button"
-            activateOnPressIn
+            accessibilityState={{ disabled: installing }}
             unstable_pressDelay={0}
             disabled={installing}
           >
             {/* Refresh icon beside the "Tap to Reload" label */}
             <Ionicons name="refresh" size={18} color="#FFF" />
-            <Text style={styles.buttonText}>Tap to Reload</Text>
+            <Text style={styles.buttonText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}>
+              Tap to Reload
+            </Text>
           </Pressable>
         </ScrollView>
         </SafeAreaView>
@@ -434,6 +471,11 @@ const styles = StyleSheet.create({
   // Reduced opacity state while an OTA update is actively downloading/installing.
   buttonDisabled: {
     opacity: 0.75,
+  },
+
+  // Subtle pressed feedback for stock RN Pressable CTAs.
+  buttonPressed: {
+    opacity: 0.85,
   },
 
   // High-contrast bold white button label text.

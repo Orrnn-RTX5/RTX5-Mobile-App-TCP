@@ -651,6 +651,13 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // For each symbol: how many callers want its price in the shared store.
   private storeConsumerCounts: Map<string, number> = new Map();
 
+  // Normalized uppercase membership index of `storeConsumerCounts` for O(1) per-symbol
+  // staging checks without scanning or duplicating refcounts.
+  private normalizedStoreConsumerSymbols: Set<string> = new Set();
+
+  // Wildcard (`'*'`) whole-map store consumer count.
+  private wildcardStoreConsumers = 0;
+
   // For each candle stream: how many callers want it.
   private candleConsumerCounts: Map<string, number> = new Map();
 
@@ -1720,11 +1727,37 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     );
   }
 
-  // True when some caller wants prices in the shared store. When only the
-  // per-symbol listeners are used, the store write is skipped to save work.
-  /** @internal Used by `processTick` to skip global store churn when only row snapshots are listening. */
-  public shouldStageQuoteUpdate(): boolean {
-    return this.storeConsumerCounts.size > 0;
+  // Rebuilds the uppercase normalized symbol lookup whenever `storeConsumerCounts` membership changes.
+  private rebuildNormalizedStoreConsumerSymbols(): void {
+    this.normalizedStoreConsumerSymbols.clear();
+    this.storeConsumerCounts.forEach((count, sym) => {
+      if (count <= 0) return;
+      const normalized = normalizeSymbol(sym);
+      if (normalized) {
+        this.normalizedStoreConsumerSymbols.add(normalized);
+      }
+    });
+  }
+
+  // True when a caller wants prices for `symbol` (or wildcard `'*'`) in the shared store.
+  // When only per-symbol row listeners or unrelated store symbols are active, skip staging
+  // unsubscribed symbols so Zustand doesn't clone all ~198 quotes at 30 Hz.
+  /** @internal Used by `processTick` to skip global store churn for unsubscribed symbols. */
+  public shouldStageQuoteUpdate(symbol?: string): boolean {
+    if (this.wildcardStoreConsumers > 0) {
+      return true;
+    }
+    if (this.storeConsumerCounts.size === 0) {
+      return false;
+    }
+    if (!symbol) {
+      return true;
+    }
+    if (this.storeConsumerCounts.has(symbol)) {
+      return true;
+    }
+    const normalized = normalizeSymbol(symbol);
+    return normalized ? this.normalizedStoreConsumerSymbols.has(normalized) : false;
   }
 
   // Asked by the flush pipeline right before it writes waiting prices into
@@ -2311,6 +2344,8 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     this.stickySymbols.clear();
     this.symbolConsumerCounts.clear();
     this.storeConsumerCounts.clear();
+    this.normalizedStoreConsumerSymbols.clear();
+    this.wildcardStoreConsumers = 0;
     this.candleConsumerCounts.clear();
 
     // Forget the wanted candle streams.
@@ -2585,12 +2620,27 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
    * Does not overwrite existing active symbols.
    */
   public subscribe(symbols: string[]): void {
+    let hasWildcard = false;
+    let transportInput: string[] = symbols;
+    if (symbols.includes('*')) {
+      hasWildcard = true;
+      transportInput = symbols.filter((s) => s !== '*');
+    }
+    if (hasWildcard) {
+      this.wildcardStoreConsumers += 1;
+    }
+
     // Turn the names into server spellings and count one more user for each (in place).
-    const demandChanged = applyQuoteSubscriptionDeltaInPlace(
-      this.storeConsumerCounts,
-      expandQuoteTransportSymbols(symbols),
-      1,
-    );
+    const demandChanged =
+      transportInput.length > 0 &&
+      applyQuoteSubscriptionDeltaInPlace(
+        this.storeConsumerCounts,
+        expandQuoteTransportSymbols(transportInput),
+        1,
+      );
+    if (demandChanged) {
+      this.rebuildNormalizedStoreConsumerSymbols();
+    }
 
     // Debug note (at most 20 such notes).
     this.logCandleFeed('subscribe_requested', { symbols }, 20);
@@ -2603,12 +2653,27 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
   // Removes demand that was added with the method above (one user less each).
   public unsubscribe(symbols: string[]): void {
+    let hasWildcard = false;
+    let transportInput: string[] = symbols;
+    if (symbols.includes('*')) {
+      hasWildcard = true;
+      transportInput = symbols.filter((s) => s !== '*');
+    }
+    if (hasWildcard) {
+      this.wildcardStoreConsumers = Math.max(0, this.wildcardStoreConsumers - 1);
+    }
+
     // Turn the names into server spellings and count one user less for each (in place).
-    const demandChanged = applyQuoteSubscriptionDeltaInPlace(
-      this.storeConsumerCounts,
-      expandQuoteTransportSymbols(symbols),
-      -1,
-    );
+    const demandChanged =
+      transportInput.length > 0 &&
+      applyQuoteSubscriptionDeltaInPlace(
+        this.storeConsumerCounts,
+        expandQuoteTransportSymbols(transportInput),
+        -1,
+      );
+    if (demandChanged) {
+      this.rebuildNormalizedStoreConsumerSymbols();
+    }
 
     // Debug note (at most 20 such notes).
     this.logCandleFeed('unsubscribe_requested', { symbols }, 20);
@@ -3562,6 +3627,8 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       this.stickySymbols.clear();
       this.symbolConsumerCounts.clear();
       this.storeConsumerCounts.clear();
+      this.normalizedStoreConsumerSymbols.clear();
+      this.wildcardStoreConsumers = 0;
       this.candleConsumerCounts.clear();
 
       // Forget the wanted candle streams.

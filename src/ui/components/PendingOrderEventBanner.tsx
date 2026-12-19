@@ -73,7 +73,7 @@ function PendingOrderEventBannerContent({
       left: 12 + insets.left,
       right: 12 + insets.right,
       zIndex: 10000,
-      elevation: 30,
+      elevation: 10000,
       gap: 8,
     }}
   >

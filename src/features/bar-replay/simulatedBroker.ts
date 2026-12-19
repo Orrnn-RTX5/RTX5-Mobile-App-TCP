@@ -43,6 +43,7 @@ import type {
 export { DEFAULT_REPLAY_INITIAL_BALANCE, DEFAULT_REPLAY_LEVERAGE, DEFAULT_REPLAY_SPREAD_POINTS };
 
 export const REPLAY_MAX_RETAINED_CLOSED_TRADES = 200;
+export const REPLAY_STOP_OUT_MARGIN_LEVEL_PERCENT = 50;
 
 type ConversionMode = 'quote_account' | 'base_account' | 'cross';
 
@@ -220,6 +221,7 @@ export class SimulatedReplayBroker {
     side: SimulatedSide,
     sl: number | null | undefined,
     tp: number | null | undefined,
+    referencePrice?: number | null,
   ): { sl: number | null; tp: number | null } {
     let nextSl: number | null = null;
     let nextTp: number | null = null;
@@ -244,6 +246,61 @@ export class SimulatedReplayBroker {
       }
       if (side === 'SELL' && !(nextSl > nextTp)) {
         throw new Error('Stop Loss must be above Take Profit for SELL orders');
+      }
+    }
+
+    if (
+      typeof referencePrice === 'number' &&
+      Number.isFinite(referencePrice) &&
+      referencePrice > 0
+    ) {
+      const stopsLevel = Math.max(0, Number(this.snapshot.stopsLevel) || 0);
+      const pointSize = this.getPointSize();
+      const minDistance = stopsLevel * pointSize;
+      const eps = pointSize * 0.01;
+
+      if (side === 'BUY') {
+        if (nextSl !== null) {
+          if (nextSl >= referencePrice + eps) {
+            throw new Error('Stop Loss must be below reference price for BUY orders');
+          }
+          if (minDistance > 0 && nextSl > referencePrice - minDistance + eps) {
+            throw new Error(
+              `Stop Loss must be at least ${stopsLevel} points below reference price`,
+            );
+          }
+        }
+        if (nextTp !== null) {
+          if (nextTp <= referencePrice - eps) {
+            throw new Error('Take Profit must be above reference price for BUY orders');
+          }
+          if (minDistance > 0 && nextTp < referencePrice + minDistance - eps) {
+            throw new Error(
+              `Take Profit must be at least ${stopsLevel} points above reference price`,
+            );
+          }
+        }
+      } else {
+        if (nextSl !== null) {
+          if (nextSl <= referencePrice - eps) {
+            throw new Error('Stop Loss must be above reference price for SELL orders');
+          }
+          if (minDistance > 0 && nextSl < referencePrice + minDistance - eps) {
+            throw new Error(
+              `Stop Loss must be at least ${stopsLevel} points above reference price`,
+            );
+          }
+        }
+        if (nextTp !== null) {
+          if (nextTp >= referencePrice + eps) {
+            throw new Error('Take Profit must be below reference price for SELL orders');
+          }
+          if (minDistance > 0 && nextTp > referencePrice - minDistance + eps) {
+            throw new Error(
+              `Take Profit must be at least ${stopsLevel} points below reference price`,
+            );
+          }
+        }
       }
     }
 
@@ -484,9 +541,38 @@ export class SimulatedReplayBroker {
 
     this.pendingOrders = survivingPending;
 
-    // Step 3: Mark-to-market & drawdown update.
+    // Step 3: Mark-to-market, stop-out liquidation (worst losing position first), & drawdown update.
     this.revaluePositions();
+    this.enforceStopOutLiquidation(timeSec);
     this.updateDrawdown();
+  }
+
+  private enforceStopOutLiquidation(timeSec: number): void {
+    if (!this.quote || this.positions.length === 0) return;
+
+    while (this.positions.length > 0) {
+      const metrics = this.getMetrics();
+      const belowMarginStopOut =
+        metrics.margin > 0 &&
+        metrics.marginLevel !== null &&
+        metrics.marginLevel <= REPLAY_STOP_OUT_MARGIN_LEVEL_PERCENT;
+      const equityExhausted = metrics.equity <= 0;
+      if (!belowMarginStopOut && !equityExhausted) {
+        break;
+      }
+
+      // Standard MT5 stop-out: liquidate the single largest losing position first, then re-check.
+      let worstIdx = 0;
+      for (let i = 1; i < this.positions.length; i += 1) {
+        if (this.positions[i].unrealizedPnL < this.positions[worstIdx].unrealizedPnL) {
+          worstIdx = i;
+        }
+      }
+      const [liquidated] = this.positions.splice(worstIdx, 1);
+      const closePrice = liquidated.side === 'BUY' ? this.quote.bid : this.quote.ask;
+      this.finalizePositionClose(liquidated, liquidated.volume, closePrice, timeSec, 'sl');
+      this.revaluePositions();
+    }
   }
 
   private finalizePositionClose(
@@ -555,10 +641,9 @@ export class SimulatedReplayBroker {
     }
 
     const volume = this.normalizeAndValidateVolume(params.volume);
-    const { sl, tp } = this.validateSlTp(params.side, params.sl, params.tp);
-
     const openPrice = params.side === 'BUY' ? this.quote.ask : this.quote.bid;
     const markPrice = params.side === 'BUY' ? this.quote.bid : this.quote.ask;
+    const { sl, tp } = this.validateSlTp(params.side, params.sl, params.tp, markPrice);
     const requiredMargin = this.computeMargin(volume, openPrice);
     const metrics = this.getMetrics();
 
@@ -611,9 +696,8 @@ export class SimulatedReplayBroker {
     const side: SimulatedSide =
       params.type === 'BUY_LIMIT' || params.type === 'BUY_STOP' ? 'BUY' : 'SELL';
     const volume = this.normalizeAndValidateVolume(params.volume);
-    const { sl, tp } = this.validateSlTp(side, params.sl, params.tp);
-
     const roundedPrice = this.roundPrice(params.price);
+    const { sl, tp } = this.validateSlTp(side, params.sl, params.tp, roundedPrice);
 
     // Validate pending order side relative to current replay quote.
     if (params.type === 'BUY_LIMIT' && roundedPrice >= this.quote.ask) {
@@ -661,7 +745,10 @@ export class SimulatedReplayBroker {
     const pos = this.positions[idx];
     const nextSl = params.sl !== undefined ? params.sl : pos.sl;
     const nextTp = params.tp !== undefined ? params.tp : pos.tp;
-    const validated = this.validateSlTp(pos.side, nextSl, nextTp);
+    const markRef = this.quote
+      ? (pos.side === 'BUY' ? this.quote.bid : this.quote.ask)
+      : pos.currentPrice;
+    const validated = this.validateSlTp(pos.side, nextSl, nextTp, markRef);
 
     pos.sl = validated.sl;
     pos.tp = validated.tp;
@@ -689,7 +776,7 @@ export class SimulatedReplayBroker {
 
     const nextSl = params.sl !== undefined ? params.sl : order.sl;
     const nextTp = params.tp !== undefined ? params.tp : order.tp;
-    const validated = this.validateSlTp(order.side, nextSl, nextTp);
+    const validated = this.validateSlTp(order.side, nextSl, nextTp, nextPrice);
 
     order.price = nextPrice;
     order.sl = validated.sl;

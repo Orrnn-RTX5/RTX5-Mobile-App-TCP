@@ -16,6 +16,10 @@
 // =============================================================================
 
 import { normalizeSymbol, normalizeCandleHistoryTimeframeStrict } from '../../domain/candles/core/candles';
+import {
+  hasConfirmedHighRamDevice,
+  shouldConserveDeviceMemory,
+} from '../../utils/devicePerformanceTier';
 
 export type ChartSurfacePrewarmRequest = {
   seq: number;
@@ -71,6 +75,10 @@ export function requestChartSurfacePrewarm(options?: {
   timeframe?: string;
   immediate?: boolean;
 }): void {
+  const isImmediate = options?.immediate === true;
+  if (!isImmediate && (shouldConserveDeviceMemory() || !hasConfirmedHighRamDevice())) {
+    return;
+  }
   const rawSymbol = options?.symbol ? options.symbol.trim() : '';
   const normalizedSymbol = rawSymbol ? normalizeSymbol(rawSymbol) : '';
   const normalizedTimeframe = options?.timeframe

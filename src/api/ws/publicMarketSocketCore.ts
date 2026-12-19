@@ -148,6 +148,8 @@ import type { CandleParams } from '../../domain/candles/stream/liveCandleStream'
 // The trading store and two helpers: remove all prices, and mark one price
 // as "not usable for trading" while it stays on screen.
 import { useTradingState, resetQuoteMarketData, markQuoteMarketDataUnavailable } from '../../state/tradingState';
+import { hasQuotePriceChange } from '../../utils/quotePriceChange';
+import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
 
 // The chosen public broker: read it, check it is still the current one,
 // hear when it changes, and its shape.
@@ -241,6 +243,29 @@ const RUNTIME_PLATFORM_OS: string | undefined = (() => {
     return undefined;
   }
 })();
+
+type PublicIosScrollPauseModule = {
+  isIosScrollPaused: () => boolean;
+  subscribeIosScrollPause: (listener: (paused: boolean) => void) => () => void;
+};
+
+let cachedPublicIosScrollPause: PublicIosScrollPauseModule | null | undefined;
+function getPublicIosScrollPause(): PublicIosScrollPauseModule | null {
+  if (cachedPublicIosScrollPause !== undefined) {
+    return cachedPublicIosScrollPause;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('../../utils/iosScrollPauseState') as Partial<PublicIosScrollPauseModule>;
+    cachedPublicIosScrollPause =
+      typeof mod?.isIosScrollPaused === 'function' && typeof mod?.subscribeIosScrollPause === 'function'
+        ? (mod as PublicIosScrollPauseModule)
+        : null;
+  } catch {
+    cachedPublicIosScrollPause = null;
+  }
+  return cachedPublicIosScrollPause;
+}
 
 // ----------------------------------------------------------------------------
 // SECTION 3: TYPES USED INSIDE THIS FILE
@@ -1648,6 +1673,110 @@ export class PublicMarketSocketService {
 
   private pendingIosStoreQuotes = new Map<string, any>();
   private pendingIosStoreFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private sparePendingIosStoreQuotes = new Map<string, any>();
+  private iosScrollPauseUnsubscribe: (() => void) | null = null;
+
+  private armPublicIosScrollWakeup(iosScrollPause: PublicIosScrollPauseModule): void {
+    if (this.iosScrollPauseUnsubscribe) return;
+    this.iosScrollPauseUnsubscribe = iosScrollPause.subscribeIosScrollPause((paused) => {
+      if (!paused) {
+        this.iosScrollPauseUnsubscribe?.();
+        this.iosScrollPauseUnsubscribe = null;
+        if (this.pendingIosStoreQuotes.size > 0) {
+          this.flushPendingMobileStoreQuotes();
+        }
+      }
+    });
+  }
+
+  private flushPendingMobileStoreQuotes(): void {
+    if (this.pendingIosStoreQuotes.size === 0) return;
+
+    const iosScrollPause = getPublicIosScrollPause();
+    if (iosScrollPause?.isIosScrollPaused()) {
+      this.armPublicIosScrollWakeup(iosScrollPause);
+      return;
+    }
+    if (this.iosScrollPauseUnsubscribe) {
+      this.iosScrollPauseUnsubscribe();
+      this.iosScrollPauseUnsubscribe = null;
+    }
+
+    // Swap two preallocated Maps instead of allocating `new Map()` on every flush.
+    const batch = this.pendingIosStoreQuotes;
+    const nextPending = this.sparePendingIosStoreQuotes;
+    nextPending.clear();
+    this.pendingIosStoreQuotes = nextPending;
+    this.sparePendingIosStoreQuotes = batch;
+
+    const now = Date.now();
+    try {
+      useTradingState.setState((state) => {
+        // Clone `state.quotes` lazily only when at least one symbol actually changed.
+        let nextQuotes: typeof state.quotes | null = null;
+        let count = 0;
+
+        batch.forEach((data, symKey) => {
+          const existing = (nextQuotes ?? state.quotes)[symKey];
+          const priceChanged = hasQuotePriceChange(existing, data);
+          const existingAny = existing as any;
+          const changePctChanged =
+            'changePct' in data && data.changePct !== existingAny?.changePct;
+          const lastReceivedAt =
+            typeof data.lastReceivedAt === 'number' && Number.isFinite(data.lastReceivedAt)
+              ? data.lastReceivedAt
+              : now;
+
+          // Skip cloning `state.quotes` and `existing` for rapid identical-price heartbeats
+          // within 1s when status/flags/OHLC/volume/digits/metadata are unchanged.
+          if (
+            existing &&
+            !priceChanged &&
+            !changePctChanged &&
+            data.transport !== 'rest_snapshot' &&
+            existing.stale === data.stale &&
+            existing.tradable === data.tradable &&
+            existing.sourceMismatch === data.sourceMismatch &&
+            existing.sourceRevision === data.sourceRevision &&
+            existing.staleReason === data.staleReason &&
+            existing.degraded === data.degraded &&
+            existing.degradationReason === data.degradationReason &&
+            existing.marketState === data.marketState &&
+            existing.ageMs === data.ageMs &&
+            existing.ageSec === data.ageSec &&
+            (data.volume === undefined || data.volume === existing.volume) &&
+            (data.tickVolume === undefined || data.tickVolume === existing.tickVolume) &&
+            (data.realVolume === undefined || data.realVolume === existing.realVolume) &&
+            (data.high === undefined || data.high === existing.high) &&
+            (data.low === undefined || data.low === existing.low) &&
+            (data.open === undefined || data.open === existing.open) &&
+            (data.dailyOpen === undefined || data.dailyOpen === existingAny.dailyOpen) &&
+            (data.previousClose === undefined || data.previousClose === existingAny.previousClose) &&
+            (data.digits === undefined || data.digits === existing.digits) &&
+            (data.point === undefined || data.point === existing.point) &&
+            (data.tickSize === undefined || data.tickSize === existing.tickSize) &&
+            (data.spread === undefined || data.spread === existing.spread) &&
+            typeof existing.lastReceivedAt === 'number' &&
+            lastReceivedAt >= existing.lastReceivedAt &&
+            lastReceivedAt - existing.lastReceivedAt < 1_000
+          ) {
+            return;
+          }
+
+          if (!nextQuotes) {
+            nextQuotes = { ...state.quotes };
+          }
+          nextQuotes[symKey] = existing ? { ...existing, ...data, symbol: symKey } : { symbol: symKey, ...data };
+          count += 1;
+        });
+
+        if (count === 0 || !nextQuotes) return state;
+        return { quotes: nextQuotes, tickCount: state.tickCount + count };
+      });
+    } finally {
+      batch.clear();
+    }
+  }
 
   private stageTradingStateQuote(symbol: string, patch: any) {
     if (RUNTIME_PLATFORM_OS !== 'ios' && RUNTIME_PLATFORM_OS !== 'android') {
@@ -1656,26 +1785,26 @@ export class PublicMarketSocketService {
     }
     const key = normalizeSymbol(symbol);
     if (!key) return;
-    const flushDelayMs = RUNTIME_PLATFORM_OS === 'ios' ? 33 : 32;
     const prevPending = this.pendingIosStoreQuotes.get(key);
     this.pendingIosStoreQuotes.set(key, prevPending ? { ...prevPending, ...patch } : patch);
+
+    // Pause store flush timers while an iOS scroll view is dragging/decelerating;
+    // incoming ticks continue coalescing and flush in one batch when scrolling settles.
+    const iosScrollPause = getPublicIosScrollPause();
+    if (iosScrollPause?.isIosScrollPaused()) {
+      this.armPublicIosScrollWakeup(iosScrollPause);
+      return;
+    }
+
     if (this.pendingIosStoreFlushTimer !== null) return;
+    const flushDelayMs = shouldConserveDeviceMemory()
+      ? 50
+      : RUNTIME_PLATFORM_OS === 'ios'
+        ? 33
+        : 32;
     this.pendingIosStoreFlushTimer = setTimeout(() => {
       this.pendingIosStoreFlushTimer = null;
-      if (this.pendingIosStoreQuotes.size === 0) return;
-      const batch = this.pendingIosStoreQuotes;
-      this.pendingIosStoreQuotes = new Map();
-      useTradingState.setState((state) => {
-        const nextQuotes = { ...state.quotes };
-        let count = 0;
-        batch.forEach((data, symKey) => {
-          const existing = nextQuotes[symKey];
-          nextQuotes[symKey] = existing ? { ...existing, ...data, symbol: symKey } : { symbol: symKey, ...data };
-          count += 1;
-        });
-        if (count === 0) return state;
-        return { quotes: nextQuotes, tickCount: state.tickCount + count };
-      });
+      this.flushPendingMobileStoreQuotes();
     }, flushDelayMs);
   }
 
@@ -2015,7 +2144,12 @@ export class PublicMarketSocketService {
       clearTimeout(this.pendingIosStoreFlushTimer);
       this.pendingIosStoreFlushTimer = null;
     }
+    if (this.iosScrollPauseUnsubscribe) {
+      this.iosScrollPauseUnsubscribe();
+      this.iosScrollPauseUnsubscribe = null;
+    }
     this.pendingIosStoreQuotes.clear();
+    this.sparePendingIosStoreQuotes.clear();
 
     // Forget all confirmations, sent/rejected tracking, wanted server symbols and channels.
     this.waitingForOnline = false;

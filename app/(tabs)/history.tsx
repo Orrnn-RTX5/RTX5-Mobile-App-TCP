@@ -18,6 +18,7 @@ import { memo } from 'react';
 
 // Import the main HistoryScreen component (lazily evaluated on first render) that displays closed trades, orders, and profit/loss history.
 import { HistoryScreen } from '../../src/features/history';
+import { LazyTabGate } from '../../src/ui/components/RetainedRoutePrewarm';
 
 // Memo barrier: navigator re-renders (route pushes, tab-bar option churn) must
 // not cascade into the screen body — HistoryScreen takes no props, so it only
@@ -26,6 +27,10 @@ const MemoHistoryScreen = memo(HistoryScreen);
 
 // Export the default route component required by Expo Router for the `/history` tab.
 export default function HistoryRoute() {
-  // Render the memoized HistoryScreen inside the History tab slot.
-  return <MemoHistoryScreen />;
+  // Defer mounting History until first focus and evict after 60s idle blur on memory-conserving devices.
+  return (
+    <LazyTabGate tabName="history" evictAfterBlurMs={60_000}>
+      <MemoHistoryScreen />
+    </LazyTabGate>
+  );
 }

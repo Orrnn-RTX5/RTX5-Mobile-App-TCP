@@ -17,16 +17,21 @@
 // =============================================================================
 
 import { BlurView } from 'expo-blur';
-import React, { useSyncExternalStore } from 'react';
-import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
+import React, { useEffect, useSyncExternalStore } from 'react';
+import { AccessibilityInfo, AppState, Platform, StyleSheet, View } from 'react-native';
 
 import { loadNativeIosGlassRuntime } from '../navigation/iosLiquidGlassRuntime';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../utils/devicePerformanceTier';
 
 // Single app-wide subscription for iOS "Reduce Transparency" so N mounted glass
 // buttons share 1 native AccessibilityInfo listener instead of N per-instance listeners.
 let iosReduceTransparencySnapshot = false;
-let iosReduceTransparencyInitialized = false;
+let iosReduceTransparencyInFlight: Promise<void> | null = null;
 let iosReduceTransparencySubscription: { remove?: () => void } | null = null;
+let iosReduceTransparencyAppStateSubscription: { remove?: () => void } | null = null;
 const iosReduceTransparencyListeners = new Set<() => void>();
 
 function notifyIosReduceTransparency(nextValue: boolean): void {
@@ -37,6 +42,24 @@ function notifyIosReduceTransparency(nextValue: boolean): void {
   iosReduceTransparencyListeners.forEach((listener) => listener());
 }
 
+function refreshIosReduceTransparency(): void {
+  if (Platform.OS !== 'ios' || iosReduceTransparencyInFlight) {
+    return;
+  }
+  const query = AccessibilityInfo.isReduceTransparencyEnabled?.();
+  if (!query || typeof query.then !== 'function') {
+    return;
+  }
+  iosReduceTransparencyInFlight = query
+    .then((enabled) => {
+      notifyIosReduceTransparency(Boolean(enabled));
+    })
+    .catch(() => {})
+    .finally(() => {
+      iosReduceTransparencyInFlight = null;
+    });
+}
+
 function subscribeIosReduceTransparency(listener: () => void): () => void {
   if (Platform.OS !== 'ios') {
     return () => {};
@@ -45,25 +68,25 @@ function subscribeIosReduceTransparency(listener: () => void): () => void {
   iosReduceTransparencyListeners.add(listener);
 
   if (!iosReduceTransparencySubscription) {
-    if (!iosReduceTransparencyInitialized) {
-      iosReduceTransparencyInitialized = true;
-      AccessibilityInfo.isReduceTransparencyEnabled?.()
-        .then((enabled) => {
-          notifyIosReduceTransparency(Boolean(enabled));
-        })
-        .catch(() => {});
-    }
+    refreshIosReduceTransparency();
     iosReduceTransparencySubscription = AccessibilityInfo.addEventListener(
       'reduceTransparencyChanged',
       (enabled) => notifyIosReduceTransparency(Boolean(enabled)),
     );
+    iosReduceTransparencyAppStateSubscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        refreshIosReduceTransparency();
+      }
+    });
   }
 
   return () => {
     iosReduceTransparencyListeners.delete(listener);
-    if (iosReduceTransparencyListeners.size === 0 && iosReduceTransparencySubscription) {
-      iosReduceTransparencySubscription.remove?.();
+    if (iosReduceTransparencyListeners.size === 0) {
+      iosReduceTransparencySubscription?.remove?.();
       iosReduceTransparencySubscription = null;
+      iosReduceTransparencyAppStateSubscription?.remove?.();
+      iosReduceTransparencyAppStateSubscription = null;
     }
   };
 }
@@ -74,8 +97,16 @@ function getIosReduceTransparencySnapshot(): boolean {
 
 /**
  * The iOS "Reduce Transparency" accessibility setting. Always false on Android.
+ * Refreshes from `AccessibilityInfo.isReduceTransparencyEnabled()` on mount so
+ * runtime iOS Accessibility changes take effect immediately without restarting.
  */
 export function useIosReduceTransparency(): boolean {
+  useEffect(() => {
+    if (Platform.OS === 'ios') {
+      refreshIosReduceTransparency();
+    }
+  }, []);
+
   return useSyncExternalStore(
     subscribeIosReduceTransparency,
     getIosReduceTransparencySnapshot,
@@ -110,12 +141,17 @@ export const IosGlassSurface = React.memo(function IosGlassSurface({
   solidBorderColor,
 }: IosGlassSurfaceProps) {
   const reduceTransparency = useIosReduceTransparency();
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
 
   // Apple's glass component. It is null on Android, on iOS older than 26 and on old app builds.
   const nativeGlass = Platform.OS === 'ios' ? loadNativeIosGlassRuntime(Platform.OS) : null;
   const GlassView = nativeGlass?.GlassView ?? null;
 
-  if (Platform.OS === 'ios' && !reduceTransparency) {
+  if (Platform.OS === 'ios' && !reduceTransparency && !conserveMemory) {
     // iOS 26+: Apple's own glass, set up the same way as the app's glass tab bar. Only while the
     // owning screen is visible; a hidden screen falls through to the solid fill below.
     if (GlassView && active) {

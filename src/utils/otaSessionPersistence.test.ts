@@ -34,7 +34,11 @@ test('OTA reload quiesces sockets, flushes in-flight auth refreshes, and persist
     otaSource,
     /await prepareForOtaReload\(\);[\s\S]*?setVisible\(false\);[\s\S]*?await delayMs\(OTA_MODAL_DISMISS_SETTLE_MS\);[\s\S]*?await reloadRef\.current!\(\);/,
   );
-  assert.match(errorBoundarySource, /prepareForOtaReload\(\)[\s\S]*await Updates\.reloadAsync\(\)/);
+  assert.match(
+    errorBoundarySource,
+    /private reloadWithTimeout = async \(\) => \{[\s\S]*?prepareForOtaReload\(\d*\)[\s\S]*?await Promise\.race\(\[\s*Updates\.reloadAsync\(\),[\s\S]*?OTA_RELOAD_TIMEOUT_MS/,
+  );
+  assert.match(errorBoundarySource, /await this\.reloadWithTimeout\(\);/);
 
   // Quiesce suspends all sockets (including quotesWsService), aborts in-flight HTTP tasks, and drains
   // in-flight refreshes, coordinator mutations, saved-password writes, and preferences with bounded timeout.

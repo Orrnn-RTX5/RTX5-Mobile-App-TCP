@@ -239,23 +239,35 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
   const errorKindRef = useRef(errorKind);
   errorKindRef.current = errorKind;
 
-  // Hydrate persisted read IDs once on mount (merges safely with any IDs read before hydration finishes).
+  // Hydrate persisted read IDs once on mount (merges safely with any IDs read before hydration finishes
+  // without allowing pre-hydration opens to clobber stored AsyncStorage IDs).
   useEffect(() => {
     let cancelled = false;
     void loadReadIds().then((storedIds) => {
       if (cancelled) return;
+      const preHydrationIds = readOrderRef.current;
       readHydratedRef.current = true;
-      if (storedIds.length === 0) return;
+      if (storedIds.length === 0) {
+        if (preHydrationIds.length > 0) {
+          void saveReadIds(preHydrationIds);
+        }
+        return;
+      }
       const merged = [...storedIds];
-      for (let i = 0; i < readOrderRef.current.length; i += 1) {
-        const key = readOrderRef.current[i];
+      let addedPreHydration = false;
+      for (let i = 0; i < preHydrationIds.length; i += 1) {
+        const key = preHydrationIds[i];
         if (!merged.includes(key)) {
           merged.push(key);
+          addedPreHydration = true;
         }
       }
       const capped = merged.slice(-500);
       readOrderRef.current = capped;
       setReadIds(new Set(capped));
+      if (addedPreHydration) {
+        void saveReadIds(capped);
+      }
     });
     return () => {
       cancelled = true;
@@ -307,10 +319,13 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
       } finally {
         if (controllerRef.current === controller) {
           controllerRef.current = null;
-          if (!controller.signal.aborted) {
-            setLoading(false);
-            setRefreshing(false);
-          }
+          setLoading(false);
+          setRefreshing(false);
+        } else if (controllerRef.current === null) {
+          // Request was aborted externally (e.g. app backgrounding) with no replacement
+          // in flight — always clear loading/refreshing so spinners never get stuck.
+          setLoading(false);
+          setRefreshing(false);
         }
       }
     },
@@ -374,6 +389,8 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
         if (nextState === 'background') {
           controllerRef.current?.abort();
           controllerRef.current = null;
+          setLoading(false);
+          setRefreshing(false);
         }
         return;
       }
@@ -417,6 +434,9 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
       setLoaded(false);
       if (allowReload && active && enabled) {
         void load(false);
+      } else {
+        setLoading(false);
+        setRefreshing(false);
       }
     };
     const unsubscribeSession = subscribeActiveBrokerSession((event) => {
@@ -494,7 +514,9 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
     if (nextOrder !== readOrderRef.current) {
       readOrderRef.current = nextOrder;
       setReadIds(new Set(nextOrder));
-      void saveReadIds(nextOrder);
+      if (readHydratedRef.current) {
+        void saveReadIds(nextOrder);
+      }
     }
   }, []);
 

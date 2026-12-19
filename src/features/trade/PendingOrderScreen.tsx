@@ -64,6 +64,7 @@ import { useIsDarkTheme } from '../../state/themeMode';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { Screen } from '../../ui/components/Screen';
 import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
+import { useAppForeground } from '../../hooks/useAppForeground';
 import { classifyTradingError } from '../../api/tradingErrors';
 import { safeRouterBack } from '../../utils/navigation';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
@@ -163,6 +164,7 @@ export function PendingOrderScreen() {
   const isNarrow = availableWidth > 0 && availableWidth < Math.round(310 * fontScale);
   const compactVolume = availableWidth > 0 && availableWidth < Math.round(270 * fontScale);
   const focused = useIsFocused();
+  const appForeground = useAppForeground();
   const navigation = useNavigation();
   const focusVisit = useRef(0);
   const backNavigationStarted = useRef(false);
@@ -511,13 +513,18 @@ export function PendingOrderScreen() {
     setError(''); setBusy(true);
     try {
       if (cancel) await cancelPendingOrder(order.ticket);
-      else await modifyPendingOrder(order.ticket, {
-        price: roundedPrice,
-        ...(isStopLimitPendingType(order.type) ? { price_limit: roundedLimit } : {}),
-        sl: roundedSl,
-        tp: roundedTp,
-        ...(expirationDirty ? { time_in_force: timeInForce, expiry: resolvedExpiry } : {}),
-      });
+      else {
+        const rawVersion = typeof order.stateVersion === 'string' ? order.stateVersion.trim() : '';
+        const expectedVersion = /^[1-9]\d*$/.test(rawVersion) ? rawVersion : undefined;
+        await modifyPendingOrder(order.ticket, {
+          price: roundedPrice,
+          ...(isStopLimitPendingType(order.type) ? { price_limit: roundedLimit } : {}),
+          sl: roundedSl,
+          tp: roundedTp,
+          ...(expirationDirty ? { time_in_force: timeInForce, expiry: resolvedExpiry } : {}),
+          ...(expectedVersion !== undefined ? { expected_version: expectedVersion } : {}),
+        });
+      }
 
       if (!isActiveBrokerSessionOwnerStampCurrent(owner)) return;
       void invalidateSessionQueryRoots(queryClient, owner.cacheNamespace, ['pendingOrders', 'ordersByLogin', 'accountOrders']);
@@ -1024,6 +1031,8 @@ export function PendingOrderScreen() {
           timeInForce={timeInForce}
           expiry={expiry}
           onExpiration={handleExpiration}
+          comment={order.comment}
+          commentDisabled
           disabled={busy || investorReadOnly}
         />
 
@@ -1122,7 +1131,7 @@ export function PendingOrderScreen() {
               bid={displayBid}
               ask={displayAsk}
               timestamp={displayTickTimestamp}
-              enabled={focused && scopeCurrent}
+              enabled={focused && scopeCurrent && appForeground}
               priceDecimals={typeof meta?.digits === 'number' ? meta.digits : 2}
               bidColor="#2563EB"
               askColor="#EF4444"

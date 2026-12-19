@@ -1030,11 +1030,13 @@ export class ReplayController {
       return true;
     }
 
-    // Cross-base resolution (M1 <-> D1): probe new base buffer with safe rollback.
+    // Cross-base resolution (M1 <-> D1): bump sessionEpoch so any earlier in-flight
+    // async fetches (buffering, pagination, or prior TF switches) are cleanly discarded.
     const wasPlaying = this.status === 'playing';
     const prevStatus = this.status;
     const prevBuffer = this.buffer;
     const cursor = this.cursorSec;
+    this.sessionEpoch += 1;
     const epoch = this.sessionEpoch;
 
     this.stopTimer();

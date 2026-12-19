@@ -459,3 +459,83 @@ test('normalizeQuoteTickPayload resolves backend volume aliases and prefers posi
     assert.equal(ticksOnly.update.volume, 89);
   }
 });
+
+// RULE: flat canonical broker ticks hit the zero-allocation fast-path with full
+// field parity while non-canonical aliases & higher-priority fields still fall through cleanly.
+test('normalizeQuoteTickPayload canonical flat fast-path preserves exact parity with full path', () => {
+  const canonical = normalizeQuoteTickPayload({
+    symbol: 'EURUSD',
+    bid: 1.105,
+    ask: 1.1052,
+    timestamp: 1_790_241_467_000,
+    volume: 120,
+    open: 1.101,
+    high: 1.108,
+    low: 1.1,
+    close: 1.1051,
+    change: 0.0041,
+    change_pct: 0.37,
+    spread: 0.0002,
+    digits: 5,
+  });
+
+  assert.equal(canonical.ok, true);
+  if (!canonical.ok) return;
+  assert.equal(canonical.update.symbol, 'EURUSD');
+  assert.equal(canonical.update.rawSymbol, 'EURUSD');
+  assert.equal(canonical.update.bid, 1.105);
+  assert.equal(canonical.update.ask, 1.1052);
+  assert.equal(canonical.update.last, 1.1051);
+  assert.equal(canonical.update.open, 1.101);
+  assert.equal(canonical.update.dailyOpen, 1.101);
+  assert.equal(canonical.update.high, 1.108);
+  assert.equal(canonical.update.low, 1.1);
+  assert.equal(canonical.update.dailyChange, 0.0041);
+  assert.equal(canonical.update.changePct, 0.37);
+  assert.equal(canonical.update.spread, 0.0002);
+  assert.equal(canonical.update.volume, 120);
+  assert.equal(canonical.update.digits, 5);
+  assert.equal(canonical.update.timestamp, 1_790_241_467_000);
+  assert.equal(canonical.update.timestampSource, 'feed');
+
+  // Canonical zero timestamp falls back cleanly to received_at / missing.
+  const zeroTsWithFallback = normalizeQuoteTickPayload(
+    { symbol: 'EURUSD', bid: 1.1, ask: 1.1002, timestamp: 0, volume: 0 },
+    1_790_241_500_000,
+  );
+  assert.equal(zeroTsWithFallback.ok, true);
+  if (zeroTsWithFallback.ok) {
+    assert.equal(zeroTsWithFallback.update.timestamp, 1_790_241_500_000);
+    assert.equal(zeroTsWithFallback.update.timestampSource, 'received_at');
+    assert.equal(zeroTsWithFallback.update.volume, 0);
+  }
+
+  // Canonical has_quote: false reports no_quote; crossed ask < bid reports missing_bid_ask.
+  assert.deepEqual(normalizeQuoteTickPayload({ symbol: 'EURUSD', has_quote: false }), {
+    ok: false,
+    reason: 'no_quote',
+    rawKeys: ['symbol', 'has_quote'],
+  });
+  assert.deepEqual(normalizeQuoteTickPayload({ symbol: 'EURUSD', bid: 1.2, ask: 1.1 }), {
+    ok: false,
+    reason: 'missing_bid_ask',
+    rawKeys: ['symbol', 'bid', 'ask'],
+  });
+
+  // Adding a higher-priority non-canonical field (`last` over `close`, `provider_timestamp` over `timestamp`)
+  // falls through to the full path and preserves exact legacy precedence.
+  const mixed = normalizeQuoteTickPayload({
+    symbol: 'EURUSD',
+    bid: 1.105,
+    ask: 1.1052,
+    close: 1.1049,
+    last: 1.1051,
+    timestamp: 1_790_241_467_000,
+    provider_timestamp: 1_790_241_468_500,
+  });
+  assert.equal(mixed.ok, true);
+  if (mixed.ok) {
+    assert.equal(mixed.update.last, 1.1051);
+    assert.equal(mixed.update.timestamp, 1_790_241_468_500);
+  }
+});

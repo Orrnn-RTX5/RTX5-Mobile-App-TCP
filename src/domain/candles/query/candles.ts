@@ -27,6 +27,7 @@ import {
   getSessionQueryCacheNamespace,
   useActiveBrokerQuerySession,
 } from '../../../query/authenticatedQueryScope';
+import { createBoundedQueryRetry } from '../../../query/retryPolicy';
 
 // ─── Query Keys ─────────────────────────────────────────────────────────────
 
@@ -81,7 +82,7 @@ export function useCandleHistory(symbol: string, timeframe: string) {
     enabled: Boolean(session) && !!normalizedSymbol && !!normalizedTimeframe,
     staleTime: 30_000,       // 30s — candles update via WS after initial fetch
     gcTime: CANDLE_HISTORY_QUERY_GC_MS,
-    retry: 2,
+    retry: createBoundedQueryRetry(2),
     retryDelay: 1000,
   });
 }
@@ -114,7 +115,7 @@ export function useLatestDailyCandle(symbol: string, enabled = true) {
     enabled: enabled && Boolean(session) && !!normalizedSymbol,
     staleTime: 30_000,
     gcTime: CANDLE_HISTORY_QUERY_GC_MS,
-    retry: 2,
+    retry: createBoundedQueryRetry(2),
     retryDelay: 1000,
   });
 }

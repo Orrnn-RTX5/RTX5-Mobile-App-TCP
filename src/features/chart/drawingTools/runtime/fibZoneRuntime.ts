@@ -208,12 +208,12 @@ export const fibZoneEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
   function normalizeFibZoneConfig(config, fallback) {
     var source = config && typeof config === 'object' ? config : {};
     return {
-      enabled: source.enabled === false ? false : fallback.enabled,
+      enabled: typeof source.enabled === 'boolean' ? source.enabled : fallback.enabled,
       from: isFiniteNumber(source.from) ? source.from : fallback.from,
       to: isFiniteNumber(source.to) ? source.to : fallback.to,
       color: typeof source.color === 'string' ? source.color : fallback.color,
       label: typeof source.label === 'string' ? source.label : fallback.label,
-      showLabel: source.showLabel === false ? false : fallback.showLabel
+      showLabel: typeof source.showLabel === 'boolean' ? source.showLabel : fallback.showLabel
     };
   }
 

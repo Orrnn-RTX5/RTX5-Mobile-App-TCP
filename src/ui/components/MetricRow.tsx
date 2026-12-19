@@ -15,7 +15,7 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 // Import design-system spacing and global typography tokens.
-import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, TEXT_METRICS, TYPE, spacing } from '../theme/index';
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, MAX_FONT_SIZE_MULTIPLIER, TEXT_METRICS, TYPE, spacing } from '../theme/index';
 
 // Import active theme palette hook for text and border colors.
 import { useTheme } from '../theme/useTheme';
@@ -59,10 +59,20 @@ export function MetricRow({ label, value, compact = false, withDivider = false, 
   return (
     <View style={[styles.row, compact && styles.rowCompact, withDivider && { borderBottomWidth: 1, borderBottomColor: T.borderMedium }]}>
       {/* Left-aligned metric label */}
-      <Text style={[styles.label, { color: labelColor }, compact && styles.labelCompact]}>{label}</Text>
+      <Text
+        style={[styles.label, { color: labelColor }, compact && styles.labelCompact]}
+        maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+      >
+        {label}
+      </Text>
 
       {/* Right-aligned tabular-numeral metric value */}
-      <Text style={[styles.value, { color: valueColor }, compact && styles.valueCompact]}>{value}</Text>
+      <Text
+        style={[styles.value, { color: valueColor }, compact && styles.valueCompact]}
+        maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}
+      >
+        {value}
+      </Text>
     </View>
   );
 }
@@ -81,7 +91,7 @@ const styles = StyleSheet.create({
 
   // Vertical padding override when `compact` mode is enabled.
   rowCompact: {
-    paddingVertical: 8,
+    paddingVertical: 4,
   },
 
   // Default global typography for the left-side metric label.

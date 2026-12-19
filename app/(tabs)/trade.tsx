@@ -17,6 +17,7 @@ import { memo } from 'react';
 
 // Import the main TradeScreen component that displays live account metrics, open positions, and pending orders.
 import { TradeScreen } from '../../src/features/trade/TradeScreen';
+import { LazyTabGate } from '../../src/ui/components/RetainedRoutePrewarm';
 
 // Memo barrier: navigator re-renders (route pushes, tab-bar option churn) must
 // not cascade into the screen body — TradeScreen takes no props, so it only
@@ -25,6 +26,10 @@ const MemoTradeScreen = memo(TradeScreen);
 
 // Export the default route component required by Expo Router for the `/trade` tab.
 export default function TradeRoute() {
-  // Render the memoized TradeScreen inside the Trade tab slot.
-  return <MemoTradeScreen />;
+  // Defer mounting the Trade subtree until first focus and allow memory-warning eviction when hidden.
+  return (
+    <LazyTabGate tabName="trade">
+      <MemoTradeScreen />
+    </LazyTabGate>
+  );
 }

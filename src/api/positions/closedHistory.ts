@@ -79,6 +79,10 @@ import {
 
 // Shapes of the data (types.ts).
 import type { ClosedPosition, JsonRecord } from './types';
+import {
+  getMemoryBudgetScale,
+  shouldConserveDeviceMemory,
+} from '../../utils/devicePerformanceTier';
 
 // ---------------------------------------------------------------------------
 // TIDY UP ONE ROW
@@ -636,6 +640,21 @@ export async function getPositionHistory(
   // The oldest time to load (`from`), or null when the walk has no fixed start.
   const lowerBound = Number.isFinite(options.from) ? Math.floor(options.from as number) : null;
 
+  // Scale default record and window caps under memory conservation so <=4 GB
+  // devices avoid loading up to 5,000 closed positions into Hermes RAM at once.
+  const conservingMemory = shouldConserveDeviceMemory();
+  const memoryScale = conservingMemory ? getMemoryBudgetScale() : 1;
+  const effectiveMaxRecords = conservingMemory
+    ? Math.max(1_000, Math.round(POSITION_HISTORY_MAX_RECORDS * memoryScale))
+    : POSITION_HISTORY_MAX_RECORDS;
+  const defaultMaxWindows =
+    lowerBound !== null
+      ? POSITION_HISTORY_BOUNDED_MAX_WINDOWS
+      : POSITION_HISTORY_MAX_WINDOWS;
+  const effectiveDefaultMaxWindows = conservingMemory
+    ? Math.max(2, Math.round(defaultMaxWindows * memoryScale))
+    : defaultMaxWindows;
+
   // The most windows to load (never fewer than 1):
   const maxWindows = Math.max(
     // Always allow at least 1 window.
@@ -647,12 +666,8 @@ export async function getPositionHistory(
       Number.isFinite(options.maxWindows)
         ? (options.maxWindows as number)
 
-        // Otherwise, if a `from` date (`lowerBound`) was given, cap the walk at a bounded window budget.
-        : lowerBound !== null
-          ? POSITION_HISTORY_BOUNDED_MAX_WINDOWS
-
-          // Otherwise, cap an unbounded walk at 8 windows (~2 years).
-          : POSITION_HISTORY_MAX_WINDOWS,
+        // Otherwise use the bounded/unbounded window budget (scaled under memory conservation).
+        : effectiveDefaultMaxWindows,
 
     // End of `Math.floor`.
     ),
@@ -725,7 +740,7 @@ export async function getPositionHistory(
     stopIfSuperseded();
 
     // Stop fetching further splits once the in-memory record cap or wall-clock budget is reached.
-    if (records.length >= POSITION_HISTORY_MAX_RECORDS || hasExceededWallClockBudget()) return [];
+    if (records.length >= effectiveMaxRecords || hasExceededWallClockBudget()) return [];
 
     // Load the window from the server (or test fake).
     const rows = windowRequestOptions
@@ -804,7 +819,7 @@ export async function getPositionHistory(
     }
 
     // Stop retaining the older split once the newer rows already fill the record cap.
-    if (records.length + newer.length >= POSITION_HISTORY_MAX_RECORDS) return newer;
+    if (records.length + newer.length >= effectiveMaxRecords) return newer;
 
     // Normal case: return the rows of both halves combined, newer half first.
     return [...newer, ...older];
@@ -819,7 +834,7 @@ export async function getPositionHistory(
   // Walk backward for up to `maxWindows` windows.
   for (let windowIndex = 0; windowIndex < maxWindows; windowIndex += 1) {
     // Stop fetching further windows once the in-memory record cap or wall-clock budget is reached.
-    if (records.length >= POSITION_HISTORY_MAX_RECORDS || hasExceededWallClockBudget()) break;
+    if (records.length >= effectiveMaxRecords || hasExceededWallClockBudget()) break;
 
     // With a `from` date: stop once the windows have moved past it.
     if (lowerBound !== null && end < lowerBound) break;
@@ -863,27 +878,17 @@ export async function getPositionHistory(
     // Track whether this window contributed at least one brand-new row.
     let addedInWindow = false;
 
-    // Add the rows that are new, and skip the duplicates.
-    rows.forEach((record, index) => {
-      // Build the unique fingerprint key for this row.
+    // Add the rows that are new, and skip the duplicates, stopping once the cap is reached.
+    for (let index = 0; index < rows.length; index += 1) {
+      if (records.length >= effectiveMaxRecords) break;
+      const record = rows[index];
       const key = buildClosedHistoryRecordKey(record, index);
-
-      // Not seen before: remember the fingerprint and keep the row.
       if (!seenKeys.has(key)) {
-        // Record the key so later windows skip any duplicate of this trade.
         seenKeys.add(key);
-
-        // Append the unique closed position to the final result list.
         records.push(record);
-
-        // Note that at least one new row was added in this window.
         addedInWindow = true;
-
-      // End of unseen-key block.
       }
-
-    // End of `rows.forEach`.
-    });
+    }
 
     // Report the rows found so far. `records.slice()` hands over a COPY of
     // the list, so later additions do not change what the caller received.
@@ -913,7 +918,7 @@ export async function getPositionHistory(
   }
 
   // All unique rows, in the order they were found (newer windows first), capped at the newest records.
-  return records.length > POSITION_HISTORY_MAX_RECORDS ? records.slice(0, POSITION_HISTORY_MAX_RECORDS) : records;
+  return records.length > effectiveMaxRecords ? records.slice(0, effectiveMaxRecords) : records;
 
 // End of `getPositionHistory`.
 }

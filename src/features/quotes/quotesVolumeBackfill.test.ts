@@ -181,3 +181,74 @@ test('QuotesScreen renders rounded Vol: <value> and wires D1 candle volume backf
   assert.match(backfillSource, /ingestLiveQuoteVolumeUpdate/);
   assert.doesNotMatch(backfillSource, /setInterval\s*\(/);
 });
+
+test('selectLatestPositiveCandleVolume skips synthetic volume: 0 bars and falls back to 0 only if all bars are 0', () => {
+  const backfillSource = readSource('src/features/quotes/useWatchlistCandleVolumeBackfill.ts');
+  const sourceFile = ts.createSourceFile(
+    'useWatchlistCandleVolumeBackfill.ts',
+    backfillSource,
+    ts.ScriptTarget.ES2020,
+    true,
+  );
+  const helperCode = sourceFile.statements
+    .filter((stmt) => !ts.isImportDeclaration(stmt))
+    .map((stmt) => stmt.getText(sourceFile))
+    .join('\n');
+  const exportsObj: Record<string, any> = {};
+  vm.runInNewContext(
+    ts.transpileModule(helperCode, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    }).outputText,
+    { exports: exportsObj },
+  );
+
+  const selectLatestPositiveCandleVolume = exportsObj.selectLatestPositiveCandleVolume as (
+    candles: readonly ({ volume?: number; tickVolume?: number; realVolume?: number } | null | undefined)[],
+  ) => { volume?: number; tickVolume?: number; realVolume?: number } | null;
+
+  const plain = <T>(value: T): T => (value ? { ...value } : value);
+
+  // Synthetic volume=0 on newest UTC daily bar must fall back to previous bar with volume > 0.
+  assert.deepEqual(
+    plain(
+      selectLatestPositiveCandleVolume([
+        { volume: 4200, tickVolume: 4200 },
+        { volume: 0, tickVolume: 0 },
+      ]),
+    ),
+    { volume: 4200, tickVolume: 4200 },
+  );
+
+  // Positive volume on newest bar wins immediately.
+  assert.deepEqual(
+    plain(
+      selectLatestPositiveCandleVolume([
+        { volume: 4200, tickVolume: 4200 },
+        { volume: 185, tickVolume: 185 },
+      ]),
+    ),
+    { volume: 185, tickVolume: 185 },
+  );
+
+  // Only when every bar has 0 volume do we fall back to 0.
+  assert.deepEqual(
+    plain(
+      selectLatestPositiveCandleVolume([
+        { volume: 0, tickVolume: 0 },
+        { volume: 0, tickVolume: 0 },
+      ]),
+    ),
+    { volume: 0, tickVolume: 0 },
+  );
+
+  // Empty or non-volume bars return null.
+  assert.equal(selectLatestPositiveCandleVolume([]), null);
+
+  // Verify useWatchlistLiveQuotes subscribes to useQuoteRuntimeGeneration() so runtime resets re-bind feeds.
+  const liveQuotesSource = readSource('src/features/quotes/useLiveQuotes.ts');
+  const watchlistStart = liveQuotesSource.indexOf('export function useWatchlistLiveQuotes');
+  const watchlistEnd = liveQuotesSource.indexOf('export function useLiveQuoteSnapshot', watchlistStart);
+  const watchlistBody = liveQuotesSource.slice(watchlistStart, watchlistEnd);
+  assert.match(watchlistBody, /const runtimeGeneration = useQuoteRuntimeGeneration\(\);/);
+  assert.match(watchlistBody, /\[\s*active,\s*cacheNamespace,\s*normalizedSymbolsKey,\s*runtimeGeneration,\s*subscriptionSymbolsKey\s*\]/);
+});

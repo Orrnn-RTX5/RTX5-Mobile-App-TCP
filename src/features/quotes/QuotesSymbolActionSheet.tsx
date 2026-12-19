@@ -82,6 +82,10 @@ import { resolveOptionalExpoHaptics } from '../../ui/navigation/iosLiquidGlassHa
 import { loadNativeIosGlassRuntime } from '../../ui/navigation/iosLiquidGlassRuntime';
 import { GDark, GLight } from '../../ui/theme/glass';
 import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TEXT_METRICS } from '../../ui/theme/typography';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../utils/devicePerformanceTier';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 
 export type QuotesSymbolActionSheetIconName = ComponentProps<typeof Ionicons>['name'];
@@ -625,6 +629,12 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
 
   const [reduceMotion, setReduceMotion] = useState(false);
   const [reduceTransparency, setReduceTransparency] = useState(false);
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+  const disableLiveGlass = reduceTransparency || conserveMemory;
 
   const [isClosing, setIsClosing] = useState(false);
   const isClosingRef = useRef(false);
@@ -1013,7 +1023,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     ],
   }));
 
-  const useNativeIosLiquidGlass = Boolean(isIOS && nativeIosGlass && !reduceTransparency);
+  const useNativeIosLiquidGlass = Boolean(isIOS && nativeIosGlass && !disableLiveGlass);
   const NativeGlassView = useNativeIosLiquidGlass ? nativeIosGlass?.GlassView ?? null : null;
   const glassColorScheme = isDark ? 'dark' : 'light';
 
@@ -1174,7 +1184,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
                 { borderColor: glass.innerBevelBorderColor },
               ]}
             >
-              {reduceTransparency ? (
+              {disableLiveGlass ? (
                 <View
                   pointerEvents="none"
                   style={[
@@ -1347,7 +1357,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
                 ]}
                 testID="quotes-symbol-action-sheet-android-frosted-surface"
               />
-            ) : reduceTransparency ? (
+            ) : disableLiveGlass ? (
               <View
                 pointerEvents="none"
                 style={[
@@ -1365,8 +1375,8 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
             )}
 
             {/* Clean, even translucent liquid crystal glass wash on iOS frosted fallback only
-                (Android and Reduce Transparency render pure app-theme surface color without tint wash). */}
-            {Platform.OS === 'ios' && !reduceTransparency ? (
+                (Android, Reduce Transparency, and memory conservation render pure app-theme surface color without tint wash). */}
+            {Platform.OS === 'ios' && !disableLiveGlass ? (
               <LinearGradient
                 colors={glass.bodyGradient}
                 start={{ x: 0.5, y: 0 }}

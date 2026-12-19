@@ -85,6 +85,7 @@ import { resolveBackendQuoteVolume } from '../../../utils/quoteVolume';
 
 // Turns a time in seconds, ms, microseconds or nanoseconds into ms.
 import { normalizeQuoteTickTimestampToMs } from '../quoteTimestamp';
+import { shouldConserveDeviceMemory } from '../../../utils/devicePerformanceTier';
 
 type IosScrollPauseModule = {
   isIosScrollPaused: () => boolean;
@@ -144,8 +145,21 @@ const QUOTE_STORE_FLUSH_INTERVAL_MS = 16;
 
 // On iOS ProMotion and Android 90-120Hz displays, cap full `{ ...quotes }` store
 // map clones to ~30Hz (33ms) instead of 60-120 rAF+setTimeout pairs per second.
+// When device memory conservation is active, step down to 50ms (~20Hz) matching
+// guest mode to reduce Hermes GC and frame pressure on low-RAM mobile devices.
 const IOS_QUOTE_STORE_FLUSH_INTERVAL_MS = 33;
 const ANDROID_QUOTE_STORE_FLUSH_INTERVAL_MS = 33;
+const LOW_MEMORY_QUOTE_STORE_FLUSH_INTERVAL_MS = 50;
+
+export const resolveNativeQuoteFlushIntervalMs = (
+  isIos = isIosRuntime(),
+  conserveMemory = shouldConserveDeviceMemory(),
+): number =>
+  conserveMemory
+    ? LOW_MEMORY_QUOTE_STORE_FLUSH_INTERVAL_MS
+    : isIos
+      ? IOS_QUOTE_STORE_FLUSH_INTERVAL_MS
+      : ANDROID_QUOTE_STORE_FLUSH_INTERVAL_MS;
 
 // Backup wait time. If the screen frame callback has not run after 100 ms
 // (frames can be paused or lost), this timer does the flush instead, so
@@ -283,13 +297,11 @@ export const scheduleFlush = (state: FlushPipelineState): void => {
     flushUpdates(state);
   };
 
-  // On iOS and Android, coalesce full `quotes` map clones onto a single 33ms timer (~30Hz)
-  // rather than arming both rAF and a 100ms fallback timer 60-120 times/sec.
+  // On iOS and Android, coalesce full `quotes` map clones onto a single 33ms timer (~30Hz,
+  // or 50ms when conserving device memory) rather than arming both rAF and a 100ms fallback
+  // timer 60-120 times/sec.
   if (isMobileNativeRuntime()) {
-    state.flushTimer = setTimeout(
-      commitFlush,
-      isIosRuntime() ? IOS_QUOTE_STORE_FLUSH_INTERVAL_MS : ANDROID_QUOTE_STORE_FLUSH_INTERVAL_MS,
-    );
+    state.flushTimer = setTimeout(commitFlush, resolveNativeQuoteFlushIntervalMs());
     return;
   }
 
@@ -574,8 +586,10 @@ export const flushUpdates = (state: FlushPipelineState): void => {
 
           // The volume, only if the server sent one.
           const volume = resolveBackendQuoteVolume({ incoming: data.volume });
+          const omitVolume = volume === undefined;
 
-          // Start the new store entry with the main fields.
+          // Start the new store entry with the main fields (never mutating with `delete`
+          // so Hermes keeps quote objects in fast monomorphic hidden classes).
           const entry: any = {
             symbol,
             feedTickAt,
@@ -588,8 +602,18 @@ export const flushUpdates = (state: FlushPipelineState): void => {
           if (digits !== undefined) entry.digits = digits;
           if (data.digits !== undefined) entry.digitsSource = 'backend';
 
-          // Copy every other field the server sent (all except symbol and internal flush markers).
-          for (const k in data) { if (k !== 'symbol' && k !== 'flushBidHigh' && k !== 'flushBidLow') entry[k] = data[k]; }
+          // Copy every other field the server sent (skip symbol, internal flush markers, and omitted volume keys).
+          for (const k in data) {
+            if (
+              k === 'symbol' ||
+              k === 'flushBidHigh' ||
+              k === 'flushBidLow' ||
+              (omitVolume && (k === 'volume' || k === 'volumeSource'))
+            ) {
+              continue;
+            }
+            entry[k] = data[k];
+          }
 
           // Re-apply resolved computed fields.
           if (digits !== undefined) entry.digits = digits;
@@ -599,12 +623,9 @@ export const flushUpdates = (state: FlushPipelineState): void => {
           entry.lastReceivedAt = lastReceivedAt;
           entry.lastPriceChangedAt = lastPriceChangedAt;
 
-          // Missing live volume should stay missing. A mock/default volume would
-          // make the Quotes screen look more certain than the feed really is.
-          if (volume === undefined) {
-            delete entry.volume;
-            delete entry.volumeSource;
-          } else {
+          // Missing live volume stays omitted (never copied above). A mock/default
+          // volume would make the Quotes screen look more certain than the feed really is.
+          if (!omitVolume) {
             entry.volume = volume;
             entry.volumeSource = 'backend';
           }
@@ -630,34 +651,55 @@ export const flushUpdates = (state: FlushPipelineState): void => {
           // The volume: the new server volume, or the stored one if that also
           // came from the server.
           const volume = resolveBackendQuoteVolume({ incoming: data.volume, previous: existing });
+          const omitRawBid = data.rawBid === undefined;
+          const omitRawAsk = data.rawAsk === undefined;
+          const omitSpreadMarkup = data.spreadMarkup === undefined;
+          const omitVolume = volume === undefined;
 
           // Single object creation — merge existing + server data in one allocation
+          // without `delete` mutations so Hermes preserves fast hidden classes.
           const updated: any = {};
 
-          // Copy existing (cheapest — already has spec baked in from first tick)
-          for (const k in existing) { updated[k] = (existing as any)[k]; }
+          // Copy existing (skip keys that must stay absent on the merged quote)
+          for (const k in existing) {
+            if (
+              (omitRawBid && k === 'rawBid') ||
+              (omitRawAsk && k === 'rawAsk') ||
+              (omitSpreadMarkup && k === 'spreadMarkup') ||
+              (omitVolume && (k === 'volume' || k === 'volumeSource'))
+            ) {
+              continue;
+            }
+            updated[k] = (existing as any)[k];
+          }
 
-          // Overlay server-sent fields (skip internal flush markers)
-          for (const k in data) { if (k !== 'flushBidHigh' && k !== 'flushBidLow') updated[k] = data[k]; }
+          // Overlay server-sent fields (skip internal flush markers and omitted optional keys)
+          for (const k in data) {
+            if (
+              k === 'flushBidHigh' ||
+              k === 'flushBidLow' ||
+              (omitRawBid && k === 'rawBid') ||
+              (omitRawAsk && k === 'rawAsk') ||
+              (omitSpreadMarkup && k === 'spreadMarkup') ||
+              (omitVolume && (k === 'volume' || k === 'volumeSource'))
+            ) {
+              continue;
+            }
+            updated[k] = data[k];
+          }
 
           // Override computed fields
           updated.symbol = symbol;
           updated.bid = bid;
           updated.ask = ask;
-          if (data.rawBid !== undefined) {
+          if (!omitRawBid) {
             updated.rawBid = data.rawBid;
-          } else {
-            delete updated.rawBid;
           }
-          if (data.rawAsk !== undefined) {
+          if (!omitRawAsk) {
             updated.rawAsk = data.rawAsk;
-          } else {
-            delete updated.rawAsk;
           }
-          if (data.spreadMarkup !== undefined) {
+          if (!omitSpreadMarkup) {
             updated.spreadMarkup = data.spreadMarkup;
-          } else {
-            delete updated.spreadMarkup;
           }
 
           // Live WebSocket ticks own their own integrity/freshness flags. Never inherit
@@ -684,10 +726,7 @@ export const flushUpdates = (state: FlushPipelineState): void => {
           }
 
           // Keep volume backend-owned across coalesced ticks.
-          if (volume === undefined) {
-            delete updated.volume;
-            delete updated.volumeSource;
-          } else {
+          if (!omitVolume) {
             updated.volume = volume;
             updated.volumeSource = 'backend';
           }

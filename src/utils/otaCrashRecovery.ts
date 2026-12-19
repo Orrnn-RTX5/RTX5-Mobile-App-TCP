@@ -478,6 +478,8 @@ export function markOtaBootHealthy(): void {
   void clearBootRecord();
 }
 
+const ANDROID_BACKGROUND_CLEAR_BOOT_RECORD_DEFER_MS = 250;
+
 /**
  * Marks that `InnerLayout` has mounted. If the user cleanly backgrounds the app
  * right after seeing the real UI (with zero crashes recorded), reset `incompleteBoots`
@@ -489,12 +491,38 @@ export function markOtaInnerLayoutMounted(): void {
   if (!canUseOtaCrashRecovery() || bootHealthy) return;
 
   try {
+    let androidBackgroundClearTimer: ReturnType<typeof setTimeout> | null = null;
+    let isBackgrounded = false;
+    const clearPendingAndroidBackgroundClear = () => {
+      if (androidBackgroundClearTimer !== null) {
+        clearTimeout(androidBackgroundClearTimer);
+        androidBackgroundClearTimer = null;
+      }
+    };
+
     const subscription = AppState.addEventListener('change', (nextState) => {
+      isBackgrounded = nextState === 'background';
+      if (nextState === 'active') {
+        clearPendingAndroidBackgroundClear();
+        return;
+      }
       if (nextState === 'background' && !bootCrashRecordedThisSession && !bootHealthy) {
-        void clearBootRecord();
+        if (deps.platformOs() === 'android') {
+          clearPendingAndroidBackgroundClear();
+          androidBackgroundClearTimer = setTimeout(() => {
+            androidBackgroundClearTimer = null;
+            if (isBackgrounded && !bootCrashRecordedThisSession && !bootHealthy) {
+              void clearBootRecord();
+            }
+          }, ANDROID_BACKGROUND_CLEAR_BOOT_RECORD_DEFER_MS);
+        } else {
+          void clearBootRecord();
+        }
       }
     });
     backgroundResetCleanup = () => {
+      isBackgrounded = false;
+      clearPendingAndroidBackgroundClear();
       try {
         subscription.remove();
       } catch {

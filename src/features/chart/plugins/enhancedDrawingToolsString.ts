@@ -487,7 +487,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     if (!isFiniteNumber(value) || value < 0) {
       return '';
     }
-    return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return String(Math.round(value)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ',');
   }
 
   function resolveCrosshairDisplayVolume(candle, config) {

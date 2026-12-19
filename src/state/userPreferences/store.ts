@@ -1065,14 +1065,14 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
       // (`restoreBrokerSession()` activates the verified session right after hydration).
       const runtimeStorageValue = authSnapshot.shouldRestoreAuthenticatedSession
         ? {
-            ...persistedStorageValue,
-            state: {
-              ...(persistedStorageValue.state && typeof persistedStorageValue.state === 'object'
-                ? (persistedStorageValue.state as Record<string, unknown>)
-                : {}),
-              isLoggedIn: false,
-            },
-          }
+          ...persistedStorageValue,
+          state: {
+            ...(persistedStorageValue.state && typeof persistedStorageValue.state === 'object'
+              ? (persistedStorageValue.state as Record<string, unknown>)
+              : {}),
+            isLoggedIn: false,
+          },
+        }
         : persistedStorageValue;
 
       return runtimeStorageValue as StorageValue<PersistedUserPreferencesState>;
@@ -1368,16 +1368,16 @@ export const useUserPreferences = create<UserPreferencesState>()(
           const nextOneClickDisclaimerAcceptedByAccount =
             disclaimerAcceptedForAccount && !state.oneClickDisclaimerAcceptedByAccount[accountKey]
               ? {
-                  ...state.oneClickDisclaimerAcceptedByAccount,
-                  [accountKey]: true,
-                }
+                ...state.oneClickDisclaimerAcceptedByAccount,
+                [accountKey]: true,
+              }
               : state.oneClickDisclaimerAcceptedByAccount;
           const nextOneClickEnabledByAccount =
             disclaimerAcceptedForAccount && typeof state.oneClickEnabledByAccount[accountKey] !== 'boolean'
               ? {
-                  ...state.oneClickEnabledByAccount,
-                  [accountKey]: oneClickEnabledForAccount,
-                }
+                ...state.oneClickEnabledByAccount,
+                [accountKey]: oneClickEnabledForAccount,
+              }
               : state.oneClickEnabledByAccount;
 
           return {
@@ -1654,7 +1654,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
                   [accountKey]: false,
                 },
               }
-                : {}),
+              : {}),
           };
         }),
 

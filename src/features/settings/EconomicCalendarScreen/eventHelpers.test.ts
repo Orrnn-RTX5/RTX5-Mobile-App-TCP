@@ -49,6 +49,7 @@ const {
   getTabEventCounts,
   isPureHolidayEvent,
   parseAndDiff,
+  resolveDefaultWeekDateKey,
   resolveEventMetricDiff,
   summarizeCalendarEvents,
   toDateKey,
@@ -101,6 +102,15 @@ test('parseAndDiff keeps percent precision, arrows, and colors', () => {
   assert.equal(parseAndDiff('2.5%', '100K'), null);
 });
 
+test('parseAndDiff ignores currency codes like RM and TRY when extracting scale suffixes', () => {
+  assert.equal(parseAndDiff('RM 120', 'RM 100').text, '+20.0');
+  assert.equal(parseAndDiff('RM 5.2B', 'RM 4.8B').text, '+0.4B');
+  assert.equal(parseAndDiff('TRY 14.5', 'TRY 12.0').text, '+2.5');
+  assert.equal(parseAndDiff('14.5 TRY', '12.0 TRY').text, '+2.5');
+  assert.equal(parseAndDiff('BRL 3.5', 'BRL 3.0').text, '+0.5');
+  assert.equal(parseAndDiff('150 KRW', '100 KRW').text, '+50.0');
+});
+
 test('COUNTRY_COLORS covers the expanded institutional country list', () => {
   const expected: Record<string, string> = {
     Global: 'GL',
@@ -114,6 +124,8 @@ test('COUNTRY_COLORS covers the expanded institutional country list', () => {
     'South Korea': 'KR',
     Brazil: 'BR',
     Turkey: 'TR',
+    Spain: 'ES',
+    Italy: 'IT',
   };
   for (const [country, abbr] of Object.entries(expected)) {
     assert.equal(COUNTRY_COLORS[country]?.abbr, abbr, country);
@@ -200,6 +212,27 @@ test('getCurrentWeekDays returns all 7 Mon-Sun UTC days with today flagged', () 
   assert.equal(sunDays[0].dateKey, '2026-12-14');
   assert.equal(sunDays[6].dateKey, '2026-12-20');
   assert.equal(sunDays[6].isToday, true);
+
+  // On a weekend with Mon-Fri events, default week anchor falls back to Friday (not empty Sat/Sun).
+  const activeWeekdayDates = new Set(['2026-12-14', '2026-12-16', '2026-12-18']);
+  assert.equal(
+    resolveDefaultWeekDateKey(sunDays, activeWeekdayDates, '2026-12-19'),
+    '2026-12-18',
+  );
+  assert.equal(
+    resolveDefaultWeekDateKey(sunDays, activeWeekdayDates, '2026-12-20'),
+    '2026-12-18',
+  );
+  // On Tuesday with no Tuesday events, anchor advances to Wednesday (first upcoming active day).
+  assert.equal(
+    resolveDefaultWeekDateKey(sunDays, activeWeekdayDates, '2026-12-15'),
+    '2026-12-16',
+  );
+  // When today itself has events, keep today selected.
+  assert.equal(
+    resolveDefaultWeekDateKey(sunDays, activeWeekdayDates, '2026-12-16'),
+    '2026-12-16',
+  );
 });
 
 test('resolveEventMetricDiff honors backend surprise direction for forecast', () => {

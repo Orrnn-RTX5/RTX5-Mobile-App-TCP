@@ -159,7 +159,11 @@ import { interactionLifecycle } from '../../src/utils/interactionLifecycle';
 
 // Import startup gate helpers so background network prefetching waits until initial startup rendering is complete.
 import { isStartupBackgroundWorkAllowed, subscribeStartupBackgroundWork } from '../../src/utils/startupWorkGate';
-import { shouldConserveDeviceMemory } from '../../src/utils/devicePerformanceTier';
+import {
+  hasConfirmedHighRamDevice,
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../src/utils/devicePerformanceTier';
 
 // Import the portal provider and hosts for the Chart screen's inline trade sheet and trade execution feedback dialogs.
 import {
@@ -964,6 +968,16 @@ const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHi
     isStartupBackgroundWorkAllowed,
     isStartupBackgroundWorkAllowed,
   );
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+  const highRamConfirmed = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    hasConfirmedHighRamDevice,
+    hasConfirmedHighRamDevice,
+  );
   const hasHydrated = useUserPreferences((state) => state.hasHydrated);
   const isLoggedIn = useUserPreferences((state) => state.isLoggedIn);
   const chartSymbol = useUserPreferences((state) => state.chartSymbol);
@@ -983,7 +997,11 @@ const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHi
 
     const normalizedSymbol = chartSymbol.trim().toUpperCase();
     const normalizedTimeframe = chartTimeframe.trim().toUpperCase();
-    const allowModuleWarm = Platform.OS !== 'android' && !shouldConserveDeviceMemory();
+    const allowModuleWarm =
+      Platform.OS !== 'android' &&
+      !conserveMemory &&
+      highRamConfirmed &&
+      !shouldConserveDeviceMemory();
     const needsModuleWarm = allowModuleWarm && !warmedModuleRef.current;
     const authPrefetchKey =
       isLoggedIn && activeSessionNamespace && normalizedSymbol && normalizedTimeframe
@@ -1017,7 +1035,12 @@ const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHi
     const cancelModuleWarm = needsModuleWarm
       ? scheduleIdleWork(
           () => {
-            if (Platform.OS !== 'android' && !warmedModuleRef.current && !shouldConserveDeviceMemory()) {
+            if (
+              Platform.OS !== 'android' &&
+              !warmedModuleRef.current &&
+              !shouldConserveDeviceMemory() &&
+              hasConfirmedHighRamDevice()
+            ) {
               warmedModuleRef.current = true;
               preloadChartScreenModule();
             }
@@ -1038,7 +1061,9 @@ const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHi
     backgroundWorkAllowed,
     chartSymbol,
     chartTimeframe,
+    conserveMemory,
     hasHydrated,
+    highRamConfirmed,
     isLoggedIn,
   ]);
 
@@ -1391,8 +1416,13 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
     );
   }
 
-  // Mount non-initial tabs lazily on Android to cut cold-start Hermes & native view RAM;
-  // keep iOS eager (`lazy: false`) so first tab switches stay instantaneous.
+  // Mount non-initial tabs lazily on Android and whenever memory conservation is active
+  // to cut cold-start Hermes & native view RAM; keep high-RAM iOS FastTabs eager.
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
   const shouldLazyMountTab = Platform.OS === 'android';
 
   const navigatorSafeAreaInsets = useMemo(
@@ -1480,10 +1510,11 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
       );
     },
 
-    // Mount tabs lazily on Android (loaded on first visit, then retained); keep iOS eager (`lazy: false`).
-    lazy: shouldLazyMountTab,
+    // Mount tabs lazily on Android or memory-conserving devices (loaded on first visit).
+    lazy: shouldLazyMountTab || conserveMemory,
   }), [
     bottomTabActiveColor,
+    conserveMemory,
     inactiveTabColor,
     isChartTab,
     resolvedTabBarStyle,
@@ -1518,7 +1549,7 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
         name='chart'
         options={{
           title: t('Chart'),
-          lazy: shouldLazyMountTab,
+          lazy: shouldLazyMountTab || conserveMemory,
           sceneStyle: chartSceneStyle,
         }}
       />

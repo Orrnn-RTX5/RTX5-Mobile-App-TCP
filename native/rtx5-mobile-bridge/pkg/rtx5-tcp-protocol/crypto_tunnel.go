@@ -127,6 +127,7 @@ func isMobileOS() bool {
 }
 
 func configureTCPSocket(c net.Conn) {
+	setConnNoSigPipe(c)
 	if tc, ok := c.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
 		_ = tc.SetKeepAlive(true)

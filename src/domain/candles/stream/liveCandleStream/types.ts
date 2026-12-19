@@ -20,6 +20,7 @@ import type { Candle, CandleStreamState, LiveCandle, MutableCandle, Timeframe } 
 import { MAX_CANDLE_SERIES_LENGTH } from '../../core/candles';
 import type { createCandleStreamKey } from '../../core/timeframeUtils';
 import type { getCandleHistory } from '../../api/candles';
+import { getMemoryBudgetScale } from '../../../../utils/devicePerformanceTier';
 
 /**
  * Extended Candle type used internally by the stream manager to track optional metadata 
@@ -215,6 +216,42 @@ export const MAX_RETAINED_HISTORY_CANDLES = Math.max(MAX_RENDERED_HISTORY_CANDLE
 
 /** Max buffer size before we forcefully drop ticks to save memory. */
 export const MAX_BUFFERED_LIVE_EVENTS = 4096;
+
+/** Capability-scaled rendered candle cap (`[800, MAX_RENDERED_HISTORY_CANDLES]`). */
+export const getEffectiveMaxRenderedHistoryCandles = (): number => {
+  const scale = getMemoryBudgetScale();
+  if (scale >= 1) {
+    return MAX_RENDERED_HISTORY_CANDLES;
+  }
+  return Math.min(
+    MAX_RENDERED_HISTORY_CANDLES,
+    Math.max(800, Math.round(MAX_RENDERED_HISTORY_CANDLES * scale)),
+  );
+};
+
+/** Capability-scaled retained REST history candle cap (`[1000, MAX_RETAINED_HISTORY_CANDLES]`). */
+export const getEffectiveMaxRetainedHistoryCandles = (): number => {
+  const scale = getMemoryBudgetScale();
+  if (scale >= 1) {
+    return MAX_RETAINED_HISTORY_CANDLES;
+  }
+  return Math.min(
+    MAX_RETAINED_HISTORY_CANDLES,
+    Math.max(1_000, Math.round(MAX_RETAINED_HISTORY_CANDLES * scale)),
+  );
+};
+
+/** Capability-scaled pending/buffered live event cap (`[512, MAX_BUFFERED_LIVE_EVENTS]`). */
+export const getEffectiveMaxBufferedLiveEvents = (): number => {
+  const scale = getMemoryBudgetScale();
+  if (scale >= 1) {
+    return MAX_BUFFERED_LIVE_EVENTS;
+  }
+  return Math.min(
+    MAX_BUFFERED_LIVE_EVENTS,
+    Math.max(512, Math.round(MAX_BUFFERED_LIVE_EVENTS * scale)),
+  );
+};
 
 // Keep the forming candle as fast as the Quotes bid/ask UI. The stream still
 // batches bursty ticks, but one frame (~16ms) is the longest we should wait

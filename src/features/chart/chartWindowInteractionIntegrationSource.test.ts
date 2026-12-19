@@ -48,9 +48,11 @@ test('pane-owned drawings are restored independently and rendered read-only in t
     /chartWindows\.isSplit[\s\S]*msg\.chartWindowPaneId !== chartWindows\.activePane\.id/,
   );
 
-  // The layout passes each second pane its own drawings, and the preview draws them with the
-  // drawing tools inside its WebView (a small built-in browser) with editing locked.
-  assert.match(layoutSource, /drawings=\{drawingsByPane\?\.\[auxiliaryPane\.id\] \?\? \[\]\}/);
+  // The layout passes each second pane its own drawings (with a memoized empty fallback so
+  // AuxiliaryChartPane never receives a fresh `[]` per render), and the preview draws them with
+  // the drawing tools inside its WebView (a small built-in browser) with editing locked.
+  assert.match(layoutSource, /const EMPTY_AUXILIARY_DRAWINGS: readonly PersistedChartDrawing\[\] = \[\];/);
+  assert.match(layoutSource, /drawings=\{drawingsByPane\?\.\[auxiliaryPane\.id\] \?\? EMPTY_AUXILIARY_DRAWINGS\}/);
   assert.match(auxiliarySource, /drawings=\{drawings\}/);
   assert.match(previewSource, /new window\.DrawingToolsManager\(chart, series\)/);
   assert.match(previewSource, /setPreviewSerializedDrawings/);
@@ -73,7 +75,8 @@ test('imperative More commands and protection guides reach the targeted preview 
   assert.match(screenSource, /viewportCommandsByPane=\{chartWindowViewportCommands\}/);
   assert.match(screenSource, /overlayPriceLinesByPane=\{chartWindowProtectionPriceLinesByPane\}/);
   assert.match(layoutSource, /viewportCommand=\{viewportCommandsByPane\?\.\[auxiliaryPane\.id\]\}/);
-  assert.match(layoutSource, /overlayPriceLines=\{overlayPriceLinesByPane\?\.\[auxiliaryPane\.id\] \?\? \[\]\}/);
+  assert.match(layoutSource, /const EMPTY_AUXILIARY_OVERLAY_PRICE_LINES: readonly PreviewOverlayPriceLine\[\] = \[\];/);
+  assert.match(layoutSource, /overlayPriceLines=\{overlayPriceLinesByPane\?\.\[auxiliaryPane\.id\] \?\? EMPTY_AUXILIARY_OVERLAY_PRICE_LINES\}/);
   assert.match(previewSource, /function applyPreviewWindowCommand\(commandType\)/);
   assert.match(previewSource, /commandType === 'scrollToLastBar'/);
   assert.match(previewSource, /commandType === 'resetViewport'/);

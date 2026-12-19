@@ -205,8 +205,9 @@ export const applyLiveCandleToCandleMap = (
     return { candle: toPublicCandle(existing), changed: false, ignored: true, reason: 'closed_live_candle' };
   }
 
+  const explicitUpdateTime = finiteOrNull(liveCandle.updateTime);
   const eventTime =
-    finiteOrNull(liveCandle.updateTime) ??
+    explicitUpdateTime ??
     normalizeTimestampToSeconds(liveCandle.time) ??
     incoming.time;
 
@@ -214,7 +215,8 @@ export const applyLiveCandleToCandleMap = (
   if (
     existing?.source === 'live_candle' &&
     lastQuoteUpdateTime !== null &&
-    eventTime < lastQuoteUpdateTime
+    eventTime < lastQuoteUpdateTime &&
+    !(isClosingSnapshot && explicitUpdateTime === null)
   ) {
     return {
       candle: toPublicCandle(existing),
@@ -257,13 +259,17 @@ export const applyLiveCandleToCandleMap = (
 
   let next: MutableCandle;
   if (!existing || existing.source === 'history' || isClosingSnapshot) {
+    const commitTime =
+      isClosingSnapshot && explicitUpdateTime === null && lastQuoteUpdateTime !== null
+        ? Math.max(eventTime, lastQuoteUpdateTime)
+        : eventTime;
     next = {
       ...incoming,
       source: 'live_candle',
       closed: liveCandle.closed ?? false,
       firstUpdateTime: existing?.firstUpdateTime ?? eventTime,
-      lastUpdateTime: eventTime,
-      lastBackendUpdateTime: eventTime,
+      lastUpdateTime: commitTime,
+      lastBackendUpdateTime: commitTime,
       lastQuoteTime: existing?.lastQuoteTime,
     };
   } else if (outOfOrderSameBucket) {

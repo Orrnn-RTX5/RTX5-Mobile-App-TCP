@@ -32,7 +32,15 @@ import test from 'node:test';
 import { useTradingState } from '../../../state/tradingState.ts';
 
 // The three flush helpers under test, and the shape of their state.
-import { cancelFlush, flushUpdates, scheduleFlush, type FlushPipelineState } from './flushPipeline.ts';
+import {
+  cancelFlush,
+  flushUpdates,
+  resolveNativeQuoteFlushIntervalMs,
+  scheduleFlush,
+  type FlushPipelineState,
+} from './flushPipeline.ts';
+import { __resetDevicePerformanceTierForTests } from '../../../utils/devicePerformanceTier.ts';
+import { __resetMemoryPressureForTests, dispatchMemoryPressureTrim } from '../../../utils/memoryPressure.ts';
 
 // Helper: empties the price store, so every test starts from the same place.
 const resetTradingState = () => {
@@ -442,4 +450,27 @@ test('batched live websocket tick clears poisoned stale/REST flags when optional
   assert.equal(live.marketState, undefined);
   assert.equal(live.ageMs, undefined);
   assert.equal(live.ageSec, undefined);
+});
+
+// RULE: native mobile flush cadence steps down from 33ms (~30Hz) to 50ms (~20Hz)
+// whenever device memory conservation is active (matching guest mode).
+test('native quote flush interval honors shouldConserveDeviceMemory (50ms vs 33ms)', () => {
+  __resetMemoryPressureForTests();
+  __resetDevicePerformanceTierForTests(false);
+  try {
+    assert.equal(resolveNativeQuoteFlushIntervalMs(true, false), 33);
+    assert.equal(resolveNativeQuoteFlushIntervalMs(false, false), 33);
+    assert.equal(resolveNativeQuoteFlushIntervalMs(true, true), 50);
+    assert.equal(resolveNativeQuoteFlushIntervalMs(false, true), 50);
+
+    // Default uses live shouldConserveDeviceMemory(): 33ms normally, 50ms after memoryWarning.
+    assert.equal(resolveNativeQuoteFlushIntervalMs(true), 33);
+    assert.equal(resolveNativeQuoteFlushIntervalMs(false), 33);
+    dispatchMemoryPressureTrim('memoryWarning');
+    assert.equal(resolveNativeQuoteFlushIntervalMs(true), 50);
+    assert.equal(resolveNativeQuoteFlushIntervalMs(false), 50);
+  } finally {
+    __resetDevicePerformanceTierForTests(null);
+    __resetMemoryPressureForTests();
+  }
 });

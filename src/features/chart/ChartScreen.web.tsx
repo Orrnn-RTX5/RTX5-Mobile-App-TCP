@@ -1597,7 +1597,31 @@ export function ChartScreen() {
       try { chart.remove(); } catch (e) { }
       chartRef.current = null;
     };
-  }, [isDark, BLUE, RED, displayDecimals, resolvedChartColors, chartDisplay.showGrid]);
+  // `chartDisplay.showGrid` is intentionally applied in-place below so toggling the grid
+  // never destroys and recreates `chartRef.current` with a blank `seriesRef.current = null`.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDark, BLUE, RED, displayDecimals, resolvedChartColors]);
+
+  // Apply grid visibility changes in-place without tearing down the chart or its series.
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const gridColor = chartDisplay.showGrid ? resolvedChartColors.grid : 'transparent';
+    try {
+      chart.applyOptions({
+        grid: {
+          vertLines: { color: gridColor, style: LineStyle.SparseDotted },
+          horzLines: { color: gridColor, style: LineStyle.SparseDotted },
+        },
+        timeScale: {
+          borderColor: gridColor,
+        },
+        rightPriceScale: {
+          borderColor: gridColor,
+        },
+      });
+    } catch (_e) { }
+  }, [chartDisplay.showGrid, resolvedChartColors.grid]);
 
   // Creates the price series (the drawing of the prices) for the chosen chart type, and the volume
   // bars. When the type or colors change, the old series is removed and a new one is made.
@@ -2738,9 +2762,22 @@ export function ChartScreen() {
                 </div>
                 <View style={styles.toolSeparator} />
 
-                {/* Delete all drawings and go back to the crosshair. */}
+                {/* Delete all drawings and go back to the crosshair. Re-instantiate DrawingToolsManager
+                    afterward because its removeAllDrawings() detaches the Rectangle tool's chart/series listeners. */}
                 <div title="Remove Drawings" style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
-                  <Pressable style={[styles.toolIcon]} onPress={() => { drawingToolsRef.current?.removeAllDrawings(); setActiveTool('crosshair'); }}><TvTrash color={TEXT_MUTED} /></Pressable>
+                  <Pressable
+                    style={[styles.toolIcon]}
+                    onPress={() => {
+                      drawingToolsRef.current?.removeAllDrawings();
+                      if (chartRef.current && seriesRef.current) {
+                        try { drawingToolsRef.current?.remove(); } catch (_e) { }
+                        drawingToolsRef.current = new DrawingToolsManager(chartRef.current, seriesRef.current as any);
+                      }
+                      setActiveTool('crosshair');
+                    }}
+                  >
+                    <TvTrash color={TEXT_MUTED} />
+                  </Pressable>
                 </div>
               </ScrollView>
             )}

@@ -23,15 +23,17 @@ const LEGACY_TOUCHABLE_NAMES = new Set([
 
 // Explicitly documented architectural exceptions that MUST import raw RN `Pressable`:
 // - FastPressable.tsx: shared touch-latency wrapper over RN Pressable.
-// - OtaUpdateModal.tsx & OtaSafeRecoveryScreen.tsx: anti-brick recovery UI that must
-//   remain tappable even if app-level gesture / interaction lifecycle state is wedged.
+// - ErrorBoundary.tsx, OtaUpdateModal.tsx & OtaSafeRecoveryScreen.tsx: anti-brick recovery UI
+//   that must remain tappable even if app-level gesture / interaction lifecycle state is wedged.
 const RAW_RN_PRESSABLE_ALLOWLIST = new Set([
   'src/ui/components/FastPressable.tsx',
+  'src/ui/components/ErrorBoundary.tsx',
   'src/ui/components/OtaUpdateModal.tsx',
   'src/ui/components/OtaSafeRecoveryScreen.tsx',
 ]);
 
 const ANTI_BRICK_OTA_FILES = [
+  'src/ui/components/ErrorBoundary.tsx',
   'src/ui/components/OtaUpdateModal.tsx',
   'src/ui/components/OtaSafeRecoveryScreen.tsx',
 ] as const;

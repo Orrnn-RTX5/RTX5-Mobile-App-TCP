@@ -20,8 +20,8 @@ import { candleMemoryCache } from '../candleMemoryCache';
 import { getEventTime, getHistorySeedSnapshot, logDebug } from './helpers';
 import {
   INITIAL_HISTORY_LIMIT,
-  MAX_RENDERED_HISTORY_CANDLES,
-  MAX_RETAINED_HISTORY_CANDLES,
+  getEffectiveMaxRenderedHistoryCandles,
+  getEffectiveMaxRetainedHistoryCandles,
   type BufferedLiveEvent,
   type StreamEntry,
 } from './types';
@@ -431,7 +431,7 @@ export const runLoadHistory = (
     // window. Keep all of those exact backend candles renderable so genuine
     // pre-close bars are not hidden behind a second pagination request.
     entry.renderHistoryLimit = Math.min(
-      MAX_RENDERED_HISTORY_CANDLES,
+      getEffectiveMaxRenderedHistoryCandles(),
       Math.max(INITIAL_HISTORY_LIMIT, limit),
     );
 
@@ -495,9 +495,10 @@ export const runLoadHistory = (
             : historyCandles;
 
         const previousOldestHistoryTime = live.historyCandles[0]?.time ?? null;
+        const effectiveMaxRetained = getEffectiveMaxRetainedHistoryCandles();
         historyCandles = sanitizeCandlesForChart([...boundedOlderCandles, ...live.historyCandles], { timeframe });
-        if (historyCandles.length > MAX_RETAINED_HISTORY_CANDLES) {
-          historyCandles = historyCandles.slice(-MAX_RETAINED_HISTORY_CANDLES);
+        if (historyCandles.length > effectiveMaxRetained) {
+          historyCandles = historyCandles.slice(-effectiveMaxRetained);
         }
 
         const newOlderHistoryCount =
@@ -508,7 +509,7 @@ export const runLoadHistory = (
         if (newOlderHistoryCount > 0) {
           live.historyPaginationCursorTime = null;
           live.renderHistoryLimit = Math.min(
-            MAX_RENDERED_HISTORY_CANDLES,
+            getEffectiveMaxRenderedHistoryCandles(),
             Math.max(INITIAL_HISTORY_LIMIT, live.renderHistoryLimit + newOlderHistoryCount),
           );
         } else if (typeof options?.from === 'number' && Number.isFinite(options.from)) {
@@ -660,7 +661,7 @@ export const runPrefetchHistory = (
     : INITIAL_HISTORY_LIMIT;
 
   const requestedLimit = Math.min(
-    MAX_RENDERED_HISTORY_CANDLES,
+    getEffectiveMaxRenderedHistoryCandles(),
     Math.max(INITIAL_HISTORY_LIMIT, finiteRequestedLimit),
   );
 
@@ -741,7 +742,7 @@ export const runPrefetchHistory = (
         !liveEntry.historyLoading
       ) {
         liveEntry.renderHistoryLimit = Math.min(
-          MAX_RENDERED_HISTORY_CANDLES,
+          getEffectiveMaxRenderedHistoryCandles(),
           Math.max(INITIAL_HISTORY_LIMIT, requestedLimit),
         );
 

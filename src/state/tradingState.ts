@@ -31,22 +31,46 @@ import { hasQuotePriceChange } from '../utils/quotePriceChange';
 import { calculateQuoteSpreadPoints, resolveQuoteDisplayDigits } from '../utils/quoteSpread';
 import { resolveBackendQuoteVolume } from '../utils/quoteVolume';
 import { registerMemoryPressureListener } from '../utils/memoryPressure';
+import { getMemoryBudgetScale, shouldConserveDeviceMemory } from '../utils/devicePerformanceTier';
 
-// Bounds the number of cached `Symbol.Timeframe` candle arrays in memory to `MAX_CANDLE_CACHE_ENTRIES`, keeping `activeKey` and the newest entries.
+const getEffectiveMaxCandleCacheEntries = (): number => {
+  const scale = getMemoryBudgetScale();
+  if (scale >= 1) {
+    return MAX_CANDLE_CACHE_ENTRIES;
+  }
+  return Math.min(
+    MAX_CANDLE_CACHE_ENTRIES,
+    Math.max(2, Math.round(MAX_CANDLE_CACHE_ENTRIES * scale)),
+  );
+};
+
+const getEffectiveMaxCandleSeriesLength = (): number => {
+  const scale = getMemoryBudgetScale();
+  if (scale >= 1) {
+    return MAX_CANDLE_SERIES_LENGTH;
+  }
+  return Math.min(
+    MAX_CANDLE_SERIES_LENGTH,
+    Math.max(600, Math.round(MAX_CANDLE_SERIES_LENGTH * scale)),
+  );
+};
+
+// Bounds the number of cached `Symbol.Timeframe` candle arrays in memory to the capability-scaled cap, keeping `activeKey` and the newest entries.
 const trimCandleCacheEntries = (
   entries: Record<string, Candle[]>,
   activeKey: string,
 ): Record<string, Candle[]> => {
   // Look up the newly written active series; if missing or cache size is within budget, return as-is.
   const activeEntry = entries[activeKey];
-  if (!activeEntry || Object.keys(entries).length <= MAX_CANDLE_CACHE_ENTRIES) {
+  const maxEntries = getEffectiveMaxCandleCacheEntries();
+  if (!activeEntry || Object.keys(entries).length <= maxEntries) {
     return entries;
   }
 
-  // Separate all entries other than `activeKey` and keep only the most recent `MAX_CANDLE_CACHE_ENTRIES - 1` entries.
+  // Separate all entries other than `activeKey` and keep only the most recent `maxEntries - 1` entries.
   const olderEntries = Object.entries(entries).filter(([key]) => key !== activeKey);
   const keepOlderEntries = olderEntries.slice(
-    Math.max(0, olderEntries.length - (MAX_CANDLE_CACHE_ENTRIES - 1)),
+    Math.max(0, olderEntries.length - (maxEntries - 1)),
   );
 
   // Reconstruct the bounded cache object with `activeKey` placed at the end (most recently used).
@@ -259,25 +283,36 @@ export const useTradingState = create<TradingState>((set, _get, api) => (
             feedTickAt ??
             (Number.isFinite(data.bid) && Number.isFinite(data.ask) ? Date.now() : undefined);
 
-          // Construct the initial `QuoteItem` record.
-          const newQuote = {
-            ...data,
-            symbol: normalizedSymbol,
-            feedTickAt: feedTickAt ?? undefined,
-            lastTickAt,
-            lastReceivedAt,
-            lastPriceChangedAt,
-          } as QuoteItem;
+          // Construct the initial `QuoteItem` record without `delete` mutations so
+          // Hermes keeps quote objects in fast monomorphic hidden classes.
+          let newQuote: QuoteItem;
+          if (volume === undefined && ('volume' in data || 'volumeSource' in data)) {
+            const { volume: _dropVol, volumeSource: _dropVolSrc, ...cleanData } = data;
+            newQuote = {
+              ...cleanData,
+              symbol: normalizedSymbol,
+              feedTickAt: feedTickAt ?? undefined,
+              lastTickAt,
+              lastReceivedAt,
+              lastPriceChangedAt,
+            } as QuoteItem;
+          } else {
+            newQuote = {
+              ...data,
+              symbol: normalizedSymbol,
+              feedTickAt: feedTickAt ?? undefined,
+              lastTickAt,
+              lastReceivedAt,
+              lastPriceChangedAt,
+            } as QuoteItem;
+          }
           if (digits !== undefined) {
             newQuote.digits = digits;
           }
 
           // Do not seed live quote volume from static specs; volume is meaningful
           // only when the backend sends it for this quote stream.
-          if (volume === undefined) {
-            delete newQuote.volume;
-            delete newQuote.volumeSource;
-          } else {
+          if (volume !== undefined) {
             newQuote.volume = volume;
             newQuote.volumeSource = 'backend';
           }
@@ -330,20 +365,45 @@ export const useTradingState = create<TradingState>((set, _get, api) => (
           Number.isFinite(incomingAsk) &&
           data.transport !== 'rest_snapshot';
 
-        const updatedQuote = {
-          ...existing,
-          ...data,
-          symbol: normalizedSymbol,
-          feedTickAt: feedTickAt ?? undefined,
-          lastTickAt,
-          lastReceivedAt,
-          lastPriceChangedAt,
-          spread,
+        // Construct the updated `QuoteItem` without `delete` mutations so Hermes
+        // preserves monomorphic hidden classes instead of dictionary mode.
+        let updatedQuote: QuoteItem;
+        if (
+          volume === undefined &&
+          ('volume' in existing || 'volumeSource' in existing || 'volume' in data || 'volumeSource' in data)
+        ) {
+          const { volume: _dropExistingVol, volumeSource: _dropExistingVolSrc, ...cleanExisting } = existing;
+          const { volume: _dropDataVol, volumeSource: _dropDataVolSrc, ...cleanData } = data;
+          updatedQuote = {
+            ...cleanExisting,
+            ...cleanData,
+            symbol: normalizedSymbol,
+            feedTickAt: feedTickAt ?? undefined,
+            lastTickAt,
+            lastReceivedAt,
+            lastPriceChangedAt,
+            spread,
 
-          // Track previous prices
-          prevBid: prevBidState,
-          prevAsk: prevAskState,
-        } as QuoteItem;
+            // Track previous prices
+            prevBid: prevBidState,
+            prevAsk: prevAskState,
+          } as QuoteItem;
+        } else {
+          updatedQuote = {
+            ...existing,
+            ...data,
+            symbol: normalizedSymbol,
+            feedTickAt: feedTickAt ?? undefined,
+            lastTickAt,
+            lastReceivedAt,
+            lastPriceChangedAt,
+            spread,
+
+            // Track previous prices
+            prevBid: prevBidState,
+            prevAsk: prevAskState,
+          } as QuoteItem;
+        }
 
         if (isLivePricedTick) {
           updatedQuote.transport = data.transport ?? (existing.transport === 'rest_snapshot' ? undefined : existing.transport);
@@ -362,12 +422,9 @@ export const useTradingState = create<TradingState>((set, _get, api) => (
           updatedQuote.digits = digits;
         }
 
-        // Keep an old backend volume if the next tick omits it, but remove any
-        // value that came from static/default data.
-        if (volume === undefined) {
-          delete updatedQuote.volume;
-          delete updatedQuote.volumeSource;
-        } else {
+        // Keep an old backend volume if the next tick omits it, and never
+        // propagate volume values that came from static/default data.
+        if (volume !== undefined) {
           updatedQuote.volume = volume;
           updatedQuote.volumeSource = 'backend';
         }
@@ -401,8 +458,8 @@ export const useTradingState = create<TradingState>((set, _get, api) => (
 
         const key = `${normalizedSymbol}.${normalizedTimeframe}`;
 
-        // Sanitize candles for chart rendering and cap series length.
-        const normalizedHistory = sanitizeCandlesForChart(history).slice(-MAX_CANDLE_SERIES_LENGTH);
+        // Sanitize candles for chart rendering and cap series length by memory budget.
+        const normalizedHistory = sanitizeCandlesForChart(history).slice(-getEffectiveMaxCandleSeriesLength());
 
         // Move `key` to the newest insertion position in `nextCandles`.
         const nextCandles: Record<string, Candle[]> = {
@@ -475,15 +532,43 @@ export const markQuoteMarketDataUnavailable = (symbol?: string): void => {
 };
 
 // Under memory pressure or backgrounding, retain only the most recently accessed candle context(s)
-// and cap the live quote dictionary so 198-symbol broker feeds do not bloat RAM on 2 GB devices
+// and cap the live quote dictionary so 198-symbol broker feeds do not bloat RAM on constrained devices
 // (disk + REST + live WS repopulate seamlessly as symbols are revisited).
 registerMemoryPressureListener((reason) => {
-  const maxKeepCandles = reason === 'memoryWarning' || reason === 'manual' ? 1 : 2;
-  const maxKeepQuotes = reason === 'memoryWarning' || reason === 'manual' ? 60 : 80;
+  const current = useTradingState.getState();
+  if (Object.keys(current.candles).length === 0 && Object.keys(current.quotes).length === 0) {
+    return;
+  }
+  const scale = getMemoryBudgetScale();
+  const conserving = shouldConserveDeviceMemory();
+  const maxKeepCandles =
+    reason === 'memoryWarning' || reason === 'manual'
+      ? 1
+      : conserving
+        ? 1
+        : Math.max(1, Math.round(2 * scale));
+  const maxKeepQuotes =
+    reason === 'memoryWarning' || reason === 'manual'
+      ? Math.max(24, Math.round(60 * scale))
+      : Math.max(30, Math.round(80 * scale));
+  const maxRetainedCandleBars =
+    reason === 'memoryWarning' || reason === 'manual'
+      ? Math.max(200, Math.round(400 * scale))
+      : conserving
+        ? Math.max(300, Math.round(800 * scale))
+        : getEffectiveMaxCandleSeriesLength();
+
   useTradingState.setState((state) => {
     const candleEntries = Object.entries(state.candles);
     const quoteEntries = Object.entries(state.quotes);
-    const trimCandles = candleEntries.length > maxKeepCandles;
+    const needEvictCandles = candleEntries.length > maxKeepCandles;
+    const keptCandleEntries = needEvictCandles
+      ? candleEntries.slice(-maxKeepCandles)
+      : candleEntries;
+    const needTrimCandleBars = keptCandleEntries.some(
+      ([, series]) => Array.isArray(series) && series.length > maxRetainedCandleBars,
+    );
+    const trimCandles = needEvictCandles || needTrimCandleBars;
     const trimQuotes = quoteEntries.length > maxKeepQuotes;
     if (!trimCandles && !trimQuotes) {
       return state;
@@ -491,7 +576,14 @@ registerMemoryPressureListener((reason) => {
 
     const nextPatch: Partial<TradingState> = {};
     if (trimCandles) {
-      nextPatch.candles = Object.fromEntries(candleEntries.slice(-maxKeepCandles));
+      nextPatch.candles = Object.fromEntries(
+        keptCandleEntries.map(([key, series]) => [
+          key,
+          Array.isArray(series) && series.length > maxRetainedCandleBars
+            ? series.slice(-maxRetainedCandleBars)
+            : series,
+        ]),
+      );
     }
     if (trimQuotes) {
       quoteEntries.sort(([, a], [, b]) => {

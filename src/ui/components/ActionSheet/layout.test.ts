@@ -826,3 +826,38 @@ test('muted action sheet rows look disabled while remaining tappable', () => {
   assert.match(source, /disabled=\{isActiveDisabled\}/);
   assert.match(source, /isVisuallyMuted && \([\s\S]*styles\.actionTextDisabledMt5Plain : styles\.actionTextDisabled/);
 });
+
+// Checks that ActionSheet renders customContent cleanly, syncs ActionSheetIOS external dismissals,
+// memoizes sheetHeightStyle, and uses FONT_SIZE.sm for compact row/title text.
+test('action sheet renders customContent, syncs external ActionSheetIOS dismissal, memoizes sheetHeightStyle, and sizes compact text to sm', () => {
+  const source = readActionSheetSource();
+  const stylesSource = readActionSheetStylesSource();
+
+  assert.match(source, /const hasCustomContent = activeCustomContent !== undefined && activeCustomContent !== null;/);
+  assert.match(source, /\{hasCustomContent && filteredActions\.length > 0 && !scrollSheetChrome \? \([\s\S]*\{activeCustomContent\}[\s\S]*\) : null\}/);
+  assert.match(source, /\{hasCustomContent && filteredActions\.length === 0 \? \([\s\S]*\{activeCustomContent\}/);
+
+  assert.match(
+    source,
+    /if \(!useNativeIosActionSheet && nativeIosPresentedKeyRef\.current !== null\) \{[\s\S]*dismissActionSheet\?\.\(\);[\s\S]*if \(!visible\) \{\s*mt5DismissCompletedRef\.current = true;\s*\}/,
+  );
+
+  assert.match(
+    source,
+    /const sheetHeightStyle = useMemo\(\s*\(\) => \(\s*shouldLockSheetHeight\s*\? \{ height: sheetMaxHeight \}\s*: \{ maxHeight: effectiveSheetMaxHeight \}\s*\),\s*\[effectiveSheetMaxHeight, sheetMaxHeight, shouldLockSheetHeight\],\s*\);/,
+  );
+
+  for (const compactKey of [
+    'titlePrefixCompact',
+    'titleSuffixCompact',
+    'searchInputCompact',
+    'actionTextCompact',
+    'actionSubtitleCompact',
+  ]) {
+    assert.match(
+      stylesSource,
+      new RegExp(`${compactKey}:\\s*\\{[\\s\\S]*?fontSize:\\s*FONT_SIZE\\.sm`),
+      `${compactKey} must use FONT_SIZE.sm rather than FONT_SIZE.md`,
+    );
+  }
+});

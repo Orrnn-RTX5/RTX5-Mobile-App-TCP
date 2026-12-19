@@ -31,6 +31,7 @@ import {
   getSessionQueryCacheNamespace,
   useActiveBrokerQuerySession,
 } from './authenticatedQueryScope';
+import { createBoundedQueryRetry } from './retryPolicy';
 
 // Version tag for the instrument metadata query key schema.
 export const INSTRUMENT_META_QUERY_VERSION = 'instrument-meta-v4';
@@ -71,6 +72,6 @@ export function useInstrumentMeta(symbol: string, enabled = true) {
     // Seed immediately from the catalog-primed in-memory metadata cache when available.
     placeholderData: resolvePlaceholderData,
     staleTime: 1000 * 60 * 60, // Cache for 1 hour, specs rarely change
-    retry: 1, // Don't retry aggressively if backend doesn't support the endpoint yet
+    retry: createBoundedQueryRetry(1), // Don't retry aggressively if backend doesn't support the endpoint yet
   });
 }

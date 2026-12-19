@@ -2129,8 +2129,9 @@ export function useWatchlistLiveQuotes(
   active: boolean,
   options?: { restFallbackActive?: boolean },
 ): string[] {
-  // Current credential key; feeds restart when it changes.
+  // Current credential key and quote runtime generation; feeds restart when either changes.
   const cacheNamespace = useActiveQuoteCacheNamespace();
+  const runtimeGeneration = useQuoteRuntimeGeneration();
 
   // The list as text, so new arrays with the same symbols do not restart anything.
   const symbolsKey = JSON.stringify(symbols);
@@ -2191,7 +2192,7 @@ export function useWatchlistLiveQuotes(
     return () => {
       unsubscribers.forEach((unsubscribe) => unsubscribe());
     };
-  }, [active, cacheNamespace, normalizedSymbolsKey, subscriptionSymbolsKey]);
+  }, [active, cacheNamespace, normalizedSymbolsKey, runtimeGeneration, subscriptionSymbolsKey]);
 
   // Start the one-shot REST repair. It is never used for the guest public market; otherwise it
   // follows the option when given, else "active".

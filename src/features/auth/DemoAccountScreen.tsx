@@ -44,6 +44,7 @@ import { ActionSheet } from '../../ui/components/ActionSheet';
 import type { DemoBrokerOption } from './demoBrokerOptions';
 import { DEFAULT_PHONE_COUNTRY, PHONE_COUNTRIES, phoneCountrySearchDetails } from './phoneCountries';
 import { useAutofillHighlightReset } from './autofillHighlightReset';
+import { useAppForeground } from '../../hooks/useAppForeground';
 
 const DEMO_AUTOFILL_FIELDS = ['email', 'password', 'confirmation', 'investorPassword'] as const;
 type DemoAutofillField = (typeof DEMO_AUTOFILL_FIELDS)[number];
@@ -54,16 +55,21 @@ const GRADIENT_END = { x: 1, y: 1 } as const;
 const STRENGTH_LEVELS = [0, 1, 2, 3] as const;
 
 // Isolated 530 ms blink leaf so Android empty-shield caret blinking never
-// re-renders the entire DemoAccountScreen form.
+// re-renders the entire DemoAccountScreen form and pauses in background.
 function DemoFallbackCaret({ style }: { style: any }) {
+  const appForeground = useAppForeground();
   const [visible, setVisible] = useState(true);
   useEffect(() => {
+    if (!appForeground) {
+      setVisible(true);
+      return;
+    }
     setVisible(true);
     const interval = setInterval(() => {
       setVisible(prev => !prev);
     }, FALLBACK_CARET_BLINK_MS);
     return () => clearInterval(interval);
-  }, []);
+  }, [appForeground]);
   return visible ? <View pointerEvents="none" style={style} /> : null;
 }
 

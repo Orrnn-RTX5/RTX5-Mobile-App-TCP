@@ -1081,7 +1081,11 @@ test('iOS background SIGPIPE / JSC::PreciseAllocation::lastChanceToFinalize: Web
   assert.match(tradeSoundHost, /const pendingProcessRecoveryRef = useRef\(false\);/);
   assert.match(
     tradeSoundHost,
-    /const handleProcessTerminated = useCallback\(\(\) => \{[\s\S]*?if \(AppState\.currentState !== 'active'\) \{\s*pendingProcessRecoveryRef\.current = true;\s*return;\s*\}/,
+    /const handleProcessTerminated = useCallback\(\(\) => \{[\s\S]*?if \(AppState\.currentState !== 'active'\) \{\s*if \(pendingIdleUnmountRef\.current \|\| shouldConserveDeviceMemory\(\)\) \{\s*pendingProcessRecoveryRef\.current = false;\s*pendingIdleUnmountRef\.current = true;\s*return;\s*\}\s*pendingProcessRecoveryRef\.current = true;\s*return;\s*\}/,
+  );
+  assert.match(
+    tradeSoundHost,
+    /registerMemoryPressureListener\(\(reason\) => \{\s*if \(reason === 'memoryWarning'\) \{[\s\S]*?pendingProcessRecoveryRef\.current = false;/,
   );
   assert.match(tradeSoundHost, /if \(pendingProcessRecoveryRef\.current\)/);
 
@@ -1191,7 +1195,10 @@ test('iOS background SIGPIPE / JSC::PreciseAllocation::lastChanceToFinalize: Web
   //    expires deadlines & rejects writes after Close().
   const depthSource = readSource('src/api/depth.ts');
   assert.match(depthSource, /closeDepthSocket\(false\)/);
-  assert.match(tradeSoundHost, /if \(reason === 'memoryWarning'\) \{[\s\S]*?if \(AppState\.currentState !== 'active'\) \{\s*pendingProcessRecoveryRef\.current = true;\s*return;\s*\}/);
+  assert.match(
+    tradeSoundHost,
+    /if \(reason === 'memoryWarning'\) \{[\s\S]*?pendingProcessRecoveryRef\.current = false;[\s\S]*?if \(AppState\.currentState !== 'active'\) \{\s*if \(mountedRef\.current\) \{\s*pendingIdleUnmountRef\.current = true;\s*\}\s*return;\s*\}/,
+  );
   const candlesSocket = readSource('src/domain/candles/ws/candlesSocket/CandlesWebSocketService.ts');
   assert.match(candlesSocket, /private send\(payload: unknown\): void \{\s*if \(this\.isSuspended \|\| AppState\.currentState === 'background'\)/);
   const legacySocket = readSource('src/api/ws/socket.ts');

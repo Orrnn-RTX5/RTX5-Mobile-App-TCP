@@ -29,6 +29,7 @@ import {
   OrrnnDemoGroupsResponse,
   OrrnnDemoStatusResponse,
 } from '../api/publicDemo';
+import { shouldRetryQuery } from './retryPolicy';
 
 // Query key for the public demo service status endpoint.
 export const ORRNN_DEMO_STATUS_KEY = 'orrnnDemoStatus';
@@ -36,9 +37,12 @@ export const ORRNN_DEMO_STATUS_KEY = 'orrnnDemoStatus';
 // Query key for the public demo selectable account groups endpoint.
 export const ORRNN_DEMO_GROUPS_KEY = 'orrnnDemoGroups';
 
-// Retries transient network (0), server (5xx), or rate-limit (429) errors up to 2 times.
-function shouldRetryDemoStatus(failureCount: number, error: Error): boolean {
-  if (failureCount >= 2) return false;
+// Retries transient network (0), server (5xx), or rate-limit (429) errors up to 2 times,
+// while respecting global abort, stale-session, background-suspend, and OTA-quiesce guards.
+export function shouldRetryDemoStatus(failureCount: number, error: Error): boolean {
+  if (!shouldRetryQuery(failureCount, error, 2)) {
+    return false;
+  }
 
   if (error instanceof OrrnnDemoApiError) {
     return error.statusCode === 0 || error.statusCode >= 500 || error.statusCode === 429;

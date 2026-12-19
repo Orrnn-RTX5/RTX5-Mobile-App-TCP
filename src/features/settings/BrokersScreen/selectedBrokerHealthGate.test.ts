@@ -192,3 +192,28 @@ test('double taps cannot start a second health probe or open login twice', async
   assert.equal(openCount, 1);
   assert.equal(gate.isPending(), false);
 });
+
+// Check that transient unavailability is not negative-cached and immediate retry recovers
+test('transient unavailable status is never negative-cached and recovers immediately on retry', async () => {
+  let attempt = 0;
+  const gate = createSelectedBrokerHealthGate(async () => {
+    attempt += 1;
+    return attempt > 1;
+  });
+
+  const events: string[] = [];
+  const first = await gate.run({
+    serverUrl: 'https://services.alpha-broker.com',
+    onAvailable: () => events.push('opened'),
+    onUnavailable: () => events.push('unavailable'),
+  });
+  assert.equal(first, 'unavailable');
+
+  const second = await gate.run({
+    serverUrl: 'https://services.alpha-broker.com',
+    onAvailable: () => events.push('opened'),
+    onUnavailable: () => events.push('unavailable'),
+  });
+  assert.equal(second, 'opened');
+  assert.deepEqual(events, ['unavailable', 'opened']);
+});

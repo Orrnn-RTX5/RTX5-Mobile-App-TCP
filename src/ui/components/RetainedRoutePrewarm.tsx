@@ -14,7 +14,15 @@
 // =============================================================================
 
 // Import React hooks and `PropsWithChildren` type for the provider component.
-import { useEffect, useState, useSyncExternalStore, type PropsWithChildren } from 'react';
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type PropsWithChildren,
+  type ReactNode,
+} from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 
 // Import single-frame visual RAF scheduler so prewarming waits until after the first painted frame.
 import { scheduleAfterVisualFrame } from '../../utils/afterVisualFrame';
@@ -25,9 +33,13 @@ import { scheduleIdleWork } from '../../utils/startupScheduler';
 // Import the global startup background work gate subscription and snapshot reader.
 import { isStartupBackgroundWorkAllowed, subscribeStartupBackgroundWork } from '../../utils/startupWorkGate';
 import {
+  hasConfirmedHighRamDevice,
   shouldConserveDeviceMemory,
   subscribeDeviceMemoryConservation,
 } from '../../utils/devicePerformanceTier';
+import { registerMemoryPressureListener } from '../../utils/memoryPressure';
+import { useThemeMode } from '../../state/themeMode';
+import { GDark, GLight } from '../theme/glass';
 
 // Import the prewarm gate React context and external store factory.
 import {
@@ -35,15 +47,107 @@ import {
   createRetainedRoutePrewarmGateStore,
 } from './retainedRoutePrewarmContext';
 
+const lazyTabStyles = StyleSheet.create({
+  placeholder: {
+    flex: 1,
+  },
+});
+
+export type LazyTabGateProps = {
+  /** Logical tab identifier (for readability and debugging). */
+  tabName: string;
+  /** Optional idle blur eviction timeout (ms) when memory conservation is active. */
+  evictAfterBlurMs?: number;
+  /** Whether to evict the unfocused tab subtree immediately on OS `memoryWarning` while conserving memory. Defaults to `true`. */
+  evictOnMemoryWarning?: boolean;
+  children: ReactNode;
+};
+
+/**
+ * Defers mounting heavy tab screen subtrees on iOS (where iOS 26 `NativeTabs`
+ * mounts all 5 tabs eagerly at Frame 0) and memory-conserving devices until
+ * the tab actually gains focus. Once visited, high-RAM devices keep the subtree
+ * mounted for instant switching while memory-conserving devices can evict
+ * unfocused tabs cleanly back to a minimal themed placeholder on `memoryWarning`
+ * or after an optional idle blur cooldown.
+ */
+export function LazyTabGate({
+  evictAfterBlurMs,
+  evictOnMemoryWarning = true,
+  children,
+}: LazyTabGateProps) {
+  const isFocused = useIsFocused();
+  const themeMode = useThemeMode();
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+  const deferInitialMount = Platform.OS === 'ios' || conserveMemory;
+  const [hasMounted, setHasMounted] = useState(() => isFocused || !deferInitialMount);
+
+  useEffect(() => {
+    if (isFocused && !hasMounted) {
+      setHasMounted(true);
+    }
+  }, [hasMounted, isFocused]);
+
+  // On memory-conserving devices, evict unfocused tab subtrees on OS `memoryWarning`.
+  useEffect(() => {
+    if (!conserveMemory || !evictOnMemoryWarning || !hasMounted || isFocused) {
+      return undefined;
+    }
+    return registerMemoryPressureListener((reason) => {
+      if (reason === 'memoryWarning') {
+        setHasMounted(false);
+      }
+    });
+  }, [conserveMemory, evictOnMemoryWarning, hasMounted, isFocused]);
+
+  // On memory-conserving devices, optionally evict unfocused heavy tabs after an idle cooldown.
+  useEffect(() => {
+    if (
+      !conserveMemory ||
+      !hasMounted ||
+      isFocused ||
+      !evictAfterBlurMs ||
+      evictAfterBlurMs <= 0
+    ) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setHasMounted(false);
+    }, evictAfterBlurMs);
+    return () => clearTimeout(timer);
+  }, [conserveMemory, evictAfterBlurMs, hasMounted, isFocused]);
+
+  if (isFocused || hasMounted) {
+    return <>{children}</>;
+  }
+
+  const backgroundColor = themeMode === 'dark' ? GDark.bg : GLight.bg;
+  return <View style={[lazyTabStyles.placeholder, { backgroundColor }]} />;
+}
+
 // Ordinary routes remain immediately available. Only root-retained hidden
 // bodies use this provider to yield to broker selection and authentication.
 export function RetainedRoutePrewarmProvider({ children }: PropsWithChildren) {
   // Subscribe to the global startup work gate (`false` while startup critical path or auth modal is active).
-  const allowed = useSyncExternalStore(
+  const startupAllowed = useSyncExternalStore(
     subscribeStartupBackgroundWork,
     isStartupBackgroundWorkAllowed,
     isStartupBackgroundWorkAllowed,
   );
+
+  // Wait until physical RAM is confirmed > 4.25 GiB on mobile so Frame-0 iOS RAM probe
+  // races never flip hidden route prewarming on for 4 GB phones.
+  const highRamConfirmed = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    hasConfirmedHighRamDevice,
+    hasConfirmedHighRamDevice,
+  );
+
+  const allowed = startupAllowed && highRamConfirmed;
 
   // Track whether the initial visual frame has painted and an idle slice has elapsed.
   const [firstPaintComplete, setFirstPaintComplete] = useState(false);

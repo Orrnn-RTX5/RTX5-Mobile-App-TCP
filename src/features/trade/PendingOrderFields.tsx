@@ -300,6 +300,30 @@ export function resolvePendingExpirationOptionSelection(
   return { timeInForce: 'SPECIFIED_DAY', expiry: nextTs, specifiedMode: 'day' };
 }
 
+function isEndOfUtcDayTimestamp(expirySeconds: number | null | undefined): boolean {
+  if (typeof expirySeconds !== 'number' || !Number.isFinite(expirySeconds) || expirySeconds <= 0) {
+    return false;
+  }
+  const date = new Date(expirySeconds * 1000);
+  return date.getUTCHours() === 23 && date.getUTCMinutes() === 59 && date.getUTCSeconds() === 59;
+}
+
+function utcEndOfDaySecondsFromDateString(dateString: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString);
+  if (!match) return null;
+  const [, y, m, d] = match.map(Number);
+  const utcSec = Math.floor(Date.UTC(y, m - 1, d, 23, 59, 59) / 1000);
+  return Number.isFinite(utcSec) && utcSec > 0 ? utcSec : null;
+}
+
+function utcEndOfDaySecondsFromDate(date: Date): number | null {
+  if (Number.isNaN(date.getTime())) return null;
+  const utcSec = Math.floor(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 23, 59, 59) / 1000,
+  );
+  return Number.isFinite(utcSec) && utcSec > 0 ? utcSec : null;
+}
+
 const EXPIRATION_OPTIONS: ReadonlyArray<{ key: PendingExpirationOptionKey; label: string; flex: number }> = [
   { key: 'GTC', label: 'GTC', flex: 0.68 },
   { key: 'DAY', label: 'Today', flex: 0.88 },
@@ -324,31 +348,30 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
   const softBg = T.glass1 ?? '#141414';
   const accentColor = T.trading?.buy?.primary ?? T.accent ?? '#3B82F6';
 
-  // Distinguish date+time ("Specified", seconds === 0) from date-only ("Specified day", local 23:59:59).
+  // Distinguish date+time ("Specified", seconds === 0) from date-only ("Specified day", UTC 23:59:59).
   const [specifiedMode, setSpecifiedMode] = useState<'datetime' | 'day'>(() =>
-    value === 'SPECIFIED_DAY' || isEndOfLocalDayTimestamp(expiry) ? 'day' : 'datetime',
+    value === 'SPECIFIED_DAY' || isEndOfUtcDayTimestamp(expiry) || isEndOfLocalDayTimestamp(expiry)
+      ? 'day'
+      : 'datetime',
   );
 
   useEffect(() => {
     if (value === 'SPECIFIED_DAY') {
       setSpecifiedMode('day');
     } else if (value === 'GTD' && expiry && expiry > 0) {
-      setSpecifiedMode(isEndOfLocalDayTimestamp(expiry) ? 'day' : 'datetime');
+      setSpecifiedMode(isEndOfUtcDayTimestamp(expiry) || isEndOfLocalDayTimestamp(expiry) ? 'day' : 'datetime');
     }
   }, [value, expiry]);
 
-  const fallbackExpiry =
-    value === 'SPECIFIED_DAY'
-      ? resolvePendingExpirationOptionSelection('SPECIFIED_DAY', null).expiry ?? defaultSpecifiedDayExpirySeconds()
-      : specifiedMode === 'day'
-        ? defaultSpecifiedDayExpirySeconds()
-        : defaultSpecifiedDateTimeExpirySeconds();
+  const isDayOnlyMode = value === 'SPECIFIED_DAY' || specifiedMode === 'day';
+  const fallbackExpiry = isDayOnlyMode
+    ? resolvePendingExpirationOptionSelection('SPECIFIED_DAY', null).expiry ?? defaultSpecifiedDayExpirySeconds()
+    : defaultSpecifiedDateTimeExpirySeconds();
   const activeExpiry = expiry && expiry > 0 ? expiry : fallbackExpiry;
   const selectedDate = new Date(activeExpiry * 1000);
-  const selectedDay =
-    value === 'SPECIFIED_DAY'
-      ? selectedDate.toISOString().slice(0, 10)
-      : formatPendingExpiryDate(selectedDate);
+  const selectedDay = isDayOnlyMode
+    ? selectedDate.toISOString().slice(0, 10)
+    : formatPendingExpiryDate(selectedDate);
   const [timeDraft, setTimeDraft] = useState(formatPendingExpiryTime(selectedDate));
 
   // Keep the clock input synced whenever `activeExpiry` changes via calendar or parent reset.
@@ -359,7 +382,7 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
       ? 'GTC'
       : value === 'DAY'
         ? 'DAY'
-        : value === 'SPECIFIED_DAY' || specifiedMode === 'day'
+        : isDayOnlyMode
           ? 'SPECIFIED_DAY'
           : 'SPECIFIED';
 
@@ -372,39 +395,18 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
 
   const resolveMinimumPickerDate = () => {
     const now = new Date();
-    if (value === 'SPECIFIED_DAY') {
+    if (isDayOnlyMode) {
       return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0));
-    }
-    if (specifiedMode === 'day') {
-      return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
     }
     return now;
   };
 
   const commitNativePickedDate = (pickedDate: Date | undefined) => {
     if (disabled || !pickedDate || Number.isNaN(pickedDate.getTime())) return;
-    if (value === 'SPECIFIED_DAY') {
-      const utcSec = Math.floor(
-        Date.UTC(pickedDate.getUTCFullYear(), pickedDate.getUTCMonth(), pickedDate.getUTCDate(), 23, 59, 59) / 1000,
-      );
-      if (Number.isFinite(utcSec) && utcSec > 0) {
+    if (isDayOnlyMode) {
+      const utcSec = utcEndOfDaySecondsFromDate(pickedDate);
+      if (utcSec !== null) {
         onChange('SPECIFIED_DAY', utcSec);
-      }
-      return;
-    }
-    if (specifiedMode === 'day') {
-      const endOfDay = new Date(
-        pickedDate.getFullYear(),
-        pickedDate.getMonth(),
-        pickedDate.getDate(),
-        23,
-        59,
-        59,
-        0,
-      );
-      const sec = Math.floor(endOfDay.getTime() / 1000);
-      if (Number.isFinite(sec) && sec > 0) {
-        onChange('GTD', sec);
       }
       return;
     }
@@ -439,10 +441,10 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
       value: initialDate,
       mode: 'date',
       minimumDate: minDate,
-      timeZoneName: value === 'SPECIFIED_DAY' ? 'UTC' : undefined,
+      timeZoneName: isDayOnlyMode ? 'UTC' : undefined,
       onValueChange: (_event: unknown, pickedDate?: Date) => {
         if (disabled || !pickedDate || Number.isNaN(pickedDate.getTime())) return;
-        if (value === 'SPECIFIED_DAY' || specifiedMode === 'day') {
+        if (isDayOnlyMode) {
           commitNativePickedDate(pickedDate);
           return;
         }
@@ -486,28 +488,23 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
   );
   const calendarMinDate = React.useMemo(
     () => (
-      value === 'SPECIFIED_DAY'
+      isDayOnlyMode
         ? new Date().toISOString().slice(0, 10)
         : formatPendingExpiryDate(new Date())
     ),
-    [value],
+    [isDayOnlyMode],
   );
   const handleCalendarDayPress = React.useCallback((day: { dateString: string }) => {
     if (disabled) return;
-    if (value === 'SPECIFIED_DAY') {
-      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day.dateString);
-      if (!match) return;
-      const [, y, m, d] = match.map(Number);
-      const utcSec = Math.floor(Date.UTC(y, m - 1, d, 23, 59, 59) / 1000);
-      if (!Number.isFinite(utcSec) || utcSec <= 0) return;
-      onChange(value, utcSec);
+    if (isDayOnlyMode) {
+      const utcSec = utcEndOfDaySecondsFromDateString(day.dateString);
+      if (utcSec === null) return;
+      onChange('SPECIFIED_DAY', utcSec);
       return;
     }
-    const next = specifiedMode === 'day'
-      ? pendingExpiryEndOfLocalDate(day.dateString)
-      : pendingExpiryWithLocalDate(new Date(activeExpiry * 1000), day.dateString);
+    const next = pendingExpiryWithLocalDate(new Date(activeExpiry * 1000), day.dateString);
     if (next) onChange('GTD', Math.floor(next.getTime() / 1000));
-  }, [activeExpiry, disabled, onChange, specifiedMode, value]);
+  }, [activeExpiry, disabled, isDayOnlyMode, onChange]);
 
   // Render the 4-way expiration bar (GTC, Today, Specified, Specified day), plus calendar (and HH:mm clock for Specified).
   return <View
@@ -598,7 +595,7 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
             mode={isDateTimeMode ? 'datetime' : 'date'}
             display="inline"
             minimumDate={resolveMinimumPickerDate()}
-            timeZoneName={value === 'SPECIFIED_DAY' ? 'UTC' : undefined}
+            timeZoneName={isDayOnlyMode ? 'UTC' : undefined}
             accentColor={accentColor}
             themeVariant={isDarkTheme ? 'dark' : 'light'}
             disabled={disabled}
@@ -621,7 +618,7 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
             ]}
           >
             <Text maxFontSizeMultiplier={1.25} style={[styles.androidPickerLabel, { color: textMuted }]}>
-              {value === 'SPECIFIED_DAY' ? 'Date (UTC)' : 'Date'}
+              {isDayOnlyMode ? 'Date (UTC)' : 'Date'}
             </Text>
             <Text
               numberOfLines={1}
@@ -745,6 +742,8 @@ const PendingBidAskCard = memo(function PendingBidAskCard({
 // Isolated comment leaf so comment keystrokes never re-render the 4 price fields or expiration calendar.
 const PendingCommentField = memo(function PendingCommentField({
   disabled,
+  readOnlyNotice,
+  initialComment,
   borderColor,
   panelBg,
   textColor,
@@ -752,25 +751,33 @@ const PendingCommentField = memo(function PendingCommentField({
   accentColor,
 }: {
   disabled?: boolean;
+  readOnlyNotice?: boolean;
+  initialComment?: string | null;
   borderColor: string;
   panelBg: string;
   textColor: string;
   textMuted: string;
   accentColor: string;
 }) {
-  const [commentText, setCommentText] = useState('');
+  const [commentText, setCommentText] = useState(initialComment ?? '');
+
+  useEffect(() => {
+    if (readOnlyNotice) {
+      setCommentText(initialComment ?? '');
+    }
+  }, [initialComment, readOnlyNotice]);
 
   return (
-    <View style={[styles.commentCard, { borderColor, backgroundColor: panelBg }]}>
+    <View style={[styles.commentCard, { borderColor, backgroundColor: panelBg, opacity: disabled ? 0.65 : 1 }]}>
       <Text style={[styles.commentLabel, { color: textMuted }]}>Comment</Text>
       <TextInput
         value={commentText}
         editable={!disabled}
         onChangeText={setCommentText}
-        placeholder="Add comment"
-        placeholderTextColor={accentColor}
+        placeholder={readOnlyNotice ? 'Comment cannot be modified' : 'Add comment'}
+        placeholderTextColor={disabled ? textMuted : accentColor}
         maxLength={31}
-        style={[styles.commentInput, { color: textColor }]}
+        style={[styles.commentInput, { color: disabled ? textMuted : textColor }]}
       />
     </View>
   );
@@ -785,6 +792,8 @@ type PendingOrderFieldsProps = {
   timeInForce: PendingTimeInForce; expiry: number | null;
   onExpiration: (mode: PendingTimeInForce, expiry: number | null) => void;
   rules: PendingPriceRules; bid?: number; ask?: number; disabled?: boolean;
+  comment?: string | null;
+  commentDisabled?: boolean;
 };
 
 function arePendingOrderFieldsPropsEqual(
@@ -887,7 +896,9 @@ export const PendingOrderFields = memo(function PendingOrderFields(props: Pendin
 
     {/* Comment Card */}
     <PendingCommentField
-      disabled={props.disabled}
+      disabled={props.disabled || props.commentDisabled}
+      readOnlyNotice={Boolean(props.commentDisabled)}
+      initialComment={props.comment}
       borderColor={borderColor}
       panelBg={panelBg}
       textColor={textColor}

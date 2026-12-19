@@ -20,7 +20,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getAccountSummaryWithMetrics, AccountSummary } from '../api/account';
 
 // Import active market-order and position-barrier checks so background polling yields during bursts.
-import { hasPendingMarketOrders } from '../api/orders/marketOrderInFlight';
+import { hasPendingMarketOrders, isMarketOrderBurstActive } from '../api/orders/marketOrderInFlight';
 import { hasProtectedPositionsMutation } from '../state/positionsMutationBarrier';
 
 // Import session-scoping helpers so account data never leaks across broker sessions.
@@ -90,10 +90,13 @@ export function useAccountSummary(
       // values (same session namespace + login) and are marked stale.
       const previous = queryClient.getQueryData<AccountSummary>(queryKey);
 
-      // Defer background account/metrics GETs while market orders are actively executing
-      // so burst trades never contend for bridge or backend sockets. Post-trade
+      // Defer background account/metrics GETs while market orders or burst cooldowns are
+      // active so rapid burst trades never contend for bridge or backend sockets. Post-trade
       // invalidation refreshes summary immediately once the burst drains.
-      if (previous !== undefined && (hasPendingMarketOrders() || hasProtectedPositionsMutation())) {
+      if (
+        previous !== undefined &&
+        (isMarketOrderBurstActive() || hasPendingMarketOrders() || hasProtectedPositionsMutation())
+      ) {
         return previous;
       }
 
@@ -110,14 +113,9 @@ export function useAccountSummary(
     // Forward explicit observer subscription control so hidden tabs can detach cleanly.
     subscribed: options.subscribed,
 
-    // Poll every 2 seconds by default while enabled, or respect the caller's override.
-    refetchInterval: configuredRefetchInterval === false
-      ? false
-      : () => (
-        hasPendingMarketOrders() || hasProtectedPositionsMutation()
-          ? 500
-          : configuredRefetchInterval
-      ),
+    // Poll on the configured cadence while enabled (post-trade invalidations and WS
+    // events refresh immediately after market-order bursts without a 2 Hz spin timer).
+    refetchInterval: configuredRefetchInterval,
     refetchIntervalInBackground: false,
 
     // Treat summary data as fresh for 2.5 seconds to cut redundant REST polls on 2G/3G.

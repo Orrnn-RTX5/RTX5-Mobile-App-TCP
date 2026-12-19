@@ -92,7 +92,7 @@ import { useServerJournal } from './useServerJournal';
 import { makeJournalPalette, type JournalPalette } from './journalPalette';
 import { useAppForeground } from '../../../../hooks/useAppForeground';
 import { useIosScrollPauseHandlers } from '../../../../utils/iosScrollPauseState';
-import { FONT_SIZE, FONT_WEIGHT } from '../../../../ui/theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, MAX_FONT_SIZE_MULTIPLIER } from '../../../../ui/theme/typography';
 
 // Layout metrics, debounce timings, and monospace font used across the log table.
 const SEARCH_DEBOUNCE_MS = 150;
@@ -310,14 +310,18 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
 
   // Immediately refresh the server journal whenever a new local trade telemetry
   // sample lands while Journal is open so users do not wait for the next poll.
-  const prevLatencySampleCountRef = useRef(latencySamples.length);
+  // Track the monotonic sample sequence (NOT `.length`) so auto-refresh continues
+  // working cleanly once the 200-sample ring buffer is full.
+  const latestLatencySampleSequence =
+    latencySamples.length > 0 ? latencySamples[latencySamples.length - 1].sequence : 0;
+  const prevLatencySampleSequenceRef = useRef(latestLatencySampleSequence);
   useEffect(() => {
-    const prevCount = prevLatencySampleCountRef.current;
-    prevLatencySampleCountRef.current = latencySamples.length;
-    if (isScreenFocused && isAuthenticated && latencySamples.length > prevCount) {
+    const prevSequence = prevLatencySampleSequenceRef.current;
+    prevLatencySampleSequenceRef.current = latestLatencySampleSequence;
+    if (isScreenFocused && isAuthenticated && latestLatencySampleSequence > prevSequence) {
       journal.manualRefresh();
     }
-  }, [isAuthenticated, isScreenFocused, journal.manualRefresh, latencySamples.length]);
+  }, [isAuthenticated, isScreenFocused, journal.manualRefresh, latestLatencySampleSequence]);
 
   const autoScrollRef = useRef(autoScroll);
   autoScrollRef.current = autoScroll;
@@ -492,9 +496,9 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   // Shared strip showing record count, last trade latency, and Refresh button (inline on tablets, second row on phones).
   const telemetryAndRefreshGroup = (
     <>
-      <Text numberOfLines={1} style={styles.recordsText}>{recordsLabel}</Text>
+      <Text numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular} style={styles.recordsText}>{recordsLabel}</Text>
       <View style={styles.verticalDivider} />
-      <Text numberOfLines={1} style={styles.latencySummaryText}>{latencySummaryLabel}</Text>
+      <Text numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular} style={styles.latencySummaryText}>{latencySummaryLabel}</Text>
       <View style={styles.toolbarSpacer} />
       <Pressable
         style={[styles.refreshButton, !canRefresh && styles.refreshDisabled]}
@@ -510,14 +514,14 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
         {journal.isLoading || journal.isRefreshing
           ? <ActivityIndicator size="small" color={palette.refreshText} />
           : <Ionicons name="refresh" size={13} color={palette.refreshText} />}
-        <Text style={styles.refreshButtonText}>{t('Refresh')}</Text>
+        <Text maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button} style={styles.refreshButtonText}>{t('Refresh')}</Text>
       </Pressable>
     </>
   );
 
   // Top filter toolbar: time-range chips, Copy/Filters buttons, collapsible Type/Mode/Search drawer, and error banner.
   const toolbar = (
-    <View style={styles.toolbar}>
+    <View style={[styles.toolbar, { paddingLeft: insets.left, paddingRight: insets.right }]}>
       <View style={styles.toolbarPrimaryRow}>
         <ScrollView
           horizontal
@@ -540,7 +544,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
                 >
-                  <Text style={[styles.chipText, selected && styles.chipTextActive]}>{t(range.label)}</Text>
+                  <Text maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome} style={[styles.chipText, selected && styles.chipTextActive]}>{t(range.label)}</Text>
                 </Pressable>
               );
             })}
@@ -568,11 +572,14 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
               size={13}
               color={copyStatus === 'copied' ? palette.copiedText : copyStatus === 'error' ? palette.errorText : palette.toolText}
             />
-            <Text style={[
-              styles.toolText,
-              copyStatus === 'copied' && { color: palette.copiedText },
-              copyStatus === 'error' && { color: palette.errorText },
-            ]}>
+            <Text
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}
+              style={[
+                styles.toolText,
+                copyStatus === 'copied' && { color: palette.copiedText },
+                copyStatus === 'error' && { color: palette.errorText },
+              ]}
+            >
               {copyLabel}
             </Text>
           </Pressable>
@@ -585,7 +592,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
             accessibilityRole="button"
             accessibilityState={{ expanded: showAdvancedFilters }}
           >
-            <Text style={[styles.toolText, showAdvancedFilters && { color: palette.chipActiveText }]}>{t('Filters')}</Text>
+            <Text maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button} style={[styles.toolText, showAdvancedFilters && { color: palette.chipActiveText }]}>{t('Filters')}</Text>
           </Pressable>
         </ScrollView>
 
@@ -696,7 +703,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
         ['Latency', styles.colLatency],
         ['Message', styles.colMessage],
       ].map(([label, style]) => (
-        <Text key={label as string} numberOfLines={1} style={[styles.headCell, style as object]}>
+        <Text key={label as string} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome} style={[styles.headCell, style as object]}>
           {t(label as string).toUpperCase()}
         </Text>
       ))}
@@ -780,11 +787,19 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     >
       {header}
       {toolbar}
-      <View style={styles.body}>{body}</View>
+      <View style={[styles.body, { paddingLeft: insets.left, paddingRight: insets.right }]}>{body}</View>
 
       {/* Slide-up inspector shown when the user taps an individual log row */}
       {detailRow ? (
-        <JournalRowDetail row={detailRow} onClose={() => setDetailRow(null)} styles={styles} t={t} bottomInset={bottomInset} />
+        <JournalRowDetail
+          row={detailRow}
+          onClose={() => setDetailRow(null)}
+          styles={styles}
+          t={t}
+          bottomInset={bottomInset}
+          leftInset={insets.left}
+          rightInset={insets.right}
+        />
       ) : null}
     </KeyboardAvoidingView>
   );
@@ -825,14 +840,14 @@ const JournalTableRow = React.memo(function JournalTableRow({
       accessibilityRole="button"
       unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
     >
-      <Text numberOfLines={1} style={[styles.cell, styles.colTime]}>{formatJournalTableDateTime(item)}</Text>
-      <Text numberOfLines={1} style={[styles.cell, styles.colCode, styles.codeCell, isError && styles.errorText]}>{code}</Text>
-      <Text numberOfLines={1} style={[styles.cell, styles.colType, { color: toneColor }]}>{type}</Text>
-      <Text numberOfLines={1} style={[styles.cell, styles.colSource, styles.sourceCell]}>{item.source}</Text>
-      <Text numberOfLines={1} style={[styles.cell, styles.colLatency, hasLatency ? styles.latencyValueText : styles.latencyEmptyText]}>
+      <Text numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular} style={[styles.cell, styles.colTime]}>{formatJournalTableDateTime(item)}</Text>
+      <Text numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular} style={[styles.cell, styles.colCode, styles.codeCell, isError && styles.errorText]}>{code}</Text>
+      <Text numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular} style={[styles.cell, styles.colType, { color: toneColor }]}>{type}</Text>
+      <Text numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular} style={[styles.cell, styles.colSource, styles.sourceCell]}>{item.source}</Text>
+      <Text numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular} style={[styles.cell, styles.colLatency, hasLatency ? styles.latencyValueText : styles.latencyEmptyText]}>
         {latencyText}
       </Text>
-      <Text numberOfLines={1} style={[styles.cell, styles.colMessage, { color: isError ? palette.errorText : toneColor }]}>
+      <Text numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular} style={[styles.cell, styles.colMessage, { color: isError ? palette.errorText : toneColor }]}>
         {formatJournalMessage(item)}
       </Text>
     </Pressable>
@@ -848,12 +863,16 @@ function JournalRowDetail({
   styles,
   t,
   bottomInset,
+  leftInset = 0,
+  rightInset = 0,
 }: {
   row: JournalLogEntry;
   onClose: () => void;
   styles: ReturnType<typeof makeStyles>;
   t: (key: string) => string;
   bottomInset: number;
+  leftInset?: number;
+  rightInset?: number;
 }) {
   // A collapsed run: its own Time is the newest occurrence.
   const repeatedSince = row.repeat_count !== undefined && row.repeat_count > 1 && row.repeat_since_ms !== undefined
@@ -883,7 +902,14 @@ function JournalRowDetail({
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} latencyLabel="journal.detail.backdrop" activateOnPressIn />
       <ScrollView
         style={styles.detailSheet}
-        contentContainerStyle={[styles.detailSheetContent, { paddingBottom: bottomInset + 16 }]}
+        contentContainerStyle={[
+          styles.detailSheetContent,
+          {
+            paddingBottom: bottomInset + 16,
+            paddingLeft: 16 + leftInset,
+            paddingRight: 16 + rightInset,
+          },
+        ]}
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
       >
@@ -1173,7 +1199,7 @@ function createServerJournalStyles(p: JournalPalette) {
     centerText: { color: p.loadingText, fontSize: FONT_SIZE.sm, textAlign: 'center', padding: 24 },
     coldErrorTitle: { color: p.errorText, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, textAlign: 'center' },
     coldErrorDetail: { color: p.loadingText, fontSize: FONT_SIZE.sm, textAlign: 'center' },
-    retryButton: { marginTop: 4, paddingHorizontal: 14, paddingVertical: 5, minHeight: 30, borderRadius: 4, justifyContent: 'center', backgroundColor: p.retryBg },
+    retryButton: { marginTop: 4, paddingHorizontal: 14, paddingVertical: 8, minHeight: 40, borderRadius: 4, justifyContent: 'center', backgroundColor: p.retryBg },
     retryText: { color: p.retryText, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold },
     emptyText: { color: p.emptyText, fontSize: FONT_SIZE.sm, fontStyle: 'italic', textAlign: 'center', padding: 24 },
 

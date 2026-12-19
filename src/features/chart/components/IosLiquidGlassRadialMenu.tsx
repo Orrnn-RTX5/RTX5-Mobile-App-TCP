@@ -21,7 +21,7 @@
 
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from 'react';
 import {
   AccessibilityInfo,
   Platform,
@@ -55,6 +55,10 @@ import {
 } from '../../../ui/navigation/iosLiquidGlassHaptics';
 import { GDark, GLight } from '../../../ui/theme/glass';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../../utils/devicePerformanceTier';
 import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
 import {
   IOS_RADIAL_CENTER_DEADZONE_RADIUS,
@@ -544,6 +548,11 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
 
   const [reduceMotion, setReduceMotion] = useState(false);
   const [reduceTransparency, setReduceTransparency] = useState(false);
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
   // Defer BlurView attach by 1 animation frame inside MaskedView so iOS Fabric initializes
   // the native alpha mask frame before UIVisualEffectView captures its backdrop.
   const [blurReady, setBlurReady] = useState(false);
@@ -1518,7 +1527,7 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
     platform: Platform.OS,
     visible,
     hasMaskedView: Boolean(NativeMaskedView),
-    reduceTransparency,
+    reduceTransparency: reduceTransparency || conserveMemory,
   });
 
   return (

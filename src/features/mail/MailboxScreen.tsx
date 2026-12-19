@@ -11,10 +11,11 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -36,6 +37,10 @@ import {
   type MailMessage,
 } from '../../api/mail';
 import { useTranslation } from '../../i18n/useTranslation';
+import {
+  getActiveBrokerSession,
+  subscribeActiveBrokerSession,
+} from '../../state/activeBrokerSession';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useUserPreferences } from '../../state/userPreferences';
 import { FastPressable } from '../../ui/components/FastPressable';
@@ -56,7 +61,10 @@ type MailboxViewState =
   | { kind: 'loading' }
   | { kind: 'unavailable'; message: string }
   | { kind: 'error'; message: string }
-  | { kind: 'ready'; messages: MailMessage[] };
+  | { kind: 'ready'; cacheNamespace: string; messages: MailMessage[] };
+
+const getActiveMailboxCacheNamespace = (): string =>
+  getActiveBrokerSession()?.cacheNamespace ?? '';
 
 interface MailboxRowModel {
   message: MailMessage;
@@ -168,9 +176,17 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
   const { t } = useTranslation();
 
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
+  const brokerId = useUserPreferences((s) => s.brokerId);
   const accountDetails = useUserPreferences((s) => s.accountDetails);
   const isAccountConnected = hasAuthenticatedAccountSession(isLoggedIn, accountDetails);
-  const accountScopeKey = String(accountDetails?.id ?? '');
+  const activeCacheNamespace = useSyncExternalStore(
+    subscribeActiveBrokerSession,
+    getActiveMailboxCacheNamespace,
+    getActiveMailboxCacheNamespace,
+  );
+  const accountScopeKey =
+    activeCacheNamespace ||
+    (isAccountConnected ? `${brokerId}:${String(accountDetails?.id ?? '')}` : '');
 
   const [viewState, setViewState] = useState<MailboxViewState>(() =>
     isAccountConnected ? { kind: 'loading' } : { kind: 'unauthenticated' },
@@ -183,28 +199,48 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
   const abortControllerRef = useRef<AbortController | null>(null);
   const viewStateKindRef = useRef<MailboxViewState['kind']>(viewState.kind);
   viewStateKindRef.current = viewState.kind;
+  const activeScopeKeyRef = useRef(accountScopeKey);
+  activeScopeKeyRef.current = accountScopeKey;
+  const prevAccountScopeKeyRef = useRef(accountScopeKey);
   const lastFetchedAtRef = useRef(0);
   const lastFetchedAccountKeyRef = useRef('');
 
   const styles = useMemo(
-    () => getCachedMailboxStyles(T, isDark, insets.top, insets.bottom),
-    [T, isDark, insets.top, insets.bottom],
+    () => getCachedMailboxStyles(T, isDark, insets.top, insets.bottom, insets.left, insets.right),
+    [T, isDark, insets.top, insets.bottom, insets.left, insets.right],
   );
 
+  // Synchronously clear all mail, selection, reply, and feedback state whenever
+  // the active account cacheNamespace changes so Account A's mail can never
+  // render, merge, or leak into Account B.
+  const resetAccountMailboxState = useCallback((connected: boolean) => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    lastFetchedAtRef.current = 0;
+    lastFetchedAccountKeyRef.current = '';
+    setSelectedMailId(null);
+    setReplyOpen(false);
+    setActionBusy(false);
+    setActionFeedback(null);
+    setViewState(connected ? { kind: 'loading' } : { kind: 'unauthenticated' });
+  }, []);
+
   const loadInbox = useCallback(async (showSpinner = true, options?: { force?: boolean }) => {
-    if (!isAccountConnected) {
-      lastFetchedAtRef.current = 0;
-      lastFetchedAccountKeyRef.current = '';
-      setViewState({ kind: 'unauthenticated' });
+    const requestScopeKey = accountScopeKey;
+    const requestCacheNamespace = activeCacheNamespace || undefined;
+
+    if (!isAccountConnected || !requestScopeKey) {
+      resetAccountMailboxState(false);
       return;
     }
 
+    const accountChanged = lastFetchedAccountKeyRef.current !== requestScopeKey;
     const force = options?.force ?? true;
     const now = Date.now();
     if (
       !force
+      && !accountChanged
       && viewStateKindRef.current === 'ready'
-      && lastFetchedAccountKeyRef.current === accountScopeKey
       && now - lastFetchedAtRef.current < MAILBOX_FOCUS_TTL_MS
     ) {
       return;
@@ -214,27 +250,40 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    if (showSpinner) {
-      setViewState((current) => (current.kind === 'ready' ? current : { kind: 'loading' }));
+    if (accountChanged) {
+      lastFetchedAtRef.current = 0;
+      setSelectedMailId(null);
+      setReplyOpen(false);
+      setActionFeedback(null);
+      setViewState({ kind: 'loading' });
+    } else if (showSpinner) {
+      setViewState((current) =>
+        current.kind === 'ready' && current.cacheNamespace === requestScopeKey
+          ? current
+          : { kind: 'loading' },
+      );
     }
 
     try {
-      const messages = await listMail({ signal: controller.signal });
-      if (controller.signal.aborted) return;
+      const messages = await listMail({
+        signal: controller.signal,
+        ...(requestCacheNamespace ? { cacheNamespace: requestCacheNamespace } : {}),
+      });
+      if (controller.signal.aborted || activeScopeKeyRef.current !== requestScopeKey) return;
       lastFetchedAtRef.current = Date.now();
-      lastFetchedAccountKeyRef.current = accountScopeKey;
+      lastFetchedAccountKeyRef.current = requestScopeKey;
       setViewState((current) => {
-        if (current.kind === 'ready') {
+        if (current.kind === 'ready' && current.cacheNamespace === requestScopeKey) {
           const merged = mergeMailboxMessages(current.messages, messages);
           if (merged === current.messages) {
             return current;
           }
-          return { kind: 'ready', messages: merged };
+          return { kind: 'ready', cacheNamespace: requestScopeKey, messages: merged };
         }
-        return { kind: 'ready', messages };
+        return { kind: 'ready', cacheNamespace: requestScopeKey, messages };
       });
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || activeScopeKeyRef.current !== requestScopeKey) return;
 
       if (error instanceof MailUnauthenticatedError) {
         lastFetchedAtRef.current = 0;
@@ -250,7 +299,14 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
       const message = error instanceof Error ? error.message : t('Failed to load mailbox messages.');
       setViewState({ kind: 'error', message });
     }
-  }, [accountScopeKey, isAccountConnected, t]);
+  }, [accountScopeKey, activeCacheNamespace, isAccountConnected, resetAccountMailboxState, t]);
+
+  useEffect(() => {
+    if (prevAccountScopeKeyRef.current !== accountScopeKey) {
+      prevAccountScopeKeyRef.current = accountScopeKey;
+      resetAccountMailboxState(isAccountConnected);
+    }
+  }, [accountScopeKey, isAccountConnected, resetAccountMailboxState]);
 
   useEffect(() => {
     if (!isScreenFocused) {
@@ -260,11 +316,7 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
     }
 
     if (!isAccountConnected) {
-      lastFetchedAtRef.current = 0;
-      lastFetchedAccountKeyRef.current = '';
-      setSelectedMailId(null);
-      setReplyOpen(false);
-      setViewState({ kind: 'unauthenticated' });
+      resetAccountMailboxState(false);
       return;
     }
 
@@ -274,9 +326,37 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
       abortControllerRef.current?.abort();
       abortControllerRef.current = null;
     };
-  }, [isAccountConnected, isScreenFocused, loadInbox]);
+  }, [isAccountConnected, isScreenFocused, loadInbox, resetAccountMailboxState]);
 
-  const readyMessages = viewState.kind === 'ready' ? viewState.messages : null;
+  // Android hardware Back closes an open reply composer or message detail before navigating back.
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !isScreenFocused) {
+      return undefined;
+    }
+
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (replyOpen) {
+        setReplyOpen(false);
+        return true;
+      }
+      if (selectedMailId) {
+        setSelectedMailId(null);
+        setReplyOpen(false);
+        setActionFeedback(null);
+        return true;
+      }
+      return false;
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [isScreenFocused, replyOpen, selectedMailId]);
+
+  const readyMessages =
+    viewState.kind === 'ready' && viewState.cacheNamespace === accountScopeKey
+      ? viewState.messages
+      : null;
 
   const listRows = useMemo(
     () => (readyMessages ? buildMailboxRowModels(readyMessages) : EMPTY_MAILBOX_ROWS),
@@ -308,13 +388,21 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
   }, [readyMessages]);
 
   const handleManualRefresh = useCallback(() => {
+    setActionFeedback(null);
     void loadInbox(true, { force: true });
   }, [loadInbox]);
 
   const handlePullRefresh = useCallback(
-    () => loadInbox(false, { force: true }),
+    () => {
+      setActionFeedback(null);
+      return loadInbox(false, { force: true });
+    },
     [loadInbox],
   );
+
+  const handleDismissFeedback = useCallback(() => {
+    setActionFeedback(null);
+  }, []);
 
   const handleToggleReply = useCallback(() => {
     setReplyOpen((open) => !open);
@@ -337,11 +425,13 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
 
   const handleMarkRead = useCallback(async (message: MailMessage) => {
     if (message.read) return;
+    const requestScopeKey = activeScopeKeyRef.current;
 
     setViewState((current) => {
-      if (current.kind !== 'ready') return current;
+      if (current.kind !== 'ready' || current.cacheNamespace !== requestScopeKey) return current;
       return {
         kind: 'ready',
+        cacheNamespace: current.cacheNamespace,
         messages: current.messages.map((item) =>
           item.id === message.id ? { ...item, read: true } : item,
         ),
@@ -351,10 +441,12 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
     try {
       await markMailRead(message.id);
     } catch (error) {
+      if (activeScopeKeyRef.current !== requestScopeKey) return;
       setViewState((current) => {
-        if (current.kind !== 'ready') return current;
+        if (current.kind !== 'ready' || current.cacheNamespace !== requestScopeKey) return current;
         return {
           kind: 'ready',
+          cacheNamespace: current.cacheNamespace,
           messages: current.messages.map((item) =>
             item.id === message.id ? { ...item, read: false } : item,
           ),
@@ -377,15 +469,20 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
   }, [handleMarkRead]);
 
   const handleDeleteMessage = useCallback((message: MailMessage) => {
+    if (actionBusy) return;
+    const requestScopeKey = activeScopeKeyRef.current;
     const executeDelete = async () => {
+      if (activeScopeKeyRef.current !== requestScopeKey) return;
       setActionBusy(true);
       setActionFeedback(null);
       try {
         await deleteMail(message.id);
+        if (activeScopeKeyRef.current !== requestScopeKey) return;
         setViewState((current) => {
-          if (current.kind !== 'ready') return current;
+          if (current.kind !== 'ready' || current.cacheNamespace !== requestScopeKey) return current;
           return {
             kind: 'ready',
+            cacheNamespace: current.cacheNamespace,
             messages: current.messages.filter((item) => item.id !== message.id),
           };
         });
@@ -394,12 +491,19 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
           setReplyOpen(false);
         }
       } catch (error) {
+        if (activeScopeKeyRef.current !== requestScopeKey) return;
+        const rawMessage =
+          error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string'
+            ? (error as { message: string }).message.trim()
+            : '';
         setActionFeedback({
           kind: 'error',
-          text: error instanceof Error ? error.message : t('Failed to delete message.'),
+          text: rawMessage || t('Failed to delete message.'),
         });
       } finally {
-        setActionBusy(false);
+        if (activeScopeKeyRef.current === requestScopeKey) {
+          setActionBusy(false);
+        }
       }
     };
 
@@ -411,10 +515,11 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
         { text: t('Delete'), style: 'destructive', onPress: () => void executeDelete() },
       ],
     );
-  }, [selectedMailId, t]);
+  }, [actionBusy, selectedMailId, t]);
 
   const handleSendReply = useCallback(async (subjectText: string, bodyText: string): Promise<boolean> => {
     if (!selectedMessage || actionBusy) return false;
+    const requestScopeKey = activeScopeKeyRef.current;
     const trimmedSubject = subjectText.trim();
     const trimmedBody = bodyText.trim();
     if (!trimmedSubject || !trimmedBody) {
@@ -434,6 +539,7 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
         subject: trimmedSubject,
         body: trimmedBody,
       });
+      if (activeScopeKeyRef.current !== requestScopeKey) return false;
       setReplyOpen(false);
       setActionFeedback({
         kind: 'success',
@@ -441,18 +547,58 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
       });
       return true;
     } catch (error) {
+      if (activeScopeKeyRef.current !== requestScopeKey) return false;
       setActionFeedback({
         kind: 'error',
         text: error instanceof Error ? error.message : t('Failed to send reply.'),
       });
       return false;
     } finally {
-      setActionBusy(false);
+      if (activeScopeKeyRef.current === requestScopeKey) {
+        setActionBusy(false);
+      }
     }
   }, [actionBusy, selectedMessage, t]);
 
+  const feedbackBanner = actionFeedback ? (
+    <View
+      testID="mailbox-feedback-banner"
+      accessibilityRole={actionFeedback.kind === 'error' ? 'alert' : 'text'}
+      accessibilityLiveRegion="polite"
+      style={[
+        styles.feedbackBanner,
+        actionFeedback.kind === 'error' ? styles.feedbackError : styles.feedbackSuccess,
+      ]}
+    >
+      <Text
+        style={[
+          styles.feedbackText,
+          actionFeedback.kind === 'error'
+            ? styles.feedbackErrorText
+            : styles.feedbackSuccessText,
+        ]}
+      >
+        {actionFeedback.text}
+      </Text>
+      <FastPressable
+        onPress={handleDismissFeedback}
+        hitSlop={8}
+        latencyLabel="mailbox.feedback.dismiss"
+        accessibilityRole="button"
+        accessibilityLabel={t('Dismiss')}
+        style={styles.feedbackDismissBtn}
+      >
+        <Ionicons
+          name="close"
+          size={16}
+          color={actionFeedback.kind === 'error' ? '#EF4444' : '#16A34A'}
+        />
+      </FastPressable>
+    </View>
+  ) : null;
+
   return (
-    <Screen style={styles.screen}>
+    <Screen style={styles.screen} noBottomInset noSideInset>
       <View style={styles.header}>
         <FastPressable
           onPress={handleBack}
@@ -560,25 +706,7 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
               </Text>
             </View>
 
-            {actionFeedback ? (
-              <View
-                style={[
-                  styles.feedbackBanner,
-                  actionFeedback.kind === 'error' ? styles.feedbackError : styles.feedbackSuccess,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.feedbackText,
-                    actionFeedback.kind === 'error'
-                      ? styles.feedbackErrorText
-                      : styles.feedbackSuccessText,
-                  ]}
-                >
-                  {actionFeedback.text}
-                </Text>
-              </View>
-            ) : null}
+            {feedbackBanner}
 
             <View style={styles.readerActionsRow}>
               <FastPressable
@@ -617,7 +745,7 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
 
             {replyOpen ? (
               <MailboxReplyComposer
-                key={selectedMessage.id}
+                key={`${accountScopeKey}:${selectedMessage.id}`}
                 initialSubject={initialReplySubject}
                 actionBusy={actionBusy}
                 onSendReply={handleSendReply}
@@ -628,31 +756,37 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
             ) : null}
           </ScrollView>
         ) : listRows.length === 0 ? (
-          <View style={styles.stateContainer}>
-            <Ionicons name="mail-open-outline" size={44} color={T.textMuted} />
-            <Text style={styles.stateTitle}>{t('No messages')}</Text>
-            <Text style={styles.stateSub}>
-              {t('Broker notices and account mailbox messages will appear here.')}
-            </Text>
-            <FastPressable
-              onPress={handleManualRefresh}
-              style={styles.retryBtn}
-              latencyLabel="mailbox.empty.refresh"
-              accessibilityRole="button"
-            >
-              <Text style={styles.retryBtnText}>{t('Refresh')}</Text>
-            </FastPressable>
+          <View style={styles.flex}>
+            {feedbackBanner ? <View style={styles.listFeedbackWrap}>{feedbackBanner}</View> : null}
+            <View style={styles.stateContainer}>
+              <Ionicons name="mail-open-outline" size={44} color={T.textMuted} />
+              <Text style={styles.stateTitle}>{t('No messages')}</Text>
+              <Text style={styles.stateSub}>
+                {t('Broker notices and account mailbox messages will appear here.')}
+              </Text>
+              <FastPressable
+                onPress={handleManualRefresh}
+                style={styles.retryBtn}
+                latencyLabel="mailbox.empty.refresh"
+                accessibilityRole="button"
+              >
+                <Text style={styles.retryBtnText}>{t('Refresh')}</Text>
+              </FastPressable>
+            </View>
           </View>
         ) : (
-          <MailboxVirtualList
-            messages={listRows}
-            onOpenMessage={handleOpenMessage}
-            onDeleteMessage={handleDeleteMessage}
-            onRefreshInbox={handlePullRefresh}
-            styles={styles}
-            T={T}
-            isDark={isDark}
-          />
+          <View style={styles.flex}>
+            {feedbackBanner ? <View style={styles.listFeedbackWrap}>{feedbackBanner}</View> : null}
+            <MailboxVirtualList
+              messages={listRows}
+              onOpenMessage={handleOpenMessage}
+              onDeleteMessage={handleDeleteMessage}
+              onRefreshInbox={handlePullRefresh}
+              styles={styles}
+              T={T}
+              isDark={isDark}
+            />
+          </View>
         )}
       </KeyboardAvoidingView>
     </Screen>
@@ -896,6 +1030,8 @@ function getCachedMailboxStyles(
   isDark: boolean,
   safeTop: number,
   safeBottom: number,
+  safeLeft: number,
+  safeRight: number,
 ) {
   let byVariant = mailboxStylesCache.get(T);
   if (!byVariant) {
@@ -904,7 +1040,9 @@ function getCachedMailboxStyles(
   }
   const normalizedTop = Math.max(safeTop, 0);
   const normalizedBottom = Math.max(safeBottom, 16);
-  const key = `${isDark ? 1 : 0}:${normalizedTop}:${normalizedBottom}`;
+  const normalizedLeft = Math.max(safeLeft, 0);
+  const normalizedRight = Math.max(safeRight, 0);
+  const key = `${isDark ? 1 : 0}:${normalizedTop}:${normalizedBottom}:${normalizedLeft}:${normalizedRight}`;
   const cached = byVariant.get(key);
   if (cached) return cached;
   if (byVariant.size >= 8) {
@@ -913,7 +1051,7 @@ function getCachedMailboxStyles(
       byVariant.delete(oldestKey);
     }
   }
-  const created = makeMailboxStyles(T, isDark, normalizedTop, normalizedBottom);
+  const created = makeMailboxStyles(T, isDark, normalizedTop, normalizedBottom, normalizedLeft, normalizedRight);
   byVariant.set(key, created);
   return created;
 }
@@ -923,6 +1061,8 @@ function makeMailboxStyles(
   isDark: boolean,
   safeTop: number,
   safeBottom: number,
+  safeLeft: number,
+  safeRight: number,
 ) {
   const cardBg = isDark ? '#1E1E1E' : '#FFFFFF';
   const borderColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)';
@@ -938,7 +1078,8 @@ function makeMailboxStyles(
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingHorizontal: 16,
+      paddingLeft: 16 + safeLeft,
+      paddingRight: 16 + safeRight,
       paddingTop: Math.max(safeTop, 0) + 8,
       paddingBottom: 12,
       borderBottomWidth: StyleSheet.hairlineWidth,
@@ -970,7 +1111,9 @@ function makeMailboxStyles(
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
-      paddingHorizontal: 32,
+      paddingLeft: 32 + safeLeft,
+      paddingRight: 32 + safeRight,
+      paddingBottom: Math.max(safeBottom, 16),
       gap: 10,
     },
     stateTitle: {
@@ -999,8 +1142,15 @@ function makeMailboxStyles(
       fontWeight: FONT_WEIGHT.uiSemibold,
     },
     listContent: {
-      padding: 16,
+      paddingTop: 16,
+      paddingLeft: 16 + safeLeft,
+      paddingRight: 16 + safeRight,
       paddingBottom: Math.max(safeBottom, 16) + 16,
+    },
+    listFeedbackWrap: {
+      paddingTop: 12,
+      paddingLeft: 16 + safeLeft,
+      paddingRight: 16 + safeRight,
     },
     listCard: {
       backgroundColor: cardBg,
@@ -1090,7 +1240,9 @@ function makeMailboxStyles(
       backgroundColor: borderColor,
     },
     readerContent: {
-      padding: 16,
+      paddingTop: 16,
+      paddingLeft: 16 + safeLeft,
+      paddingRight: 16 + safeRight,
       paddingBottom: Math.max(safeBottom, 16) + 20,
       gap: 14,
     },
@@ -1160,9 +1312,16 @@ function makeMailboxStyles(
       fontWeight: FONT_WEIGHT.medium,
     },
     feedbackBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
       padding: 12,
       borderRadius: 10,
       borderWidth: 1,
+    },
+    feedbackDismissBtn: {
+      padding: 2,
     },
     feedbackError: {
       backgroundColor: 'rgba(239,68,68,0.08)',
@@ -1173,6 +1332,7 @@ function makeMailboxStyles(
       borderColor: 'rgba(22,163,74,0.28)',
     },
     feedbackText: {
+      flex: 1,
       fontSize: FONT_SIZE.sm,
       fontWeight: FONT_WEIGHT.medium,
     },

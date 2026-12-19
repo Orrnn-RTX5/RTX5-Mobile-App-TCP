@@ -116,6 +116,70 @@ import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../hook
 const CANVAS_DARK = '#121212';
 const CARD_DARK = '#1E1E1E';
 const DIVIDER_DARK = 'rgba(255,255,255,0.06)';
+const CLOSE_SCREEN_FAST_INVALIDATION_KEYS = ['positions'] as const;
+const CLOSE_SCREEN_HISTORY_INVALIDATION_KEYS = [
+  'positionHistory',
+  'accountDeals',
+  'deals',
+  'ordersByLogin',
+  'transactions',
+] as const;
+const CLOSE_SCREEN_ALL_INVALIDATION_KEYS = [
+  ...CLOSE_SCREEN_FAST_INVALIDATION_KEYS,
+  ...CLOSE_SCREEN_HISTORY_INVALIDATION_KEYS,
+] as const;
+const CLOSE_TIMEOUT_BROKER_VERIFY_MS = 4_000;
+
+const isAmbiguousCloseTimeoutError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as {
+    name?: unknown;
+    isTimeout?: unknown;
+    status?: unknown;
+    statusCode?: unknown;
+    message?: unknown;
+    response?: { status?: unknown };
+  };
+  if (record.isTimeout === true || record.name === 'TimeoutError') return true;
+  if (record.status === 504 || record.statusCode === 504 || record.response?.status === 504) {
+    return true;
+  }
+  const message = typeof record.message === 'string' ? record.message : '';
+  return /timed out|timeout|gateway timeout|\b504\b/i.test(message);
+};
+
+async function verifyCloseTicketAlreadyClosedOnBroker(
+  accountLogin: string | null | undefined,
+  ticketId: string | number,
+): Promise<boolean> {
+  if (typeof positionsApi.getPositions !== 'function') return false;
+  const numericLogin = Number(accountLogin);
+  if (!Number.isSafeInteger(numericLogin) || numericLogin <= 0) return false;
+
+  let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const openPositions = await Promise.race([
+      positionsApi.getPositions(numericLogin),
+      new Promise<null>((resolve) => {
+        timeoutHandle = setTimeout(() => resolve(null), CLOSE_TIMEOUT_BROKER_VERIFY_MS);
+      }),
+    ]);
+    if (!Array.isArray(openPositions)) return false;
+    const normalizedTicket = String(ticketId);
+    return !openPositions.some((entry: unknown) => {
+      if (!entry || typeof entry !== 'object') return false;
+      const candidate = entry as { ticket?: unknown; position_ticket?: unknown; id?: unknown };
+      const rawId = candidate.ticket ?? candidate.position_ticket ?? candidate.id;
+      return rawId !== undefined && rawId !== null && String(rawId) === normalizedTicket;
+    });
+  } catch {
+    return false;
+  } finally {
+    if (timeoutHandle) {
+      clearTimeout(timeoutHandle);
+    }
+  }
+}
 
 type RetainedClosePositionState = Pick<
   ReturnType<typeof usePositionsState.getState>,
@@ -568,11 +632,12 @@ export function ClosePositionScreen({
           });
         }
 
-        // Invalidate cached queries right away and once more after fallback delay so delayed history/deal replicas catch up.
+        // Invalidate positions immediately and coalesce history/deal replica invalidation once
+        // after CLOSE_FALLBACK_SYNC_DELAY_MS (eliminating duplicate 6-key invalidation storms).
         void invalidateSessionQueryRoots(
           appQueryClient,
           actionProvenance.cacheNamespace,
-          ['positionHistory', 'accountDeals', 'deals', 'positions', 'ordersByLogin', 'transactions'],
+          CLOSE_SCREEN_FAST_INVALIDATION_KEYS,
         );
 
         setTimeout(() => {
@@ -586,7 +651,7 @@ export function ClosePositionScreen({
           void invalidateSessionQueryRoots(
             appQueryClient,
             actionProvenance.cacheNamespace,
-            ['positionHistory', 'accountDeals', 'deals', 'positions', 'ordersByLogin', 'transactions'],
+            CLOSE_SCREEN_HISTORY_INVALIDATION_KEYS,
           );
         }, CLOSE_FALLBACK_SYNC_DELAY_MS);
 
@@ -594,7 +659,39 @@ export function ClosePositionScreen({
           void state.refreshPositions(resolvedLogin);
         }
       })
-      .catch((error: any) => {
+      .catch(async (error: unknown) => {
+        if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) {
+          releaseBarrierOnce();
+          return;
+        }
+
+        // On TimeoutError / HTTP 504, run one bounded broker verification before rolling back:
+        // if the broker already closed the ticket, finalize cleanly instead of resurrecting it.
+        if (isAmbiguousCloseTimeoutError(error)) {
+          const alreadyClosed = await verifyCloseTicketAlreadyClosedOnBroker(resolvedLogin, ticketId);
+          if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) {
+            releaseBarrierOnce();
+            return;
+          }
+          if (alreadyClosed) {
+            usePositionsState.getState().finishOptimisticClose(ticketId);
+            releaseBarrierOnce();
+            syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin, {
+              bypassInFlight: true,
+              ticketIds: [ticketId],
+            });
+            void invalidateSessionQueryRoots(
+              appQueryClient,
+              actionProvenance.cacheNamespace,
+              CLOSE_SCREEN_ALL_INVALIDATION_KEYS,
+            );
+            if (resolvedLogin) {
+              void usePositionsState.getState().refreshPositions(resolvedLogin);
+            }
+            return;
+          }
+        }
+
         releaseBarrierOnce();
         if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
         const feedback = classifyTradingError(error, { action: 'close-position' });

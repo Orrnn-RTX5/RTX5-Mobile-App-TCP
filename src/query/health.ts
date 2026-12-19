@@ -24,6 +24,7 @@ import {
 
 // Import foreground lifecycle hook so backgrounded apps never poll `/health`.
 import { useAppForeground } from '../hooks/useAppForeground';
+import { createBoundedQueryRetry } from './retryPolicy';
 
 // Root query key identifier for gateway health cache entries.
 export const HEALTH_KEY = 'health';
@@ -60,6 +61,6 @@ export function useHealth(enabled = true) {
     enabled: isEnabled,
     staleTime: 15000,       // 15s before stale
     refetchInterval: isEnabled ? 30000 : false, // Poll every 30s in foreground only
-    retry: 1,               // Only 1 retry for health checks
+    retry: createBoundedQueryRetry(1), // Only 1 bounded retry for health checks
   });
 }

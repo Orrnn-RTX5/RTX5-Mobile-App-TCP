@@ -32,6 +32,10 @@ import { getPublicBrokerContext, subscribePublicBrokerContext } from '../state/p
 // Import pure predicate that combines AppState, auth screen, and verified broker status.
 import { allowsStartupBackgroundWork } from './startupWorkQueue';
 
+// Short settle cooldown after a genuine background -> active resume so speculative
+// prewarms never pile onto the main thread during foreground session recovery & layout.
+const FOREGROUND_RESUME_SETTLE_COOLDOWN_MS = 900;
+
 // Set of registered subscriber callbacks listening for changes in `isStartupBackgroundWorkAllowed()`.
 const listeners = new Set<() => void>();
 
@@ -44,18 +48,35 @@ let disconnect: (() => void) | null = null;
 // Last computed boolean value of `isStartupBackgroundWorkAllowed()` so subscribers only fire on edge changes.
 let lastAllowed = false;
 
+// Tracks whether the app genuinely entered OS background and is currently inside the post-resume settle cooldown.
+let wasBackgrounded = false;
+let resumeSettlePending = false;
+let resumeSettleTimer: ReturnType<typeof setTimeout> | null = null;
+
+const clearResumeSettleTimer = () => {
+  if (resumeSettleTimer !== null) {
+    clearTimeout(resumeSettleTimer);
+    resumeSettleTimer = null;
+  }
+};
+
 // Returns `true` if background startup prewarming is currently allowed to run.
-export const isStartupBackgroundWorkAllowed = (): boolean => allowsStartupBackgroundWork(
-  listeners.size > 0 ? observedAppState : AppState.currentState,
-  getAuthFlowState().screen,
-  getPublicBrokerContext() !== null,
-);
+export const isStartupBackgroundWorkAllowed = (): boolean =>
+  !resumeSettlePending &&
+  allowsStartupBackgroundWork(
+    listeners.size > 0 ? observedAppState : AppState.currentState,
+    getAuthFlowState().screen,
+    getPublicBrokerContext() !== null,
+  );
 
 /** All prewarm consumers share one lifecycle/auth/context listener set. */
 export function subscribeStartupBackgroundWork(listener: () => void): () => void {
   // Lazily attach the shared native/store subscriptions when the first listener subscribes.
   if (listeners.size === 0) {
     observedAppState = AppState.currentState;
+    wasBackgrounded = observedAppState === 'background';
+    resumeSettlePending = false;
+    clearResumeSettleTimer();
     lastAllowed = isStartupBackgroundWorkAllowed();
     const notify = () => {
       const allowed = isStartupBackgroundWorkAllowed();
@@ -67,12 +88,44 @@ export function subscribeStartupBackgroundWork(listener: () => void): () => void
     const appSubscription = AppState.addEventListener('change', state => {
       if (Platform.OS === 'ios' && state === 'inactive') return;
       observedAppState = state;
+
+      if (state === 'background') {
+        wasBackgrounded = true;
+        resumeSettlePending = false;
+        clearResumeSettleTimer();
+        notify();
+        return;
+      }
+
+      if (state === 'active') {
+        if (wasBackgrounded) {
+          wasBackgrounded = false;
+          resumeSettlePending = true;
+          clearResumeSettleTimer();
+          resumeSettleTimer = setTimeout(() => {
+            resumeSettleTimer = null;
+            resumeSettlePending = false;
+            notify();
+          }, FOREGROUND_RESUME_SETTLE_COOLDOWN_MS);
+          (resumeSettleTimer as { unref?: () => void }).unref?.();
+          notify();
+          return;
+        }
+        notify();
+        return;
+      }
+
+      resumeSettlePending = false;
+      clearResumeSettleTimer();
       notify();
     });
 
     const unsubscribeAuth = subscribeAuthFlow(notify);
     const unsubscribeContext = subscribePublicBrokerContext(notify);
     disconnect = () => {
+      clearResumeSettleTimer();
+      resumeSettlePending = false;
+      wasBackgrounded = false;
       appSubscription.remove();
       unsubscribeAuth();
       unsubscribeContext();

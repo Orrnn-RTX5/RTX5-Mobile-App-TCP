@@ -110,3 +110,15 @@ test('an interrupted drawer close releases locks/overlays, and late completion c
   assert.equal(translateX.value, 0);
   assert.equal(closeCalls, beforeReopen, 'late close completion cannot close the new menu');
 });
+
+// Checks that SidebarThemeSelector keeps optimistic pendingThemeMode active until appliedThemeMode catches up or changes externally
+test('SidebarThemeSelector clears pendingThemeMode only when appliedThemeMode matches or changes externally', () => {
+  assert.match(
+    source,
+    /const prevAppliedThemeModeRef = useRef\(appliedThemeMode\);[\s\S]*const appliedChanged = prevAppliedThemeModeRef\.current !== appliedThemeMode;[\s\S]*if \(\s*pendingThemeMode !== null &&\s*\(pendingThemeMode === appliedThemeMode \|\| appliedChanged\)\s*\) \{\s*setPendingThemeMode\(null\);\s*\}/,
+  );
+  assert.doesNotMatch(
+    source,
+    /if \(pendingThemeMode !== null && pendingThemeMode !== appliedThemeMode\) \{\s*setPendingThemeMode\(null\);\s*\}/,
+  );
+});

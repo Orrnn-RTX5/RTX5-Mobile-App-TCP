@@ -395,28 +395,42 @@ const pickBrokerMatchedSymbol = (
   availableSymbols?: readonly string[],
 ): string => {
   if (availableSymbols && availableSymbols.length > 0) {
-    // Prefer a symbol matching the exact same suffix style as `referenceSymbol` when multiple exist.
+    // Prefer a symbol matching the exact same prefix/suffix style as `referenceSymbol` when multiple exist.
     const refBase = normalizeSymbolUpper(referenceSymbol);
     const refRaw = referenceSymbol.trim();
-    const refSuffix = refRaw.toUpperCase().startsWith(refBase)
-      ? refRaw.slice(refBase.length)
+    const refPrefix = refRaw.match(/^[^A-Za-z0-9]+/)?.[0] ?? '';
+    const refWithoutPrefix = refRaw.slice(refPrefix.length);
+    const refSuffix = refWithoutPrefix.toUpperCase().startsWith(refBase)
+      ? refWithoutPrefix.slice(refBase.length)
       : '';
+    const refSuffixUpper = refSuffix.toUpperCase();
 
     let firstMatch: string | null = null;
+    let suffixMatch: string | null = null;
+    let prefixMatch: string | null = null;
     for (const candidate of availableSymbols) {
       if (normalizeSymbolUpper(candidate) !== canonicalPair) continue;
-      if (refSuffix && candidate.endsWith(refSuffix)) {
+      const candTrimmed = candidate.trim();
+      const candUpper = candTrimmed.toUpperCase();
+      const candPrefix = candTrimmed.match(/^[^A-Za-z0-9]+/)?.[0] ?? '';
+      const matchesPrefix = candPrefix === refPrefix;
+      const matchesSuffix = Boolean(refSuffixUpper && candUpper.endsWith(refSuffixUpper));
+      if (matchesSuffix && matchesPrefix) {
         return candidate;
       }
+      if (matchesSuffix && !suffixMatch) suffixMatch = candidate;
+      if (refPrefix && matchesPrefix && !prefixMatch) prefixMatch = candidate;
       if (!firstMatch) firstMatch = candidate;
     }
+    if (suffixMatch) return suffixMatch;
+    if (prefixMatch) return prefixMatch;
     if (firstMatch) return firstMatch;
   }
   return canonicalPair;
 };
 
 /**
- * Returns the minimal set of cross-currency symbols (0–2 symbols) that a screen
+ * Returns the minimal set of cross-currency symbols (0–3 symbols) that a screen
  * viewing `symbol` on an `accountCurrency` account should subscribe to so live
  * SL/TP projections always have an up-to-date conversion rate.
  */
@@ -443,24 +457,26 @@ export function resolveRequiredConversionSymbols(
     DIRECT_USD_BASE_CURRENCIES.has(currency) ? `${currency}USD` : `USD${currency}`;
 
   const neededBases: string[] = [];
+  let directAvailable: string | undefined;
   if (targetCurrency === 'USD') {
     neededBases.push(canonicalUsdPair(profitCurrency));
   } else if (profitCurrency === 'USD') {
     neededBases.push(canonicalUsdPair(targetCurrency));
   } else {
     // Cross account currency (e.g., EUR account trading EURJPY or GBPJPY):
-    // Try direct cross pair if present in broker catalog, plus USD triangulation legs.
+    // Include direct cross pair if present in broker catalog, plus USD triangulation
+    // fallback legs so live rates still work even if the direct cross has no ticks.
     const directCandidates = [`${profitCurrency}${targetCurrency}`, `${targetCurrency}${profitCurrency}`];
-    const directAvailable = availableSymbols?.find((candidate) =>
-      directCandidates.includes(normalizeSymbolUpper(candidate)),
-    );
-    if (directAvailable) {
-      return [directAvailable];
-    }
+    directAvailable = directCandidates
+      .filter((pair) => availableSymbols?.some((candidate) => normalizeSymbolUpper(candidate) === pair))
+      .map((pair) => pickBrokerMatchedSymbol(pair, symbol, availableSymbols))[0];
     neededBases.push(canonicalUsdPair(profitCurrency), canonicalUsdPair(targetCurrency));
   }
 
   const unique = new Set<string>();
+  if (directAvailable) {
+    unique.add(directAvailable);
+  }
   for (const basePair of neededBases) {
     unique.add(pickBrokerMatchedSymbol(basePair, symbol, availableSymbols));
   }
@@ -528,12 +544,11 @@ export function resolvePositionPriceToAccountPnlFactor({
   }
 
   const profitCurrency = inferSymbolProfitCurrency(symbol, quote?.profitCurrency);
-  const effectiveProfitCurrency = profitCurrency ?? targetCurrency;
   const contractSize = inferSymbolContractSize(
     symbol,
     position?.contractSize ?? quote?.contractSize,
   );
-  const isSameCurrency = effectiveProfitCurrency === targetCurrency;
+  const isSameCurrency = profitCurrency !== null && profitCurrency === targetCurrency;
 
   // Compute Tier 1 candidate from open position's broker-reported P&L when available.
   const explicitContractSize = toPositiveFinite(position?.contractSize ?? quote?.contractSize);
@@ -595,12 +610,14 @@ export function resolvePositionPriceToAccountPnlFactor({
 
   const liveConversionRate = isSameCurrency
     ? 1
-    : resolveCurrencyConversionRate(
-        effectiveProfitCurrency,
-        targetCurrency,
-        mergedQuotes,
-        { symbol, price: referencePrice },
-      );
+    : profitCurrency !== null
+      ? resolveCurrencyConversionRate(
+          profitCurrency,
+          targetCurrency,
+          mergedQuotes,
+          { symbol, price: referencePrice },
+        )
+      : null;
 
   const theoreticalFactor =
     liveConversionRate !== null && liveConversionRate > 0
@@ -649,9 +666,12 @@ export function resolvePositionPriceToAccountPnlFactor({
   }
 
   // Tier 3: Honest quote-currency fallback — NEVER silently claim USD!
+  if (profitCurrency === null) {
+    return null;
+  }
   return {
     factor: safeVolume * contractSize,
-    currency: effectiveProfitCurrency,
+    currency: profitCurrency,
     converted: false,
     source: 'quote_currency',
   };

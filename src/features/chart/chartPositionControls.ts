@@ -27,6 +27,7 @@
 import type { PositionItem, QuoteItem } from '../../domain/tradingModels';
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../../market/quotePolicy';
 import { resolveLivePositionEquityPnl } from '../trade/livePositionMetrics';
+import type { ConversionQuotesMap } from '../../utils/currencyConversion';
 import { normalizeChartOverlaySymbol } from './chartOverlays/symbolUtils';
 import { parseChartPositionStopDragKey } from './chartOverlays/positionStopDragKeys';
 
@@ -114,6 +115,8 @@ export function positionProfitDisplay(
   position: PositionItem,
   quote?: Partial<QuoteItem>,
   now = Date.now(),
+  accountCurrency?: string | null,
+  conversionQuotes?: ConversionQuotesMap,
 ) {
   const reported = Number(position.pnl);
 
@@ -175,7 +178,7 @@ export function positionProfitDisplay(
     //    already verified above against `now`, so omit timestamp re-parsing inside `resolveLivePositionEquityPnl`.
     if (hasOpenPrice && (!hasCurrentPrice || liquidation !== currentPrice || liquidation !== openPrice)) {
       const verifiedLiveQuote = { ...quote, lastReceivedAt: undefined, lastTickAt: undefined };
-      const liveValue = resolveLivePositionEquityPnl(position, verifiedLiveQuote, now);
+      const liveValue = resolveLivePositionEquityPnl(position, verifiedLiveQuote, now, accountCurrency, conversionQuotes);
       if (Number.isFinite(liveValue)) {
         return {
           value: liveValue,

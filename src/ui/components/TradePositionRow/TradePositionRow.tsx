@@ -629,7 +629,7 @@ function TradePositionRowComponent({
 
   // Resolve the canonical live floating Profit/Loss (`profit + swap`, matching Top Header,
   // Equity, Bottom Tab Badge, and backend `CalcEquity`) to display in the top-right of the card.
-  const displayPnl = resolveLivePositionEquityPnl(livePosition, liveQuote);
+  const displayPnl = resolveLivePositionEquityPnl(livePosition, liveQuote, Date.now(), pnlCurrency);
 
   // Toggles the expanded 2x2 bottom details grid immediately (no global LayoutAnimation that could
   // bleed into adjacent row removals or summary header updates). Never expands/shrinks this row during

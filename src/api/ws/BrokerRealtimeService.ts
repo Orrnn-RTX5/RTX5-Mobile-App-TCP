@@ -1747,14 +1747,24 @@ class BrokerRealtimeService {
             readNum(partialRow.volume_closed) ??
             readNum(partialRow.closed_volume) ??
             readNum(record.volume_closed);
+          const hasPositiveExistingVolume = Number.isFinite(existingPos.volume) && existingPos.volume > 0;
           const nextVolume =
             explicitRemaining !== undefined && explicitRemaining > 0
               ? explicitRemaining
-              : closedVolume !== undefined && closedVolume > 0 && existingPos.volume > closedVolume
+              : hasPositiveExistingVolume && closedVolume !== undefined && closedVolume > 0 && existingPos.volume > closedVolume
                 ? Math.round((existingPos.volume - closedVolume) * 1e8) / 1e8
                 : undefined;
 
-          if (nextVolume !== undefined && nextVolume > 0 && nextVolume < existingPos.volume) {
+          if (hasPositiveExistingVolume && nextVolume !== undefined && nextVolume > 0 && nextVolume < existingPos.volume) {
+            // `existingPos.pnl` already includes swap + commission; recover gross profit and
+            // scale all three components by the remaining fraction so `positionsMapper` does
+            // not subtract/add swap and commission a second time.
+            const existingSwap = Number.isFinite(existingPos.swap) ? existingPos.swap : 0;
+            const existingCommission = Number.isFinite(existingPos.commission) ? (existingPos.commission ?? 0) : 0;
+            const existingGrossProfit = Number.isFinite(existingPos.pnl)
+              ? existingPos.pnl - existingSwap - existingCommission
+              : 0;
+            const remainingRatio = nextVolume / existingPos.volume;
             positionsState.upsertPosition({
               ticket: partialTicket,
               symbol: existingPos.symbol,
@@ -1762,9 +1772,9 @@ class BrokerRealtimeService {
               volume: nextVolume,
               price_open: existingPos.openPrice,
               price_current: existingPos.currentPrice,
-              profit: existingPos.pnl,
-              swap: existingPos.swap,
-              commission: existingPos.commission,
+              profit: existingGrossProfit * remainingRatio,
+              swap: existingSwap * remainingRatio,
+              commission: existingCommission * remainingRatio,
             });
           }
         }
@@ -1885,7 +1895,8 @@ class BrokerRealtimeService {
           readNum(row.price) ??
           readNum(row.price_current);
         const rowProfit = readNum(row.profit);
-        const resolvedSwap = readNum(row.swap) ?? (Number.isFinite(existingPosition.swap) ? existingPosition.swap : 0);
+        const existingSwap = Number.isFinite(existingPosition.swap) ? existingPosition.swap : 0;
+        const resolvedSwap = readNum(row.swap) ?? existingSwap;
         const exitCommission = readNum(row.commission) ?? 0;
         const resolvedCommission =
           readNum(row.commission) ?? (Number.isFinite(existingPosition.commission) ? (existingPosition.commission ?? 0) : 0);
@@ -1896,15 +1907,17 @@ class BrokerRealtimeService {
           : 0;
         // Entry commission was already debited from settled balance at open; add only
         // gross profit + swap + exit-leg commission + fee to settled balance on close.
-        const realizedBalanceDelta =
-          rowProfit !== undefined
-            ? rowProfit + resolvedSwap + exitCommission + resolvedFee
-            : (Number.isFinite(existingPosition.pnl) ? existingPosition.pnl - existingEntryCommission : 0);
         const grossProfit =
           rowProfit !== undefined
             ? rowProfit
             : (Number.isFinite(existingPosition.pnl)
-                ? existingPosition.pnl - resolvedSwap - existingEntryCommission
+                ? existingPosition.pnl - existingSwap - existingEntryCommission
+                : 0);
+        const realizedBalanceDelta =
+          rowProfit !== undefined
+            ? rowProfit + resolvedSwap + exitCommission + resolvedFee
+            : (Number.isFinite(existingPosition.pnl)
+                ? grossProfit + resolvedSwap + exitCommission + resolvedFee
                 : 0);
 
         positionsState.recordClosedPosition?.(existingPosition, {
@@ -1920,10 +1933,6 @@ class BrokerRealtimeService {
         });
 
         const remainingPositions = openPositions.filter((pos) => String(pos.id) !== String(ticket));
-        const remainingFloating = remainingPositions.reduce(
-          (sum, pos) => sum + (Number.isFinite(pos.pnl) ? pos.pnl : 0),
-          0,
-        );
         const remainingEquityFloating = remainingPositions.reduce(
           (sum, pos) =>
             sum +
@@ -1931,6 +1940,11 @@ class BrokerRealtimeService {
             (Number.isFinite(pos.commission) ? (pos.commission ?? 0) : 0),
           0,
         );
+        const remainingTotalSwap = remainingPositions.reduce(
+          (sum, pos) => sum + (Number.isFinite(pos.swap) ? pos.swap : 0),
+          0,
+        );
+        const remainingFloating = remainingEquityFloating;
         const explicitMargin =
           readNum(row.margin) ??
           readNum(row.used_margin) ??
@@ -1941,6 +1955,7 @@ class BrokerRealtimeService {
           freedMargin: explicitMargin !== undefined && explicitMargin > 0 ? explicitMargin : undefined,
           remainingFloating,
           remainingEquityFloating,
+          remainingTotalSwap,
           ticketIds: [ticket],
         });
         // Server already confirmed this close: immediately allow the companion post-close
@@ -2021,10 +2036,6 @@ class BrokerRealtimeService {
       const estimatedBalanceDelta = Number.isFinite(existingPosition.pnl)
         ? existingPosition.pnl - existingEntryCommission
         : 0;
-      const remainingFloating = remainingPositions.reduce(
-        (sum, pos) => sum + (Number.isFinite(pos.pnl) ? pos.pnl : 0),
-        0,
-      );
       const remainingEquityFloating = remainingPositions.reduce(
         (sum, pos) =>
           sum +
@@ -2032,6 +2043,11 @@ class BrokerRealtimeService {
           (Number.isFinite(pos.commission) ? (pos.commission ?? 0) : 0),
         0,
       );
+      const remainingTotalSwap = remainingPositions.reduce(
+        (sum, pos) => sum + (Number.isFinite(pos.swap) ? pos.swap : 0),
+        0,
+      );
+      const remainingFloating = remainingEquityFloating;
       const existingMargin =
         typeof existingPosition.margin === 'number' && Number.isFinite(existingPosition.margin) && existingPosition.margin > 0
           ? existingPosition.margin
@@ -2041,6 +2057,7 @@ class BrokerRealtimeService {
         freedMargin: existingMargin,
         remainingFloating,
         remainingEquityFloating,
+        remainingTotalSwap,
         ticketIds: [terminalEvent.ticket],
       });
       markOptimisticCloseConfirmed([terminalEvent.ticket], {
@@ -2244,16 +2261,22 @@ class BrokerRealtimeService {
     identity: ActiveBrokerSessionIdentity,
   ): boolean {
     const positionsState = usePositionsState.getState();
+    const openPositions = Array.isArray(positionsState.positions) ? [...positionsState.positions] : [];
     const removedTickets: string[] = [];
+    const removedTicketSet = new Set<string>();
 
     if (bulkClosed.closedTickets.length > 0) {
       for (const ticket of bulkClosed.closedTickets) {
+        const normalizedTicket = String(ticket).trim();
         positionsState.finishOptimisticClose(ticket);
         removedTickets.push(ticket);
+        if (normalizedTicket) {
+          removedTicketSet.add(normalizedTicket);
+        }
       }
     } else if (bulkClosed.filterType || bulkClosed.symbol) {
       const normalizedSymbol = bulkClosed.symbol.toUpperCase();
-      for (const position of positionsState.positions) {
+      for (const position of openPositions) {
         const symbolMatches =
           !normalizedSymbol || String(position.symbol ?? '').toUpperCase() === normalizedSymbol;
         if (!symbolMatches) continue;
@@ -2264,9 +2287,15 @@ class BrokerRealtimeService {
         } else if (bulkClosed.filterType === 'sell' || bulkClosed.filterType === 'short') {
           filterMatches = position.side === 'sell';
         } else if (bulkClosed.filterType === 'profitable' || bulkClosed.filterType === 'profit') {
-          filterMatches = Number(position.pnl) > 0;
+          const equityPnl =
+            (Number.isFinite(position.pnl) ? position.pnl : 0) -
+            (Number.isFinite(position.commission) ? (position.commission ?? 0) : 0);
+          filterMatches = equityPnl > 0;
         } else if (bulkClosed.filterType === 'losing' || bulkClosed.filterType === 'loss') {
-          filterMatches = Number(position.pnl) < 0;
+          const equityPnl =
+            (Number.isFinite(position.pnl) ? position.pnl : 0) -
+            (Number.isFinite(position.commission) ? (position.commission ?? 0) : 0);
+          filterMatches = equityPnl < 0;
         }
 
         if (filterMatches) {
@@ -2274,8 +2303,65 @@ class BrokerRealtimeService {
           if (ticket) {
             positionsState.finishOptimisticClose(ticket);
             removedTickets.push(ticket);
+            removedTicketSet.add(ticket);
           }
         }
+      }
+    }
+
+    const closedPositions = removedTickets.length > 0
+      ? openPositions.filter((pos) => removedTicketSet.has(String(pos.id).trim()))
+      : [];
+    if (closedPositions.length > 0) {
+      const remainingPositions = openPositions.filter((pos) => !removedTicketSet.has(String(pos.id).trim()));
+      const estimatedBalanceDelta = closedPositions.reduce(
+        (sum, pos) =>
+          sum +
+          (Number.isFinite(pos.pnl) ? pos.pnl : 0) -
+          (Number.isFinite(pos.commission) ? (pos.commission ?? 0) : 0),
+        0,
+      );
+      const freedMarginSum = closedPositions.reduce(
+        (sum, pos) =>
+          sum + (typeof pos.margin === 'number' && Number.isFinite(pos.margin) && pos.margin > 0 ? pos.margin : 0),
+        0,
+      );
+      const remainingEquityFloating = remainingPositions.reduce(
+        (sum, pos) =>
+          sum +
+          (Number.isFinite(pos.pnl) ? pos.pnl : 0) -
+          (Number.isFinite(pos.commission) ? (pos.commission ?? 0) : 0),
+        0,
+      );
+      const remainingTotalSwap = remainingPositions.reduce(
+        (sum, pos) => sum + (Number.isFinite(pos.swap) ? pos.swap : 0),
+        0,
+      );
+      useLiveAccountState.getState().applyOptimisticCloseBalanceDelta?.(estimatedBalanceDelta, {
+        remainingOpenPositions: remainingPositions.length,
+        freedMargin: freedMarginSum > 0 ? freedMarginSum : undefined,
+        remainingFloating: remainingEquityFloating,
+        remainingEquityFloating,
+        remainingTotalSwap,
+        ticketIds: removedTickets,
+      });
+      markOptimisticCloseConfirmed(removedTickets, {
+        expectedFlat: remainingPositions.length === 0,
+      });
+    } else if (
+      positionsState.hydratedLogin === String(identity.accountLogin) &&
+      usePositionsState.getState().positions.length === 0
+    ) {
+      const liveAccount = useLiveAccountState.getState();
+      if (
+        String(liveAccount.login ?? '') === String(identity.accountLogin) &&
+        liveAccount.total_swap !== undefined &&
+        liveAccount.total_swap !== 0
+      ) {
+        liveAccount.updateMetrics?.({
+          login: Number(identity.accountLogin),
+          total_swap: 0,
+        });
       }
     }
 
@@ -2892,6 +2978,25 @@ class BrokerRealtimeService {
     // nested envelopes, numeric strings, snake/camel aliases, and skips blank
     // fields so a partial event cannot clear a valid metric with a fake zero.
     const extractedMetrics = extractLiveAccountMetrics(data);
+    const readNestedTotalSwap = (
+      source: unknown,
+      seen = new WeakSet<object>(),
+    ): number | undefined => {
+      const rec = asRecord(source);
+      if (!rec || seen.has(rec)) return undefined;
+      seen.add(rec);
+      const direct =
+        numberFrom(rec.total_swap) ??
+        numberFrom(rec.totalSwap);
+      for (const key of ['data', 'account', 'snapshot', 'metrics', 'payload']) {
+        const nested = readNestedTotalSwap(rec[key], seen);
+        if (nested !== undefined) {
+          return nested;
+        }
+      }
+      return direct;
+    };
+    const totalSwap = extractedMetrics?.total_swap ?? readNestedTotalSwap(data);
 
     // The account number: from the message, or else from our own session.
     const login = extractedMetrics?.login ?? numberFrom(identity.accountLogin);
@@ -2899,6 +3004,7 @@ class BrokerRealtimeService {
     // Put the numbers together, with the account number when we have one.
     const metrics = {
       ...(extractedMetrics ?? {}),
+      ...(totalSwap !== undefined ? { total_swap: totalSwap } : {}),
       ...(login !== undefined ? { login } : {}),
     };
 

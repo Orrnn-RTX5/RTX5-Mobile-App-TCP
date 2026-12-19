@@ -60,6 +60,8 @@ type TradeLiveAccountMetrics = Partial<LiveAccountData> & {
 // Shape of the stored REST snapshot metrics, with an optional list of stale field names.
 type TradeStoredAccountMetrics = AccountSummary & {
   staleMetrics?: readonly string[];
+  totalSwap?: number;
+  total_swap?: number;
 };
 
 // Unified account summary rendered in the Trade screen header and summary cards.
@@ -72,6 +74,8 @@ export type TradeAccountSummary = {
   freeMargin: number;
   marginLevel: number;
   currency: string;
+  totalSwap?: number;
+  staleMetricFlags?: Partial<LiveAccountMetricFlags>;
 };
 
 // Returns the value only if it is a usable finite number (filters out NaN, Infinity, null, etc.).
@@ -140,6 +144,14 @@ export function buildTradeAccountSummary(
     ? toFiniteNumber(liveAccount.margin_level) ?? 0
     : toFiniteNumber(fallbackMarginLevel) ?? 0;
 
+  const liveFloatingOrEquityStale =
+    liveAccount.staleMetricFlags?.floating === true ||
+    liveAccount.staleMetricFlags?.equity === true;
+  const totalSwap =
+    (!liveFloatingOrEquityStale ? toFiniteNumber(liveAccount.total_swap) : undefined) ??
+    toFiniteNumber(tradingAccount?.totalSwap) ??
+    toFiniteNumber(tradingAccount?.total_swap);
+
   return {
     balance: pickAccountMetric(liveAccount, 'balance', liveAccount.balance, tradingAccount?.balance),
     credit: toFiniteNumber(liveAccount.credit) ?? toFiniteNumber(tradingAccount?.credit) ?? 0,
@@ -149,30 +161,74 @@ export function buildTradeAccountSummary(
     freeMargin: pickAccountMetric(liveAccount, 'margin_free', liveAccount.margin_free, tradingAccount?.freeMargin),
     marginLevel,
     currency: liveAccount.currency || tradingAccount?.currency || '',
+    ...(totalSwap !== undefined ? { totalSwap } : {}),
+    ...(liveAccount.staleMetricFlags ? { staleMetricFlags: liveAccount.staleMetricFlags } : {}),
   };
+}
+
+// Returns the account-level `total_swap` to add onto unhydrated `floating` only when
+// backend `floating` genuinely excludes swap (matching `Equity = Balance + Credit + FloatingPnL + TotalSwap`).
+// Avoids adding stale/unverified `total_swap` or double-adding when `floating` already folds swap in.
+export function resolveUnhydratedTotalSwap(summary: TradeAccountSummary): number {
+  if (
+    summary.staleMetricFlags?.floating === true ||
+    summary.staleMetricFlags?.equity === true
+  ) {
+    return 0;
+  }
+
+  const totalSwap = toFiniteNumber(summary.totalSwap);
+  const balance = toFiniteNumber(summary.balance);
+  const credit = toFiniteNumber(summary.credit);
+  const floating = toFiniteNumber(summary.floating);
+  const equity = toFiniteNumber(summary.equity);
+  if (
+    totalSwap === undefined ||
+    totalSwap === 0 ||
+    balance === undefined ||
+    credit === undefined ||
+    floating === undefined ||
+    equity === undefined ||
+    equity === 0
+  ) {
+    return 0;
+  }
+
+  const moneyDigits = resolveAccountCurrencyDigits({ currency: summary.currency }) ?? 2;
+  const tolerance = 0.5 / Math.pow(10, moneyDigits);
+  const diffWithoutSwap = Math.abs(balance + credit + floating - equity);
+  const diffWithSwap = Math.abs(balance + credit + floating + totalSwap - equity);
+  if (diffWithSwap < tolerance && diffWithSwap < diffWithoutSwap) {
+    return totalSwap;
+  }
+
+  return 0;
 }
 
 // Returns total canonical floating P/L (`profit + swap`, excluding entry commission
 // already debited from settled `balance` on open) across open positions once the active
-// account's positions have finished hydrating; otherwise falls back to the summary value.
-// Matches backend `account.floating_pnl` and `CalcEquity` so `Balance + Credit + Floating === Equity`.
+// account's positions have finished hydrating; otherwise falls back to `summaryFloating + summaryTotalSwap`.
+// Matches backend `CalcEquity` (`Balance + Credit + FloatingPnL + TotalSwap === Equity`).
 export function resolveTradeFloatingPnl(
   summaryFloating: number,
   positions: PositionItem[],
   hydratedLogin: string | null,
   activeLogin: number | string | null | undefined,
   quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
+  summaryTotalSwap = 0,
+  accountCurrency?: string | null,
 ): number {
+  const unhydratedSwap = toFiniteNumber(summaryTotalSwap) ?? 0;
   // Wait until the positions store matches the active login so we never sum an old account's trades.
   if (activeLogin === null || activeLogin === undefined) {
-    return summaryFloating;
+    return Number.isFinite(summaryFloating) ? summaryFloating + unhydratedSwap : 0;
   }
 
   if (hydratedLogin !== String(activeLogin)) {
-    return summaryFloating;
+    return Number.isFinite(summaryFloating) ? summaryFloating + unhydratedSwap : 0;
   }
 
-  return sumLivePositionEquityPnl(positions, quotesBySymbol);
+  return sumLivePositionEquityPnl(positions, quotesBySymbol, accountCurrency);
 }
 
 // Returns equity-basis floating P/L (`profit + swap`, excluding entry commission
@@ -183,16 +239,19 @@ export function resolveTradeEquityFloatingPnl(
   hydratedLogin: string | null,
   activeLogin: number | string | null | undefined,
   quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
+  summaryTotalSwap = 0,
+  accountCurrency?: string | null,
 ): number {
+  const unhydratedSwap = toFiniteNumber(summaryTotalSwap) ?? 0;
   if (activeLogin === null || activeLogin === undefined) {
-    return summaryFloating;
+    return Number.isFinite(summaryFloating) ? summaryFloating + unhydratedSwap : 0;
   }
 
   if (hydratedLogin !== String(activeLogin)) {
-    return summaryFloating;
+    return Number.isFinite(summaryFloating) ? summaryFloating + unhydratedSwap : 0;
   }
 
-  return sumLivePositionEquityPnl(positions, quotesBySymbol);
+  return sumLivePositionEquityPnl(positions, quotesBySymbol, accountCurrency);
 }
 
 // Determines total used margin: prefers positive summary margin, then fallback
@@ -256,7 +315,8 @@ export function resolveRenderableTradeAccountSummary(
       : summary.margin;
 
   // Balance is settled cash (entry commissions already debited at open).
-  // Equity = Balance + Credit + equityFloating (`profit + swap`), matching backend `CalcEquity`.
+  // `effectiveEquityFloating` already includes swap (per-position swap when hydrated,
+  // or `total_swap` via `resolveUnhydratedTotalSwap` when unhydrated), matching backend `CalcEquity`.
   const moneyDigits = resolveAccountCurrencyDigits({ currency: summary.currency }) ?? 2;
   const moneyThreshold = 0.5 / Math.pow(10, moneyDigits);
   const effectiveEquityFloating = Number.isFinite(equityFloating) ? equityFloating : floating;

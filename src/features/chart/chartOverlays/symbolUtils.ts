@@ -53,8 +53,10 @@ export const normalizeChartOverlaySymbol = (symbol: string): string => {
   // Use the app's general symbol cleaner first (missing symbol becomes empty text).
   const normalized = normalizeSymbol(symbol ?? '');
 
-  // Step 1: strip everything after a separator (., _, -)
-  const strippedTransportSuffix = normalized.replace(/[._-].*$/, '');
+  // Step 1: strip leading non-alphanumeric broker prefixes (e.g. #EURNZD, $EURUSD, @GBPUSD)
+  // and everything after a separator (., _, -)
+  const strippedLeadingPrefix = normalized.replace(/^[^A-Z0-9]+/, '');
+  const strippedTransportSuffix = strippedLeadingPrefix.replace(/[._-].*$/, '');
   const upper = strippedTransportSuffix.toUpperCase();
 
   // Already a known index or commodity name: nothing more to do.

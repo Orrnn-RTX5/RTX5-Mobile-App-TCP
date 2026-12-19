@@ -1636,31 +1636,6 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [chartColors, chartColorScheme, isDark],
   );
 
-  // A key that changes when anything that affects the open position labels changes: the symbol
-  // scope, the positions, "show buy/sell trades", and the trade line colors.
-  const chartOpenPositionLabelPatchContextKey = useMemo(
-    () => JSON.stringify([
-      chartTradeDisplayQuoteScopeKey,
-      chartPositionStructuralSignature,
-      chartShowOnChart.buyTrade,
-      chartShowOnChart.sellTrade,
-      resolvedChartColors.tradeOpen,
-      resolvedChartColors.tradeTpSl,
-      resolvedChartColors.tradeStopOut,
-      T.trading.sell.primary,
-    ]),
-    [
-      T.trading.sell.primary,
-      chartPositionStructuralSignature,
-      chartShowOnChart.buyTrade,
-      chartShowOnChart.sellTrade,
-      chartTradeDisplayQuoteScopeKey,
-      resolvedChartColors.tradeOpen,
-      resolvedChartColors.tradeStopOut,
-      resolvedChartColors.tradeTpSl,
-    ],
-  );
-
   // Grid and axis border colors for the theme.
   const chartGridColor = useMemo(
     () => (isDark ? resolvedChartColors.grid : MT5_LIGHT_GRID_COLOR),
@@ -9600,17 +9575,52 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Account currency, used for money values (USD when unknown).
   const accountCurrency = accountSummary?.currency || 'USD';
 
-  // Subscribe to the 0–2 cross-currency quote pair(s) needed to convert this chart symbol's
-  // projected SL/TP P&L from `profitCurrency` into `accountCurrency` (e.g. NZDUSD when viewing
-  // EURNZD on a USD account). Zero extra subscriptions for *USD pairs and self-pairs like USDJPY.
-  const chartConversionSymbols = useMemo(
-    () => resolveRequiredConversionSymbols(
-      chartSymbol,
+  // A key that changes when anything that affects the open position labels changes: the symbol
+  // scope, account currency, the positions, "show buy/sell trades", and the trade line colors.
+  const chartOpenPositionLabelPatchContextKey = useMemo(
+    () => JSON.stringify([
+      chartTradeDisplayQuoteScopeKey,
       accountCurrency,
-      chartInstrumentMeta?.profitCurrency ?? chartLiveQuote?.profitCurrency,
-      Object.keys(getRegisteredConversionQuotes()),
-    ),
-    [accountCurrency, chartInstrumentMeta?.profitCurrency, chartLiveQuote?.profitCurrency, chartSymbol],
+      chartPositionStructuralSignature,
+      chartShowOnChart.buyTrade,
+      chartShowOnChart.sellTrade,
+      resolvedChartColors.tradeOpen,
+      resolvedChartColors.tradeTpSl,
+      resolvedChartColors.tradeStopOut,
+      T.trading.sell.primary,
+    ]),
+    [
+      T.trading.sell.primary,
+      accountCurrency,
+      chartPositionStructuralSignature,
+      chartShowOnChart.buyTrade,
+      chartShowOnChart.sellTrade,
+      chartTradeDisplayQuoteScopeKey,
+      resolvedChartColors.tradeOpen,
+      resolvedChartColors.tradeStopOut,
+      resolvedChartColors.tradeTpSl,
+    ],
+  );
+
+  // Subscribe to the 0–3 cross-currency quote pair(s) needed to convert this chart symbol's
+  // projected SL/TP P&L from `profitCurrency` into `accountCurrency` (e.g. NZDUSD when viewing
+  // EURNZD on a USD account, or direct cross + USD legs for non-USD cross accounts). Zero extra
+  // subscriptions for *USD pairs and self-pairs like USDJPY.
+  const chartConversionSymbols = useMemo(
+    () => {
+      const liveQuoteSymbols = Object.keys(getRegisteredConversionQuotes());
+      const hasCatalog = Array.isArray(apiSymbolsData);
+      const candidateSymbols = liveQuoteSymbols.length > 0 || hasCatalog
+        ? Array.from(new Set([...liveQuoteSymbols, ...(hasCatalog ? availableSymbols : [])]))
+        : [];
+      return resolveRequiredConversionSymbols(
+        chartSymbol,
+        accountCurrency,
+        chartInstrumentMeta?.profitCurrency ?? chartLiveQuote?.profitCurrency,
+        candidateSymbols,
+      );
+    },
+    [accountCurrency, apiSymbolsData, availableSymbols, chartInstrumentMeta?.profitCurrency, chartLiveQuote?.profitCurrency, chartSymbol],
   );
   const chartConversionActive = chartRuntimeActive && chartConversionSymbols.length > 0;
   useWatchlistLiveQuotes(
@@ -9628,6 +9638,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartConversionActive && chartConversionSymbols.length > 1,
     1_500,
   );
+  const chartConversionTertiaryQuote = useLiveQuoteSnapshot(
+    chartConversionSymbols[2] ?? '',
+    chartConversionActive && chartConversionSymbols.length > 2,
+    1_500,
+  );
   const chartConversionQuotes = useMemo<ConversionQuotesMap>(() => {
     const map: Record<string, ConversionQuoteLike | undefined> = {};
     if (chartConversionSymbols[0] && chartConversionPrimaryQuote) {
@@ -9636,8 +9651,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     if (chartConversionSymbols[1] && chartConversionSecondaryQuote) {
       map[chartConversionSymbols[1]] = chartConversionSecondaryQuote;
     }
+    if (chartConversionSymbols[2] && chartConversionTertiaryQuote) {
+      map[chartConversionSymbols[2]] = chartConversionTertiaryQuote;
+    }
     return map;
-  }, [chartConversionPrimaryQuote, chartConversionSecondaryQuote, chartConversionSymbols]);
+  }, [chartConversionPrimaryQuote, chartConversionSecondaryQuote, chartConversionTertiaryQuote, chartConversionSymbols]);
 
   const chartProjectionQuote = useMemo(() => {
     if (!chartLiveQuote && !chartInstrumentMeta) return undefined;
@@ -17580,6 +17598,9 @@ const overlayLabelSignature = useMemo(
         id: line.id,
         labelSideText: line.labelSideText,
         labelSideColor: line.labelSideColor,
+        dragPnlFactor: line.dragPnlFactor,
+        dragCurrency: line.dragCurrency,
+        dragSelfConverted: line.dragSelfConverted,
       }
       : {
         id: line.id,
@@ -17588,6 +17609,9 @@ const overlayLabelSignature = useMemo(
         labelValueText: line.labelValueText,
         labelSideColor: line.labelSideColor,
         labelValueColor: line.labelValueColor,
+        dragPnlFactor: line.dragPnlFactor,
+        dragCurrency: line.dragCurrency,
+        dragSelfConverted: line.dragSelfConverted,
       }
   ))),
   [overlayPriceLines],
@@ -17670,6 +17694,7 @@ const applyLiveChartTradeOverlayQuote = useCallback((quote: ChartTradeOverlayLiv
     liveAsk: quote.ask,
     liveQuote: quote,
     accountCurrency: accountSummary?.currency,
+    conversionQuotes: chartConversionQuotes,
     showOnChart: chartShowOnChart,
   });
 
@@ -17718,6 +17743,7 @@ const applyLiveChartTradeOverlayQuote = useCallback((quote: ChartTradeOverlayLiv
   chartDataContextSig,
   chartOpenPositionLabelPatchContextKey,
   accountSummary?.currency,
+  chartConversionQuotes,
   chartShowOnChart,
   chartSymbol,
   positions,

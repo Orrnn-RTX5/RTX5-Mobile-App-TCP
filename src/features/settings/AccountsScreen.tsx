@@ -179,7 +179,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLiveAccountState } from '../../state/liveAccountState';
 
 // The list of open positions (open trades).
+import { isRenderablePositionSymbol } from '../../state/positionsMapper';
 import { usePositionsState } from '../../state/positionsState';
+import { dedupePositionsById } from '../../state/positionsState.helpers';
 
 // The trading store (it also holds account numbers).
 import { useTradingState } from '../../state/tradingState';
@@ -203,6 +205,9 @@ import {
 
   // makes the final numbers ready to show.
   resolveTradeFloatingPnl,
+
+  // returns account-level total_swap only when unhydrated floating excludes it.
+  resolveUnhydratedTotalSwap,
 } from '../trade/accountSummary';
 
 // useTranslation gives t(), which translates a text into the user's language.
@@ -218,6 +223,7 @@ import { isActiveSessionInvestorReadOnly, useInvestorReadOnlySession } from '../
 
 // runImmediateAction = runs a tap action at once and measures how fast it was.
 import { runImmediateAction } from '../../utils/actionLatency';
+import { resolveAccountCurrencyDigits } from '../../utils/accountCurrency';
 
 // bootstrapApp = loads all data of an account after a login (positions, history and so on).
 import { bootstrapApp } from '../../services/bootstrapApp';
@@ -449,7 +455,7 @@ const ACCOUNT_SWITCH_BROKER_WARM_TTL_MS = 30_000;
 // Type: the live account numbers this screen keeps a copy of while it is hidden.
 type RetainedAccountsLiveMetrics = Pick<
   ReturnType<typeof useLiveAccountState.getState>,
-  'login' | 'balance' | 'equity' | 'margin_free' | 'floating' | 'metricFlags' | 'margin' | 'margin_level'
+  'login' | 'balance' | 'credit' | 'total_swap' | 'equity' | 'margin_free' | 'floating' | 'metricFlags' | 'staleMetricFlags' | 'margin' | 'margin_level' | 'currency' | 'currency_digits'
 >;
 
 // Type: the open positions (and the login they belong to) kept while hidden.
@@ -3023,12 +3029,17 @@ const ActiveAccountLiveMetrics = React.memo(function ActiveAccountLiveMetrics({
     retainedLiveMetricsRef.current = {
       login: initialMetrics.login,
       balance: initialMetrics.balance,
+      credit: initialMetrics.credit,
+      total_swap: initialMetrics.total_swap,
       equity: initialMetrics.equity,
       margin_free: initialMetrics.margin_free,
       floating: initialMetrics.floating,
       metricFlags: initialMetrics.metricFlags,
+      staleMetricFlags: initialMetrics.staleMetricFlags,
       margin: initialMetrics.margin,
       margin_level: initialMetrics.margin_level,
+      currency: initialMetrics.currency,
+      currency_digits: initialMetrics.currency_digits,
     };
   }
 
@@ -3038,12 +3049,17 @@ const ActiveAccountLiveMetrics = React.memo(function ActiveAccountLiveMetrics({
         ? {
           login: state.login,
           balance: state.balance,
+          credit: state.credit,
+          total_swap: state.total_swap,
           equity: state.equity,
           margin_free: state.margin_free,
           floating: state.floating,
           metricFlags: state.metricFlags,
+          staleMetricFlags: state.staleMetricFlags,
           margin: state.margin,
           margin_level: state.margin_level,
+          currency: state.currency,
+          currency_digits: state.currency_digits,
         }
         : retainedLiveMetricsRef.current as RetainedAccountsLiveMetrics
     )),
@@ -3055,12 +3071,17 @@ const ActiveAccountLiveMetrics = React.memo(function ActiveAccountLiveMetrics({
   const {
     login: liveLogin,
     balance: liveBalance,
+    credit: liveCredit,
+    total_swap: liveTotalSwap,
     equity: liveEquity,
     margin_free: liveMarginFree,
     floating: liveFloating,
     metricFlags: liveMetricFlags,
+    staleMetricFlags: liveStaleMetricFlags,
     margin: liveMargin,
     margin_level: liveMarginLevel,
+    currency: liveCurrency,
+    currency_digits: liveCurrencyDigits,
   } = liveMetrics;
 
   const retainedPositionsRef = React.useRef<RetainedAccountsPositions | null>(null);
@@ -3083,7 +3104,15 @@ const ActiveAccountLiveMetrics = React.memo(function ActiveAccountLiveMetrics({
     retainedPositionsRef.current = livePositionState;
   }
 
-  const { positions: livePositions, hydratedLogin: liveHydratedLogin } = livePositionState;
+  const { positions: rawLivePositions, hydratedLogin: liveHydratedLogin } = livePositionState;
+  const livePositions = useMemo(
+    () => (
+      rawLivePositions.length === 0
+        ? rawLivePositions
+        : dedupePositionsById(rawLivePositions.filter((position) => isRenderablePositionSymbol(position.symbol)))
+    ),
+    [rawLivePositions],
+  );
 
   const retainedTradingAccountRef = React.useRef(useTradingState.getState().account);
   const liveTradingAccount = useTradingState((state) => (
@@ -3113,35 +3142,115 @@ const ActiveAccountLiveMetrics = React.memo(function ActiveAccountLiveMetrics({
       {
         login: liveLogin,
         balance: liveBalance,
+        credit: liveCredit,
+        total_swap: liveTotalSwap,
         equity: liveEquity,
         margin: liveMargin,
         margin_free: liveMarginFree,
         margin_level: liveMarginLevel,
         floating: liveFloating,
+        currency: liveCurrency,
+        currency_digits: liveCurrencyDigits,
         metricFlags: liveMetricFlags,
+        staleMetricFlags: liveStaleMetricFlags,
       },
       liveTradingAccount,
     );
 
+    const fallbackBalance =
+      typeof activeAccount?.balance === 'number' && Number.isFinite(activeAccount.balance)
+        ? activeAccount.balance
+        : 0;
+    const resolvedBalance =
+      summary.balance !== 0
+        ? summary.balance
+        : (liveMetricFlags?.balance === true ? summary.balance : fallbackBalance);
+    const normalizedSummary =
+      resolvedBalance !== summary.balance
+        ? { ...summary, balance: resolvedBalance }
+        : summary;
+
+    if (
+      livePositions.length === 0 &&
+      resolvedAccountLogin !== undefined &&
+      (liveHydratedLogin === String(resolvedAccountLogin) ||
+        (liveMetricFlags?.margin === true &&
+          liveMargin === 0 &&
+          liveMetricFlags?.floating === true &&
+          liveFloating === 0))
+    ) {
+      const accountMoneyDigits =
+        resolveAccountCurrencyDigits(
+          {
+            currency: normalizedSummary.currency || liveCurrency,
+            currency_digits: liveCurrencyDigits,
+          },
+          liveCurrencyDigits,
+        ) ?? 2;
+      const moneyScale = Math.pow(10, accountMoneyDigits);
+      const credit = Number.isFinite(normalizedSummary.credit) ? normalizedSummary.credit : 0;
+      const settledEquity = Math.round((normalizedSummary.balance + credit) * moneyScale) / moneyScale;
+      const finalEquity =
+        settledEquity !== 0
+          ? settledEquity
+          : (Number.isFinite(normalizedSummary.equity) && normalizedSummary.equity !== 0 ? normalizedSummary.equity : 0);
+      const finalFreeMargin =
+        finalEquity !== 0
+          ? finalEquity
+          : (Number.isFinite(normalizedSummary.freeMargin) && normalizedSummary.freeMargin !== 0 ? normalizedSummary.freeMargin : 0);
+
+      const flatResult = resolveRenderableTradeAccountSummary(
+        {
+          ...normalizedSummary,
+          credit,
+          floating: 0,
+          margin: 0,
+          marginLevel: 0,
+          equity: finalEquity,
+          freeMargin: finalFreeMargin,
+        },
+        0,
+        0,
+      );
+      if (finalEquity !== 0 && flatResult.equity === 0) {
+        return {
+          ...flatResult,
+          equity: finalEquity,
+          freeMargin: finalFreeMargin,
+        };
+      }
+      return flatResult;
+    }
+
+    const accountCurrency = normalizedSummary.currency || liveCurrency || activeAccount?.currency;
+    const unhydratedTotalSwap = resolveUnhydratedTotalSwap(normalizedSummary);
     const floating = resolveTradeFloatingPnl(
-      summary.floating,
+      normalizedSummary.floating,
       livePositions,
       liveHydratedLogin,
       resolvedAccountLogin,
       liveQuotes,
+      unhydratedTotalSwap,
+      accountCurrency,
     );
     const equityFloating = resolveTradeEquityFloatingPnl(
-      summary.floating,
+      normalizedSummary.floating,
       livePositions,
       liveHydratedLogin,
       resolvedAccountLogin,
       liveQuotes,
+      unhydratedTotalSwap,
+      accountCurrency,
     );
 
-    return resolveRenderableTradeAccountSummary(summary, floating, summary.margin, equityFloating);
-  }, [liveLogin, liveBalance, liveEquity, liveMargin, liveMarginFree, liveMarginLevel, liveFloating, liveMetricFlags, liveTradingAccount, livePositions, liveHydratedLogin, resolvedAccountLogin, liveQuotes]);
+    return resolveRenderableTradeAccountSummary(normalizedSummary, floating, normalizedSummary.margin, equityFloating);
+  }, [liveLogin, liveBalance, liveCredit, liveTotalSwap, liveEquity, liveMargin, liveMarginFree, liveMarginLevel, liveFloating, liveCurrency, liveCurrencyDigits, liveMetricFlags, liveStaleMetricFlags, liveTradingAccount, activeAccount?.balance, activeAccount?.currency, livePositions, liveHydratedLogin, resolvedAccountLogin, liveQuotes]);
 
-  const displayBalance = liveMetricFlags.balance && liveMatchesActiveAccount ? fmt.price(liveBalance) : activeAccount ? fmt.price(activeAccount.balance) : '---';
+  const displayBalance = liveMatchesActiveAccount
+    ? (liveMetricFlags?.balance === true || liveAccountSummary.balance !== 0 || !activeAccount
+        ? fmt.price(liveAccountSummary.balance)
+        : fmt.price(activeAccount.balance))
+    : (activeAccount ? fmt.price(activeAccount.balance) : '---');
   const displayEquity = liveMatchesActiveAccount ? fmt.price(liveAccountSummary.equity) : activeAccount ? fmt.price(activeAccount.equity) : '---';
   const displayLeverage = activeAccount ? `1:${activeAccount.leverage}` : '---';
   const displayFreeMargin = liveMatchesActiveAccount ? fmt.price(liveAccountSummary.freeMargin) : activeAccount ? fmt.price(activeAccount.freeMargin) : '---';

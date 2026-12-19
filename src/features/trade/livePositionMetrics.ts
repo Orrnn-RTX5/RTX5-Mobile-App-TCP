@@ -42,7 +42,7 @@ import type { PositionItem, QuoteItem } from '../../domain/tradingModels';
 import { normalizeSymbol } from '../../domain/symbols.ts';
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../../market/quotePolicy.ts';
 import { formatAccountAmount, readBackendNumber } from '../../utils/accountCurrency';
-import { resolvePositionPriceToAccountPnlFactor } from '../../utils/currencyConversion';
+import { resolvePositionPriceToAccountPnlFactor, type ConversionQuotesMap } from '../../utils/currencyConversion';
 
 // Optional partial quote shape accepted by live price/P&L calculators.
 export type QuoteLike = Partial<QuoteItem> | undefined;
@@ -252,7 +252,12 @@ function inferContractSize(position: PositionItem, quote?: QuoteLike): number {
 const calibratedFactorCache = new WeakMap<PositionItem, number>();
 
 // Derives dollars-of-profit per 1.0 price move, calibrated from the broker's latest snapshot.
-function derivePriceToPnlFactor(position: PositionItem, quote?: QuoteLike): number {
+function derivePriceToPnlFactor(
+  position: PositionItem,
+  quote?: QuoteLike,
+  accountCurrency?: string | null,
+  conversionQuotes?: ConversionQuotesMap,
+): number {
   const cached = calibratedFactorCache.get(position);
   if (cached !== undefined) {
     return cached;
@@ -285,6 +290,7 @@ function derivePriceToPnlFactor(position: PositionItem, quote?: QuoteLike): numb
   const fallbackConversion = resolvePositionPriceToAccountPnlFactor({
     symbol: position.symbol,
     volume,
+    accountCurrency,
     quote: {
       bid: quote?.bid,
       ask: quote?.ask,
@@ -296,11 +302,18 @@ function derivePriceToPnlFactor(position: PositionItem, quote?: QuoteLike): numb
     },
     entryPrice: position.openPrice,
     targetPrice: toFiniteNumber(position.side === 'sell' ? quote?.ask ?? quote?.bid : quote?.bid ?? quote?.ask) ?? position.openPrice,
+    conversionQuotes,
   });
-  if (fallbackConversion && Number.isFinite(fallbackConversion.factor) && fallbackConversion.factor > 0) {
+  if (
+    fallbackConversion
+    && fallbackConversion.converted
+    && Number.isFinite(fallbackConversion.factor)
+    && fallbackConversion.factor > 0
+  ) {
     return fallbackConversion.factor;
   }
-  return volume * inferContractSize(position, quote);
+  // Never silently treat unconverted quote-currency units as account currency.
+  return 0;
 }
 
 // Returns the live closing price for a position (Bid for BUY, Ask for SELL),
@@ -324,6 +337,8 @@ export function resolveLivePositionPnl(
   position: PositionItem,
   quote?: QuoteLike,
   now = Date.now(),
+  accountCurrency?: string | null,
+  conversionQuotes?: ConversionQuotesMap,
 ): number {
   const liveQuote = isUsableLiveQuote(quote, now) ? quote : undefined;
   const rawLiveSidePrice = toFiniteNumber(position.side === 'buy' ? liveQuote?.bid : liveQuote?.ask);
@@ -353,7 +368,10 @@ export function resolveLivePositionPnl(
 
   const swap = toFiniteNumber(position.swap) ?? 0;
   const commission = toFiniteNumber(position.commission) ?? 0;
-  const factor = derivePriceToPnlFactor(position, quote);
+  const factor = derivePriceToPnlFactor(position, quote, accountCurrency, conversionQuotes);
+  if (factor <= 0) {
+    return toFiniteNumber(position.pnl) ?? 0;
+  }
   const liveBaseProfit = getSignedPriceDelta(position, livePrice) * factor;
   const livePnl = liveBaseProfit + swap + commission;
 
@@ -364,9 +382,12 @@ export function resolveLivePositionPnl(
 export function sumLivePositionPnl(
   positions: PositionItem[],
   quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
+  accountCurrency?: string | null,
+  conversionQuotes?: ConversionQuotesMap,
 ): number {
+  const now = Date.now();
   return positions.reduce(
-    (total, position) => total + resolveLivePositionPnl(position, quotesBySymbol[position.symbol]),
+    (total, position) => total + resolveLivePositionPnl(position, quotesBySymbol[position.symbol], now, accountCurrency, conversionQuotes),
     0,
   );
 }
@@ -385,9 +406,11 @@ export function resolveLivePositionEquityPnl(
   position: PositionItem,
   quote?: QuoteLike,
   now = Date.now(),
+  accountCurrency?: string | null,
+  conversionQuotes?: ConversionQuotesMap,
 ): number {
   const commission = toFiniteNumber(position.commission) ?? 0;
-  const liveNetPnl = resolveLivePositionPnl(position, quote, now);
+  const liveNetPnl = resolveLivePositionPnl(position, quote, now, accountCurrency, conversionQuotes);
   if (!Number.isFinite(liveNetPnl)) {
     return 0;
   }
@@ -399,9 +422,12 @@ export function resolveLivePositionEquityPnl(
 export function sumLivePositionEquityPnl(
   positions: PositionItem[],
   quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
+  accountCurrency?: string | null,
+  conversionQuotes?: ConversionQuotesMap,
 ): number {
+  const now = Date.now();
   return positions.reduce(
-    (total, position) => total + resolveLivePositionEquityPnl(position, quotesBySymbol[position.symbol]),
+    (total, position) => total + resolveLivePositionEquityPnl(position, quotesBySymbol[position.symbol], now, accountCurrency, conversionQuotes),
     0,
   );
 }

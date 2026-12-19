@@ -33,6 +33,7 @@ import {
   resolveTradeEquityFloatingPnl,
   resolveTradeFloatingPnl,
   resolveTradeUsedMargin,
+  resolveUnhydratedTotalSwap,
 } from '../accountSummary';
 import type { TradeAccountSummary } from '../accountSummary';
 import type { ThemeColors } from '../../../ui/theme/glass';
@@ -46,6 +47,8 @@ import { formatMarginLevel } from '../../../api/account';
 
 const EMPTY_TRADE_LIVE_ACCOUNT: {
   readonly balance: 0;
+  readonly credit?: number;
+  readonly total_swap?: number;
   readonly floating: 0;
   readonly equity: 0;
   readonly margin: 0;
@@ -453,6 +456,7 @@ export const useTradeLiveAccountSummary = ({
             margin: restAccountSummary.margin,
             freeMargin: restAccountSummary.freeMargin,
             marginLevel: restAccountSummary.marginLevel,
+            totalSwap: restAccountSummary.totalSwap,
             staleMetrics: restAccountSummary.staleMetrics,
             currency: restAccountSummary.currency,
           }
@@ -493,6 +497,8 @@ export const useTradeLiveAccountSummary = ({
       active
         ? {
             balance: state.balance,
+            credit: state.credit,
+            total_swap: state.total_swap,
             floating: state.floating,
             equity: state.equity,
             margin: state.margin,
@@ -647,8 +653,10 @@ export const useTradeLiveAccountSummary = ({
       );
     }
 
-    const floating = resolveTradeFloatingPnl(normalizedSummary.floating, livePositions, hydratedLogin, resolvedLogin, liveQuotes);
-    const equityFloating = resolveTradeEquityFloatingPnl(normalizedSummary.floating, livePositions, hydratedLogin, resolvedLogin, liveQuotes);
+    const accountCurrency = normalizedSummary.currency || liveAcc.currency;
+    const unhydratedTotalSwap = resolveUnhydratedTotalSwap(normalizedSummary);
+    const floating = resolveTradeFloatingPnl(normalizedSummary.floating, livePositions, hydratedLogin, resolvedLogin, liveQuotes, unhydratedTotalSwap, accountCurrency);
+    const equityFloating = resolveTradeEquityFloatingPnl(normalizedSummary.floating, livePositions, hydratedLogin, resolvedLogin, liveQuotes, unhydratedTotalSwap, accountCurrency);
     const margin = resolveTradeUsedMargin(
       normalizedSummary.margin,
       tradingAccount?.margin,

@@ -63,6 +63,7 @@ import {
   clearOptimisticCloseShield,
   hasActiveOptimisticCloseShield,
   markOptimisticCloseConfirmed,
+  useLiveAccountState,
 } from '../../state/liveAccountState';
 import { usePositionsState } from '../../state/positionsState';
 import { beginProtectedPositionsMutation } from '../../state/positionsMutationBarrier';
@@ -86,14 +87,13 @@ import {
   resolveLivePositionMargin,
   resolveLivePositionPnl,
   resolveLivePositionPrice,
+  sumLivePositionEquityPnl,
 } from './livePositionMetrics';
 import { resolveBulkCloseFeedback, runBulkClose } from './bulkClose';
 import {
   CLOSE_BULK_FALLBACK_SYNC_DELAY_MS,
   applyAuthoritativeCloseResponseMetrics,
   applyImmediateCloseBalanceDelta,
-  computeRemainingOpenEquityFloating,
-  computeRemainingOpenFloating,
   extractConfirmedCloseMetrics,
   resolveActiveCloseReconciliationThreshold,
   resolveCurrentAccountLeverage,
@@ -104,7 +104,7 @@ import {
   createFrontendTradingError,
   formatTradingErrorFeedback,
 } from '../../api/tradingErrors';
-import { useLiveSymbolQuotes } from '../../query/websocket';
+import { getLatestLiveSymbolQuotes, useLiveSymbolQuotes } from '../../query/websocket';
 import {
   resolveClosePositionQuoteAvailability,
   quoteActionBlockMessage,
@@ -156,6 +156,7 @@ export function BulkOperationScreen() {
   }
 
   const resolvedLogin = resolveTradingLoginString();
+  const accountCurrency = useLiveAccountState((state) => state.currency);
   const screenBg = isDark ? CANVAS_DARK : T.bg;
 
   // Resolve and translate the header title (supporting both standard bulk modes and dynamic per-symbol titles like "Close EURUSD Positions").
@@ -189,8 +190,8 @@ export function BulkOperationScreen() {
 
   // Select only the positions matching the requested bulk mode and subscribe to live Bid/Ask quotes for those symbols.
   const affectedPositions = useMemo(
-    () => filterPositionsForBulk(renderablePositions, mode, allPositionQuotes),
-    [renderablePositions, mode, allPositionQuotes]
+    () => filterPositionsForBulk(renderablePositions, mode, allPositionQuotes, accountCurrency),
+    [accountCurrency, renderablePositions, mode, allPositionQuotes]
   );
 
   const affectedSymbols = useMemo(
@@ -257,10 +258,10 @@ export function BulkOperationScreen() {
   // total lot volume, and unique symbol count.
   const totalPnl = useMemo(
     () => affectedPositions.reduce(
-      (sum, position) => sum + resolveLivePositionEquityPnl(position, quotes[position.symbol]),
+      (sum, position) => sum + resolveLivePositionEquityPnl(position, quotes[position.symbol], Date.now(), accountCurrency),
       0,
     ),
-    [affectedPositions, quotes],
+    [accountCurrency, affectedPositions, quotes],
   );
 
   const totalVolume = useMemo(
@@ -351,8 +352,8 @@ export function BulkOperationScreen() {
     const batchEntries = snapshots.map((position) => {
       const symbolQuote = quotes[position.symbol];
       const liveClosePrice = resolveLivePositionPrice(position, symbolQuote);
-      const liveClosePnl = resolveLivePositionPnl(position, symbolQuote);
-      const liveBalanceDelta = resolveLivePositionEquityPnl(position, symbolQuote);
+      const liveClosePnl = resolveLivePositionPnl(position, symbolQuote, Date.now(), accountCurrency);
+      const liveBalanceDelta = resolveLivePositionEquityPnl(position, symbolQuote, Date.now(), accountCurrency);
       const safePnl = Number.isFinite(liveBalanceDelta) ? liveBalanceDelta : 0;
       const { grossProfit, swap, commission } = splitGrossTradeProfit(position, liveClosePnl);
       const positionMargin = resolveLivePositionMargin(position, symbolQuote, leverage);
@@ -385,13 +386,24 @@ export function BulkOperationScreen() {
       }
     };
 
+    const computeRemainingFloating = (
+      remaining: typeof positions,
+      quotesOverride?: Parameters<typeof sumLivePositionEquityPnl>[1],
+    ): number => {
+      if (remaining.length === 0) return 0;
+      const symbols = Array.from(new Set(remaining.map((item) => item.symbol)));
+      const latestQuotes = getLatestLiveSymbolQuotes(symbols);
+      const mergedQuotes = quotesOverride ? { ...latestQuotes, ...quotesOverride } : latestQuotes;
+      return sumLivePositionEquityPnl(remaining, mergedQuotes, accountCurrency);
+    };
+
     runBatched(() => {
       usePositionsState.getState().beginOptimisticCloseBatch(batchEntries);
       const remainingPositions = usePositionsState
         .getState()
         .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
-      const remainingFloating = computeRemainingOpenFloating(remainingPositions, quotes);
-      const remainingEquityFloating = computeRemainingOpenEquityFloating(remainingPositions, quotes);
+      const remainingFloating = computeRemainingFloating(remainingPositions, quotes);
+      const remainingEquityFloating = remainingFloating;
       applyImmediateCloseBalanceDelta(totalEstimatedBatchPnl, {
         remainingOpenPositions: remainingPositions.length,
         freedMargin: totalFreedMargin,
@@ -507,11 +519,12 @@ export function BulkOperationScreen() {
           Math.abs(totalReconciliationDelta) >= reconciliationThreshold ||
           Math.abs(rollbackMarginDelta) >= reconciliationThreshold
         ) {
+          const remainingFloating = computeRemainingFloating(remainingNow);
           applyImmediateCloseBalanceDelta(totalReconciliationDelta, {
             remainingOpenPositions: remainingNow.length,
             freedMargin: rollbackMarginDelta !== 0 ? rollbackMarginDelta : undefined,
-            remainingFloating: computeRemainingOpenFloating(remainingNow),
-            remainingEquityFloating: computeRemainingOpenEquityFloating(remainingNow),
+            remainingFloating,
+            remainingEquityFloating: remainingFloating,
             cacheNamespace: actionProvenance.cacheNamespace,
             accountLogin: resolvedLogin,
           });
@@ -558,7 +571,7 @@ export function BulkOperationScreen() {
 
     runningRef.current = false;
     setIsRunning(false);
-  }, [affectedPositions, mode, positions, quotes, resolveBulkQuoteBlock, resolvedLogin, t]);
+  }, [accountCurrency, affectedPositions, mode, positions, quotes, resolveBulkQuoteBlock, resolvedLogin, t]);
 
   if (!isScreenFocused) {
     // Keep the screen content mounted while the route pops back to Trade so
@@ -645,7 +658,7 @@ export function BulkOperationScreen() {
         <Text style={styles.sectionLabel}>{t('Positions')}</Text>
         <View style={styles.previewCard}>
           {affectedPositions.slice(0, PREVIEW_LIMIT).map((position, index) => {
-            const livePnl = resolveLivePositionPnl(position, quotes[position.symbol]);
+            const livePnl = resolveLivePositionEquityPnl(position, quotes[position.symbol], Date.now(), accountCurrency);
             const isBuy = position.side === 'buy';
 
             return (

@@ -388,7 +388,7 @@ test('Item 2: Trade Top Header, Position Row, Bottom Tab Badge, Chart Line, and 
   assert.match(tabBadgeSource, /resolveLivePositionEquityPnl/);
 
   const rowSource = readFileSync('src/ui/components/TradePositionRow/TradePositionRow.tsx', 'utf8');
-  assert.match(rowSource, /const displayPnl = resolveLivePositionEquityPnl\(livePosition, liveQuote\)/);
+  assert.match(rowSource, /const displayPnl = resolveLivePositionEquityPnl\(livePosition, liveQuote(?:, Date\.now\(\), pnlCurrency)?\)/);
   assert.match(rowSource, />Commission</);
 
   // applyLivePositionProfit handles BOTH raw backend DTOs and mapped PositionItems without double-counting

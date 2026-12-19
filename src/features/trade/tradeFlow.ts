@@ -19,7 +19,7 @@
 import { PositionItem, QuoteItem } from '../../domain/tradingModels';
 import { normalizeSymbol } from '../../domain/symbols';
 import { dedupePositionsById } from '../../state/positionsState.helpers';
-import { resolveLivePositionPnl } from './livePositionMetrics';
+import { resolveLivePositionEquityPnl } from './livePositionMetrics';
 
 // Looks up a position matching `positionId` (accepting either a single string or route-param array).
 export function findPositionById(positions: PositionItem[], positionId?: string | string[]) {
@@ -69,10 +69,11 @@ export function filterPositionsForBulk(
   positions: PositionItem[],
   mode?: string | string[],
   quotes?: Record<string, Partial<QuoteItem> | undefined>,
+  accountCurrency?: string | null,
 ) {
   const normalized = Array.isArray(mode) ? mode[0] : mode;
   const resolvePnl = (position: PositionItem) =>
-    quotes ? resolveLivePositionPnl(position, quotes[position.symbol]) : position.pnl;
+    resolveLivePositionEquityPnl(position, quotes?.[position.symbol], Date.now(), accountCurrency);
 
   if (normalized === 'profitable') {
     return dedupePositionsById(positions.filter((position) => resolvePnl(position) > 0));

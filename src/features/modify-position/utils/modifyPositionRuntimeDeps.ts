@@ -32,7 +32,7 @@ import {
   captureActiveBrokerSession,
   captureActiveBrokerSessionProvenance,
 } from '../../../state/activeBrokerSession';
-import { markOptimisticCloseConfirmed } from '../../../state/liveAccountState';
+import { markOptimisticCloseConfirmed, useLiveAccountState } from '../../../state/liveAccountState';
 import { isRenderablePositionSymbol } from '../../../state/positionsMapper';
 import { usePositionsState } from '../../../state/positionsState';
 import { useTradingState } from '../../../state/tradingState';
@@ -388,7 +388,8 @@ export function createProductionModifyPositionDeps(options: {
         typeof resp?.fee === 'number' && Number.isFinite(resp.fee)
           ? resp.fee
           : 0;
-      const fallbackSliceDelta = resolveLivePositionEquityPnl(item, liveQuote) * closedFraction;
+      const accountCurrency = useLiveAccountState.getState().currency;
+      const fallbackSliceDelta = resolveLivePositionEquityPnl(item, liveQuote, Date.now(), accountCurrency) * closedFraction;
       const realizedBalanceDelta =
         respProfit !== undefined
           ? respProfit + respSwap + exitCommission + respFee
@@ -492,8 +493,9 @@ export function createProductionModifyPositionDeps(options: {
           ? fallbackClosePrice
           : undefined,
       );
-      const fallbackNetPnl = resolveLivePositionPnl(item, liveQuote);
-      const fallbackBalanceDelta = resolveLivePositionEquityPnl(item, liveQuote);
+      const accountCurrency = useLiveAccountState.getState().currency;
+      const fallbackNetPnl = resolveLivePositionPnl(item, liveQuote, Date.now(), accountCurrency);
+      const fallbackBalanceDelta = resolveLivePositionEquityPnl(item, liveQuote, Date.now(), accountCurrency);
       const { grossProfit: fallbackGrossProfit } = splitGrossTradeProfit(item, fallbackNetPnl);
       const balanceDelta =
         confirmed.settledNetPnl ??

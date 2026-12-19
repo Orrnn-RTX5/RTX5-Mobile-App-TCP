@@ -31,6 +31,7 @@ import {
   buildTradeAccountSummary,
   resolveRenderableTradeAccountSummary,
   resolveTradeLivePositionMetrics,
+  resolveUnhydratedTotalSwap,
 } from '../accountSummary';
 import type { TradeAccountSummary } from '../accountSummary';
 import type { ThemeColors } from '../../../ui/theme/glass';
@@ -48,6 +49,8 @@ import {
 
 const EMPTY_TRADE_LIVE_ACCOUNT: {
   readonly balance: 0;
+  readonly credit?: number;
+  readonly total_swap?: number;
   readonly floating: 0;
   readonly equity: 0;
   readonly margin: 0;
@@ -477,6 +480,7 @@ export const useTradeLiveAccountSummary = ({
             margin: restAccountSummary.margin,
             freeMargin: restAccountSummary.freeMargin,
             marginLevel: restAccountSummary.marginLevel,
+            totalSwap: restAccountSummary.totalSwap,
             staleMetrics: restAccountSummary.staleMetrics,
             currency: restAccountSummary.currency,
           }
@@ -517,6 +521,8 @@ export const useTradeLiveAccountSummary = ({
       active
         ? {
             balance: state.balance,
+            credit: state.credit,
+            total_swap: state.total_swap,
             floating: state.floating,
             equity: state.equity,
             margin: state.margin,
@@ -671,6 +677,8 @@ export const useTradeLiveAccountSummary = ({
       );
     }
 
+    const accountCurrency = normalizedSummary.currency || liveAcc.currency;
+    const unhydratedTotalSwap = resolveUnhydratedTotalSwap(normalizedSummary);
     const { floating, equityFloating, margin } = resolveTradeLivePositionMetrics({
       summaryFloating: normalizedSummary.floating,
       summaryMargin: normalizedSummary.margin,
@@ -680,6 +688,8 @@ export const useTradeLiveAccountSummary = ({
       activeLogin: resolvedLogin,
       quotesBySymbol: liveQuotes,
       leverage: accountLeverage,
+      summaryTotalSwap: unhydratedTotalSwap,
+      accountCurrency,
     });
 
     return resolveRenderableTradeAccountSummary(normalizedSummary, floating, margin, equityFloating);

@@ -35,6 +35,7 @@ import {
   captureActiveBrokerSessionProvenance,
   isActiveBrokerSessionProvenanceCurrent,
 } from '../../state/activeBrokerSession';
+import { useLiveAccountState } from '../../state/liveAccountState';
 import { usePositionsState } from '../../state/positionsState';
 import { beginProtectedPositionsMutation } from '../../state/positionsMutationBarrier';
 import { appQueryClient } from '../../state/providers/AppProviders';
@@ -129,6 +130,7 @@ export function CloseByScreen({
 
   const resolvedLogin = resolveTradingLoginString();
   const numericLogin = parsePositiveTicket(resolvedLogin);
+  const accountCurrency = useLiveAccountState((state) => state.currency);
 
   const sourcePosition = useMemo(
     () => findPositionById(positions, positionId) ?? primedPosition,
@@ -162,7 +164,7 @@ export function CloseByScreen({
 
   const getLivePnl = (position: typeof sourcePosition) => {
     if (!position) return 0;
-    return resolveLivePositionEquityPnl(position, executableQuote);
+    return resolveLivePositionEquityPnl(position, executableQuote, Date.now(), accountCurrency);
   };
 
   const [selectedPairId, setSelectedPairId] = useState<string>('');

@@ -64,6 +64,9 @@ export type LiveAccountData = {
   // UI: Rendered as "Credit" when non-zero in the account summary header.
   credit?: number;
 
+  /** Optional aggregate swap/storage across open positions (when reported separately from `floating`) */
+  total_swap?: number;
+
   /** The current equity (balance + floating PnL) */
   // UI: Rendered as "Equity" in the Trade screen header and account cards.
   equity: number;
@@ -186,7 +189,7 @@ type LiveAccountState = LiveAccountData & {
    * Updates one or more properties of the live account state.
    * @param data - Partial metrics to merge into current state
    */
-  updateMetrics: (data: Partial<LiveAccountData>) => void;
+  updateMetrics: (data: LiveAccountDataInput) => void;
 
   /**
    * Applies a full account snapshot (REST `GET /account/{login}` or a
@@ -194,7 +197,7 @@ type LiveAccountState = LiveAccountData & {
    * metrics that are missing keep their last value and are marked stale.
    */
   applyMetricsSnapshot: (
-    data: Partial<LiveAccountData>,
+    data: LiveAccountDataInput,
     options?: { forceAuthoritative?: boolean },
   ) => void;
 
@@ -213,6 +216,7 @@ type LiveAccountState = LiveAccountData & {
       freedMargin?: number;
       remainingFloating?: number;
       remainingEquityFloating?: number;
+      remainingTotalSwap?: number;
       ticketIds?: readonly (string | number)[];
     },
   ) => void;
@@ -466,6 +470,7 @@ const initialState: LiveAccountData = {
   login: 0,
   balance: 0,
   credit: undefined,
+  total_swap: undefined,
   equity: 0,
   margin: 0,
   margin_free: 0,
@@ -477,6 +482,15 @@ const initialState: LiveAccountData = {
   publication_token: undefined,
   metricsStatus: undefined,
 };
+
+type LiveAccountDataInput = Partial<LiveAccountData> & {
+  totalSwap?: number;
+};
+
+function readIncomingTotalSwap(data: LiveAccountDataInput): number | undefined {
+  const raw = data.total_swap ?? data.totalSwap;
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
+}
 
 // Array of all 6 financial metric keys iterated during flag updates.
 const financialMetricKeys: LiveAccountMetricKey[] = [
@@ -552,7 +566,7 @@ function hasAnyMetric(flags: LiveAccountMetricFlags): boolean {
 // Pure reducer that merges `data` into `state` (with optional full-`snapshot` staleness marking).
 function mergeMetrics(
   state: LiveAccountState,
-  data: Partial<LiveAccountData>,
+  data: LiveAccountDataInput,
   snapshot = false,
   forceAuthoritative = false,
 ) {
@@ -751,6 +765,14 @@ function mergeMetrics(
   // Clamp negative margin sentinels to `0`, round valuation metrics to currency digits
   // so sub-cent jitter doesn't churn state, and set `metricsStatus = 'ok'` when validity fields were present.
   const normalizedData: Partial<LiveAccountData> = { ...data };
+  delete (normalizedData as Record<string, unknown>).totalSwap;
+  delete (normalizedData as Record<string, unknown>).swap;
+  const incomingTotalSwap = readIncomingTotalSwap(data);
+  if (incomingTotalSwap !== undefined) {
+    normalizedData.total_swap = incomingTotalSwap;
+  } else if ('total_swap' in data && data.total_swap !== undefined) {
+    delete normalizedData.total_swap;
+  }
   if (typeof normalizedData.margin === 'number' && normalizedData.margin < 0) {
     normalizedData.margin = 0;
   }
@@ -910,12 +932,19 @@ export const useLiveAccountState = create<LiveAccountState>((set, _get, api) => 
             ? roundAccountMetric((nextEquity / nextMargin) * 100, 2)
             : 0;
 
+        const hasExplicitRemainingTotalSwap =
+          typeof options?.remainingTotalSwap === 'number' && Number.isFinite(options.remainingTotalSwap);
         const metricPatch: Partial<LiveAccountData> = {
           balance: nextBalance,
           equity: nextEquity,
           margin: nextMargin,
           margin_free: nextFreeMargin,
           floating: nextFloating,
+          ...(isFlat
+            ? { total_swap: 0 }
+            : hasExplicitRemainingTotalSwap
+              ? { total_swap: roundAccountMetric(options!.remainingTotalSwap!, moneyDigits) }
+              : {}),
           ...(isFlat || hasMarginLevel ? { margin_level: nextMarginLevel } : {}),
         };
 

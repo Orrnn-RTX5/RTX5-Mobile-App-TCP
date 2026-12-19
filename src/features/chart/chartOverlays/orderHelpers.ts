@@ -173,7 +173,7 @@ export const calculateOpenPositionLivePnl = ({
     conversionQuotes,
   });
 
-  if (!resolvedFactor) {
+  if (!resolvedFactor || !resolvedFactor.converted) {
     return null;
   }
 

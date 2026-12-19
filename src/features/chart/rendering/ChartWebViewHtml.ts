@@ -7096,6 +7096,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             pointerY: startPoint && typeof startPoint.y === 'number' ? startPoint.y : hit.y,
             pointerOffsetY: startPoint && typeof startPoint.y === 'number' && typeof hit.y === 'number' ? startPoint.y - hit.y : 0,
             pointerId: capturedPointerId,
+            captureTarget: el,
             prevTouchAction: prevTouchAction,
             priceScaleRangeLock: captureTradeLineDragPriceScaleLock(),
             logicalRangeLock: getVisibleLogicalRangeSnapshot(),
@@ -7641,6 +7642,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
               pointerY: point.y,
               pointerOffsetY: 0,
               pointerId: hold.pointerId,
+              captureTarget: el,
               prevTouchAction: hold.prevTouchAction,
               priceScaleRangeLock: null,
               logicalRangeLock: hold.logicalRangeLock,
@@ -10446,12 +10448,16 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
 
           if (chart) {
             chart.resize(w, h);
+            discardTradeLineMagnifierSources();
             updateChartPaneBackgroundLayer();
             syncVolumeSeriesPresentation(true);
             schedulePeriodSeparatorsUpdate();
             schedulePriceScaleHealthCheck('resize', false);
             scheduleRightPriceScaleLayoutRecovery('resize', 4);
             refreshOverlayDomLabels(_overlayPayload);
+            if (activeTradeLineDrag && typeof renderTradeLineMagnifier === 'function') {
+              renderTradeLineMagnifier();
+            }
             postChartGeometry();
           }
         } catch (e) {
@@ -10506,6 +10512,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           }
 
           chart.resize(w, h);
+          discardTradeLineMagnifierSources();
           updateChartPaneBackgroundLayer();
           syncVolumeSeriesPresentation();
           var recoveryManualRange = isManualVerticalPanRangeLocked()
@@ -10627,12 +10634,16 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
               // Chart exists -- just resize it to match.
               try {
                 chart.resize(w, h);
+                discardTradeLineMagnifierSources();
                 updateChartPaneBackgroundLayer();
                 syncVolumeSeriesPresentation();
                 schedulePeriodSeparatorsUpdate();
                 schedulePriceScaleHealthCheck('resize_observer', false);
                 scheduleRightPriceScaleLayoutRecovery('resize_observer', 4);
                 refreshOverlayDomLabels(_overlayPayload);
+                if (activeTradeLineDrag && typeof renderTradeLineMagnifier === 'function') {
+                  renderTradeLineMagnifier();
+                }
                 postChartGeometry();
               } catch(_) {}
             }
@@ -10680,6 +10691,12 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             }
           });
         }
+        window.addEventListener('orientationchange', function() {
+          discardTradeLineMagnifierSources();
+          if (activeTradeLineDrag && typeof scheduleTradeLineDragDomRefresh === 'function') {
+            scheduleTradeLineDragDomRefresh();
+          }
+        });
       } catch(_) {
         // ResizeObserver not available on very old WebViews -- the rAF
         // fallback in _doInitChart handles it.
@@ -13139,11 +13156,80 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         // Force a full native recreate after clear so a later same-signature
         // payload cannot skip recreation against an empty canvas.
         _lastAppliedOverlayNativeSignature = '';
+        var clearedDrag = activeTradeLineDrag;
+        var clearedHold = activeOpenPositionHold;
+        var clearedAutoScale = openPositionHoldAutoScaleActive;
+        if (typeof cancelChartTradeLineDragMove === 'function') {
+          cancelChartTradeLineDragMove();
+        }
+        hideTradeLineMagnifier();
+        discardTradeLineMagnifierSources();
+        if (clearedDrag || clearedHold) {
+          if (typeof keepTradeLineDragTimeScaleLocked === 'function') {
+            try { keepTradeLineDragTimeScaleLocked(false); } catch (_clearUnlockErr) {}
+          }
+          var clearCaptureTarget = (clearedDrag && clearedDrag.captureTarget) || document.getElementById('chart');
+          if (
+            clearedDrag &&
+            clearedDrag.pointerId !== null &&
+            clearedDrag.pointerId !== undefined &&
+            clearCaptureTarget &&
+            typeof clearCaptureTarget.releasePointerCapture === 'function'
+          ) {
+            try { clearCaptureTarget.releasePointerCapture(clearedDrag.pointerId); } catch (_clearReleaseErr) {}
+          }
+          if (
+            clearedDrag &&
+            clearCaptureTarget &&
+            clearCaptureTarget.style &&
+            Object.prototype.hasOwnProperty.call(clearedDrag, 'prevTouchAction')
+          ) {
+            try { clearCaptureTarget.style.touchAction = clearedDrag.prevTouchAction || ''; } catch (_clearTouchErr) {}
+          }
+          var clearHoldTarget = document.getElementById('chart');
+          if (
+            clearedHold &&
+            clearedHold.pointerId !== null &&
+            clearedHold.pointerId !== undefined &&
+            clearHoldTarget &&
+            typeof clearHoldTarget.releasePointerCapture === 'function'
+          ) {
+            try { clearHoldTarget.releasePointerCapture(clearedHold.pointerId); } catch (_clearHoldReleaseErr) {}
+          }
+          if (
+            clearedHold &&
+            clearHoldTarget &&
+            clearHoldTarget.style &&
+            Object.prototype.hasOwnProperty.call(clearedHold, 'prevTouchAction')
+          ) {
+            try { clearHoldTarget.style.touchAction = clearedHold.prevTouchAction || ''; } catch (_clearHoldTouchErr) {}
+          }
+          if (typeof restoreChartTouchInteractions === 'function') {
+            restoreChartTouchInteractions();
+          }
+        }
+        if (pendingOpenPositionHold && pendingOpenPositionHold.timer !== null) {
+          try { clearTimeout(pendingOpenPositionHold.timer); } catch (_clearPendingHoldErr) {}
+        }
+        pendingOpenPositionHold = null;
+        if (clearedHold && clearedHold.openId) {
+          var clearHeldLabelNode = _overlayDomNodesByKey['label:anchored:' + clearedHold.openId];
+          if (clearHeldLabelNode && clearHeldLabelNode.style) {
+            clearHeldLabelNode.style.outline = 'none';
+            clearHeldLabelNode.style.borderRadius = '0';
+            clearHeldLabelNode.style.padding = '0';
+          }
+        }
         activeTradeLineDrag = null;
         activeOpenPositionHold = null;
         openPositionHoldAutoScaleActive = false;
-        hideTradeLineMagnifier();
-        discardTradeLineMagnifierSources();
+        if (clearedHold || clearedAutoScale) {
+          if (chartAutoScaleEnabled === true) {
+            enableRightPriceAutoScale();
+          } else {
+            disableRightPriceAutoScaleForCurrentRange();
+          }
+        }
         chartTouchInteractionSuspendDepth = 0;
       }
 
@@ -14685,6 +14771,10 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
 
       function flushChartTradeLineDragMove() {
         chartTradeLineDragMoveFrame = null;
+        if (!activeTradeLineDrag) {
+          cancelChartTradeLineDragMove();
+          return;
+        }
         var pending = pendingChartTradeLineDragMove;
         if (!pending || !pending.dragKey) return;
         var now = Date.now();
@@ -14965,8 +15055,88 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         if (typeof dragKey !== 'string' || !dragKey) {
           return false;
         }
-        if (activeTradeLineDrag && activeTradeLineDrag.dragKey === dragKey) {
+        var revertedDrag = (activeTradeLineDrag && activeTradeLineDrag.dragKey === dragKey)
+          ? activeTradeLineDrag
+          : null;
+        var revertedHold = (
+          activeOpenPositionHold &&
+          (activeOpenPositionHold.activeDragKey === dragKey ||
+            (revertedDrag && revertedDrag.fromOpenPositionHold))
+        ) ? activeOpenPositionHold : null;
+        if (revertedDrag) {
+          cancelChartTradeLineDragMove();
+          if (typeof keepTradeLineDragTimeScaleLocked === 'function') {
+            try { keepTradeLineDragTimeScaleLocked(false); } catch (_unlockErr) {}
+          }
+          hideTradeLineMagnifier();
+          var captureTarget = revertedDrag.captureTarget || document.getElementById('chart');
+          if (
+            revertedDrag.pointerId !== null &&
+            revertedDrag.pointerId !== undefined &&
+            captureTarget &&
+            typeof captureTarget.releasePointerCapture === 'function'
+          ) {
+            try { captureTarget.releasePointerCapture(revertedDrag.pointerId); } catch (_releaseErr) {}
+          }
+          if (
+            captureTarget &&
+            captureTarget.style &&
+            Object.prototype.hasOwnProperty.call(revertedDrag, 'prevTouchAction')
+          ) {
+            try { captureTarget.style.touchAction = revertedDrag.prevTouchAction || ''; } catch (_touchErr) {}
+          }
+          if (typeof restoreChartTouchInteractions === 'function') {
+            restoreChartTouchInteractions();
+          }
           activeTradeLineDrag = null;
+        } else if (!activeTradeLineDrag) {
+          cancelChartTradeLineDragMove();
+          hideTradeLineMagnifier();
+        }
+        if (revertedHold) {
+          if (pendingOpenPositionHold && pendingOpenPositionHold.timer !== null) {
+            try { clearTimeout(pendingOpenPositionHold.timer); } catch (_pendingHoldErr) {}
+          }
+          pendingOpenPositionHold = null;
+          activeOpenPositionHold = null;
+          if (revertedHold.openId) {
+            var heldLabelNode = _overlayDomNodesByKey['label:anchored:' + revertedHold.openId];
+            if (heldLabelNode && heldLabelNode.style) {
+              heldLabelNode.style.outline = 'none';
+              heldLabelNode.style.borderRadius = '0';
+              heldLabelNode.style.padding = '0';
+            }
+          }
+          if (!revertedDrag) {
+            if (typeof keepTradeLineDragTimeScaleLocked === 'function') {
+              try { keepTradeLineDragTimeScaleLocked(false); } catch (_holdUnlockErr) {}
+            }
+            var holdCaptureTarget = document.getElementById('chart');
+            if (
+              revertedHold.pointerId !== null &&
+              revertedHold.pointerId !== undefined &&
+              holdCaptureTarget &&
+              typeof holdCaptureTarget.releasePointerCapture === 'function'
+            ) {
+              try { holdCaptureTarget.releasePointerCapture(revertedHold.pointerId); } catch (_holdReleaseErr) {}
+            }
+            if (
+              holdCaptureTarget &&
+              holdCaptureTarget.style &&
+              Object.prototype.hasOwnProperty.call(revertedHold, 'prevTouchAction')
+            ) {
+              try { holdCaptureTarget.style.touchAction = revertedHold.prevTouchAction || ''; } catch (_holdTouchErr) {}
+            }
+            if (typeof restoreChartTouchInteractions === 'function') {
+              restoreChartTouchInteractions();
+            }
+          }
+          openPositionHoldAutoScaleActive = false;
+          if (chartAutoScaleEnabled === true) {
+            enableRightPriceAutoScale();
+          } else {
+            disableRightPriceAutoScaleForCurrentRange();
+          }
         }
         var hasValidFallback =
           typeof fallbackPrice === 'number' && isFinite(fallbackPrice) && fallbackPrice > 0;
@@ -15126,8 +15296,6 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         var entry = Number(line.dragEntryPrice);
         var pointSize = Number(line.dragPointSize);
         if (
-          !isFinite(factor) ||
-          factor <= 0 ||
           !isFinite(entry) ||
           entry <= 0 ||
           !isFinite(pointSize) ||
@@ -15142,17 +15310,31 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         if (line.dragSelfConverted && isFinite(refPrice) && refPrice > 0) {
           effectiveFactor = factor * (refPrice / price);
         }
-        var pnl = (price - entry) * dir * effectiveFactor;
-        if (!isFinite(pnl)) {
-          return null;
-        }
-        var normalizedPnl = Object.is(pnl, -0) ? 0 : pnl;
-        var sign = normalizedPnl > 0 ? '+' : (normalizedPnl < 0 ? '-' : '');
         var currency =
           typeof line.dragCurrency === 'string' && line.dragCurrency.trim()
             ? line.dragCurrency.trim().toUpperCase()
-            : 'USD';
+            : '';
+        var canComputeCurrencyPnl =
+          line.dragConverted !== false &&
+          Boolean(currency) &&
+          isFinite(factor) &&
+          factor > 0;
+        var pnl = canComputeCurrencyPnl ? (price - entry) * dir * effectiveFactor : null;
+        if (pnl !== null && !isFinite(pnl)) {
+          pnl = null;
+        }
         var points = Math.max(1, Math.round(Math.abs(price - entry) / pointSize));
+        if (pnl === null) {
+          return {
+            pnl: null,
+            currency: '',
+            pnlText: '',
+            points: points,
+            valueLabel: points + ' points',
+          };
+        }
+        var normalizedPnl = Object.is(pnl, -0) ? 0 : pnl;
+        var sign = normalizedPnl > 0 ? '+' : (normalizedPnl < 0 ? '-' : '');
         var pnlText = sign + Math.abs(normalizedPnl).toFixed(2) + ' ' + currency;
         return {
           pnl: normalizedPnl,
@@ -15176,9 +15358,6 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             labelSideText: role,
             labelValueText: projection.valueLabel,
           });
-        }
-        if (typeof line.labelValueText === 'string' && line.labelValueText.indexOf('points') !== -1) {
-          return Object.assign({}, line, { price: price, labelSideText: role });
         }
         var value = formatChartBrokerPrice(price);
         return Object.assign({}, line, { price: price, title: role + ' ' + value, labelSideText: role, labelValueText: value });
@@ -15297,6 +15476,9 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         pill.style.fontWeight = '600';
         pill.style.lineHeight = '16px';
         pill.style.whiteSpace = 'nowrap';
+        pill.style.overflow = 'hidden';
+        pill.style.textOverflow = 'ellipsis';
+        pill.style.textAlign = 'center';
         pill.style.fontVariantNumeric = 'tabular-nums';
         pill.style.fontFeatureSettings = '"tnum" 1, "lnum" 1';
         pill.style.pointerEvents = 'none';
@@ -15329,53 +15511,151 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
 
         var parts = [roleLabel + ' ' + formattedPrice];
         if (projection) {
-          parts.push(projection.pnlText);
-          parts.push(projection.points + ' pts');
+          if (projection.pnlText) {
+            parts.push(projection.pnlText);
+          }
+          if (typeof projection.points === 'number' && isFinite(projection.points) && projection.points > 0) {
+            parts.push(projection.points + ' pts');
+          }
         }
         var pillText = parts.join('  |  ');
         if (pill.textContent !== pillText) {
           pill.textContent = pillText;
         }
+        var pillPadding = TRADE_LINE_MAGNIFIER_EDGE_PADDING;
+        var plotLeft = geometry.plotLeft;
+        var plotRight = geometry.plotRight;
+        var plotTop = geometry.plotTop;
+        var plotBottom = geometry.plotBottom;
+        var innerLeft = plotLeft + pillPadding;
+        var innerRight = Math.max(innerLeft, plotRight - pillPadding);
+        var innerTop = plotTop + pillPadding;
+        var innerBottom = Math.max(innerTop, plotBottom - pillPadding);
+        var maxPillWidth = Math.max(80, plotRight - plotLeft - pillPadding * 2);
+
         pill.style.background = isDarkTheme ? 'rgba(18, 22, 30, 0.94)' : 'rgba(255, 255, 255, 0.96)';
         pill.style.color = isDarkTheme ? '#F8FAFC' : '#0F172A';
         pill.style.border = '1.5px solid ' + accentColor;
         pill.style.boxShadow = isDarkTheme
           ? '0 4px 14px rgba(0, 0, 0, 0.48)'
           : '0 4px 12px rgba(15, 23, 42, 0.18)';
-        pill.style.display = 'inline-flex';
+        pill.style.maxWidth = maxPillWidth + 'px';
+        pill.style.overflow = 'hidden';
+        pill.style.textOverflow = 'ellipsis';
+        pill.style.whiteSpace = 'nowrap';
+        pill.style.display = 'block';
 
-        var pillPadding = TRADE_LINE_MAGNIFIER_EDGE_PADDING;
-        var pillWidth = pill.offsetWidth || Math.min(260, Math.max(110, pillText.length * 7.2 + 22));
-        var pillHeight = pill.offsetHeight || 28;
-        var plotLeft = geometry.plotLeft;
-        var plotRight = geometry.plotRight;
-        var plotTop = geometry.plotTop;
-        var plotBottom = geometry.plotBottom;
-        var maxPillLeft = Math.max(plotLeft + pillPadding, plotRight - pillWidth - pillPadding);
-        var centeredLeft = geometry.left + (geometry.size - pillWidth) / 2;
-        var pillLeft = clampTradeLineMagnifierValue(centeredLeft, plotLeft + pillPadding, maxPillLeft);
-
-        // Place the pill cleanly clear of both the circular loupe and the user's finger:
-        // prefer directly above the loupe; if near the top edge, place below the loupe (or opposite the finger).
-        var pillGap = 8;
-        var aboveLoupeTop = geometry.top - pillHeight - pillGap;
-        var belowLoupeTop = geometry.top + geometry.size + pillGap;
-        var preferredPillTop = aboveLoupeTop >= plotTop + pillPadding
-          ? aboveLoupeTop
-          : (belowLoupeTop + pillHeight <= plotBottom - pillPadding
-              ? belowLoupeTop
-              : clampTradeLineMagnifierValue(
-                  geometry.sampleY > (plotTop + plotBottom) / 2
-                    ? plotTop + pillPadding
-                    : plotBottom - pillHeight - pillPadding,
-                  plotTop + pillPadding,
-                  Math.max(plotTop + pillPadding, plotBottom - pillHeight - pillPadding)
-                ));
-        var pillTop = clampTradeLineMagnifierValue(
-          preferredPillTop,
-          plotTop + pillPadding,
-          Math.max(plotTop + pillPadding, plotBottom - pillHeight - pillPadding)
+        var pillWidth = Math.min(
+          maxPillWidth,
+          pill.offsetWidth || Math.min(260, Math.max(110, pillText.length * 7.2 + 22))
         );
+        var pillHeight = pill.offsetHeight || 28;
+        var maxPillLeft = Math.max(innerLeft, innerRight - pillWidth);
+        var maxPillTop = Math.max(innerTop, innerBottom - pillHeight);
+        var fingerY =
+          typeof geometry.pointerY === 'number' && isFinite(geometry.pointerY)
+            ? geometry.pointerY
+            : (typeof activeTradeLineDrag.pointerY === 'number' && isFinite(activeTradeLineDrag.pointerY)
+                ? activeTradeLineDrag.pointerY
+                : geometry.sampleY);
+        var rawLineY =
+          typeof geometry.lineY === 'number' && isFinite(geometry.lineY)
+            ? geometry.lineY
+            : geometry.sampleY;
+        var pillGap = 8;
+        var pillLeft;
+        var pillTop;
+
+        if (!geometry.showLoupe || !(geometry.size > 0)) {
+          pillLeft = clampTradeLineMagnifierValue(geometry.sampleX - pillWidth / 2, innerLeft, maxPillLeft);
+          var avoidTopY = Math.min(rawLineY, fingerY);
+          var avoidBottomY = Math.max(rawLineY, fingerY);
+          var pillAboveLineTop = avoidTopY - pillHeight - pillGap;
+          var pillBelowLineTop = avoidBottomY + pillGap;
+          if (pillAboveLineTop >= innerTop) {
+            pillTop = pillAboveLineTop;
+          } else if (pillBelowLineTop + pillHeight <= innerBottom) {
+            pillTop = pillBelowLineTop;
+          } else {
+            var topDist = Math.abs((innerTop + pillHeight / 2) - fingerY);
+            var bottomDist = Math.abs((maxPillTop + pillHeight / 2) - fingerY);
+            pillTop = topDist >= bottomDist ? innerTop : maxPillTop;
+          }
+        } else {
+          var centeredLeft = geometry.left + (geometry.size - pillWidth) / 2;
+          // Place the pill cleanly clear of both the circular loupe and the user's finger:
+          // prefer directly above the loupe; if near the top edge, place below the loupe.
+          // On short/landscape panes where neither fits without overlapping the loupe,
+          // shift horizontally to the opposite side of the loupe clear of the finger.
+          var clearsAvoidBand = function(topY) {
+            var bottomY = topY + pillHeight;
+            return (bottomY + pillGap <= fingerY || topY >= fingerY + pillGap) &&
+              (bottomY + pillGap <= rawLineY || topY >= rawLineY + pillGap);
+          };
+          var aboveLoupeTop = geometry.top - pillHeight - pillGap;
+          var belowLoupeTop = geometry.top + geometry.size + pillGap;
+          var fitsAbove = aboveLoupeTop >= innerTop && clearsAvoidBand(aboveLoupeTop);
+          var fitsBelow = belowLoupeTop + pillHeight <= innerBottom && clearsAvoidBand(belowLoupeTop);
+          if (fitsAbove) {
+            pillLeft = clampTradeLineMagnifierValue(centeredLeft, innerLeft, maxPillLeft);
+            pillTop = aboveLoupeTop;
+          } else if (fitsBelow) {
+            pillLeft = clampTradeLineMagnifierValue(centeredLeft, innerLeft, maxPillLeft);
+            pillTop = belowLoupeTop;
+          } else {
+            var loupeLeft = geometry.left;
+            var loupeRight = geometry.left + geometry.size;
+            var loupeCenterX = loupeLeft + geometry.size / 2;
+            var plotCenterX = (plotLeft + plotRight) / 2;
+            var spaceLeft = (loupeLeft - pillGap) - innerLeft;
+            var spaceRight = innerRight - (loupeRight + pillGap);
+            var preferLeftSide = loupeCenterX >= plotCenterX;
+            var useLeftSide = preferLeftSide;
+            if (useLeftSide && spaceLeft < pillWidth && spaceRight > spaceLeft) {
+              useLeftSide = false;
+            } else if (!useLeftSide && spaceRight < pillWidth && spaceLeft > spaceRight) {
+              useLeftSide = true;
+            }
+            var sideSpace = useLeftSide ? spaceLeft : spaceRight;
+            if (sideSpace >= 80 && sideSpace < pillWidth) {
+              var constrainedMaxWidth = Math.max(80, Math.floor(sideSpace));
+              pill.style.maxWidth = constrainedMaxWidth + 'px';
+              pillWidth = Math.min(constrainedMaxWidth, pill.offsetWidth || constrainedMaxWidth);
+              pillHeight = pill.offsetHeight || pillHeight;
+              maxPillLeft = Math.max(innerLeft, innerRight - pillWidth);
+              maxPillTop = Math.max(innerTop, innerBottom - pillHeight);
+            }
+            pillLeft = useLeftSide
+              ? clampTradeLineMagnifierValue(loupeLeft - pillGap - pillWidth, innerLeft, maxPillLeft)
+              : clampTradeLineMagnifierValue(loupeRight + pillGap, innerLeft, maxPillLeft);
+            var minPillTop = innerTop;
+            var topMidY = minPillTop + pillHeight / 2;
+            var bottomMidY = maxPillTop + pillHeight / 2;
+            var distTopClear = Math.min(Math.abs(topMidY - fingerY), Math.abs(topMidY - rawLineY));
+            var distBottomClear = Math.min(Math.abs(bottomMidY - fingerY), Math.abs(bottomMidY - rawLineY));
+            if (sideSpace < 80) {
+              var loupeTop = geometry.top;
+              var loupeBottom = geometry.top + geometry.size;
+              var getLoupeVerticalClearance = function(topY) {
+                var bottomY = topY + pillHeight;
+                if (bottomY <= loupeTop) return loupeTop - bottomY;
+                if (topY >= loupeBottom) return topY - loupeBottom;
+                return -(Math.min(bottomY, loupeBottom) - Math.max(topY, loupeTop));
+              };
+              var topLoupeClear = getLoupeVerticalClearance(minPillTop);
+              var bottomLoupeClear = getLoupeVerticalClearance(maxPillTop);
+              if (topLoupeClear !== bottomLoupeClear) {
+                pillTop = bottomLoupeClear > topLoupeClear ? maxPillTop : minPillTop;
+              } else {
+                pillTop = distTopClear >= distBottomClear ? minPillTop : maxPillTop;
+              }
+            } else {
+              pillTop = distTopClear >= distBottomClear ? minPillTop : maxPillTop;
+            }
+          }
+        }
+        pillLeft = clampTradeLineMagnifierValue(pillLeft, innerLeft, maxPillLeft);
+        pillTop = clampTradeLineMagnifierValue(pillTop, innerTop, maxPillTop);
         pill.style.transform = 'translate3d(' + Math.round(pillLeft) + 'px,' + Math.round(pillTop) + 'px,0)';
       }
 
@@ -15437,11 +15717,38 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         if (!chartRect || !(chartRect.width > 0) || !(chartRect.height > 0)) return;
         var paneMetrics = resolvePrimaryPaneMetrics();
         var plotLeftOffset = Math.max(0, Math.round(paneMetrics && paneMetrics.leftAxisWidth ? paneMetrics.leftAxisWidth : 0));
-        var plotRightOffset = Math.min(
-          chartRect.width,
-          plotLeftOffset + Math.round(paneMetrics && paneMetrics.paneWidth ? paneMetrics.paneWidth : chartRect.width - plotLeftOffset)
+        var reportedRightAxisWidth = Math.max(0, Math.round(paneMetrics && paneMetrics.rightAxisWidth ? paneMetrics.rightAxisWidth : 0));
+        var safeRightAxisWidth = Math.min(
+          Math.max(0, chartRect.width - plotLeftOffset),
+          Math.max(reportedRightAxisWidth, ${CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH})
+        );
+        var maxPlotRightOffset = Math.max(plotLeftOffset, Math.round(chartRect.width - safeRightAxisWidth));
+        var reportedPaneWidth =
+          paneMetrics && typeof paneMetrics.paneWidth === 'number' && isFinite(paneMetrics.paneWidth) && paneMetrics.paneWidth > 0
+            ? Math.round(paneMetrics.paneWidth)
+            : (chartRect.width - plotLeftOffset - safeRightAxisWidth);
+        var plotRightOffset = Math.max(
+          plotLeftOffset,
+          Math.min(maxPlotRightOffset, plotLeftOffset + reportedPaneWidth)
         );
         var plotRightScreen = chartRect.left + plotRightOffset;
+        var timeScaleApiForMagnifier =
+          chart && typeof chart.timeScale === 'function' ? chart.timeScale() : null;
+        var reportedTimeScaleHeight =
+          timeScaleApiForMagnifier && typeof timeScaleApiForMagnifier.height === 'function'
+            ? Math.max(0, Math.round(timeScaleApiForMagnifier.height() || 0))
+            : 0;
+        var reportedPaneHeight =
+          paneMetrics && typeof paneMetrics.paneHeight === 'number' && isFinite(paneMetrics.paneHeight) && paneMetrics.paneHeight > 0
+            ? Math.round(paneMetrics.paneHeight)
+            : 0;
+        var plotBottomOffset = reportedPaneHeight > 0
+          ? Math.min(chartRect.height, reportedPaneHeight)
+          : Math.max(0, Math.round(chartRect.height - reportedTimeScaleHeight));
+        if (reportedTimeScaleHeight > 0) {
+          plotBottomOffset = Math.min(plotBottomOffset, Math.max(0, Math.round(chartRect.height - reportedTimeScaleHeight)));
+        }
+        var plotBottomScreen = chartRect.top + plotBottomOffset;
         _tradeLineMagnifierChartRect = {
           left: chartRect.left,
           top: chartRect.top,
@@ -15451,6 +15758,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           height: chartRect.height,
           plotLeftScreen: chartRect.left + plotLeftOffset,
           plotRightScreen: plotRightScreen,
+          plotBottomScreen: plotBottomScreen,
         };
         var canvases = chartElement.querySelectorAll('canvas');
         for (var canvasIndex = 0; canvasIndex < canvases.length; canvasIndex++) {
@@ -15479,12 +15787,16 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           if (plotRightScreen > chartRect.left && sourceRect.left >= plotRightScreen - 2) {
             continue;
           }
+          // Never sample the bottom time-axis canvas into the circular loupe.
+          if (plotBottomScreen > chartRect.top && sourceRect.top >= plotBottomScreen - 2) {
+            continue;
+          }
           _tradeLineMagnifierSourceCanvases.push({
             canvas: sourceCanvas,
             left: sourceRect.left,
             top: sourceRect.top,
             right: plotRightScreen > chartRect.left ? Math.min(sourceRect.right, plotRightScreen) : sourceRect.right,
-            bottom: sourceRect.bottom,
+            bottom: plotBottomScreen > chartRect.top ? Math.min(sourceRect.bottom, plotBottomScreen) : sourceRect.bottom,
             scaleX: sourceCanvas.width / sourceRect.width,
             scaleY: sourceCanvas.height / sourceRect.height,
           });
@@ -15509,9 +15821,8 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             ? getCachedHostViewportHeight(layer)
             : (layer.clientHeight || 0)
         );
-        var size = TRADE_LINE_MAGNIFIER_SIZE;
         var padding = TRADE_LINE_MAGNIFIER_EDGE_PADDING;
-        if (chartWidth < size + padding * 2 || chartHeight < size + padding * 2) return null;
+        if (chartWidth < padding * 2 + 40 || chartHeight < padding * 2 + 28) return null;
 
         var metrics = resolvePrimaryPaneMetrics();
         var plotLeft = clampTradeLineMagnifierValue(
@@ -15519,33 +15830,64 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           0,
           chartWidth
         );
+        var reportedRightAxisWidth = Math.max(0, Math.round(metrics && metrics.rightAxisWidth ? metrics.rightAxisWidth : 0));
+        var safeRightAxisWidth = Math.min(
+          Math.max(0, chartWidth - plotLeft),
+          Math.max(reportedRightAxisWidth, ${CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH})
+        );
+        var maxPlotRight = Math.max(plotLeft, chartWidth - safeRightAxisWidth);
+        var reportedPaneWidth =
+          metrics && typeof metrics.paneWidth === 'number' && isFinite(metrics.paneWidth) && metrics.paneWidth > 0
+            ? Math.round(metrics.paneWidth)
+            : (chartWidth - plotLeft - safeRightAxisWidth);
         var plotRight = clampTradeLineMagnifierValue(
-          plotLeft + Math.round(metrics && metrics.paneWidth ? metrics.paneWidth : chartWidth - plotLeft),
+          plotLeft + reportedPaneWidth,
           plotLeft,
-          chartWidth
+          maxPlotRight
         );
-        var plotTop = clampTradeLineMagnifierValue(
-          Math.round(metrics && metrics.plotTop ? metrics.plotTop : 0),
-          0,
-          chartHeight
-        );
-        var plotBottom = clampTradeLineMagnifierValue(
-          plotTop + Math.round(metrics && metrics.plotHeight ? metrics.plotHeight : chartHeight - plotTop),
-          plotTop,
-          chartHeight
-        );
-        if (plotRight - plotLeft < size + padding * 2) {
-          plotLeft = 0;
-          plotRight = chartWidth;
+        // Use the full pane height above the bottom time scale (not scaleMargins-cropped
+        // plotTop/plotHeight) so the loupe and pill stay aligned across the entire chart pane.
+        var timeScaleApiForGeometry =
+          chart && typeof chart.timeScale === 'function' ? chart.timeScale() : null;
+        var reportedTimeScaleHeight =
+          timeScaleApiForGeometry && typeof timeScaleApiForGeometry.height === 'function'
+            ? Math.max(0, Math.round(timeScaleApiForGeometry.height() || 0))
+            : 0;
+        var reportedPaneHeight =
+          metrics && typeof metrics.paneHeight === 'number' && isFinite(metrics.paneHeight) && metrics.paneHeight > 0
+            ? Math.round(metrics.paneHeight)
+            : 0;
+        var isLayerClippedToPane =
+          typeof layer._rtx5ClipHeight === 'string' &&
+          layer._rtx5ClipHeight !== '' &&
+          layer._rtx5ClipHeight !== 'auto';
+        var plotTop = 0;
+        var plotBottom = reportedPaneHeight > 0
+          ? clampTradeLineMagnifierValue(reportedPaneHeight, 0, chartHeight)
+          : (isLayerClippedToPane
+              ? chartHeight
+              : clampTradeLineMagnifierValue(chartHeight - reportedTimeScaleHeight, 0, chartHeight));
+        if (!isLayerClippedToPane && reportedTimeScaleHeight > 0) {
+          plotBottom = Math.min(plotBottom, Math.max(0, chartHeight - reportedTimeScaleHeight));
         }
-        if (plotBottom - plotTop < size + padding * 2) {
-          plotTop = 0;
-          plotBottom = chartHeight;
-        }
+        var plotWidth = Math.max(0, plotRight - plotLeft);
+        var plotHeight = Math.max(0, plotBottom - plotTop);
+        if (plotWidth < padding * 2 + 40 || plotHeight < padding * 2 + 28) return null;
+
+        var minCompactLoupeSize = 72;
+        var maxFittingLoupeSize = Math.min(
+          TRADE_LINE_MAGNIFIER_SIZE,
+          Math.floor(Math.min(plotWidth, plotHeight) - padding * 2)
+        );
+        var showLoupe = maxFittingLoupeSize >= minCompactLoupeSize;
+        var size = showLoupe ? maxFittingLoupeSize : 0;
 
         var pointerX = typeof activeTradeLineDrag.pointerX === 'number' && isFinite(activeTradeLineDrag.pointerX)
           ? activeTradeLineDrag.pointerX
           : (plotLeft + plotRight) / 2;
+        var pointerY = typeof activeTradeLineDrag.pointerY === 'number' && isFinite(activeTradeLineDrag.pointerY)
+          ? activeTradeLineDrag.pointerY
+          : lineY;
         // Keep the magnified source window strictly inside the candle plot area so
         // the lens never extends into the right price axis or clips price digits.
         var halfSourceSpan = (size / TRADE_LINE_MAGNIFIER_ZOOM) / 2;
@@ -15553,26 +15895,79 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         var maxSampleX = plotRight - halfSourceSpan - 2;
         var sampleX = maxSampleX > minSampleX
           ? clampTradeLineMagnifierValue(pointerX, minSampleX, maxSampleX)
-          : clampTradeLineMagnifierValue(pointerX, plotLeft, plotRight);
-        var sampleY = clampTradeLineMagnifierValue(lineY, plotTop, plotBottom);
-        var minLeft = Math.max(padding, plotLeft + padding);
-        var maxLeft = Math.max(minLeft, Math.min(chartWidth - size - padding, plotRight - size - padding));
-        var minTop = Math.max(padding, plotTop + padding);
-        var maxTop = Math.max(minTop, Math.min(chartHeight - size - padding, plotBottom - size - padding));
+          : (plotLeft + plotRight) / 2;
+        var minSampleY = plotTop + halfSourceSpan;
+        var maxSampleY = plotBottom - halfSourceSpan;
+        var sampleY = maxSampleY > minSampleY
+          ? clampTradeLineMagnifierValue(lineY, minSampleY, maxSampleY)
+          : (plotTop + plotBottom) / 2;
+        if (!showLoupe) {
+          return {
+            showLoupe: false,
+            left: Math.round((plotLeft + plotRight) / 2),
+            top: Math.round((plotTop + plotBottom) / 2),
+            sampleX: sampleX,
+            sampleY: sampleY,
+            lineY: lineY,
+            pointerY: pointerY,
+            size: 0,
+            plotLeft: plotLeft,
+            plotRight: plotRight,
+            plotTop: plotTop,
+            plotBottom: plotBottom,
+          };
+        }
+
+        var minLeft = plotLeft + padding;
+        var maxLeft = Math.max(minLeft, plotRight - size - padding);
+        var minTop = plotTop + padding;
+        var maxTop = Math.max(minTop, plotBottom - size - padding);
 
         var preferredLeft = sampleX + TRADE_LINE_MAGNIFIER_GAP;
         if (preferredLeft + size > plotRight - padding) {
           preferredLeft = sampleX - size - TRADE_LINE_MAGNIFIER_GAP;
         }
-        var preferredTop = sampleY - size - TRADE_LINE_MAGNIFIER_GAP;
-        if (preferredTop < plotTop + padding) {
-          preferredTop = sampleY + TRADE_LINE_MAGNIFIER_GAP;
+        var avoidTopY = Math.min(lineY, pointerY);
+        var avoidBottomY = Math.max(lineY, pointerY);
+        var preferredTop = avoidTopY - size - TRADE_LINE_MAGNIFIER_GAP;
+        var belowCandidateTop = avoidBottomY + TRADE_LINE_MAGNIFIER_GAP;
+        if (preferredTop < minTop) {
+          if (belowCandidateTop <= maxTop) {
+            preferredTop = belowCandidateTop;
+          } else {
+            var topClearance = Math.min(
+              Math.abs((minTop + size / 2) - lineY),
+              Math.abs((minTop + size / 2) - pointerY)
+            );
+            var bottomClearance = Math.min(
+              Math.abs((maxTop + size / 2) - lineY),
+              Math.abs((maxTop + size / 2) - pointerY)
+            );
+            preferredTop = topClearance >= bottomClearance ? minTop : maxTop;
+            var loupeCenterY = preferredTop + size / 2;
+            var overlapsFingerVertically =
+              Math.abs(loupeCenterY - pointerY) < size / 2 + 12 ||
+              Math.abs(loupeCenterY - lineY) < size / 2 + 8;
+            if (overlapsFingerVertically) {
+              var sideGap = TRADE_LINE_MAGNIFIER_GAP + 14;
+              var rightOfFinger = pointerX + sideGap;
+              var leftOfFinger = pointerX - size - sideGap;
+              if (rightOfFinger <= maxLeft) {
+                preferredLeft = rightOfFinger;
+              } else if (leftOfFinger >= minLeft) {
+                preferredLeft = leftOfFinger;
+              }
+            }
+          }
         }
         return {
+          showLoupe: true,
           left: clampTradeLineMagnifierValue(preferredLeft, minLeft, maxLeft),
           top: clampTradeLineMagnifierValue(preferredTop, minTop, maxTop),
           sampleX: sampleX,
           sampleY: sampleY,
+          lineY: lineY,
+          pointerY: pointerY,
           size: size,
           plotLeft: plotLeft,
           plotRight: plotRight,
@@ -15651,6 +16046,15 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         // The active trade guide is DOM-owned, so it is not present in the
         // Lightweight Charts canvases. Paint only that line in the lens;
         // its label/value deliberately remain hidden for the whole drag.
+        var rawLineY =
+          typeof geometry.lineY === 'number' && isFinite(geometry.lineY)
+            ? geometry.lineY
+            : geometry.sampleY;
+        var guideY = clampTradeLineMagnifierValue(
+          cssSize / 2 + (rawLineY - geometry.sampleY) * TRADE_LINE_MAGNIFIER_ZOOM,
+          2,
+          cssSize - 2
+        );
         var guideColor = activeLine.color || '#2962FF';
         var guideWidth = Math.max(2, (Number(activeLine.lineWidth) || 1) * TRADE_LINE_MAGNIFIER_ZOOM);
         var guideStyle = resolveOverlayDomLineBorderStyle(activeLine.lineStyle);
@@ -15658,13 +16062,13 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         context.lineWidth = guideWidth;
         context.strokeStyle = guideColor;
         context.beginPath();
-        context.moveTo(0, cssSize / 2);
-        context.lineTo(cssSize, cssSize / 2);
+        context.moveTo(0, guideY);
+        context.lineTo(cssSize, guideY);
         context.stroke();
         context.setLineDash([]);
         context.fillStyle = guideColor;
         context.beginPath();
-        context.arc(cssSize / 2, cssSize / 2, 3, 0, Math.PI * 2);
+        context.arc(cssSize / 2, guideY, 3, 0, Math.PI * 2);
         context.fill();
         context.restore();
         return true;
@@ -15689,14 +16093,33 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             return;
           }
           var layer = ensureOverlayLabelLayer();
-          var magnifier = ensureTradeLineMagnifier(layer);
           var geometry = resolveTradeLineMagnifierGeometry(layer, lineY);
+          if (!geometry) {
+            hideTradeLineMagnifier();
+            return;
+          }
+          if (!geometry.showLoupe) {
+            if (_tradeLineMagnifier) {
+              _tradeLineMagnifier.style.display = 'none';
+            }
+            if (_tradeLineMagnifierCanvas && (_tradeLineMagnifierCanvas.width !== 0 || _tradeLineMagnifierCanvas.height !== 0)) {
+              try {
+                _tradeLineMagnifierCanvas.width = 0;
+                _tradeLineMagnifierCanvas.height = 0;
+              } catch (_hideCanvasErr) {}
+            }
+            renderTradeLineDragPill(layer, geometry, activeLine);
+            return;
+          }
+          var magnifier = ensureTradeLineMagnifier(layer);
           if (
             !magnifier ||
-            !geometry ||
             !drawTradeLineMagnifierChartContent(_tradeLineMagnifierCanvas, geometry, activeLine)
           ) {
-            hideTradeLineMagnifier();
+            if (_tradeLineMagnifier) {
+              _tradeLineMagnifier.style.display = 'none';
+            }
+            renderTradeLineDragPill(layer, geometry, activeLine);
             return;
           }
           magnifier.style.width = geometry.size + 'px';

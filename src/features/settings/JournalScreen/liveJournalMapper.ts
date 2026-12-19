@@ -338,6 +338,10 @@ export function mapOpenPositionToJournalEntry(position: PositionItem, snapshotAt
   const direction: TradeDirection = position.side === 'sell' ? 'Sell' : 'Buy';
   const stopLoss = position.sl && position.sl > 0 ? position.sl : undefined;
   const takeProfit = position.tp && position.tp > 0 ? position.tp : undefined;
+  // Exclude entry commission already debited from settled balance so open journal
+  // P/L matches canonical floating P/L (`profit + swap`) across Trade surfaces.
+  const commission = Number.isFinite(position.commission) ? (position.commission ?? 0) : 0;
+  const floatingPnl = Number.isFinite(position.pnl) ? position.pnl - commission : 0;
 
   return {
     id: `open-${position.id}-${position.symbol}-${openedAtMs}`,
@@ -353,7 +357,7 @@ export function mapOpenPositionToJournalEntry(position: PositionItem, snapshotAt
     takeProfit,
     exitPrice: position.currentPrice,
     lotSize: position.volume,
-    pnlMoney: position.pnl,
+    pnlMoney: floatingPnl,
     result: 'Open',
     followedPlan: 'Partial',
     disciplineScore: 0,

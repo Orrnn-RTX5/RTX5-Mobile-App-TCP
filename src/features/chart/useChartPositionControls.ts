@@ -46,6 +46,7 @@ import {
 import { formatLivePositionPnl } from '../trade/livePositionMetrics';
 import { getModifyPositionTicketState, subscribeModifyPositionTicket } from '../trade/modifyPositionCoordinator';
 import { normalizeChartOverlaySymbol } from './chartOverlays/symbolUtils';
+import { getRegisteredConversionQuotes } from '../../utils/currencyConversion';
 
 // What the hook needs:
 // - scope: which account, chart data and chart instance the positions belong to
@@ -406,7 +407,7 @@ export function useChartPositionControls(inputs: Inputs) {
         // Share: show a preview of the position (symbol, side, lots, entry price, floating P/L)
         // and let the user share it with another app. No account ids are included.
         if (action === 'share') {
-          const profit = positionProfitDisplay(position, latest.current.quote);
+          const profit = positionProfitDisplay(position, latest.current.quote, Date.now(), latest.current.currency, getRegisteredConversionQuotes());
           const data = `${position.symbol} ${position.side.toUpperCase()} ${formatPositionLots(position.volume, latest.current.volumeBounds.stepVolume)} lots\nEntry ${position.openPrice.toFixed(2)}\nFloating P/L ${profit.estimated ? '≈' : ''}${profit.value === null ? 'Unavailable' : formatLivePositionPnl(profit.value)} ${latest.current.currency || '(currency unavailable)'}`;
 
           // Explicit preview contains display data only, never session/account identifiers.
@@ -481,7 +482,7 @@ export function useChartPositionControls(inputs: Inputs) {
         const addDisabled = tradingReason || volumeError(position.volume, owner.volumeBounds);
 
         // Add the P/L to the title only when it is an estimate (normally it is the server value).
-        const profit = positionProfitDisplay(position, owner.quote);
+        const profit = positionProfitDisplay(position, owner.quote, Date.now(), owner.currency, getRegisteredConversionQuotes());
         const estimateDetails = profit.estimated && profit.value !== null
           ? ` · Estimated P/L ${formatLivePositionPnl(profit.value)} ${owner.currency || '(currency unavailable)'}` : '';
 
@@ -526,7 +527,7 @@ export function useChartPositionControls(inputs: Inputs) {
       useUIState.getState().showChartActionSheet({
         title: `${owner.scope.symbol} · Open positions`, detent: 'adaptive', searchable: true, runActionAfterClose: true,
         actions: group.map(position => {
-          const row = position!; const profit = positionProfitDisplay(row, latest.current.quote);
+          const row = position!; const profit = positionProfitDisplay(row, latest.current.quote, Date.now(), owner.currency, getRegisteredConversionQuotes());
 
           return {
             label: `${row.side.toUpperCase()} ${formatPositionLots(row.volume, owner.volumeBounds.stepVolume)} · ${profit.estimated ? '≈' : ''}${profit.value === null ? '—' : formatLivePositionPnl(profit.value)} ${owner.currency || ''}`,

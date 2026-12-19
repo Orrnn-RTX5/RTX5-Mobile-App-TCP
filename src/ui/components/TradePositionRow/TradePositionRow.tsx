@@ -258,7 +258,7 @@ const TradePositionRowLiveHeader = memo(function TradePositionRowLiveHeader({
 
   // Resolve the canonical live floating Profit/Loss (`profit + swap`, matching Top Header,
   // Equity, Bottom Tab Badge, and backend `CalcEquity`) to display in the top-right of the card.
-  const displayPnl = resolveLivePositionEquityPnl(livePosition, liveQuote);
+  const displayPnl = resolveLivePositionEquityPnl(livePosition, liveQuote, Date.now(), pnlCurrency);
 
   return (
     <View style={[styles.headerRow, plain && styles.headerRowPlain]}>

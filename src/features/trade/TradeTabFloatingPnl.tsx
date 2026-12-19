@@ -30,6 +30,7 @@ import React, { createContext, useContext, useMemo, useRef, useSyncExternalStore
 import { Platform, Text, type StyleProp, type TextStyle } from 'react-native';
 import { useShallow } from 'zustand/shallow';
 import { useAppForeground } from '../../hooks/useAppForeground';
+import { useLiveAccountState } from '../../state/liveAccountState';
 import { usePositionsState } from '../../state/positionsState';
 import { dedupePositionsById } from '../../state/positionsState.helpers';
 import { isRenderablePositionSymbol } from '../../state/positionsMapper';
@@ -78,6 +79,8 @@ export function useTradeTabFloatingPnlValue(): number | null {
   );
 
   const resolvedLogin = useResolvedTradingLogin();
+  const liveAccountCurrency = useLiveAccountState((state) => state.currency);
+  const accountCurrency = liveAccountCurrency || (tradeScreenHeadline.active ? tradeScreenHeadline.currency : undefined);
 
   // Filter out non-renderable placeholders and deduplicate tickets before computing live P/L.
   const renderablePositions = useMemo(
@@ -98,14 +101,6 @@ export function useTradeTabFloatingPnlValue(): number | null {
     immediateQuoteUntilRef.current = Date.now() + TAB_PNL_QUOTE_COMMIT_INTERVAL_MS;
   }
 
-  const immediateFloating = useMemo(() => {
-    if (renderablePositions.length === 0) return null;
-    return renderablePositions.reduce(
-      (sum, position) => sum + resolveLivePositionEquityPnl(position, getLatestLiveSymbolQuote(position.symbol)),
-      0,
-    );
-  }, [positionsStructureKey, renderablePositions]);
-
   // Subscribe to the throttled live account summary only while foregrounded with open positions
   // AND NOT currently mirroring the active Trade screen's own live subscription.
   const account = useTradeLiveAccountSummary({
@@ -115,6 +110,16 @@ export function useTradeTabFloatingPnlValue(): number | null {
     active: appForeground && renderablePositions.length > 0 && !mirrorActiveTradeScreen,
     quoteCommitIntervalMs: TAB_PNL_QUOTE_COMMIT_INTERVAL_MS,
   });
+
+  const resolvedAccountCurrency = accountCurrency || account.currency || undefined;
+  const immediateFloating = useMemo(() => {
+    if (renderablePositions.length === 0) return null;
+    const now = Date.now();
+    return renderablePositions.reduce(
+      (sum, position) => sum + resolveLivePositionEquityPnl(position, getLatestLiveSymbolQuote(position.symbol), now, resolvedAccountCurrency),
+      0,
+    );
+  }, [positionsStructureKey, renderablePositions, resolvedAccountCurrency]);
 
   if (renderablePositions.length === 0) {
     return null;

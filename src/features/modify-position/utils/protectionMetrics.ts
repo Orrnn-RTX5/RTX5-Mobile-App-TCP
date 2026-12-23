@@ -8,6 +8,7 @@ import {
   priceToPoints,
   roundLevelOutwardToTick,
 } from './protectionMath';
+import { inferSymbolContractSize } from '../../../utils/currencyConversion';
 
 // Quick preset distances offered in the sheet, measured in pips.
 export const PROTECTION_PRESET_PIPS = [10, 25, 50, 100] as const;
@@ -112,7 +113,13 @@ export function computeProtectionImpact(params: {
   if (tickSize && tickSize > 0 && tickValue && tickValue > 0 && volume > 0) {
     estAmount = (signedDiff / tickSize) * tickValue * volume;
   } else if (contractSize && contractSize > 0 && volume > 0) {
-    const quoteAmount = signedDiff * contractSize * volume;
+    // Crypto safety: a generic backend default (100 / 100000) must never be
+    // trusted for BTC/ETH-style symbols — inferSymbolContractSize clamps
+    // explicit crypto sizes > 1 coin down to 1 coin per lot.
+    const effectiveContractSize = symbol
+      ? inferSymbolContractSize(symbol, contractSize)
+      : contractSize;
+    const quoteAmount = signedDiff * effectiveContractSize * volume;
     const isJpyQuoted = symbol?.toUpperCase().endsWith('JPY') && refPrice > 0;
     estAmount = isJpyQuoted ? quoteAmount / refPrice : quoteAmount;
   }

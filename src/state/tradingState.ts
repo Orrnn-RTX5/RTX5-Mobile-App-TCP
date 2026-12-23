@@ -153,7 +153,10 @@ let tradingBurstCoalescer: BurstCoalescedSubscribeController | null = null;
 
 // UI: Global reactive market-data store consumed by Quotes, Chart, and Trade screens.
 export const useTradingState = create<TradingState>((set, _get, api) => (
-  tradingBurstCoalescer = installBurstCoalescedSubscribe(api, { fallbackMs: 50, minNotifyIntervalMs: 0 }),
+  // Conserving/low-RAM devices get steady-state notify coalescing (50ms) so a
+  // burst of direct quote writes cannot re-render every subscriber per tick;
+  // standard/high-RAM devices keep zero added latency (minNotifyIntervalMs: 0).
+  tradingBurstCoalescer = installBurstCoalescedSubscribe(api, { fallbackMs: 50, minNotifyIntervalMs: shouldConserveDeviceMemory() ? 50 : 0 }),
   {
     quotes: {},
     tickCount: 0,

@@ -237,12 +237,12 @@ test('iOS and Android Sidebar, Settings, Order Ticket, and Quote Info routes use
   assert.match(sidebarDrawer, /if \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\) \{\s*navigateIosSidebarRoute\(route\);/);
   assert.match(
     sidebarDrawer,
-    /const destination = resolveSidebarHostDestination\(route\);\s*if \(destination\) \{[\s\S]*?const nativeStackRoute = SIDEBAR_NATIVE_STACK_ROUTES\[destination\];[\s\S]*?hideSidebarDestination\(\);\s*slideOutForIosNavigation\(\);[\s\S]*?router\.replace\(pushTarget as any\);[\s\S]*?router\.push\(pushTarget as any\);/,
+    /const destination = resolveSidebarHostDestination\(route\);\s*if \(destination\) \{[\s\S]*?const nativeStackRoute = SIDEBAR_NATIVE_STACK_ROUTES\[destination\];[\s\S]*?hideSidebarDestination\(\);\s*slideOutForIosNavigation\(\);[\s\S]*?(?:safeRouterReplace\(router,\s*|router\.replace\()pushTarget as any\);[\s\S]*?(?:safeRouterPush\(router,\s*|router\.push\()pushTarget as any\);/,
   );
   assert.match(sidebarDrawer, /const slideOutForIosNavigation = useCallback/);
   assert.match(
     sidebarDrawer,
-    /const drawerSwipeGesture = useMemo\(\(\) => \{\s*return Gesture\.Pan\(\)\s*\.enabled\(interactive && \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\)\)/,
+    /const drawerSwipeGesture = useMemo\(\(\) => \{\s*return Gesture\.Pan\(\)\s*\.enabled\(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\)/,
   );
   assert.match(sidebarDrawer, /<GestureDetector gesture=\{drawerSwipeGesture\}>/);
   assert.doesNotMatch(sidebarDrawer, /iosDrawerPanResponder|PanResponder\.create/);
@@ -258,13 +258,13 @@ test('iOS and Android Sidebar, Settings, Order Ticket, and Quote Info routes use
   assert.match(settingsScreen, /const isNativeMobileStack = Platform\.OS === 'ios' \|\| Platform\.OS === 'android';/);
   assert.match(settingsScreen, /const hostedDestination = isNativeMobileStack\s*\?\s*undefined/);
   assert.match(settingsScreen, /navigateMountedSidebarTab\('\/chart'\)/);
-  assert.match(settingsScreen, /router\.navigate\('\/\(tabs\)\/chart'\)/);
-  assert.doesNotMatch(settingsScreen, /router\.push\('\/chart\/settings'\)/);
-  assert.match(settingsScreen, /router\.push\(\{ pathname: '\/settings\/contact-developer' \}\)/);
+  assert.match(settingsScreen, /(?:safeRouterNavigate\(router,\s*|router\.navigate\()'\/\(tabs\)\/chart'\)/);
+  assert.doesNotMatch(settingsScreen, /(?:safeRouterPush\(router,\s*|router\.push\()'\/chart\/settings'\)/);
+  assert.match(settingsScreen, /(?:safeRouterPush\(router,\s*|router\.push\()\{ pathname: '\/settings\/contact-developer' \}\)/);
   assert.match(aboutScreen, /resolveLegalUrl\(getConfiguredPrivacyPolicyUrl\(\), RTX5_PRIVACY_POLICY_URL\)/);
   assert.match(aboutScreen, /Linking\.openURL\(privacyPolicyUrl\)/);
   assert.match(newsScreen, /BackHandler\.addEventListener\('hardwareBackPress'/);
-  assert.match(chartSettings, /if \(!hosted && \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\)\) \{\s*router\.push\(IOS_CHART_CONFIG_ROUTES\[destination\] as any\)/);
+  assert.match(chartSettings, /if \(!hosted && \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\)\) \{\s*(?:safeRouterPush\(router,\s*|router\.push\()IOS_CHART_CONFIG_ROUTES\[destination\] as any\)/);
   assert.match(brokersScreen, /if \(!returnToHostedAccounts && \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\)\) \{\s*safeRouterBack\(routerInstance, '\/\(tabs\)\/quotes'\);/);
   assert.match(backButton, /name=\{Platform\.OS === 'ios' \? 'chevron-back' : 'arrow-back'\}/);
 
@@ -278,5 +278,5 @@ test('iOS and Android Sidebar, Settings, Order Ticket, and Quote Info routes use
   assert.match(orderTicket, /if \(!isScreenFocused && !isNativeMobileOrderTicket\) \{\s*return null;\s*\}/);
   assert.match(orderTicket, /let cachedDarkOrderTicketStyles:/);
   assert.match(orderTicket, /if \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\) \{\s*safeRouterBack\(router, originHref\);\s*return;\s*\}/);
-  assert.match(quotesScreen, /if \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\) \{[\s\S]{0,360}router\.push\(\{ pathname: '\/trade\/order-ticket', params: \{ symbol: sym, origin: 'quotes' \} \}\)/);
+  assert.match(quotesScreen, /if \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\) \{[\s\S]{0,360}(?:safeRouterPush\(router,\s*|router\.push\()\{ pathname: '\/trade\/order-ticket', params: \{ symbol: sym, origin: 'quotes' \} \}\)/);
 });

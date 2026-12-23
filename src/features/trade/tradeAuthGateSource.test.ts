@@ -46,7 +46,8 @@ test('all guest trading entry points share one root authentication modal', () =>
     assert.match(modal, /animationType="none"/, 'every auth stage must use one stable instant native presentation');
   }
 
-  assert.match(host, /<Modal visible=\{brokerPickerVisible \|\| visible && \(Boolean\(context\) \|\| flow.screen === 'select-broker'\)\} animationType="none" onRequestClose=\{brokerPickerVisible \? closeBrokerPicker : close\}/);
+  assert.match(host, /<Modal visible=\{brokerPickerVisible \|\| visible && \(Boolean\(context\) \|\| flow.screen === 'select-broker'\)\} animationType="none" onRequestClose=\{handleModalRequestClose\}/);
+  assert.match(host, /const handleModalRequestClose = useCallback\(\(\) => \{[\s\S]*if \(brokerPickerVisible\) \{[\s\S]*closeBrokerPicker\(\);[\s\S]*dismissTopmostOpenActionSheet[\s\S]*close\(\);/);
   assert.match(host, /The order will not be sent automatically/);
 });
 

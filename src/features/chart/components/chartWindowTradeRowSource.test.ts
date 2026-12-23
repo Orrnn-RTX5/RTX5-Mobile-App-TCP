@@ -73,8 +73,8 @@ test('secondary trade execution has a fail-closed tap-time pane ownership gate',
   assert.match(tradeHandlerSource, /reason: isSymbolExecutionOwner \? 'stale-chart-window' : 'stale-symbol'/);
 });
 
-// Rule: in a narrow pane the lot box is 82 wide and the + / - buttons and the icon box are 22
-// wide, so the lot value in the middle stays readable.
+// Rule: in a narrow pane the lot box is 82 wide with no side chevrons so the
+// centered lot value stays clean and readable.
 test('compact chart-window lot controls preserve a readable center value', () => {
   const stylesSource = readFileSync(
     path.join(componentDirectory, 'ChartTradeButtonsFeature', 'styles.ts'),
@@ -82,8 +82,6 @@ test('compact chart-window lot controls preserve a readable center value', () =>
   );
 
   assert.match(stylesSource, /actionLotSlotCompact:\s*\{[\s\S]*width: 82/);
-  assert.match(stylesSource, /actionLotAdjustButtonCompact:\s*\{[\s\S]*width: 22/);
-  assert.match(stylesSource, /actionLotCommittedIconBoxCompact:\s*\{[\s\S]*width: 22/);
-  assert.match(tradeButtonsSource, /compactPane && baseStyles\.actionLotAdjustButtonCompact/);
-  assert.match(tradeButtonsSource, /compactPane && baseStyles\.actionLotCommittedIconBoxCompact/);
+  assert.match(tradeButtonsSource, /compactPane && baseStyles\.actionLotSlotCompact/);
+  assert.doesNotMatch(tradeButtonsSource, /name="chevron-up"|name="chevron-down"/);
 });

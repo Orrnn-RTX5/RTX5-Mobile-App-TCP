@@ -351,9 +351,14 @@ test('tab bar and retained scenes share one deterministic visible route', () => 
   assert.match(sceneLayerSource, /<View[\s\S]*visualFocused \? styles\.sceneLayerVisible : styles\.sceneLayerHidden/);
   assert.doesNotMatch(sceneLayerSource, /Animated\.View|useAnimatedStyle|useAnimatedProps|animatedStyle|animatedProps/);
   assert.match(navigatorSource, /pointerEvents=\{visualFocused \? 'auto' : 'none'\}/);
-  assert.match(navigatorSource, /sceneLayerVisible: \{\s*opacity: 1,\s*zIndex: 1,\s*\}/);
-  assert.match(navigatorSource, /sceneLayerOptimistic: \{\s*zIndex: 2,\s*\}/);
-  assert.match(navigatorSource, /sceneLayerHidden: \{\s*opacity: 0,\s*zIndex: 0,\s*\}/);
+  assert.match(navigatorSource, /sceneLayerVisible: \{\s*opacity: 1,\s*\}/);
+  assert.match(navigatorSource, /sceneLayerOptimistic: \{\s*opacity: 1,\s*\}/);
+  assert.match(navigatorSource, /sceneLayerHidden: \{\s*opacity: 0,\s*\}/);
+  assert.doesNotMatch(
+    navigatorSource.slice(navigatorSource.indexOf('sceneLayerVisible:'), navigatorSource.indexOf('fastBottomTabBar:')),
+    /zIndex:/,
+    'SceneLayer visibility styles must not mutate zIndex (avoids Fabric ViewGroup REMOVE/INSERT WebView detach churn)',
+  );
   assert.doesNotMatch(navigatorSource, /fastTabVisualIndex|getFastTabRouteIndex|from 'react-native-reanimated'/);
   assert.match(navigatorSource, /\|\| previous\.visualFocused !== next\.visualFocused/);
 });

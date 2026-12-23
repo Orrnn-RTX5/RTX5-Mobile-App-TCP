@@ -466,6 +466,16 @@ function ChartTapRadialMenuComponent({
   // Shown = the chart screen says open, and hideNow has not already hidden this same open.
   const visible = visibleProp && anchor !== nativeHiddenAnchor;
 
+  // Timeframe label turns are only needed once the menu has opened at least
+  // once. Before the first open the items stay mounted (so the native layer
+  // is still reused instantly) but skip their rotate transforms, which avoids
+  // a burst of native transform work during the chart's first mount.
+  const [hasOpenedOnce, setHasOpenedOnce] = React.useState(visible);
+  if (visible && !hasOpenedOnce) {
+    setHasOpenedOnce(true);
+  }
+  const applyItemTransforms = visible || hasOpenedOnce;
+
   // Link to the full-size layer, so hideNow can hide it directly.
   const layerRef = React.useRef<View>(null);
 
@@ -915,12 +925,16 @@ function ChartTapRadialMenuComponent({
       resetIosOpenSession();
       nativeLayerHiddenRef.current = false;
       cancelHiddenResetFrame();
-      layerRef.current?.setNativeProps({
-        style: [styles.layer, styles.layerHidden],
-        pointerEvents: 'none',
-        accessibilityElementsHidden: true,
-        importantForAccessibility: 'no-hide-descendants',
-      });
+      // Closed and already hidden: skip the native write entirely so entering
+      // the background never commits a Fabric update for an unseen menu.
+      if (hadOpen) {
+        layerRef.current?.setNativeProps({
+          style: [styles.layer, styles.layerHidden],
+          pointerEvents: 'none',
+          accessibilityElementsHidden: true,
+          importantForAccessibility: 'no-hide-descendants',
+        });
+      }
       if (hadOpen) {
         onDismiss();
       }
@@ -1222,10 +1236,10 @@ function ChartTapRadialMenuComponent({
                   style={[
                     styles.timeframeItem,
                     position,
-                    {
-                      width: item.width,
-                      transform: [{ rotate: getRadialTextRotation(item.angle) }],
-                    },
+                    { width: item.width },
+                    applyItemTransforms
+                      ? { transform: [{ rotate: getRadialTextRotation(item.angle) }] }
+                      : null,
                   ]}
                 >
                   {/* The timeframe name. */}

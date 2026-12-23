@@ -1019,6 +1019,12 @@ export function resetBinaryOrderFastLaneSocket(): void {
   persistentOrderSocket = null;
   clearPersistentConnectTimer(current);
   current.syncedAuthToken = null;
+  if (current.ws) {
+    current.ws.onopen = null;
+    current.ws.onmessage = null;
+    current.ws.onerror = null;
+    current.ws.onclose = null;
+  }
   try {
     current.ws?.close();
   } catch {

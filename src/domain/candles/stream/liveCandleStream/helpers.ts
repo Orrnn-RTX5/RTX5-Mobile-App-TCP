@@ -174,6 +174,33 @@ export const hasLiveEdgeHistoryGap = (
   return firstLiveBucketTime > getExpectedNextCandleTime(historyLastTime, timeframe);
 };
 
+/**
+ * Tells whether a cached history seed has gone stale: its newest bar is more
+ * than two timeframe buckets behind the current time.
+ *
+ * A stale seed may still paint instantly while fresh REST history loads, but
+ * it must never suppress that fresh fetch. The manager uses this check on the
+ * prefetch-join, re-subscribe, and socket-reconnect paths so an old cached
+ * series cannot strand the chart with a permanent blank gap.
+ */
+export const isStaleHistorySeed = (
+  candles: readonly Candle[],
+  timeframe: string,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+): boolean => {
+  const last = candles[candles.length - 1];
+  if (!last || !Number.isFinite(last.time) || !Number.isFinite(nowSeconds)) {
+    return false;
+  }
+
+  let allowed = last.time;
+  for (let index = 0; index < 2; index += 1) {
+    allowed = getExpectedNextCandleTime(allowed, timeframe);
+  }
+
+  return nowSeconds > allowed;
+};
+
 // Splits a cached candle array into closed vs. forming bars and returns the
 // timestamp of the newest closed bar (or `null` if no closed bar exists yet).
 export const computeClosedHistoryLastTime = (

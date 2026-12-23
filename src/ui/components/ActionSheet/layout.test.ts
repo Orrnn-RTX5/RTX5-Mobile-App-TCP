@@ -716,7 +716,7 @@ test('android instant sheets keep final-frame opening while MT5 sheets snap the 
   assert.match(source, /if \(!visible\)[\s\S]*activeDeferOffscreenActions[\s\S]*scrollToOffset\(\{ offset: 0, animated: false \}\)[\s\S]*activeSearchable && query\.length > 0[\s\S]*setQuery\(''\)/);
   assert.match(source, /if \(activeDeferOffscreenActions\)[\s\S]*actionListRef\.current\?\.scrollToOffset\(\{ offset: 0, animated: false \}\)[\s\S]*return true/);
   assert.match(source, /onChangeText=\{handleSearchQueryChange\}/);
-  assert.match(source, /removeClippedSubviews=\{[\s\S]*Platform\.OS === 'android'[\s\S]*&& !activeDeferOffscreenActions[\s\S]*&& !hasVariableActionRowHeights/);
+  assert.match(source, /removeClippedSubviews=\{false\}/);
   assert.match(source, /isMt5StylePresentation \? styles\.overlayMt5Plain : null/);
   assert.match(source, /const overlayLayerOpen = isMt5StylePresentation[\s\S]*activeEntryMotion === 'mt5Slide'[\s\S]*mt5ConfigSwapHostParkedRef\.current \|\| hostHiddenImperativelyRef\.current[\s\S]*opacity: overlayLayerOpen \? 1 : 0/);
   assert.match(source, /backdropTintStyle[\s\S]*mt5BackdropAnimatedStyle/);

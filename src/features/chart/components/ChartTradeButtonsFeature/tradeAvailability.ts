@@ -18,6 +18,7 @@ import {
   type QuoteActionAvailability,
 } from '../../../../market/quoteIntegrity';
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../../../../market/quotePolicy';
+import { normalizeSymbol } from '../../../../domain/symbols';
 
 /**
  * Input for the disabled check: is this the chart's current symbol, did the user accept one-click
@@ -27,6 +28,13 @@ export type ChartTradeActionAvailabilityInput = Readonly<{
   isCurrentChartSymbol: boolean;
   oneClickAccepted: boolean;
   quoteActionAllowed: boolean;
+
+  // True when the chart session is confirmed closed (quotes/market closed).
+  isMarketClosed?: boolean;
+
+  // Backend `trade_open` flag: `false` means order execution is closed even
+  // if quotes are still streaming (for example after-hours).
+  tradeOpen?: boolean | null;
 }>;
 
 /**
@@ -96,7 +104,10 @@ export function resolveChartTradeQuoteAvailability({
  * Controls whether Buy/Sell are hard-disabled (no press, dimmed chrome).
  *
  * Direct market orders require a current symbol and an executable quote.
- * The handler rechecks these at tap time before submitting.
+ * The handler rechecks these at tap time before submitting. A confirmed
+ * market-closed session (or `trade_open === false`) also disables the
+ * actions so a tap can never fire a doomed market-closed order; the tap-time
+ * handler guard still emits the clear "Market Closed" reason for races.
  */
 export function resolveChartTradeActionDisabled({
   isCurrentChartSymbol,
@@ -105,7 +116,57 @@ export function resolveChartTradeActionDisabled({
   // Retained for callers using the existing availability input shape.
   oneClickAccepted: _oneClickAccepted,
   quoteActionAllowed,
+  isMarketClosed = false,
+  tradeOpen = null,
 }: ChartTradeActionAvailabilityInput): boolean {
-  // Disabled when the buttons are not for the chart's current symbol or the price is not tradable.
-  return !isCurrentChartSymbol || !quoteActionAllowed;
+  // Disabled when the buttons are not for the chart's current symbol, the
+  // price is not tradable, or the market/trade session is closed.
+  return !isCurrentChartSymbol || !quoteActionAllowed || isMarketClosed || tradeOpen === false;
+}
+
+/**
+ * True when the session evidence confirms trading is closed: the chart
+ * market session is in its closed phase, or the backend says
+ * `trade_open === false`. Unknown evidence fails open (`false`) so a missing
+ * status payload never blocks trading by itself.
+ */
+export function resolveChartTradeMarketClosed(input: {
+  isChartMarketClosed?: boolean | null;
+  tradeOpen?: boolean | null;
+}): boolean {
+  return input.isChartMarketClosed === true || input.tradeOpen === false;
+}
+
+/**
+ * Human "Market is closed for XAUUSD" reason, including the next opening
+ * time when the backend supplied `session_open` (unix seconds, or ms).
+ */
+export function formatChartMarketClosedReason(
+  symbol: string,
+  sessionOpen?: number | null,
+): string {
+  const base = `Market is closed for ${symbol}`;
+  const raw = Number(sessionOpen);
+  if (!Number.isFinite(raw) || raw <= 0) return base;
+  const ms = raw > 1_000_000_000_000 ? raw : raw * 1_000;
+  const when = new Date(ms);
+  if (Number.isNaN(when.getTime())) return base;
+  return `${base}; next opening at ${when.toLocaleString()}`;
+}
+
+/**
+ * True when the user holds at least one open SELL position on `symbol`
+ * (symbol comparison is normalized, side must be exactly "sell").
+ */
+export function hasOpenSellPositionForSymbol(
+  positions: readonly { symbol?: unknown; side?: unknown }[] | null | undefined,
+  symbol: string,
+): boolean {
+  if (!positions || positions.length === 0 || !symbol) return false;
+  const target = normalizeSymbol(symbol);
+  return positions.some(
+    (position) =>
+      String(position?.side ?? '').trim().toLowerCase() === 'sell' &&
+      normalizeSymbol(String(position?.symbol ?? '')) === target,
+  );
 }

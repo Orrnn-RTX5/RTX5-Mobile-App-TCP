@@ -30,6 +30,7 @@ import * as controls from './chartPositionControls';
 import { buildChartMarketOrderPayload } from './chartTradeActions';
 import { formatLivePositionPnl } from '../trade/livePositionMetrics';
 import { parseChartPositionStopDragKey } from './chartOverlays/positionStopDragKeys';
+import { getRegisteredConversionQuotes } from '../../utils/currencyConversion';
 
 // Waits one turn of the event loop so started async work can finish.
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -97,6 +98,7 @@ function harness() {
     '../trade/modifyPositionCoordinator':{getModifyPositionTicketState:()=>({mutationInFlight:false,phase:'idle'}),subscribeModifyPositionTicket:()=>()=>{}},
     './chartOverlays/symbolUtils':{normalizeChartOverlaySymbol:(symbol:string)=>symbol},
     './chartOverlays/positionStopDragKeys':{parseChartPositionStopDragKey},
+    '../../utils/currencyConversion':{getRegisteredConversionQuotes},
     '../bar-replay/liveOrderGuard':{assertLiveOrdersAllowed:()=>{}},
   };
 

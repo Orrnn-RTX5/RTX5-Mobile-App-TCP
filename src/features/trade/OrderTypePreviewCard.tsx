@@ -25,7 +25,7 @@
 
 import { formatBackendPrice } from '../../utils/backendPrice';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { LayoutChangeEvent, PanResponder, StyleSheet, Text, View } from 'react-native';
+import { LayoutChangeEvent, PanResponder, Platform, StyleSheet, Text, View } from 'react-native';
 import Svg, {
   Circle,
   Defs,
@@ -299,12 +299,16 @@ export function OrderTypePreviewCard({
       <View style={styles.canvasWrap}>
         {layoutWidth > 0 ? (
           <Svg width={layoutWidth} height={CHART_HEIGHT}>
-            <Defs>
-              <LinearGradient id='ticketPreviewFill' x1='0' y1='0' x2='0' y2='1'>
-                <Stop offset='0%' stopColor={T.accent} stopOpacity='0.28' />
-                <Stop offset='100%' stopColor={T.accent} stopOpacity='0.02' />
-              </LinearGradient>
-            </Defs>
+            {/* Skip the SVG gradient on Android so frequent tick paints
+                never recreate a native gradient shader; use a solid tint. */}
+            {Platform.OS !== 'android' ? (
+              <Defs>
+                <LinearGradient id='ticketPreviewFill' x1='0' y1='0' x2='0' y2='1'>
+                  <Stop offset='0%' stopColor={T.accent} stopOpacity='0.28' />
+                  <Stop offset='100%' stopColor={T.accent} stopOpacity='0.02' />
+                </LinearGradient>
+              </Defs>
+            ) : null}
 
             {[0.2, 0.5, 0.8].map((ratio) => {
               const y = chartTopY + (chartBottomY - chartTopY) * ratio;
@@ -323,7 +327,13 @@ export function OrderTypePreviewCard({
               );
             })}
 
-            {areaPath ? <Path d={areaPath} fill='url(#ticketPreviewFill)' /> : null}
+            {areaPath ? (
+              Platform.OS === 'android' ? (
+                <Path d={areaPath} fill={T.accent} fillOpacity={0.28} />
+              ) : (
+                <Path d={areaPath} fill='url(#ticketPreviewFill)' />
+              )
+            ) : null}
             {midPath ? <Path d={midPath} stroke={T.accent} strokeWidth='1.2' fill='none' opacity={0.9} /> : null}
             {bidPath ? <Path d={bidPath} stroke={T.trading.sell.primary} strokeWidth='1.4' fill='none' /> : null}
             {askPath ? <Path d={askPath} stroke={T.trading.buy.primary} strokeWidth='1.4' fill='none' /> : null}

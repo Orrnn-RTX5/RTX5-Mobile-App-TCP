@@ -168,8 +168,8 @@ test('historyless CHART_READY and paint acknowledgements stay concealed', () => 
 
   assertSourceContains(
     source,
-    /opacity: hasUsableRetainedChart \|\| retainPreviousChartSurface \? 1 : 0/,
-    'the native WebView must remain fully hidden until that history-backed acknowledgement',
+    /opacity: Platform\.OS === 'android' \? 1 : \(hasUsableRetainedChart \|\| retainPreviousChartSurface \? 1 : 0\)/,
+    'the native WebView must stay at opacity 1 on Android (no 0/1 toggle churn) and hidden on iOS until that history-backed acknowledgement',
   );
 });
 

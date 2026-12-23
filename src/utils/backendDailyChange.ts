@@ -12,11 +12,18 @@
 //     badges to display the 24h/daily percentage change pill.
 // ============================================================================
 
+/** Normalize tiny sub-0.005% negative values that would round to "-0.00%" into +0.00%. */
+export function normalizeBackendDailyChange(value: number): number {
+  return Math.abs(value) < 0.005 ? 0 : value;
+}
+
 /** Presentation only: the percentage itself must be supplied by the backend. */
 export function formatBackendDailyChange(value: unknown, placeholder = '--'): string {
   // Return the UI placeholder ('--') when the backend did not supply a finite number.
   if (typeof value !== 'number' || !Number.isFinite(value)) return placeholder;
 
+  const normalized = normalizeBackendDailyChange(value);
+
   // Format with a leading '+' for non-negative numbers and 2 decimal places followed by '%'.
-  return `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
+  return `${normalized >= 0 ? '+' : ''}${normalized.toFixed(2)}%`;
 }

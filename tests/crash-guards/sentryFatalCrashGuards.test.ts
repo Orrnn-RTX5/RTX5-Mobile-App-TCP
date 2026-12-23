@@ -42,8 +42,8 @@
 // =============================================================================
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
@@ -76,6 +76,8 @@ import {
   isRunningInExpoGo,
 } from '../../src/services/pushNativeAdapter';
 import {
+  applyIosStatusProbeConnectionCloseHeader,
+  isIosStatusProbeHttpUrl,
   isTimedFetchOtaReloadQuiesced,
   setTimedFetchBackgroundSuspended,
   setTimedFetchOtaReloadQuiesced,
@@ -1680,4 +1682,1601 @@ test('Sentry #7907569039: Android background ANR guards defer background storage
     tierSource.slice(iosSyncStart, iosSyncEnd),
     /trySeedObservedNativeBridgeCapabilitiesSync\(rn\);/,
   );
+});
+
+// =============================================================================
+// 16. Sentry #7881172415 — iOS App Hang & Post-Background Status Probe Race
+// =============================================================================
+
+test('Sentry #7881172415: latency probes re-check lifecycle suspension before every status leg, AppProviders suspends on iOS inactive at boot, startup prewarm guards its raw fetch, and the iOS bridge never configures the audio session synchronously on resume', () => {
+  // 1. connectionLatency.ts exports both suspension guards and re-checks them
+  //    inside tryFetchStatus, before the external fallback leg, and at fetch launch.
+  const latency = readSource('src/state/connectionLatency.ts');
+  assert.match(latency, /export function isAppStateSuspendedForLatencyProbe\(\): boolean \{/);
+  assert.match(latency, /return AppState\?\.currentState === 'background' \|\| \(Platform\.OS === 'ios' && AppState\?\.currentState === 'inactive'\);/);
+  assert.match(latency, /export function isLatencyProbeLifecycleSuspended\(\): boolean \{/);
+  assert.match(latency, /isAppStateSuspendedForLatencyProbe\(\)\s*\)\s*;/);
+  assert.match(
+    latency,
+    /const tryFetchStatus = async \(url: string\): Promise<TcpWireStatus \| null> => \{[\s\S]*?if \(isLatencyProbeLifecycleSuspended\(\) \|\| controller\.signal\.aborted\) \{\s*return null;\s*\}/,
+  );
+  assert.match(latency, /const canTryFallback =\s*!isLatencyProbeLifecycleSuspended\(\) &&/);
+  assert.match(
+    latency,
+    /if \(isLatencyProbeLifecycleSuspended\(\)\) \{\s*return;\s*\}\s*const fallbackParsed = await tryFetchStatus\(fallbackStatusUrl\);/,
+  );
+  assert.match(
+    latency,
+    /Final launch check right before the native request:[\s\S]*?if \(isLatencyProbeLifecycleSuspended\(\)\) \{\s*controller\.abort\(\);/,
+  );
+  assert.match(
+    latency,
+    /export function abortInFlightGatewayLatencyProbe\(\): void \{[\s\S]*?stopPolling\(\);/,
+  );
+  assert.match(latency, /probeAbortController\?\.abort\(\);/);
+
+  // 2. AppProviders.tsx treats a cold launch in iOS 'inactive' as initially
+  //    suspended (and mirrors it into the interaction lifecycle).
+  const providers = readSource('src/state/providers/AppProviders.tsx');
+  assert.match(
+    providers,
+    /const initiallySuspended = initialState === 'background' \|\| \(Platform\.OS === 'ios' && initialState === 'inactive'\);[\s\S]*?setTimedFetchBackgroundSuspended\(initiallySuspended\);/,
+  );
+  assert.match(
+    providers,
+    /if \(Platform\.OS === 'ios' && initialState === 'inactive'\) \{[\s\S]*?setActive\?\.\(false, true\);/,
+  );
+
+  // 3. startupIoPrewarm.ts guards its raw loopback fetch with the same
+  //    lifecycle checks at launch and again immediately before fetching.
+  const prewarm = readSource('src/utils/startupIoPrewarm.ts');
+  assert.match(prewarm, /export function isStartupPrewarmLifecycleSuspended\(\): boolean \{/);
+  assert.match(prewarm, /!isStartupPrewarmLifecycleSuspended\(\) &&[\s\S]*?!isTimedFetchBackgroundSuspended\(\) &&/);
+  assert.match(
+    prewarm,
+    /if \(isStartupPrewarmLifecycleSuspended\(\)\) \{\s*return null;\s*\}[\s\S]*?await globalThis\.fetch\(/,
+  );
+  assert.match(prewarm, /export function abortStartupIoPrewarmFetch\(\): void \{/);
+
+  // 4. withRtx5BinaryTcpBridge.js: neither startBridgeOnceIfNeeded nor
+  //    handleForegroundResume may call the synchronous audio-session setup;
+  //    both must go through the async (off-main) variant only.
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  const startStart = bridgePlugin.indexOf("'+ (BOOL)startBridgeOnceIfNeeded {',");
+  const startEnd = bridgePlugin.indexOf("'+ (nullable id)ensureBridgeReady {',", startStart);
+  assert.ok(startStart > 0 && startEnd > startStart);
+  const startBlock = bridgePlugin.slice(startStart, startEnd);
+  assert.match(startBlock, /\[self configureAmbientAudioSessionAsync\];/);
+  assert.doesNotMatch(
+    startBlock,
+    /\[self configureAmbientAudioSession\];/,
+    'startBridgeOnceIfNeeded must never configure the audio session synchronously',
+  );
+
+  const resumeStart = bridgePlugin.indexOf("'+ (void)handleForegroundResume {',");
+  const resumeEnd = bridgePlugin.indexOf("        '@end',", resumeStart);
+  assert.ok(resumeStart > 0 && resumeEnd > resumeStart);
+  const resumeBlock = bridgePlugin.slice(resumeStart, resumeEnd);
+  assert.match(resumeBlock, /\[self configureAmbientAudioSessionAsync\];/);
+  assert.doesNotMatch(
+    resumeBlock,
+    /\[self configureAmbientAudioSession\];/,
+    'handleForegroundResume must never configure the audio session synchronously',
+  );
+});
+
+// =============================================================================
+// 17. Sentry #7909361566 / #7909669362 / #7905619392 — Android Fabric clipping
+//     (85 combined Android events): every production list disables clipped
+//     sub-view removal unconditionally, in src/ and app/ alike.
+// =============================================================================
+
+test('Sentry #7909361566/#7909669362/#7905619392: every production FlatList/Animated.FlatList/SectionList/VirtualizedList in src and app disables clipped-subView removal (no Platform-conditional variants), zero production files pass removeClippedSubviews={true} or a Platform value, all 11 listed list/ScrollView sites pass removeClippedSubviews={false}, and BrokersLaunchShell uses composite broker keys', () => {
+  // 1. The 11 named list/ScrollView sites explicitly pass the prop.
+  const sites: Array<[string, number]> = [
+    ['src/features/quotes/QuotesScreen.tsx', 2],
+    ['src/features/trade/TradeScreen/TradeScreen.tsx', 1],
+    ['src/features/history/HistoryScreen.tsx', 1],
+    ['src/features/mail/MailboxScreen.tsx', 1],
+    ['src/features/news/NewsScreen.tsx', 1],
+    ['src/features/chart/ObjectsScreen/ObjectsHomeView.tsx', 1],
+    ['src/ui/components/ActionSheet/ActionSheet.tsx', 1],
+    ['src/features/settings/BrokersScreen/BrokersScreen.tsx', 1],
+    ['src/features/settings/SettingsScreen/SettingsScreen.tsx', 1],
+    ['src/features/chart/components/ChartTradeFeature.tsx', 1],
+  ];
+  let siteTotal = 0;
+  for (const [relPath, minimum] of sites) {
+    const src = readSource(relPath);
+    const count = (src.match(/removeClippedSubviews=\{false\}/g) ?? []).length;
+    assert.ok(
+      count >= minimum,
+      `${relPath} must pass removeClippedSubviews={false} at least ${minimum} time(s) (got ${count})`,
+    );
+    siteTotal += minimum;
+  }
+  assert.equal(siteTotal, 11, 'The guarded Android list/ScrollView site list must cover all 11 sites');
+
+  // 2. AST sweep: every production list JSX element in src/ AND app/ carries
+  //    removeClippedSubviews={false}; none omit it and none make it
+  //    Platform-conditional. Covers FlatList, Animated.FlatList, SectionList,
+  //    Animated.SectionList, and VirtualizedList so no list variant can slip past.
+  const listTagNames = new Set([
+    'FlatList',
+    'Animated.FlatList',
+    'SectionList',
+    'Animated.SectionList',
+    'VirtualizedList',
+    'Animated.VirtualizedList',
+  ]);
+  const collectTsx = (dir: string, out: string[]): string[] => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        collectTsx(full, out);
+      } else if (entry.isFile() && entry.name.endsWith('.tsx') && !entry.name.includes('.test.')) {
+        out.push(full);
+      }
+    }
+    return out;
+  };
+
+  const collectProdFiles = (dir: string, out: string[]): string[] => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        collectProdFiles(full, out);
+      } else if (
+        entry.isFile() &&
+        /\.(?:ts|tsx|js|jsx)$/.test(entry.name) &&
+        !entry.name.includes('.test.')
+      ) {
+        out.push(full);
+      }
+    }
+    return out;
+  };
+
+  const prodRoots = [
+    resolve(process.cwd(), 'src'),
+    resolve(process.cwd(), 'app'),
+  ];
+  const prodTsxFiles = prodRoots.flatMap((root) => collectTsx(root, []));
+  const prodFiles = prodRoots.flatMap((root) => collectProdFiles(root, []));
+  assert.ok(prodTsxFiles.length > 0, 'Expected production .tsx files under src/ and app/');
+  assert.ok(prodFiles.length > 0, 'Expected production files under src/ and app/');
+
+  const violations: string[] = [];
+  let flatListCount = 0;
+  let animatedFlatListCount = 0;
+  for (const filePath of prodTsxFiles) {
+    const text = readFileSync(filePath, 'utf8');
+    if (!text.includes('FlatList') && !text.includes('SectionList') && !text.includes('VirtualizedList')) continue;
+    const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const visit = (node: ts.Node) => {
+      if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
+        const tagName = node.tagName.getText(sf);
+        if (listTagNames.has(tagName)) {
+          flatListCount += 1;
+          if (tagName === 'Animated.FlatList') animatedFlatListCount += 1;
+          const attr = node.attributes.properties.find(
+            (prop): prop is ts.JsxAttribute =>
+              ts.isJsxAttribute(prop) && prop.name.getText(sf) === 'removeClippedSubviews',
+          );
+          const initializer = attr?.initializer?.getText(sf) ?? '';
+          if (!attr || initializer.replace(/\s+/g, '') !== '{false}') {
+            violations.push(`${filePath}: <${tagName}> without removeClippedSubviews={false} (got "${initializer}")`);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+
+  assert.ok(flatListCount >= 11, `Expected at least 11 production list elements, got ${flatListCount}`);
+  assert.ok(animatedFlatListCount >= 1, `Expected at least one Animated.FlatList element, got ${animatedFlatListCount}`);
+  assert.deepEqual(violations, [], 'Zero production lists (src/ and app/) may omit removeClippedSubviews or pass a Platform-conditional value');
+  assert.doesNotMatch(
+    sites.map(([relPath]) => readSource(relPath)).join('\n'),
+    /removeClippedSubviews=\{[^}]*Platform/,
+    'No guarded site may make removeClippedSubviews conditional on Platform.OS',
+  );
+
+  // 3. Zero production files anywhere in src/ or app/ may enable clipped
+  //    sub-view removal or make it Platform-conditional.
+  const clippedViolations: string[] = [];
+  for (const filePath of prodFiles) {
+    const text = readFileSync(filePath, 'utf8');
+    if (/removeClippedSubviews\s*=\s*\{\s*true\s*\}/.test(text)) {
+      clippedViolations.push(`${filePath}: removeClippedSubviews={true}`);
+    }
+    if (/removeClippedSubviews\s*=\s*\{[^}]*Platform/.test(text)) {
+      clippedViolations.push(`${filePath}: removeClippedSubviews conditional on Platform`);
+    }
+  }
+  assert.deepEqual(
+    clippedViolations,
+    [],
+    'Zero production src/ or app/ files may pass removeClippedSubviews={true} or a Platform-conditional value',
+  );
+
+  // 4. BrokersLaunchShell rows use composite broker+server keys, never a bare
+  //    brokerId key that would collide for the same broker on two servers.
+  const brokersLaunchShell = readSource('src/features/settings/BrokersLaunchShell.tsx');
+  assert.match(
+    brokersLaunchShell,
+    /key=\{`\$\{row\.brokerId\}\|\$\{row\.serverUrl \?\? ''\}`\}/,
+    'BrokersLaunchShell rows must use composite brokerId|serverUrl keys',
+  );
+  assert.doesNotMatch(
+    brokersLaunchShell,
+    /key=\{row\.brokerId\}/,
+    'BrokersLaunchShell must never use bare key={row.brokerId}',
+  );
+});
+
+// =============================================================================
+// 18. Sentry #7905666263 — Android 15 glDeleteTextures SIGSEGV Recurrence
+// =============================================================================
+
+test('Sentry #7905666263: Android WebViews stay mounted at opacity 1 with staggered remounts, chart resize is deduplicated by size+DPR, and the WebView stability patch enforces V3', () => {
+  // 1. TradeSoundHost.tsx retains the mounted Android WebView across idle,
+  //    mute, memoryWarning, and background (silence/reload only), while iOS
+  //    keeps its deferred pendingIdleUnmountRef teardown.
+  const sound = readSource('src/ui/components/TradeSoundHost.tsx');
+  assert.match(
+    sound,
+    /idleUnmountTimerRef\.current = setTimeout\(\(\) => \{[\s\S]*?if \(Platform\.OS === 'android'\) \{[\s\S]*?silenceAndroidAudioWebView\(\);\s*return;\s*\}/,
+  );
+  assert.match(
+    sound,
+    /if \(!tradeSoundsEnabled\) \{[\s\S]*?if \(Platform\.OS === 'android'\) \{\s*silenceAndroidAudioWebView\(\);[\s\S]*?androidAudioStaleRef\.current = true;\s*return;\s*\}/,
+  );
+  const memWarnIdx = sound.indexOf("reason === 'memoryWarning'");
+  assert.ok(memWarnIdx > 0);
+  const memWarnSlice = sound.slice(memWarnIdx, memWarnIdx + 1100);
+  assert.match(memWarnSlice, /if \(Platform\.OS === 'android'\) \{[\s\S]*?androidAudioStaleRef\.current = true;\s*return;\s*\}/);
+  assert.match(memWarnSlice, /if \(Platform\.OS === 'android'\) \{\s*silenceAndroidAudioWebView\(\);\s*androidAudioStaleRef\.current = true;\s*return;\s*\}/);
+  assert.match(memWarnSlice, /if \(mountedRef\.current\) \{\s*pendingIdleUnmountRef\.current = true;\s*\}/);
+  assert.match(
+    sound,
+    /nextState === 'background' && shouldConserveDeviceMemory\(\)\) \{[\s\S]*?if \(Platform\.OS === 'android'\) \{[\s\S]*?androidAudioStaleRef\.current = true;\s*return;\s*\}/,
+  );
+  assert.match(
+    sound,
+    /const scheduleAndroidStaggeredRemount = useCallback\(\(\) => \{[\s\S]*?setMounted\(false\);[\s\S]*?setTimeout\(\(\) => \{[\s\S]*?setGeneration\(\(current\) => current \+ 1\);[\s\S]*?setMounted\(true\);/,
+  );
+  assert.match(sound, /onRenderProcessGone=\{handleProcessTerminated\}/);
+  const procIdx = sound.indexOf('const handleProcessTerminated');
+  assert.ok(procIdx > 0);
+  assert.match(
+    sound.slice(procIdx, procIdx + 1400),
+    /if \(Platform\.OS === 'android'\) \{[\s\S]*?scheduleAndroidStaggeredRemount\(\);\s*return;\s*\}/,
+  );
+
+  // 2. ChartScreen.native.tsx: Android WebView at unconditional opacity 1,
+  //    Android skips the deferred clearCache, foreground Android trims never
+  //    toggle the runtime (the 1x1 collapse pair), and renderer-loss remounts
+  //    are staggered on Android.
+  const chart = readSource('src/features/chart/ChartScreen.native.tsx');
+  assert.match(
+    chart,
+    /opacity: Platform\.OS === 'android' \? 1 : \(hasUsableRetainedChart \|\| retainPreviousChartSurface \? 1 : 0\)/,
+  );
+  assert.match(
+    chart,
+    /if \(aggressive && Platform\.OS !== 'android'\) \{[\s\S]*?clearCache\?\.\(true\)/,
+  );
+  assert.match(
+    chart,
+    /const isAndroidForegroundFocusedTrim =\s*Platform\.OS === 'android' && restoreActiveAfterTrim;/,
+  );
+  assert.match(chart, /aggressive && !isAndroidForegroundFocusedTrim/);
+  assert.match(
+    chart,
+    /const scheduleAndroidStaggeredChartRemount = useCallback\(\(\) => \{[\s\S]*?setRemountingAndroidWebView\(true\);[\s\S]*?setTimeout\(\(\) => \{[\s\S]*?setChartWebViewGeneration\(\(generation\) => generation \+ 1\);[\s\S]*?setRemountingAndroidWebView\(false\);/,
+  );
+  assert.match(
+    chart,
+    /if \(Platform\.OS === 'android'\) \{\s*scheduleAndroidStaggeredChartRemount\(\);\s*\} else \{\s*setChartWebViewGeneration\(\(generation\) => generation \+ 1\);/,
+  );
+
+  // 3. ChartWebViewHtml.ts and LiveChartPreview.native.tsx deduplicate
+  //    chart.resize by (width, height, dpr) and stay 100% ASCII.
+  const chartHtml = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
+  assert.match(
+    chartHtml,
+    /lastAppliedChartWidth !== w \|\| lastAppliedChartHeight !== h \|\| lastAppliedChartDpr !== appliedDpr\) \{\s*chart\.resize\(w, h\);[\s\S]*?lastAppliedChartDpr = appliedDpr;/,
+  );
+  assert.equal(/[^\x00-\x7F]/.test(chartHtml), false, 'ChartWebViewHtml.ts must remain 100% pure ASCII');
+
+  const preview = readSource('src/features/chart/preview/LiveChartPreview.native.tsx');
+  assert.match(
+    preview,
+    /lastAppliedPreviewChartWidth !== width \|\| lastAppliedPreviewChartHeight !== height \|\| lastAppliedPreviewChartDpr !== appliedPreviewDpr\) \{\s*try \{ chart\.resize\(width, height\); \}/,
+  );
+  assert.equal(/[^\x00-\x7F]/.test(preview), false, 'LiveChartPreview.native.tsx must remain 100% pure ASCII');
+
+  // 4. scripts/patch-webview-android-stability.js enforces the V3 contract:
+  //    Choreographer-deferred destroy, onDetachedFromWindow pause hooks, and
+  //    the LAYER_TYPE_NONE clamp for "hardware".
+  const webviewPatch = readSource('scripts/patch-webview-android-stability.js');
+  assert.match(webviewPatch, /const MARKER = 'RTX5-WEBVIEW-ANDROID-STABILITY-V3';/);
+  assert.match(webviewPatch, /protected void onDetachedFromWindow\(\) \{/);
+  assert.match(webviewPatch, /Choreographer\.getInstance\(\)\.postFrameCallback\(new Choreographer\.FrameCallback\(\) \{/);
+  assert.match(webviewPatch, /"hardware" -> View\.LAYER_TYPE_NONE/);
+});
+
+// =============================================================================
+// 19. Sentry #7909489898 — Android 10 Low-Tier ANR After LOW_MEMORY Level 80
+// =============================================================================
+
+test('Sentry #7909489898: memoryWarning trims coalesce behind 4s/15s rate limits, the chart has one coalesced trim entry, low-memory quote flush runs at 120ms, alert-metadata trim persists async, and the Go bridge caps GC at 50% / 24MiB', () => {
+  // 1. memoryPressure.ts coalesces repeated 'memoryWarning' dispatches.
+  const memoryPressure = readSource('src/utils/memoryPressure.ts');
+  assert.match(memoryPressure, /export const MEMORY_WARNING_TRIM_COOLDOWN_MS = 4_000;/);
+  assert.match(
+    memoryPressure,
+    /\} else if \(reason === 'memoryWarning' && !options\?\.force\) \{\s*const now = Date\.now\(\);\s*if \(now - lastMemoryWarningTrimAtMs < MEMORY_WARNING_TRIM_COOLDOWN_MS\) \{\s*return;\s*\}/,
+  );
+
+  // 2. ChartScreen.native.tsx funnels OS memory warnings through the single
+  //    coalesced bus entry (no second direct AppState memoryWarning listener).
+  const chart = readSource('src/features/chart/ChartScreen.native.tsx');
+  assert.match(
+    chart,
+    /if \(reason === 'memoryWarning'\) \{\s*\/\/ Single coalesced entry point for OS memory warnings[\s\S]*?trimIosWebViewMemory\(\);\s*return;\s*\}/,
+  );
+  assert.doesNotMatch(
+    chart,
+    /addEventListener\('memoryWarning'/,
+    'ChartScreen must not register a second direct memoryWarning listener beside the coalesced bus',
+  );
+
+  // 3. flushPipeline.ts uses the 120ms low-memory flush cadence.
+  const flushPipeline = readSource('src/api/ws/quotesSocket/flushPipeline.ts');
+  assert.match(flushPipeline, /const LOW_MEMORY_QUOTE_STORE_FLUSH_INTERVAL_MS = 120;/);
+  assert.match(
+    flushPipeline,
+    /export const resolveNativeQuoteFlushIntervalMs = \([\s\S]*?\? LOW_MEMORY_QUOTE_STORE_FLUSH_INTERVAL_MS/,
+  );
+
+  // 4. priceAlertMetadataStore.ts defers trim persistence to the next macrotask.
+  const alertStore = readSource('src/state/priceAlertMetadataStore.ts');
+  assert.match(
+    alertStore,
+    /registerMemoryPressureListener\(\(reason\) => \{[\s\S]*?setTimeout\(\(\) => \{\s*flushAllPendingBucketWritesNow\(\);\s*\}, 0\);/,
+  );
+  assert.match(
+    alertStore,
+    /setTimeout\(\(\) => \{\s*flushBucketWriteNow\(ns\);\s*\}, 0\);/,
+  );
+
+  // 5. withRtx5BinaryTcpBridge.js rate-limits JS memoryWarning emits to one
+  //    per 15s and fires them from onTrimMemory only at levels 15/80.
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  assert.match(
+    bridgePlugin,
+    /private fun emitJsMemoryWarning\(\) \{[\s\S]*?if \(lastEmitMs != 0L && nowMs - lastEmitMs < 15_000L\) return/,
+  );
+  const pressureGateIdx = bridgePlugin.indexOf('val isTrueMemoryPressure =');
+  assert.ok(pressureGateIdx > 0);
+  const pressureGateSlice = bridgePlugin.slice(pressureGateIdx, pressureGateIdx + 500);
+  assert.match(pressureGateSlice, /TRIM_MEMORY_RUNNING_CRITICAL/);
+  assert.match(pressureGateSlice, /TRIM_MEMORY_COMPLETE/);
+  assert.match(pressureGateSlice, /if \(isTrueMemoryPressure\) \{\s*emitJsMemoryWarning\(\)/);
+  assert.doesNotMatch(
+    pressureGateSlice,
+    /TRIM_MEMORY_RUNNING_LOW|TRIM_MEMORY_BACKGROUND/,
+    'onTrimMemory must never emit a JS memoryWarning at levels 10 (RUNNING_LOW) or 40 (BACKGROUND)',
+  );
+
+  // 6. Go bridge memory caps.
+  const mainGo = readSource('native/rtx5-mobile-bridge/desktop-clients/cmd/rtx5-mobile-bridge/main.go');
+  assert.match(mainGo, /debug\.SetGCPercent\(50\)/);
+  assert.match(mainGo, /debug\.SetMemoryLimit\(24 << 20\)/);
+});
+
+// =============================================================================
+// 20. Sentry #7907627414 — Android 15 ShadowNode Destructor SIGSEGV
+// =============================================================================
+
+test('Sentry #7907627414: chart/keyboard/row/sheet hosts cancel Reanimated shared values on unmount and background, the teardown patch clears pinned shadow roots under the updates lock before runtime reset, and no guarded production file hardcodes device models or OS versions', () => {
+  // 1. AndroidKeyboardInsetHost.tsx cancels every shared value on unmount/background.
+  const keyboardHost = readSource('src/ui/components/AndroidKeyboardInsetHost.tsx');
+  assert.match(
+    keyboardHost,
+    /const cancelAndroidKeyboardAnimations = \(\) => \{[\s\S]*?cancelAnimation\(bottomInsetShared\);[\s\S]*?cancelAnimation\(chartFooterLotTranslateMode\);[\s\S]*?cancelAnimation\(keyboard\.height\);[\s\S]*?cancelAnimation\(keyboard\.state\);/,
+  );
+  assert.match(
+    keyboardHost,
+    /AppState\.addEventListener\('change', \(state\) => \{\s*if \(state === 'background'\) \{\s*cancelAndroidKeyboardAnimations\(\);/,
+  );
+  assert.match(
+    keyboardHost,
+    /return \(\) => \{\s*appStateSub\.remove\(\);\s*cancelAndroidKeyboardAnimations\(\);\s*\};/,
+  );
+
+  // 2. ChartScreen.native.tsx cancels every chart-owned shared value likewise.
+  const chart = readSource('src/features/chart/ChartScreen.native.tsx');
+  assert.match(
+    chart,
+    /const cancelChartSharedAnimations = \(\) => \{[\s\S]*?cancelAnimation\(androidFooterLotFallbackZero\);[\s\S]*?cancelAnimation\(chartTradeSheetTranslateY\);[\s\S]*?cancelAnimation\(iosTradeSheetFooterLiftShared\);/,
+  );
+  assert.match(
+    chart,
+    /AppState\.addEventListener\('change', \(state\) => \{\s*if \(state === 'background'\) \{\s*cancelChartSharedAnimations\(\);/,
+  );
+  assert.match(
+    chart,
+    /return \(\) => \{\s*appStateSub\.remove\(\);\s*cancelChartSharedAnimations\(\);\s*\};/,
+  );
+
+  // 3. TradePositionRow.tsx cancels every row shared value likewise.
+  const tradeRow = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
+  assert.match(
+    tradeRow,
+    /const cancelRowAnimations = \(\) => \{[\s\S]*?cancelAnimation\(translateX\);[\s\S]*?cancelAnimation\(startDragX\);[\s\S]*?cancelAnimation\(actionsWidthShared\);[\s\S]*?cancelAnimation\(overlayOpenShared\);/,
+  );
+  assert.match(
+    tradeRow,
+    /AppState\.addEventListener\('change', \(state\) => \{\s*if \(state === 'background'\) \{\s*cancelRowAnimations\(\);/,
+  );
+  assert.match(
+    tradeRow,
+    /return \(\) => \{\s*appStateSub\.remove\(\);\s*cancelRowAnimations\(\);\s*\};/,
+  );
+
+  // 4. ActionSheet.tsx cancels its MT5 shared values on hide, unmount, and background.
+  const actionSheet = readSource('src/ui/components/ActionSheet/ActionSheet.tsx');
+  assert.match(
+    actionSheet,
+    /const cancelMt5Animations = \(\) => \{[\s\S]*?cancelReanimatedAnimation\(mt5HostOpacity\);[\s\S]*?cancelReanimatedAnimation\(mt5SheetTranslateY\);/,
+  );
+  assert.match(
+    actionSheet,
+    /AppState\.addEventListener\('change', \(state\) => \{\s*if \(state === 'background'\) \{\s*cancelMt5Animations\(\);/,
+  );
+  assert.match(
+    actionSheet,
+    /return \(\) => \{\s*appStateSub\.remove\(\);\s*cancelMt5Animations\(\);\s*\};/,
+  );
+
+  // 5. patch-reanimated-android-teardown.js clears the pinned
+  //    last-mounted shadow roots under the updates-registry lock from
+  //    cleanupSensors(), which NativeProxy::invalidateCpp() runs before
+  //    uiRuntime_.reset().
+  const teardownPatch = readSource('scripts/patch-reanimated-android-teardown.js');
+  assert.match(teardownPatch, /void clearAllLastMountedRoots\(\);/);
+  assert.match(
+    teardownPatch,
+    /void ViewStylesRepository::clearAllLastMountedRoots\(\) \{[\s\S]*?lastMountedRootBySurface_\.clear\(\);/,
+  );
+  const proxyPatchIdx = teardownPatch.indexOf('const after = `void ReanimatedModuleProxy::cleanupSensors() {');
+  assert.ok(proxyPatchIdx > 0);
+  const proxyPatchSlice = teardownPatch.slice(proxyPatchIdx, proxyPatchIdx + 1400);
+  const lockIdx = proxyPatchSlice.indexOf('auto lock = updatesRegistryManager_->lock();');
+  const clearIdx = proxyPatchSlice.indexOf('viewStylesRepository_->clearAllLastMountedRoots();');
+  assert.ok(lockIdx > 0 && clearIdx > lockIdx, 'cleanupSensors() must clear pinned roots under updatesRegistryManager_->lock()');
+
+  const invalidatePatchIdx = teardownPatch.indexOf('const after = `void NativeProxy::invalidateCpp()');
+  assert.ok(invalidatePatchIdx > 0);
+  const invalidateSlice = teardownPatch.slice(invalidatePatchIdx, invalidatePatchIdx + 1200);
+  const sensorsIdx = invalidateSlice.indexOf('reanimatedModuleProxy_->cleanupSensors();');
+  const uiResetIdx = invalidateSlice.indexOf('uiRuntime_.reset();');
+  assert.ok(
+    sensorsIdx > 0 && uiResetIdx > sensorsIdx,
+    'NativeProxy::invalidateCpp() must run cleanupSensors() (which clears pinned roots) before uiRuntime_.reset()',
+  );
+
+  // 6. Zero hardcoded device models or OS versions in the guarded production files.
+  const modelPattern = /\bmoto\s*g\d+|MT6855|Redmi\s*Y3|iPhone\s*13\b|iPhone\s*15\s*Pro|iPhone\s*11\b|iPhone\s*XR|iPhone\s*8\b|D83AP|D431AP|N841AP|D211AP|27\.2\.1|26\.2\.1|26\.5\.2/i;
+  for (const relPath of [
+    'src/state/connectionLatency.ts',
+    'src/state/providers/AppProviders.tsx',
+    'src/utils/startupIoPrewarm.ts',
+    'withRtx5BinaryTcpBridge.js',
+    'src/ui/components/TradeSoundHost.tsx',
+    'src/features/chart/ChartScreen.native.tsx',
+    'src/features/chart/rendering/ChartWebViewHtml.ts',
+    'src/features/chart/preview/LiveChartPreview.native.tsx',
+    'src/utils/memoryPressure.ts',
+    'src/api/ws/quotesSocket/flushPipeline.ts',
+    'src/state/priceAlertMetadataStore.ts',
+    'src/ui/components/AndroidKeyboardInsetHost.tsx',
+    'src/ui/components/TradePositionRow/TradePositionRow.tsx',
+    'src/ui/components/ActionSheet/ActionSheet.tsx',
+    'src/query/account.ts',
+    'scripts/patch-webview-android-stability.js',
+    'scripts/patch-reanimated-android-teardown.js',
+    'native/rtx5-mobile-bridge/desktop-clients/cmd/rtx5-mobile-bridge/main.go',
+  ]) {
+    assert.doesNotMatch(
+      readSource(relPath),
+      modelPattern,
+      `${relPath} must never hardcode a specific device model or OS version`,
+    );
+  }
+});
+
+// =============================================================================
+// 21. Sentry #7901227642 / #7902292591 — libfbjni HybridData teardown + SVG churn
+// =============================================================================
+
+function loadWorkletsTeardownSafetyInNode() {
+  const source = readSource('src/utils/workletsTeardownSafety.ts');
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const modExports: Record<string, unknown> = {};
+  const modObj = { exports: modExports };
+  runInNewContext(transpiled, {
+    exports: modExports,
+    module: modObj,
+    console,
+    require: (specifier: string) => {
+      switch (specifier) {
+        case 'react-native':
+          return { NativeModules: {}, Platform: { OS: 'android' } };
+        case 'expo-application':
+          return { nativeBuildVersion: null };
+        default:
+          throw new Error(`Unexpected require in workletsTeardownSafety VM test: ${specifier}`);
+      }
+    },
+  });
+  return modObj.exports as {
+    MIN_ANDROID_SAFE_WORKLETS_BUILD: number;
+    isAndroidWorkletsTeardownSafe: (options?: {
+      platform?: string;
+      hasWorkletsTeardownSafeCapability?: boolean;
+      nativeBuildVersion?: string | number | null;
+    }) => boolean;
+  };
+}
+
+test('Sentry #7901227642/#7902292591: Android worklets teardown safety matrix gates the keyboard/shake fallbacks, native bridges advertise workletsTeardownSafe, the sensor patch cleans init failures, and per-tick SVG charts use Android solid fills', () => {
+  // 1. Runtime-verify the real workletsTeardownSafety module (loaded in a VM
+  //    with stubbed react-native, since the real package cannot load in Node):
+  //    unsafe older Android builds fail closed, safe builds and the native
+  //    capability pass, and non-Android platforms are always safe.
+  const { MIN_ANDROID_SAFE_WORKLETS_BUILD, isAndroidWorkletsTeardownSafe } =
+    loadWorkletsTeardownSafetyInNode();
+  assert.equal(MIN_ANDROID_SAFE_WORKLETS_BUILD, 103);
+  assert.equal(isAndroidWorkletsTeardownSafe({ platform: 'android', nativeBuildVersion: 102 }), false);
+  assert.equal(isAndroidWorkletsTeardownSafe({ platform: 'android', nativeBuildVersion: '102' }), false);
+  assert.equal(isAndroidWorkletsTeardownSafe({ platform: 'android', nativeBuildVersion: null }), false);
+  assert.equal(
+    isAndroidWorkletsTeardownSafe({ platform: 'android', hasWorkletsTeardownSafeCapability: false, nativeBuildVersion: null }),
+    false,
+  );
+  assert.equal(isAndroidWorkletsTeardownSafe({ platform: 'android', nativeBuildVersion: 103 }), true);
+  assert.equal(isAndroidWorkletsTeardownSafe({ platform: 'android', nativeBuildVersion: '103' }), true);
+  assert.equal(
+    isAndroidWorkletsTeardownSafe({ platform: 'android', hasWorkletsTeardownSafeCapability: true, nativeBuildVersion: null }),
+    true,
+  );
+  assert.equal(
+    isAndroidWorkletsTeardownSafe({ platform: 'android', hasWorkletsTeardownSafeCapability: true, nativeBuildVersion: '1' }),
+    true,
+  );
+  assert.equal(isAndroidWorkletsTeardownSafe({ platform: 'ios', nativeBuildVersion: null }), true);
+  assert.equal(isAndroidWorkletsTeardownSafe({ platform: 'ios', nativeBuildVersion: 102 }), true);
+  assert.equal(isAndroidWorkletsTeardownSafe({ platform: 'web', nativeBuildVersion: null }), true);
+
+  // 2. AndroidKeyboardInsetHost defines a zero-Reanimated legacy host and
+  //    routes unsafe Android builds to it, keeping the native host for safe ones.
+  const keyboardHost = readSource('src/ui/components/AndroidKeyboardInsetHost.tsx');
+  assert.match(keyboardHost, /function AndroidKeyboardInsetHostLegacyAndroid\(\{ children \}: PropsWithChildren\) \{/);
+  const legacyStart = keyboardHost.indexOf('function AndroidKeyboardInsetHostLegacyAndroid');
+  assert.ok(legacyStart > 0);
+  const legacyEnd = keyboardHost.indexOf('Matches Apple', legacyStart);
+  assert.ok(legacyEnd > legacyStart);
+  const legacySlice = keyboardHost.slice(legacyStart, legacyEnd);
+  assert.doesNotMatch(
+    legacySlice,
+    /useAnimatedKeyboard|useAnimatedStyle|useDerivedValue|useSharedValue|useAnimatedReaction/,
+    'Legacy Android keyboard host must use zero Reanimated animated hooks',
+  );
+  assert.match(
+    keyboardHost,
+    /if \(Platform\.OS === 'android' && !isAndroidWorkletsTeardownSafe\(\)\) \{[\s\S]{0,300}<AndroidKeyboardInsetHostLegacyAndroid>/,
+  );
+  assert.match(keyboardHost, /isAndroidWorkletsTeardownSafe\(\)[\s\S]{0,400}<AndroidKeyboardInsetHostNative>/);
+
+  // 3. ShakeToReportBugHost guards the Reanimated sensor fallback the same way.
+  const shakeHost = readSource('src/features/settings/shakeToReport/ShakeToReportBugHost.tsx');
+  assert.match(
+    shakeHost,
+    /if \(Platform\.OS === 'android' && !isAndroidWorkletsTeardownSafe\(\)\) \{\s*return UNAVAILABLE_SHAKE_SENSOR;\s*\}/,
+  );
+  const shakeGuardIdx = shakeHost.indexOf("Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe()");
+  const shakeFallbackIdx = shakeHost.indexOf('return reanimatedFallback;', shakeGuardIdx);
+  assert.ok(shakeGuardIdx > 0 && shakeFallbackIdx > shakeGuardIdx, 'Shake guard must sit before the Reanimated fallback return');
+
+  // 4. Native bridges export workletsTeardownSafe on both Android and iOS.
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  assert.match(bridgePlugin, /constants\["workletsTeardownSafe"\] = true/);
+  assert.match(bridgePlugin, /@"workletsTeardownSafe": @YES,/);
+
+  // 5. The teardown patch destroys a failed sensor init via setter.resetNative().
+  const teardownPatch = readSource('scripts/patch-reanimated-android-teardown.js');
+  assert.match(teardownPatch, /function patchReanimatedSensorContainer\(source\) \{/);
+  assert.match(teardownPatch, /const hasInitFailureCleanup = source\.includes\('setter\.resetNative\(\)'\);/);
+  const containerStart = teardownPatch.indexOf('function patchReanimatedSensorContainer(source) {');
+  assert.ok(containerStart > 0);
+  const containerSlice = teardownPatch.slice(containerStart, containerStart + 3000);
+  assert.match(containerSlice, /setter\.resetNative\(\)/);
+
+  // 6. Per-tick SVG charts skip gradient definitions on Android and use solid
+  //    area fills there instead of churning a new gradient every tick.
+  const svgCases: Array<{ rel: string; solid: RegExp }> = [
+    {
+      rel: 'src/features/trade/OrderTickExecutionGraph/OrderTickExecutionGraph.tsx',
+      solid: /Platform\.OS === 'android'[\s\S]*?<Path d=\{bidAreaPath\} fill=\{resolvedBidColor\} fillOpacity=\{isDark \? 0\.16 : 0\.1\}/,
+    },
+    {
+      rel: 'src/features/modify-position/MiniTickChart.tsx',
+      solid: /Platform\.OS === 'android'[\s\S]*?<Path d=\{bidAreaPath\} fill=\{palette\.bidColor\} fillOpacity=\{isDark \? 0\.13 : 0\.1\}/,
+    },
+    {
+      rel: 'src/features/trade/OrderTypePreviewCard.tsx',
+      solid: /Platform\.OS === 'android'[\s\S]*?<Path d=\{areaPath\} fill=\{T\.accent\} fillOpacity=\{0\.28\}/,
+    },
+    {
+      rel: 'src/features/news/components/NewsEditorialArtwork.tsx',
+      solid: /Platform\.OS === 'android'[\s\S]*?<Path d=\{chart\.areaPath\} fill=\{theme\.strokeColor\} fillOpacity=\{theme\.areaTopOpacity\}/,
+    },
+  ];
+  for (const { rel, solid } of svgCases) {
+    const svgSource = readSource(rel);
+    assert.match(
+      svgSource,
+      /Platform\.OS !== 'android' \? \([\s\S]*?<(?:Svg)?LinearGradient/,
+      `${rel} must skip its SVG gradient definitions on Android`,
+    );
+    assert.match(svgSource, solid, `${rel} must use a solid fill with opacity on Android`);
+    assert.match(svgSource, /fill=(?:\{`url\(#|'url\(#)/, `${rel} must keep the gradient fill on non-Android platforms`);
+  }
+});
+
+// =============================================================================
+// 22. Sentry #7909050879 / #7909087773 / #7909094734 — Android Background ANRs
+// =============================================================================
+
+test('Sentry #7909050879/#7909087773/#7909094734: Android background work is deferred/staggered/skipped behind closed-state guards and WebView pause uses the V3 cached WeakReference list', () => {
+  // 1. useAppForeground defers only the Android true -> false React broadcast by 400ms.
+  const foreground = readSource('src/hooks/useAppForeground.ts');
+  assert.match(foreground, /const ANDROID_BACKGROUND_REACT_DEFER_MS = 400;/);
+  assert.match(
+    foreground,
+    /if \(Platform\?\.OS !== 'android'\) \{[\s\S]{0,300}reactForeground = false;/,
+    'iOS/web must keep publishing background immediately',
+  );
+  assert.match(
+    foreground,
+    /if \(transitioned && reactForeground === true && androidBackgroundTimer === null\) \{\s*androidBackgroundTimer = setTimeout\(publishBackgroundToReact, ANDROID_BACKGROUND_REACT_DEFER_MS\);/,
+  );
+
+  // 2. AppProviders defers the Android background cache trim by 1200ms.
+  const providers = readSource('src/state/providers/AppProviders.tsx');
+  assert.match(providers, /const ANDROID_BACKGROUND_TRIM_DEFER_MS = 1200;/);
+  assert.match(providers, /\}, ANDROID_BACKGROUND_TRIM_DEFER_MS\);/);
+
+  // 3. DeferredRouteMount staggers Android background releases per mount.
+  const deferredMount = readSource('src/ui/components/DeferredRouteMount.tsx');
+  assert.match(deferredMount, /backgroundReleaseStaggerRef\.current = 150 \+ \(deferredRouteMountInstanceCounter % 6\) \* 120;/);
+  assert.match(
+    deferredMount,
+    /if \(reason === 'background' && Platform\.OS === 'android'\) \{[\s\S]{0,800}backgroundReleaseTimerRef\.current = setTimeout\(/,
+  );
+
+  // 4. TradePositionRow uses a single shared module-level AppState listener.
+  const tradeRow = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
+  assert.match(tradeRow, /let sharedRowAppStateSub: \{ remove: \(\) => void \} \| null = null;/);
+  assert.match(tradeRow, /function attachSharedRowAppStateListener\(\): void \{/);
+  assert.match(tradeRow, /sharedRowAppStateSub = AppState\.addEventListener\('change',/);
+  assert.equal(
+    (tradeRow.match(/AppState\.addEventListener/g) ?? []).length,
+    1,
+    'TradePositionRow must register exactly one shared AppState listener for all rows',
+  );
+
+  // 5. ActionSheet skips background animation commits when already parked closed.
+  const actionSheet = readSource('src/ui/components/ActionSheet/ActionSheet.tsx');
+  assert.match(
+    actionSheet,
+    /if \(\s*!reactVisibleRef\.current &&\s*retainedVisualOwnerRef\.current === null &&\s*!closeAnimationRunningRef\.current &&\s*hostHiddenImperativelyRef\.current\s*\) \{\s*return;/,
+  );
+  assert.match(
+    actionSheet,
+    /AppState\.addEventListener\('change', \(state\) => \{\s*if \(state === 'background'\) \{\s*cancelMt5Animations\(\);/,
+  );
+
+  // 6. SidebarDrawer skips background commits when already parked closed.
+  const sidebarDrawer = readSource('src/ui/components/SidebarDrawer.tsx');
+  assert.match(
+    sidebarDrawer,
+    /const isAlreadyParkedClosed =[\s\S]{0,400}!animatedVisibleRef\.current &&[\s\S]{0,200}!isClosingRef\.current &&[\s\S]{0,200}!isDrawerOpenShared\.value &&[\s\S]{0,200}translateX\.value === closedTranslateXRef\.current;/,
+  );
+  assert.match(sidebarDrawer, /if \(!isAlreadyParkedClosed\) \{[\s\S]{0,300}snapClosedForNavigation\(\);/);
+
+  // 7. ChartTapRadialMenu skips the background native write when already hidden.
+  const radialMenu = readSource('src/features/chart/components/ChartTapRadialMenu.tsx');
+  assert.match(radialMenu, /const hadOpen = parentOpenAnchorRef\.current !== null \|\| nativeOpenedAnchorRef\.current !== null;/);
+  assert.match(radialMenu, /Closed and already hidden: skip the native write entirely/);
+  const suspendIdx = radialMenu.indexOf("phase === 'suspend'");
+  assert.ok(suspendIdx > 0);
+  assert.match(
+    radialMenu.slice(suspendIdx, suspendIdx + 1200),
+    /if \(hadOpen\) \{\s*layerRef\.current\?\.setNativeProps\(/,
+  );
+
+  // 8. otaUpdates never reveals the modal while not active.
+  const ota = readSource('src/utils/otaUpdates.ts');
+  assert.match(
+    ota,
+    /const revealAvailableModal = useCallback\(\(\) => \{[\s\S]{0,500}if \(AppState\.currentState !== 'active'\) \{[\s\S]{0,400}pendingRevealRef\.current = true;\s*return;/,
+  );
+
+  // 9. Native V3 lifecycle pauses only the cached WeakReference WebViews in
+  //    onPause, with zero recursive decorView traversal there.
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  assert.match(bridgePlugin, /const WEBVIEW_LIFECYCLE_V3_MARKER = 'rtx5-webview-lifecycle-v3';/);
+  assert.match(bridgePlugin, /private val rtx5CachedWebViews = java\.util\.ArrayList<java\.lang\.ref\.WeakReference<android\.webkit\.WebView>>\(4\)/);
+  const v3PauseIdx = bridgePlugin.indexOf('override fun onPause() {');
+  assert.ok(v3PauseIdx > 0);
+  const v3PauseEnd = bridgePlugin.indexOf('override fun onResume() {', v3PauseIdx);
+  assert.ok(v3PauseEnd > v3PauseIdx);
+  const v3PauseSlice = bridgePlugin.slice(v3PauseIdx, v3PauseEnd);
+  assert.match(v3PauseSlice, /setCachedWebViewsPaused\(true\)/);
+  assert.doesNotMatch(
+    v3PauseSlice,
+    /collectAttachedWebViews|getChildAt|decorView/,
+    'V3 onPause must not walk the decorView tree',
+  );
+});
+
+// =============================================================================
+// 23. Sentry #7909112570 / #7910038327 — configureYogaTree / appendChild null node
+// =============================================================================
+
+test('Sentry #7909112570/#7910038327: FastTabNavigator only imperatively reveals Fabric-committed routes and ChartScreen guards the fullscreen min height against non-finite values', () => {
+  const fastTabs = readSource('src/ui/navigation/FastTabNavigator.tsx');
+  assert.match(fastTabs, /const committedRouteKeysRef = useRef<Set<string>>\(new Set\(\)\);/);
+  const committedIdx = fastTabs.indexOf('useLayoutEffect(() => {', fastTabs.indexOf('committedRouteKeysRef'));
+  assert.ok(committedIdx > 0, 'Committed-route tracking must live in a layout effect');
+  assert.match(
+    fastTabs.slice(committedIdx, committedIdx + 400),
+    /committedRouteKeysRef\.current\.add\(route\.key\);/,
+  );
+  const applyIdx = fastTabs.indexOf('const applyNativeVisualRouteNow = useCallback(');
+  assert.ok(applyIdx > 0);
+  assert.match(
+    fastTabs.slice(applyIdx, applyIdx + 2000),
+    /if \(!committedRouteKeysRef\.current\.has\(nextRouteKey\)\) \{\s*return;\s*\}/,
+  );
+
+  const chart = readSource('src/features/chart/ChartScreen.native.tsx');
+  assert.match(
+    chart,
+    /const fullscreenChartMinHeight = Math\.max\(\s*1,\s*Number\.isFinite\(chartTradeSheetHostHeight\) && chartTradeSheetHostHeight > 0[\s\S]{0,500}Number\.isFinite\(screenHeight\)[\s\S]{0,300}Number\.isFinite\(safeInsets\.top\)[\s\S]{0,300}Number\.isFinite\(safeInsets\.bottom\)/,
+  );
+});
+
+// =============================================================================
+// 24. Sentry #7903032228 — iOS App Hang (fully blocked and non-fully blocked)
+// =============================================================================
+
+test('Sentry #7903032228: iOS AppHang tracking pauses in background and resumes after settle, OTA/AppProviders/TradeSoundHost/Chart defer their resume bursts, and no touched production file hardcodes a device', () => {
+  // 1. sentry.ts exports the pause/resume helpers and keeps the 5s watchdog on.
+  const sentry = readSource('src/services/sentry.ts');
+  assert.match(sentry, /enableAppHangTracking:\s*true,/);
+  assert.match(sentry, /appHangTimeoutInterval:\s*5,/);
+  assert.match(sentry, /export const pauseSentryAppHangTracking = \(\): void => \{/);
+  assert.match(sentry, /export const resumeSentryAppHangTracking = \(\): void => \{/);
+  assert.match(sentry, /Sentry\.pauseAppHangTracking\(\)/);
+  assert.match(sentry, /Sentry\.resumeAppHangTracking\(\)/);
+
+  // 2. app/_layout.tsx pauses on iOS background and resumes 900ms after active.
+  const layout = readSource('app/_layout.tsx');
+  assert.match(layout, /pauseSentryAppHangTracking,\s*resumeSentryAppHangTracking,/);
+  assert.match(
+    layout,
+    /if \(nextAppState === 'background'\) \{[\s\S]{0,300}pauseSentryAppHangTracking\(\);/,
+  );
+  assert.match(
+    layout,
+    /if \(nextAppState === 'active'\) \{[\s\S]{0,600}resumeTimer = setTimeout\(\(\) => \{[\s\S]{0,400}resumeSentryAppHangTracking\(\);[\s\S]{0,200}\}, 900\);/,
+  );
+
+  // 3. otaUpdates routes NetInfo retry checks through foregroundCheckTimer.
+  const ota = readSource('src/utils/otaUpdates.ts');
+  const netInfoIdx = ota.indexOf('NetInfo.addEventListener((state) => {');
+  assert.ok(netInfoIdx > 0);
+  const netInfoSlice = ota.slice(netInfoIdx, netInfoIdx + 1800);
+  const netInfoTimerIdx = netInfoSlice.indexOf('foregroundCheckTimer = setTimeout(');
+  const netInfoRetryIdx = netInfoSlice.indexOf("void checkForAvailableUpdate('retry');");
+  assert.ok(
+    netInfoTimerIdx > 0 && netInfoRetryIdx > netInfoTimerIdx,
+    'NetInfo retry must run inside foregroundCheckTimer, never synchronously',
+  );
+  assert.match(netInfoSlice, /if \(AppState\.currentState !== 'active'\) \{\s*return;\s*\}/);
+
+  // 4. AppProviders defers iOS lifecycle-aborted query recovery on resume.
+  const providers = readSource('src/state/providers/AppProviders.tsx');
+  assert.match(
+    providers,
+    /const scheduleIosResumeRecovery = \(\) => \{[\s\S]{0,600}iosResumeRecoverTimer = setTimeout\(\(\) => \{[\s\S]{0,400}void recoverLifecycleAbortedActiveQueries\(appQueryClient\)[\s\S]{0,200}\}, 350\);/,
+  );
+  assert.match(
+    providers,
+    /if \(Platform\.OS === 'ios'\) \{[\s\S]{0,400}scheduleIosResumeRecovery\(\);/,
+  );
+
+  // 5. TradeSoundHost defers iOS foreground-resume pending unmount/recovery.
+  const soundHost = readSource('src/ui/components/TradeSoundHost.tsx');
+  const soundResumeIdx = soundHost.indexOf("pendingIdleUnmountRef.current || pendingProcessRecoveryRef.current) && Platform.OS === 'ios'");
+  assert.ok(soundResumeIdx > 0);
+  const soundResumeSlice = soundHost.slice(soundResumeIdx, soundResumeIdx + 1800);
+  const soundTimerIdx = soundResumeSlice.indexOf('iosResumeTeardownTimerRef.current = setTimeout(');
+  assert.ok(soundTimerIdx > 0, 'iOS resume teardown must be timer-deferred');
+  assert.match(soundResumeSlice.slice(soundTimerIdx), /pendingIdleUnmountRef\.current = false;[\s\S]{0,400}setMounted\(false\);/);
+  assert.match(soundResumeSlice.slice(soundTimerIdx), /pendingProcessRecoveryRef\.current = false;/);
+  assert.match(soundResumeSlice, /\}, 1000\);/);
+
+  // 6. ChartScreen defers the foreground-resume refresh/recovery burst.
+  const chart = readSource('src/features/chart/ChartScreen.native.tsx');
+  assert.match(chart, /if \(!wasBackgrounded\) \{\s*return;\s*\}/);
+  const chartTimerIdx = chart.indexOf('deferredForegroundOverlayRefreshTimerRef.current = setTimeout(');
+  assert.ok(chartTimerIdx > 0);
+  const chartSlice = chart.slice(chartTimerIdx, chartTimerIdx + 700);
+  const chartRefreshIdx = chartSlice.indexOf('refreshShowOnChartSources();');
+  const chartRecoverIdx = chartSlice.indexOf('requestChartViewportRecovery(');
+  assert.ok(
+    chartRefreshIdx > 0 && chartRecoverIdx > chartRefreshIdx,
+    'Foreground-resume refresh and viewport recovery must run inside the deferred timer',
+  );
+  assert.match(chartSlice, /paintCanonicalLiveTickRef\.current\?\.\(true\);/);
+  assert.match(chartSlice, /\}, 450\);/);
+
+  // 7. Zero hardcoded device models, chipsets, or OS versions in every
+  //    production file touched by sections 21-24 above.
+  const devicePattern = /23076RA4BC|moto g\(9\)|itel C671L|TB336FU|21091116I|2312DRA50I|MT6855|PowerVR|iPhone 14 Plus|26\.6\.2/i;
+  for (const relPath of [
+    'src/utils/workletsTeardownSafety.ts',
+    'src/ui/components/AndroidKeyboardInsetHost.tsx',
+    'src/features/settings/shakeToReport/ShakeToReportBugHost.tsx',
+    'withRtx5BinaryTcpBridge.js',
+    'scripts/patch-reanimated-android-teardown.js',
+    'src/features/trade/OrderTickExecutionGraph/OrderTickExecutionGraph.tsx',
+    'src/features/modify-position/MiniTickChart.tsx',
+    'src/features/trade/OrderTypePreviewCard.tsx',
+    'src/features/news/components/NewsEditorialArtwork.tsx',
+    'src/hooks/useAppForeground.ts',
+    'src/state/providers/AppProviders.tsx',
+    'src/ui/components/DeferredRouteMount.tsx',
+    'src/ui/components/TradePositionRow/TradePositionRow.tsx',
+    'src/ui/components/ActionSheet/ActionSheet.tsx',
+    'src/ui/components/SidebarDrawer.tsx',
+    'src/features/chart/components/ChartTapRadialMenu.tsx',
+    'src/utils/otaUpdates.ts',
+    'src/ui/navigation/FastTabNavigator.tsx',
+    'src/features/chart/ChartScreen.native.tsx',
+    'src/services/sentry.ts',
+    'app/_layout.tsx',
+    'src/ui/components/TradeSoundHost.tsx',
+  ]) {
+    assert.doesNotMatch(
+      readSource(relPath),
+      devicePattern,
+      `${relPath} must apply universally and never hardcode a device model, chipset, or OS version`,
+    );
+  }
+});
+
+// =============================================================================
+// 25. Sentry #7910219835 (RTX5-MOBILE-23) — Expo Router Imperative Router Guard
+// =============================================================================
+
+test('Sentry #7910219835: navigation.ts provides unbound-router safe wrappers with single-latest TTL queue, _layout flushes on mount, and critical press paths avoid bare singleton throws', () => {
+  const nav = readSource('src/utils/navigation.ts');
+  assert.match(nav, /export function isExpoRouterNotReadyError\(error: unknown\): boolean/);
+  assert.match(nav, /imperative router is unavailable\|before mounting the Root Layout\|outside the Expo Router root/i);
+  assert.match(nav, /const PENDING_NAV_TTL_MS = 3000;/);
+  assert.match(nav, /export function flushPendingNavigation\(\): void/);
+  assert.match(nav, /export function safeRouterNavigate\(/);
+  assert.match(nav, /export function safeRouterPush\(/);
+  assert.match(nav, /export function safeRouterReplace\(/);
+  assert.match(nav, /export function safeRouterDismiss\(/);
+  assert.match(nav, /export function safeRouterDismissTo\(/);
+  assert.match(nav, /export function safeRouterSetParams\(/);
+  // safeRouterBack fallback must go through safeRouterReplace so all back callers are safe when unbound.
+  const backStart = nav.indexOf('export function safeRouterBack(');
+  const backEnd = nav.indexOf('let cancelPendingBackNavigation', backStart);
+  assert.ok(backStart > 0 && backEnd > backStart);
+  assert.match(nav.slice(backStart, backEnd), /safeRouterReplace\(router, fallbackHref\);/);
+  // Suspend lifecycle must drop queued forward navigation alongside pending back pops.
+  assert.match(nav, /if \(phase === 'suspend'\) \{[\s\S]{0,250}dropPendingNavigation\(\);/);
+
+  // Root layout flushes any queued navigation intent after <Stack> commits.
+  const layout = readSource('app/_layout.tsx');
+  assert.match(layout, /flushPendingNavigation/);
+  assert.match(layout, /useEffect\(\(\) => \{\s*flushPendingNavigation\(\);\s*\}, \[\]\);/);
+
+  // Critical forward-navigation press sites use safe wrappers instead of bare throws.
+  const tradeHandler = readSource('src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts');
+  assert.match(tradeHandler, /safeRouterNavigate\(router,\s*\{[\s\S]{0,120}pathname:\s*'\/trade\/order-ticket'/);
+  assert.doesNotMatch(tradeHandler, /\brouter\.navigate\(/);
+
+  const chartWeb = readSource('src/features/chart/ChartScreen.web.tsx');
+  assert.match(chartWeb, /safeRouterNavigate\(router,\s*\{[\s\S]{0,120}pathname:\s*'\/trade\/order-ticket'/);
+
+  const tradeIos = readSource('src/features/trade/TradeScreen/TradeIosLayout.tsx');
+  assert.match(tradeIos, /safeRouterPush\(router,/);
+  assert.doesNotMatch(tradeIos, /\brouter\.(?:push|navigate|replace)\(/);
+
+  const tradeScreen = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
+  assert.match(tradeScreen, /safeRouterNavigate\(router,/);
+  assert.match(tradeScreen, /safeRouterPush\(router,/);
+
+  const positionRow = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
+  assert.match(positionRow, /safeRouterPush\(router,/);
+  assert.doesNotMatch(positionRow, /\brouter\.(?:push|navigate|replace)\(/);
+
+  const quotesScreen = readSource('src/features/quotes/QuotesScreen.tsx');
+  assert.match(quotesScreen, /safeRouterPush\(router,\s*\{\s*pathname:\s*'\/trade\/order-ticket'/);
+
+  const pendingOrders = readSource('src/features/trade/PendingOrdersSection.tsx');
+  assert.match(pendingOrders, /safeRouterPush\(router,\s*\{[\s\S]{0,120}pathname:\s*'\/trade\/pending-order'/);
+
+  const modifyPosition = readSource('src/features/trade/ModifyPositionScreen.tsx');
+  assert.match(modifyPosition, /safeRouterSetParams\(router,\s*\{\s*positionId:\s*nextPositionId\s*\}\)/);
+
+  const sidebar = readSource('src/ui/components/SidebarDrawer.tsx');
+  assert.match(sidebar, /safeRouterPush\(router,/);
+  assert.match(sidebar, /safeRouterNavigate\(router,/);
+  assert.match(sidebar, /safeRouterReplace\(router,/);
+  assert.match(sidebar, /safeRouterDismissTo\(router,/);
+  assert.doesNotMatch(sidebar, /\brouter\.(?:push|navigate|replace|dismissTo)\(/);
+});
+
+// =============================================================================
+// 26. Sentry #7909888395 (RTX5-MOBILE-1Y) — Android CannotDeliverBroadcastException
+// =============================================================================
+
+test('Sentry #7909888395: Rtx5DeviceAudioModule uses LifecycleEventListener pause/resume and a dedicated HandlerThread receiver in both plugin template and generated Kotlin', () => {
+  const pluginSource = readSource('withRtx5BinaryTcpBridge.js');
+  assert.match(pluginSource, /RTX5-DEVICE-AUDIO-LIFECYCLE-V2/);
+  assert.match(pluginSource, /LifecycleEventListener/);
+  assert.match(pluginSource, /HandlerThread\("Rtx5DeviceAudioReceiver"\)/);
+  assert.match(pluginSource, /registerReceiver\(audioStateReceiver,\s*filter,\s*null,\s*handler,\s*Context\.RECEIVER_NOT_EXPORTED\)/);
+  assert.match(pluginSource, /registerReceiver\(audioStateReceiver,\s*filter,\s*null,\s*handler\)/);
+  assert.match(pluginSource, /override fun onHostPause\(\)[\s\S]{0,120}unregisterAudioReceivers\(\)/);
+  assert.match(pluginSource, /override fun onHostResume\(\)[\s\S]{0,220}registerAudioReceivers\(\)/);
+  assert.match(pluginSource, /override fun onHostDestroy\(\)[\s\S]{0,120}unregisterAudioReceivers\(\)/);
+  assert.match(pluginSource, /removeLifecycleEventListener\(this\)/);
+  assert.match(pluginSource, /quitSafely\(\)/);
+
+  // If the generated Android Kotlin module exists locally, assert it stays in sync.
+  const ktPath = resolve(process.cwd(), 'android/app/src/main/java/com/rtx5/app/Rtx5DeviceAudioModule.kt');
+  if (existsSync(ktPath)) {
+    const ktSource = readFileSync(ktPath, 'utf8');
+    assert.match(ktSource, /RTX5-DEVICE-AUDIO-LIFECYCLE-V2/);
+    assert.match(ktSource, /HandlerThread\("Rtx5DeviceAudioReceiver"\)/);
+    assert.match(ktSource, /override fun onHostPause\(\)[\s\S]{0,120}unregisterAudioReceivers\(\)/);
+    assert.match(ktSource, /override fun onHostResume\(\)[\s\S]{0,220}registerAudioReceivers\(\)/);
+    assert.match(ktSource, /quitSafely\(\)/);
+  }
+});
+
+// =============================================================================
+// 27. Sentry #7910243580 (RTX5-MOBILE-24) — Low-Tier PreAllocateView Transform ANR
+// =============================================================================
+
+test('Sentry #7910243580: SidebarDrawer, ActionSheet, DeferredTabRetainedHosts, and ChartTapRadialMenu gate speculative transform-heavy mounts on confirmed high-RAM or first open', () => {
+  const sidebar = readSource('src/ui/components/SidebarDrawer.tsx');
+  assert.match(sidebar, /hasConfirmedHighRamDevice/);
+  assert.match(sidebar, /const renderDrawerBody = hasConfirmedHighRam \|\| interactive;/);
+
+  const actionSheet = readSource('src/ui/components/ActionSheet/ActionSheet.tsx');
+  assert.match(actionSheet, /hasConfirmedHighRamDevice/);
+  assert.match(actionSheet, /const shouldKeepActionSheetHostMounted = \(\) =>\s*ACTION_SHEET_KEEP_HOST_MOUNTED && hasConfirmedHighRamDevice\(\);/);
+  assert.match(actionSheet, /const keepHostMounted = ACTION_SHEET_KEEP_HOST_MOUNTED && hasConfirmedHighRam;/);
+
+  const tabsLayout = readSource('app/(tabs)/_layout.tsx');
+  const deferredTabStart = tabsLayout.indexOf('const DeferredTabRetainedHosts =');
+  assert.ok(deferredTabStart > 0);
+  const deferredTabSlice = tabsLayout.slice(deferredTabStart, deferredTabStart + 2600);
+  assert.match(deferredTabSlice, /hasConfirmedHighRamDevice/);
+  assert.match(deferredTabSlice, /hasConfirmedHighRam \? 80 : 280/);
+  assert.match(deferredTabSlice, /\{hasConfirmedHighRam \|\| mountStage >= 2 \? <QuotesSymbolActionSheetHost \/> : null\}/);
+
+  const radial = readSource('src/features/chart/components/ChartTapRadialMenu.tsx');
+  assert.match(radial, /const applyItemTransforms = visible \|\| hasOpenedOnce;/);
+  assert.match(
+    radial,
+    /applyItemTransforms\s*\?\s*\{\s*transform:\s*\[\{\s*rotate:\s*getRadialTextRotation\(item\.angle\)\s*\}\]\s*\}\s*:\s*null/,
+  );
+});
+
+// =============================================================================
+// 28. Sentry #7910038515 (RTX5-MOBILE-21) — Android OTA Reload ReactInstance SIGSEGV
+// =============================================================================
+
+test('Sentry #7910038515: OTA check/reload share one global lock with foreground guard, Android post-catch settle, full socket suspension, and non-orphaning quiesce timeout', () => {
+  const otaReload = readSource('src/utils/otaReload.ts');
+  assert.match(otaReload, /export function runSharedOtaReload\(/);
+  assert.match(otaReload, /export function runSharedOtaCheck</);
+  assert.match(otaReload, /export function isSharedOtaReloadInFlight\(/);
+  assert.match(otaReload, /export async function waitForForegroundBeforeOtaReload\(/);
+
+  // All three OTA subsystems must route checks and reloads through the shared coordinators.
+  const errorBoundary = readSource('src/ui/components/ErrorBoundary.tsx');
+  assert.match(errorBoundary, /Platform\.OS === 'android' \? 2600 : 1500/);
+  assert.match(errorBoundary, /Platform\.OS === 'android' \? 2400 : 1400/);
+  assert.match(errorBoundary, /await waitForForegroundBeforeOtaReload\(\);/);
+  assert.match(errorBoundary, /runSharedOtaReload\(\(\) => Updates\.reloadAsync\(\)\)/);
+  assert.match(errorBoundary, /runSharedOtaCheck\(\(\) => Updates\.checkForUpdateAsync\(\)\)/);
+  assert.match(errorBoundary, /if \(!canInstallOtaFromBoundary\(\) \|\| this\.autoCheckInFlight \|\| this\.state\.installStatus === 'working'\)/);
+  assert.match(errorBoundary, /this\.autoCheckDelayTimer = setTimeout\(\(\) => \{[\s\S]{0,120}this\.autoCheckAndApplyOtaFix\(\);[\s\S]{0,40}\}, 1200\);/);
+
+  const otaUpdates = readSource('src/utils/otaUpdates.ts');
+  assert.match(otaUpdates, /runSharedOtaReload\(\(\) => Updates\.reloadAsync\(\)\)/);
+  assert.match(otaUpdates, /runSharedOtaCheck\(\(\) => Updates\.checkForUpdateAsync\(\)\)/);
+  assert.match(otaUpdates, /await waitForForegroundBeforeOtaReload\(\{/);
+
+  const crashRecovery = readSource('src/utils/otaCrashRecovery.ts');
+  assert.match(crashRecovery, /runSharedOtaCheck\(/);
+  assert.match(crashRecovery, /runSharedOtaReload\(/);
+  assert.match(crashRecovery, /waitForForegroundBeforeOtaReload/);
+
+  // otaSessionQuiesce must give Android a real teardown settle, stop public/depth sockets,
+  // isolate per-service teardowns, and abort remaining steps if the timeout fires.
+  const quiesce = readSource('src/utils/otaSessionQuiesce.ts');
+  assert.match(quiesce, /export const OTA_ANDROID_NATIVE_TEARDOWN_SETTLE_MS = 650;/);
+  assert.match(quiesce, /waitForTwoAnimationFrames/);
+  assert.match(quiesce, /if \(timedOut\) return;/);
+  assert.match(quiesce, /orrnnDemoPublicMarketSocket\.suspend\(\)/);
+  assert.match(quiesce, /suspendAllDepthSockets\(\)/);
+  assert.match(quiesce, /resumeAllDepthSockets\(\)/);
+
+  // Public market socket exposes public suspend(), depth exposes suspend/resume, and
+  // binary fast-lane socket nulls handlers before close().
+  const publicSocket = readSource('src/api/ws/publicMarketSocketCore.ts');
+  assert.match(publicSocket, /public suspend\(\): void/);
+
+  const depth = readSource('src/api/depth.ts');
+  assert.match(depth, /export function suspendAllDepthSockets\(\): void/);
+  assert.match(depth, /export function resumeAllDepthSockets\(\): void/);
+
+  const binaryClient = readSource('src/api/binaryTcpOrderClient.ts');
+  const resetIdx = binaryClient.indexOf('export function resetBinaryOrderFastLaneSocket(): void');
+  assert.ok(resetIdx > 0);
+  const resetSlice = binaryClient.slice(resetIdx, resetIdx + 900);
+  assert.match(resetSlice, /current\.ws\.onopen = null;[\s\S]{0,140}current\.ws\.onclose = null;[\s\S]{0,120}current\.ws\?\.close\(\)/);
+});
+
+// =============================================================================
+// 29. Sentry #7910029768 (RTX5-MOBILE-1Z) — Quotes Depth Flattening & Batch 3 Universal Guard
+// =============================================================================
+
+test('Sentry #7910029768: QuotesScreen folds redundant inner screen wrapper and Batch 3 production files never hardcode device models, chipsets, or OS build IDs', () => {
+  const quotes = readSource('src/features/quotes/QuotesScreen.tsx');
+  assert.match(
+    quotes,
+    /<Screen noBottomInset style=\{\{\s*backgroundColor:\s*'transparent',\s*flex:\s*1,\s*paddingTop:\s*0\s*\}\}>/,
+  );
+  assert.doesNotMatch(quotes, /<View style=\{\[s\.screen,\s*\{\s*paddingTop:\s*0\s*\}\]\}>/);
+
+  const batch3DevicePattern = /AGM_Note_N1|Spreadtrum|T606|V2351|MT6835|CPH2681|moto g54|PD2357BF|BP2A/i;
+  for (const relPath of [
+    'src/utils/navigation.ts',
+    'src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts',
+    'src/features/chart/ChartScreen.web.tsx',
+    'src/features/trade/TradeScreen/TradeIosLayout.tsx',
+    'src/features/trade/TradeScreen/TradeScreen.tsx',
+    'src/ui/components/TradePositionRow/TradePositionRow.tsx',
+    'src/features/quotes/QuotesScreen.tsx',
+    'src/features/trade/PendingOrdersSection.tsx',
+    'src/features/trade/ModifyPositionScreen.tsx',
+    'src/ui/components/SidebarDrawer.tsx',
+    'src/ui/components/ActionSheet/ActionSheet.tsx',
+    'app/(tabs)/_layout.tsx',
+    'src/features/chart/components/ChartTapRadialMenu.tsx',
+    'app/_layout.tsx',
+    'withRtx5BinaryTcpBridge.js',
+    'src/utils/otaReload.ts',
+    'src/utils/otaSessionQuiesce.ts',
+    'src/utils/otaUpdates.ts',
+    'src/utils/otaCrashRecovery.ts',
+    'src/ui/components/ErrorBoundary.tsx',
+    'src/api/ws/publicMarketSocketCore.ts',
+    'src/api/depth.ts',
+    'src/api/binaryTcpOrderClient.ts',
+  ]) {
+    assert.doesNotMatch(
+      readSource(relPath),
+      batch3DevicePattern,
+      `${relPath} must apply universally and never hardcode a device model, chipset, or OS build ID`,
+    );
+  }
+});
+
+// =============================================================================
+// 30. Sentry Production Wave (RTX5-MOBILE-2C / 2B / B / G / E / 25 / 2A / 3 / C)
+//     OTA v1.40.4 foreground de-bursting + silent-prefetch gate, Android
+//     worklets teardown render gate, and iOS AppHang / status-probe / inset
+//     hardening (Native Builds #103+ / #44+).
+// =============================================================================
+
+test('RTX5-MOBILE-B (#7901227642) & RTX5-MOBILE-G (#7903028523): ShakeToReportBugHost render-gates the Reanimated sensor on Android worklets teardown safety and the teardown patch synchronizes SensorSetter resetNative/safeSensorSetter', () => {
+  // 1. Explicit render-side gate immediately before <ReanimatedShakeMotionSensor />:
+  //    an OTA bundle minted by an older embedded binary must never mount the sensor
+  //    on an unsafe Android build, even before any hook-level fallback runs.
+  const shakeHost = readSource('src/features/settings/shakeToReport/ShakeToReportBugHost.tsx');
+  const gateIdx = shakeHost.indexOf("(Platform.OS !== 'android' || isAndroidWorkletsTeardownSafe())");
+  const sensorIdx = shakeHost.indexOf('<ReanimatedShakeMotionSensor', gateIdx);
+  assert.ok(gateIdx > 0 && sensorIdx > gateIdx, 'Render gate must sit before <ReanimatedShakeMotionSensor />');
+  assert.match(
+    shakeHost.slice(Math.max(0, gateIdx - 200), sensorIdx),
+    /sensorGeneration > 0 && \(Platform\.OS === 'android' \|\| Platform\.OS === 'ios'\) && \(Platform\.OS !== 'android' \|\| isAndroidWorkletsTeardownSafe\(\)\)/,
+  );
+  // The hook-level fallback guard from section 21 stays intact alongside it.
+  assert.match(
+    shakeHost,
+    /if \(Platform\.OS === 'android' && !isAndroidWorkletsTeardownSafe\(\)\) \{\s*return UNAVAILABLE_SHAKE_SENSOR;\s*\}/,
+  );
+
+  // 2. Teardown patch: SensorSetter.destroy paths are synchronized end to end.
+  const teardownPatch = readSource('scripts/patch-reanimated-android-teardown.js');
+  assert.match(teardownPatch, /@Synchronized fun resetNative\(\) \{/);
+  assert.match(teardownPatch, /mHybridData\.resetNative\(\)/);
+  assert.match(teardownPatch, /@Synchronized fun safeSensorSetter\(value: FloatArray, orientationDegrees: Int\) \{/);
+  assert.match(teardownPatch, /setter\.safeSensorSetter\(data, orientationDegrees\)/);
+  assert.match(teardownPatch, /'SensorSetter resetNative',\s*patchSensorSetter,/);
+  assert.match(teardownPatch, /'ReanimatedSensorListener safeSensorSetter',/);
+});
+
+function loadOtaUpdatesModuleInNode() {
+  const source = readSource('src/utils/otaUpdates.ts');
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+
+  const breadcrumbs: Array<{ message?: string; category?: string; data?: Record<string, unknown> }> = [];
+  const modExports: Record<string, unknown> = {};
+  const modObj = { exports: modExports };
+
+  runInNewContext(transpiled, {
+    exports: modExports,
+    module: modObj,
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    process,
+    require: (specifier: string) => {
+      switch (specifier) {
+        case 'react':
+          return {
+            useCallback: (fn: unknown) => fn,
+            useEffect: () => undefined,
+            useRef: (value: unknown) => ({ current: value }),
+            useState: (value: unknown) => [value, () => undefined],
+          };
+        case 'react-native':
+          return {
+            AppState: { currentState: 'active', addEventListener: () => ({ remove: () => undefined }) },
+            Platform: { OS: 'android' },
+          };
+        case '@react-native-community/netinfo':
+          return {
+            __esModule: true,
+            default: { addEventListener: () => () => undefined, fetch: async () => ({ isConnected: true }) },
+          };
+        case 'expo-constants':
+          return { __esModule: true, default: { expoConfig: { extra: {} } } };
+        case 'expo-updates':
+          return {};
+        case './otaReload':
+          return {
+            createOtaReloadCoordinator: () => ({}),
+            runSharedOtaCheck: (fn: () => unknown) => fn(),
+            runSharedOtaReload: (fn: () => unknown) => fn(),
+            waitForForegroundBeforeOtaReload: async () => undefined,
+          };
+        case './otaSessionQuiesce':
+          return { prepareForOtaReload: async () => undefined, releaseOtaReloadQuiesce: () => undefined };
+        case '../config/appDisplayVersion':
+          return { APP_DISPLAY_VERSION: '1.40.4' };
+        case './startupDiagnostics':
+          return { logStartupDiagnostic: () => undefined, serializeStartupError: (error: unknown) => String(error) };
+        case '@sentry/react-native':
+          return { addBreadcrumb: (breadcrumb: (typeof breadcrumbs)[number]) => { breadcrumbs.push(breadcrumb); } };
+        default:
+          throw new Error(`Unexpected require in otaUpdates VM test: ${specifier}`);
+      }
+    },
+  });
+
+  return {
+    breadcrumbs,
+    exports: modObj.exports as {
+      OTA_CHECK_TIMEOUT_MS: number;
+      OTA_ANDROID_AUTOMATIC_CHECK_RETRY_LIMIT: number;
+      OTA_SILENT_PREFETCH_MIN_FREE_DISK_BYTES: number;
+      withOtaCheckWatchdog: <T>(promise: Promise<T>) => Promise<T>;
+      resolveOtaCheckRetryLimit: (options?: { platformOs?: string; reason?: string; isLowBandwidth?: boolean }) => number;
+      evaluateSilentOtaPrefetchGate: (overrides?: {
+        conserving?: boolean;
+        isLowBandwidth?: boolean;
+        memoryWarningSeen?: boolean;
+        freeDiskBytes?: number | null;
+      }) => Promise<{ allowed: boolean; reason: string; conserving: boolean }>;
+      logOtaPrefetchDecisionBreadcrumb: (decision: { allowed: boolean; reason: string; conserving: boolean }) => void;
+      hasSeenOtaSessionMemoryWarning: () => boolean;
+    },
+  };
+}
+
+test('RTX5-MOBILE-2C (#7913799244) / 2B (#7913388802) / 25 (#7910319395) / 2A (#7912661424) / E (#7902292591): otaUpdates silently-prefetch gate defers on conserving, low-bandwidth, session memoryWarning and under 150 MiB free disk, the 15s check watchdog and Android single-attempt retries bound every check, and persistedCandleCache cools down under memory pressure and storage-full', async () => {
+  const { breadcrumbs, exports: ota } = loadOtaUpdatesModuleInNode();
+  const MiB = 1024 * 1024;
+
+  // Constants pin the shipped budgets.
+  assert.equal(ota.OTA_CHECK_TIMEOUT_MS, 15_000);
+  assert.equal(ota.OTA_ANDROID_AUTOMATIC_CHECK_RETRY_LIMIT, 1);
+  assert.equal(ota.OTA_SILENT_PREFETCH_MIN_FREE_DISK_BYTES, 150 * MiB);
+
+  // Runtime gate matrix (every signal overridden, so no native probe is needed):
+  // healthy device stages silently; each distress signal defers with its own reason.
+  const allowedDecision = await ota.evaluateSilentOtaPrefetchGate({ conserving: false, isLowBandwidth: false, memoryWarningSeen: false, freeDiskBytes: 200 * MiB });
+  assert.equal(allowedDecision.allowed, true);
+  assert.equal(allowedDecision.reason, 'allowed');
+  assert.equal(allowedDecision.conserving, false);
+  const conservingDecision = await ota.evaluateSilentOtaPrefetchGate({ conserving: true, isLowBandwidth: true, memoryWarningSeen: true, freeDiskBytes: 0 });
+  assert.equal(conservingDecision.allowed, false);
+  assert.equal(conservingDecision.reason, 'conserving', 'Conserving/low-RAM must win precedence over every other defer signal');
+  assert.equal(conservingDecision.conserving, true);
+  assert.equal(
+    (await ota.evaluateSilentOtaPrefetchGate({ conserving: false, isLowBandwidth: true, memoryWarningSeen: true, freeDiskBytes: 0 })).reason,
+    'low-bandwidth',
+  );
+  assert.equal(
+    (await ota.evaluateSilentOtaPrefetchGate({ conserving: false, isLowBandwidth: false, memoryWarningSeen: true, freeDiskBytes: 0 })).reason,
+    'memory-warning',
+  );
+  assert.equal(
+    (await ota.evaluateSilentOtaPrefetchGate({ conserving: false, isLowBandwidth: false, memoryWarningSeen: false, freeDiskBytes: 100 * MiB })).reason,
+    'low-disk-space',
+  );
+  // Boundary: exactly 150 MiB free passes (< threshold defers), unknown space fails open.
+  assert.equal(
+    (await ota.evaluateSilentOtaPrefetchGate({ conserving: false, isLowBandwidth: false, memoryWarningSeen: false, freeDiskBytes: 150 * MiB })).allowed,
+    true,
+  );
+  assert.equal(
+    (await ota.evaluateSilentOtaPrefetchGate({ conserving: false, isLowBandwidth: false, memoryWarningSeen: false, freeDiskBytes: null })).allowed,
+    true,
+    'Unknown free disk (probe unavailable) must fail open',
+  );
+  // Session memory-warning latch fails open when the pressure bus is unavailable.
+  assert.equal(ota.hasSeenOtaSessionMemoryWarning(), false);
+
+  // Retry-limit matrix: Android automatic checks get exactly 1 attempt, manual keeps 3.
+  assert.equal(ota.resolveOtaCheckRetryLimit({ platformOs: 'android', reason: 'launch' }), 1);
+  assert.equal(ota.resolveOtaCheckRetryLimit({ platformOs: 'android', reason: 'foreground' }), 1);
+  assert.equal(ota.resolveOtaCheckRetryLimit({ platformOs: 'android', reason: 'retry' }), 1);
+  assert.equal(ota.resolveOtaCheckRetryLimit({ platformOs: 'android', reason: 'manual' }), 3);
+  assert.equal(ota.resolveOtaCheckRetryLimit({ platformOs: 'ios', reason: 'launch' }), 3);
+  assert.equal(ota.resolveOtaCheckRetryLimit({ platformOs: 'android', reason: 'manual', isLowBandwidth: true }), 1);
+
+  // Watchdog pass-through: fast results and fast failures settle immediately.
+  assert.equal(await ota.withOtaCheckWatchdog(Promise.resolve(42)), 42);
+  await assert.rejects(ota.withOtaCheckWatchdog(Promise.reject(new Error('boom'))), /boom/);
+
+  // Breadcrumb: every prefetch decision is recorded PII-free.
+  ota.logOtaPrefetchDecisionBreadcrumb({ allowed: false, reason: 'conserving', conserving: true });
+  assert.equal(breadcrumbs.length, 1);
+  assert.equal(breadcrumbs[0].message, 'ota.prefetch_decision');
+  assert.equal(breadcrumbs[0].category, 'ota');
+  assert.equal(breadcrumbs[0].data?.reason, 'conserving');
+  assert.equal(breadcrumbs[0].data?.allowed, false);
+
+  // Source contracts: launch-check stamp, gated silent entry point, watchdog-wrapped check.
+  const otaSource = readSource('src/utils/otaUpdates.ts');
+  assert.match(otaSource, /const lastForegroundCheckAtRef = useRef\(0\);/);
+  const stampIdx = otaSource.indexOf("if (reason === 'launch' || reason === 'foreground') {");
+  const stampCallIdx = otaSource.indexOf('lastForegroundCheckAtRef.current = Date.now();', stampIdx);
+  assert.ok(stampIdx > 0 && stampCallIdx > stampIdx, 'Launch/foreground checks must stamp lastForegroundCheckAtRef at check start');
+  assert.match(otaSource, /const decision = await evaluateSilentOtaPrefetchGate\(\);[\s\S]{0,200}logOtaPrefetchDecisionBreadcrumb\(decision\);/);
+  assert.match(otaSource, /await withOtaCheckWatchdog\(\s*runSharedOtaCheck\(\(\) => Updates\.checkForUpdateAsync\(\)\),\s*\);/);
+  assert.match(otaSource, /nowMs - lastForegroundCheckAtRef\.current < OTA_FOREGROUND_CHECK_COOLDOWN_MS/);
+
+  // persistedCandleCache: non-essential writes skip under memory pressure and
+  // storage-full failures trip a 5-minute cooldown instead of retry-churning disk.
+  const candleCache = readSource('src/domain/candles/state/persistedCandleCache.ts');
+  assert.match(candleCache, /export const hasRecentMemoryPressure = \(nowMs: number = Date\.now\(\)\): boolean =>/);
+  assert.match(candleCache, /const isPersistedCandleCacheWriteCoolingDown = \(nowMs: number = Date\.now\(\)\): boolean =>\s*hasRecentMemoryPressure\(nowMs\) \|\| nowMs < candleCacheStorageFullCooldownUntilMs;/);
+  assert.match(candleCache, /const isStorageFullError = \(error: unknown\): boolean => \{/);
+  assert.match(candleCache, /sqlitefull\|database is full\|database full\|disk full\|no space left\|enospc\|storage\.\*full\|quota\.\*exceed/);
+  assert.match(candleCache, /if \(isStorageFullError\(error\)\) \{\s*candleCacheStorageFullCooldownUntilMs = Date\.now\(\) \+ CANDLE_CACHE_STORAGE_FULL_COOLDOWN_MS;/);
+  const flushIdx = candleCache.indexOf('const flushPersistedEntry = ');
+  assert.ok(flushIdx > 0);
+  assert.match(
+    candleCache.slice(flushIdx, flushIdx + 1600),
+    /if \(isPersistedCandleCacheWriteCoolingDown\(\)\) \{\s*clearPersistedCandleCacheSignatures\(\[key\]\);\s*return;\s*\}/,
+    'Timer-fired writes during cooldown must be dropped, not written',
+  );
+});
+
+test('RTX5-MOBILE-2B/25/2A/E foreground de-bursting: Android resume staggers queries (350ms), sockets (120/240ms), Quotes reconnect (250ms), TradeSound reload (1500ms) and ModifyPosition refresh (350ms), ChartScreen coalesces resume injects, and tradingState coalesces at 50ms only while conserving', () => {
+  // AppProviders: Android shares the iOS 350ms scheduleIosResumeRecovery deferral
+  // instead of recovering lifecycle-aborted queries synchronously at T+0.
+  const providers = readSource('src/state/providers/AppProviders.tsx');
+  const androidResumeIdx = providers.indexOf("} else if (Platform.OS === 'android') {");
+  assert.ok(androidResumeIdx > 0);
+  const androidElseIdx = providers.indexOf('} else {', androidResumeIdx);
+  const androidResumeSlice = providers.slice(androidResumeIdx, androidElseIdx > androidResumeIdx ? androidElseIdx : androidResumeIdx + 600);
+  assert.match(androidResumeSlice, /scheduleIosResumeRecovery\(\);/);
+  assert.doesNotMatch(
+    androidResumeSlice,
+    /void recoverLifecycleAbortedActiveQueries\(appQueryClient\)\.catch/,
+    'Android resume must not fire query recovery synchronously at T+0',
+  );
+  assert.match(
+    providers,
+    /iosResumeRecoverTimer = setTimeout\(\(\) => \{[\s\S]{0,300}void recoverLifecycleAbortedActiveQueries\(appQueryClient\)[\s\S]{0,120}\}, 350\);/,
+  );
+
+  // app/_layout: secondary Android socket resumes stagger at 120/240ms behind
+  // an Android-only gate with active + session rechecks at fire time.
+  const layout = readSource('app/_layout.tsx');
+  assert.match(layout, /const scheduleSecondaryResume = \(resumeSocket: \(\) => void, delayMs: number\) => \{\s*if \(Platform\.OS !== 'android'\) \{\s*resumeSocket\(\);\s*return;\s*\}/);
+  assert.match(layout, /scheduleSecondaryResume\(\(\) => wsService\.resume\(\), 120\);/);
+  assert.match(layout, /scheduleSecondaryResume\(\(\) => accountWsService\.resume\(\), 240\);/);
+  assert.match(layout, /scheduleSecondaryResume\(\(\) => candlesWsService\.resume\(\), 240\);/);
+
+  // QuotesWebSocketService: Android self-reconnect staggers 250ms, rechecked at fire time.
+  const quotesWs = readSource('src/api/ws/quotesSocket/QuotesWebSocketService.ts');
+  const staggerIdx = quotesWs.indexOf('private scheduleStaggeredResumeReconnect(reconnect: () => void): void {');
+  assert.ok(staggerIdx > 0);
+  const staggerSlice = quotesWs.slice(staggerIdx, staggerIdx + 900);
+  assert.match(staggerSlice, /if \(Platform\.OS === 'android'\) \{[\s\S]{0,400}if \(this\.isAppActive && this\.shouldReconnect && this\.hasActiveDemand\(\)\) \{\s*reconnect\(\);\s*\}[\s\S]{0,120}\}, 250\);/);
+  assert.match(staggerSlice, /foregroundResumeReconnectTimer as \{ unref\?: \(\) => void \}\)\.unref\?\.\(\);/);
+
+  // TradeSoundHost: Android resume reload defers 1500ms and never unmounts (#7905666263).
+  const soundHost = readSource('src/ui/components/TradeSoundHost.tsx');
+  const androidReloadIdx = soundHost.indexOf("pendingIdleUnmountRef.current && Platform.OS === 'android'");
+  assert.ok(androidReloadIdx > 0);
+  const androidReloadSlice = soundHost.slice(androidReloadIdx, androidReloadIdx + 900);
+  assert.match(androidReloadSlice, /androidResumeReloadTimerRef\.current = setTimeout\(\(\) => \{/);
+  assert.match(androidReloadSlice, /reloadAndroidAudioWebView\(\);[\s\S]{0,80}\}, 1500\);/);
+  assert.doesNotMatch(androidReloadSlice, /setMounted\(false\)/, 'Android resume reload must never unmount the audio WebView');
+
+  // ModifyPositionModal: resume position refresh staggers 350ms, cancelled on background.
+  const modifyModal = readSource('src/features/modify-position/ModifyPositionModal.tsx');
+  const modifyResumeIdx = modifyModal.indexOf("AppState.addEventListener('change', (nextState) => {", modifyModal.indexOf('resumeRefreshTimer'));
+  assert.ok(modifyResumeIdx > 0);
+  const modifySlice = modifyModal.slice(modifyResumeIdx, modifyResumeIdx + 900);
+  const modifyTimerIdx = modifySlice.indexOf('resumeRefreshTimer = setTimeout(');
+  const modifyRefreshIdx = modifySlice.indexOf('.refreshPositions(accountId)');
+  assert.ok(modifyTimerIdx > 0 && modifyRefreshIdx > modifyTimerIdx, 'Resume refresh must run inside the 350ms timer');
+  assert.match(modifySlice, /\}, 350\);/);
+
+  // ChartScreen: O(N) sanitize fast-path, unchanged-resume full-reload skip, and
+  // Android conserving/memoryWarning resume-inject coalescing into one 450ms timer.
+  const chart = readSource('src/features/chart/ChartScreen.native.tsx');
+  assert.match(chart, /const isChartCandleSeriesSanitized = \([\s\S]{0,400}for \(let index = 0; index < candles\.length; index \+= 1\) \{/);
+  assert.match(chart, /\? isChartCandleSeriesSanitized\(candles, \{[\s\S]{0,500}\? \(candles as ReturnType<typeof sanitizeCandlesForChart>\)\s*: sanitizeCandlesForChart\(candles, \{/);
+  const skipIdx = chart.indexOf('const skipRedundantFullReload =');
+  assert.ok(skipIdx > 0);
+  assert.match(
+    chart.slice(skipIdx, skipIdx + 500),
+    /&& lastInjectedFullReloadSignatureRef\.current === fullReloadSignature;/,
+  );
+  const deferIdx = chart.indexOf('const deferAndroidResumeInject =');
+  assert.ok(deferIdx > 0);
+  const deferSlice = chart.slice(deferIdx, deferIdx + 1200);
+  assert.match(deferSlice, /Platform\.OS === 'android'\s*&& active\s*&& !isInitialSync\s*&& \(shouldConserveDeviceMemory\(\) \|\| Date\.now\(\) - lastChartMemoryWarningAtRef\.current < 4000\);/);
+  assert.match(deferSlice, /deferredAndroidRuntimeResumeTimerRef\.current = setTimeout\(\(\) => \{/);
+  assert.match(deferSlice, /\}, 450\);/);
+
+  // tradingState: the 50ms burst coalescer engages only while conserving memory.
+  const tradingState = readSource('src/state/tradingState.ts');
+  assert.match(
+    tradingState,
+    /installBurstCoalescedSubscribe\(api, \{ fallbackMs: 50, minNotifyIntervalMs: shouldConserveDeviceMemory\(\) \? 50 : 0 \}\)/,
+  );
+});
+
+test('RTX5-MOBILE-C (#7901561802) & RTX5-MOBILE-3 (#7881172415): AppHang pauses on iOS inactive/background and after deferred init, resumes 1500ms total past TradeSoundHost recovery, external status probes send Connection: close with 2500ms suppress + shared 60s cooldown + 350ms staggered resume, UIScrollView insets stay disabled, and Native Build #44 guards retry on foreground/scene activation', () => {
+  // sentry.ts: right after Sentry.init(...) the deferred-init hole closes by
+  // pausing AppHang tracking whenever iOS is not strictly active.
+  const sentry = readSource('src/services/sentry.ts');
+  const initIdx = sentry.indexOf('Sentry.init({');
+  const initPauseIdx = sentry.indexOf('pauseSentryAppHangTracking();', initIdx);
+  const otaTagIdx = sentry.indexOf("Sentry.setTag('ota_version'", initIdx);
+  assert.ok(initIdx > 0 && initPauseIdx > initIdx && otaTagIdx > initPauseIdx, 'Deferred-init AppHang pause must sit immediately after Sentry.init');
+  assert.match(
+    sentry.slice(initPauseIdx - 200, initPauseIdx),
+    /if \(Platform\.OS === 'ios' && AppState\?\.currentState && AppState\.currentState !== 'active'\) \{/,
+  );
+
+  // app/_layout: BOTH iOS inactive and background pause; resume nests 900ms + 600ms
+  // (1500ms total, strictly after TradeSoundHost's 1000ms iOS recovery timer).
+  const layout = readSource('app/_layout.tsx');
+  assert.match(layout, /if \(nextAppState === 'background'\) \{[\s\S]{0,200}pauseSentryAppHangTracking\(\);/);
+  assert.match(layout, /if \(nextAppState === 'inactive'\) \{[\s\S]{0,200}pauseSentryAppHangTracking\(\);/);
+  const nestedIdx = layout.indexOf('resumeTimer = setTimeout(() => {');
+  assert.ok(nestedIdx > 0);
+  const nestedSlice = layout.slice(nestedIdx, nestedIdx + 800);
+  assert.match(nestedSlice, /resumeTimer = setTimeout\(\(\) => \{[\s\S]{0,200}if \(AppState\.currentState === 'active'\) \{\s*resumeSentryAppHangTracking\(\);[\s\S]{0,120}\}, 600\);[\s\S]{0,80}\}, 900\);/);
+  const soundHost = readSource('src/ui/components/TradeSoundHost.tsx');
+  const iosRecoveryIdx = soundHost.indexOf("pendingIdleUnmountRef.current || pendingProcessRecoveryRef.current) && Platform.OS === 'ios'");
+  assert.ok(iosRecoveryIdx > 0);
+  assert.match(soundHost.slice(iosRecoveryIdx, iosRecoveryIdx + 1400), /\}, 1000\);/);
+  assert.ok(900 + 600 > 1000, 'AppHang resume (1500ms total) must land strictly after TradeSoundHost recovery (1000ms)');
+
+  // apiLatency runtime: status-probe URLs on any origin match, and iOS probes
+  // gain Connection: close without overwriting a caller-set header.
+  const externalStatusUrl = 'https://webterminal.orrnn.com/api/tcp-client/status';
+  assert.equal(isIosStatusProbeHttpUrl(externalStatusUrl), true);
+  assert.equal(isIosStatusProbeHttpUrl(`${externalStatusUrl}?ts=1`), true);
+  assert.equal(isIosStatusProbeHttpUrl('http://127.0.0.1:18404/api/tcp-client/status'), true);
+  assert.equal(isIosStatusProbeHttpUrl('https://webterminal.orrnn.com/api/tcp-client/other'), false);
+  assert.equal(isIosStatusProbeHttpUrl(''), false);
+  const iosProbeInit = applyIosStatusProbeConnectionCloseHeader(externalStatusUrl, undefined, 'ios');
+  assert.deepEqual(iosProbeInit?.headers, { Connection: 'close' });
+  const iosProbeWithHeaders = applyIosStatusProbeConnectionCloseHeader(
+    externalStatusUrl,
+    { headers: { 'X-Test': '1' } },
+    'ios',
+  );
+  assert.deepEqual(iosProbeWithHeaders?.headers, { 'X-Test': '1', Connection: 'close' });
+  const callerInit: RequestInit = { headers: { connection: 'keep-alive' } };
+  assert.equal(
+    applyIosStatusProbeConnectionCloseHeader(externalStatusUrl, callerInit, 'ios'),
+    callerInit,
+    'A caller-set Connection header must never be overwritten',
+  );
+  assert.equal(
+    applyIosStatusProbeConnectionCloseHeader(externalStatusUrl, callerInit, 'android'),
+    callerInit,
+    'Non-iOS probes must pass through untouched',
+  );
+  assert.equal(
+    applyIosStatusProbeConnectionCloseHeader('https://example.test/other', undefined, 'ios'),
+    undefined,
+    'Non-status-probe URLs must pass through untouched on iOS',
+  );
+
+  // connectionLatency source: shared 60s external cooldown + 2500ms resume
+  // suppression on the no-session external primary, 350ms staggered resume probes.
+  const latency = readSource('src/state/connectionLatency.ts');
+  assert.match(latency, /export const EXTERNAL_STATUS_FALLBACK_COOLDOWN_MS = 60_000;/);
+  assert.match(latency, /export const EXTERNAL_STATUS_RESUME_SUPPRESS_MS = 2500;/);
+  assert.match(latency, /export const GATEWAY_RESUME_PROBE_STAGGER_MS = 350;/);
+  assert.match(latency, /const isNoSessionExternalPrimary =[\s\S]{0,300}statusUrl\.startsWith\(resolveConfiguredWebTerminalStatusOrigin\(\)\);/);
+  assert.match(latency, /if \(isNoSessionExternalPrimary && \(withinExternalResumeSuppress \|\| externalCooldownActive\)\) \{\s*statusUrl = fallbackStatusUrl as string;\s*fallbackStatusUrl = null;/);
+  assert.match(latency, /const scheduleResumeStaggeredProbe = \(\): void => \{[\s\S]{0,400}\}, GATEWAY_RESUME_PROBE_STAGGER_MS\);/);
+  assert.match(latency, /subscribeActiveBrokerSession\(\(\) => \{[\s\S]{0,1500}?scheduleResumeStaggeredProbe\(\);/);
+  assert.ok(
+    (latency.match(/scheduleResumeStaggeredProbe\(\);/g) ?? []).length >= 2,
+    'Both session-change and broker-context resume paths must route through the staggered probe',
+  );
+  assert.match(latency, /return AppState\?\.currentState === 'background' \|\| \(Platform\.OS === 'ios' && AppState\?\.currentState === 'inactive'\);/);
+
+  // iOS UIScrollView inset protection: WebView props, outer disabled ScrollView,
+  // both trade-sheet ScrollViews, rounded layout bounds, and the watchlist list.
+  const chart = readSource('src/features/chart/ChartScreen.native.tsx');
+  const iosPropsIdx = chart.indexOf('const IOS_ONLY_CHART_WEBVIEW_PROPS');
+  assert.ok(iosPropsIdx > 0);
+  const iosPropsSlice = chart.slice(iosPropsIdx, iosPropsIdx + 500);
+  assert.match(iosPropsSlice, /automaticallyAdjustContentInsets: false,/);
+  assert.match(iosPropsSlice, /contentInsetAdjustmentBehavior: 'never',/);
+  assert.match(chart, /\{\.\.\.IOS_ONLY_CHART_WEBVIEW_PROPS\}/);
+  assert.ok(
+    (chart.match(/contentInsetAdjustmentBehavior="never"/g) ?? []).length >= 3,
+    'Outer ScrollView and both trade-sheet ScrollViews must disable inset adjustment',
+  );
+  assert.ok(
+    (chart.match(/automaticallyAdjustContentInsets=\{false\}/g) ?? []).length >= 3,
+    'Outer ScrollView and both trade-sheet ScrollViews must disable automatic content insets',
+  );
+  assert.match(chart, /scrollEnabled=\{false\}[\s\S]{0,300}contentInsetAdjustmentBehavior="never"/);
+  assert.match(chart, /const roundedLayoutWidth = Math\.round\(width\);[\s\S]{0,200}const roundedLayoutHeight = Math\.round\(height\);/);
+
+  const quotes = readSource('src/features/quotes/QuotesScreen.tsx');
+  const quotesInsetIdx = quotes.indexOf('contentInsetAdjustmentBehavior="never"');
+  assert.ok(quotesInsetIdx > 0);
+  assert.match(quotes.slice(quotesInsetIdx - 4000, quotesInsetIdx + 200), /<FlatList/);
+  assert.match(quotes.slice(quotesInsetIdx, quotesInsetIdx + 200), /automaticallyAdjustContentInsets=\{false\}/);
+
+  // Split-pane & settings preview WKWebView + secondary iOS scroll surfaces also disable insets.
+  const preview = readSource('src/features/chart/preview/LiveChartPreview.native.tsx');
+  const previewIosPropsIdx = preview.indexOf('const IOS_ONLY_PREVIEW_WEBVIEW_PROPS');
+  assert.ok(previewIosPropsIdx > 0);
+  const previewIosPropsSlice = preview.slice(previewIosPropsIdx, previewIosPropsIdx + 400);
+  assert.match(previewIosPropsSlice, /automaticallyAdjustContentInsets: false,/);
+  assert.match(previewIosPropsSlice, /contentInsetAdjustmentBehavior: 'never',/);
+
+  for (const relScrollPath of [
+    'src/features/settings/ChartPropertiesScreen.tsx',
+    'src/features/settings/JournalScreen/serverJournal/ServerJournalPanel.tsx',
+    'src/features/trade/ModifyPositionIosLayout.tsx',
+  ]) {
+    const scrollSrc = readSource(relScrollPath);
+    assert.match(scrollSrc, /contentInsetAdjustmentBehavior="never"/, `${relScrollPath} must disable UIKit contentInset adjustment`);
+    assert.match(scrollSrc, /automaticallyAdjustContentInsets=\{false\}/, `${relScrollPath} must disable automatic content insets`);
+  }
+
+  // depth.ts: loopback wake barrier on background->active + Android 240ms wake stagger.
+  const depth = readSource('src/api/depth.ts');
+  assert.match(depth, /export const DEPTH_ANDROID_RESUME_STAGGER_MS = 240;/);
+  assert.match(depth, /needsLoopbackReadyCheckOnWake && isLoopbackBridgeUrl\(wsUrl\)/);
+  assert.match(depth, /await waitForLoopbackBridgeReady\(wsUrl,/);
+  assert.match(depth, /if \(wasBackground && runtimePlatformOs === 'android'\) \{[\s\S]{0,250}DEPTH_ANDROID_RESUME_STAGGER_MS/);
+
+  // Native Build #44: SIGPIPE guard retries on foreground resume and scene
+  // activation, completion is tracked, and the EAS env check warns on a
+  // missing SENTRY_AUTH_TOKEN in production.
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  assert.match(bridgePlugin, /static BOOL gRtx5SentrySigpipeGuardComplete = NO;/);
+  assert.match(bridgePlugin, /gRtx5SentrySigpipeGuardComplete = gRtx5SwizzledSentryCls != Nil &&[\s\S]{0,300}\(gRtx5RNSentryInitGuarded \|\| gRtx5RNSentryInitRejecterGuarded\)/);
+  const resumeDefIdx = bridgePlugin.indexOf("'+ (void)handleForegroundResume {',");
+  assert.ok(resumeDefIdx > 0);
+  assert.match(
+    bridgePlugin.slice(resumeDefIdx, resumeDefIdx + 400),
+    /signal\(SIGPIPE, SIG_IGN\);[\s\S]{0,120}\[self installSentrySigpipeGuard\];/,
+    'handleForegroundResume must retry installSentrySigpipeGuard',
+  );
+  const sceneIdx = bridgePlugin.indexOf('UISceneDidActivateNotification');
+  assert.ok(sceneIdx > 0);
+  assert.match(
+    bridgePlugin.slice(sceneIdx, sceneIdx + 500),
+    /\[self installSentrySigpipeGuard\];/,
+    'UISceneDidActivateNotification handler must retry installSentrySigpipeGuard',
+  );
+
+  const easEnv = readSource('scripts/ota/check-eas-env.js');
+  assert.match(easEnv, /if \(environment === 'production' && !configured\.has\('SENTRY_AUTH_TOKEN'\)\) \{/);
+  assert.match(easEnv, /console\.warn\('\[OTA env\] warning: SENTRY_AUTH_TOKEN is missing/);
+});
+
+test('Production wave guard: zero newly touched files hardcode device models, chipsets, or OS build numbers', () => {
+  const devicePattern = /23076RA4BC|moto g\(9\)|moto\s*g54|itel C671L|TB336FU|21091116I|2312DRA50I|Redmi Y3|CPH2387|CPH2527|CPH2185|TECNO BG7|TECNO BG6i|STK-L21|RMX3171|Infinix X6525D|MT6855|PowerVR|iPhone 14 Plus|iPhone12,1|iPhone15,4|iPhone18,3|D83AP|D431AP|N841AP|D211AP|26\.2\.1|26\.5\.2|26\.6\.2|27\.2\.1/i;
+  for (const relPath of [
+    'src/features/settings/shakeToReport/ShakeToReportBugHost.tsx',
+    'scripts/patch-reanimated-android-teardown.js',
+    'src/utils/otaUpdates.ts',
+    'src/domain/candles/state/persistedCandleCache.ts',
+    'src/state/providers/AppProviders.tsx',
+    'app/_layout.tsx',
+    'src/api/ws/quotesSocket/QuotesWebSocketService.ts',
+    'src/ui/components/TradeSoundHost.tsx',
+    'src/features/modify-position/ModifyPositionModal.tsx',
+    'src/features/chart/ChartScreen.native.tsx',
+    'src/state/tradingState.ts',
+    'src/services/sentry.ts',
+    'src/utils/apiLatency.ts',
+    'src/state/connectionLatency.ts',
+    'src/features/quotes/QuotesScreen.tsx',
+    'src/features/chart/preview/LiveChartPreview.native.tsx',
+    'src/features/settings/ChartPropertiesScreen.tsx',
+    'src/features/settings/JournalScreen/serverJournal/ServerJournalPanel.tsx',
+    'src/features/trade/ModifyPositionIosLayout.tsx',
+    'src/api/depth.ts',
+    'withRtx5BinaryTcpBridge.js',
+    'scripts/ota/check-eas-env.js',
+  ]) {
+    assert.doesNotMatch(
+      readSource(relPath),
+      devicePattern,
+      `${relPath} must apply universally and never hardcode a device model, chipset, or OS build number`,
+    );
+  }
 });

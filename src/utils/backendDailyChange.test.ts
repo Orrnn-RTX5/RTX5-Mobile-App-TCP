@@ -23,6 +23,10 @@ test('backend daily percentages keep their sign and explicit zero', () => {
   assert.equal(formatBackendDailyChange(1.19), '+1.19%');
   assert.equal(formatBackendDailyChange(-1.25), '-1.25%');
   assert.equal(formatBackendDailyChange(0), '+0.00%');
+  assert.equal(formatBackendDailyChange(-0), '+0.00%');
+  assert.equal(formatBackendDailyChange(-0.001), '+0.00%');
+  assert.equal(formatBackendDailyChange(-0.0049), '+0.00%');
+  assert.equal(formatBackendDailyChange(-0.005), '-0.01%');
   for (const value of [undefined, null, NaN, Infinity, '', {}]) {
     assert.equal(formatBackendDailyChange(value), '--');
   }

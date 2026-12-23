@@ -42,7 +42,12 @@ import '../src/utils/installRuntimeConsole';
 import 'react-native-reanimated';
 
 // Import the Sentry wrapper + deferred SDK initializer so native Sentry init never stalls Frame 0.
-import { ensureSentryInitialized, wrapWithSentry } from '../src/services/sentry';
+import {
+  ensureSentryInitialized,
+  pauseSentryAppHangTracking,
+  resumeSentryAppHangTracking,
+  wrapWithSentry,
+} from '../src/services/sentry';
 
 // Import Expo Router's Stack navigator plus hooks to read the current URL path and navigate programmatically.
 import { Stack, usePathname, useRouter } from 'expo-router';
@@ -129,7 +134,7 @@ import {
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 // Import safeRouterBack so tapping Back pops history when available or safely falls back to "/" without crashing.
-import { safeRouterBack } from '../src/utils/navigation';
+import { flushPendingNavigation, safeRouterBack } from '../src/utils/navigation';
 
 // Import the retained root host that renders sidebar menu destinations (Accounts, Interface, Journal, About, etc.) instantly.
 import { SidebarDestinationHost } from '../src/ui/components/SidebarDestinationHost';
@@ -404,6 +409,12 @@ function ThemedNavigatorShell() {
   // Grab the Expo Router instance so our custom header Back button can pop routes safely.
   const router = useRouter();
 
+  // Flush any navigation queued while the router was not ready yet (for
+  // example during activity recreation) as soon as this shell first commits.
+  useEffect(() => {
+    flushPendingNavigation();
+  }, []);
+
   // Select the pre-built React Navigation theme object matching the current light/dark state.
   const navigationTheme = isDark ? DARK_NAVIGATION_THEME : LIGHT_NAVIGATION_THEME;
 
@@ -490,7 +501,9 @@ function ThemedNavigatorShell() {
         sheetGrabberVisible: true,
         sheetAllowedDetents: [0.75, 1.0],
         gestureEnabled: true,
-        contentStyle: { backgroundColor: T.bg },
+        // Provide explicit flex/height on the non-background style passed to RNSScreenContentWrapper
+        // (react-native-screens extracts backgroundColor to RNSModalScreen on iOS formSheet).
+        contentStyle: { backgroundColor: T.bg, flex: 1, height: '100%' as const },
       }
       : {
         headerShown: false,
@@ -526,9 +539,13 @@ function ThemedNavigatorShell() {
           fullScreenGestureEnabled: false,
         }
         : {
-          // Android uses no slide animation with an opaque theme background so the drawer-close swap is clean, with no ghosting, Journal left-shift, or delayed slide, while `(tabs)` and the warm Chart WebView stay attached underneath.
-          animation: 'none' as const,
+          // Match History Filter (`historyFilterSheetOptions`) on Android: native ScreenStackFragment
+          // `default` open/close transition with `containedTransparentModal` and an opaque theme surface
+          // so Settings & Sidebar detail screens glide smoothly while `(tabs)` and the warm Chart WebView
+          // stay attached underneath.
+          animation: 'default' as const,
           presentation: 'containedTransparentModal' as const,
+          gestureEnabled: false,
           contentStyle: { backgroundColor: T.bg },
         }),
     } as const;
@@ -547,9 +564,13 @@ function ThemedNavigatorShell() {
           fullScreenGestureEnabled: false,
         }
         : {
-          // Android uses no slide animation with an opaque theme background so the drawer-close swap is clean, with no ghosting, Journal left-shift, or delayed slide, while `(tabs)` and the warm Chart WebView stay attached underneath.
-          animation: 'none' as const,
+          // Match History Filter (`historyFilterSheetOptions`) on Android: native ScreenStackFragment
+          // `default` open/close transition with `containedTransparentModal` and an opaque theme surface
+          // so opening Accounts (`>`) glides smoothly while `(tabs)` and the warm Chart WebView stay
+          // attached underneath.
+          animation: 'default' as const,
           presentation: 'containedTransparentModal' as const,
+          gestureEnabled: false,
           contentStyle: { backgroundColor: T.bg },
         }),
     } as const;
@@ -825,6 +846,9 @@ function ThemedNavigatorShell() {
 
         {/* Broker Market News screen. */}
         <Stack.Screen name='news' options={sidebarDetailScreenOptions} />
+
+        {/* Modular Trading & Economic Calendar screen. */}
+        <Stack.Screen name='calendar' options={sidebarDetailScreenOptions} />
 
         {/* Terminal Journal log viewer screen showing account, trade, and connection events. */}
         <Stack.Screen name='settings/journal' options={sidebarDetailScreenOptions} />
@@ -1413,6 +1437,56 @@ function RootLayout() {
     return () => subscription.remove();
   }, []);
 
+  // On iOS, pause Sentry AppHang tracking the moment the app backgrounds (or
+  // goes inactive: Face ID / Control Center / app switcher) so the suspended
+  // wall-clock span never counts toward the 5s hang watchdog
+  // (Sentry #7903032228 false positives), and resume tracking 1500ms after
+  // returning to active — nested 900ms + 600ms timers totalling 1500ms, strictly
+  // after TradeSoundHost's 1000ms deferred WKWebView recovery window — so resume
+  // layout bursts that have already settled do not trip it either.
+  useEffect(() => {
+    if (Platform.OS !== 'ios') {
+      return undefined;
+    }
+
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearResumeTimer = () => {
+      if (resumeTimer !== null) {
+        clearTimeout(resumeTimer);
+        resumeTimer = null;
+      }
+    };
+
+    const subscription = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'background') {
+        clearResumeTimer();
+        pauseSentryAppHangTracking();
+        return;
+      }
+      if (nextAppState === 'inactive') {
+        clearResumeTimer();
+        pauseSentryAppHangTracking();
+        return;
+      }
+      if (nextAppState === 'active') {
+        clearResumeTimer();
+        resumeTimer = setTimeout(() => {
+          resumeTimer = setTimeout(() => {
+            resumeTimer = null;
+            if (AppState.currentState === 'active') {
+              resumeSentryAppHangTracking();
+            }
+          }, 600);
+        }, 900);
+      }
+    });
+
+    return () => {
+      subscription.remove();
+      clearResumeTimer();
+    };
+  }, []);
+
   // Restore the user's encrypted broker session from SecureStore IMMEDIATELY on mount
   // in parallel with `useUserPreferences` AsyncStorage hydration (`restoreBrokerSession`
   // awaits preference hydration internally right before Step 4 commit), cutting the
@@ -1700,6 +1774,41 @@ function RootLayout() {
     // `AppProviders` skips redundant duplicate abort calls per transition.
     setRootLayoutLifecycleOwnerActive(true);
 
+    // Android foreground-resume de-bursting: secondary socket resumes are
+    // staggered (120ms / 240ms) so five TLS/WS handshakes + state bursts never
+    // collide on Frame 0. Timers are cancelled on suspend/session transition
+    // and re-check active + session currency before firing. Non-Android runs
+    // immediately (iOS keeps its existing resume behaviour).
+    const deferredResumeTimers: ReturnType<typeof setTimeout>[] = [];
+    const clearDeferredResumeTimers = () => {
+      for (const timer of deferredResumeTimers) {
+        clearTimeout(timer);
+      }
+      deferredResumeTimers.length = 0;
+    };
+    const scheduleSecondaryResume = (resumeSocket: () => void, delayMs: number) => {
+      if (Platform.OS !== 'android') {
+        resumeSocket();
+        return;
+      }
+      const capture = captureActiveBrokerSession();
+      const identity = capture ? getActiveBrokerSessionIdentity(capture.session) : undefined;
+      const timer = setTimeout(() => {
+        const index = deferredResumeTimers.indexOf(timer);
+        if (index >= 0) {
+          deferredResumeTimers.splice(index, 1);
+        }
+        if (AppState.currentState !== 'active' || isTimedFetchOtaReloadQuiesced()) {
+          return;
+        }
+        if (identity && !isActiveBrokerSessionCurrent(identity)) {
+          return;
+        }
+        resumeSocket();
+      }, delayMs);
+      deferredResumeTimers.push(timer);
+    };
+
     // Create a coordinator that validates tokens, resumes WebSockets, and refreshes account data on wake-up.
     const recovery = createForegroundSessionRecovery({
       // Capture the identity of whichever broker account session is currently active.
@@ -1727,9 +1836,9 @@ function RootLayout() {
         }
         prewarmBinaryOrderFastLane();
         brokerRealtimeService.resume();
-        accountWsService.resume();
-        candlesWsService.resume();
-        wsService.resume();
+        scheduleSecondaryResume(() => wsService.resume(), 120);
+        scheduleSecondaryResume(() => accountWsService.resume(), 240);
+        scheduleSecondaryResume(() => candlesWsService.resume(), 240);
       },
 
       // Re-fetch fresh account balances, open positions, and orders for the recovered account.
@@ -1745,6 +1854,7 @@ function RootLayout() {
 
     // Helper that pauses recovery work, aborts in-flight HTTP calls, and suspends all live WebSockets while backgrounded or switching accounts.
     const suspendSocketDemand = () => {
+      clearDeferredResumeTimers();
       recovery.suspend();
       abortInFlightGatewayLatencyProbe();
       abortInFlightLoopbackBridgeReadyProbe();
@@ -1827,6 +1937,7 @@ function RootLayout() {
     // Clean up timers and event listeners when logging out or unmounting.
     return () => {
       setRootLayoutLifecycleOwnerActive(false);
+      clearDeferredResumeTimers();
       recovery.dispose();
       subscription.remove();
       unsubscribeNetwork();

@@ -74,6 +74,9 @@ export interface TradingErrorFeedback {
 
   // Optional redacted diagnostic detail string.
   detail?: string | null;
+
+  // Optional canonical gateway error code (e.g. `MARKET_CLOSED`) when known.
+  code?: string | null;
 }
 
 /**
@@ -704,6 +707,7 @@ export const classifyTradingError = (
       status,
       retryAfterSeconds: retryAfterSeconds ?? ORDER_RATE_LIMIT_WAIT_SECONDS,
       detail,
+      code: brokerCode,
     };
   }
 
@@ -720,6 +724,17 @@ export const classifyTradingError = (
   if (brokerCode && mappedBrokerMessage) {
     const sessionCode = SESSION_CODES.has(brokerCode);
 
+    // For a market-closed rejection, a server detail that names the next
+    // opening is more useful than the generic mapped copy, so it becomes
+    // the message while the mapped title stays "Market Closed".
+    const marketClosedMessage =
+      brokerCode === 'MARKET_CLOSED' &&
+      detail &&
+      detail.length >= 20 &&
+      /next|reopen|opens?\b/i.test(detail)
+        ? detail
+        : mappedBrokerMessage;
+
     return {
       origin: sessionCode ? 'session' : 'backend',
       kind: sessionCode ? 'session-expired' : 'backend-rejection',
@@ -727,9 +742,10 @@ export const classifyTradingError = (
         ? 'Session Expired'
         : CODE_TITLES[brokerCode]
           ?? (options.action === 'place-order' ? 'Order Rejected' : 'Request Rejected'),
-      message: mappedBrokerMessage,
+      message: marketClosedMessage,
       status,
       detail,
+      code: brokerCode,
     };
   }
 
@@ -783,6 +799,7 @@ export const classifyTradingError = (
       message: detail,
       status,
       detail,
+      code: brokerCode,
     };
   }
 
@@ -857,6 +874,56 @@ export const classifyTradingError = (
     status,
     detail,
   };
+};
+
+/**
+ * Extracts the "next opening / opens at ..." fragment from a server detail
+ * string, or returns `null` when the detail carries no reopening time.
+ */
+export const extractNextOpeningFragment = (value: unknown): string | null => {
+  const text = cleanMessage(value);
+  if (!text) return null;
+  const match = text.match(/next opening[^.;]*/i) || text.match(/opens?\s+(?:at\s+)?[^.;]*/i);
+  const fragment = match?.[0]?.trim();
+  return fragment && fragment.length >= 10 ? fragment : null;
+};
+
+/**
+ * Builds the short reason shown on a failed trade receipt row. Market-closed
+ * rejections collapse to "Market closed" plus any next-opening fragment from
+ * the server detail; other failures use their concise title (or the first
+ * clause of the server detail) so the row never shows only a generic failure
+ * word when the server gave a real reason.
+ */
+export const getTradingErrorReceiptReason = (
+  feedback: { title?: string | null; message?: string | null; detail?: string | null; code?: string | null },
+): string | undefined => {
+  const detail = cleanMessage(feedback.detail);
+  const message = cleanMessage(feedback.message);
+  const serverText = detail || message;
+  const isMarketClosed =
+    feedback.code === 'MARKET_CLOSED' ||
+    feedback.title === 'Market Closed' ||
+    Boolean(serverText && /market(?:\s+is)?\s+closed/i.test(serverText));
+
+  if (isMarketClosed) {
+    const fragment = extractNextOpeningFragment(serverText);
+    return fragment ? `Market closed · ${fragment}` : 'Market closed';
+  }
+
+  const title = cleanMessage(feedback.title);
+  if (title && title.length <= 24 && title !== 'Order Rejected' && title !== 'Request Rejected') {
+    return title;
+  }
+
+  const reasonText = detail || message;
+  if (reasonText) {
+    const firstClause = reasonText.split(/;/)[0]?.trim() || reasonText;
+    const trimmed = firstClause.length > 48 ? `${firstClause.slice(0, 47)}…` : firstClause;
+    if (trimmed && trimmed !== 'Order Rejected') return trimmed;
+  }
+
+  return title && title !== 'Order Rejected' ? title : undefined;
 };
 
 /**

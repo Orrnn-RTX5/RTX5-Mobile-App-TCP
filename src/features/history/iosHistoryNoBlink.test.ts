@@ -450,14 +450,14 @@ test('HistoryScreen prevents Frame-0 empty flash, blur row eviction, theme misma
   );
   assert.doesNotMatch(source, /positionsFetching|ordersFetching/);
 
-  // 4. iOS preserves viewport `initialNumToRender`, `windowSize`, and foreground mapped row cache across tab switches.
+  // 4. iOS (and high-RAM Android) preserves viewport `initialNumToRender`, `windowSize`, and foreground mapped row cache across tab switches.
   assert.match(
     source,
-    /const listInitialNumToRender = Platform\.OS === 'ios'\s*\? viewportConfig\.initialRenderCount\s*: \(isScreenFocused \? viewportConfig\.initialRenderCount : 3\);/,
+    /const listInitialNumToRender = viewportConfig\.initialRenderCount;/,
   );
   assert.match(
     source,
-    /const listWindowSize = Platform\.OS === 'ios'\s*\? 5\s*: \(isScreenFocused \? 4 : 2\);/,
+    /const listWindowSize = Platform\.OS === 'ios' \? 5 : 4;/,
   );
   assert.match(source, /if \(Platform\.OS !== 'ios' && wasFocusedForCacheRef\.current && !isScreenFocused\)/);
 

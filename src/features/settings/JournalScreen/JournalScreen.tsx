@@ -53,6 +53,7 @@ import { useActiveBrokerQuerySession } from '../../../query/authenticatedQuerySc
 import { buildJournalSessionScopeKey } from '../../../state/journalSessionScope';
 import { makeJournalStyles } from './styles';
 import { useNextFrameValue } from '../../../hooks/useNextFrameValue';
+import { useDeferredActiveFlag } from '../../../hooks/useDeferredActiveFlag';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { ServerJournalPanel } from './serverJournal/ServerJournalPanel';
 
@@ -143,10 +144,16 @@ export const JournalScreenInner = React.memo(function JournalScreenInner({ isScr
   );
 });
 
-// Route wrapper that connects React Navigation's focus flag (delayed by one
-// frame for smooth transitions) into the memoized `JournalScreenInner`.
+// Route wrapper that lets the native push transition settle before kicking off
+// live server-journal polling (header, toolbar, and cached logs paint on Frame 0).
+const JOURNAL_FOCUS_TRANSITION_DELAY_MS = 260;
+
 export function JournalScreen() {
   const isScreenFocused = useIsFocused();
-  const deferredScreenFocused = useNextFrameValue(isScreenFocused);
+  const transitionReady = useDeferredActiveFlag(
+    isScreenFocused,
+    Platform.OS === 'ios' || Platform.OS === 'android' ? JOURNAL_FOCUS_TRANSITION_DELAY_MS : 0,
+  );
+  const deferredScreenFocused = useNextFrameValue(transitionReady);
   return <JournalScreenInner isScreenFocused={deferredScreenFocused} />;
 }

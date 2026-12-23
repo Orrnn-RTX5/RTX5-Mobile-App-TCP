@@ -22,7 +22,7 @@
 // =============================================================================
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Dimensions, Image, Keyboard, KeyboardAvoidingView, LayoutAnimation, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Dimensions, Image, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reanimated, {
@@ -53,6 +53,7 @@ import { useIsDarkTheme } from '../../state/themeMode';
 import { useTranslation } from '../../i18n/useTranslation';
 import { makeChoiceSheetStyles, makeLoginAccountStyles } from './loginAccountStyles';
 import { makeBrokerAccountStyles } from './brokerAccountStyles';
+import { makeDemoAccountStyles } from './demoAccountStyles';
 import {
   LOGIN_KEYBOARD_SCROLL_EPSILON_PX,
   resolveLoginIosKeyboardContainerPadding,
@@ -465,10 +466,27 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
   const stableInsets = resolveStableChoiceSheetInsets(insets, initialWindowMetrics?.insets);
   const { width, height, fontScale } = useWindowDimensions(); const { t } = useTranslation();
 
-  // Build themed stylesheets for both the standard Login screen and the Broker login layout.
-  // Use stableInsets so opening the login Modal never transiently jumps top/bottom insets on Frame 0.
-  const loginStyles = useMemo(() => makeLoginAccountStyles(T, isDark, stableInsets, width, fontScale), [T, isDark, stableInsets, width, fontScale]);
-  const brokerStyles = useMemo(() => makeBrokerAccountStyles(T, isDark, stableInsets.top), [T, isDark, stableInsets.top]);
+  // Build ONLY the themed stylesheet needed for the active layout so opening
+  // the Broker Login modal never constructs the unused classic login StyleSheet
+  // on Frame 0 (and primitive inset deps prevent useMemo misses on re-renders).
+  const isBrokerVariant = props.variant === 'broker' && !props.choicePopup;
+  const isClassicLoginVariant = props.variant !== 'broker' && !props.choicePopup;
+  const loginStyles = useMemo(
+    () => (isClassicLoginVariant
+      ? makeLoginAccountStyles(
+          T,
+          isDark,
+          { top: stableInsets.top, bottom: stableInsets.bottom, left: stableInsets.left, right: stableInsets.right },
+          width,
+          fontScale,
+        )
+      : null),
+    [T, fontScale, isClassicLoginVariant, isDark, stableInsets.bottom, stableInsets.left, stableInsets.right, stableInsets.top, width],
+  );
+  const brokerStyles = useMemo(
+    () => (isBrokerVariant ? makeBrokerAccountStyles(T, isDark, stableInsets.top) : null),
+    [T, isBrokerVariant, isDark, stableInsets.top],
+  );
 
   // Local UI state for password masking, broken-logo fallback, iOS keyboard inset, and scroll position tracking.
   const [showPassword, setShowPassword] = useState(false); const [logoFailed, setLogoFailed] = useState(false);
@@ -586,6 +604,28 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
       run();
     }
   }, [revealFocusedField]);
+
+  // Pre-warm the Demo Account StyleSheet after first paint on the broker login
+  // screen so tapping "Open a demo account" hits the LRU StyleSheet cache in 0ms.
+  const warmDemoAccountStyles = useCallback(() => {
+    makeDemoAccountStyles(
+      T,
+      isDark,
+      { top: stableInsets.top, bottom: stableInsets.bottom, left: stableInsets.left, right: stableInsets.right },
+      width,
+      fontScale,
+    );
+  }, [T, fontScale, isDark, stableInsets.bottom, stableInsets.left, stableInsets.right, stableInsets.top, width]);
+
+  useEffect(() => {
+    if (!isBrokerVariant || props.preview || !props.demoAllowed) return undefined;
+    if (typeof requestAnimationFrame !== 'function') {
+      warmDemoAccountStyles();
+      return undefined;
+    }
+    const frameId = requestAnimationFrame(warmDemoAccountStyles);
+    return () => cancelAnimationFrame(frameId);
+  }, [isBrokerVariant, props.demoAllowed, props.preview, warmDemoAccountStyles]);
 
   // Clear pending scroll timers/frames when unmounting, and retry logo image if broker URL changes.
   useEffect(() => () => {
@@ -829,25 +869,20 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
     return cleaned;
   }, [props.brokerId, props.brokerName, props.serverName]);
 
-  // Open the broker's HTTPS password recovery webpage, or show a helpful fallback alert.
-  const recovery = useCallback(() => {
-    if (typeof props.recoveryUrl === 'string' && /^https:\/\//.test(props.recoveryUrl)) void Linking.openURL(props.recoveryUrl);
-    else Alert.alert(t('Forgot password?'), t('Contact your broker for account recovery.'));
-  }, [props.recoveryUrl, t]);
-
   // Shared inline feedback banners (pending order draft explanation, errors, rate-limit countdown).
-  const feedback = <>
-    {props.explanation ? <Text style={loginStyles.feedbackExplanation}>{props.explanation}</Text> : null}
-    {props.error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={loginStyles.feedbackError}>{props.error}</Text> : null}
-    {props.retryMessage ? <Text accessibilityLiveRegion="polite" style={loginStyles.feedbackRetry}>{props.retryMessage}</Text> : null}
-  </>;
+  const activeSharedStyles = isBrokerVariant ? brokerStyles : loginStyles;
+  const feedback = activeSharedStyles ? <>
+    {props.explanation ? <Text style={activeSharedStyles.feedbackExplanation}>{props.explanation}</Text> : null}
+    {props.error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={activeSharedStyles.feedbackError}>{props.error}</Text> : null}
+    {props.retryMessage ? <Text accessibilityLiveRegion="polite" style={activeSharedStyles.feedbackRetry}>{props.retryMessage}</Text> : null}
+  </> : null;
 
   // Reusable pieces shared between the broker-branded and standard login screens:
   // loading spinner, password eye button, remember-password checkbox, and credential input box.
   const submitContent = props.busy ? <ActivityIndicator accessibilityLabel={t(props.hydrating ? 'Loading account and trading policy' : 'Submitting authentication')} color="#fff" /> : null;
   const eye = (style: any) => <Pressable accessibilityRole="button" accessibilityLabel={t(showPassword ? 'Hide password' : 'Show password')} style={style} onPress={handleTogglePassword} hitSlop={15}><Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={21} color={T.textSub} /></Pressable>;
-  const remember = (styles: typeof loginStyles | typeof brokerStyles, label: string) => <Pressable style={styles.checkboxRow} accessibilityRole="checkbox" accessibilityLabel={t(label)} accessibilityState={{ checked: props.remember, disabled: props.busy }} disabled={props.busy} onPress={handleRememberPress} hitSlop={10}>
-    <Ionicons name={props.remember ? 'checkbox' : 'square-outline'} size={24} color={props.remember ? T.trading.buy.primary : T.textSub} /><Text style={styles.checkboxText}>{t(label)}</Text>
+  const remember = (styles: ReturnType<typeof makeLoginAccountStyles> | ReturnType<typeof makeBrokerAccountStyles>, label: string, iconSize = 24) => <Pressable style={styles.checkboxRow} accessibilityRole="checkbox" accessibilityLabel={t(label)} accessibilityState={{ checked: props.remember, disabled: props.busy }} disabled={props.busy} onPress={handleRememberPress} hitSlop={10}>
+    <Ionicons name={props.remember ? 'checkbox' : 'square-outline'} size={iconSize} color={props.remember ? T.trading.buy.primary : T.textSub} /><Text style={styles.checkboxText}>{t(label)}</Text>
   </Pressable>;
 
   const input = (key: 'identity' | 'password', style: any) => {
@@ -855,8 +890,8 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
     const shieldStyle = autofillReset.getFieldShieldStyle(key);
     const showFallbackCaret = autofillReset.showFieldFallbackCaret(key);
 
-    return <View style={loginStyles.inputFlexWrap}>
-      {showFallbackCaret ? <FallbackBlinkingCaret style={loginStyles.fallbackCaret} /> : null}
+    return <View style={activeSharedStyles?.inputFlexWrap}>
+      {showFallbackCaret ? <FallbackBlinkingCaret style={activeSharedStyles?.fallbackCaret} /> : null}
       <TextInput key={autofillReset.getFieldKey(key)} ref={key === 'password' ? passwordInput : identityInput} style={shieldStyle ? [style, shieldStyle] : style} value={fieldValue} onChangeText={next => {
         if (key === 'identity') props.onIdentityChange(next); else props.onPasswordChange(next);
         autofillReset.handleFieldChange(key, next);
@@ -874,9 +909,11 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
     const otpErrorColor = T.trading.sell.primary;
 
     if (!otpVisible) {
-      if (!props.onShowOtpFieldChange || props.preview) return null;
+      // Keep the broker login form clean (no proactive "Have a 2FA code?" prompt);
+      // if the server issues a 2FA challenge (`otpRequired`), the OTP field still renders automatically.
+      if (isBroker || !props.onShowOtpFieldChange || props.preview) return null;
       return (
-        <View style={isBroker ? otpInlineStyles.toggleRowBroker : otpInlineStyles.toggleRowLogin}>
+        <View style={otpInlineStyles.toggleRowLogin}>
           <Pressable
             onPress={handleShowOtp}
             hitSlop={10}
@@ -892,16 +929,16 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
       );
     }
 
-    const inputStyle = isBroker ? brokerStyles.input : [loginStyles.input, loginStyles.stackedInput];
+    const inputStyle = isBroker ? brokerStyles!.input : [loginStyles!.input, loginStyles!.stackedInput];
     const shellStyle = isBroker
-      ? [brokerStyles.inputShell, props.otpError ? { borderColor: otpErrorColor } : null]
-      : [loginStyles.inputRow, props.otpError ? { borderColor: otpErrorColor } : null];
-    const labelStyle = isBroker ? brokerStyles.inputLabel : loginStyles.inputLabel;
-    const closeBtnStyle = isBroker ? brokerStyles.fieldIconButton : loginStyles.eyeIconBtn;
+      ? [brokerStyles!.inputShell, props.otpError ? { borderColor: otpErrorColor } : null]
+      : [loginStyles!.inputRow, props.otpError ? { borderColor: otpErrorColor } : null];
+    const labelStyle = isBroker ? brokerStyles!.inputLabel : loginStyles!.inputLabel;
+    const closeBtnStyle = isBroker ? brokerStyles!.fieldIconButton : loginStyles!.eyeIconBtn;
 
     return (
       <View
-        style={isBroker ? brokerStyles.fieldBlock : loginStyles.fieldBlock}
+        style={isBroker ? brokerStyles!.fieldBlock : loginStyles!.fieldBlock}
         onLayout={event => {
           positions.current.otp = event.nativeEvent.layout.y;
           heights.current.otp = event.nativeEvent.layout.height;
@@ -918,9 +955,9 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
             name="shield-checkmark-outline"
             size={isBroker ? 19 : 21}
             color={isBroker ? T.textMuted : T.textSub}
-            style={isBroker ? undefined : loginStyles.inputLeadingIcon}
+            style={isBroker ? undefined : loginStyles!.inputLeadingIcon}
           />
-          <View style={loginStyles.inputFlexWrap}>
+          <View style={activeSharedStyles?.inputFlexWrap}>
             <TextInput
               ref={otpInput}
               style={inputStyle}
@@ -1011,7 +1048,7 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
   // Layout 2: Broker-branded login screen shown after selecting a broker from
   // the Brokers list (includes broker card, Open Demo Account action, and form card).
   if (props.variant === 'broker') {
-    const styles = brokerStyles;
+    const styles = brokerStyles!;
 
     return <Screen><View style={styles.page}>
       {webAutofillStyle}
@@ -1019,13 +1056,13 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
       <KeyboardAvoidingView style={[styles.container, iosBrokerKeyboardBottomPadding > 0 ? { paddingBottom: iosBrokerKeyboardBottomPadding } : null]} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'padding'}>
         <ScrollView ref={scroll} style={styles.scrollViewport} onLayout={handleScrollViewportLayout} onContentSizeChange={handleScrollContentSizeChange} onScroll={handleScroll} scrollEventThrottle={16} contentContainerStyle={[styles.scrollContent, iosKeyboardHeight > 0 ? { paddingBottom: 60 } : null]} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
           <View style={styles.brokerSummaryCard}><View style={styles.brokerSummaryTop}>
-            <View style={[styles.brokerLogoMark, hasLogo && loginStyles.brokerLogoHasImage]}>{hasLogo && brokerLogoSource ? <Image key={props.logoUrl} source={brokerLogoSource} style={styles.brokerLogoImage} resizeMode="contain" resizeMethod={Platform.OS === 'android' ? 'resize' : undefined} onError={handleLogoError} /> : <Text style={styles.brokerLogoText}>{initials}</Text>}</View>
+            <View style={[styles.brokerLogoMark, hasLogo && styles.brokerLogoHasImage]}>{hasLogo && brokerLogoSource ? <Image key={props.logoUrl} source={brokerLogoSource} style={styles.brokerLogoImage} resizeMode="contain" resizeMethod={Platform.OS === 'android' && !String(props.logoUrl ?? '').startsWith('data:') ? 'resize' : undefined} onError={handleLogoError} /> : <Text style={styles.brokerLogoText}>{initials}</Text>}</View>
             <View style={styles.brokerSummaryBody}><View style={styles.brokerKickerRow}><Text style={styles.brokerEyebrow}>{t('Selected broker')}</Text></View>
               <Text style={styles.brokerName} numberOfLines={1}>{props.brokerName}</Text>
             </View>
           </View></View>
           {feedback}
-          {props.demoAllowed ? <View style={styles.optionPanel}><Pressable style={({ pressed }) => [styles.optionCommand, pressed && styles.optionCommandPressed]} accessibilityRole="button" disabled={props.busy} onPress={props.onDemo}>
+          {props.demoAllowed ? <View style={styles.optionPanel}><Pressable style={({ pressed }) => [styles.optionCommand, pressed && styles.optionCommandPressed]} accessibilityRole="button" disabled={props.busy} onPressIn={warmDemoAccountStyles} onPress={props.onDemo}>
             <View style={[styles.optionIcon, styles.optionIconDemo]}><Ionicons name="school" size={18} color="#fff" /></View><View style={styles.optionTextWrap}><Text style={styles.optionTitle}>{t('Open a demo account')}</Text><Text style={styles.optionSub}>{t('To learn trading and to test your strategies')}</Text></View><Ionicons name="chevron-forward" size={18} color={T.textSub} />
           </Pressable></View> : <Text style={styles.optionSub}>{t('Demo signup is disabled. Login and guest browsing are available.')}</Text>}
           <View style={styles.loginPanel} onLayout={event => { positions.current.panel = event.nativeEvent.layout.y; heights.current.panel = event.nativeEvent.layout.height; }}>
@@ -1035,7 +1072,7 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
               {renderOtpSection('broker')}
               <View style={styles.fieldBlock}><Text style={styles.inputLabel}>{t('Server')}</Text><Pressable style={styles.inputShell} accessibilityRole="button" accessibilityLabel={t('Select broker')} onPress={props.onChangeBroker}><Ionicons name="server-outline" size={19} color={T.textMuted} /><Text style={styles.serverValue} numberOfLines={1}>{visibleServerName}</Text><Ionicons name="chevron-down" size={18} color={T.textSub} /></Pressable></View>
             </View>
-            <View style={styles.formMetaRow}>{remember(styles, 'Save password')}<Pressable style={styles.forgotBtn} onPress={recovery} accessibilityRole="button"><Text style={styles.forgotText}>{t('Forgot password?')}</Text></Pressable></View>
+            <View style={styles.formMetaRow}>{remember(styles, 'Save password', 21)}</View>
             <Pressable activateOnPressIn latencyLabel="auth.login.submit" {...(Platform.OS === 'ios' ? { activateOnPressIn: false } : undefined)} latencyBudgetMs={100} accessibilityRole="button" accessibilityState={{ disabled: props.disabled, busy: props.busy }} disabled={props.disabled} style={({ pressed }) => [styles.loginBtn, (pressed || props.disabled) && styles.loginBtnPressed]} onPress={props.onSubmit}>{submitContent || <Text style={styles.loginBtnText}>{t('Login')}</Text>}</Pressable>
           </View>
         </ScrollView>
@@ -1045,7 +1082,7 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
 
   // Layout 3: Classic "Login Account" screen with a broker server picker row,
   // Login ID & Password inputs, Remember me toggle, and register-demo link.
-  const styles = loginStyles;
+  const styles = loginStyles!;
 
   return <KeyboardAvoidingView style={[styles.bg, iosLoginKeyboardBottomPadding > 0 ? { paddingBottom: iosLoginKeyboardBottomPadding } : null]} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'padding'}>
     {webAutofillStyle}

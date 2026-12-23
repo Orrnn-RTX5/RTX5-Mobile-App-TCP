@@ -105,15 +105,24 @@ import {
   type BrokerDirectoryHealthResult,
 } from './brokerDirectoryHealth';
 import {
+  probeSelectedBrokerHealth,
   SELECTED_BROKER_UNAVAILABLE_MESSAGE,
   selectedBrokerHealthGate,
 } from './selectedBrokerHealthGate';
+import { makeBrokerAccountStyles } from '../../auth/brokerAccountStyles';
 import {
   isIosScrollPaused,
   subscribeIosScrollPause,
   useIosScrollPauseHandlers,
 } from '../../../utils/iosScrollPauseState';
 import { useAppForeground } from '../../../hooks/useAppForeground';
+import { useDeferredActiveFlag } from '../../../hooks/useDeferredActiveFlag';
+
+// Wait until the native iOS/Android push transition finishes before launching per-row
+// /ws/feed/status HTTP probes and background /health pre-warming so Frame 0 and slide
+// frames never stall on badge re-renders or network contention.
+const BROKER_HEALTH_PROBE_TRANSITION_DELAY_MS = 320;
+const BROKER_SELECTED_HEALTH_PREWARM_LIMIT = 8;
 
 const BROKER_CARD_GAP_STYLE = { height: 10 } as const;
 const BrokerCardSeparator = memo(function BrokerCardSeparator() {
@@ -298,6 +307,12 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     return armLoginAccountLaunchCover();
   }, [isScreenFocused, onSelectBroker]);
 
+  // Defer live per-row feed-status HTTP probes until after the push animation settles.
+  const brokerHealthProbesActive = useDeferredActiveFlag(
+    isScreenFocused && appForeground,
+    BROKER_HEALTH_PROBE_TRANSITION_DELAY_MS,
+  );
+
   // Track touch coordinates for tap-vs-scroll disambiguation and remember which launch cover we already removed.
   const brokerPressGestureRef = useRef<BrokerPressGesture>({
     start: null,
@@ -380,6 +395,31 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     });
   }, [brokerRecords, isSearching, trimmedQuery]);
 
+  // Silently warm `/health` cache and broker-login StyleSheet after the Brokers
+  // screen finishes sliding in so tapping ">" hits both caches in 0ms instead of
+  // waiting on a cold HTTPS round-trip or building StyleSheet on Frame 0.
+  useEffect(() => {
+    if (!brokerHealthProbesActive) return;
+    makeBrokerAccountStyles(T, isDark, insets.top);
+    if (visibleBrokers.length === 0) return;
+    let cancelled = false;
+    const topUrls: string[] = [];
+    for (const broker of visibleBrokers) {
+      if (!broker.selectable || !broker.serverUrl) continue;
+      if (!topUrls.includes(broker.serverUrl)) {
+        topUrls.push(broker.serverUrl);
+      }
+      if (topUrls.length >= BROKER_SELECTED_HEALTH_PREWARM_LIMIT) break;
+    }
+    for (const serverUrl of topUrls) {
+      if (cancelled) break;
+      void probeSelectedBrokerHealth(serverUrl).catch(() => false);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [T, brokerHealthProbesActive, insets.top, isDark, visibleBrokers]);
+
   /**
    * Navigates to the Broker Detail (login) screen for the chosen broker.
    */
@@ -388,10 +428,10 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     const record =
       (selectionServerUrl
         ? brokerDirectory?.selectableServers.find(
-            row =>
-              row.broker_id === selection.brokerId
-              && (row.server_url || '').trim().toLowerCase() === selectionServerUrl,
-          )
+          row =>
+            row.broker_id === selection.brokerId
+            && (row.server_url || '').trim().toLowerCase() === selectionServerUrl,
+        )
         : undefined)
       ?? brokerDirectory?.selectableServers.find(row => row.broker_id === selection.brokerId);
     if (!record) return;
@@ -450,10 +490,10 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
       const record =
         (selectionServerUrl
           ? brokerDirectory?.selectableServers.find(
-              row =>
-                row.broker_id === selection.brokerId
-                && (row.server_url || '').trim().toLowerCase() === selectionServerUrl,
-            )
+            row =>
+              row.broker_id === selection.brokerId
+              && (row.server_url || '').trim().toLowerCase() === selectionServerUrl,
+          )
           : undefined)
         ?? brokerDirectory?.selectableServers.find(row => row.broker_id === selection.brokerId);
       if (record) prepareLoginAccountLaunchCover(record);
@@ -660,7 +700,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
         logoFailed[item.logoUrl || buildBrokerDomainLogoUrl(item.domain)]
       )}
       onLogoError={handleBrokerLogoError}
-      healthEnabled={isScreenFocused && appForeground}
+      healthEnabled={brokerHealthProbesActive}
       pendingLabel={pendingConfigurationLabel}
       iconColor={T.textSub}
       styles={styles}
@@ -670,10 +710,9 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     />
   ), [
     T.textSub,
-    appForeground,
+    brokerHealthProbesActive,
     brokerVisibilityStore,
     handleBrokerLogoError,
-    isScreenFocused,
     logoFailed,
     onBrokerRowPress,
     onBrokerRowPressMove,
@@ -752,9 +791,10 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-          initialNumToRender={10}
-          maxToRenderPerBatch={8}
+          initialNumToRender={7}
+          maxToRenderPerBatch={6}
           windowSize={3}
+          removeClippedSubviews={false}
           style={styles.brokerList}
           data={visibleBrokers}
           keyExtractor={brokerKeyExtractor}
@@ -1000,7 +1040,7 @@ function BrokerAvatar({
         source={{ uri: logoUri }}
         style={styles.avatarImage}
         resizeMode="contain"
-        resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
+        resizeMethod={Platform.OS === 'android' && !logoUri.startsWith('data:') ? 'resize' : undefined}
         fadeDuration={0}
         onError={() => onError(logoUri)}
       />
@@ -1301,8 +1341,35 @@ function BrokerDirectoryHealthBadge({
 
 const MT5_BLUE = '#0a84ff';
 
-// Builds theme-aware styles for the Brokers directory header, search bar, cards, and empty states.
+const BROKERS_STYLES_CACHE = new Map<string, ReturnType<typeof buildBrokersStyles>>();
+const MAX_BROKERS_STYLES_CACHE = 4;
+
+// Builds and caches theme-aware styles for the Brokers directory so re-opening
+// from Accounts "+" hits an O(1) cache instead of rebuilding StyleSheet on Frame 0.
 const makeStyles = (
+  T: ThemeColors,
+  isDark: boolean,
+  safeTop: number,
+  safeLeft = 0,
+  safeRight = 0,
+) => {
+  const key = `${isDark ? 'd' : 'l'}|${T.bg}|${safeTop}|${safeLeft}|${safeRight}`;
+  const cached = BROKERS_STYLES_CACHE.get(key);
+  if (cached) {
+    return cached;
+  }
+  const built = buildBrokersStyles(T, isDark, safeTop, safeLeft, safeRight);
+  if (BROKERS_STYLES_CACHE.size >= MAX_BROKERS_STYLES_CACHE) {
+    const oldestKey = BROKERS_STYLES_CACHE.keys().next().value;
+    if (oldestKey !== undefined) {
+      BROKERS_STYLES_CACHE.delete(oldestKey);
+    }
+  }
+  BROKERS_STYLES_CACHE.set(key, built);
+  return built;
+};
+
+const buildBrokersStyles = (
   T: ThemeColors,
   isDark: boolean,
   safeTop: number,
@@ -1438,15 +1505,11 @@ const makeStyles = (
       backgroundColor: surface,
       borderWidth: 1,
       borderColor: T.border,
-      ...(Platform.OS === 'ios'
-        ? { shadowOpacity: 0, shadowRadius: 0 }
-        : {
-            shadowColor: isDark ? '#000000' : '#64748B',
-            shadowOffset: { width: 0, height: isDark ? 4 : 2 },
-            shadowOpacity: isDark ? 0.08 : 0.06,
-            shadowRadius: isDark ? 16 : 8,
-          }),
-      elevation: isDark ? 4 : 1,
+      // Keep broker cards flat (elevation 0) on both iOS and Android so Skia does not
+      // re-tessellate 3D elevation shadow passes across 7+ cards during slide transitions.
+      shadowOpacity: 0,
+      shadowRadius: 0,
+      elevation: 0,
     },
 
     brokerRowPressed: {

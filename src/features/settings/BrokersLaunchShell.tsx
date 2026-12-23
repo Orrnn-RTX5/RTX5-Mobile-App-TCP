@@ -169,7 +169,7 @@ export const BrokersLaunchShell = memo(function BrokersLaunchShell({
           if (onSelectBroker && row.selectable) {
             return (
               <FastPressable
-                key={row.brokerId}
+                key={`${row.brokerId}|${row.serverUrl ?? ''}`}
                 style={styles.brokerRow}
                 onPress={() => {
                   if (!row.selectable) return;
@@ -190,7 +190,7 @@ export const BrokersLaunchShell = memo(function BrokersLaunchShell({
           // Otherwise render as a non-interactive preview card (dimmed when configuration is pending).
           return (
             <View
-              key={row.brokerId}
+              key={`${row.brokerId}|${row.serverUrl ?? ''}`}
               style={[styles.brokerRow, !row.selectable && styles.brokerRowDisabled]}
               pointerEvents="none"
               accessible

@@ -1887,8 +1887,8 @@ test('native chart status overlays do not block symbol recovery controls', () =>
 
   assertSourceContains(
     source,
-    /<WebView[\s\S]*backgroundColor: resolvedChartColors\.background,[\s\S]*opacity: hasUsableRetainedChart \|\| retainPreviousChartSurface \? 1 : 0/,
-    'an unconfirmed quote-only WebView must stay fully concealed beneath the native loading state',
+    /<WebView[\s\S]*backgroundColor: resolvedChartColors\.background,[\s\S]*opacity: Platform\.OS === 'android' \? 1 : \(hasUsableRetainedChart \|\| retainPreviousChartSurface \? 1 : 0\)/,
+    'Android WebView stays at unconditional opacity 1 (no HWUI alpha-layer toggling) while iOS conceals an unconfirmed quote-only WebView beneath the native loading state',
   );
 
   assertSourceContains(
@@ -2530,7 +2530,7 @@ test('webview bridge: native chart uses the GitHub resolved chart background', (
   const paneBackgroundBody = extractFunctionBody(chartWebViewHtmlSource, 'updateChartPaneBackgroundLayer');
 
   assertSourceContains(source, /layout: \{[\s\S]*background: \{ color: resolvedChartColors\.background \}/, 'native chart canvas must use the resolved chart background');
-  assertSourceContains(source, /<WebView[\s\S]*style=\{\{[\s\S]*flex: 1,[\s\S]*backgroundColor: resolvedChartColors\.background,[\s\S]*opacity: hasUsableRetainedChart \|\| retainPreviousChartSurface \? 1 : 0,[\s\S]*\}\}/, 'native WebView host must use the resolved chart background, retain confirmed timeframe transitions, and hide unconfirmed bootstrap data');
+  assertSourceContains(source, /<WebView[\s\S]*style=\{\{[\s\S]*flex: 1,[\s\S]*backgroundColor: resolvedChartColors\.background,[\s\S]*opacity: Platform\.OS === 'android' \? 1 : \(hasUsableRetainedChart \|\| retainPreviousChartSurface \? 1 : 0\),[\s\S]*\}\}/, 'native WebView host must use the resolved chart background, render Android at unconditional opacity 1, and hide unconfirmed iOS bootstrap data');
   assertSourceContains(source, /customColors: \{[\s\S]*grid: chartDisplay\.showGrid \? chartGridColor : 'transparent',[\s\S]*axisDivider: chartAxisBorderColor/, 'native chart custom colors must keep only the GitHub axis divider override');
   assertSourceContains(source, /`\$\{chartType\}-\$\{chartSeriesColorsSignature\}`/, 'chart config signature must stay scoped to chart type and series colors so theme/grid toggles use in-place updates');
   assert.doesNotMatch(source, /CHART_DARK_CANVAS_BACKGROUND_COLOR|chartAxisBackgroundColor|axisBackground:/);
@@ -2992,14 +2992,20 @@ test('webview bridge: recent viewport reserves a bounded live-edge gap before th
 test('webview bridge: process loss recreates the surface only while Chart is focused', () => {
   assertSourceContains(
     source,
-    /const handleChartWebViewProcessLoss = useCallback\([\s\S]*failedGeneration: number[\s\S]*lastRecoveredChartWebViewGenerationRef\.current === failedGeneration[\s\S]*lastRecoveredChartWebViewGenerationRef\.current = failedGeneration[\s\S]*resetChartBridgeState\(\);[\s\S]*setWebViewReady\(false\);[\s\S]*if \(!isScreenFocused \|\| !isAppForegroundRef\.current\) \{[\s\S]*pendingChartWebViewRecoveryRef\.current = true;[\s\S]*return;[\s\S]*setChartWebViewGeneration\(\(generation\) => generation \+ 1\)/,
-    'renderer loss must deduplicate each failed generation, reset the bridge, and defer recreation while another tab is active',
+    /const handleChartWebViewProcessLoss = useCallback\([\s\S]*failedGeneration: number[\s\S]*lastRecoveredChartWebViewGenerationRef\.current === failedGeneration[\s\S]*lastRecoveredChartWebViewGenerationRef\.current = failedGeneration[\s\S]*resetChartBridgeState\(\);[\s\S]*setWebViewReady\(false\);[\s\S]*if \(!isScreenFocused \|\| !isAppForegroundRef\.current\) \{[\s\S]*pendingChartWebViewRecoveryRef\.current = true;[\s\S]*return;[\s\S]*pendingChartWebViewRecoveryRef\.current = false;[\s\S]*if \(Platform\.OS === 'android'\) \{\s*scheduleAndroidStaggeredChartRemount\(\);\s*\} else \{\s*setChartWebViewGeneration\(\(generation\) => generation \+ 1\);/,
+    'renderer loss must deduplicate each failed generation, reset the bridge, defer recreation while another tab is active, and stagger Android remounts',
   );
 
   assertSourceContains(
     source,
-    /useEffect\(\(\) => \{[\s\S]*!isScreenFocused \|\| !isAppForeground \|\| !pendingChartWebViewRecoveryRef\.current[\s\S]*pendingChartWebViewRecoveryRef\.current = false;[\s\S]*setChartWebViewGeneration\(\(generation\) => generation \+ 1\);[\s\S]*\}, \[isAppForeground, isScreenFocused\]\)/,
-    'a deferred renderer recovery must recreate the WebView on the next real Chart focus',
+    /useEffect\(\(\) => \{[\s\S]*!isScreenFocused \|\| !isAppForeground \|\| !pendingChartWebViewRecoveryRef\.current[\s\S]*pendingChartWebViewRecoveryRef\.current = false;[\s\S]*if \(Platform\.OS === 'android'\) \{\s*scheduleAndroidStaggeredChartRemount\(\);\s*\} else \{\s*setChartWebViewGeneration\(\(generation\) => generation \+ 1\);\s*\}[\s\S]*\}, \[isAppForeground, isScreenFocused, scheduleAndroidStaggeredChartRemount\]\)/,
+    'a deferred renderer recovery must recreate the WebView on the next real Chart focus, staggering the Android remount',
+  );
+
+  assertSourceContains(
+    source,
+    /const scheduleAndroidStaggeredChartRemount = useCallback\(\(\) => \{[\s\S]*setRemountingAndroidWebView\(true\);[\s\S]*setTimeout\(\(\) => \{[\s\S]*setChartWebViewGeneration\(\(generation\) => generation \+ 1\);[\s\S]*setRemountingAndroidWebView\(false\);/,
+    'Android chart remounts must unmount the old WebView first and bump the generation only after the stagger timer',
   );
 
   assertSourceContains(source, /key=\{`\$\{CHART_DEV_SOURCE_KEY\}:\$\{chartWebViewGeneration\}`\}/, 'WebView recreation must use a new React key');

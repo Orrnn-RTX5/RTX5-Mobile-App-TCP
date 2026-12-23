@@ -404,20 +404,27 @@ export const useUIState = create<UIState>((set) => ({
   // UI: Pre-warms the global ActionSheet invisibly without incrementing `actionSheetOpenRevision`.
   preloadActionSheet: (config) => set({ preloadedActionSheet: withInstantActionSheetOpen(config) }),
 
-  // UI: Dismisses any active global or scoped ActionSheet while preserving `actionSheetOpenRevision`.
+  // UI: Dismisses any active global or scoped ActionSheet while preserving `actionSheetOpenRevision`
+  // and retaining `actionSheetScope` when that scope already holds a preloaded sheet so calling
+  // `hideActionSheet()` while no sheet is open (e.g. on sidebar open) is a strict referential no-op.
   hideActionSheet: () => set((state) => {
+    const nextScope =
+      state.actionSheetScope !== null && state.preloadedScopedActionSheets[state.actionSheetScope]
+        ? state.actionSheetScope
+        : null;
+    const hasScoped = hasScopedActionSheet(state.scopedActionSheets);
     if (
       state.actionSheet === null &&
-      state.actionSheetScope === null &&
-      !hasScopedActionSheet(state.scopedActionSheets)
+      state.actionSheetScope === nextScope &&
+      !hasScoped
     ) {
       return state;
     }
 
     return {
       actionSheet: null,
-      actionSheetScope: null,
-      scopedActionSheets: createEmptyScopedActionSheets(),
+      actionSheetScope: nextScope,
+      scopedActionSheets: hasScoped ? createEmptyScopedActionSheets() : state.scopedActionSheets,
     };
   }),
 
@@ -430,16 +437,26 @@ export const useUIState = create<UIState>((set) => ({
   })),
 
   // UI: Preloads a feature-scoped ActionSheet into the hidden host without interrupting an actively open sheet.
-  preloadScopedActionSheet: (scope, config) => set((state) => ({
-    actionSheetScope: hasScopedActionSheet(state.scopedActionSheets)
+  preloadScopedActionSheet: (scope, config) => set((state) => {
+    const nextScope = hasScopedActionSheet(state.scopedActionSheets)
       ? (state.actionSheetScope ?? scope)
-      : scope,
-    preloadedScopedActionSheets: openScopedActionSheet(
+      : scope;
+    const nextPreloaded = openScopedActionSheet(
       state.preloadedScopedActionSheets,
       scope,
       config,
-    ),
-  })),
+    );
+    if (
+      nextScope === state.actionSheetScope &&
+      nextPreloaded === state.preloadedScopedActionSheets
+    ) {
+      return state;
+    }
+    return {
+      actionSheetScope: nextScope,
+      preloadedScopedActionSheets: nextPreloaded,
+    };
+  }),
 
   // UI: Closes the active sheet for `scope`.
   hideScopedActionSheet: (scope) => set((state) => closeScopedActionSheet(state, scope)),
@@ -453,16 +470,26 @@ export const useUIState = create<UIState>((set) => ({
   })),
 
   // UI: Preloads the Quotes symbol context menu ActionSheet for instant first-tap response.
-  preloadQuotesActionSheet: (config) => set((state) => ({
-    actionSheetScope: hasScopedActionSheet(state.scopedActionSheets)
+  preloadQuotesActionSheet: (config) => set((state) => {
+    const nextScope = hasScopedActionSheet(state.scopedActionSheets)
       ? (state.actionSheetScope ?? 'quotes')
-      : 'quotes',
-    preloadedScopedActionSheets: openScopedActionSheet(
+      : 'quotes';
+    const nextPreloaded = openScopedActionSheet(
       state.preloadedScopedActionSheets,
       'quotes',
       config,
-    ),
-  })),
+    );
+    if (
+      nextScope === state.actionSheetScope &&
+      nextPreloaded === state.preloadedScopedActionSheets
+    ) {
+      return state;
+    }
+    return {
+      actionSheetScope: nextScope,
+      preloadedScopedActionSheets: nextPreloaded,
+    };
+  }),
 
   // UI: Closes the Quotes symbol context menu ActionSheet.
   hideQuotesActionSheet: () => set((state) => closeScopedActionSheet(state, 'quotes')),

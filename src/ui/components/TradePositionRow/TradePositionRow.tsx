@@ -16,9 +16,9 @@
 //    profit/loss in green (`T.trading.profit`) or red (`T.trading.loss`),
 //    broker open timestamp, and optional inline `SL` / `TP` badges.
 // 3. Tap-to-Expand Details Grid & Long-Press Menu:
-//    Tapping the card smoothly expands a 2-row grid showing a tappable
-//    `Modify Position` action pill, `OPEN` price, `Swap`, `Commission`, and `Ticket` ID.
-//    Long-pressing opens the position menu sheet.
+//    Tapping the card smoothly expands a 2x2 tabular ledger grid showing `OPEN` price,
+//    `Ticket` ID, `Swap`, and `Commission`. Double-tapping, swiping, long-pressing, or
+//    tapping the Trade top-bar Modify icon opens Modify Position.
 // 4. Cross-Platform Swipe-to-Reveal Action Drawer:
 //    Uses Reanimated `translateX` (`0` = open, `270` = closed) driven by a
 //    unified UI-thread RNGH `Gesture.Pan()` worklet on both iOS and Android
@@ -41,7 +41,7 @@ import { FastPressable, FastPressable as Pressable } from '../FastPressable';
 import { memo, type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 // Core React Native UI primitives and platform detection.
-import { Alert, type LayoutChangeEvent, StyleSheet, Text, View, Platform, useWindowDimensions } from 'react-native';
+import { Alert, AppState, type LayoutChangeEvent, StyleSheet, Text, View, Platform, useWindowDimensions } from 'react-native';
 
 // Ionicons icon set used for the `->` price progression arrow (`arrow-forward-outline`).
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -90,6 +90,7 @@ import { usePositionsState } from '../../../state/positionsState';
 
 // Background prefetcher that warms Order Ticket queries as soon as the user navigates to it.
 import { prefetchOrderTicketData } from '../../../utils/navigationPrefetch';
+import { safeRouterNavigate, safeRouterPush } from '../../../utils/navigation';
 
 // Helpers that resolve the position's live mark price, floating P/L, and formatted P/L readout string.
 import {
@@ -178,6 +179,36 @@ function registerTradeRowSwipeSuspendHandler(rowId: string, onSuspend: () => voi
       sharedSwipeLifecycleUnsubscribe = null;
     }
   };
+}
+
+// Single shared AppState listener for every mounted row's background animation
+// cancel, iterating the active row callbacks instead of creating one native
+// listener per row (N listeners for N rows). Auto-attaches on the 0 -> 1 edge
+// and detaches on the 1 -> 0 edge; each row callback itself decides whether
+// that row actually has an active swipe offset/animation worth cancelling.
+const rowBackgroundCancelHandlers = new Set<() => void>();
+let sharedRowAppStateSub: { remove: () => void } | null = null;
+
+function cancelRowAnimations() {
+  rowBackgroundCancelHandlers.forEach((handler) => handler());
+}
+
+function attachSharedRowAppStateListener(): void {
+  if (sharedRowAppStateSub) {
+    return;
+  }
+  sharedRowAppStateSub = AppState.addEventListener('change', (state) => {
+    if (state === 'background') {
+      cancelRowAnimations();
+    }
+  });
+}
+
+function detachSharedRowAppStateListenerIfIdle(): void {
+  if (rowBackgroundCancelHandlers.size === 0 && sharedRowAppStateSub) {
+    sharedRowAppStateSub.remove();
+    sharedRowAppStateSub = null;
+  }
 }
 
 export function closeActiveTradeSwipeRow(exceptRowId?: string): void {
@@ -355,6 +386,7 @@ function TradePositionRowComponent({
   item,
   onPress,
   onLongPress,
+  onExpandChange,
   onBulkPress,
   onCloseSellPress,
   onSwipeActiveChange,
@@ -372,6 +404,9 @@ function TradePositionRowComponent({
 
   // Long-press callback that opens the MT5-style position action sheet in `TradeScreen`.
   onLongPress: (item: PositionItem) => void;
+
+  // Optional callback notifying `TradeScreen` when this row expands or collapses so the top-bar Modify icon targets it.
+  onExpandChange?: (item: PositionItem, expanded: boolean) => void;
 
   // Optional callback for the Bulk Operations button inside the swipe drawer.
   onBulkPress?: () => void;
@@ -435,7 +470,7 @@ function TradePositionRowComponent({
   // True when this position is a LONG (`buy`) position; false when SHORT (`sell`).
   const isBuy = item.side === 'buy';
 
-  // Local UI state tracking whether the bottom details grid (`Modify Position`, `OPEN`, `Swap`, `Commission`, `Ticket`) is expanded.
+  // Local UI state tracking whether the bottom details grid (`OPEN`, `Ticket`, `Swap`, `Commission`) is expanded.
   const [expanded, setExpanded] = useState(false);
   // Lazy-mounted swipe drawer state: mounts on gesture start and unmounts after close settles (RAM-safe).
   const [overlayMounted, setOverlayMounted] = useState(false);
@@ -558,6 +593,7 @@ function TradePositionRowComponent({
       }
       openSwipeRowIds.delete(rowId);
       swipeActiveRef.current = false;
+      cancelAnimation(translateX);
     };
   }, [closeOverlay, rowId]);
 
@@ -586,6 +622,48 @@ function TradePositionRowComponent({
     panActiveShared.value = false;
     closeOverlay();
   }), [closeOverlay, panActiveShared, rowId]);
+
+  // Cancel every row shared value on unmount and on backgrounding so no
+  // worklet retains stale Fabric ShadowNodes across Activity teardown.
+  useEffect(() => {
+    const cancelRowAnimations = () => {
+      cancelAnimation(translateX);
+      cancelAnimation(startX);
+      cancelAnimation(startDragX);
+      cancelAnimation(actionsWidthShared);
+      cancelAnimation(overlayActionLockedShared);
+      cancelAnimation(panActiveShared);
+      cancelAnimation(overlayOpenShared);
+    };
+    // Background fan-out entry point: rows with no active swipe offset or
+    // running animation skip the cancel entirely (no Fabric/no-op commits).
+    const cancelRowAnimationsOnBackground = () => {
+      const hasActiveSwipeOrAnimation = Boolean(
+        swipeActiveRef.current ||
+        panActiveShared.value ||
+        overlayAnimatingRef.current ||
+        overlayOpenRef.current ||
+        overlayOpenShared.value ||
+        translateX.value !== TRADE_ROW_ACTIONS_WIDTH,
+      );
+      if (!hasActiveSwipeOrAnimation) {
+        return;
+      }
+      cancelRowAnimations();
+    };
+    rowBackgroundCancelHandlers.add(cancelRowAnimationsOnBackground);
+    attachSharedRowAppStateListener();
+    const appStateSub = {
+      remove: () => {
+        rowBackgroundCancelHandlers.delete(cancelRowAnimationsOnBackground);
+        detachSharedRowAppStateListenerIfIdle();
+      },
+    };
+    return () => {
+      appStateSub.remove();
+      cancelRowAnimations();
+    };
+  }, [actionsWidthShared, overlayActionLockedShared, overlayOpenShared, panActiveShared, startDragX, startX, translateX]);
 
   // Clear any pending drawer-unlock timeout if the row unmounts while locked.
   useEffect(() => () => {
@@ -790,7 +868,9 @@ function TradePositionRowComponent({
       return;
     }
 
-    setExpanded((prev) => !prev);
+    const nextExpanded = !expanded;
+    setExpanded(nextExpanded);
+    onExpandChange?.(item, nextExpanded);
   };
 
   // Secondary text color used for static values in the expanded details grid.
@@ -869,7 +949,7 @@ function TradePositionRowComponent({
       return;
     }
 
-    router.navigate({ pathname: '/trade/order-ticket', params: { symbol: item.symbol, origin: 'trade' } });
+    safeRouterNavigate(router, { pathname: '/trade/order-ticket', params: { symbol: item.symbol, origin: 'trade' } });
     prefetchOrderTicketData(tradingLogin, item.symbol);
   };
 
@@ -920,7 +1000,7 @@ function TradePositionRowComponent({
     const ctx = overlayActionCtxRef.current;
     ctx.runOverlayAction(() => {
       ctx.setChartSymbol(ctx.item.symbol);
-      router.push('/(tabs)/chart');
+      safeRouterPush(router, '/(tabs)/chart');
     });
   }, [router]);
 
@@ -1044,70 +1124,78 @@ function TradePositionRowComponent({
 
       {/* ── Expanded Details ── */}
       {expanded && (
-        // Expanded metadata grid shown below a top divider when the card is tapped.
-        <View style={[styles.expandedSection, { borderTopColor: dividerColor }]}>
-          {/* Grid Row 1: Modify Position action pill and OPEN price. */}
+        // Institutional 2x2 key-value ledger grid (flush to the left & right row gutters).
+        // Position editing lives in the Trade top bar (icon before "+"), swipe drawer, and long-press sheet.
+        <View style={[styles.expandedSection, plain && styles.expandedSectionPlain, { borderTopColor: dividerColor }]}>
+          {/* Symmetric 2x2 tabular metadata grid: Row 1 = OPEN | Ticket, Row 2 = Swap | Commission */}
           <View style={styles.detailGrid}>
-            {/* Cell 1: Institutional Modify Position action pill that opens Modify Position on release. */}
-            <View style={[styles.detailCell, styles.modifyActionCell]}>
-              {/* Fire on release: the row's swipe pan must be able to cancel
-                  this press when a swipe starts on the Modify Position pill. */}
-              <Pressable
-                onPress={navigateToModifyPosition}
-                hitSlop={12}
-                unstable_pressDelay={0}
-                accessibilityRole="button"
-                accessibilityLabel="Modify Position"
-                style={[styles.limitsPill, plain && styles.limitsPillPlain]}
+            {/* Left column: OPEN price */}
+            <View style={styles.detailPairCell}>
+              <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>OPEN</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
+                maxFontSizeMultiplier={1.25}
+                style={[styles.detailValue, plain && styles.detailValuePlain, { color: detailColor }]}
               >
-                <Ionicons name="create-outline" size={13} color={T.accent} style={styles.limitsPillIcon} />
-                <Text
-                  numberOfLines={1}
-                  maxFontSizeMultiplier={1.35}
-                  style={[
-                    styles.limitsPillText,
-                    plain && styles.limitsPillTextPlain,
-                    { color: T.accent },
-                  ]}
-                >
-                  Modify Position
-                </Text>
-                <Ionicons name="chevron-forward" size={12} color={T.accent} style={styles.limitsPillIcon} />
-              </Pressable>
+                {formatBackendPrice(item.openPrice)}
+              </Text>
             </View>
 
-            {/* Cell 2: Formatted position entry (OPEN) price. */}
-            <View style={styles.detailCell}>
-              <Text maxFontSizeMultiplier={1.35} style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>OPEN</Text>
-              <Text maxFontSizeMultiplier={1.35} style={[styles.detailValue, plain && styles.detailValuePlain, { color: detailColor }]}>
-                {formatBackendPrice(item.openPrice)}
+            <View style={[styles.detailColDivider, { backgroundColor: dividerColor }]} />
+
+            {/* Right column: Position Ticket ID (`#id`) */}
+            <View style={styles.detailPairCell}>
+              <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Ticket</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
+                maxFontSizeMultiplier={1.25}
+                style={[styles.detailValue, plain && styles.detailValuePlain, { color: detailColor }]}
+              >
+                #{item.id}
               </Text>
             </View>
           </View>
 
-          {/* Grid Row 2: Swap, Commission, and Ticket ID. */}
           <View style={[styles.detailGrid, styles.detailGridLast]}>
-            {/* Cell 3: Rollover Swap fee (highlighted in loss red when non-zero). */}
-            <View style={styles.detailCell}>
-              <Text maxFontSizeMultiplier={1.35} style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Swap</Text>
-              <Text maxFontSizeMultiplier={1.35} style={[styles.detailValue, plain && styles.detailValuePlain, { color: (Number.isFinite(item.swap) ? item.swap : 0) !== 0 ? T.trading.loss : detailColor }]}>
+            {/* Left column: Rollover Swap fee (highlighted in loss red when non-zero) */}
+            <View style={styles.detailPairCell}>
+              <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Swap</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
+                maxFontSizeMultiplier={1.25}
+                style={[
+                  styles.detailValue,
+                  plain && styles.detailValuePlain,
+                  { color: (Number.isFinite(item.swap) ? item.swap : 0) !== 0 ? T.trading.loss : detailColor },
+                ]}
+              >
                 {Number.isFinite(item.swap) ? item.swap.toFixed(2) : '0.00'}
               </Text>
             </View>
 
-            {/* Cell 4: Entry Commission (already settled into Balance at open; shown transparently). */}
-            <View style={styles.detailCell}>
-              <Text maxFontSizeMultiplier={1.35} style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Commission</Text>
-              <Text maxFontSizeMultiplier={1.35} style={[styles.detailValue, plain && styles.detailValuePlain, { color: (item.commission ?? 0) !== 0 ? T.trading.loss : detailColor }]}>
-                {(Number.isFinite(item.commission) ? (item.commission ?? 0) : 0).toFixed(2)}
-              </Text>
-            </View>
+            <View style={[styles.detailColDivider, { backgroundColor: dividerColor }]} />
 
-            {/* Cell 5: Position Ticket ID (`#id`). */}
-            <View style={styles.detailCell}>
-              <Text maxFontSizeMultiplier={1.35} style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Ticket</Text>
-              <Text maxFontSizeMultiplier={1.35} style={[styles.detailValue, plain && styles.detailValuePlain, { color: detailColor }]}>
-                #{item.id}
+            {/* Right column: Entry Commission (already settled into Balance at open) */}
+            <View style={styles.detailPairCell}>
+              <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Commission</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
+                maxFontSizeMultiplier={1.25}
+                style={[
+                  styles.detailValue,
+                  plain && styles.detailValuePlain,
+                  { color: (item.commission ?? 0) !== 0 ? T.trading.loss : detailColor },
+                ]}
+              >
+                {(Number.isFinite(item.commission) ? (item.commission ?? 0) : 0).toFixed(2)}
               </Text>
             </View>
           </View>
@@ -1159,6 +1247,7 @@ export const TradePositionRow = memo(TradePositionRowComponent, (prev, next) => 
   prev.plain === next.plain &&
   prev.onPress === next.onPress &&
   prev.onLongPress === next.onLongPress &&
+  prev.onExpandChange === next.onExpandChange &&
   prev.onBulkPress === next.onBulkPress &&
   prev.onCloseSellPress === next.onCloseSellPress &&
   prev.onSwipeActiveChange === next.onSwipeActiveChange &&

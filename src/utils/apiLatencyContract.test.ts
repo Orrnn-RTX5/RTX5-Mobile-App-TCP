@@ -409,3 +409,35 @@ test('expired broker sessions fail fast and do not keep stale secure tokens aliv
   assert.match(brokerRealtimeSource, /this\.pauseUntilNextLogin\(\)/);
   assert.doesNotMatch(brokerRealtimeSource, /useUserPreferences/);
 });
+
+// Verify latency probes and the startup prewarm raw fetch stay lifecycle-gated:
+// connectionLatency consults one shared suspension guard (timed-fetch flags,
+// interaction foreground, and raw AppState) at its entry gate, inside
+// tryFetchStatus, and before the fallback leg; loopbackBridgeReady honors the
+// timed-fetch lifecycle; startupIoPrewarm checks the flags plus AppState.
+test('latency probes and startup prewarm are lifecycle-gated (connectionLatency, loopbackBridgeReady, startupIoPrewarm)', () => {
+  const latencySource = readSource('src/state/connectionLatency.ts');
+  const readySource = readSource('src/utils/loopbackBridgeReady.ts');
+  const prewarmSource = readSource('src/utils/startupIoPrewarm.ts');
+
+  assert.match(latencySource, /export function isLatencyProbeLifecycleSuspended\(\)/);
+  assert.match(latencySource, /export function isAppStateSuspendedForLatencyProbe\(\)/);
+  assert.match(latencySource, /isTimedFetchBackgroundSuspended\(\)/);
+  assert.match(latencySource, /isTimedFetchOtaReloadQuiesced\(\)/);
+  assert.match(latencySource, /!interactionLifecycle\.isForeground\(\)/);
+  assert.match(latencySource, /AppState\?\.currentState === 'background'/);
+  assert.match(latencySource, /Platform\.OS === 'ios' && AppState\?\.currentState === 'inactive'/);
+  assert.match(latencySource, /subscribeTimedFetchLifecycle\(/);
+  assert.match(latencySource, /probeAbortController\?\.abort\(\)/);
+
+  assert.match(readySource, /isTimedFetchBackgroundSuspended\(\)/);
+  assert.match(readySource, /isTimedFetchOtaReloadQuiesced\(\)/);
+  assert.match(readySource, /subscribeTimedFetchLifecycle\(/);
+  assert.match(readySource, /abortInFlightLoopbackBridgeReadyProbe/);
+
+  assert.match(prewarmSource, /isStartupPrewarmLifecycleSuspended\(\)/);
+  assert.match(prewarmSource, /isTimedFetchBackgroundSuspended\(\)/);
+  assert.match(prewarmSource, /isTimedFetchOtaReloadQuiesced\(\)/);
+  assert.match(prewarmSource, /AppState\?\.currentState === 'background'/);
+  assert.match(prewarmSource, /Platform\.OS === 'ios' && AppState\?\.currentState === 'inactive'/);
+});

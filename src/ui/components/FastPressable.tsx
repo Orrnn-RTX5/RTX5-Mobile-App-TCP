@@ -20,8 +20,9 @@ import React, { memo, useCallback } from 'react';
 // Import foreground interaction lifecycle state and reset listener registration so background/resume cycles clear stuck touch guards.
 import { interactionLifecycle, registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 
-// Import React Native's `Pressable` component and touch responder event/prop types.
+// Import React Native's `Platform`, `Pressable` component, and touch responder event/prop types.
 import {
+  Platform,
   Pressable,
   type GestureResponderEvent,
   type PressableProps,
@@ -721,10 +722,18 @@ export const FastPressable = memo(function FastPressable({
       ? DEFAULT_ANDROID_RIPPLE
       : undefined);
 
+  // Prevent Android's non-touch focus highlight rectangle (`defaultFocusHighlightDrawable`) from
+  // sticking onto buttons after cold start or hardware Back key events unless explicitly opted in.
+  const hasExplicitFocusable = Object.prototype.hasOwnProperty.call(props, 'focusable');
+  const resolvedFocusable = hasExplicitFocusable
+    ? props.focusable
+    : (Platform?.OS === 'android' ? false : undefined);
+
   // Render the native `Pressable` configured for zero press delay, generous hit-slop, native Android click sound/ripple, and stable ref-backed callbacks.
   return (
     <Pressable
       {...props}
+      focusable={resolvedFocusable}
       disabled={disabled}
       android_disableSound={props.android_disableSound ?? false}
       android_ripple={resolvedAndroidRipple}

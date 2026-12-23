@@ -177,13 +177,6 @@ export async function executeModifyPositionSubmit(
     return { ok: false, error: SESSION_CHANGED_ERROR };
   }
 
-  if (!hasProtectionReference) {
-    return {
-      ok: false,
-      error: 'No live price is available to place Stop Loss or Take Profit levels',
-    };
-  }
-
   const slInputError = protectionInputError('SL', slInput);
   if (slInputError !== null) {
     return { ok: false, error: slInputError };
@@ -211,6 +204,17 @@ export async function executeModifyPositionSubmit(
   const volumeDiff = round8(parsedVolume - position.volume);
   const isVolumeIncrease = volumeDiff > 1e-8;
   const isVolumeDecrease = volumeDiff < -1e-8;
+
+  // A live price reference is required only to place/move protection levels
+  // or to grow the position. A risk-reducing partial close (Step 2A below)
+  // executes on the broker's authoritative price and must never be blocked
+  // by a stale local feed — the same rule as resolveClosePositionQuoteAvailability.
+  if (!hasProtectionReference && (slChanged || tpChanged || commentChanged || isVolumeIncrease)) {
+    return {
+      ok: false,
+      error: 'No live price is available to place Stop Loss or Take Profit levels',
+    };
+  }
 
   // Active levels are carried into a growing market order too, so they must
   // still be valid against the fresh quote in that case.

@@ -33,7 +33,7 @@
 // =============================================================================
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Keyboard, Modal } from 'react-native';
+import { Keyboard, Modal, StatusBar } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
 import { router, usePathname } from 'expo-router';
 import { useBrokerDirectory } from '../../query/broker';
@@ -71,7 +71,7 @@ import type { PublicBrokerContext } from '../../state/publicBrokerContext';
 import { getDemoBrokerOptions } from './demoBrokerOptions';
 import { resolveStartupGuestBroker } from './startupGuestBroker';
 import { hideBrokersLaunch } from '../settings/brokersLaunchController';
-import { ActionSheet } from '../../ui/components/ActionSheet';
+import { ActionSheet, dismissTopmostOpenActionSheet } from '../../ui/components/ActionSheet';
 
 const GUEST_MODAL_ORIENTATIONS: Array<'portrait' | 'portrait-upside-down' | 'landscape' | 'landscape-left' | 'landscape-right'> = [
   'portrait',
@@ -108,6 +108,9 @@ function releaseLaunchCoversAfterPresented() {
   releaseDemoAccountLaunchCoverAfterPresented();
   releaseLoginAccountLaunchCoverAfterPresented();
 }
+
+const EMPTY_DEMO_BROKER_OPTIONS: ReturnType<typeof getDemoBrokerOptions> = [];
+const EMPTY_BROKER_PICKER_ACTIONS: Array<{ label: string; subtitle?: string; selected?: boolean; disabled?: boolean; onPress: () => void }> = [];
 
 const SAVED_PASSWORD_LOOKUP_DEBOUNCE_MS = 300;
 
@@ -157,6 +160,26 @@ function GuestAuthRetryText({ retryAt }: { retryAt: number }) {
   return remaining > 0 ? <>{`Try again in ${remaining} seconds.`}</> : null;
 }
 
+// Determines whether a theme surface hex color is dark so Android Modal status bar icons
+// can sync cleanly without adding extra runtime module dependencies.
+function isDarkModalBackground(bg: unknown): boolean {
+  if (typeof bg !== 'string') return false;
+  const hex = bg.trim().replace(/^#/, '');
+  if (hex.length === 3) {
+    const r = parseInt(hex[0] + hex[0], 16);
+    const g = parseInt(hex[1] + hex[1], 16);
+    const b = parseInt(hex[2] + hex[2], 16);
+    return (r * 299 + g * 587 + b * 114) / 1000 < 128;
+  }
+  if (hex.length >= 6) {
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
+    return (r * 299 + g * 587 + b * 114) / 1000 < 128;
+  }
+  return false;
+}
+
 // Main root host component that coordinates guest broker selection, login,
 // demo signup, and the shared full-screen authentication dialog.
 export function GuestFlowHost() {
@@ -175,7 +198,10 @@ export function GuestFlowHost() {
   const visible = !['guest', 'ready'].includes(flow.screen);
   const directoryNeeded = visible || brokerPickerVisible || (!isLoggedIn && !context);
   const directory = useBrokerDirectory(directoryNeeded);
-  const demoBrokerOptions = useMemo(() => getDemoBrokerOptions(directory.data), [directory.data]);
+  const demoBrokerOptions = useMemo(
+    () => (flow.form === 'demo' ? getDemoBrokerOptions(directory.data) : EMPTY_DEMO_BROKER_OPTIONS),
+    [directory.data, flow.form],
+  );
   const selectedDemoBroker = useMemo(
     () => demoBrokerOptions.find(broker => broker.brokerId === flow.context?.brokerId),
     [demoBrokerOptions, flow.context?.brokerId],
@@ -951,8 +977,11 @@ export function GuestFlowHost() {
   // Shared with the pre-built Login launch copy, which must show the same values.
   const loginBroker = useMemo(() => resolveLoginBrokerPresentation(directory.data, flow.context), [directory.data, flow.context]);
 
-  // Build rows for the searchable "Select Broker" bottom sheet (or a retry row if empty).
+  // Build rows for the searchable "Select Broker" bottom sheet only while it is
+  // open so tapping a broker row to enter LoginAccountScreen does zero O(N^2)
+  // picker-row work on Frame 0.
   const brokerPickerActions = useMemo(() => {
+    if (!brokerPickerVisible) return EMPTY_BROKER_PICKER_ACTIONS;
     const servers = directory.data?.selectableServers ?? [];
     if (!servers.length) return [{
       label: directory.isFetching ? 'Loading brokers...' : 'Retry broker list',
@@ -1032,6 +1061,50 @@ export function GuestFlowHost() {
   );
   const guestModalOpen = brokerPickerVisible || (visible && (Boolean(context) || flow.screen === 'select-broker'));
 
+  // Imperatively sync status bar icon contrast onto Android's Modal Dialog window after attach
+  // so Light Mode Login/Demo modals never render white-on-white status bar icons.
+  const syncModalStatusBar = useCallback(() => {
+    const barStyle = isDarkModalBackground(T.bg) ? 'light-content' : 'dark-content';
+    StatusBar?.setBarStyle?.(barStyle);
+  }, [T.bg]);
+
+  const handleModalShow = useCallback(() => {
+    releaseLaunchCoversAfterPresented();
+    syncModalStatusBar();
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      globalThis.requestAnimationFrame(() => {
+        syncModalStatusBar();
+      });
+    }
+    const scheduleTimer = (globalThis as { setTimeout?: typeof setTimeout }).setTimeout;
+    if (typeof scheduleTimer === 'function') {
+      scheduleTimer(syncModalStatusBar, 80);
+    }
+  }, [syncModalStatusBar]);
+
+  useEffect(() => {
+    if (!guestModalOpen) return;
+    syncModalStatusBar();
+    const scheduleTimer = (globalThis as { setTimeout?: typeof setTimeout }).setTimeout;
+    const cancelTimer = (globalThis as { clearTimeout?: typeof clearTimeout }).clearTimeout;
+    if (typeof scheduleTimer !== 'function') return;
+    const timer = scheduleTimer(syncModalStatusBar, 80);
+    return () => {
+      if (typeof cancelTimer === 'function') cancelTimer(timer);
+    };
+  }, [guestModalOpen, syncModalStatusBar]);
+
+  const handleModalRequestClose = useCallback(() => {
+    if (brokerPickerVisible) {
+      closeBrokerPicker();
+      return;
+    }
+    if (typeof dismissTopmostOpenActionSheet === 'function' && dismissTopmostOpenActionSheet()) {
+      return;
+    }
+    close();
+  }, [brokerPickerVisible, close, closeBrokerPicker]);
+
   // Mount the native <Modal> only while open so zero hidden screen clones or
   // dormant root RCTModalHostView instances sit in idle RAM during normal usage.
   if (!guestModalOpen) {
@@ -1041,8 +1114,8 @@ export function GuestFlowHost() {
   return (
     /* A constant animation type keeps one native dialog through choice,
        Login, Demo and broker changes, avoiding competing iOS presentations. */
-    <Modal visible={brokerPickerVisible || visible && (Boolean(context) || flow.screen === 'select-broker')} animationType="none" onRequestClose={brokerPickerVisible ? closeBrokerPicker : close} transparent presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent hardwareAccelerated supportedOrientations={GUEST_MODAL_ORIENTATIONS}
-      onShow={releaseLaunchCoversAfterPresented}>
+    <Modal visible={brokerPickerVisible || visible && (Boolean(context) || flow.screen === 'select-broker')} animationType="none" onRequestClose={handleModalRequestClose} transparent presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent hardwareAccelerated supportedOrientations={GUEST_MODAL_ORIENTATIONS}
+      onShow={handleModalShow}>
         {/* This native modal extends behind system bars; seed initialMetrics so Frame 0 never collapses bottom insets. */}
         <SafeAreaProvider initialMetrics={initialWindowMetrics} style={safeAreaProviderStyle}>
           {flow.screen === 'select-broker' && !flow.context ? <GuestBrokerPicker onBack={handleBack} selectionError={localError}

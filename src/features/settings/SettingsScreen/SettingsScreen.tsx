@@ -115,7 +115,7 @@ import {
 // useUIState manages shared UI flags such as whether the Settings search bar is active.
 import { useUIState } from '../../../state/uiState';
 
-// fmt contains number-formatting helpers (fmt.price formats numbers like "10,250.00").
+// fmt contains number-formatting helpers (fmt.decimal formats comma-grouped amounts like "10,250.00").
 import { fmt } from '../../../utils/format';
 
 // GDark and GLight hold the complete colour token palettes for dark mode and light mode.
@@ -171,6 +171,7 @@ import { hasAuthenticatedAccountSession } from '../accountConnectionStatus';
 
 // Reusable settings list item component (rounded icon badge, title/subtitle, chevron or toggle).
 import { SettingRow } from './SettingRow';
+import { resolveSettingsRowIconTheme, SettingsVectorIcon } from './SettingsVectorIcons';
 
 // Modal popup component that asks "Are you sure you want to log out?".
 import { LogoutConfirmation } from './LogoutConfirmation';
@@ -191,7 +192,13 @@ import {
   SETTINGS_ACCOUNT_ENVIRONMENT_BADGES,
 } from './accountEnvironmentBadge';
 import { preloadAccountsScreen } from '../accountsScreenPreload';
-import { isLocalBridgePlaceholderLogoUrl } from '../../../api/superAdminBrokerLogos';
+import { PUBLIC_BROKER_DIRECTORY_BASE_URL } from '../../../api/brokerRouting';
+import {
+  getCachedSuperAdminLogoUri,
+  isDirectRenderableSuperAdminLogoUrl,
+  resolveRenderableSuperAdminLogoUri,
+} from '../../../api/superAdminBrokerLogos';
+import { resolveSettingsAccountLogoCandidates } from './settingsAccountLogo';
 
 // Hook that turns a boolean flag on only after a chosen delay once all preconditions are true.
 import { useDeferredActiveFlag } from '../../../hooks/useDeferredActiveFlag';
@@ -201,6 +208,7 @@ import { preloadRegisterScreen } from '../registerScreenPreload';
 
 // Warms up JavaScript modules for Settings sub-pages before the user taps them.
 import { warmSettingsRouteModules } from '../../../utils/settingsRouteWarmup';
+import { warmSettingsDestinationModule } from '../../../utils/settingsRouteWarmup';
 
 // Controller that reveals pre-mounted Settings destinations (Accounts, Journal, Help, About, etc.) instantly:
 import {
@@ -249,7 +257,7 @@ import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // How long (1800 ms = 1.8 seconds) to lock navigation after pushing a stack route to prevent double opens.
 const SETTINGS_ROUTE_LOCK_MS = 1800;
-const IOS_SETTINGS_ROUTE_LOCK_MS = 450;
+const IOS_SETTINGS_ROUTE_LOCK_MS = 240;
 
 // Routes that also appear in the Sidebar drawer: when pushed from Settings on iOS, pass `from: 'settings'`
 // so they render a native iOS Back button (`<`) instead of the Sidebar hamburger menu.
@@ -435,11 +443,15 @@ const LiveSettingsBalance = memo(function LiveSettingsBalance({
   activeAccountLogin,
   fallbackBalance,
   style,
+  fractionStyle,
+  hidden = false,
 }: {
   isScreenFocused: boolean;
   activeAccountLogin: number | undefined;
   fallbackBalance: number | undefined;
   style: TextStyle;
+  fractionStyle?: TextStyle;
+  hidden?: boolean;
 }) {
   const retainedLiveAccountRef = useRef<{ login: number; balance: number; hasBalance: boolean } | null>(null);
   if (retainedLiveAccountRef.current === null) {
@@ -468,16 +480,29 @@ const LiveSettingsBalance = memo(function LiveSettingsBalance({
     liveAccountSnapshot.hasBalance && liveMatchesActiveAccount
       ? liveAccountSnapshot.balance
       : fallbackBalance;
-  const displayBalance = balanceToDisplay !== undefined ? fmt.price(balanceToDisplay) : '---';
+  const displayBalance = balanceToDisplay !== undefined ? fmt.decimal(balanceToDisplay) : '---';
+
+  if (hidden) {
+    return (
+      <Text style={style} numberOfLines={1}>
+        ••••••
+      </Text>
+    );
+  }
+
+  const decimalIndex = displayBalance.lastIndexOf('.');
+  const wholePart = decimalIndex >= 0 ? displayBalance.slice(0, decimalIndex) : displayBalance;
+  const fractionPart = decimalIndex >= 0 ? displayBalance.slice(decimalIndex) : '';
 
   return (
     <Text
       style={style}
       numberOfLines={1}
       adjustsFontSizeToFit
-      minimumFontScale={0.85}
+      minimumFontScale={0.72}
     >
-      {displayBalance}
+      {wholePart}
+      {fractionPart ? <Text style={fractionStyle}>{fractionPart}</Text> : null}
     </Text>
   );
 });
@@ -532,9 +557,17 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const themeMode = pendingThemeMode ?? appliedThemeMode;
 
   const brokerId = useUserPreferences((s) => s.brokerId);
+  const brokerServerUrl = useUserPreferences((s) => s.brokerServerUrl);
   const brokerLogoUrl = useUserPreferences((s) => s.brokerLogoUrl);
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
-  const [accountLogoFailed, setAccountLogoFailed] = useState(false);
+  const [accountLogoCandidateIndex, setAccountLogoCandidateIndex] = useState(0);
+  const [renderableAccountLogoUri, setRenderableAccountLogoUri] = useState('');
+  const [isBalanceHidden, setIsBalanceHidden] = useState(false);
+
+  const handleToggleBalanceVisibility = useCallback((event?: { stopPropagation?: () => void }) => {
+    event?.stopPropagation?.();
+    setIsBalanceHidden((prev) => !prev);
+  }, []);
 
   // True only when both isLoggedIn is true AND valid accountDetails exist (gates all connected-account UI).
   const isAccountConnected = hasAuthenticatedAccountSession(isLoggedIn, accountDetails);
@@ -631,23 +664,85 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const fallbackBalance = activeAccount?.balance;
   const displayCurrency = activeAccount?.currency ?? 'USD';
   const displayBrokerName = resolveAccountCompanyName(brokerConfig?.broker_name, brokerId);
-  const resolvedAccountLogoUri = useMemo(() => {
-    const candidates = [brokerConfig?.logo_url, brokerLogoUrl];
-    for (const candidate of candidates) {
-      const trimmed = String(candidate ?? '').trim();
-      if (trimmed && !isLocalBridgePlaceholderLogoUrl(trimmed)) {
-        const rewriter = (
-          globalThis as unknown as { __rtx5RewriteBridgeHttpUrl?: (value: string) => string }
-        ).__rtx5RewriteBridgeHttpUrl;
-        return typeof rewriter === 'function' ? rewriter(trimmed) : trimmed;
-      }
-    }
-    return '';
-  }, [brokerConfig?.logo_url, brokerLogoUrl]);
+
+  const accountLogoCandidates = useMemo(() => {
+    const rewriter = (
+      globalThis as unknown as { __rtx5RewriteBridgeHttpUrl?: (value: string) => string }
+    ).__rtx5RewriteBridgeHttpUrl;
+    return resolveSettingsAccountLogoCandidates({
+      isLoggedIn: isAccountConnected,
+      brokerId,
+      persistedLogoUrl: brokerLogoUrl,
+      brokerApiBase: brokerServerUrl,
+      directoryApiBase: PUBLIC_BROKER_DIRECTORY_BASE_URL,
+      brokerConfig,
+      brokerServers: signUpBrokerServers,
+      accountServerName: accountDetails?.server,
+      rewriteBridgeUrl: typeof rewriter === 'function' ? rewriter : null,
+    });
+  }, [
+    accountDetails?.server,
+    brokerConfig,
+    brokerId,
+    brokerLogoUrl,
+    brokerServerUrl,
+    isAccountConnected,
+    signUpBrokerServers,
+  ]);
+
+  const accountLogoCandidatesKey = accountLogoCandidates.join('|');
+  useEffect(() => {
+    setAccountLogoCandidateIndex(0);
+  }, [accountLogoCandidatesKey]);
+
+  const activeAccountLogoCandidate = accountLogoCandidates[accountLogoCandidateIndex] ?? '';
 
   useEffect(() => {
-    setAccountLogoFailed(false);
-  }, [resolvedAccountLogoUri]);
+    if (!activeAccountLogoCandidate) {
+      setRenderableAccountLogoUri('');
+      return;
+    }
+
+    const cached = getCachedSuperAdminLogoUri(activeAccountLogoCandidate);
+    if (cached !== null) {
+      if (cached) {
+        setRenderableAccountLogoUri(cached);
+      } else {
+        setRenderableAccountLogoUri('');
+        setAccountLogoCandidateIndex((idx) => idx + 1);
+      }
+      return;
+    }
+
+    if (isDirectRenderableSuperAdminLogoUrl(activeAccountLogoCandidate)) {
+      setRenderableAccountLogoUri(activeAccountLogoCandidate);
+      return;
+    }
+
+    // Extensionless / .ico SuperAdmin logo endpoints cannot be decoded natively
+    // by Android Fresco — resolve to a renderable PNG data URI asynchronously
+    // and advance to the next candidate if this URL 404s.
+    let cancelled = false;
+    setRenderableAccountLogoUri('');
+    void resolveRenderableSuperAdminLogoUri(activeAccountLogoCandidate)
+      .then((resolved) => {
+        if (cancelled) return;
+        if (resolved) {
+          setRenderableAccountLogoUri(resolved);
+        } else {
+          setAccountLogoCandidateIndex((idx) => idx + 1);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAccountLogoCandidateIndex((idx) => idx + 1);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAccountLogoCandidate]);
 
   const setSearchActive = useUIState((s) => s.setSearchActive);
 
@@ -699,17 +794,41 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const settingsSwitchThumbInactive = themeMode === 'dark' ? '#FFFFFF' : '#f4f3f4';
   const settingsDanger = themeMode === 'dark' ? '#FF5A5F' : '#EF4444';
   const rowChevronColor = themeMode === 'dark' ? 'rgba(235, 235, 245, 0.34)' : '#C7C7CC';
+  const accountChevronIconColor = themeMode === 'dark' ? 'rgba(235, 235, 245, 0.50)' : '#94A3B8';
+  const balanceEyeIconColor = themeMode === 'dark' ? 'rgba(235, 235, 245, 0.56)' : '#6B7280';
   const iconPalettes = SETTINGS_ICON_PALETTES[themeMode];
+  const getRowIconTheme = useCallback(
+    (iconKey: string, fallbackTone: SettingsIconTone = 'primary') =>
+      resolveSettingsRowIconTheme(iconKey, themeMode, iconPalettes[fallbackTone]),
+    [iconPalettes, themeMode],
+  );
 
-  // Memoised custom squircle icon tiles matching the cohesive institutional RTX5 palette.
+  const chartsIconTheme = getRowIconTheme('charts', 'primary');
+  const aboutIconTheme = getRowIconTheme('about', 'brand');
+  const newAccountIconTheme = getRowIconTheme('person-add-outline', 'primary');
+  const calendarIconTheme = getRowIconTheme('calendar-outline', 'primary');
+  const languageIconTheme = getRowIconTheme('globe-outline', 'primary');
+  const newsIconTheme = getRowIconTheme('newspaper-outline', 'primary');
+  const enableNewsIconTheme = getRowIconTheme('notifications-outline', 'primary');
+  const journalIconTheme = getRowIconTheme('document-text-outline', 'primary');
+  const themeRowIconName = themeMode === 'light' ? 'sunny-outline' : 'moon-outline';
+  const themeIconTheme = getRowIconTheme(themeRowIconName, 'primary');
+  const oneClickIconTheme = getRowIconTheme('flash-outline', 'primary');
+  const supportIconTheme = getRowIconTheme('headset-outline', 'secondary');
+  const bugIconTheme = getRowIconTheme('bug-outline', 'secondary');
+  const memoryIconTheme = getRowIconTheme('hardware-chip-outline', 'secondary');
+  const helpIconTheme = getRowIconTheme('help-circle-outline', 'secondary');
+  const logoutIconTheme = getRowIconTheme('log-out-outline', 'danger');
+
+  // Memoised custom squircle icon tiles matching the refined satin-matte icon palette.
   const customIconElements = useMemo<Record<SettingsCustomIconKind, React.ReactNode>>(
     () => ({
       charts: (
-        <CandlestickChartIcon size={19} color={iconPalettes.primary.glyph} />
+        <CandlestickChartIcon size={18} color={chartsIconTheme.glyph} />
       ),
       about: <AppLogo style={styles.aboutLogoIcon} />,
     }),
-    [iconPalettes.primary.glyph, styles.aboutLogoIcon],
+    [chartsIconTheme.glyph, styles.aboutLogoIcon],
   );
 
   const applyThemeMode = useCallback((nextMode: 'light' | 'dark') => {
@@ -848,12 +967,11 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
           return;
         }
 
-        // Preload AccountsScreen on both Android and iOS once Settings is focused so tapping
-        // the top active account card opens Accounts immediately with zero module-parse stall.
+        // Seed DeferredRouteModule's cache with the already-loaded AccountsScreen component
+        // reference once Settings focuses so tapping the top account card or ">" animates directly
+        // into Accounts on Frame 0 without flashing a loading skeleton preview.
         if (isAccountConnected) {
-          if (!shouldConserveDeviceMemory() && hasConfirmedHighRamDevice()) {
-            void preloadAccountsScreen().catch(() => undefined);
-          }
+          void preloadAccountsScreen().catch(() => undefined);
         }
 
         const prefetch = (router as PrefetchRouter).prefetch;
@@ -935,13 +1053,14 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   }, []);
 
   const prepareReadySettingsRoute = useCallback((routePath: SettingsReadyRoute) => {
+    warmSettingsDestinationModule(routePath);
+
     if (routePath === '/register-entry' || routePath === '/register') {
       scheduleRegisterScreenWarmupAfterTouch();
       return;
     }
 
     if (routePath === '/settings/accounts') {
-      if (shouldConserveDeviceMemory() || !hasConfirmedHighRamDevice()) return;
       void preloadAccountsScreen().catch(() => undefined);
     }
 
@@ -1040,6 +1159,10 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     openReadySettingsRoute('/news');
   }, [openReadySettingsRoute]);
 
+  const handlePrepareNews = useCallback(() => {
+    prepareReadySettingsRoute('/news');
+  }, [prepareReadySettingsRoute]);
+
   const handleToggleEnableNews = useCallback(() => {
     setEnableNews(!enableNews);
   }, [enableNews, setEnableNews]);
@@ -1056,6 +1179,10 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       return;
     }
     showAboutDetailDestination('contact-developer');
+  }, []);
+
+  const handlePrepareReportBug = useCallback(() => {
+    warmSettingsDestinationModule('/settings/contact-developer');
   }, []);
 
   const handlePrepareHelp = useCallback(() => {
@@ -1111,14 +1238,14 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       { title: 'News', sub: 'Market news', icon: 'newspaper-outline', tone: 'primary', keywords: ['Market News', 'Headlines', 'Feed'], routePath: '/news' },
       { title: 'Enable News', sub: enableNews ? 'On' : 'Off', icon: 'notifications-outline', tone: 'primary', keywords: ['Market News', 'News Feed', 'Disable News'], action: 'toggle-enable-news' },
       { title: 'Journal', sub: 'Activity log', icon: 'document-text-outline', tone: 'primary', routePath: '/settings/journal' },
-      { title: 'Theme', sub: themeMode === 'light' ? 'Light Mode' : 'Dark Mode', icon: 'contrast-outline', tone: 'primary' },
+      { title: 'Theme', sub: themeMode === 'light' ? 'Light Mode' : 'Dark Mode', icon: themeRowIconName, tone: 'primary' },
       { title: 'Support', sub: supportEmail, icon: 'headset-outline', tone: 'secondary', action: 'support-email' },
       { title: 'Report a Bug', sub: 'Tell us what went wrong', icon: 'bug-outline', tone: 'secondary', action: 'report-bug' },
       { title: 'Memory & Performance', sub: 'RAM, Hermes & cache usage', icon: 'hardware-chip-outline', tone: 'secondary', keywords: ['RAM', 'Memory', 'Hermes', 'Heap', 'Cache', 'Storage', 'Performance', 'Diagnostics', 'GC'], routePath: '/settings/memory-performance' },
       { title: 'Help', sub: 'FAQ', icon: 'help-circle-outline', tone: 'secondary', routePath: '/settings/help' },
       { title: 'About', sub: `v${appVersion}`, icon: 'information-circle-outline', tone: 'brand', iconKind: 'about', routePath: '/settings/about' },
     ] satisfies SearchableSettingsItem[]).filter((item) => showNewAccountEntry || item.routePath !== '/register-entry');
-  }, [appVersion, currentLanguageNative, enableNews, isSearching, showNewAccountEntry, supportEmail, themeMode]);
+  }, [appVersion, currentLanguageNative, enableNews, isSearching, showNewAccountEntry, supportEmail, themeMode, themeRowIconName]);
 
   const searchResults = useMemo(() => {
     if (!searchQuery) return SEARCHABLE_ITEMS;
@@ -1174,7 +1301,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
 
   const searchBarStyle: any = themeMode === 'dark' ? {
     backgroundColor: '#1E1E1E',
-    borderColor: 'rgba(255,255,255,0.12)',
+    borderColor: 'rgba(255,255,255,0.10)',
     borderWidth: 1,
     borderRadius: 24,
     shadowColor: '#000000',
@@ -1243,7 +1370,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-          removeClippedSubviews={Platform.OS === 'android'}
+          removeClippedSubviews={false}
           style={styles.container}
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
@@ -1257,7 +1384,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                   const isThemeItem = item.title === 'Theme';
                   const isEnableNewsItem = item.title === 'Enable News';
                   const routePath = item.routePath;
-                  const itemIconPalette = iconPalettes[item.tone];
+                  const itemIconPalette = getRowIconTheme(item.iconKind ?? item.icon, item.tone);
 
                   return (
                     <View key={item.title}>
@@ -1323,34 +1450,109 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
           {/* Main inset-grouped Settings content (unmounted while searching to avoid hidden card-tree RAM) */}
           {!isSearching ? (
           <View>
-            {/* Card 1: Institutional Active Account Header (when connected) + New Account + Economic Calendar */}
-            <View style={[styles.groupCard, styles.cardShadow]}>
-              {isAccountConnected ? (
-                <View style={styles.accountCard}>
-                  <FastPressable
-                    onPress={() => openReadySettingsRoute('/settings/accounts')}
-                    onPressIn={() => prepareReadySettingsRoute('/settings/accounts')}
-                    pressRetentionOffset={SETTINGS_SCROLL_PRESS_RETENTION_OFFSET}
-                    unstable_pressDelay={0}
-                    android_ripple={{ color: themeMode === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.045)' }}
-                    latencyLabel="settings.accounts.open"
-                    latencyBudgetMs={SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS}
-                    style={({ pressed }) => [styles.accountCardMain, pressed && styles.accountCardPressed]}
-                    accessibilityRole="button"
+            {/* Standalone Theme-Native Two-Zone Active Account Card */}
+            {isAccountConnected ? (
+              <View style={[styles.accountCard, styles.cardShadow]}>
+                {/* Top-right diagonal corner ribbon matching AccountsScreen (Demo / Real / Contest / Undefined) */}
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.accountEnvRibbon,
+                    {
+                      backgroundColor: accountEnvironmentBadge.backgroundColor,
+                      borderBottomWidth: accountEnvironmentBadge.borderColor ? 1 : 0,
+                      borderColor: accountEnvironmentBadge.borderColor ?? 'transparent',
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.accountEnvRibbonText,
+                      { color: accountEnvironmentBadge.color },
+                    ]}
+                    numberOfLines={1}
+                    allowFontScaling={false}
                   >
+                    {t(accountEnvironmentBadge.label)}
+                  </Text>
+                </View>
+
+                <FastPressable
+                  onPress={() => openReadySettingsRoute('/settings/accounts')}
+                  onPressIn={() => prepareReadySettingsRoute('/settings/accounts')}
+                  pressRetentionOffset={SETTINGS_SCROLL_PRESS_RETENTION_OFFSET}
+                  unstable_pressDelay={0}
+                  android_ripple={{ color: themeMode === 'dark' ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.045)' }}
+                  latencyLabel="settings.accounts.open"
+                  latencyBudgetMs={SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS}
+                  style={({ pressed }) => [styles.accountCardMain, pressed && styles.accountCardPressed]}
+                  accessibilityRole="button"
+                >
+                  {/* Zone 1 (Top): Eye Toggle + Balance Eyebrow over Hero Split-Decimal Readout */}
+                  <View style={styles.accountBalanceRow}>
+                    <View style={styles.accountBalanceHeaderRow}>
+                      <FastPressable
+                        testID="settings-balance-visibility-toggle"
+                        onPress={handleToggleBalanceVisibility}
+                        hitSlop={8}
+                        latencyLabel="settings.balance.visibility"
+                        accessibilityRole="button"
+                        accessibilityLabel={isBalanceHidden ? t('Show balance') : t('Hide balance')}
+                        style={styles.accountBalanceEyeButton}
+                      >
+                        <Ionicons
+                          name={isBalanceHidden ? 'eye-off-outline' : 'eye-outline'}
+                          size={16}
+                          color={balanceEyeIconColor}
+                        />
+                      </FastPressable>
+                      <Text style={styles.accountBalanceLabel} numberOfLines={1}>
+                        {t('Balance')}
+                      </Text>
+                    </View>
+
+                    <View style={styles.accountBalanceValueGroup}>
+                      <LiveSettingsBalance
+                        isScreenFocused={isScreenFocused}
+                        activeAccountLogin={activeAccount?.login}
+                        fallbackBalance={fallbackBalance}
+                        style={styles.accBalanceValue}
+                        fractionStyle={styles.accBalanceFraction}
+                        hidden={isBalanceHidden}
+                      />
+                      {!isBalanceHidden ? (
+                        <Text style={styles.accBalanceCurrency} numberOfLines={1}>
+                          {displayCurrency}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+
+                  {/* Zone 2 (Bottom): Broker Logo + Inline Name · Login · Server + Switch > */}
+                  <View style={styles.accountTopRow}>
                     <View
                       style={[
                         styles.accountAvatarWrap,
-                        resolvedAccountLogoUri && !accountLogoFailed ? styles.accountAvatarLogoWrap : null,
+                        renderableAccountLogoUri ? styles.accountAvatarLogoWrap : null,
                       ]}
                     >
-                      {resolvedAccountLogoUri && !accountLogoFailed ? (
+                      {renderableAccountLogoUri ? (
                         <Image
-                          source={{ uri: resolvedAccountLogoUri }}
+                          key={renderableAccountLogoUri}
+                          source={{ uri: renderableAccountLogoUri }}
                           style={styles.accountAvatarImage}
                           resizeMode="contain"
-                          resizeMethod="resize"
-                          onError={() => setAccountLogoFailed(true)}
+                          resizeMethod={
+                            Platform.OS === 'android' && !renderableAccountLogoUri.startsWith('data:')
+                              ? 'resize'
+                              : undefined
+                          }
+                          accessibilityIgnoresInvertColors
+                          accessibilityLabel={`${displayBrokerName || displayAccountName} logo`}
+                          onError={() => {
+                            setRenderableAccountLogoUri('');
+                            setAccountLogoCandidateIndex((idx) => idx + 1);
+                          }}
                         />
                       ) : (
                         <Text style={styles.accountAvatarInitials} allowFontScaling={false}>
@@ -1360,84 +1562,47 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                     </View>
 
                     <View style={styles.accountIdentityCol}>
-                      <View style={styles.accountNameRow}>
-                        <Text
-                          style={styles.accName}
-                          numberOfLines={1}
-                          ellipsizeMode="tail"
-                        >
-                          {displayAccountName}
-                        </Text>
-
-                        <View
-                          style={[
-                            styles.accountEnvBadge,
-                            { backgroundColor: accountEnvironmentBadge.backgroundColor },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.accountEnvBadgeText,
-                              { color: accountEnvironmentBadge.color },
-                            ]}
-                            numberOfLines={1}
-                            allowFontScaling={false}
-                          >
-                            {t(accountEnvironmentBadge.label)}
-                          </Text>
-                        </View>
-                      </View>
-
-                      <View style={styles.accountMetaRow}>
-                        <Text
-                          style={styles.accServer}
-                          numberOfLines={1}
-                          ellipsizeMode="tail"
-                        >
-                          {accountLoginServerLine}
-                        </Text>
+                      <Text
+                        style={styles.accountInlineSummary}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                      >
+                        <Text style={styles.accName}>{displayAccountName}</Text>
+                        <Text style={styles.accServer}>{` · ${accountLoginServerLine}`}</Text>
                         {displayBrokerName &&
                           displayBrokerName.trim().toLowerCase() !== (accountDetails?.server ?? '').trim().toLowerCase() ? (
-                            <Text style={styles.accCompany} numberOfLines={1} ellipsizeMode="tail">
-                              {`· ${displayBrokerName}`}
-                            </Text>
+                            <Text style={styles.accCompany}>{` · ${displayBrokerName}`}</Text>
                           ) : null}
-                      </View>
-
-                      <View style={styles.accountBalanceRow}>
-                        <LiveSettingsBalance
-                          isScreenFocused={isScreenFocused}
-                          activeAccountLogin={activeAccount?.login}
-                          fallbackBalance={fallbackBalance}
-                          style={styles.accBalanceValue}
-                        />
-                        <Text style={styles.accBalanceCurrency} numberOfLines={1}>
-                          {displayCurrency}
-                        </Text>
-                      </View>
+                      </Text>
                     </View>
-                  </FastPressable>
+                  </View>
+                </FastPressable>
 
-                  {/* Dedicated right-edge ">" touch target mirroring History's first-tap fix */}
-                  <FastPressable
-                    testID="settings-account-chevron-button"
-                    onPress={() => openReadySettingsRoute('/settings/accounts')}
-                    activateOnPressIn={Platform.OS !== 'ios'}
-                    activateOnTouchStart={Platform.OS !== 'ios'}
-                    latencyLabel="settings.accounts.chevron.open"
-                    latencyBudgetMs={SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS}
-                    unstable_pressDelay={0}
-                    hitSlop={SETTINGS_ACCOUNT_CHEVRON_HIT_SLOP}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('Accounts')}
-                    style={({ pressed }) => [styles.accountChevronButton, pressed && styles.accountChevronButtonPressed]}
-                  >
-                    <Ionicons name="chevron-forward" size={18} color={rowChevronColor} />
-                  </FastPressable>
-                </View>
-              ) : null}
+                {/* Dedicated right-edge ">" touch target mirroring History's first-tap fix */}
+                <FastPressable
+                  testID="settings-account-chevron-button"
+                  onPress={() => openReadySettingsRoute('/settings/accounts')}
+                  activateOnPressIn={Platform.OS !== 'ios'}
+                  activateOnTouchStart={Platform.OS !== 'ios'}
+                  latencyLabel="settings.accounts.chevron.open"
+                  latencyBudgetMs={SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS}
+                  unstable_pressDelay={0}
+                  hitSlop={SETTINGS_ACCOUNT_CHEVRON_HIT_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Accounts')}
+                  style={({ pressed }) => [styles.accountChevronButton, pressed && styles.accountChevronButtonPressed]}
+                >
+                  <View style={styles.accountChevronPill}>
+                    <Ionicons name="chevron-forward" size={18} color={accountChevronIconColor} />
+                  </View>
+                </FastPressable>
+              </View>
+            ) : null}
 
-              {isAccountConnected ? <View style={styles.accountHeaderDivider} /> : null}
+            {isAccountConnected ? <View style={styles.accountHeaderDivider} /> : null}
+
+            {/* Card 1: New Account, Economic Calendar, Language, Charts, News, Journal, Theme & One Click Trading */}
+            <View style={[styles.groupCard, styles.cardShadow]}>
 
               {/* New Account row — shown when the demo broker enables registration */}
               {showNewAccountEntry ? (
@@ -1449,7 +1614,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                   onPress={() => openReadySettingsRoute('/register-entry')}
                   onPressIn={() => prepareReadySettingsRoute('/register-entry')}
                   pressRetentionOffset={SETTINGS_SCROLL_PRESS_RETENTION_OFFSET}
-                  android_ripple={{ color: `${iconPalettes.primary.glyph}24` }}
+                  android_ripple={{ color: `${newAccountIconTheme.bg}24` }}
                   unstable_pressDelay={0}
                   latencyLabel="settings.register.open"
                   latencyBudgetMs={SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS}
@@ -1459,12 +1624,12 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                     style={[
                       styles.iconBox,
                       {
-                        backgroundColor: iconPalettes.primary.bg,
-                        borderColor: iconPalettes.primary.border,
+                        backgroundColor: newAccountIconTheme.bg,
+                        borderColor: newAccountIconTheme.border,
                       },
                     ]}
                   >
-                    <Ionicons name="person-add-outline" size={19} color={iconPalettes.primary.glyph} />
+                    <SettingsVectorIcon name="person-add-outline" size={18} color={newAccountIconTheme.glyph} />
                   </View>
 
                   <View style={styles.rowTextWrap}>
@@ -1484,26 +1649,25 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 T={T}
                 styles={styles}
                 icon="calendar-outline"
-                color={iconPalettes.primary.glyph}
-                iconBg={iconPalettes.primary.bg}
-                iconBorderColor={iconPalettes.primary.border}
+                color={calendarIconTheme.glyph}
+                iconBg={calendarIconTheme.bg}
+                iconBorderColor={calendarIconTheme.border}
                 chevronColor={rowChevronColor}
                 title={t('Economic Calendar')}
                 sub=""
                 onPress={() => openReadySettingsRoute('/settings/economic-calendar')}
                 onPressIn={handlePrepareEconomicCalendar}
               />
-            </View>
 
-            {/* Card 2: Interface, Charts, Journal, Theme & One Click Trading */}
-            <View style={[styles.groupCard, styles.groupCardSpaced, styles.cardShadow]}>
+              <View style={styles.dividerInner} />
+
               <SettingRow
                 T={T}
                 styles={styles}
                 icon="globe-outline"
-                color={iconPalettes.primary.glyph}
-                iconBg={iconPalettes.primary.bg}
-                iconBorderColor={iconPalettes.primary.border}
+                color={languageIconTheme.glyph}
+                iconBg={languageIconTheme.bg}
+                iconBorderColor={languageIconTheme.border}
                 chevronColor={rowChevronColor}
                 title={t('Language')}
                 sub={currentLanguageNative}
@@ -1517,9 +1681,9 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 T={T}
                 styles={styles}
                 iconElement={customIconElements.charts}
-                color={iconPalettes.primary.glyph}
-                iconBg={iconPalettes.primary.bg}
-                iconBorderColor={iconPalettes.primary.border}
+                color={chartsIconTheme.glyph}
+                iconBg={chartsIconTheme.bg}
+                iconBorderColor={chartsIconTheme.border}
                 chevronColor={rowChevronColor}
                 title={t('Charts')}
                 onPress={handleOpenCharts}
@@ -1531,13 +1695,14 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 T={T}
                 styles={styles}
                 icon="newspaper-outline"
-                color={iconPalettes.primary.glyph}
-                iconBg={iconPalettes.primary.bg}
-                iconBorderColor={iconPalettes.primary.border}
+                color={newsIconTheme.glyph}
+                iconBg={newsIconTheme.bg}
+                iconBorderColor={newsIconTheme.border}
                 chevronColor={rowChevronColor}
                 title={t('News')}
                 sub={t('Market news')}
                 onPress={handleOpenNews}
+                onPressIn={handlePrepareNews}
               />
 
               <View style={styles.dividerInner} />
@@ -1546,9 +1711,9 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 T={T}
                 styles={styles}
                 icon="notifications-outline"
-                color={iconPalettes.primary.glyph}
-                iconBg={iconPalettes.primary.bg}
-                iconBorderColor={iconPalettes.primary.border}
+                color={enableNewsIconTheme.glyph}
+                iconBg={enableNewsIconTheme.bg}
+                iconBorderColor={enableNewsIconTheme.border}
                 chevronColor={rowChevronColor}
                 title={t('Enable News')}
                 sub={enableNews ? t('On') : t('Off')}
@@ -1576,9 +1741,9 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 T={T}
                 styles={styles}
                 icon="document-text-outline"
-                color={iconPalettes.primary.glyph}
-                iconBg={iconPalettes.primary.bg}
-                iconBorderColor={iconPalettes.primary.border}
+                color={journalIconTheme.glyph}
+                iconBg={journalIconTheme.bg}
+                iconBorderColor={journalIconTheme.border}
                 chevronColor={rowChevronColor}
                 title={t('Journal')}
                 onPress={handleOpenJournal}
@@ -1590,10 +1755,10 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
               <SettingRow
                 T={T}
                 styles={styles}
-                icon={themeMode === 'light' ? 'sunny-outline' : 'moon-outline'}
-                color={iconPalettes.primary.glyph}
-                iconBg={iconPalettes.primary.bg}
-                iconBorderColor={iconPalettes.primary.border}
+                icon={themeRowIconName}
+                color={themeIconTheme.glyph}
+                iconBg={themeIconTheme.bg}
+                iconBorderColor={themeIconTheme.border}
                 chevronColor={rowChevronColor}
                 title={t('Theme')}
                 sub={themeMode === 'light' ? t('Light Mode') : t('Dark Mode')}
@@ -1623,9 +1788,9 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                     T={T}
                     styles={styles}
                     icon="flash-outline"
-                    color={iconPalettes.primary.glyph}
-                    iconBg={iconPalettes.primary.bg}
-                    iconBorderColor={iconPalettes.primary.border}
+                    color={oneClickIconTheme.glyph}
+                    iconBg={oneClickIconTheme.bg}
+                    iconBorderColor={oneClickIconTheme.border}
                     chevronColor={rowChevronColor}
                     title={t('One Click Trading')}
                     sub={oneClickAccepted ? t('On') : t('Off')}
@@ -1655,9 +1820,9 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 T={T}
                 styles={styles}
                 icon="headset-outline"
-                color={iconPalettes.secondary.glyph}
-                iconBg={iconPalettes.secondary.bg}
-                iconBorderColor={iconPalettes.secondary.border}
+                color={supportIconTheme.glyph}
+                iconBg={supportIconTheme.bg}
+                iconBorderColor={supportIconTheme.border}
                 chevronColor={rowChevronColor}
                 title={t('Support')}
                 sub={supportEmail}
@@ -1670,13 +1835,14 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 T={T}
                 styles={styles}
                 icon="bug-outline"
-                color={iconPalettes.secondary.glyph}
-                iconBg={iconPalettes.secondary.bg}
-                iconBorderColor={iconPalettes.secondary.border}
+                color={bugIconTheme.glyph}
+                iconBg={bugIconTheme.bg}
+                iconBorderColor={bugIconTheme.border}
                 chevronColor={rowChevronColor}
                 title={t('Report a Bug')}
                 sub={t('Tell us what went wrong')}
                 onPress={handleReportBug}
+                onPressIn={handlePrepareReportBug}
               />
 
               <View style={styles.dividerInner} />
@@ -1685,9 +1851,9 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 T={T}
                 styles={styles}
                 icon="hardware-chip-outline"
-                color={iconPalettes.secondary.glyph}
-                iconBg={iconPalettes.secondary.bg}
-                iconBorderColor={iconPalettes.secondary.border}
+                color={memoryIconTheme.glyph}
+                iconBg={memoryIconTheme.bg}
+                iconBorderColor={memoryIconTheme.border}
                 chevronColor={rowChevronColor}
                 title={t('Memory & Performance')}
                 sub={t('RAM, Hermes & cache usage')}
@@ -1701,9 +1867,9 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 T={T}
                 styles={styles}
                 icon="help-circle-outline"
-                color={iconPalettes.secondary.glyph}
-                iconBg={iconPalettes.secondary.bg}
-                iconBorderColor={iconPalettes.secondary.border}
+                color={helpIconTheme.glyph}
+                iconBg={helpIconTheme.bg}
+                iconBorderColor={helpIconTheme.border}
                 chevronColor={rowChevronColor}
                 title={t('Help')}
                 sub={t('FAQ')}
@@ -1717,45 +1883,46 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 T={T}
                 styles={styles}
                 iconElement={customIconElements.about}
-                color={iconPalettes.brand.glyph}
-                iconBg={iconPalettes.brand.bg}
-                iconBorderColor={iconPalettes.brand.border}
+                color={aboutIconTheme.glyph}
+                iconBg={aboutIconTheme.bg}
+                iconBorderColor={aboutIconTheme.border}
                 chevronColor={rowChevronColor}
                 title={t('About')}
                 sub={`v${appVersion}`}
                 onPress={handleOpenAbout}
                 onPressIn={handlePrepareAbout}
               />
-            </View>
 
-            {/* Card 4: Logout — rendered only while an account is connected */}
-            {isAccountConnected ? <View style={styles.logoutContainer}>
-              <FastPressable
-                style={({ pressed }) => [
-                  styles.singleRowCardLogout,
-                  styles.cardShadow,
-                  pressed && styles.singleRowCardLogoutPressed,
-                ]}
-                onPress={handleLogout}
-                latencyLabel="settings.logout.prompt"
-                android_ripple={{ color: 'rgba(239, 68, 68, 0.16)' }}
-                accessibilityRole="button"
-              >
-                <View
-                  style={[
-                    styles.iconBox,
-                    {
-                      backgroundColor: iconPalettes.danger.bg,
-                      borderColor: iconPalettes.danger.border,
-                    },
+              {/* Logout row — rendered inside Support..About group when an account is connected */}
+              {isAccountConnected ? <View style={styles.logoutContainer}>
+                <View style={styles.dividerInner} />
+
+                <FastPressable
+                  style={({ pressed }) => [
+                    styles.singleRowCardLogout,
+                    pressed && styles.singleRowCardLogoutPressed,
                   ]}
+                  onPress={handleLogout}
+                  latencyLabel="settings.logout.prompt"
+                  android_ripple={{ color: 'rgba(239, 68, 68, 0.16)' }}
+                  accessibilityRole="button"
                 >
-                  <Ionicons name="log-out-outline" size={19} color={iconPalettes.danger.glyph} />
-                </View>
+                  <View
+                    style={[
+                      styles.iconBox,
+                      {
+                        backgroundColor: logoutIconTheme.bg,
+                        borderColor: logoutIconTheme.border,
+                      },
+                    ]}
+                  >
+                    <SettingsVectorIcon name="log-out-outline" size={18} color={logoutIconTheme.glyph} />
+                  </View>
 
-                <Text style={[styles.rowTitleSingle, { color: settingsDanger }]}>{t('Logout')}</Text>
-              </FastPressable>
-            </View> : null}
+                  <Text style={[styles.rowTitleSingle, { color: settingsDanger }]}>{t('Logout')}</Text>
+                </FastPressable>
+              </View> : null}
+            </View>
           </View>
           ) : null}
           {iosTabBarBottomClearance > 0 ? <View style={{ height: iosTabBarBottomClearance }} /> : null}

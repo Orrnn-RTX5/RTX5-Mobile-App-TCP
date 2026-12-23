@@ -422,6 +422,67 @@ test('mergeUniqueFeedSymbols merges primary watchlist and extra crypto feed symb
   );
 });
 
+// BR-2026-12-01MA8Q6G7HFGNPKQRQ4X382VH1: symbols the user explicitly added
+// this session must stay visible during crypto-only fallback instead of
+// being silently hidden behind the weekend crypto list.
+test('crypto-only fallback keeps explicitly added non-crypto symbols visible', () => {
+  const watchlist = [
+    'EURUSD',
+    'GBPUSD',
+    'XAUUSD',
+    'BTCUSD',
+    'NATGAS-F',
+    'XAUEUR',
+    'XPDUSD',
+    'SILVER-PERP',
+    'XAGAUD',
+  ];
+  const catalog = [...watchlist, 'ETHUSD', 'SOLUSD'];
+
+  const decision = resolveQuoteDisplayFallbackDecision({
+    watchlistSymbols: watchlist,
+    catalogSymbols: catalog,
+    getSnapshot: mapReader({
+      BTCUSD: liveWsTick('BTCUSD', 89200, 89220),
+      ETHUSD: liveWsTick('ETHUSD', 3120, 3122),
+    }),
+    now: NOW,
+    graceElapsed: true,
+    protectedSymbols: ['NATGAS-F', 'XAUEUR', 'XPDUSD', 'SILVER-PERP', 'XAGAUD'],
+  });
+
+  assert.equal(decision.mode, 'crypto_only');
+  // Active crypto first, then the protected session adds in watchlist order.
+  assert.deepEqual(decision.displaySymbols, [
+    'BTCUSD',
+    'ETHUSD',
+    'NATGAS-F',
+    'XAUEUR',
+    'XPDUSD',
+    'SILVER-PERP',
+    'XAGAUD',
+  ]);
+  // Protected symbols are part of the watchlist, not supplemental extras.
+  assert.deepEqual(decision.extraDisplaySymbols, ['ETHUSD']);
+});
+
+test('without protected symbols, crypto-only fallback behaviour is unchanged', () => {
+  const watchlist = ['EURUSD', 'BTCUSD', 'NATGAS-F'];
+
+  const decision = resolveQuoteDisplayFallbackDecision({
+    watchlistSymbols: watchlist,
+    catalogSymbols: [...watchlist, 'ETHUSD'],
+    getSnapshot: mapReader({
+      BTCUSD: liveWsTick('BTCUSD', 89200, 89220),
+    }),
+    now: NOW,
+    graceElapsed: true,
+  });
+
+  assert.equal(decision.mode, 'crypto_only');
+  assert.deepEqual(decision.displaySymbols, ['BTCUSD']);
+});
+
 test('QuotesScreen and useQuoteCryptoFallback preserve non-destructive watchlist and zero-polling contracts', () => {
   const quotesSource = readFileSync(
     resolve(process.cwd(), 'src/features/quotes/QuotesScreen.tsx'),

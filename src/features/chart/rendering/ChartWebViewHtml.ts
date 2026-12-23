@@ -455,6 +455,9 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
       var _collapsedChartHeight = 0;
       var _collapsedVisibleLogicalRange = null;
       var _chartCollapsedForHiddenAndroid = false;
+      var lastAppliedChartWidth = 0;
+      var lastAppliedChartHeight = 0;
+      var lastAppliedChartDpr = 0;
       var resetChartTapGestureState = null;
       var cachedChartContextSnapshots = Object.create(null);
       var cachedChartContextLru = [];
@@ -9816,6 +9819,9 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         clearMovingVerticalGrid();
         clearChartAxisDividers();
         _chartCollapsedForHiddenAndroid = false;
+        lastAppliedChartWidth = 0;
+        lastAppliedChartHeight = 0;
+        lastAppliedChartDpr = 0;
         _collapsedVisibleLogicalRange = null;
         if (chart) {
           // Series-marker primitives survive setData, but a full chart rebuild
@@ -10447,7 +10453,13 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           }
 
           if (chart) {
-            chart.resize(w, h);
+            var appliedDpr = (typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number' && isFinite(window.devicePixelRatio)) ? window.devicePixelRatio : 1;
+            if (typeof lastAppliedChartWidth === 'undefined' || lastAppliedChartWidth !== w || lastAppliedChartHeight !== h || lastAppliedChartDpr !== appliedDpr) {
+              chart.resize(w, h);
+              lastAppliedChartWidth = w;
+              lastAppliedChartHeight = h;
+              lastAppliedChartDpr = appliedDpr;
+            }
             discardTradeLineMagnifierSources();
             updateChartPaneBackgroundLayer();
             syncVolumeSeriesPresentation(true);
@@ -10511,7 +10523,13 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             return;
           }
 
-          chart.resize(w, h);
+          var recoverAppliedDpr = (typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number' && isFinite(window.devicePixelRatio)) ? window.devicePixelRatio : 1;
+          if (typeof lastAppliedChartWidth === 'undefined' || lastAppliedChartWidth !== w || lastAppliedChartHeight !== h || lastAppliedChartDpr !== recoverAppliedDpr) {
+            chart.resize(w, h);
+            lastAppliedChartWidth = w;
+            lastAppliedChartHeight = h;
+            lastAppliedChartDpr = recoverAppliedDpr;
+          }
           discardTradeLineMagnifierSources();
           updateChartPaneBackgroundLayer();
           syncVolumeSeriesPresentation();
@@ -10633,7 +10651,13 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             } else if (chart) {
               // Chart exists -- just resize it to match.
               try {
-                chart.resize(w, h);
+                var observerAppliedDpr = (typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number' && isFinite(window.devicePixelRatio)) ? window.devicePixelRatio : 1;
+                if (typeof lastAppliedChartWidth === 'undefined' || lastAppliedChartWidth !== w || lastAppliedChartHeight !== h || lastAppliedChartDpr !== observerAppliedDpr) {
+                  chart.resize(w, h);
+                  lastAppliedChartWidth = w;
+                  lastAppliedChartHeight = h;
+                  lastAppliedChartDpr = observerAppliedDpr;
+                }
                 discardTradeLineMagnifierSources();
                 updateChartPaneBackgroundLayer();
                 syncVolumeSeriesPresentation();
@@ -10678,7 +10702,13 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
                 );
               } else if (chart) {
                 try {
-                  chart.resize(w, h);
+                  var windowAppliedDpr = (typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number' && isFinite(window.devicePixelRatio)) ? window.devicePixelRatio : 1;
+                  if (typeof lastAppliedChartWidth === 'undefined' || lastAppliedChartWidth !== w || lastAppliedChartHeight !== h || lastAppliedChartDpr !== windowAppliedDpr) {
+                    chart.resize(w, h);
+                    lastAppliedChartWidth = w;
+                    lastAppliedChartHeight = h;
+                    lastAppliedChartDpr = windowAppliedDpr;
+                  }
                   updateChartPaneBackgroundLayer();
                   syncVolumeSeriesPresentation();
                   schedulePeriodSeparatorsUpdate();
@@ -11998,6 +12028,8 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
       // Backend OHLC patch state mirrored inside the WebView.
       var _liveBar = null; // { time, open, high, low, close }
       var _liveBarHasObservedRealtimeUpdate = false;
+      var lastTickPriceScaleHealthCheckAt = 0;
+      var lastTickOverlayDomRefreshAt = 0;
 
       function applyTickUpdate(tick) {
         if (!series || !tick || typeof tick.time !== 'number') return false;
@@ -12078,11 +12110,15 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           isHorizontalScrollMotionActive() ||
           chartScaleGestureActive ||
           verticalPricePanGestureActive;
-        if (!isChartMotionActive) {
+        var tickNowMs = Date.now();
+        if (!isChartMotionActive && (appendedNewBar || tickNowMs - lastTickPriceScaleHealthCheckAt >= 1500)) {
+          lastTickPriceScaleHealthCheckAt = tickNowMs;
           schedulePriceScaleHealthCheck('tick_update', false);
         }
         currentSeriesLength = lastRawSeriesData.length;
-        if (!isChartMotionActive) {
+        // Period separator X coordinates only shift when a new bar appends or the viewport pans;
+        // skipping redundant SVG + getBoundingClientRect passes on in-bar ticks eliminates per-tick jank.
+        if (!isChartMotionActive && appendedNewBar) {
           schedulePeriodSeparatorsUpdate();
         }
         if (shouldFollowLiveEdge) {
@@ -12099,7 +12135,17 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         refreshBidPriceLineColor();
         refreshDirectionPriceLine();
         if (!isChartMotionActive) {
-          refreshOverlayDomLabelsWhenIdle(_overlayPayload);
+          var hasTickOverlayNodes = Boolean(
+            _overlayPayload && (
+              (_overlayPayload.priceLines && _overlayPayload.priceLines.length > 0) ||
+              (_overlayPayload.tradeHistorySegments && _overlayPayload.tradeHistorySegments.length > 0) ||
+              (_overlayPayload.markers && _overlayPayload.markers.length > 0)
+            )
+          );
+          if (hasTickOverlayNodes && (appendedNewBar || tickNowMs - lastTickOverlayDomRefreshAt >= 120)) {
+            lastTickOverlayDomRefreshAt = tickNowMs;
+            refreshOverlayDomLabelsWhenIdle(_overlayPayload);
+          }
         }
         return true;
       }
@@ -12328,7 +12374,6 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
       // fails (e.g. the series was torn down underneath) we null the ref
       // so the next tick recreates a fresh instance on the live series.
       function refreshDirectionPriceLine() {
-        if (!_liveBar || typeof _liveBar.close !== 'number') return;
         if (!directionPriceLineVisible || marketPriceLinesVisible) {
           if (directionPriceLine && series) {
             try { series.removePriceLine(directionPriceLine); } catch (_e) {}
@@ -12336,6 +12381,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           }
           return;
         }
+        if (!_liveBar || typeof _liveBar.close !== 'number') return;
         if (!directionPriceLine) {
           ensureDirectionPriceLine();
           return;
@@ -12914,6 +12960,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
       function refreshBidPriceLineColor() {
         if (!bidPriceLine) return;
         var liveColor = pickLivePriceColor();
+        if (marketLiveColor === liveColor) return;
         marketLiveColor = liveColor;
         try {
           bidPriceLine.applyOptions({
@@ -18922,6 +18969,9 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           _collapsedVisibleLogicalRange = getVisibleLogicalRangeSnapshot();
           _chartCollapsedForHiddenAndroid = true;
           chart.resize(1, 1);
+          lastAppliedChartWidth = 1;
+          lastAppliedChartHeight = 1;
+          lastAppliedChartDpr = (typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number' && isFinite(window.devicePixelRatio)) ? window.devicePixelRatio : 1;
         } catch (_collapseErr) {
           _chartCollapsedForHiddenAndroid = false;
         }
@@ -18947,7 +18997,13 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           var w = liveSize.width > 32 ? liveSize.width : _collapsedChartWidth;
           var h = liveSize.height > 32 ? liveSize.height : _collapsedChartHeight;
           if (w > 32 && h > 32) {
-            chart.resize(w, h);
+            var restoreAppliedDpr = (typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number' && isFinite(window.devicePixelRatio)) ? window.devicePixelRatio : 1;
+            if (typeof lastAppliedChartWidth === 'undefined' || lastAppliedChartWidth !== w || lastAppliedChartHeight !== h || lastAppliedChartDpr !== restoreAppliedDpr) {
+              chart.resize(w, h);
+              lastAppliedChartWidth = w;
+              lastAppliedChartHeight = h;
+              lastAppliedChartDpr = restoreAppliedDpr;
+            }
             if (
               wasCollapsed &&
               savedRange &&

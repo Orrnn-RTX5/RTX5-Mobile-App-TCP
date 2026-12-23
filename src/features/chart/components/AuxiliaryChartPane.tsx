@@ -23,6 +23,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
+  Platform,
   StyleSheet,
   Text,
   View,
@@ -303,8 +304,10 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
   renderTradeRow,
 }: AuxiliaryChartPaneProps) {
   // Pause split-pane quote/status subscriptions and countdowns while backgrounded or covered by
-  // Chart Preferences / Schema & Colors overlays, and unmount this secondary WebView whenever the
-  // Schema & Colors preview WebView opens so the app never holds 3 live WebViews in RAM at once.
+  // Chart Preferences / Schema & Colors overlays. On iOS this pane's secondary WebView also
+  // unmounts while the Schema & Colors preview WebView is open so the app never holds 3 live
+  // WebViews in RAM at once; on Android the preview stays mounted and paused instead (see the
+  // mount gate below).
   const appForeground = useAppForeground();
   const chartSettingsOverlayVisible = useSyncExternalStore(
     chartSettingsHostController.subscribe,
@@ -683,10 +686,13 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
         testID={`${testID}-surface`}
       >
         {/* While the screen is focused and foregrounded, keep the live chart WebView mounted;
-            unmount on blur, background, or Schema & Colors overlay so Android never holds a 2nd Chromium WebView in background. */}
+            unmount on blur, background, or Schema & Colors overlay so Android never holds a 2nd Chromium WebView in background.
+            On Android the preview stays mounted across blur/background/overlay flips and is
+            paused via `active` instead, because synchronous WebView destroy can race GPU
+            texture teardown; it only unmounts when the split pane itself closes. */}
         {/* Keep the pane-local type unchanged. The shared preview owns the
             Area gradient and the Renko history transformation. */}
-        {isRouteFocused && appForeground && !schemaColorsOverlayVisible ? (
+        {Platform.OS === 'android' || (isRouteFocused && appForeground && !schemaColorsOverlayVisible) ? (
           // The live chart for this pane. Most props pass on the user's chart settings (colors,
           // chart type, volume pane, auto scale, drawings, lines).
           <LiveChartPreviewNative
@@ -729,8 +735,9 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
             onLatestCandleChange={handleLatestHeaderCandleChange}
           />
 
-          // Screen not focused: show only an empty box in the chart color. The WebView is removed so
-          // it uses no memory or battery in the background.
+          // Screen not focused (iOS only; Android keeps the paused preview mounted): show only
+          // an empty box in the chart color. The WebView is removed so it uses no memory or
+          // battery in the background.
         ) : (
           <View
             style={[styles.hiddenSurface, { backgroundColor: resolvedChartColors.background }]}

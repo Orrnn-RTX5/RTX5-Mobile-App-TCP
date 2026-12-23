@@ -27,6 +27,7 @@ import {
 } from 'react-native';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import {
+    resolveChartTradeReceiptFailureReason,
     selectChartTradeReceiptSnapshotForPane,
     type ChartTradeReceiptSnapshot,
     type ChartTradeQueueEvent,
@@ -137,7 +138,20 @@ const ReceiptRow = React.memo(({
 
     // Some screens show a fixed word such as "sent" instead of the spinner while the trade is
     // pending.
-    const label = isPending && pendingLabel ? pendingLabel : terminalLabel(event);
+    // A failed row shows the concise server reason when one is known (for example
+    // "Market closed"), with a repeat count when identical failures coalesced.
+    const failureReason = isFailed ? resolveChartTradeReceiptFailureReason(event) : undefined;
+    const failureCount = event.failureCount ?? 1;
+    const failedLabel = failureReason
+        ? (failureCount > 1 ? `${failureReason} ×${failureCount}` : failureReason)
+        : terminalLabel(event);
+    const label = isPending && pendingLabel ? pendingLabel : isFailed ? failedLabel : terminalLabel(event);
+    const failureDetailText = isFailed
+        ? (event.feedback?.detail || event.feedback?.message || '').trim()
+        : '';
+    const accessibilityStatusText = failureDetailText && failureDetailText !== label
+        ? `${label}. ${failureDetailText}`
+        : label;
 
     return (
         // The whole card is a button: tapping a finished card removes it. It cannot be tapped while
@@ -149,7 +163,7 @@ const ReceiptRow = React.memo(({
             accessibilityRole={isPending ? 'alert' : 'button'}
             accessibilityLabel={
                 `${event.symbol}, ${event.side}, ${formatVolume(event.volume)} lots, `
-                + (isPending ? pendingLabel || 'pending' : label)
+                + (isPending ? pendingLabel || 'pending' : accessibilityStatusText)
             }
             accessibilityHint={isPending ? undefined : 'Dismiss trade receipt'}
             disabled={isPending}

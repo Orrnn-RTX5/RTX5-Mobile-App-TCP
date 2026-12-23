@@ -159,6 +159,8 @@ const IOS_ONLY_PREVIEW_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
         textInteractionEnabled: false,
         dataDetectorTypes: ['none'],
         incognito: true,
+        automaticallyAdjustContentInsets: false,
+        contentInsetAdjustmentBehavior: 'never',
       }
     : undefined;
 
@@ -337,6 +339,9 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
 
       var lastChartHostWidth = 0;
       var lastChartHostHeight = 0;
+      var lastAppliedPreviewChartWidth = 0;
+      var lastAppliedPreviewChartHeight = 0;
+      var lastAppliedPreviewChartDpr = 0;
       var hostPreferredWidth = 0;
       var hostPreferredHeight = 0;
       var isAndroidWebView = typeof navigator !== 'undefined' && !!navigator && /Android/i.test(navigator.userAgent || '');
@@ -388,7 +393,13 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           rawHeight > 1;
         lastChartHostWidth = rawWidth;
         lastChartHostHeight = rawHeight;
-        try { chart.resize(width, height); } catch (_error) {}
+        var appliedPreviewDpr = (typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number' && isFinite(window.devicePixelRatio)) ? window.devicePixelRatio : 1;
+        if (typeof lastAppliedPreviewChartWidth === 'undefined' || lastAppliedPreviewChartWidth !== width || lastAppliedPreviewChartHeight !== height || lastAppliedPreviewChartDpr !== appliedPreviewDpr) {
+          try { chart.resize(width, height); } catch (_error) {}
+          lastAppliedPreviewChartWidth = width;
+          lastAppliedPreviewChartHeight = height;
+          lastAppliedPreviewChartDpr = appliedPreviewDpr;
+        }
         if (
           recoveredFromZeroLayout &&
           Array.isArray(window._lastChartData) &&
@@ -583,6 +594,9 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
             } catch (_collapsedRangeErr) {}
             _previewCollapsedForHiddenAndroid = true;
             try { chart.resize(1, 1); } catch (_collapseErr) {}
+            lastAppliedPreviewChartWidth = 1;
+            lastAppliedPreviewChartHeight = 1;
+            lastAppliedPreviewChartDpr = (typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number' && isFinite(window.devicePixelRatio)) ? window.devicePixelRatio : 1;
           }
         } catch (_trimErr) {}
       };
@@ -622,7 +636,13 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
                   ? lastChartHostHeight
                   : 0;
           if (restorePreviewW > 1 && restorePreviewH > 1) {
-            try { chart.resize(restorePreviewW, restorePreviewH); } catch (_restoreResizeErr) {}
+            var restorePreviewDpr = (typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number' && isFinite(window.devicePixelRatio)) ? window.devicePixelRatio : 1;
+            if (typeof lastAppliedPreviewChartWidth === 'undefined' || lastAppliedPreviewChartWidth !== restorePreviewW || lastAppliedPreviewChartHeight !== restorePreviewH || lastAppliedPreviewChartDpr !== restorePreviewDpr) {
+              try { chart.resize(restorePreviewW, restorePreviewH); } catch (_restoreResizeErr) {}
+              lastAppliedPreviewChartWidth = restorePreviewW;
+              lastAppliedPreviewChartHeight = restorePreviewH;
+              lastAppliedPreviewChartDpr = restorePreviewDpr;
+            }
             if (typeof lastChartHostWidth !== 'undefined') lastChartHostWidth = restorePreviewW;
             if (typeof lastChartHostHeight !== 'undefined') lastChartHostHeight = restorePreviewH;
             if (
@@ -796,6 +816,9 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           previewLastValueVisible = null;
           lastChartHostWidth = 0;
           lastChartHostHeight = 0;
+          lastAppliedPreviewChartWidth = 0;
+          lastAppliedPreviewChartHeight = 0;
+          lastAppliedPreviewChartDpr = 0;
           _previewCollapsedForHiddenAndroid = false;
           _collapsedPreviewW = 0;
           _collapsedPreviewH = 0;

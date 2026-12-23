@@ -91,10 +91,13 @@ import { isOrrnnDemoPublicMarketSelection } from '../api/orrnnDemoPublicMarket';
 import { useUserPreferences } from '../state/userPreferences';
 
 // Import margin calculator API and payload type for Order Ticket margin prefetching.
-import { calculatorsApi, type MarginCalcPayload } from '../api/calculators';
+import { calculatorsApi, isCalculatorCoolingDown, type MarginCalcPayload } from '../api/calculators';
 
 // Import query key builder for margin calculation queries.
-import { getMarginCalculationQueryKey } from '../query/calculators';
+import { getMarginCalculationQueryKey, isCalculatorFeedProviderDown } from '../query/calculators';
+
+// Live feed-health snapshot: suppress margin prefetches while the provider is down.
+import { getFeedHealthSnapshot } from '../market/feedHealthRuntime';
 
 // Import volume normalization helper so prefetched margin uses the same clamped lot size as Order Ticket.
 import { normalizeTradeVolume } from './tradeVolume';
@@ -349,6 +352,20 @@ export function prefetchOrderTicketMargin(login?: string, symbol?: string) {
 
   const cacheNamespace = capture.session.cacheNamespace;
 
+  // Do not hammer a 503-ing calculator gateway (or a down provider) on every
+  // button press: the shared breaker / provider_down gate suppresses the
+  // prefetch until it clears. The Order Ticket query guards the same way.
+  if (isCalculatorCoolingDown(cacheNamespace)) {
+    return;
+  }
+  if (isCalculatorFeedProviderDown(getFeedHealthSnapshot(), {
+    brokerId: capture.session.brokerId,
+    accountLogin: String(capture.session.accountLogin ?? ''),
+    sessionEpoch: capture.session.sessionEpoch,
+  })) {
+    return;
+  }
+
   // Read cached instrument volume constraints if available so the prefetched volume matches Order Ticket.
   const cachedMeta = appQueryClient.getQueryData<{
     minVolume?: number;
@@ -379,7 +396,7 @@ export function prefetchOrderTicketMargin(login?: string, symbol?: string) {
     queryKey: getMarginCalculationQueryKey(cacheNamespace, payload),
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
-      () => calculatorsApi.calculateMargin(payload),
+      () => calculatorsApi.calculateMargin(payload, cacheNamespace),
     ),
     staleTime: 30_000,
   }).catch(() => {});

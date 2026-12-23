@@ -188,7 +188,7 @@ test('Chart toolbar Preferences opens and closes via retained host (no stack pus
 test('Schema & Colors primes Bid immediately while deferring candles and WebView content', () => {
   const source = readSource('src/features/settings/ChartPropertiesScreen.tsx');
   const previewHostStart = source.indexOf('<View style={[styles.previewChart');
-  const previewHostSource = source.slice(previewHostStart, previewHostStart + 900);
+  const previewHostSource = source.slice(previewHostStart, previewHostStart + 1600);
 
   // The delay and the hook that waits for it.
   assert.match(source, /SCHEMA_COLORS_PREVIEW_DELAY_MS = 120/);
@@ -211,7 +211,8 @@ test('Schema & Colors primes Bid immediately while deferring candles and WebView
 
   // Until ready, the preview area shows a placeholder that fills it; the preview is 240 high.
   assert.notEqual(previewHostStart, -1);
-  assert.match(previewHostSource, /\{previewContentReady && isScreenFocused \? \([\s\S]*<LiveChartPreview/);
+  assert.match(previewHostSource, /\{previewContentReady && \(Platform\.OS === 'android' \|\| isScreenFocused\) \? \([\s\S]*<LiveChartPreview/);
+  assert.match(previewHostSource, /active=\{previewActive\}/);
   assert.match(previewHostSource, /testID="chart-live-preview-placeholder"[\s\S]*style=\{StyleSheet\.absoluteFillObject\}/);
   assert.match(source, /previewChart: \{\s*height: 240,/);
 

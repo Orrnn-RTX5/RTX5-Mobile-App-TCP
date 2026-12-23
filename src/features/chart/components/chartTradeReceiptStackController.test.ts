@@ -418,3 +418,100 @@ test('default controller gives failed order receipts a longer 2s dismiss window 
     globalThis.clearTimeout = originalClearTimeout;
   }
 });
+
+// Rule: six identical failed taps (same symbol + side + volume + reason)
+// coalesce into ONE failed row whose count grows, instead of stacking six
+// identical red rows. The pending row of each repeat is dropped on failure.
+test('identical consecutive failures coalesce into one row with a growing count', () => {
+  const reason = 'Market closed · next opening at Mon 09:00';
+  const failedFeedback: ChartTradeQueueFeedback = {
+    visible: true,
+    type: 'error',
+    title: 'Market Closed',
+    message: 'Market is closed for XAUUSD; next opening at Mon 09:00',
+    detail: 'Market is closed for XAUUSD; next opening at Mon 09:00',
+    code: 'MARKET_CLOSED',
+  };
+  const failedEvent = (queueId: number): ChartTradeQueueEvent => ({
+    queueId,
+    status: 'failed',
+    side: 'buy',
+    symbol: 'XAUUSD',
+    volume: 0.01,
+    failureReason: reason,
+    feedback: failedFeedback,
+  });
+
+  let snapshot: ChartTradeReceiptSnapshot = [];
+  for (let queueId = 1; queueId <= 6; queueId += 1) {
+    snapshot = reduceChartTradeReceiptStack(snapshot, pendingEvent(queueId));
+    // pendingEvent is a BTCUSD sell; rebuild the pending row for this tap.
+    snapshot = snapshot.map((entry) =>
+      entry.queueId === queueId
+        ? { ...entry, side: 'buy' as const, symbol: 'XAUUSD' }
+        : entry);
+    snapshot = reduceChartTradeReceiptStack(snapshot, failedEvent(queueId));
+  }
+
+  assert.equal(snapshot.length, 1, 'six identical failures must be one row');
+  assert.equal(snapshot[0].status, 'failed');
+  assert.equal(snapshot[0].queueId, 1, 'the surviving row keeps the first failure identity');
+  assert.equal(snapshot[0].failureCount, 6);
+  assert.equal(snapshot[0].failureReason, reason);
+  assert.equal(snapshot[0].feedback, failedFeedback);
+});
+
+// Rule: failures that differ in side, volume or reason stay separate rows;
+// a directly-failed new event (no pending row) also coalesces.
+test('different failures stay separate and direct failures coalesce', () => {
+  const marketClosed = (queueId: number): ChartTradeQueueEvent => ({
+    queueId, status: 'failed', side: 'buy', symbol: 'XAUUSD', volume: 0.01,
+    failureReason: 'Market closed',
+  });
+
+  let snapshot: ChartTradeReceiptSnapshot = [];
+  snapshot = reduceChartTradeReceiptStack(snapshot, marketClosed(1));
+  snapshot = reduceChartTradeReceiptStack(snapshot, marketClosed(2));
+  assert.equal(snapshot.length, 1);
+  assert.equal(snapshot[0].failureCount, 2);
+
+  snapshot = reduceChartTradeReceiptStack(snapshot, { ...marketClosed(3), side: 'sell' });
+  snapshot = reduceChartTradeReceiptStack(snapshot, { ...marketClosed(4), volume: 0.02 });
+  snapshot = reduceChartTradeReceiptStack(snapshot, {
+    ...marketClosed(5),
+    failureReason: 'Insufficient margin',
+  });
+  assert.equal(snapshot.length, 4);
+  assert.deepEqual(
+    snapshot.map((entry) => entry.failureCount ?? 1),
+    [2, 1, 1, 1],
+  );
+});
+
+// Rule: through the controller, a repeated identical failure refreshes the
+// surviving row (count + timer) and leaves exactly one row on screen.
+test('controller coalesces repeated identical failures into one timed row', () => {
+  const controller = createChartTradeReceiptStackController();
+  try {
+    for (let queueId = 1; queueId <= 3; queueId += 1) {
+      controller.applyEvent({
+        queueId, status: 'pending', side: 'sell', symbol: 'XAUUSD', volume: 0.01,
+      });
+      controller.applyEvent({
+        queueId, status: 'failed', side: 'sell', symbol: 'XAUUSD', volume: 0.01,
+        failureReason: 'Market closed',
+        feedback: {
+          visible: true, type: 'error', title: 'Market Closed',
+          message: 'Market is closed for XAUUSD', code: 'MARKET_CLOSED',
+        },
+      });
+    }
+    const snap = controller.getSnapshot();
+    assert.equal(snap.length, 1);
+    assert.equal(snap[0].queueId, 1);
+    assert.equal(snap[0].failureCount, 3);
+    assert.equal(snap[0].failureReason, 'Market closed');
+  } finally {
+    controller.dispose();
+  }
+});

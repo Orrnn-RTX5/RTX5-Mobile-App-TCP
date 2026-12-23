@@ -261,3 +261,41 @@ test('broker stop/freeze rules use liquidation price, accept profitable SL, tick
   assert.equal(validatePositionLevelChange({...base,proposed:0}),null);
   assert.equal(validatePositionLevelChange({...base,side:'sell',previous:1.11,proposed:1.103}),null);
 });
+
+// Undated quotes (no timestamp field at all) stream live because callers such
+// as the chart overlay builder only pass them from the current tick, but an
+// explicit zero or stale timestamp is never fresh: the label falls back to
+// the server snapshot instead of projecting live.
+test('P/L streams undated quotes live and ignores explicit zero or stale timestamps', () => {
+  const undated = positionProfitDisplay(position,{bid:1.102,ask:1.103},10_100);
+  assert.equal(undated.estimated,true);
+  assert.ok(Math.abs(undated.value! - 25.45) < 1e-8);
+  assert.deepEqual(positionProfitDisplay(position,{bid:1.102,ask:1.103,lastReceivedAt:0},10_100),{value:12.6,estimated:false});
+  assert.deepEqual(positionProfitDisplay(position,{bid:1.102,ask:1.103,lastReceivedAt:1_000},100_000),{value:12.6,estimated:false});
+  // A fresh alternate timestamp field wins over an explicit zero in another field.
+  const alternateField = positionProfitDisplay(position,{bid:1.102,ask:1.103,lastReceivedAt:0,feedTickAt:10_000},10_100);
+  assert.equal(alternateField.estimated,true);
+  assert.ok(Math.abs(alternateField.value! - 25.45) < 1e-8);
+});
+
+// A stale snapshot price paired with refreshed profit must not inflate the
+// chart factor: with an explicit contract size the factor is bounded to
+// +/-25% of the theoretical converted factor.
+test('P/L calibration outside +/-25% of theoretical falls back to theoretical', () => {
+  const stalePair = {...position, volume:0.1, contractSize:100000, openPrice:1.1, currentPrice:1.1001, pnl:100, swap:0, commission:0};
+  const result = positionProfitDisplay(stalePair,{bid:1.101,ask:1.1012,lastReceivedAt:10_000},10_100,'USD');
+  // Theoretical 10,000: 100 + (1.101 - 1.1001) * 10,000 = 109 (never ~1000).
+  assert.ok(Math.abs(result.value! - 109) < 1e-8);
+  assert.equal(result.estimated,true);
+});
+
+// An unpaired `'pnl'` fast-path snapshot (profit refreshed, priceTimeMsc
+// cleared) skips calibration entirely and streams from the theoretical factor.
+test('P/L skips calibration for unpaired pnl snapshots', () => {
+  const base = {...position, volume:0.1, contractSize:100000, openPrice:1.1, currentPrice:1.101, pnl:11, swap:0, commission:0};
+  const quote = {bid:1.102,ask:1.1022,lastReceivedAt:10_000};
+  const paired = positionProfitDisplay({...base,updateKind:'pnl',priceTimeMsc:486},quote,10_100,'USD');
+  assert.ok(Math.abs(paired.value! - 22) < 1e-8);
+  const unpaired = positionProfitDisplay({...base,updateKind:'pnl'},quote,10_100,'USD');
+  assert.ok(Math.abs(unpaired.value! - 20) < 1e-8);
+});

@@ -46,6 +46,7 @@ import {
 import { interactionLifecycle } from '../utils/interactionLifecycle';
 import {
   applyIosLoopbackConnectionCloseHeader,
+  applyIosStatusProbeConnectionCloseHeader,
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
   subscribeTimedFetchLifecycle,
@@ -70,6 +71,10 @@ export const EXTERNAL_STATUS_FALLBACK_COOLDOWN_MS = 60_000;
 // Stagger the first post-resume `/api/tcp-client/status` probe after background/inactive wake so
 // the iOS loopback Go bridge finishes rebinding and NSURLSession flushes dead sockets (`RTX5-MOBILE-D`).
 export const GATEWAY_RESUME_PROBE_STAGGER_MS = 350;
+// After a foreground resume, skip external HTTPS status legs for this long while
+// the loopback bridge rebinds, so a stale external socket never wins the first
+// post-resume probe (`RTX5-MOBILE-3` #7881172415).
+export const EXTERNAL_STATUS_RESUME_SUPPRESS_MS = 2500;
 
 // Default local Binary TCP bridge origin on Android/iOS standalone builds.
 const DEFAULT_LOCAL_BRIDGE_ORIGIN = 'http://127.0.0.1:18404';
@@ -329,6 +334,8 @@ let probeGeneration = 0;
 let runtimeSubscriptionsBound = false;
 let runtimeUnsubscribers: Array<() => void> = [];
 let lastExternalStatusFallbackAt = 0;
+// Wall-clock time of the most recent resume from a suspended (background/inactive) poll.
+let lastForegroundResumeAtMs = 0;
 let lastReportedWsLatencyMeasuredAt = 0;
 let lastObservedNetworkQualityOnline: boolean | null = null;
 
@@ -509,6 +516,88 @@ export function recordTradeJournalLatencyMs(params: {
   refreshTradeLatency();
 }
 
+// -----------------------------------------------------------------------------
+// Lifecycle suspension guard for latency probes
+// -----------------------------------------------------------------------------
+// A probe can still be in flight when the app leaves the foreground (swipe
+// home, Face ID prompt, backgrounding, OTA reload). This guard is checked at
+// every launch point of a status request so no probe socket is opened or sent
+// after suspension begins, and the timed-fetch lifecycle listener below aborts
+// any probe that is already running the moment suspension engages.
+type LatencyProbeReactNativeShape = {
+  Platform?: { OS?: unknown };
+  AppState?: { currentState?: unknown };
+};
+
+let cachedLatencyProbeReactNative: LatencyProbeReactNativeShape | null | undefined;
+let latencyProbeReactNativeResolved = false;
+
+const getLatencyProbeReactNative = (): LatencyProbeReactNativeShape | null => {
+  if (latencyProbeReactNativeResolved) {
+    return cachedLatencyProbeReactNative ?? null;
+  }
+  latencyProbeReactNativeResolved = true;
+  try {
+    // Lazy require keeps this module importable in pure Node unit tests, where
+    // the real react-native package cannot load; there the AppState probe
+    // simply reports "not suspended" and the timed-fetch flags still gate.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as LatencyProbeReactNativeShape | null;
+    cachedLatencyProbeReactNative = rn ?? null;
+  } catch {
+    cachedLatencyProbeReactNative = null;
+  }
+  return cachedLatencyProbeReactNative;
+};
+
+/**
+ * True only when the native AppState is genuinely suspended: in the OS
+ * background on any platform, or in the transient iOS inactive state. An
+ * undefined or unknown currentState (Node tests, very early startup) is
+ * treated as not suspended so normal foreground probing keeps working.
+ */
+export function isAppStateSuspendedForLatencyProbe(): boolean {
+  try {
+    const rn = getLatencyProbeReactNative();
+    const AppState = rn?.AppState;
+    const Platform = rn?.Platform;
+    if (!AppState || !Platform) {
+      return false;
+    }
+    // Strict iOS rule: probes require a genuinely 'active' app. The interaction
+    // foreground flag stays true during iOS 'inactive' (Face ID / Control
+    // Center / app switcher), so anything other than 'active' suspends probes
+    // there. 'unknown' (very early startup) is tolerated as not suspended.
+    if (
+      Platform.OS === 'ios' &&
+      typeof AppState.currentState === 'string' &&
+      AppState.currentState !== 'unknown' &&
+      AppState.currentState !== 'active'
+    ) {
+      return true;
+    }
+    return AppState?.currentState === 'background' || (Platform.OS === 'ios' && AppState?.currentState === 'inactive');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Shared guard combining every lifecycle suspension signal that must stop a
+ * latency probe before it launches: background timed-fetch suspension, OTA
+ * reload quiesce, interaction-lifecycle foreground loss, and the raw native
+ * AppState check above (which covers cold starts before AppProviders has had
+ * a chance to set the timed-fetch flags).
+ */
+export function isLatencyProbeLifecycleSuspended(): boolean {
+  return (
+    isTimedFetchBackgroundSuspended() ||
+    isTimedFetchOtaReloadQuiesced() ||
+    !interactionLifecycle.isForeground() ||
+    isAppStateSuspendedForLatencyProbe()
+  );
+}
+
 const fetchWithTimeout = async (
   url: string,
   headers: Record<string, string>,
@@ -526,12 +615,23 @@ const fetchWithTimeout = async (
   (timeoutId as { unref?: () => void }).unref?.();
 
   try {
-    const requestInit = applyIosLoopbackConnectionCloseHeader(url, {
-      method: 'GET',
-      cache: 'no-store',
-      headers,
-      signal: controller.signal,
-    });
+    // Final launch check right before the native request: suspension may have
+    // engaged after probeGatewayLatencyOnce passed its entry gate.
+    if (isLatencyProbeLifecycleSuspended()) {
+      controller.abort();
+      const suspendedError = new Error('Aborted: app lifecycle suspended.');
+      suspendedError.name = 'AbortError';
+      throw suspendedError;
+    }
+    const requestInit = applyIosStatusProbeConnectionCloseHeader(
+      url,
+      applyIosLoopbackConnectionCloseHeader(url, {
+        method: 'GET',
+        cache: 'no-store',
+        headers,
+        signal: controller.signal,
+      }),
+    );
     return await fetch(url, requestInit);
   } finally {
     clearTimeout(timeoutId);
@@ -656,6 +756,7 @@ export function setConnectionNetworkOnline(online: boolean): void {
 
 export function probeGatewayLatencyOnce(options?: GatewayProbeOptions): Promise<void> {
   if (
+    isLatencyProbeLifecycleSuspended() ||
     !interactionLifecycle.isForeground() ||
     isTimedFetchBackgroundSuspended() ||
     isTimedFetchOtaReloadQuiesced() ||
@@ -672,15 +773,55 @@ export function probeGatewayLatencyOnce(options?: GatewayProbeOptions): Promise<
   }
 
   const generation = probeGeneration;
-  const { statusUrl, fallbackStatusUrl, headers } = resolveActiveTcpStatusRequest(options);
-  if (!statusUrl) {
+  const resolvedTcpStatusRequest = resolveActiveTcpStatusRequest(options);
+  const headers = resolvedTcpStatusRequest.headers;
+  if (!resolvedTcpStatusRequest.statusUrl) {
     return Promise.resolve();
   }
+  let statusUrl: string = resolvedTcpStatusRequest.statusUrl;
+  let fallbackStatusUrl: string | null = resolvedTcpStatusRequest.fallbackStatusUrl;
+
+  // Classify the legs once: a loopback primary (active bridge session) keeps its
+  // external fallback available after the resume-suppress window, while a
+  // no-session external primary (web-terminal origin with a loopback fallback)
+  // shares the 60 s external cooldown + 2500 ms resume-suppress window so it
+  // cannot spam external HTTPS every 10 s poll / resume while the loopback
+  // bridge is still rebinding. When suppressed, the loopback fallback becomes
+  // the primary leg outright (no external request is launched at all).
+  const primaryIsLoopback = resolveBridgeOriginFromApiBase(statusUrl) !== null;
+  const resolvedFallbackIsLoopback = fallbackStatusUrl
+    ? resolveBridgeOriginFromApiBase(fallbackStatusUrl) !== null
+    : false;
+  const isNoSessionExternalPrimary =
+    !primaryIsLoopback &&
+    resolvedFallbackIsLoopback &&
+    statusUrl.startsWith(resolveConfiguredWebTerminalStatusOrigin());
+  const probeStartedMs = Date.now();
+  const withinExternalResumeSuppress =
+    lastForegroundResumeAtMs > 0 &&
+    probeStartedMs - lastForegroundResumeAtMs < EXTERNAL_STATUS_RESUME_SUPPRESS_MS;
+  const externalCooldownActive =
+    lastExternalStatusFallbackAt > 0 &&
+    probeStartedMs - lastExternalStatusFallbackAt < EXTERNAL_STATUS_FALLBACK_COOLDOWN_MS;
+  if (isNoSessionExternalPrimary && (withinExternalResumeSuppress || externalCooldownActive)) {
+    statusUrl = fallbackStatusUrl as string;
+    fallbackStatusUrl = null;
+  } else if (isNoSessionExternalPrimary && !isLatencyProbeLifecycleSuspended()) {
+    lastExternalStatusFallbackAt = probeStartedMs;
+  }
+  const suppressExternalFallback =
+    withinExternalResumeSuppress && (primaryIsLoopback || isNoSessionExternalPrimary);
 
   const controller = new AbortController();
   probeAbortController = controller;
 
   const tryFetchStatus = async (url: string): Promise<TcpWireStatus | null> => {
+    // Re-check right before launching each leg (primary and fallback). The app
+    // may have entered background/inactive while the previous leg was running,
+    // and a fresh request must never be opened after suspension begins.
+    if (isLatencyProbeLifecycleSuspended() || controller.signal.aborted) {
+      return null;
+    }
     try {
       const statusRes = await fetchWithTimeout(url, headers, controller.signal);
       if (generation !== probeGeneration || controller.signal.aborted || !statusRes.ok) {
@@ -733,14 +874,27 @@ export function probeGatewayLatencyOnce(options?: GatewayProbeOptions): Promise<
       if (!hasPositiveWireRtt(parsed) && fallbackStatusUrl && fallbackStatusUrl !== statusUrl) {
         const isFallbackLocalBridge = resolveBridgeOriginFromApiBase(fallbackStatusUrl) !== null;
         const nowMs = Date.now();
+        // Cold-start path with no broker session points the primary URL at the
+        // external web terminal: when the app is not foreground-active, neither
+        // that primary request nor this fallback leg may launch at all. The
+        // AppState part of the guard covers launches before AppProviders runs.
+        // Within the short post-resume suppress window an external fallback leg
+        // is also held back (the loopback leg rebinds first).
         const canTryFallback =
-          isFallbackLocalBridge ||
-          (!isOfflineNetwork() &&
-            (lastExternalStatusFallbackAt === 0 ||
-              nowMs - lastExternalStatusFallbackAt >= EXTERNAL_STATUS_FALLBACK_COOLDOWN_MS));
+          !isLatencyProbeLifecycleSuspended() &&
+          (isFallbackLocalBridge ||
+            (!isOfflineNetwork() &&
+              !suppressExternalFallback &&
+              (lastExternalStatusFallbackAt === 0 ||
+                nowMs - lastExternalStatusFallbackAt >= EXTERNAL_STATUS_FALLBACK_COOLDOWN_MS)));
         if (canTryFallback) {
           if (!isFallbackLocalBridge) {
             lastExternalStatusFallbackAt = nowMs;
+          }
+          // Last-moment re-check immediately before the fallback request,
+          // covering suspension that engaged during the primary probe above.
+          if (isLatencyProbeLifecycleSuspended()) {
+            return;
           }
           const fallbackParsed = await tryFetchStatus(fallbackStatusUrl);
           if (generation !== probeGeneration || controller.signal.aborted) {
@@ -787,6 +941,17 @@ const clearResumeProbeStaggerTimer = (): void => {
   }
 };
 
+// Route ad-hoc resume/session-change probes through the same 350 ms foreground
+// stagger instead of firing at T+0 alongside resume layout + socket dials.
+const scheduleResumeStaggeredProbe = (): void => {
+  clearResumeProbeStaggerTimer();
+  resumeProbeStaggerTimer = setTimeout(() => {
+    resumeProbeStaggerTimer = null;
+    void probeGatewayLatencyOnce();
+  }, GATEWAY_RESUME_PROBE_STAGGER_MS);
+  (resumeProbeStaggerTimer as { unref?: () => void }).unref?.();
+};
+
 const stopPolling = (): void => {
   clearResumeProbeStaggerTimer();
   if (pollTimer) {
@@ -811,6 +976,7 @@ export function abortInFlightGatewayLatencyProbe(): void {
 
 const syncPollingLifecycle = (): void => {
   const suspendedByLifecycle =
+    isLatencyProbeLifecycleSuspended() ||
     !interactionLifecycle.isForeground() ||
     isTimedFetchBackgroundSuspended() ||
     isTimedFetchOtaReloadQuiesced();
@@ -831,6 +997,7 @@ const syncPollingLifecycle = (): void => {
   if (!pollTimer) {
     if (pollingWasSuspended) {
       pollingWasSuspended = false;
+      lastForegroundResumeAtMs = Date.now();
       clearResumeProbeStaggerTimer();
       resumeProbeStaggerTimer = setTimeout(() => {
         resumeProbeStaggerTimer = null;
@@ -904,9 +1071,10 @@ const ensureRuntimeSubscriptions = (): void => {
         changed &&
         listeners.size > 0 &&
         interactionLifecycle.isForeground() &&
+        !isLatencyProbeLifecycleSuspended() &&
         useConnectionTelemetryStore.getState().isOnline
       ) {
-        void probeGatewayLatencyOnce();
+        scheduleResumeStaggeredProbe();
       }
     }),
     subscribePublicBrokerContext(() => {
@@ -915,15 +1083,24 @@ const ensureRuntimeSubscriptions = (): void => {
       if (
         listeners.size > 0 &&
         interactionLifecycle.isForeground() &&
+        !isLatencyProbeLifecycleSuspended() &&
         useConnectionTelemetryStore.getState().isOnline
       ) {
-        void probeGatewayLatencyOnce();
+        scheduleResumeStaggeredProbe();
       }
     }),
     interactionLifecycle.register(() => {
+      if (isLatencyProbeLifecycleSuspended()) {
+        probeAbortController?.abort();
+      }
       syncPollingLifecycle();
     }),
     subscribeTimedFetchLifecycle(() => {
+      // Abort any in-flight probe the moment suspension engages, instead of
+      // waiting for the probe timeout or the next polling tick.
+      if (isLatencyProbeLifecycleSuspended()) {
+        probeAbortController?.abort();
+      }
       syncPollingLifecycle();
     }),
   ];
@@ -997,6 +1174,7 @@ export function __resetConnectionLatencyForTests(): void {
   ensureNetworkQualitySubscription();
   probeGeneration += 1;
   lastExternalStatusFallbackAt = 0;
+  lastForegroundResumeAtMs = 0;
   lastReportedWsLatencyMeasuredAt = 0;
   lastObservedNetworkQualityOnline = null;
   activeSessionScope = '';

@@ -573,6 +573,8 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
 
       <ScrollView
         canCancelContentTouches={Platform.OS === 'ios'}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
         style={styles.scroll}
         contentContainerStyle={[
           styles.scrollContent,

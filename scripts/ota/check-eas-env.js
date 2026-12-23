@@ -104,6 +104,15 @@ for (const line of output.split(/\r?\n/)) {
 }
 
 const missing = requiredNames.filter((name) => !configured.has(name));
+
+// Diagnostic only (never aborts an OTA check and never prints secret values):
+// native production builds need SENTRY_AUTH_TOKEN in the EAS environment so the
+// Sentry build plugin can upload iOS dSYMs (Build #44) and Android .sym files
+// (Build #103). Without it those uploads silently fail and native crashes on
+// the new binaries cannot be symbolicated.
+if (environment === 'production' && !configured.has('SENTRY_AUTH_TOKEN')) {
+  console.warn('[OTA env] warning: SENTRY_AUTH_TOKEN is missing from the EAS production environment. Native build symbol uploads (iOS dSYMs / Android .sym files) will silently fail without it; set it as a secret EAS production env var before the next native build. OTA publishing is not blocked.');
+}
 if (missing.length > 0) {
   console.error(`[OTA env] ${environment} EAS environment is missing required public variables:`);
   missing.forEach((name) => console.error(`- ${name}`));

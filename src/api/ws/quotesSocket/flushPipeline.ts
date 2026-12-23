@@ -145,11 +145,12 @@ const QUOTE_STORE_FLUSH_INTERVAL_MS = 16;
 
 // On iOS ProMotion and Android 90-120Hz displays, cap full `{ ...quotes }` store
 // map clones to ~30Hz (33ms) instead of 60-120 rAF+setTimeout pairs per second.
-// When device memory conservation is active, step down to 50ms (~20Hz) matching
-// guest mode to reduce Hermes GC and frame pressure on low-RAM mobile devices.
+// When device memory conservation is active, step down to 120ms (~8Hz) to
+// cut Hermes GC and Fabric commit load by >2x on low-RAM devices while
+// remaining smooth enough for price display.
 const IOS_QUOTE_STORE_FLUSH_INTERVAL_MS = 33;
 const ANDROID_QUOTE_STORE_FLUSH_INTERVAL_MS = 33;
-const LOW_MEMORY_QUOTE_STORE_FLUSH_INTERVAL_MS = 50;
+const LOW_MEMORY_QUOTE_STORE_FLUSH_INTERVAL_MS = 120;
 
 export const resolveNativeQuoteFlushIntervalMs = (
   isIos = isIosRuntime(),
@@ -298,7 +299,7 @@ export const scheduleFlush = (state: FlushPipelineState): void => {
   };
 
   // On iOS and Android, coalesce full `quotes` map clones onto a single 33ms timer (~30Hz,
-  // or 50ms when conserving device memory) rather than arming both rAF and a 100ms fallback
+  // or 120ms when conserving device memory) rather than arming both rAF and a 100ms fallback
   // timer 60-120 times/sec.
   if (isMobileNativeRuntime()) {
     state.flushTimer = setTimeout(commitFlush, resolveNativeQuoteFlushIntervalMs());

@@ -38,6 +38,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
+import { useDeferredActiveFlag } from '../../hooks/useDeferredActiveFlag';
 import { useTranslation } from '../../i18n/useTranslation';
 import { useActiveOrDeferredThemeMode } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
@@ -742,9 +743,9 @@ export const NewsScreenInner = memo(function NewsScreenInner({
                 isTablet
                   ? styles.tabletListContent
                   : [
-                      styles.phoneListContent,
-                      { paddingBottom: Math.max(insets.bottom, 12) + 12 },
-                    ]
+                    styles.phoneListContent,
+                    { paddingBottom: Math.max(insets.bottom, 12) + 12 },
+                  ]
               }
               keyboardShouldPersistTaps="always"
               canCancelContentTouches={Platform.OS === 'ios'}
@@ -753,7 +754,7 @@ export const NewsScreenInner = memo(function NewsScreenInner({
               maxToRenderPerBatch={6}
               updateCellsBatchingPeriod={16}
               windowSize={5}
-              removeClippedSubviews={Platform.OS === 'android'}
+              removeClippedSubviews={false}
               refreshControl={
                 <RefreshControl
                   refreshing={feed.refreshing}
@@ -807,9 +808,15 @@ export const NewsScreenInner = memo(function NewsScreenInner({
   );
 });
 
+const NEWS_FOCUS_TRANSITION_DELAY_MS = 260;
+
 export function NewsScreen() {
   const isScreenFocused = useIsFocused();
-  const deferredScreenFocused = useNextFrameValue(isScreenFocused);
+  const transitionReady = useDeferredActiveFlag(
+    isScreenFocused,
+    Platform.OS === 'ios' || Platform.OS === 'android' ? NEWS_FOCUS_TRANSITION_DELAY_MS : 0,
+  );
+  const deferredScreenFocused = useNextFrameValue(transitionReady);
   return <NewsScreenInner isScreenFocused={deferredScreenFocused} />;
 }
 

@@ -33,12 +33,13 @@ import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Linking, Plat
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, { Path } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import { useTheme } from '../../ui/theme/useTheme';
 import { useThemeMode } from '../../state/themeMode';
 import { useTranslation } from '../../i18n/useTranslation';
 import { makeDemoAccountStyles } from './demoAccountStyles';
+import { resolveStableChoiceSheetInsets } from './tradeChoiceSheetAnimation';
 import { validateDemoForm } from '../../api/guestAuthentication';
 import { ActionSheet } from '../../ui/components/ActionSheet';
 import type { DemoBrokerOption } from './demoBrokerOptions';
@@ -53,6 +54,16 @@ const REGISTER_GRADIENT_COLORS = ['#1597FF', '#006DFF'] as const;
 const GRADIENT_START = { x: 0, y: 0 } as const;
 const GRADIENT_END = { x: 1, y: 1 } as const;
 const STRENGTH_LEVELS = [0, 1, 2, 3] as const;
+const EMPTY_BROKER_ACTIONS: Array<{ label: string; selected?: boolean; disabled?: boolean; subtitle?: string; onPress?: () => void }> = [];
+const EMPTY_COUNTRY_ACTIONS: Array<{
+  key: string;
+  label: string;
+  subtitle: string;
+  countrySearch: { names: string[]; isoCode: string; callingCodes: readonly string[] };
+  selected: boolean;
+  disabled: boolean;
+  onPress: () => void;
+}> = [];
 
 // Isolated 530 ms blink leaf so Android empty-shield caret blinking never
 // re-renders the entire DemoAccountScreen form and pauses in background.
@@ -108,17 +119,26 @@ function DemoAccountScreenInner(props: Props) {
   const T = useTheme();
   const isDark = useThemeMode() === 'dark';
   const insets = useSafeAreaInsets();
+  const stableInsets = resolveStableChoiceSheetInsets(insets, initialWindowMetrics?.insets);
   const { width, fontScale } = useWindowDimensions();
   const { t } = useTranslation();
   const [keyboardVisible, setKeyboardVisible] = useState(false);
 
-  // Build responsive styles whenever theme, viewport size, or font scale changes.
-  // Keyboard visibility applies a single style-array padding override instead of
-  // rebuilding the entire StyleSheet on every keyboard show/hide.
-  const styles = useMemo(() => makeDemoAccountStyles(T, isDark, insets, width, fontScale), [T, isDark, insets, width, fontScale]);
+  // Build responsive styles (hitting LRU cache on repeat/prewarmed opens) using
+  // primitive inset deps so re-renders never miss useMemo.
+  const styles = useMemo(
+    () => makeDemoAccountStyles(
+      T,
+      isDark,
+      { top: stableInsets.top, bottom: stableInsets.bottom, left: stableInsets.left, right: stableInsets.right },
+      width,
+      fontScale,
+    ),
+    [T, fontScale, isDark, stableInsets.bottom, stableInsets.left, stableInsets.right, stableInsets.top, width],
+  );
   const keyboardScrollStyle = useMemo(
-    () => ({ paddingBottom: (Platform.OS === 'android' ? 220 : 120) + insets.bottom }),
-    [insets.bottom],
+    () => ({ paddingBottom: (Platform.OS === 'android' ? 220 : 120) + stableInsets.bottom }),
+    [stableInsets.bottom],
   );
 
   // Local visibility toggles and immediate refs mirroring password inputs so
@@ -241,40 +261,57 @@ function DemoAccountScreenInner(props: Props) {
   const recoveryUrl = legalUrl(props.recoveryUrl);
   const disabled = props.busy || props.disabled || !termsAccepted;
 
-  // Build selectable broker rows for the "Origin broker" bottom sheet.
-  const brokerActions = useMemo(() => props.brokerOptions.length ? props.brokerOptions.map(broker => ({
-    label: broker.name,
-    selected: broker.brokerId === props.brokerId,
-    disabled: props.busy || !broker.server,
-    subtitle: broker.server ? undefined : t('Connection settings unavailable'),
-    onPress: () => { setBrokerPickerOpen(false); props.onSelectBroker(broker.brokerId); },
-  })) : [{ label: t('Broker list unavailable'), disabled: true }], [props.brokerOptions, props.brokerId, props.busy, props.onSelectBroker, t]);
+  // Latch picker activation so Frame 0 never runs the 250-country map or broker
+  // option map until the user actually opens each bottom sheet; once opened,
+  // rows stay populated between opens so re-opening is instant.
+  const hasOpenedBrokerPickerRef = useRef(false);
+  if (brokerPickerOpen) hasOpenedBrokerPickerRef.current = true;
+  const brokerPickerPopulated = brokerPickerOpen || hasOpenedBrokerPickerRef.current;
+
+  // Build selectable broker rows for the "Origin broker" bottom sheet on first open.
+  const brokerActions = useMemo(() => {
+    if (props.preview || !brokerPickerPopulated) return EMPTY_BROKER_ACTIONS;
+    return props.brokerOptions.length ? props.brokerOptions.map(broker => ({
+      label: broker.name,
+      selected: broker.brokerId === props.brokerId,
+      disabled: props.busy || !broker.server,
+      subtitle: broker.server ? undefined : t('Connection settings unavailable'),
+      onPress: () => { setBrokerPickerOpen(false); props.onSelectBroker(broker.brokerId); },
+    })) : [{ label: t('Broker list unavailable'), disabled: true }];
+  }, [brokerPickerPopulated, props.brokerOptions, props.brokerId, props.busy, props.onSelectBroker, props.preview, t]);
 
   // Keep latest phone number in a ref so typing a phone digit does not rebuild all
   // 250 `countryActions` items (500× `t()` calls + 250 closures) on every keystroke.
   const phoneNumberRef = useRef(phoneNumber);
   phoneNumberRef.current = phoneNumber;
 
-  // Keep the retained picker populated between opens. Clearing its rows during
-  // dismissal makes the next country change rebuild the visible list.
-  // The display-only preview mounts no picker, so it builds no country rows.
-  const countryActions = useMemo(() => props.preview ? [] : PHONE_COUNTRIES.map(country => {
-    const localizedName = t(country.name);
-    return {
-      key: country.code,
-      label: `${country.flag} ${localizedName}`,
-      subtitle: phoneCountrySearchDetails(country),
-      countrySearch: { names: [country.name, localizedName], isoCode: country.code, callingCodes: country.dialCodes },
-      selected: country.code === phoneCountry.code,
-      disabled: props.busy || !country.dialCodes.length,
-      onPress: () => {
-        setPhoneCountry(country);
-        const nextPhone = formatSubmittedPhone(country.dialCodes[0] ?? '', phoneNumberRef.current);
-        phoneValue.current = nextPhone;
-        props.onPhoneChange(nextPhone);
-      },
-    };
-  }), [phoneCountry.code, props.busy, props.onPhoneChange, props.preview, t]);
+  const hasOpenedCountryPickerRef = useRef(false);
+  if (countryPickerOpen) hasOpenedCountryPickerRef.current = true;
+  const countryPickerPopulated = countryPickerOpen || hasOpenedCountryPickerRef.current;
+
+  // Defer building all 250 country rows until the user taps the phone code picker
+  // so opening "Open a demo account" paints Frame 0 with zero 250-item loop lag;
+  // once opened, keep rows populated between opens for instant reuse.
+  const countryActions = useMemo(() => {
+    if (props.preview || !countryPickerPopulated) return EMPTY_COUNTRY_ACTIONS;
+    return PHONE_COUNTRIES.map(country => {
+      const localizedName = t(country.name);
+      return {
+        key: country.code,
+        label: `${country.flag} ${localizedName}`,
+        subtitle: phoneCountrySearchDetails(country),
+        countrySearch: { names: [country.name, localizedName], isoCode: country.code, callingCodes: country.dialCodes },
+        selected: country.code === phoneCountry.code,
+        disabled: props.busy || !country.dialCodes.length,
+        onPress: () => {
+          setPhoneCountry(country);
+          const nextPhone = formatSubmittedPhone(country.dialCodes[0] ?? '', phoneNumberRef.current);
+          phoneValue.current = nextPhone;
+          props.onPhoneChange(nextPhone);
+        },
+      };
+    });
+  }, [countryPickerPopulated, phoneCountry.code, props.busy, props.onPhoneChange, props.preview, t]);
 
   const iconColor = isDark ? T.textSub : T.textMuted;
   const accentColor = isDark ? T.accent : T.trading.buy.primary;
@@ -420,7 +457,7 @@ function DemoAccountScreenInner(props: Props) {
         <View style={styles.formContainer}>
           {props.explanation ? <Text style={[styles.passwordStrengthText, styles.explanationText]}>{props.explanation}</Text> : null}
           {field('firstName', 'First name', 'Enter first name', firstName, value => { if (formError) setFormError(''); firstNameValue.current = value; setFirstName(value); props.onNameChange(`${value} ${lastNameValue.current}`.trim()); }, 'person-outline')}
-          {field('lastName', 'Last name', 'Enter last name', lastName, value => { if (formError) setFormError(''); lastNameValue.current = value; setLastName(value); props.onNameChange(`${firstNameValue.current} ${value}`.trim()); }, 'id-card-outline')}
+          {field('lastName', 'Last name', 'Enter last name', lastName, value => { if (formError) setFormError(''); lastNameValue.current = value; setLastName(value); props.onNameChange(`${firstNameValue.current} ${value}`.trim()); }, 'person-outline')}
           {field('email', 'Email', 'Enter email address', props.email, props.onEmailChange, 'mail-outline')}
           <View style={styles.inputRow} onLayout={event => {
             fieldPositions.current.phone = event.nativeEvent.layout.y;

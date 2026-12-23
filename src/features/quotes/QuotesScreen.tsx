@@ -104,6 +104,7 @@ import {
   type QuoteRowVisibilityStore,
 } from './quoteRowActivity';
 import { isIosScrollPaused, useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
+import { isAndroidKeyboardGlidePaused } from '../../ui/components/androidKeyboardGlideState';
 
 // The same fast-tap button is imported twice: every "Pressable" in this file is really the app's
 // FastPressable, which reacts to touches with less delay than the standard one.
@@ -114,6 +115,7 @@ import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
 // Helpers that open other screens quickly: the chart, the new order ticket, the Properties and
 // Market Statistics screens, the login / demo account forms and the tab switcher.
 import { prefetchChartSelectionHistory, prefetchOrderTicketData } from '../../utils/navigationPrefetch';
+import { safeRouterPush } from '../../utils/navigation';
 import { resolveTradingLoginString } from '../../state/tradingLogin';
 import {
   hideOrderTicketLaunch,
@@ -174,9 +176,14 @@ import { hasDisplayableLiveQuotePrice } from './liveQuoteSnapshot';
 // real symbol names.
 import {
   buildDefaultQuoteWatchlist,
+  buildVerbatimWatchlistKeySet,
   DEFAULT_QUOTE_WATCHLIST,
+  getWatchlistProtectionKeys,
   isMarketSymbolCatalogScopedToWatchlist,
+  isSymbolInVerbatimWatchlist,
+  reconcileWatchlistSymbols,
   resolveQuoteFeedSymbols,
+  shouldResetBloatedWatchlist,
 } from './quoteWatchlistDefaults';
 
 // When to show grey loading rows, and the full symbol list for the "Add symbol" screen.
@@ -1410,9 +1417,9 @@ const QuoteCard = React.memo(function QuoteCard({
       digits: undefined,
     };
 
-  // Daily change in percent: is it known, and is it up (zero counts as up)?
+  // Daily change in percent: is it known, and is it up (values rounding to 0.00% count as up)?
   const hasDailyChange = Number.isFinite(item.changePct);
-  const isUp = item.changePct >= 0;
+  const isUp = item.changePct > -0.005;
 
   // Theme green and red.
   const POSITIVE = T.trading.profit;
@@ -2430,6 +2437,7 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
   visible,
   onClose,
   onAdd,
+  lastAddFeedback,
   T,
   isDark,
   existingSymbols,
@@ -2442,6 +2450,7 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
   visible: boolean;
   onClose: () => void;
   onAdd: (symbol: string) => void;
+  lastAddFeedback?: AddSymbolFeedback | null;
   T: ThemeColors;
   isDark: boolean;
   existingSymbols: string[];
@@ -2578,23 +2587,18 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
     [apiSymbols, existingSymbols],
   );
 
-  // Clean, lower-case names of the watchlist symbols (with and without broker endings), for a
-  // quick "already added?" check.
-  const existingSymbolKeys = useMemo(() => {
-    const keys = new Set<string>();
-    (existingSymbols ?? []).forEach((symbol) => {
-      keys.add(stripTransportSuffix(symbol).toLowerCase());
-      keys.add(resolveSymbolAnalysisBase(symbol).toLowerCase());
-    });
+  // Verbatim keys of the watchlist symbols for a quick "already added?" check.
+  // The key keeps hyphens and dots, so distinct broker variants such as
+  // NATGAS-F vs NATGAS and SILVER-PERP vs SILVER never collide, matching the
+  // store's verbatim identity in addQuoteSymbol.
+  const existingSymbolKeys = useMemo(
+    () => buildVerbatimWatchlistKeySet(existingSymbols ?? []),
+    [existingSymbols],
+  );
 
-    return keys;
-  }, [existingSymbols]);
-
-  // True when this symbol is already in the watchlist, under either clean name.
+  // True when this exact broker symbol is already in the watchlist.
   const isSymbolAdded = useCallback(
-    (symbol: string) =>
-      existingSymbolKeys.has(stripTransportSuffix(symbol).toLowerCase()) ||
-      existingSymbolKeys.has(resolveSymbolAnalysisBase(symbol).toLowerCase()),
+    (symbol: string) => isSymbolInVerbatimWatchlist(symbol, existingSymbolKeys),
     [existingSymbolKeys],
   );
 
@@ -2943,6 +2947,31 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
         ) : null}
       </Pressable>
 
+      {/* Brief confirmation after a tap, so a successful add (or a failed server sync) is never silent. */}
+      {lastAddFeedback ? (
+        <View
+          accessibilityLiveRegion="polite"
+          style={[
+            addSymbolStyles.addFeedbackBanner,
+            {
+              backgroundColor: addPalette.rowBg,
+              borderColor: lastAddFeedback.status === 'added' ? T.trading.profit : '#DC2626',
+            },
+          ]}
+        >
+          <Ionicons
+            name={lastAddFeedback.status === 'added' ? 'checkmark-circle' : 'alert-circle'}
+            size={16}
+            color={lastAddFeedback.status === 'added' ? T.trading.profit : '#DC2626'}
+          />
+          <Text style={[addSymbolStyles.addFeedbackText, { color: T.text }]}>
+            {lastAddFeedback.status === 'added'
+              ? `${fmt.symbol(lastAddFeedback.symbol)} ${t('added to watchlist')}`
+              : `${fmt.symbol(lastAddFeedback.symbol)} ${t('added locally - server sync failed')}`}
+          </Text>
+        </View>
+      ) : null}
+
       {/* Holds the list and gives it the sideways slide when the folder changes. */}
       <Animated.View
         style={{
@@ -2967,11 +2996,14 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
           onMomentumScrollEnd={handleAddSymbolMomentumScrollEnd}
 
           // Draw 14 rows at a time while open, but only 3 while hidden and prewarmed, to save work.
-          // On Android, rows far off screen are detached to save memory.
+          // Android Fabric: never detach off-screen subviews here. The clipping
+          // state in ReactViewGroup.updateClippingToRect desyncs when children
+          // mount/mutate dynamically and crashes SurfaceMountingManager.addViewAt;
+          // windowSize already bounds how many rows stay mounted.
           initialNumToRender={visible ? 14 : 3}
           maxToRenderPerBatch={visible ? 14 : 3}
           windowSize={visible ? 5 : 2}
-          removeClippedSubviews={Platform.OS === 'android'}
+          removeClippedSubviews={false}
           contentContainerStyle={[
             addSymbolStyles.listContent,
             { paddingBottom: Math.max(insets.bottom + 28, 40) },
@@ -3048,6 +3080,41 @@ const quotesAddSymbolHostStyles = StyleSheet.create({
   },
 });
 
+// Symbols the user explicitly added during this app session, kept verbatim.
+// Reconciliation and crypto-only fallback read this list so a fresh add can
+// never be wiped by a catalog repair or silently hidden off-screen. Cleared
+// when the broker/account session changes (see QuotesScreenInner).
+const sessionAddedWatchlistSymbols: string[] = [];
+const sessionAddedWatchlistKeys = new Set<string>();
+let lastAddedWatchlistSymbol: string | null = null;
+let lastAddedWatchlistSeq = 0;
+
+const recordSessionAddedWatchlistSymbol = (symbol: string): void => {
+  const key = normalizeQuoteSymbolKey(symbol);
+  if (key && !sessionAddedWatchlistKeys.has(key)) {
+    sessionAddedWatchlistKeys.add(key);
+    sessionAddedWatchlistSymbols.push(symbol);
+  }
+  lastAddedWatchlistSymbol = symbol;
+  lastAddedWatchlistSeq += 1;
+};
+
+const clearSessionAddedWatchlistSymbols = (): void => {
+  sessionAddedWatchlistSymbols.length = 0;
+  sessionAddedWatchlistKeys.clear();
+  lastAddedWatchlistSymbol = null;
+  lastAddedWatchlistSeq += 1;
+};
+
+const getSessionAddedWatchlistSymbols = (): string[] => [...sessionAddedWatchlistSymbols];
+
+// Brief confirmation shown by the Add Symbol screen after a tap, including
+// the case where the server sync failed.
+type AddSymbolFeedback = Readonly<{
+  symbol: string;
+  status: 'added' | 'error';
+}>;
+
 // Active-or-prewarmed body for QuotesAddSymbolHost so watchlist/mutation/theme hooks
 // never stay subscribed while closed on memory-conserving devices.
 const QuotesAddSymbolHostActiveBody = React.memo(function QuotesAddSymbolHostActiveBody({
@@ -3064,7 +3131,16 @@ const QuotesAddSymbolHostActiveBody = React.memo(function QuotesAddSymbolHostAct
   const quoteSymbols = useUserPreferences((st) => st.quoteSymbols);
   const addQuoteSymbol = useUserPreferences((st) => st.addQuoteSymbol);
   const isLoggedIn = useUserPreferences((st) => st.isLoggedIn);
-  const { mutate: serverAdd } = useAddToWatchlistMutation();
+  const { mutateAsync: serverAddAsync } = useAddToWatchlistMutation();
+
+  const [addFeedback, setAddFeedback] = useState<AddSymbolFeedback | null>(null);
+  const addFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (addFeedbackTimerRef.current !== null) {
+      clearTimeout(addFeedbackTimerRef.current);
+    }
+  }, []);
 
   const handleClose = useCallback(() => {
     Keyboard.dismiss();
@@ -3072,11 +3148,25 @@ const QuotesAddSymbolHostActiveBody = React.memo(function QuotesAddSymbolHostAct
   }, []);
 
   const handleAddSymbol = useCallback((symbol: string) => {
+    // Remember the explicit add first so reconciliation and crypto-only
+    // fallback can never wipe or hide it while the server refetch is flying.
+    recordSessionAddedWatchlistSymbol(symbol);
     addQuoteSymbol(symbol);
-    if (isLoggedIn) {
-      serverAdd(symbol);
+    setAddFeedback({ symbol, status: 'added' });
+    if (addFeedbackTimerRef.current !== null) {
+      clearTimeout(addFeedbackTimerRef.current);
     }
-  }, [addQuoteSymbol, isLoggedIn, serverAdd]);
+    addFeedbackTimerRef.current = setTimeout(() => {
+      addFeedbackTimerRef.current = null;
+      setAddFeedback(null);
+    }, 4000);
+
+    if (isLoggedIn) {
+      serverAddAsync(symbol).catch(() => {
+        setAddFeedback({ symbol, status: 'error' });
+      });
+    }
+  }, [addQuoteSymbol, isLoggedIn, serverAddAsync]);
 
   return (
     <AddSymbolModal
@@ -3085,6 +3175,7 @@ const QuotesAddSymbolHostActiveBody = React.memo(function QuotesAddSymbolHostAct
       visible={visible}
       onClose={handleClose}
       onAdd={handleAddSymbol}
+      lastAddFeedback={addFeedback}
       T={T}
       isDark={isDark}
       existingSymbols={quoteSymbols}
@@ -3782,6 +3873,16 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     // server seed because serverSeedDoneRef reset to false, overwriting local
     // symbols with whatever the server returned at that moment.
     if (hasSetInitialSymbols) {
+      // Symbols that must survive this repair: everything the server has
+      // confirmed plus everything the user explicitly added this session.
+      // A successful POST triggers a server refetch that re-runs this
+      // effect, so without this guard the repair below could wipe the very
+      // symbol the user just added.
+      const protectionKeys = getWatchlistProtectionKeys(
+        (serverWatchlist ?? []).map((item) => item.symbol),
+        getSessionAddedWatchlistSymbols(),
+      );
+
       // If the user removed every symbol (or state is empty after a bug),
       // re-seed with curated defaults so the screen is never permanently blank.
       if (currentSymbols.length === 0) {
@@ -3789,9 +3890,14 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
         return;
       }
 
-      // Fix bloated legacy state (old versions seeded the entire catalog)
-      const bloated = currentSymbols.length >= Math.max(20, Math.floor(feedAwareSymbols.length * 0.8));
-      if (bloated) {
+      // Fix bloated legacy state (old versions seeded the entire catalog).
+      // Never reset when protected symbols exist: a large list may simply be
+      // a user-curated list whose symbols the server has now confirmed.
+      if (shouldResetBloatedWatchlist({
+        currentSymbols,
+        catalogSymbols: feedAwareSymbols,
+        protectedKeys: protectionKeys,
+      })) {
         setQuoteSymbols(buildDefaultQuoteWatchlist(feedAwareSymbols));
         return;
       }
@@ -3804,7 +3910,13 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
 
       // Strip any symbols the broker has since delisted and migrate legacy
       // lowercase/local display symbols to the broker's live feed casing.
-      const valid = [...new Set(resolveAvailableSymbols(currentSymbols))];
+      // Protected symbols are kept verbatim even when a partial catalog or
+      // a hyphenation difference (NATGAS-F vs NATGAS) would prune them.
+      const valid = reconcileWatchlistSymbols({
+        currentSymbols,
+        catalogSymbols: feedAwareSymbols,
+        protectedKeys: protectionKeys,
+      });
 
       // Save only when a symbol was removed or a name was changed.
       if (
@@ -3822,10 +3934,18 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     // mount cycle if both apiSymbols and serverWatchlist resolve simultaneously.
     if (!serverSeedDoneRef.current && serverWatchlist && serverWatchlist.length > 0) {
       // Put the server list in its saved order, keep the symbols the broker offers, remove
-      // repeats.
+      // repeats. Server-confirmed symbols are protected, so a partial catalog
+      // or a hyphenation difference cannot silently drop them at seed time.
       const sorted = [...serverWatchlist].sort((a, b) => a.sort_order - b.sort_order);
-      const validFromServer = resolveAvailableSymbols(sorted.map((item) => item.symbol));
-      const uniqueFromServer = [...new Set(validFromServer)];
+      const serverSymbols = sorted.map((item) => item.symbol);
+      const uniqueFromServer = reconcileWatchlistSymbols({
+        currentSymbols: serverSymbols,
+        catalogSymbols: feedAwareSymbols,
+        protectedKeys: getWatchlistProtectionKeys(
+          serverSymbols,
+          getSessionAddedWatchlistSymbols(),
+        ),
+      });
       if (uniqueFromServer.length > 0) {
         // If server has too few symbols (e.g. leftover from a previous bug),
         // supplement with curated defaults so the user always starts with a
@@ -3940,6 +4060,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
 
   useEffect(() => {
     setDismissedFallbackSymbols((prev) => (prev.size === 0 ? prev : new Set<string>()));
+    // Session protections belong to the previous broker/account session.
+    clearSessionAddedWatchlistSymbols();
   }, [quoteFallbackSessionScopeKey]);
 
   useEffect(() => {
@@ -3981,6 +4103,16 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   // SuperAdmin turns off Forex & Metals like XAUUSD), non-destructively show
   // only the 24x7 crypto symbols while keeping main symbols subscribed so they
   // return automatically the moment backend data resumes.
+  // Symbols explicitly added this session stay visible even when crypto-only
+  // fallback activates, so a fresh NATGAS-F / XAUEUR / SILVER-PERP add is
+  // never silently hidden behind the weekend crypto list. Recomputed on
+  // every watchlist change because that is when the session list grows.
+  const protectedWatchlistSymbols = useMemo(
+    () => getSessionAddedWatchlistSymbols(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [quoteSymbols],
+  );
+
   const cryptoFallbackState = useQuoteCryptoFallback({
     watchlistSymbols: quoteSymbols,
     watchlistFeedSymbols,
@@ -3990,6 +4122,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     credentialScopeKey: quoteFallbackCredentialScopeKey,
     instrumentMetaNamespace: quoteLatencySessionKey,
     dismissedSymbols: dismissedFallbackSymbols,
+    protectedSymbols: protectedWatchlistSymbols,
   });
 
   // Combined live feed subscriptions: always includes the saved watchlist
@@ -4266,6 +4399,48 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     return result;
   }, [activeQuoteDisplaySymbols, deferredSearch]);
 
+  // Scroll the watchlist to a symbol the user just added in the picker, so
+  // the confirmation banner is matched by a visible row when they go back.
+  // The add appends at the end, which is off-screen on long lists.
+  const quoteWatchlistListRef = useRef<FlatList<string>>(null);
+  const scrolledToAddedSeqRef = useRef(0);
+  const handleQuoteScrollToIndexFailed = useCallback((info: {
+    index: number;
+    averageItemLength: number;
+  }) => {
+    quoteWatchlistListRef.current?.scrollToOffset({
+      offset: info.averageItemLength * info.index,
+      animated: true,
+    });
+  }, []);
+
+  useEffect(() => {
+    const target = lastAddedWatchlistSymbol;
+    if (!target || scrolledToAddedSeqRef.current === lastAddedWatchlistSeq) {
+      return undefined;
+    }
+    const targetKey = normalizeQuoteSymbolKey(target);
+    const index = filtered.findIndex(
+      (symbol) => normalizeQuoteSymbolKey(symbol) === targetKey,
+    );
+    if (index < 0) {
+      return undefined;
+    }
+    scrolledToAddedSeqRef.current = lastAddedWatchlistSeq;
+    const frame = requestAnimationFrame(() => {
+      try {
+        quoteWatchlistListRef.current?.scrollToIndex({
+          index,
+          viewPosition: 0.5,
+          animated: true,
+        });
+      } catch {
+        // The list will settle on its own; the banner already confirmed the add.
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [filtered]);
+
   // The saved view mode: 'list' = Advanced view, 'table' = Simple view.
   const quoteViewMode = useUserPreferences((st) => st.quoteViewMode);
   const setQuoteViewMode = useUserPreferences((st) => st.setQuoteViewMode);
@@ -4386,9 +4561,9 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
         // Android ScreenStackFragment on Android) so open and Back animate natively without
         // a competing JS launch overlay.
         if (destination === 'properties') {
-          router.push({ pathname: '/quotes/properties', params: { symbol: sym } });
+          safeRouterPush(router, { pathname: '/quotes/properties', params: { symbol: sym } });
         } else {
-          router.push({ pathname: '/quotes/market-statistics', params: { symbol: sym } });
+          safeRouterPush(router, { pathname: '/quotes/market-statistics', params: { symbol: sym } });
         }
         return;
       }
@@ -4405,9 +4580,9 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       scheduleQuoteInfoLaunchNavigation(launchRevision, () => {
         try {
           if (destination === 'properties') {
-            router.push({ pathname: '/quotes/properties', params: { symbol: sym } });
+            safeRouterPush(router, { pathname: '/quotes/properties', params: { symbol: sym } });
           } else {
-            router.push({ pathname: '/quotes/market-statistics', params: { symbol: sym } });
+            safeRouterPush(router, { pathname: '/quotes/market-statistics', params: { symbol: sym } });
           }
 
           // Opening failed: remove the placeholder again.
@@ -4463,12 +4638,12 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
         // one, otherwise with a normal route change.
         if (visualRevision !== null) {
           if (!navigateMountedSidebarTab('/chart')) {
-            router.push('/(tabs)/chart');
+            safeRouterPush(router, '/(tabs)/chart');
           }
 
           // The fast flip is not possible: just open the Chart route.
         } else {
-          router.push('/(tabs)/chart');
+          safeRouterPush(router, '/(tabs)/chart');
         }
       };
 
@@ -4508,7 +4683,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
         // On iOS and Android, push directly onto the built-in native Stack so Order Ticket
         // opens and pops natively (with progressive Frame-0 shell inside OrderTicketScreen)
         // without the competing JS OrderTicketLaunchHost cover.
-        router.push({ pathname: '/trade/order-ticket', params: { symbol: sym, origin: 'quotes' } });
+        safeRouterPush(router, { pathname: '/trade/order-ticket', params: { symbol: sym, origin: 'quotes' } });
         prefetchOrderTicketData(resolveTradingLoginString(), sym);
         return;
       }
@@ -4525,7 +4700,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       scheduleOrderTicketLaunchNavigation(launchRevision, () => {
         try {
           // The real order ticket screen, told that it was opened from Quotes.
-          router.push({ pathname: '/trade/order-ticket', params: { symbol: sym, origin: 'quotes' } });
+          safeRouterPush(router, { pathname: '/trade/order-ticket', params: { symbol: sym, origin: 'quotes' } });
 
           // Opening failed: remove the placeholder again.
         } catch {
@@ -5274,9 +5449,9 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       />
 
       {/* Safe-area wrapper. No bottom padding (the tab bar is below), and see-through so the
-          background above shows. */}
-      <Screen noBottomInset style={{ backgroundColor: 'transparent' }}>
-        <View style={[s.screen, { paddingTop: 0 }]}>
+          background above shows. The old inner screen view is folded into this wrapper:
+          same flex fill and zero top padding, one less nested container. */}
+      <Screen noBottomInset style={{ backgroundColor: 'transparent', flex: 1, paddingTop: 0 }}>
           {/* Top bar with the title "Quotes" and two buttons on the right. It sits inside the
               search bar component: tapping the search button makes the search field grow out of
               that button and cover this bar (glass on iOS, a normal solid bar on Android). */}
@@ -5379,6 +5554,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           {/* The watchlist. FlatList only draws the rows that are near the screen. The search field
               lives in the top bar (QuotesHeaderSearch above), so the list starts right here. */}
           <FlatList
+            ref={quoteWatchlistListRef}
+            onScrollToIndexFailed={handleQuoteScrollToIndexFailed}
 
             // No rows while the grey loading rows show; otherwise the symbols that match the
             // search.
@@ -5407,6 +5584,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             // Android's touch responder is not starved during heavy tick flow.
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={Platform.OS === 'ios'}
+            contentInsetAdjustmentBehavior="never"
+            automaticallyAdjustContentInsets={false}
 
             // When the list starts to scroll (by finger or by momentum), give up any row press so
             // no sheet opens by mistake, and pause live quote commits on iOS until scroll settles.
@@ -5418,8 +5597,11 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             onMomentumScrollBegin={handleQuotesMomentumScrollBegin}
             onMomentumScrollEnd={handleQuotesMomentumScrollEnd}
 
-            // Rows far off screen are detached on Android to save work (disabled on iOS to avoid Fabric clipping bugs).
-            removeClippedSubviews={Platform.OS === 'android'}
+            // Android Fabric: never detach off-screen subviews here. The clipping
+            // state in ReactViewGroup.updateClippingToRect desyncs when children
+            // mount/mutate dynamically and crashes SurfaceMountingManager.addViewAt;
+            // windowSize already bounds how many rows stay mounted.
+            removeClippedSubviews={false}
 
             // First draw: keep initial render count constant across focus toggles to avoid remount churn.
             initialNumToRender={QUOTE_INITIAL_LIVE_ROW_COUNT}
@@ -5438,7 +5620,6 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             // otherwise a message card.
             ListEmptyComponent={quotesListEmptyComponent}
           />
-        </View>
       </Screen>
     </View>
   );
@@ -5589,6 +5770,26 @@ const addSymbolStyles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+
+  addFeedbackBanner: {
+    minHeight: 36,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+
+  addFeedbackText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.semibold,
   },
 
   // Space around the list.
@@ -6253,7 +6454,7 @@ function BrokerQuoteUpdatedTime({ style, active, symbols }: { style: any; active
 
     // Reads the newest broker tick time of the watchlist symbols from the price store.
     const readServerTime = () => {
-      if (Platform.OS === 'ios' && isIosScrollPaused()) return;
+      if ((Platform.OS === 'ios' && isIosScrollPaused()) || isAndroidKeyboardGlidePaused()) return;
       if (snapshotBuffer) {
         for (let i = 0; i < symbolList.length; i += 1) {
           snapshotBuffer[i] = getCurrentLiveQuoteSnapshot(symbolList[i]);
@@ -6267,7 +6468,10 @@ function BrokerQuoteUpdatedTime({ style, active, symbols }: { style: any; active
     };
 
     readServerTime();
-    const id = setInterval(readServerTime, isAndroid ? 2000 : 1000);
+    // On memory-conserving devices double the server-time cadence (2s -> 4s on
+    // Android, 1s -> 2s on iOS) to cut snapshot churn under low-memory pressure.
+    const serverTimeIntervalMs = (isAndroid ? 2000 : 1000) * (shouldConserveDeviceMemory() ? 2 : 1);
+    const id = setInterval(readServerTime, serverTimeIntervalMs);
 
     return () => {
       clearInterval(id);

@@ -706,6 +706,11 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // The waiting timer of the next reconnect, or null when none is waiting.
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
+  // Android foreground-resume / network-restored stagger: delays the self
+  // reconnect 250ms so it never bypasses the session-recovery coordinator and
+  // hammers Frame 0 at T+0 alongside the other socket handshakes. Null when idle.
+  private foregroundResumeReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
   // The clock time until which reconnects should wait because the user is
   // busy with an animation. Zero means "no wait".
   private reconnectDeferredUntil = 0;
@@ -870,8 +875,9 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           console.log('[Quotes WS] App wake up detected. Reconnecting feed...');
         }
 
-        // Build a fresh socket at once, without any visible break.
-        this.triggerInvisibleReconnect();
+        // Build a fresh socket, staggered 250ms on Android so wake-up dials
+        // de-burst; immediate on other platforms.
+        this.scheduleStaggeredResumeReconnect(() => this.triggerInvisibleReconnect());
       }
     });
 
@@ -2067,6 +2073,19 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         // Ask the Quotes code to reload a price snapshot, to fill in prices
         // that changed while there was no socket.
         requestQuoteSnapshotReconcile(identity);
+
+        // Heal candle history across a disconnect (for example code 1006):
+        // any active chart context whose live ticks jumped past missing
+        // intermediate candles, or whose cached seed went stale while the
+        // socket was down, gets one bounded REST backfill. Feature-detected
+        // and guarded so candle healing can never break socket open.
+        try {
+          if (typeof liveCandleStream.refreshHistoryAfterReconnect === 'function') {
+            liveCandleStream.refreshHistoryAfterReconnect();
+          }
+        } catch {
+          // Candle backfill is best-effort; the socket must stay open.
+        }
       };
 
       // ---- EVENT: a message arrived ---------------------------------------
@@ -3377,9 +3396,10 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
                   console.log('[Quotes WS] Network restored. Resuming connection...');
                 }
 
-                // Stop listening and connect at once.
+                // Stop listening and connect (250ms stagger on Android so the
+                // network-restored dial de-bursts from other resume handshakes).
                 this.clearNetInfoListener();
-                this.connect();
+                this.scheduleStaggeredResumeReconnect(() => this.connect());
               }
             });
           }
@@ -3560,6 +3580,32 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     }
   }
 
+  // Cancels a pending Android foreground-resume staggered reconnect.
+  private clearForegroundResumeReconnectTimer(): void {
+    if (this.foregroundResumeReconnectTimer) {
+      clearTimeout(this.foregroundResumeReconnectTimer);
+      this.foregroundResumeReconnectTimer = null;
+    }
+  }
+
+  // Android: run the given reconnect action after a 250ms stagger (re-checked
+  // against active/wanted/demand at fire time) so wake-up handshakes de-burst
+  // instead of all colliding at T+0. Other platforms run it immediately.
+  private scheduleStaggeredResumeReconnect(reconnect: () => void): void {
+    this.clearForegroundResumeReconnectTimer();
+    if (Platform.OS === 'android') {
+      this.foregroundResumeReconnectTimer = setTimeout(() => {
+        this.foregroundResumeReconnectTimer = null;
+        if (this.isAppActive && this.shouldReconnect && this.hasActiveDemand()) {
+          reconnect();
+        }
+      }, 250);
+      (this.foregroundResumeReconnectTimer as { unref?: () => void }).unref?.();
+      return;
+    }
+    reconnect();
+  }
+
   // Stops listening for network changes, if we were listening.
   private clearNetInfoListener(): void {
     // A stop function exists: call it and mark that we do not listen.
@@ -3574,6 +3620,9 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // also forgets all demand; the default (false) keeps the demand, so the
   // socket can be rebuilt later with the same symbols.
   private teardownSocket(resetDemand: boolean = false): void {
+    // A pending staggered resume reconnect belongs to the old socket lifecycle.
+    this.clearForegroundResumeReconnectTimer();
+
     // Keep a local copy of the socket so we can still close it below.
     const currentSocket = this.ws;
 

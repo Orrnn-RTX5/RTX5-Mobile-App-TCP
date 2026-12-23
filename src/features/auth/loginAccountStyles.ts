@@ -14,8 +14,25 @@ import type { EdgeInsets } from 'react-native-safe-area-context';
 import type { ThemeColors } from '../../ui/theme/glass';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
-// Creates the themed StyleSheet for the standard Login Account screen layout.
+const LOGIN_ACCOUNT_STYLES_CACHE = new Map<string, ReturnType<typeof buildLoginAccountStyles>>();
+const MAX_LOGIN_ACCOUNT_STYLES_CACHE = 4;
+
+// Builds and caches the themed StyleSheet for the standard Login Account screen layout
+// so opening the auth modal hits an O(1) cache instead of rebuilding StyleSheet on Frame 0.
 export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: number, fontScale: number) {
+  const key = `${isDark ? 'd' : 'l'}|${T.bg}|${insets.top}|${insets.left}|${insets.right}|${width}|${fontScale}`;
+  const cached = LOGIN_ACCOUNT_STYLES_CACHE.get(key);
+  if (cached) return cached;
+  const built = buildLoginAccountStyles(T, isDark, insets, width, fontScale);
+  if (LOGIN_ACCOUNT_STYLES_CACHE.size >= MAX_LOGIN_ACCOUNT_STYLES_CACHE) {
+    const oldestKey = LOGIN_ACCOUNT_STYLES_CACHE.keys().next().value;
+    if (oldestKey !== undefined) LOGIN_ACCOUNT_STYLES_CACHE.delete(oldestKey);
+  }
+  LOGIN_ACCOUNT_STYLES_CACHE.set(key, built);
+  return built;
+}
+
+function buildLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: number, fontScale: number) {
   // Choose theme-appropriate surfaces and tighten horizontal side gutters on narrow phones.
   const pageBg = T.bg;
   const fieldBg = isDark ? T.glass1 : '#FFFFFF';

@@ -21,7 +21,7 @@ test('settings search results reuse the same routes as settings rows', () => {
   assert.match(source, /\{ title: 'Economic Calendar'[\s\S]*routePath: '\/settings\/economic-calendar' \}/);
   assert.match(source, /\{ title: 'Language'[\s\S]*routePath: '\/settings\/interface' \}/);
   assert.match(source, /\{ title: 'Charts'[\s\S]*action: 'charts' \}/);
-  assert.match(source, /\{ title: 'Theme', sub: themeMode === 'light' \? 'Light Mode' : 'Dark Mode', icon: 'contrast-outline'/);
+  assert.match(source, /\{ title: 'Theme', sub: themeMode === 'light' \? 'Light Mode' : 'Dark Mode', icon: themeRowIconName/);
   assert.match(source, /\{ title: 'Journal'[\s\S]*routePath: '\/settings\/journal' \}/);
   assert.match(source, /\{ title: 'Support', sub: supportEmail[\s\S]*action: 'support-email' \}/);
   assert.match(source, /\{ title: 'Help', sub: 'FAQ'[\s\S]*routePath: '\/settings\/help' \}/);
@@ -130,5 +130,55 @@ test('New Account follows the demo broker sign-up flag in the row and in search'
   assert.match(
     source,
     /\{showNewAccountEntry \? \(\s*<FastPressable[\s\S]*openReadySettingsRoute\('\/register-entry'\)/,
+  );
+});
+
+test('settings top account header renders high-contrast broker emblem, comma-formatted balance strip, and History-Filter-parity Android transitions', () => {
+  const source = readSettingsScreenSource();
+  const stylesSource = readFileSync(
+    resolve(process.cwd(), 'src/features/settings/SettingsScreen/styles.ts'),
+    'utf8',
+  );
+  const rootLayoutSource = readFileSync(
+    resolve(process.cwd(), 'app/_layout.tsx'),
+    'utf8',
+  );
+
+  // 1. Live balance uses comma-grouped formatting (`fmt.decimal`) inside the isolated leaf.
+  assert.match(source, /const displayBalance = balanceToDisplay !== undefined \? fmt\.decimal\(balanceToDisplay\) : '---';/);
+  assert.doesNotMatch(source, /fmt\.price\(balanceToDisplay\)/);
+
+  // 2. Broker logo tile matches the active theme: dark tile in Dark Mode and soft light tile in Light Mode.
+  assert.match(
+    stylesSource,
+    /accountAvatarLogoWrap:\s*\{\s*backgroundColor:\s*isDark \? '#161B26' : '#F1F5F9',/,
+  );
+  assert.doesNotMatch(
+    stylesSource,
+    /accountAvatarLogoWrap:\s*\{[^}]*#FFFFFF/i,
+  );
+
+  // 3. Structured Balance strip, pill badge border, and circular disclosure chevron pill.
+  assert.match(source, /style=\{styles\.accountTopRow\}/);
+  assert.match(source, /borderColor: accountEnvironmentBadge\.borderColor \?\? 'transparent'/);
+  assert.match(source, /style=\{styles\.accountBalanceLabel\}[\s\S]*?\{t\('Balance'\)\}/);
+  assert.match(source, /style=\{styles\.accountChevronPill\}/);
+  assert.match(stylesSource, /accountBalanceLabel:\s*\{/);
+  assert.match(stylesSource, /accountChevronPill:\s*\{/);
+
+  // 4. Settings `>` (`/settings/accounts`) and Settings detail routes match History Filter's
+  //    smooth Android native transition (`default` + `containedTransparentModal` + opaque bg),
+  //    and AccountsScreen cache seeding runs on Settings focus so Frame 0 never flashes a skeleton.
+  assert.match(
+    source,
+    /if \(isAccountConnected\) \{\s*void preloadAccountsScreen\(\)\.catch\(\(\) => undefined\);\s*\}/,
+  );
+  assert.match(
+    rootLayoutSource,
+    /const sidebarHeaderScreenOptions = \{[\s\S]*animation: 'default' as const,[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*gestureEnabled: false,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
+  );
+  assert.match(
+    rootLayoutSource,
+    /const sidebarDetailScreenOptions = \{[\s\S]*animation: 'default' as const,[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*gestureEnabled: false,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
   );
 });

@@ -9,8 +9,12 @@
 //   - Returns `null` on Web (Web uses direct `globalThis.Audio` in `tradeSoundEngine`).
 //   - Waits until the trader is logged in + 6 s continuous post-paint foreground settle
 //     (or wakes instantly if a trade sound fires earlier) so guest mode uses 0 bytes.
-//   - Uses `androidLayerType="none"` (0 offscreen GPU FBO memory) and releases
-//     cleanly on OS `memoryWarning`, remounting transparently on the next trade.
+//   - Uses `androidLayerType="none"` (0 offscreen GPU FBO memory). On Android,
+//     once mounted the hidden WebView is kept alive across idle/memory/
+//     background/mute transitions (audio is silenced in-page and the same
+//     instance reloads on the next trade) because synchronous native destroy
+//     can race RenderThread texture deletion; iOS releases on memoryWarning
+//     and remounts transparently on the next trade.
 //   - Keeps iOS-only WKWebView props strictly gated behind `Platform.OS === 'ios'`
 //     so Android Fabric never encounters an unsupported prop cast.
 // =============================================================================
@@ -222,11 +226,39 @@ function WebViewTradeSoundHost({
   const idleUnmountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingIdleUnmountRef = useRef(false);
   const hasPrewarmedOnceRef = useRef(false);
+  // Android WebView fallback only: once the hidden Chromium WebView exists it is
+  // never torn down on idle/memory/background/mute transitions. Unpatched
+  // binaries run the synchronous native destroy on the UI thread, which can
+  // race RenderThread texture deletion. Instead audio is silenced in-page and
+  // the same instance is reloaded when a later trade sound needs it again.
+  const androidAudioStaleRef = useRef(false);
+  const androidRemountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // iOS only: delayed foreground-resume teardown (idle unmount / process
+  // recovery) so WKWebView finalization never coincides with resume layout.
+  const iosResumeTeardownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Android only: delayed foreground-resume same-instance reload (1500ms) so a
+  // Chromium reload never stalls the T+0 foreground burst. The WebView itself
+  // is never unmounted on Android (#7905666263).
+  const androidResumeReloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const cancelIdleUnmountTimerOnly = useCallback(() => {
     if (idleUnmountTimerRef.current) {
       clearTimeout(idleUnmountTimerRef.current);
       idleUnmountTimerRef.current = null;
+    }
+  }, []);
+
+  const clearIosResumeTeardownTimer = useCallback(() => {
+    if (iosResumeTeardownTimerRef.current !== null) {
+      clearTimeout(iosResumeTeardownTimerRef.current);
+      iosResumeTeardownTimerRef.current = null;
+    }
+  }, []);
+
+  const clearAndroidResumeReloadTimer = useCallback(() => {
+    if (androidResumeReloadTimerRef.current !== null) {
+      clearTimeout(androidResumeReloadTimerRef.current);
+      androidResumeReloadTimerRef.current = null;
     }
   }, []);
 
@@ -241,6 +273,63 @@ function WebViewTradeSoundHost({
     try { webViewRef.current?.stopLoading?.(); } catch {}
   }, []);
 
+  // Android: pause any in-page audio elements instead of destroying the WebView.
+  const silenceAndroidAudioWebView = useCallback(() => {
+    try {
+      webViewRef.current?.injectJavaScript(
+        'try{document.querySelectorAll("audio").forEach(function(el){try{el.pause();el.currentTime=0;}catch(_e){}});}catch(_e){}true;',
+      );
+    } catch {}
+  }, []);
+
+  // Android recovery without a generation bump: reload the same WebView instance
+  // so Fabric never destroys and recreates a Chromium view in one commit.
+  const reloadAndroidAudioWebView = useCallback(() => {
+    // A direct reload (e.g. immediate trade-sound wakeup) supersedes any
+    // pending deferred foreground-resume reload; never stack two reloads.
+    if (androidResumeReloadTimerRef.current !== null) {
+      clearTimeout(androidResumeReloadTimerRef.current);
+      androidResumeReloadTimerRef.current = null;
+    }
+    androidAudioStaleRef.current = false;
+    readyRef.current = false;
+    try {
+      webViewRef.current?.reload?.();
+    } catch {
+      androidAudioStaleRef.current = true;
+    }
+  }, []);
+
+  // Android genuine renderer loss: unmount, let the render thread flush for at
+  // least 100 ms, then remount with a new generation in a later commit.
+  const scheduleAndroidStaggeredRemount = useCallback(() => {
+    if (androidRemountTimerRef.current !== null) return;
+    androidAudioStaleRef.current = false;
+    readyRef.current = false;
+    stopAudioWebViewBeforeUnmount();
+    setMounted(false);
+    androidRemountTimerRef.current = setTimeout(() => {
+      androidRemountTimerRef.current = null;
+      setGeneration((current) => current + 1);
+      setMounted(true);
+    }, 120);
+  }, [stopAudioWebViewBeforeUnmount]);
+
+  useEffect(() => () => {
+    if (androidRemountTimerRef.current !== null) {
+      clearTimeout(androidRemountTimerRef.current);
+      androidRemountTimerRef.current = null;
+    }
+    if (iosResumeTeardownTimerRef.current !== null) {
+      clearTimeout(iosResumeTeardownTimerRef.current);
+      iosResumeTeardownTimerRef.current = null;
+    }
+    if (androidResumeReloadTimerRef.current !== null) {
+      clearTimeout(androidResumeReloadTimerRef.current);
+      androidResumeReloadTimerRef.current = null;
+    }
+  }, []);
+
   const scheduleIdleUnmount = useCallback(() => {
     clearIdleUnmountTimer();
     const idleUnmountMs = shouldConserveDeviceMemory()
@@ -248,6 +337,12 @@ function WebViewTradeSoundHost({
       : AUDIO_HOST_IDLE_UNMOUNT_MS;
     idleUnmountTimerRef.current = setTimeout(() => {
       idleUnmountTimerRef.current = null;
+      if (Platform.OS === 'android') {
+        // Keep the mounted Android WebView alive past the idle window; only
+        // silence in-page audio. The next trade sound reuses this instance.
+        silenceAndroidAudioWebView();
+        return;
+      }
       if (AppState.currentState !== 'active') {
         // Defer WKWebView/Chromium teardown until foreground return so iOS never
         // runs WebKit/JavaScriptCore finalization on Thread #0 while suspended.
@@ -259,21 +354,30 @@ function WebViewTradeSoundHost({
       stopAudioWebViewBeforeUnmount();
       setMounted(false);
     }, idleUnmountMs);
-  }, [clearIdleUnmountTimer, stopAudioWebViewBeforeUnmount]);
+  }, [clearIdleUnmountTimer, silenceAndroidAudioWebView, stopAudioWebViewBeforeUnmount]);
 
   // Clear the idle auto-unmount timer on unmount.
   useEffect(() => () => clearIdleUnmountTimer(), [clearIdleUnmountTimer]);
 
   // Release the hidden audio WebView immediately when trade sounds are muted.
+  // Android keeps the instance mounted (silenced); the global engine has
+  // already cleared its queued sounds when sounds were disabled.
   useEffect(() => {
     if (!tradeSoundsEnabled) {
       clearIdleUnmountTimer();
+      if (Platform.OS === 'android') {
+        silenceAndroidAudioWebView();
+        readyRef.current = false;
+        pendingProcessRecoveryRef.current = false;
+        androidAudioStaleRef.current = true;
+        return;
+      }
       readyRef.current = false;
       pendingProcessRecoveryRef.current = false;
       stopAudioWebViewBeforeUnmount();
       setMounted(false);
     }
-  }, [clearIdleUnmountTimer, stopAudioWebViewBeforeUnmount, tradeSoundsEnabled]);
+  }, [clearIdleUnmountTimer, silenceAndroidAudioWebView, stopAudioWebViewBeforeUnmount, tradeSoundsEnabled]);
 
   // Lazy pre-warm after 6 s of continuous foreground settle on high-RAM iOS devices without
   // native Rtx5DeviceAudio so hidden WKWebView XPC IPC never collides with launch or foreground resume.
@@ -340,13 +444,17 @@ function WebViewTradeSoundHost({
       hasPrewarmedOnceRef.current = true;
       pendingProcessRecoveryRef.current = false;
       scheduleIdleUnmount();
-      if (needsReloadForExplicitTrade) {
+      if (Platform.OS === 'android' && mountedRef.current && androidAudioStaleRef.current) {
+        // Same-instance reload on Android: never bump the generation key here,
+        // which would destroy and recreate the Chromium WebView in one commit.
+        reloadAndroidAudioWebView();
+      } else if (needsReloadForExplicitTrade) {
         setGeneration((current) => current + 1);
       } else {
         setMounted(true);
       }
     }
-  }), [scheduleIdleUnmount]);
+  }), [reloadAndroidAudioWebView, scheduleIdleUnmount]);
 
   // Release hidden WebView on severe memory pressure while foregrounded; if memoryWarning
   // arrives while not active, disarm process recovery and defer unmount until safe foreground
@@ -358,16 +466,26 @@ function WebViewTradeSoundHost({
       readyRef.current = false;
       pendingProcessRecoveryRef.current = false;
       if (AppState.currentState !== 'active') {
+        if (Platform.OS === 'android') {
+          // Android: keep the instance; silence only and reload on next trade.
+          androidAudioStaleRef.current = true;
+          return;
+        }
         if (mountedRef.current) {
           pendingIdleUnmountRef.current = true;
         }
+        return;
+      }
+      if (Platform.OS === 'android') {
+        silenceAndroidAudioWebView();
+        androidAudioStaleRef.current = true;
         return;
       }
       pendingIdleUnmountRef.current = false;
       stopAudioWebViewBeforeUnmount();
       setMounted(false);
     }
-  }), [cancelIdleUnmountTimerOnly, stopAudioWebViewBeforeUnmount]);
+  }), [cancelIdleUnmountTimerOnly, silenceAndroidAudioWebView, stopAudioWebViewBeforeUnmount]);
 
   // Start the idle auto-unmount countdown whenever the hidden WebView mounts (or memory
   // conservation toggles) so the ~30-80 MB audio renderer process is reclaimed cleanly.
@@ -391,6 +509,10 @@ function WebViewTradeSoundHost({
   useEffect(() => {
     if (!mounted) return undefined;
     const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') {
+        clearIosResumeTeardownTimer();
+        clearAndroidResumeReloadTimer();
+      }
       if (nextState === 'background' && shouldConserveDeviceMemory()) {
         cancelIdleUnmountTimerOnly();
         readyRef.current = false;
@@ -401,12 +523,65 @@ function WebViewTradeSoundHost({
           pendingIdleUnmountRef.current = true;
           return;
         }
+        if (Platform.OS === 'android') {
+          // Android: keep the mounted instance across backgrounding instead of
+          // destroying it; the renderer is paused by the OS while suspended.
+          androidAudioStaleRef.current = true;
+          return;
+        }
         pendingIdleUnmountRef.current = false;
         stopAudioWebViewBeforeUnmount();
         setMounted(false);
         return;
       }
       if (nextState !== 'active') {
+        return;
+      }
+      if (pendingIdleUnmountRef.current && Platform.OS === 'android') {
+        // Android deferred teardown becomes a same-instance reload on resume,
+        // deferred 1500ms past foreground return so the Chromium reload never
+        // stalls the T+0 foreground burst. The instance is never unmounted
+        // (#7905666263); the pending flag clears only when the reload fires.
+        clearAndroidResumeReloadTimer();
+        androidResumeReloadTimerRef.current = setTimeout(() => {
+          androidResumeReloadTimerRef.current = null;
+          if (AppState.currentState !== 'active' || !mountedRef.current) {
+            return;
+          }
+          pendingIdleUnmountRef.current = false;
+          reloadAndroidAudioWebView();
+        }, 1500);
+        return;
+      }
+      if ((pendingIdleUnmountRef.current || pendingProcessRecoveryRef.current) && Platform.OS === 'ios') {
+        // Defer the pending WKWebView teardown/recovery 1000ms past foreground
+        // resume so WebKit/JSC finalization never coincides with resume layout
+        // on Thread #0; re-checked against still-active + still-mounted.
+        clearIosResumeTeardownTimer();
+        iosResumeTeardownTimerRef.current = setTimeout(() => {
+          iosResumeTeardownTimerRef.current = null;
+          if (AppState.currentState !== 'active' || !mountedRef.current) {
+            return;
+          }
+          if (pendingIdleUnmountRef.current) {
+            pendingIdleUnmountRef.current = false;
+            pendingProcessRecoveryRef.current = false;
+            readyRef.current = false;
+            stopAudioWebViewBeforeUnmount();
+            setMounted(false);
+            return;
+          }
+          if (pendingProcessRecoveryRef.current) {
+            pendingProcessRecoveryRef.current = false;
+            readyRef.current = false;
+            if (shouldConserveDeviceMemory()) {
+              stopAudioWebViewBeforeUnmount();
+              setMounted(false);
+              return;
+            }
+            setGeneration((current) => current + 1);
+          }
+        }, 1000);
         return;
       }
       if (pendingIdleUnmountRef.current) {
@@ -420,6 +595,12 @@ function WebViewTradeSoundHost({
       if (pendingProcessRecoveryRef.current) {
         pendingProcessRecoveryRef.current = false;
         readyRef.current = false;
+        if (Platform.OS === 'android') {
+          // Genuine Android renderer loss deferred from background: staggered
+          // remount in a later commit, never destroy+create in one commit.
+          scheduleAndroidStaggeredRemount();
+          return;
+        }
         if (shouldConserveDeviceMemory()) {
           stopAudioWebViewBeforeUnmount();
           setMounted(false);
@@ -439,7 +620,7 @@ function WebViewTradeSoundHost({
       }
     });
     return () => sub.remove();
-  }, [cancelIdleUnmountTimerOnly, mounted, stopAudioWebViewBeforeUnmount]);
+  }, [cancelIdleUnmountTimerOnly, clearAndroidResumeReloadTimer, clearIosResumeTeardownTimer, mounted, reloadAndroidAudioWebView, scheduleAndroidStaggeredRemount, stopAudioWebViewBeforeUnmount]);
 
   const playSound = useCallback((kind: TradeSoundKind) => {
     if (
@@ -507,13 +688,19 @@ function WebViewTradeSoundHost({
       return;
     }
     pendingProcessRecoveryRef.current = false;
+    if (Platform.OS === 'android') {
+      // Genuine renderer loss on Android: staggered remount (unmount, flush,
+      // remount) so old and new WebViews never collide in one HWUI commit.
+      scheduleAndroidStaggeredRemount();
+      return;
+    }
     if (shouldConserveDeviceMemory()) {
       stopAudioWebViewBeforeUnmount();
       setMounted(false);
       return;
     }
     setGeneration((current) => current + 1);
-  }, [stopAudioWebViewBeforeUnmount]);
+  }, [scheduleAndroidStaggeredRemount, stopAudioWebViewBeforeUnmount]);
 
   if (!mounted) {
     return null;

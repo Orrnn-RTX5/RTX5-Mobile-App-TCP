@@ -580,6 +580,19 @@ export class CandlesWebSocketService {
         // Ask the server again for every wanted stream. The server forgets
         // all streams when a socket closes.
         this.sendSubscriptions();
+
+        // Heal candle history across a disconnect (for example code 1006):
+        // any active chart context whose live ticks jumped past missing
+        // intermediate candles, or whose cached seed went stale while the
+        // socket was down, gets one bounded REST backfill. Feature-detected
+        // and guarded so candle healing can never break socket open.
+        try {
+          if (typeof liveCandlesEngine.refreshHistoryAfterReconnect === 'function') {
+            liveCandlesEngine.refreshHistoryAfterReconnect();
+          }
+        } catch {
+          // Candle backfill is best-effort; the socket must stay open.
+        }
       };
 
       // ---- EVENT: a message arrived ---------------------------------------

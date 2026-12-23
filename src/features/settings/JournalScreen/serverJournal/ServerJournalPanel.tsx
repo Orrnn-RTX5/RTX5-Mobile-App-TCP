@@ -99,7 +99,7 @@ const SEARCH_DEBOUNCE_MS = 150;
 const COPY_FEEDBACK_MS = 2000;
 const AUTO_FOLLOW_THRESHOLD_PX = 40;
 const TABLE_ROW_HEIGHT = 34;
-const TABLE_CONTENT_MIN_WIDTH = 668;
+const TABLE_CONTENT_MIN_WIDTH = 694;
 const WIDE_TOOLBAR_MIN_WIDTH_DP = 680;
 const MONO_FONT = Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' });
 
@@ -741,6 +741,8 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
         nestedScrollEnabled
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
         style={styles.tableHorizontalScroll}
         contentContainerStyle={{ minWidth: tableMinWidth, flexGrow: 1 }}
       >
@@ -768,6 +770,8 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
             scrollEventThrottle={Platform.OS === 'ios' ? 100 : 32}
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={Platform.OS === 'ios'}
+            contentInsetAdjustmentBehavior="never"
+            automaticallyAdjustContentInsets={false}
             contentContainerStyle={listContentContainerStyle}
             ListEmptyComponent={listEmptyComponent}
             refreshControl={listRefreshControl}
@@ -1174,7 +1178,7 @@ function createServerJournalStyles(p: JournalPalette) {
     },
 
     colTime: { width: 166, textAlign: 'center' },
-    colCode: { width: 48, textAlign: 'center', paddingHorizontal: 2 },
+    colCode: { width: 74, textAlign: 'center', paddingHorizontal: 2 },
     colType: { width: 68, textAlign: 'center', paddingHorizontal: 2 },
     colSource: { width: 72, textAlign: 'center', paddingHorizontal: 2 },
     colLatency: { width: 72, textAlign: 'center', paddingHorizontal: 2 },

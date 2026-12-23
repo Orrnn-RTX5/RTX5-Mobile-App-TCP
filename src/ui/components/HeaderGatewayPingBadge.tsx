@@ -23,6 +23,7 @@ import { StyleSheet, Text, View, Platform, type StyleProp, type TextStyle, type 
 import { NavigationContext } from '@react-navigation/native';
 import { useAppForeground } from '../../hooks/useAppForeground';
 import { isIosScrollPaused } from '../../utils/iosScrollPauseState';
+import { isAndroidKeyboardGlidePaused } from './androidKeyboardGlideState';
 import { isOfflineNetwork, subscribeNetworkQuality } from '../../utils/networkQuality';
 import { useTcpStatusPoller } from '../../hooks/useTcpStatusPoller';
 import { useTranslation } from '../../i18n/useTranslation';
@@ -159,7 +160,7 @@ export const HeaderGatewayPingBadge = memo(function HeaderGatewayPingBadge({
       const scheduleTick = (waitMs: number) => {
         retryId = setTimeout(() => {
           retryId = null;
-          if (Platform.OS === 'ios' && isIosScrollPaused()) {
+          if ((Platform.OS === 'ios' && isIosScrollPaused()) || isAndroidKeyboardGlidePaused()) {
             scheduleTick(1_000);
             return;
           }

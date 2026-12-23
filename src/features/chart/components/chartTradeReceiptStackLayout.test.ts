@@ -338,3 +338,44 @@ test('confirmed receipts render done in blue and failed receipts render order fa
     }
   } finally { h.controller.dispose(); }
 });
+
+// Rule: a failed row with a known server reason shows that concise reason
+// (not only generic "order failed"), carries the repeat count, and exposes
+// the full server detail to accessibility.
+test('failed receipts show the concise server reason with count and full detail for accessibility', () => {
+  const h = harness();
+  try {
+    const detail = 'Market is closed for XAUUSD; next opening at Mon 09:00';
+    h.controller.applyEvent({
+      queueId: 1, status: 'pending', side: 'buy', symbol: 'XAUUSD', volume: 0.01,
+    });
+    h.controller.applyEvent({
+      queueId: 1, status: 'failed', side: 'buy', symbol: 'XAUUSD', volume: 0.01,
+      failureReason: 'Market closed',
+      feedback: { visible: true, type: 'error', title: 'Market Closed', message: detail, detail, code: 'MARKET_CLOSED' },
+    });
+    // Two more identical failures coalesce into the same row.
+    for (const queueId of [2, 3]) {
+      h.controller.applyEvent({
+        queueId, status: 'pending', side: 'buy', symbol: 'XAUUSD', volume: 0.01,
+      });
+      h.controller.applyEvent({
+        queueId, status: 'failed', side: 'buy', symbol: 'XAUUSD', volume: 0.01,
+        failureReason: 'Market closed',
+        feedback: { visible: true, type: 'error', title: 'Market Closed', message: detail, detail, code: 'MARKET_CLOSED' },
+      });
+    }
+
+    const { list } = h.render();
+    assert.ok(list);
+    assert.equal(list.props.data.length, 1, 'identical failures must not stack');
+    const item = list.props.data[0];
+    const rowComponent = list.props.renderItem({ item, index: 0 });
+    const row = rowComponent.type(rowComponent.props) as Element;
+    const statusSlot = row.children.at(-1) as Element;
+    const statusText = statusSlot.children[0] as Element;
+    assert.equal(statusText.children.join(''), 'Market closed ×3');
+    assert.match(row.props.accessibilityLabel as string, /Market closed ×3/);
+    assert.match(row.props.accessibilityLabel as string, /next opening at Mon 09:00/);
+  } finally { h.controller.dispose(); }
+});

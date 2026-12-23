@@ -44,6 +44,129 @@
 import { apiClient } from './apiClient';
 
 // ─────────────────────────────────────────────────────────────────────────────
+// 503 CIRCUIT BREAKER (shared by margin + profit)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * When the gateway answers 503 ("service unavailable") repeatedly, every
+ * further margin/profit POST just adds another failing request (the Sentry
+ * storm showed 40+ in a row). After this many consecutive 503s for one
+ * session we pause new calculator calls for the cooldown window; any
+ * success (or a different session key) starts clean.
+ */
+export const CALCULATOR_503_FAILURE_THRESHOLD = 3;
+export const CALCULATOR_503_COOLDOWN_MS = 12_000;
+
+type CalculatorBreakerState = {
+  consecutive503Count: number;
+  cooldownUntilMs: number;
+};
+
+const calculatorBreakerBySession = new Map<string, CalculatorBreakerState>();
+const MAX_TRACKED_CALCULATOR_SESSIONS = 16;
+
+const breakerStateFor = (sessionKey: string): CalculatorBreakerState => {
+  let state = calculatorBreakerBySession.get(sessionKey);
+  if (!state) {
+    if (calculatorBreakerBySession.size >= MAX_TRACKED_CALCULATOR_SESSIONS) {
+      const oldestKey = calculatorBreakerBySession.keys().next().value;
+      if (oldestKey !== undefined) calculatorBreakerBySession.delete(oldestKey);
+    }
+    state = { consecutive503Count: 0, cooldownUntilMs: 0 };
+    calculatorBreakerBySession.set(sessionKey, state);
+  }
+  return state;
+};
+
+/** True while this session's calculator calls are paused after repeated 503s. */
+export function isCalculatorCoolingDown(sessionKey: string, nowMs: number = Date.now()): boolean {
+  const state = calculatorBreakerBySession.get(sessionKey);
+  return Boolean(state && state.cooldownUntilMs > nowMs);
+}
+
+/** Remaining pause in ms (0 when calls are allowed). */
+export function getCalculatorCooldownRemainingMs(sessionKey: string, nowMs: number = Date.now()): number {
+  const state = calculatorBreakerBySession.get(sessionKey);
+  return state ? Math.max(0, state.cooldownUntilMs - nowMs) : 0;
+}
+
+/** Records one calculator response outcome; 503s arm the cooldown at the threshold. */
+export function noteCalculatorResponseStatus(
+  status: number,
+  sessionKey: string,
+  nowMs: number = Date.now(),
+): void {
+  const state = breakerStateFor(sessionKey);
+  if (status === 503) {
+    state.consecutive503Count += 1;
+    if (state.consecutive503Count >= CALCULATOR_503_FAILURE_THRESHOLD) {
+      state.cooldownUntilMs = nowMs + CALCULATOR_503_COOLDOWN_MS;
+    }
+    return;
+  }
+  state.consecutive503Count = 0;
+  state.cooldownUntilMs = 0;
+}
+
+/** Manually clears one session's breaker (session change / tests). */
+export function resetCalculatorCircuitBreaker(sessionKey?: string): void {
+  if (sessionKey === undefined) {
+    calculatorBreakerBySession.clear();
+    return;
+  }
+  calculatorBreakerBySession.delete(sessionKey);
+}
+
+export const __resetCalculatorsForTests = (): void => {
+  calculatorBreakerBySession.clear();
+};
+
+export const CALCULATOR_COOLDOWN_ERROR_CODE = 'CALCULATOR_503_COOLDOWN';
+
+/** True for the synthetic error thrown while the 503 cooldown is active (no request was sent). */
+export function isCalculatorCooldownError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as Record<string, unknown>;
+  if (record.code === CALCULATOR_COOLDOWN_ERROR_CODE) return true;
+  const response = record.response as Record<string, unknown> | undefined;
+  const data = response?.data as Record<string, unknown> | undefined;
+  return data?.code === CALCULATOR_COOLDOWN_ERROR_CODE;
+}
+
+// Throws the shared cooldown error shape (same {response:{data,status}} form
+// as a real 503, plus a machine-readable code) without touching the network.
+const throwIfCalculatorCoolingDown = (sessionKey: string): void => {
+  if (!isCalculatorCoolingDown(sessionKey)) return;
+  throw {
+    code: CALCULATOR_COOLDOWN_ERROR_CODE,
+    response: {
+      data: { code: CALCULATOR_COOLDOWN_ERROR_CODE, message: 'Calculator temporarily unavailable (503 cooldown)' },
+      status: 503,
+    },
+  };
+};
+
+// One POST /calculate/* call behind the breaker.
+const postCalculator = async <TResult>(
+  path: string,
+  payload: unknown,
+  sessionKey: string,
+): Promise<TResult> => {
+  throwIfCalculatorCoolingDown(sessionKey);
+  const response = await apiClient(path, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    noteCalculatorResponseStatus(response.status, sessionKey);
+    throw { response: { data: err, status: response.status } };
+  }
+  noteCalculatorResponseStatus(response.status, sessionKey);
+  return response.json();
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -144,21 +267,16 @@ export const calculatorsApi = {
    * @param payload - account_login, symbol, side, volume
    * @returns Server-computed margin, free_margin, max_lots, pip_value, contract_value
    */
-  calculateMargin: async (payload: MarginCalcPayload): Promise<MarginCalcResult> => {
-    // Send POST request to `/calculate/margin` with JSON payload
-    const response = await apiClient('/calculate/margin', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-
-    // Throw structured error object if the server returns non-2xx
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      throw { response: { data: err, status: response.status } };
-    }
-
-    // Parse and return the MarginCalcResult JSON body
-    return response.json();
+  calculateMargin: async (
+    payload: MarginCalcPayload,
+    sessionKey?: string,
+  ): Promise<MarginCalcResult> => {
+    // Send POST request to `/calculate/margin` with JSON payload (behind the 503 breaker).
+    return postCalculator<MarginCalcResult>(
+      '/calculate/margin',
+      payload,
+      sessionKey ?? `login:${payload.account_login}`,
+    );
   },
 
   /**
@@ -173,20 +291,15 @@ export const calculatorsApi = {
    * @param payload - symbol, volume, side, open_price, close_price
    * @returns profit (account currency), pips, pip_value
    */
-  calculateProfit: async (payload: ProfitCalcPayload): Promise<ProfitCalcResult> => {
-    // Send POST request to `/calculate/profit` with JSON payload
-    const response = await apiClient('/calculate/profit', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-
-    // Throw structured error object if the server returns non-2xx
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      throw { response: { data: err, status: response.status } };
-    }
-
-    // Parse and return the ProfitCalcResult JSON body
-    return response.json();
+  calculateProfit: async (
+    payload: ProfitCalcPayload,
+    sessionKey?: string,
+  ): Promise<ProfitCalcResult> => {
+    // Send POST request to `/calculate/profit` with JSON payload (behind the 503 breaker).
+    return postCalculator<ProfitCalcResult>(
+      '/calculate/profit',
+      payload,
+      sessionKey ?? 'default',
+    );
   },
 };

@@ -41,6 +41,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  BUG_REPORT_MAX_ATTACHMENT_BYTES,
   BUG_REPORT_MAX_ATTACHMENT_MB,
   BUG_REPORT_MAX_ATTACHMENTS,
   BugReportError,
@@ -63,9 +64,16 @@ import { useIsDarkTheme } from '../../state/themeMode';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { Screen } from '../../ui/components/Screen';
 import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
+import { MAX_FONT_SIZE_MULTIPLIER } from '../../ui/theme/typography';
 import { prepareBugReportAttachment, releaseBugReportAttachment } from './bugReportAttachments';
 import { createBugReportSubmissionGate } from './bugReportDraftState';
-import { bugReportFilePickerErrorMessage, pickBugReportFiles } from './bugReportFilePicker';
+import {
+  bugReportFilePickerErrorMessage,
+  consumePendingBugReportMedia,
+  pickBugReportFiles,
+  pickBugReportMedia,
+  type PickedBugReportAsset,
+} from './bugReportFilePicker';
 import {
   bugReportDraftScope,
   clearBugReportDraft,
@@ -153,13 +161,14 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
     };
   });
   const [options, setOptions] = useState<BugReportOptions | undefined>(() => initialCachedOptions);
-  const [optionsLoading, setOptionsLoading] = useState(() => !initialCachedOptions);
+  const [optionsLoading, setOptionsLoading] = useState(() => sessionScope !== 'signed-out' && !initialCachedOptions);
   const [optionsFailure, setOptionsFailure] = useState<BugReportError>();
   const [optionsAttempt, setOptionsAttempt] = useState(0);
   const [errors, setErrors] = useState<BugReportValidationErrors>({});
   const [failure, setFailure] = useState<BugReportError>();
   const [submitting, setSubmitting] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [pickingSource, setPickingSource] = useState<'media' | 'files' | null>(null);
   const [progress, setProgress] = useState(0);
   const [receipt, setReceipt] = useState<BugReportSubmission>();
   const [failedNames, setFailedNames] = useState<string[]>([]);
@@ -191,6 +200,10 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
     || serverReadOnly
     || sessionScope === 'signed-out'
     || sessionScope !== scopeRef.current;
+
+  const hasValidTitle = [...(draft.title ?? '').trim()].length >= 3;
+  const hasValidDescription = [...(draft.description ?? '').trim()].length >= 3;
+  const canSubmit = !blocked && hasValidTitle && hasValidDescription;
 
   const updateDraft = useCallback((patch: Partial<BugReportDraft>) => {
     setDraft((current) => {
@@ -251,6 +264,9 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
   }, [sessionScope, pathname]);
 
   // Fetch broker-specific categories, default severity, and attachment limits.
+  // Defer initial mount fetches past the native push transition on iOS/Android
+  // so opening "Report a Bug" from Settings never stalls mid-slide (cached
+  // options still paint immediately on Frame 0, and manual retries run at 0ms).
   useEffect(() => {
     if (!active || sessionScope === 'signed-out') return;
     const controller = new AbortController();
@@ -265,33 +281,46 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
       setOptionsLoading(true);
       setOptionsFailure(undefined);
     }
-    void loadBugReportOptions(undefined, { signal: controller.signal })
-      .then((loaded) => {
-        if (controller.signal.aborted || requestScope !== bugReportDraftScope()) return;
-        if (requestScope && requestScope !== 'signed-out') {
-          bugReportOptionsCache.set(requestScope, { options: loaded, cachedAt: Date.now() });
-        }
-        setOptions(loaded);
-        setOptionsFailure(undefined);
-        updateDraft({
-          category: defaultCategory(loaded.categories),
-          severity: defaultSeverity(loaded.severities),
-        });
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted && !cached) {
-          setOptionsFailure(
-            error instanceof BugReportError
-              ? error
-              : new BugReportError('server', 'The report options could not be loaded. Please retry.'),
-          );
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setOptionsLoading(false);
-      });
 
-    return () => controller.abort();
+    const startFetch = () => {
+      if (controller.signal.aborted) return;
+      void loadBugReportOptions(undefined, { signal: controller.signal })
+        .then((loaded) => {
+          if (controller.signal.aborted || requestScope !== bugReportDraftScope()) return;
+          if (requestScope && requestScope !== 'signed-out') {
+            bugReportOptionsCache.set(requestScope, { options: loaded, cachedAt: Date.now() });
+          }
+          setOptions(loaded);
+          setOptionsFailure(undefined);
+          updateDraft({
+            category: defaultCategory(loaded.categories),
+            severity: defaultSeverity(loaded.severities),
+          });
+        })
+        .catch((error) => {
+          if (!controller.signal.aborted && !cached) {
+            setOptionsFailure(
+              error instanceof BugReportError
+                ? error
+                : new BugReportError('server', 'The report options could not be loaded. Please retry.'),
+            );
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setOptionsLoading(false);
+        });
+    };
+
+    const deferMs = optionsAttempt === 0 && (Platform.OS === 'ios' || Platform.OS === 'android') ? 260 : 0;
+    const timer = deferMs > 0 ? setTimeout(startFetch, deferMs) : null;
+    if (timer === null) {
+      startFetch();
+    }
+
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      controller.abort();
+    };
   }, [active, optionsAttempt, sessionScope, updateDraft]);
 
   const discardAndClose = useCallback((close: () => void) => {
@@ -400,21 +429,37 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
     router.push('/login');
   };
 
-  const addAssets = async (assets: Array<{ uri: string; name: string; file?: globalThis.File }>) => {
-    if (!options) return;
+  // Safe client fallback limits so screenshot attachment is immediately usable while
+  // `/bug-reports/options` resolves, while still honoring an explicit broker `enabled: false`.
+  const effectiveAttachmentOptions = useMemo<BugReportOptions>(() => options ?? {
+    categories: [{ value: 'other', label: 'Other' }],
+    severities: [{ value: 'medium', label: 'Medium' }],
+    enabled: true,
+    maxAttachments: BUG_REPORT_MAX_ATTACHMENTS,
+    maxFileBytes: BUG_REPORT_MAX_ATTACHMENT_BYTES,
+  }, [options]);
+
+  const addAssets = useCallback(async (assets: PickedBugReportAsset[]) => {
+    if (options?.enabled === false) return;
+    const attachmentOptions = effectiveAttachmentOptions;
     const startScope = scopeRef.current;
     const currentDraft = latestDraftRef.current;
     const prepared: BugReportAttachment[] = [];
     try {
-      if ((currentDraft.attachments?.length ?? 0) + assets.length > options.maxAttachments) {
-        throw new BugReportError('validation', `Choose no more than ${options.maxAttachments} attachments.`);
+      if ((currentDraft.attachments?.length ?? 0) + assets.length > attachmentOptions.maxAttachments) {
+        throw new BugReportError('validation', `Choose no more than ${attachmentOptions.maxAttachments} attachments.`);
       }
-      for (const asset of assets) prepared.push(await prepareBugReportAttachment(asset, options));
+      for (const asset of assets) prepared.push(await prepareBugReportAttachment(asset, attachmentOptions));
       const next = [...(currentDraft.attachments ?? []), ...prepared];
 
       const error = validateBugReport(
-        { ...currentDraft, attachments: next.map((file) => ({ ...file, reviewed: true })) },
-        options,
+        {
+          ...currentDraft,
+          category: currentDraft.category || defaultCategory(attachmentOptions.categories),
+          severity: currentDraft.severity || defaultSeverity(attachmentOptions.severities),
+          attachments: next.map((file) => ({ ...file, reviewed: true })),
+        },
+        attachmentOptions,
       ).attachments;
       if (error) throw new BugReportError('validation', error);
       if (!mountedRef.current || scopeRef.current !== startScope) {
@@ -433,18 +478,90 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
         );
       }
     }
+  }, [effectiveAttachmentOptions, options?.enabled, t, updateDraft]);
+
+  // Recover selected screenshots if Android killed MainActivity on a low-RAM device while the photo gallery was open.
+  useEffect(() => {
+    if (!active || Platform.OS !== 'android' || sessionScope === 'signed-out' || options?.enabled === false) {
+      return;
+    }
+    let cancelled = false;
+    void consumePendingBugReportMedia().then((pendingAssets) => {
+      if (cancelled || !mountedRef.current || pendingAssets.length === 0) return;
+      void addAssets(pendingAssets);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, addAssets, options?.enabled, sessionScope]);
+
+  const chooseMedia = async () => {
+    if (
+      pickingRef.current
+      || busyRef.current.isBusy()
+      || options?.enabled === false
+      || investor
+      || serverReadOnly
+      || sessionScope === 'signed-out'
+    ) {
+      return;
+    }
+    const remainingSlots = Math.max(
+      1,
+      effectiveAttachmentOptions.maxAttachments - (latestDraftRef.current.attachments?.length ?? 0),
+    );
+    pickingRef.current = true;
+    setPicking(true);
+    setPickingSource('media');
+    const startScope = scopeRef.current;
+    try {
+      Keyboard.dismiss();
+      const result = await pickBugReportMedia({ remainingSlots });
+      if (!result.canceled && mountedRef.current && scopeRef.current === startScope) {
+        await addAssets(result.assets);
+      }
+    } catch (error) {
+      if (mountedRef.current) {
+        Alert.alert(t('Could not open photos'), t(bugReportFilePickerErrorMessage(error)));
+      }
+    } finally {
+      pickingRef.current = false;
+      if (mountedRef.current) {
+        setPicking(false);
+        setPickingSource(null);
+      }
+    }
   };
 
   const chooseFiles = async () => {
-    if (pickingRef.current || busyRef.current.isBusy() || !options?.enabled) return;
+    if (
+      pickingRef.current
+      || busyRef.current.isBusy()
+      || options?.enabled === false
+      || investor
+      || serverReadOnly
+      || sessionScope === 'signed-out'
+    ) {
+      return;
+    }
     pickingRef.current = true;
     setPicking(true);
+    setPickingSource('files');
     const startScope = scopeRef.current;
     try {
       Keyboard.dismiss();
       const result = await pickBugReportFiles();
       if (!result.canceled && mountedRef.current && scopeRef.current === startScope) {
-        await addAssets(result.assets);
+        await addAssets(
+          result.assets.map((asset) => ({
+            uri: asset.uri,
+            name: asset.name,
+            size: typeof asset.size === 'number' && asset.size > 0 ? asset.size : undefined,
+            mimeType: typeof asset.mimeType === 'string' ? asset.mimeType : undefined,
+            ownedCache: Platform.OS !== 'web' && typeof asset.uri === 'string' && asset.uri.startsWith('file://'),
+            file: asset.file,
+          })),
+        );
       }
     } catch (error) {
       if (mountedRef.current) {
@@ -452,12 +569,15 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
       }
     } finally {
       pickingRef.current = false;
-      if (mountedRef.current) setPicking(false);
+      if (mountedRef.current) {
+        setPicking(false);
+        setPickingSource(null);
+      }
     }
   };
 
   const submit = async () => {
-    if (busyRef.current.isBusy() || pickingRef.current || blocked || !options) return;
+    if (busyRef.current.isBusy() || pickingRef.current || !canSubmit || !options) return;
     const snapshot = visibleDraft({
       ...latestDraftRef.current,
       category: defaultCategory(options.categories),
@@ -520,7 +640,7 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
   };
 
   const confirmSubmit = () => {
-    if (busyRef.current.isBusy() || blocked || confirmationRef.current) return;
+    if (busyRef.current.isBusy() || !canSubmit || confirmationRef.current) return;
     if (failure?.kind !== 'uncertain') {
       void submit();
       return;
@@ -582,22 +702,28 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
     const ratio = usedBytes / limit;
     const isFocused = focusedField === key;
     const hasError = !!errors[key];
+    const showCounter = ratio >= 0.75 || hasError;
 
     return (
       <View style={[styles.field, isLast && styles.fieldLast]}>
         <View style={styles.fieldLabelRow}>
-          <View style={styles.fieldLabelLeft}>
-            <Text style={styles.label}>{t(label)}</Text>
-            <Text style={styles.requiredMark}>*</Text>
-          </View>
           <Text
-            style={[
-              styles.fieldCounter,
-              ratio >= 1 ? styles.fieldCounterAtLimit : ratio >= 0.85 ? styles.fieldCounterNearLimit : null,
-            ]}
+            style={[styles.label, isFocused && styles.labelFocused]}
+            maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
           >
-            {usedBytes}/{limit}
+            {t(label)}
           </Text>
+          {showCounter ? (
+            <Text
+              style={[
+                styles.fieldCounter,
+                ratio >= 1 ? styles.fieldCounterAtLimit : ratio >= 0.85 ? styles.fieldCounterNearLimit : null,
+              ]}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}
+            >
+              {usedBytes}/{limit}
+            </Text>
+          ) : null}
         </View>
         <TextInput
           accessibilityLabel={t(label)}
@@ -605,11 +731,12 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
           editable={!submitting && !picking}
           placeholder={t(placeholder)}
           placeholderTextColor={styles.placeholder.color}
+          underlineColorAndroid="transparent"
           style={[
             styles.input,
             multiline && styles.multiline,
-            isFocused && styles.inputFocused,
-            hasError && styles.inputError,
+            !multiline && isFocused && styles.inputFocused,
+            !multiline && hasError && styles.inputError,
           ]}
           multiline={multiline}
           textAlignVertical={multiline ? 'top' : 'center'}
@@ -632,12 +759,17 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
 
   const files = draft.attachments ?? [];
   const maxAttachments = options?.maxAttachments ?? BUG_REPORT_MAX_ATTACHMENTS;
-  const maxFileMb = options?.maxFileBytes
-    ? Math.max(1, Math.round(options.maxFileBytes / 1_048_576))
-    : BUG_REPORT_MAX_ATTACHMENT_MB;
+  const maxFileMb = BUG_REPORT_MAX_ATTACHMENT_MB;
   const previewFile = preview === undefined ? undefined : files[preview];
   const canClearDraft = !receipt && !submitting && !picking && hasContent(draft);
-  const attachDisabled = !options?.enabled || submitting || picking || files.length >= maxAttachments;
+  const attachDisabled =
+    options?.enabled === false
+    || investor
+    || serverReadOnly
+    || sessionScope === 'signed-out'
+    || submitting
+    || picking
+    || files.length >= maxAttachments;
   const keyboardAvoidEnabled = inModal || Platform.OS === 'ios';
   const previewTopPadding = Math.max(insetsTop, safeInsets.top, 0) + 6;
   const previewBottomPadding = Math.max(insetsBottom, safeInsets.bottom, 14);
@@ -677,6 +809,25 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
               {previewFile.textPreview}
             </Text>
           </ScrollView>
+        ) : previewFile.mimeType.startsWith('video/') || previewFile.mimeType === 'application/pdf' ? (
+          <View style={styles.previewVideoCard}>
+            <View style={styles.previewVideoBadge}>
+              <Ionicons
+                name={previewFile.mimeType === 'application/pdf' ? 'document-text-outline' : 'videocam-outline'}
+                size={30}
+                color={styles.accentGlyph.color}
+              />
+            </View>
+            <Text style={styles.previewVideoName} numberOfLines={2} ellipsizeMode="middle">
+              {previewFile.name}
+            </Text>
+            <Text style={styles.previewVideoMeta}>
+              {previewFile.mimeType === 'application/pdf' ? 'PDF Document' : 'MP4 Video'} ({formatAttachmentSize(previewFile.size)})
+            </Text>
+            <Text style={styles.previewVideoHint}>
+              {t('Make sure this file does not show passwords, private keys, or sensitive account details.')}
+            </Text>
+          </View>
         ) : (
           <Image
             source={{ uri: previewFile.uri }}
@@ -689,7 +840,7 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
 
       <View style={[styles.previewActions, { paddingBottom: previewBottomPadding }]}>
         <FastPressable
-          style={({ pressed }) => [styles.send, pressed && styles.sendPressed]}
+          style={({ pressed }) => [styles.send, styles.sendEnabled, pressed && styles.sendPressed]}
           onPress={() => {
             updateDraft({
               attachments: files.map((file, i) => (i === preview ? { ...file, reviewed: true } : file)),
@@ -836,37 +987,23 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
         >
           <ScrollView
             ref={scrollRef}
+            style={styles.flex}
             contentContainerStyle={[
               styles.content,
               {
-                paddingLeft: 16 + safeInsets.left,
-                paddingRight: 16 + safeInsets.right,
-                paddingBottom: Math.max(insetsBottom, 24) + 12,
+                paddingLeft: 14 + safeInsets.left,
+                paddingRight: 14 + safeInsets.right,
+                paddingBottom: Math.max(insetsBottom, safeInsets.bottom, 20) + 12,
               },
             ]}
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={Platform.OS === 'ios'}
-            keyboardDismissMode="on-drag"
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
             showsVerticalScrollIndicator={false}
           >
-            {/* Institutional summary header */}
-            <View style={styles.heroCard}>
-              <View style={styles.heroTopRow}>
-                <View style={styles.heroIconTile}>
-                  <Ionicons name="bug-outline" size={21} color={styles.accentGlyph.color} />
-                </View>
-                <View style={styles.flex}>
-                  <Text style={styles.heroTitle}>{t('Report an issue')}</Text>
-                  <Text style={styles.heroSub}>
-                    {t('Describe what happened and attach screenshots or logs so our team can investigate.')}
-                  </Text>
-                </View>
-              </View>
-            </View>
-
             {/* Status banners: options error, broker disabled, or investor read-only.
-                Avoid inserting a transient loading banner above Card 1 so opening
-                Report a Bug never vertically shifts/shrinks once options resolve. */}
+                Avoid inserting a transient loading banner above the composer so opening
+                Report a Bug never vertically shifts once options resolve. */}
             {optionsFailure ? (
               <View style={styles.errorPanel} accessibilityLiveRegion="polite">
                 <View style={styles.errorHeaderRow}>
@@ -892,6 +1029,23 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
               </View>
             ) : null}
 
+            {sessionScope === 'signed-out' ? (
+              <View style={styles.errorPanel} accessibilityLiveRegion="polite">
+                <View style={styles.errorHeaderRow}>
+                  <Ionicons name="person-circle-outline" size={18} color={styles.warning.color} />
+                  <Text style={[styles.noticeBannerText, styles.flex]}>
+                    {t('Sign in to a trading account to attach screenshots and submit a bug report.')}
+                  </Text>
+                </View>
+                <View style={styles.errorPanelActions}>
+                  <FastPressable onPress={signIn} style={styles.errorActionBtn} accessibilityRole="button">
+                    <Ionicons name="log-in-outline" size={15} color={styles.accentGlyph.color} />
+                    <Text style={styles.errorActionText}>{t('Sign in')}</Text>
+                  </FastPressable>
+                </View>
+              </View>
+            ) : null}
+
             {options && !options.enabled ? (
               <View style={styles.noticeBanner} accessibilityLiveRegion="polite">
                 <Ionicons name="information-circle-outline" size={18} color={styles.warning.color} />
@@ -908,46 +1062,51 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
               </View>
             ) : null}
 
-            {/* Card 1: Core Issue Details (Title and Description) */}
-            <View style={styles.card}>
-              <View style={styles.sectionHeading}>
-                <Text style={styles.sectionOverline}>{t('Issue details')}</Text>
-                <View style={styles.sectionBadge}>
-                  <Text style={styles.sectionBadgeText}>{t('Required')}</Text>
-                </View>
+            {/* Group 1: Single cohesive flat composer surface (Title + hairline + borderless Description) */}
+            <View style={styles.surfaceGroup}>
+              <View style={styles.titleBlock}>
+                {textField('title', 'Title', 'Short summary of the issue', 200, false, true)}
               </View>
-
-              {textField('title', 'Title', 'Briefly describe the issue', 200)}
-              {textField(
-                'description',
-                'Description',
-                'What happened, what you expected, and any helpful steps?',
-                8000,
-                true,
-                true,
-              )}
+              <View style={styles.insetRule} />
+              <View style={styles.descriptionBlock}>
+                {textField(
+                  'description',
+                  'Description',
+                  'What happened, what you expected, and any steps to reproduce?',
+                  8000,
+                  true,
+                  true,
+                )}
+              </View>
             </View>
 
-            {/* Card 2: Attachments (Screenshots & Log Files with Privacy Review) */}
-            <View style={styles.sectionDivider}>
-              <View style={styles.sectionHeading}>
-                <Text style={styles.sectionOverline}>{t('Attachments')}</Text>
-                <View style={styles.sectionBadge}>
-                  <Text style={styles.sectionBadgeText}>
-                    {t('Optional')} · {files.length}/{maxAttachments}
-                  </Text>
-                </View>
+            {/* Group 2: Flat native Attachments surface (zero inner double-border or dashed web box) */}
+            <View style={styles.surfaceGroup}>
+              <View style={styles.attachmentsHeader}>
+                <Text style={styles.sectionHeadingTitle} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+                  {t('Attachments')}
+                </Text>
+                <Text style={styles.sectionCountText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}>
+                  {files.length} / {maxAttachments}
+                </Text>
               </View>
 
               {files.length > 0 ? (
                 <View style={styles.fileList}>
                   {files.map((file, index) => (
-                    <View key={`${file.uri}-${index}`} style={styles.file}>
+                    <View
+                      key={`${file.uri}-${index}`}
+                      style={[styles.file, index === files.length - 1 && styles.fileLast]}
+                    >
                       {file.mimeType.startsWith('image/') ? (
                         <Image source={{ uri: file.uri }} style={styles.fileThumb} resizeMode="cover" />
+                      ) : file.mimeType.startsWith('video/') ? (
+                        <View style={styles.fileIconTile}>
+                          <Ionicons name="videocam-outline" size={19} color={styles.accentGlyph.color} />
+                        </View>
                       ) : (
                         <View style={styles.fileIconTile}>
-                          <Ionicons name="document-text-outline" size={20} color={styles.accentGlyph.color} />
+                          <Ionicons name="document-text-outline" size={18} color={styles.accentGlyph.color} />
                         </View>
                       )}
 
@@ -963,17 +1122,10 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
                         </Text>
                         <View style={styles.fileMetaRow}>
                           <Text style={styles.fileSize}>{formatAttachmentSize(file.size)}</Text>
-                          {file.reviewed ? (
-                            <View style={styles.reviewPillOk}>
-                              <Ionicons name="checkmark-circle" size={12} color={styles.positive.color} />
-                              <Text style={styles.reviewPillOkText}>{t('Reviewed')}</Text>
-                            </View>
-                          ) : (
-                            <View style={styles.reviewPillPending}>
-                              <Ionicons name="eye-outline" size={12} color={styles.warning.color} />
-                              <Text style={styles.reviewPillPendingText}>{t('Review required')}</Text>
-                            </View>
-                          )}
+                          <Text style={styles.fileMetaDot}>·</Text>
+                          <Text style={file.reviewed ? styles.fileStatusOk : styles.fileStatusPending}>
+                            {t(file.reviewed ? 'Reviewed' : 'Tap to review')}
+                          </Text>
                         </View>
                       </FastPressable>
 
@@ -994,36 +1146,74 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
                 </View>
               ) : null}
 
+              <View style={styles.insetRule} />
+
+              <FastPressable
+                disabled={attachDisabled}
+                onPress={() => void chooseMedia()}
+                style={({ pressed }) => [
+                  styles.attachRow,
+                  pressed && styles.attachRowPressed,
+                  attachDisabled && styles.attachRowDisabled,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={t('Choose screenshots or video')}
+              >
+                <View style={styles.attachLeadTile}>
+                  {picking && pickingSource === 'media' ? (
+                    <ActivityIndicator size="small" color={styles.help.color} />
+                  ) : (
+                    <Ionicons name="images-outline" size={19} color={styles.help.color} />
+                  )}
+                </View>
+                <View style={styles.flex}>
+                  <Text style={styles.attachTitle} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+                    {t('Choose screenshots or video')}
+                  </Text>
+                  <Text style={styles.attachSubtitle} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+                    {files.length >= maxAttachments
+                      ? t(`Maximum ${maxAttachments} attachments reached`)
+                      : `${t('Photo gallery')} · PNG, JPG, MP4 (${maxFileMb} MB max)`}
+                  </Text>
+                </View>
+                <Ionicons name="add" size={20} color={styles.help.color} />
+              </FastPressable>
+
+              <View style={styles.insetRule} />
+
               <FastPressable
                 disabled={attachDisabled}
                 onPress={() => void chooseFiles()}
                 style={({ pressed }) => [
-                  styles.attachDropzone,
-                  pressed && styles.attachDropzonePressed,
-                  attachDisabled && styles.disabled,
+                  styles.attachRow,
+                  pressed && styles.attachRowPressed,
+                  attachDisabled && styles.attachRowDisabled,
                 ]}
                 accessibilityRole="button"
+                accessibilityLabel={t('Choose PDF or files')}
               >
-                <View style={styles.attachIconCircle}>
-                  {picking ? (
-                    <ActivityIndicator size="small" color={styles.accentGlyph.color} />
+                <View style={styles.attachLeadTile}>
+                  {picking && pickingSource === 'files' ? (
+                    <ActivityIndicator size="small" color={styles.help.color} />
                   ) : (
-                    <Ionicons name="cloud-upload-outline" size={20} color={styles.accentGlyph.color} />
+                    <Ionicons name="document-attach-outline" size={19} color={styles.help.color} />
                   )}
                 </View>
                 <View style={styles.flex}>
-                  <Text style={styles.attachTitle}>{t('Upload files')}</Text>
-                  <Text style={styles.attachSubtitle}>
+                  <Text style={styles.attachTitle} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+                    {t('Choose PDF or files')}
+                  </Text>
+                  <Text style={styles.attachSubtitle} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
                     {files.length >= maxAttachments
                       ? t(`Maximum ${maxAttachments} attachments reached`)
-                      : `PNG, JPG, WebP, TXT · ${maxFileMb} MB max`}
+                      : `PNG, JPG, MP4, PDF (${maxFileMb} MB max)`}
                   </Text>
                 </View>
-                <Ionicons name="add" size={20} color={styles.accentGlyph.color} />
+                <Ionicons name="add" size={20} color={styles.help.color} />
               </FastPressable>
 
               {errors.attachments ? (
-                <View style={styles.errorInlineRow}>
+                <View style={styles.attachErrorWrap}>
                   <Ionicons name="alert-circle-outline" size={14} color={styles.error.color} />
                   <Text style={styles.error}>{t(errors.attachments)}</Text>
                 </View>
@@ -1047,7 +1237,7 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
                 ) : null}
               </View>
             ) : null}
-            {/* Inline submit action directly below form cards (no empty gap above button) */}
+            {/* Inline submit action directly after Attachments */}
             <View style={styles.submitSection}>
               {submitting ? (
                 <View style={styles.uploadProgressCard}>
@@ -1071,22 +1261,23 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
               ) : null}
 
               <FastPressable
-                disabled={blocked}
+                disabled={!canSubmit}
                 onPress={confirmSubmit}
-                style={({ pressed }) => [styles.send, pressed && styles.sendPressed, blocked && styles.disabled]}
+                style={({ pressed }) => [
+                  styles.send,
+                  canSubmit ? styles.sendEnabled : styles.sendDisabled,
+                  canSubmit && pressed && styles.sendPressed,
+                ]}
                 accessibilityRole="button"
-                accessibilityState={{ disabled: blocked, busy: submitting }}
+                accessibilityState={{ disabled: !canSubmit, busy: submitting }}
               >
                 {submitting ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Ionicons
-                    name={failure?.kind === 'uncertain' ? 'refresh-outline' : 'paper-plane-outline'}
-                    size={18}
-                    color="#FFFFFF"
-                  />
-                )}
-                <Text style={styles.sendText}>
+                ) : null}
+                <Text
+                  style={[styles.sendText, !canSubmit && styles.sendTextDisabled]}
+                  maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}
+                >
                   {t(submitting ? 'Sending report...' : failure?.kind === 'uncertain' ? 'Retry report' : 'Submit report')}
                 </Text>
               </FastPressable>

@@ -126,23 +126,29 @@ test('Custom accepts dates in reverse order and preserves both dates in one upda
   assert.equal(filter.backCount(), 1);
 });
 
-// History must reload its three lists each time loading becomes active again (after the tab is
-// shown, or the app comes back to the foreground), and only then.
-test('History refetches after deferred focus activation and after foreground resume', () => {
+// History reloads its three lists when loading becomes active again (after the tab is shown, or
+// the app comes back to the foreground) only if the stale gate says the data may be out of date.
+// Fresh cached data within its staleTime is served as-is, so tab hopping does not force a
+// bypass-staleTime refetch of every endpoint.
+test('History refetches on focus activation only when the stale gate allows it', () => {
   const source = readFileSync(resolve(process.cwd(), 'src/features/history/HistoryScreen.tsx'), 'utf8');
 
   // Cut the reload code out of the History screen source.
   const effect = source.slice(source.indexOf('  const wasFocusedRef ='), source.indexOf('  const accountLoginStr ='));
   assert.ok(effect.includes('useEffect'));
+  assert.ok(effect.includes('historyFocusRefetchGateRef.current.shouldRefetch()'));
   const ref = { current: false };
   const refreshes = { positions: 0, deals: 0, orders: 0 };
 
   // Play a sequence of redraws: hidden, shown but not yet active, active twice, inactive (app in
   // background), active again. Two of these are "became active", so each list must reload exactly
   // twice when an Orders-displaying tab is active, while Positions/Deals tabs skip orders scans.
+  // The gate is stubbed open here: stale / never-loaded / errored data must refetch.
+  const staleGate = { current: { shouldRefetch: () => true } };
   for (const [focused, active] of [[false, false], [true, false], [true, true], [true, true], [true, false], [true, true]]) {
     runInNewContext(effect, {
       isScreenFocused: focused, historyDataActive: active, ordersTabActive: true,
+      historyFocusRefetchGateRef: staleGate,
       useRef: () => ref, useEffect: (callback: () => void) => callback(),
       refetchPositionHistory: () => { refreshes.positions++; },
       refetchDeals: () => { refreshes.deals++; },
@@ -152,11 +158,28 @@ test('History refetches after deferred focus activation and after foreground res
 
   assert.deepEqual(refreshes, { positions: 2, deals: 2, orders: 2 });
 
+  // Gate closed (data still fresh within staleTime): focus activation reloads nothing.
+  const freshGate = { current: { shouldRefetch: () => false } };
+  const freshRef = { current: false };
+  const freshRefreshes = { positions: 0, deals: 0, orders: 0 };
+  for (const [focused, active] of [[false, false], [true, true], [true, false], [true, true]]) {
+    runInNewContext(effect, {
+      isScreenFocused: focused, historyDataActive: active, ordersTabActive: true,
+      historyFocusRefetchGateRef: freshGate,
+      useRef: () => freshRef, useEffect: (callback: () => void) => callback(),
+      refetchPositionHistory: () => { freshRefreshes.positions++; },
+      refetchDeals: () => { freshRefreshes.deals++; },
+      refetchOrders: () => { freshRefreshes.orders++; },
+    });
+  }
+  assert.deepEqual(freshRefreshes, { positions: 0, deals: 0, orders: 0 });
+
   const positionsTabRef = { current: false };
   const positionsTabRefreshes = { positions: 0, deals: 0, orders: 0 };
   for (const [focused, active] of [[false, false], [true, true]]) {
     runInNewContext(effect, {
       isScreenFocused: focused, historyDataActive: active, ordersTabActive: false,
+      historyFocusRefetchGateRef: staleGate,
       useRef: () => positionsTabRef, useEffect: (callback: () => void) => callback(),
       refetchPositionHistory: () => { positionsTabRefreshes.positions++; },
       refetchDeals: () => { positionsTabRefreshes.deals++; },

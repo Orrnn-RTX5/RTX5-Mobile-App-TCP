@@ -62,10 +62,17 @@ export async function selectGuestBroker(record: ValidatedBrokerServer) {
   // `selectGuestBrokerById` call becomes stale.
   const currentSelection = ++selection;
 
-  // Wait (bounded) for the binary TCP client to retarget before exposing
-  // the new public context, so the first instruments, quotes, and feed
-  // requests never race the bridge teardown and redial.
-  if (typeof switchTcpBroker === 'function') {
+  const preferences = useUserPreferences.getState();
+  const isGuestSession = !preferences.isLoggedIn && !captureActiveBrokerSession();
+
+  // Wait (bounded) for the binary TCP client to retarget ONLY for signed-out
+  // guests whose quotes/instruments immediately query the loopback bridge once
+  // PublicBrokerContext changes. When the user is already signed in (e.g. tapping
+  // a broker in Accounts -> + -> Brokers to open the Login/Demo form), switching
+  // the live TCP bridge here stalls opening the screen by up to 1500ms and tears
+  // down the active account's encrypted TCP sessions before they even submit
+  // (`authenticateGuest` switches the TCP bridge right before login/demo submit).
+  if (isGuestSession && typeof switchTcpBroker === 'function') {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = controller && typeof setTimeout === 'function'
       ? setTimeout(() => { try { controller.abort(); } catch { /* ignore abort errors */ } }, 1500)
@@ -88,10 +95,10 @@ export async function selectGuestBroker(record: ValidatedBrokerServer) {
   setPublicBrokerContext(record);
 
   // If no user session is active in preferences or memory, reset guest quote symbols and persist the selected broker in UI preferences.
-  const preferences = useUserPreferences.getState();
-  if (!preferences.isLoggedIn && !captureActiveBrokerSession()) {
-    preferences.setQuoteSymbols([]); preferences.setHasSetInitialSymbols(false);
-    preferences.setBrokerConnection(record.broker_id, '', record.logo_url ?? '');
+  const latestPreferences = useUserPreferences.getState();
+  if (!latestPreferences.isLoggedIn && !captureActiveBrokerSession()) {
+    latestPreferences.setQuoteSymbols([]); latestPreferences.setHasSetInitialSymbols(false);
+    latestPreferences.setBrokerConnection(record.broker_id, '', record.logo_url ?? '');
   }
 
   // Return `true` to indicate the broker selection succeeded.

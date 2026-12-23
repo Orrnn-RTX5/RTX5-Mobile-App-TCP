@@ -339,6 +339,8 @@ test('tab selection updates only the incoming/outgoing chrome and never repeats 
   // Evaluate `applyNativeVisualRouteNow` from `FastTabNavigator.tsx`.
   const scene = evaluate(fragment(navigator, 'const applyNativeVisualRouteNow = useCallback', '  const previousFocusedRouteKeyRef') + '\napplyNativeVisualRouteNow;', {
     nativeVisualRouteRef: { current: 'quotes' }, styles: {},
+    routesRef: { current: FAST_TAB_ROUTE_NAMES.map(route => ({ name: route, key: `${route}-key` })) },
+    committedRouteKeysRef: { current: new Set(FAST_TAB_ROUTE_NAMES.map(route => `${route}-key`)) },
     layerRefs: { current: Object.fromEntries(FAST_TAB_ROUTE_NAMES.map(route => [route, { setNativeProps() { sceneWrites.push(route); } }])) },
     useCallback: (callback: unknown) => callback,
   }) as (routeName: FastTabRouteName) => void;

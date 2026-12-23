@@ -17,9 +17,11 @@ const BRIDGE_ANDROID_V4_MARKER = 'rtx5-binary-tcp-bridge-v4';
 const BRIDGE_ANDROID_V5_MARKER = 'rtx5-binary-tcp-bridge-v5';
 const BRIDGE_ANDROID_V6_MARKER = 'rtx5-binary-tcp-bridge-v6';
 const BRIDGE_ANDROID_V7_MARKER = 'rtx5-binary-tcp-bridge-v7';
+const BRIDGE_ANDROID_V8_MARKER = 'rtx5-binary-tcp-bridge-v8';
 const DEVICE_AUDIO_PACKAGE_MARKER = 'Rtx5DeviceAudioPackage()';
 const WEBVIEW_LIFECYCLE_MARKER = 'rtx5-webview-lifecycle';
 const WEBVIEW_LIFECYCLE_V2_MARKER = 'rtx5-webview-lifecycle-v2';
+const WEBVIEW_LIFECYCLE_V3_MARKER = 'rtx5-webview-lifecycle-v3';
 const DEFAULT_ANDROID_ARCHITECTURES = 'arm64-v8a,armeabi-v7a';
 const SUPPORTED_ANDROID_ABIS = new Set(['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86']);
 
@@ -45,9 +47,12 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.view.View
 import android.view.Window
 import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -70,9 +75,13 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 class Rtx5DeviceAudioModule(private val reactContext: ReactApplicationContext) :
-  ReactContextBaseJavaModule(reactContext) {
+  ReactContextBaseJavaModule(reactContext), LifecycleEventListener {
 
+  // RTX5-DEVICE-AUDIO-LIFECYCLE-V2
   private var receiverRegistered = false
+  private var receiverThread: HandlerThread? = null
+  private var receiverHandler: Handler? = null
+  private var lifecycleListenerRegistered = false
   @Volatile private var cachedSilent: Boolean = false
   @Volatile private var cachedRingerLabel: String = "normal"
   @Volatile private var cachedDndSilenced: Boolean = false
@@ -109,6 +118,12 @@ class Rtx5DeviceAudioModule(private val reactContext: ReactApplicationContext) :
 
   override fun initialize() {
     super.initialize()
+    try {
+      reactContext.addLifecycleEventListener(this)
+      lifecycleListenerRegistered = true
+    } catch (_: Throwable) {
+      lifecycleListenerRegistered = false
+    }
     registerAudioReceivers()
     registerExtraWindowListener()
     try {
@@ -118,13 +133,50 @@ class Rtx5DeviceAudioModule(private val reactContext: ReactApplicationContext) :
   }
 
   override fun invalidate() {
+    if (lifecycleListenerRegistered) {
+      try {
+        reactContext.removeLifecycleEventListener(this)
+      } catch (_: Throwable) {
+      } finally {
+        lifecycleListenerRegistered = false
+      }
+    }
     unregisterExtraWindowListener()
     unregisterAudioReceivers()
+    try {
+      receiverThread?.quitSafely()
+      receiverThread = null
+      receiverHandler = null
+    } catch (_: Throwable) {
+      receiverThread = null
+      receiverHandler = null
+    }
     try {
       audioExecutor.execute { releaseTrackPool() }
     } catch (_: Throwable) {
     }
     super.invalidate()
+  }
+
+  override fun onHostResume() {
+    registerAudioReceivers()
+    try {
+      audioExecutor.execute {
+        try {
+          updateCachedAudioState()
+        } catch (_: Throwable) {
+        }
+      }
+    } catch (_: Throwable) {
+    }
+  }
+
+  override fun onHostPause() {
+    unregisterAudioReceivers()
+  }
+
+  override fun onHostDestroy() {
+    unregisterAudioReceivers()
   }
 
   private fun registerExtraWindowListener() {
@@ -147,9 +199,29 @@ class Rtx5DeviceAudioModule(private val reactContext: ReactApplicationContext) :
     }
   }
 
+  // Lazily starts the dedicated background receiver thread so audio broadcasts
+  // are never delivered on the Main Looper.
+  private fun ensureReceiverHandler(): Handler? {
+    try {
+      val existingHandler = receiverHandler
+      if (existingHandler != null) {
+        return existingHandler
+      }
+      val thread = HandlerThread("Rtx5DeviceAudioReceiver")
+      thread.start()
+      val createdHandler = Handler(thread.looper)
+      receiverThread = thread
+      receiverHandler = createdHandler
+      return createdHandler
+    } catch (_: Throwable) {
+      return null
+    }
+  }
+
   private fun registerAudioReceivers() {
     if (receiverRegistered) return
     try {
+      val handler = ensureReceiverHandler() ?: return
       val filter = IntentFilter().apply {
         addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
         addAction("android.media.VOLUME_CHANGED_ACTION")
@@ -158,10 +230,9 @@ class Rtx5DeviceAudioModule(private val reactContext: ReactApplicationContext) :
         }
       }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        reactContext.registerReceiver(audioStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        reactContext.registerReceiver(audioStateReceiver, filter, null, handler, Context.RECEIVER_NOT_EXPORTED)
       } else {
-        @Suppress("DEPRECATION")
-        reactContext.registerReceiver(audioStateReceiver, filter)
+        reactContext.registerReceiver(audioStateReceiver, filter, null, handler)
       }
       receiverRegistered = true
     } catch (_: Throwable) {
@@ -571,7 +642,7 @@ class Rtx5BridgeCapabilitiesModule(private val reactContext: ReactApplicationCon
   override fun getName(): String = "Rtx5BridgeCapabilities"
 
   override fun getConstants(): MutableMap<String, Any> {
-    val constants = HashMap<String, Any>(4)
+    val constants = HashMap<String, Any>(5)
     var physicalMemoryBytes = 0.0
     var isLowRamDevice = false
     try {
@@ -597,6 +668,7 @@ class Rtx5BridgeCapabilitiesModule(private val reactContext: ReactApplicationCon
     constants["isLowRamDevice"] = isLowRamDevice
     constants["maxHeapBytes"] = maxHeapBytes
     constants["bridgeContractVersion"] = 2
+    constants["workletsTeardownSafe"] = true
     return constants
   }
 }
@@ -1015,12 +1087,13 @@ function withBridgeMainApplicationLauncher(config) {
         `$1\n          add(${DEVICE_AUDIO_PACKAGE_MARKER})`,
       );
     }
-    if (contents.includes(BRIDGE_ANDROID_V7_MARKER)) {
+    if (contents.includes(BRIDGE_ANDROID_V8_MARKER)) {
       modConfig.modResults.contents = contents;
       return modConfig;
     }
 
     if (
+      contents.includes(BRIDGE_ANDROID_V7_MARKER) ||
       contents.includes(BRIDGE_ANDROID_V6_MARKER) ||
       contents.includes(BRIDGE_ANDROID_V5_MARKER) ||
       contents.includes(BRIDGE_ANDROID_V4_MARKER) ||
@@ -1056,11 +1129,12 @@ function withBridgeMainApplicationLauncher(config) {
   @Volatile private var lastActivityStoppedAtMs = 0L
   @Volatile private var lastAndroidNetworkHandle = -1L
   @Volatile private var lastAndroidNetworkChangeAtMs = 0L
+  private val lastJsMemoryWarningAtMs = java.util.concurrent.atomic.AtomicLong(0L)
   @Volatile private var rtx5SharedOkHttpClient: okhttp3.OkHttpClient? = null
   private val rtx5OkHttpLock = Any()
 
   private fun startRtx5BinaryTcpBridge() {
-    // ${BRIDGE_ANDROID_V7_MARKER}
+    // ${BRIDGE_ANDROID_V8_MARKER}
     // Load librtx5tcp.so and launch its in-process loopback listener off the
     // Android Main UI Thread so Application.onCreate() never stalls cold start
     // (legacy v1/v2 builds blocked the main thread up to 1,200ms).
@@ -1194,6 +1268,17 @@ function withBridgeMainApplicationLauncher(config) {
 
   private fun emitJsMemoryWarning() {
     if (!rtx5HasStartedActivity) return
+    // rtx5-binary-tcp-bridge-v8: at most one JS memoryWarning per 15s.
+    // onTrimMemory/onLowMemory can repeat in bursts while the system is
+    // under pressure; each emit wakes JS-side trim subscribers, so an
+    // unthrottled burst stampedes Hermes GC. The AtomicLong CAS makes the
+    // check-and-stamp atomic across the main/background callers.
+    val nowMs = android.os.SystemClock.elapsedRealtime()
+    while (true) {
+      val lastEmitMs = lastJsMemoryWarningAtMs.get()
+      if (lastEmitMs != 0L && nowMs - lastEmitMs < 15_000L) return
+      if (lastJsMemoryWarningAtMs.compareAndSet(lastEmitMs, nowMs)) break
+    }
     try {
       val reactContext = reactHost.currentReactContext ?: return
       if (reactContext.hasActiveReactInstance()) {
@@ -1214,8 +1299,12 @@ function withBridgeMainApplicationLauncher(config) {
         }
       }
     }
+    // rtx5-binary-tcp-bridge-v8: JS memoryWarning fires only at
+    // TRIM_MEMORY_RUNNING_CRITICAL (15) / TRIM_MEMORY_COMPLETE (80) under
+    // the 15s rate limit in emitJsMemoryWarning(). RUNNING_LOW (10) no
+    // longer wakes JS (the Go trim above still runs), and BACKGROUND (40)
+    // stays excluded from the JS emit entirely.
     val isTrueMemoryPressure =
-      level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
       level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
       level == android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
     if (isTrueMemoryPressure) {
@@ -1281,10 +1370,13 @@ function withBridgeMainApplicationLauncher(config) {
 function withBridgeMainActivityWebViewLifecycle(config) {
   return withMainActivity(config, modConfig => {
     let contents = modConfig.modResults.contents;
-    if (contents.includes(WEBVIEW_LIFECYCLE_V2_MARKER)) {
+    if (contents.includes(WEBVIEW_LIFECYCLE_V3_MARKER)) {
       return modConfig;
     }
 
+    // v1 and v2 blocks are stripped below and replaced with v3 in place.
+    // The v1 marker is a prefix of the v2 marker text, so the legacy slice
+    // starting at '// ' + WEBVIEW_LIFECYCLE_MARKER also matches a v2 block.
     if (contents.includes(WEBVIEW_LIFECYCLE_MARKER)) {
       const legacyMarkerIdx = contents.indexOf('// ' + WEBVIEW_LIFECYCLE_MARKER);
       const legacyLastBrace = contents.lastIndexOf('}');
@@ -1301,7 +1393,9 @@ function withBridgeMainActivityWebViewLifecycle(config) {
     }
 
     const webViewLifecycleMethods = `
-  // ${WEBVIEW_LIFECYCLE_V2_MARKER}
+  // ${WEBVIEW_LIFECYCLE_V3_MARKER}
+  private val rtx5CachedWebViews = java.util.ArrayList<java.lang.ref.WeakReference<android.webkit.WebView>>(4)
+
   private fun applyAndroid12ScrollCaptureExclusion(view: android.view.View?) {
     if (view == null) return
     if (android.os.Build.VERSION.SDK_INT == android.os.Build.VERSION_CODES.S || android.os.Build.VERSION.SDK_INT == android.os.Build.VERSION_CODES.S_V2) {
@@ -1319,31 +1413,55 @@ function withBridgeMainActivityWebViewLifecycle(config) {
     }
   }
 
-  private fun setWebViewsPaused(root: android.view.View?, paused: Boolean) {
+  // Discover attached WebViews into the cache. This O(decorView-tree) walk
+  // runs only on resume (foreground), never inside onPause().
+  private fun collectAttachedWebViews(
+    root: android.view.View?,
+    out: java.util.ArrayList<java.lang.ref.WeakReference<android.webkit.WebView>>,
+  ) {
     if (root == null) return
     if (root is android.webkit.WebView) {
-      if (!root.isAttachedToWindow) return
-      if (root.windowToken == null) return
-      try { if (paused) root.onPause() else root.onResume() } catch (_: Throwable) {}
+      if (root.isAttachedToWindow) {
+        out.add(java.lang.ref.WeakReference(root))
+      }
       return
     }
     if (root is android.view.ViewGroup) {
       for (i in 0 until root.childCount) {
-        setWebViewsPaused(root.getChildAt(i), paused)
+        collectAttachedWebViews(root.getChildAt(i), out)
       }
+    }
+  }
+
+  // Pause/resume ONLY the cached WebViews: O(k), k <= cache size, no
+  // decorView walk. Null/detached entries are pruned in place.
+  private fun setCachedWebViewsPaused(paused: Boolean) {
+    for (i in rtx5CachedWebViews.size - 1 downTo 0) {
+      val webView = rtx5CachedWebViews[i].get()
+      if (webView == null || !webView.isAttachedToWindow) {
+        rtx5CachedWebViews.removeAt(i)
+        continue
+      }
+      if (webView.windowToken == null) continue
+      try { if (paused) webView.onPause() else webView.onResume() } catch (_: Throwable) {}
     }
   }
 
   override fun onPause() {
     super.onPause()
     if (!isChangingConfigurations) {
-      setWebViewsPaused(window?.decorView, true)
+      // Deliberately no view-tree traversal here: onPause must stay O(k)
+      // over the resume-populated cache (empty on a cold launch that is
+      // backgrounded before resume finished, which is then a no-op).
+      setCachedWebViewsPaused(true)
     }
   }
 
   override fun onResume() {
     super.onResume()
-    setWebViewsPaused(window?.decorView, false)
+    rtx5CachedWebViews.clear()
+    collectAttachedWebViews(window?.decorView, rtx5CachedWebViews)
+    setCachedWebViewsPaused(false)
   }
 `;
 
@@ -1595,6 +1713,7 @@ function withIosBinaryTcpBridge(config) {
         'static BOOL gRtx5SentryInternalStartOptionsGuarded = NO;',
         'static BOOL gRtx5SentryInternalInstallIntegrationsGuarded = NO;',
         'static Class gRtx5SwizzledSentryCls = Nil;',
+        'static BOOL gRtx5SentrySigpipeGuardComplete = NO;',
         '',
         'typedef NSURLSessionConfiguration * _Nullable (^Rtx5URLSessionConfigProvider)(void);',
         'typedef void (*Rtx5SetRCTSessionProviderFn)(Rtx5URLSessionConfigProvider);',
@@ -1697,6 +1816,7 @@ function withIosBinaryTcpBridge(config) {
         '                    usingBlock:^(__unused NSNotification *note) {',
         '      signal(SIGPIPE, SIG_IGN);',
         '      rtx5IgnoreSigpipe();',
+        '      [self installSentrySigpipeGuard];',
         '    }];',
         '  }',
         '}',
@@ -2010,6 +2130,11 @@ function withIosBinaryTcpBridge(config) {
         '      }',
         '    }',
         '    [self installSentryInternalSigpipeGuard];',
+        '    // Track completeness: RNSentry ships either reject: or rejecter: depending on',
+        '    // version, and SentrySDK exposes at least one start selector alongside',
+        '    // SentrySDKInternal. If classes were not loaded yet at +load, this stays NO',
+        '    // and foreground/scene activation retries install safely via per-selector latches.',
+        '    gRtx5SentrySigpipeGuardComplete = gRtx5SwizzledSentryCls != Nil && (gRtx5SentryOptionsGuarded || gRtx5SentryConfigureGuarded || gRtx5SentryOptionsObjectGuarded) && (gRtx5RNSentryInitGuarded || gRtx5RNSentryInitRejecterGuarded) && (gRtx5SentryInternalStartOptionsGuarded || gRtx5SentryInternalInstallIntegrationsGuarded);',
         '  }',
         '}',
         '',
@@ -2257,6 +2382,7 @@ function withIosBinaryTcpBridge(config) {
         '+ (void)handleForegroundResume {',
         '  signal(SIGPIPE, SIG_IGN);',
         '  rtx5IgnoreSigpipe();',
+        '  [self installSentrySigpipeGuard];',
         '  BOOL didColdStart = [self startBridgeOnceIfNeeded];',
         '  if (!didColdStart) {',
         '    [self configureAmbientAudioSessionAsync];',
@@ -2289,6 +2415,7 @@ function withIosBinaryTcpBridge(config) {
         '    @"sigpipeGuard": @YES,',
         '    @"backgroundSuspend": @YES,',
         '    @"bridgeContractVersion": @2,',
+        '    @"workletsTeardownSafe": @YES,',
         '    @"physicalMemoryBytes": @((double)[NSProcessInfo processInfo].physicalMemory),',
         '  };',
         '}',

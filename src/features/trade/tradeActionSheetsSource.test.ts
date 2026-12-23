@@ -88,7 +88,7 @@ test('trade position swipe drawer stays visible on iOS', () => {
   const rowSource = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
 
   assert.match(tradeScreenSource, /import \{ Alert, Animated, Text, View, FlatList, Platform \} from 'react-native'/);
-  assert.match(tradeScreenSource, /removeClippedSubviews=\{Platform\.OS === 'android'\}/);
+  assert.match(tradeScreenSource, /removeClippedSubviews=\{false\}/);
   assert.match(rowSource, /const TRADE_ROW_SWIPE_ACTIVE_OFFSET_X: \[number, number\] = \[-14, 14\]/);
   assert.match(rowSource, /const TRADE_ROW_SWIPE_FAIL_OFFSET_Y: \[number, number\] = \[-12, 12\]/);
   assert.match(rowSource, /const TRADE_ROW_SWIPE_OPEN_VELOCITY_X = Platform\.OS === 'ios' \? -360 : -500/);
@@ -147,7 +147,7 @@ test('trade rows and summary use direct live websocket quote listeners', () => {
   assert.doesNotMatch(summaryHeaderSource, /liveQuotes: Record<string, Partial<QuoteItem> \| undefined>/);
 });
 
-test('trade expanded position row shows Modify Position, OPEN, Swap, and Ticket without Limits, SL / TP, Point size, or Leverage', () => {
+test('trade expanded position row shows OPEN, Ticket, Swap, and Commission without inline Modify Position, Limits, SL / TP, Point size, or Leverage', () => {
   const tradeScreenSource = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
   const rowSource = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
   const expandedStart = rowSource.indexOf('{expanded && (');
@@ -162,18 +162,17 @@ test('trade expanded position row shows Modify Position, OPEN, Swap, and Ticket 
   assert.doesNotMatch(tradeScreenSource, /accountLeverage=\{accountLeverage\}/);
   assert.doesNotMatch(rowSource, /useInstrumentMeta|accountLeverage|formatPointSize|resolveTradePositionPointValue|formatTradeLeverage/);
 
-  assert.doesNotMatch(expandedSource, />Limits<\/Text>|SL\s*\/\s*TP/);
-  assert.match(expandedSource, /Modify Position/);
+  assert.doesNotMatch(expandedSource, />Limits<\/Text>|SL\s*\/\s*TP|Modify Position/);
   assert.match(expandedSource, />OPEN<\/Text>[\s\S]*formatBackendPrice\(item\.openPrice\)/);
-  assert.match(expandedSource, />Swap<\/Text>[\s\S]*item\.swap\.toFixed\(2\)/);
   assert.match(expandedSource, />Ticket<\/Text>[\s\S]*#\{item\.id\}/);
+  assert.match(expandedSource, />Swap<\/Text>[\s\S]*item\.swap\.toFixed\(2\)/);
+  assert.match(expandedSource, />Commission<\/Text>[\s\S]*item\.commission/);
   assert.doesNotMatch(expandedSource, />Point size<\/Text>|>Leverage<\/Text>|pointText|leverageText/);
 
-  // The Modify Position pill is the single intentional tap target, and it must fire on
-  // press RELEASE (never touch-down) so the row's swipe pan can cancel it when
-  // a swipe starts on the pill. Everything else stays static metadata.
+  // Expanded metadata grid stays purely informational while Modify Position lives in the
+  // Trade top bar (icon before "+"), swipe drawer, long-press menu, and double-tap.
   const expandedPressHandlers = expandedSource.match(/onPress(?:In)?=\{[^}]+\}/g) ?? [];
-  assert.deepEqual(expandedPressHandlers, ['onPress={navigateToModifyPosition}']);
+  assert.deepEqual(expandedPressHandlers, []);
   assert.doesNotMatch(expandedSource, /ActionSheet|Select/);
 });
 

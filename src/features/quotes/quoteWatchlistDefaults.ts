@@ -155,6 +155,131 @@ export const resolveQuoteFeedSymbols = (
 };
 
 /**
+ * Builds the set of verbatim watchlist keys for a list of symbols.
+ *
+ * Keys use `normalizeQuoteSymbolKey`, which upper-cases and removes slashes
+ * and spaces but keeps every other character. Hyphenated broker variants such
+ * as `NATGAS-F` and `SILVER-PERP` therefore stay distinct from `NATGAS` and
+ * `SILVER`, matching the store's verbatim identity check in `addQuoteSymbol`.
+ */
+export const buildVerbatimWatchlistKeySet = (
+  symbols: readonly string[] = [],
+): Set<string> => {
+  const keys = new Set<string>();
+  for (const symbol of symbols) {
+    const key = normalizeQuoteSymbolKey(symbol);
+    if (key) {
+      keys.add(key);
+    }
+  }
+  return keys;
+};
+
+/**
+ * True when `symbol` is already in the watchlist under its verbatim key, so
+ * the Add Symbol picker shows distinct hyphenated broker symbols correctly.
+ */
+export const isSymbolInVerbatimWatchlist = (
+  symbol: string,
+  watchlistKeys: ReadonlySet<string>,
+): boolean => watchlistKeys.has(normalizeQuoteSymbolKey(symbol));
+
+/**
+ * Builds the protection key set for watchlist reconciliation: symbols the
+ * server has confirmed plus symbols the user explicitly added this session.
+ * Protected symbols must survive catalog repairs even when the broker
+ * catalog is partial or spells a variant differently.
+ */
+export const getWatchlistProtectionKeys = (
+  serverSymbols: readonly string[] = [],
+  sessionAddedSymbols: readonly string[] = [],
+): Set<string> => {
+  const keys = buildVerbatimWatchlistKeySet(serverSymbols);
+  buildVerbatimWatchlistKeySet(sessionAddedSymbols).forEach((key) => keys.add(key));
+  return keys;
+};
+
+/**
+ * True when a watchlist is suspiciously large compared with the broker
+ * catalog - the legacy state where an old version seeded the whole catalog.
+ */
+export const isBloatedWatchlistSized = (
+  currentCount: number,
+  catalogCount: number,
+): boolean => currentCount >= Math.max(20, Math.floor(catalogCount * 0.8));
+
+/**
+ * True only when a bloated watchlist may safely be reset to the starter
+ * list. Any protected symbol (server-confirmed or explicitly added this
+ * session) blocks the reset so a user-edited list is never wiped.
+ */
+export const shouldResetBloatedWatchlist = ({
+  currentSymbols,
+  catalogSymbols,
+  protectedKeys,
+}: Readonly<{
+  currentSymbols: readonly string[];
+  catalogSymbols: readonly string[];
+  protectedKeys?: ReadonlySet<string>;
+}>): boolean => {
+  if (protectedKeys && protectedKeys.size > 0) {
+    return false;
+  }
+  return isBloatedWatchlistSized(currentSymbols.length, catalogSymbols.length);
+};
+
+/**
+ * Repairs a watchlist against the broker catalog without losing protected
+ * symbols. Symbols are first matched to the broker's exact names; a symbol
+ * is then kept when it is in the catalog or its verbatim key is protected.
+ * Order is preserved and duplicates are removed by verbatim key.
+ */
+export const reconcileWatchlistSymbols = ({
+  currentSymbols,
+  catalogSymbols,
+  protectedKeys,
+}: Readonly<{
+  currentSymbols: readonly string[];
+  catalogSymbols: readonly string[];
+  protectedKeys?: ReadonlySet<string>;
+}>): string[] => {
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  if (catalogSymbols.length === 0) {
+    for (const symbol of currentSymbols) {
+      const key = normalizeQuoteSymbolKey(symbol);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      result.push(symbol);
+    }
+    return result;
+  }
+
+  const availableSymbolsSet = new Set(catalogSymbols);
+  const resolvedSymbols = resolveQuoteFeedSymbols(currentSymbols, catalogSymbols);
+
+  resolvedSymbols.forEach((symbol, index) => {
+    const originalSymbol = currentSymbols[index] ?? symbol;
+    const key = normalizeQuoteSymbolKey(symbol);
+    const originalKey = normalizeQuoteSymbolKey(originalSymbol);
+    if (!key || seen.has(key)) return;
+
+    const inCatalog = availableSymbolsSet.has(symbol);
+    const isProtected =
+      Boolean(protectedKeys) &&
+      (protectedKeys?.has(key) === true || (originalKey.length > 0 && protectedKeys?.has(originalKey) === true));
+
+    if (inCatalog || isProtected) {
+      seen.add(key);
+      result.push(symbol);
+    }
+  });
+
+  return result;
+};
+
+/**
  * Builds the starting watchlist for a new user.
  */
 export const buildDefaultQuoteWatchlist = (availableSymbols: string[]): string[] => {

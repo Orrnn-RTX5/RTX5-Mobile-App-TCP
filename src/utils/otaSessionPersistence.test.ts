@@ -36,7 +36,7 @@ test('OTA reload quiesces sockets, flushes in-flight auth refreshes, and persist
   );
   assert.match(
     errorBoundarySource,
-    /private reloadWithTimeout = async \(\) => \{[\s\S]*?prepareForOtaReload\(\d*\)[\s\S]*?await Promise\.race\(\[\s*Updates\.reloadAsync\(\),[\s\S]*?OTA_RELOAD_TIMEOUT_MS/,
+    /private reloadWithTimeout = async \(\) => \{[\s\S]*?prepareForOtaReload\(Platform\.OS === 'android' \? 2400 : 1400\)[\s\S]*?waitForForegroundBeforeOtaReload\(\);[\s\S]*?await Promise\.race\(\[\s*runSharedOtaReload\(\(\) => Updates\.reloadAsync\(\)\),[\s\S]*?OTA_RELOAD_TIMEOUT_MS/,
   );
   assert.match(errorBoundarySource, /await this\.reloadWithTimeout\(\);/);
 

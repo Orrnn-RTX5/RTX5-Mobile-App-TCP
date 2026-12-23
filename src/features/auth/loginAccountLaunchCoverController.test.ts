@@ -343,7 +343,8 @@ test('the copy is a display-only page that is cheap to reveal', () => {
     /function releaseLaunchCoversAfterPresented\(\) \{\s*releaseDemoAccountLaunchCoverAfterPresented\(\);\s*releaseLoginAccountLaunchCoverAfterPresented\(\);\s*\}/,
   );
 
-  assert.match(host, /onShow=\{releaseLaunchCoversAfterPresented\}/);
+  assert.match(host, /onShow=\{handleModalShow\}/);
+  assert.match(host, /const handleModalShow = useCallback\(\(\) => \{\s*releaseLaunchCoversAfterPresented\(\);/);
 });
 
 test('the hidden New Account copy does not re-render inside a broker tap', () => {

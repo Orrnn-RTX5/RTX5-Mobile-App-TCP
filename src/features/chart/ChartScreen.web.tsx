@@ -54,6 +54,7 @@ import { ActivityIndicator, Alert, LayoutChangeEvent, ScrollView, Text, TextInpu
 import { LinearGradient } from 'expo-linear-gradient';
 import { ActionSheet } from '../../ui/components/ActionSheet';
 import { runCriticalTradeAction, runImmediateAction } from '../../utils/actionLatency';
+import { safeRouterNavigate, safeRouterPush } from '../../utils/navigation';
 import { hideChartConfigDestination } from './chartConfigDestinationController';
 import { showChartSettingsHost } from './chartSettingsHostController';
 import { scheduleIdleWork } from '../../utils/startupScheduler';
@@ -118,7 +119,14 @@ import {
 import { TradingSignalDetailsModal } from './TradingSignalDetailsModal';
 import { hasLiveQuoteFeedData, useMarketData } from '../../query/websocket';
 import { useExecutableQuote } from '../quotes/useExecutableQuote';
-import { resolveChartTradeQuoteAvailability } from './components/ChartTradeButtonsFeature/tradeAvailability';
+import {
+  formatChartMarketClosedReason,
+  hasOpenSellPositionForSymbol,
+  resolveChartTradeMarketClosed,
+  resolveChartTradeQuoteAvailability,
+} from './components/ChartTradeButtonsFeature/tradeAvailability';
+import { useMarketStatus } from '../../query/marketStatus';
+import { resolveChartMarketSessionPolicy } from '../../market/chartMarketSessionPolicy';
 import {
   quoteActionBlockMessage,
   recordBlockedPriceAction,
@@ -453,7 +461,7 @@ const LivePriceHeader = React.memo(({ symbol, styles, displayDecimals, priceSour
 // component so price changes only redraw these buttons. With one-click trading on, a tap places a
 // market order at once; with it off, the tap opens the order ticket screen instead.
 // Micro-component: isolated 4fps render cycle, 0 DOM depth
-const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize, createTradeReceipt, active = true }: any) => {
+const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize, createTradeReceipt, active = true, isMarketClosed: hostIsMarketClosed = false, marketClosedReason: hostMarketClosedReason }: any) => {
   // The live quote that is safe to trade on, refreshed at most about every 16 ms, plus a function
   // that reads the very latest quote at the moment of the tap.
   const {
@@ -471,10 +479,33 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
   );
 
   // Can the buttons be used right now? (A fresh price is needed.) Otherwise they are greyed out.
-  const quoteActionAvailability = resolveChartTradeQuoteAvailability({
+  const rawQuoteActionAvailability = resolveChartTradeQuoteAvailability({
     quote: liveQuote,
     isPublicDemoTradePrompt,
   });
+
+  // Confirmed market-closed state: host prop, per-symbol market status
+  // (shared cache), or a quote whose market state literally says closed.
+  const { data: symbolMarketStatus } = useMarketStatus(symbol, active, active);
+  const symbolMarketSessionPolicy = useMemo(
+    () => resolveChartMarketSessionPolicy(symbolMarketStatus),
+    [symbolMarketStatus],
+  );
+  const quoteMarketStateSaysClosed = /closed/i.test(String(liveQuote?.marketState ?? ''));
+  const marketClosed = resolveChartTradeMarketClosed({
+    isChartMarketClosed: hostIsMarketClosed || quoteMarketStateSaysClosed,
+    tradeOpen: symbolMarketSessionPolicy.tradeOpen,
+  }) || symbolMarketSessionPolicy.quotePhase === 'closed';
+  const marketClosedMessage =
+    hostMarketClosedReason ||
+    formatChartMarketClosedReason(symbol, symbolMarketSessionPolicy.sessionOpen);
+
+  // A confirmed-closed market stays tappable so the tap can show the clear
+  // Market Closed reason; the handler check above is the real guard and no
+  // order is ever fired. Everything else keeps the strict quote policy.
+  const quoteActionAvailability = marketClosed
+    ? { ...rawQuoteActionAvailability, allowed: true }
+    : rawQuoteActionAvailability;
 
   // Function that sends an order to the server, and the fixed details of both buttons.
   const placeOrder = usePlaceOrderExecutor();
@@ -500,9 +531,16 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
       return;
     }
 
+    // Market/trade session confirmed closed: never fire a doomed order (and
+    // never open the ticket for one); show the clear Market Closed reason.
+    if (marketClosed) {
+      Alert.alert('Market Closed', marketClosedMessage);
+      return;
+    }
+
     // One-click trading is off: open the order ticket screen for this symbol and side, and stop.
     if (!isOneClickTradingActive) {
-      router.navigate({
+      safeRouterNavigate(router, {
         pathname: '/trade/order-ticket',
         params: { symbol, side, origin: 'chart' },
       });
@@ -581,7 +619,7 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
       {/* Sell button (red). It reacts as soon as the finger touches it and is greyed out while
           trading is not possible. It shows the bid price. */}
       <Pressable
-        style={[styles.actionBtn, styles.actionBtnSell, !quoteActionAvailability.allowed && { opacity: 0.5 }]}
+        style={[styles.actionBtn, styles.actionBtnSell, (!quoteActionAvailability.allowed || marketClosed) && { opacity: 0.5 }]}
         disabled={!quoteActionAvailability.allowed}
         onPress={() => runCriticalTradeAction('chart.web.trade.sell', () => handleTrade('sell'))}
         activateOnPressIn
@@ -604,7 +642,7 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
 
       {/* Buy button (blue). Same behaviour; it shows the ask price. */}
       <Pressable
-        style={[styles.actionBtn, styles.actionBtnBuy, !quoteActionAvailability.allowed && { opacity: 0.5 }]}
+        style={[styles.actionBtn, styles.actionBtnBuy, (!quoteActionAvailability.allowed || marketClosed) && { opacity: 0.5 }]}
         disabled={!quoteActionAvailability.allowed}
         onPress={() => runCriticalTradeAction('chart.web.trade.buy', () => handleTrade('buy'))}
         activateOnPressIn
@@ -991,6 +1029,21 @@ export function ChartScreen() {
   const { data: chartInstrumentMeta } = useInstrumentMeta(chartSymbol, isScreenFocused);
   const chartLiveQuoteDigitsSource = (chartLiveQuote as { digitsSource?: string } | undefined)?.digitsSource;
   const hasLiveChartQuote = hasLiveQuoteFeedData(chartLiveQuote);
+
+  // Confirmed market-closed state for quick-trade gating on this symbol.
+  const { data: chartMarketStatus } = useMarketStatus(chartSymbol, isScreenFocused, isScreenFocused);
+  const chartMarketSessionPolicy = useMemo(
+    () => resolveChartMarketSessionPolicy(chartMarketStatus),
+    [chartMarketStatus],
+  );
+  const isChartMarketClosed = resolveChartTradeMarketClosed({
+    isChartMarketClosed: chartMarketSessionPolicy.quotePhase === 'closed',
+    tradeOpen: chartMarketSessionPolicy.tradeOpen,
+  });
+  const chartMarketClosedReason = formatChartMarketClosedReason(
+    chartSymbol,
+    chartMarketSessionPolicy.sessionOpen,
+  );
 
   // Open / closed state of the side menu, the timeframe list, the symbol list and the signal
   // details.
@@ -2187,6 +2240,13 @@ export function ChartScreen() {
   const positions = usePositionsState((s) => s.positions);
   const positionLinesRef = useRef<any[]>([]);
 
+  // A SELL position closes at the Ask price, so holding a SELL on this
+  // symbol always shows the Ask line even when the saved preference is off.
+  // The stored default stays `false`.
+  const hasOpenSellPositionOnChartSymbol = hasOpenSellPositionForSymbol(positions, chartSymbol);
+  const showAskPriceLineEffective =
+    chartDisplay.showAskPriceLine || hasOpenSellPositionOnChartSymbol;
+
   // Bid and ask for the overlay: live prices when there is a live feed, otherwise the last close
   // price.
   const { bid: chartBid, ask: chartAsk } = useMemo(
@@ -2253,7 +2313,7 @@ export function ChartScreen() {
 
       // Optional dashed Ask line (the buy price), when the user turned it on and a live ask
       // exists.
-      if (chartDisplay.showAskPriceLine && hasLiveChartQuote && overlayLiveAsk !== null && overlayLiveAsk > 0) {
+      if (showAskPriceLineEffective && hasLiveChartQuote && overlayLiveAsk !== null && overlayLiveAsk > 0) {
         nextPayload.priceLines = [...nextPayload.priceLines, {
           id: 'live-ask', price: overlayLiveAsk, color: RED,
           lineWidth: 1, lineStyle: 2, axisLabelVisible: false, labelPlacement: 'line', title: `ASK @ ${overlayLiveAsk}`
@@ -2290,6 +2350,7 @@ export function ChartScreen() {
       chartShowOnChart,
       chartDisplay.showTradeHistory,
       chartDisplay.showAskPriceLine,
+      showAskPriceLineEffective,
       chartTimeframe,
       chartType,
       activeTool,
@@ -2984,7 +3045,7 @@ export function ChartScreen() {
             </View>
 
             {/* Sell and Buy buttons with live prices. */}
-            <LiveTradeButtons symbol={chartSymbol} styles={styles} displayDecimals={displayDecimals} lotSize={tradeVolume} seriesRef={seriesRef} createTradeReceipt={createTradeReceipt} active={isScreenFocused} />
+            <LiveTradeButtons symbol={chartSymbol} styles={styles} displayDecimals={displayDecimals} lotSize={tradeVolume} seriesRef={seriesRef} createTradeReceipt={createTradeReceipt} active={isScreenFocused} isMarketClosed={isChartMarketClosed} marketClosedReason={chartMarketClosedReason} />
 
             {/* Volume (lot) box: minus button, typed value, plus button. A lot is the standard
                 trade size unit; the steps follow the symbol's limits. */}
@@ -3122,7 +3183,7 @@ export function ChartScreen() {
           {
             label: 'Analytics',
             icon: <Ionicons name="analytics-outline" size={20} color={TEXT_MUTED} />,
-            onPress: () => { setShowMoreMenu(false); router.push({ pathname: '/chart/analytics', params: { symbol: chartSymbol } }); }
+            onPress: () => { setShowMoreMenu(false); safeRouterPush(router, { pathname: '/chart/analytics', params: { symbol: chartSymbol } }); }
           },
         ]}
       />

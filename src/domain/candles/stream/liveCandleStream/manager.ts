@@ -76,7 +76,9 @@ import {
 } from '../../../../utils/devicePerformanceTier';
 import {
   getEventTime,
+  hasLiveEdgeHistoryGap,
   isSameSeries,
+  isStaleHistorySeed,
   logDebug,
   shouldLog,
   toCandleParams,
@@ -269,6 +271,25 @@ const findNewestLiveBucketTime = (
   return maxTime;
 };
 
+// Finds the oldest live bucket timestamp strictly after `historyLastTime`
+// without allocating intermediate key arrays or sorting. This is the first
+// live bucket the live-edge gap check compares against closed history.
+const findFirstLiveBucketTime = (
+  liveCandleMap: Map<number, MutableCandle>,
+  historyLastTime: number | null,
+): number | null => {
+  let minTime: number | null = null;
+  for (const time of liveCandleMap.keys()) {
+    if (historyLastTime !== null && time <= historyLastTime) {
+      continue;
+    }
+    if (minTime === null || time < minTime) {
+      minTime = time;
+    }
+  }
+  return minTime;
+};
+
 const isTailBarValuesEqual = (prevTail: CandleParams, nextTail: CandleParams): boolean =>
   prevTail.time === nextTail.time &&
   prevTail.open === nextTail.open &&
@@ -430,6 +451,85 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     }
 
     this.loadFreshHistory(entry);
+  }
+
+  /**
+   * Backfills candle history after a live socket reconnect.
+   *
+   * A socket drop (for example WebSocket code 1006) stops live ticks while the
+   * chart keeps its last history. When ticks resume, the first live bucket can
+   * sit far ahead of that history, leaving a huge blank span of missing
+   * candles. This sweep runs once per reconnect: every active subscribed
+   * stream that already holds history and is not already fetching gets one
+   * bounded REST refresh when either a live-edge gap is present or its
+   * history seed is stale (more than two timeframe buckets old). The
+   * `lastLiveEdgeGapRefreshBoundary` guard fires at most once per distinct
+   * history boundary, so reconnect flapping cannot loop REST requests.
+   */
+  public refreshHistoryAfterReconnect(): void {
+    for (const entry of Array.from(this.entries.values())) {
+      if (entry.consumers <= 0 && entry.listeners.size === 0) {
+        continue;
+      }
+      if (entry.historyCandles.length === 0 || entry.historyLastTime === null) {
+        continue;
+      }
+      if (this.isHistoryRequestActive(entry)) {
+        continue;
+      }
+      if (entry.lastLiveEdgeGapRefreshBoundary === entry.historyLastTime) {
+        continue;
+      }
+
+      const firstLiveBucketTime = findFirstLiveBucketTime(entry.liveCandleMap, entry.historyLastTime);
+      const hasGap = hasLiveEdgeHistoryGap(entry.historyLastTime, firstLiveBucketTime, entry.timeframe);
+      if (!hasGap && !isStaleHistorySeed(entry.historyCandles, entry.timeframe)) {
+        continue;
+      }
+
+      entry.lastLiveEdgeGapRefreshBoundary = entry.historyLastTime;
+      logDebug('reconnect_history_refresh', {
+        symbol: entry.symbol,
+        timeframe: entry.timeframe,
+        historyLastTime: entry.historyLastTime,
+        firstLiveBucketTime,
+      });
+      this.loadFreshHistory(entry);
+    }
+  }
+
+  /**
+   * Fires one bounded history refresh when the first live bucket jumps past
+   * missing intermediate candles (a live-edge gap). Returns false without
+   * side effects when there is no gap, when a history request is already in
+   * flight, or when this exact history boundary already triggered a refresh.
+   */
+  private tryRefreshLiveEdgeGap(
+    entry: StreamEntry,
+    firstLiveBucketTime: number | null | undefined,
+  ): boolean {
+    if (entry.historyCandles.length === 0 || entry.historyLastTime === null) {
+      return false;
+    }
+    if (entry.lastLiveEdgeGapRefreshBoundary === entry.historyLastTime) {
+      return false;
+    }
+    if (this.isHistoryRequestActive(entry)) {
+      return false;
+    }
+    if (!hasLiveEdgeHistoryGap(entry.historyLastTime, firstLiveBucketTime, entry.timeframe)) {
+      return false;
+    }
+
+    entry.lastLiveEdgeGapRefreshBoundary = entry.historyLastTime;
+    logDebug('live_edge_gap_refresh', {
+      symbol: entry.symbol,
+      timeframe: entry.timeframe,
+      historyLastTime: entry.historyLastTime,
+      firstLiveBucketTime,
+    });
+    this.loadFreshHistory(entry);
+    return true;
   }
 
   /**
@@ -960,6 +1060,12 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
               prevMeta.pendingMaxLiveBucketTime = null;
               prevMeta.dirtyNonTailLive = false;
               this.notify(entry);
+              // Only the first-ever live bucket can open a live-edge gap here;
+              // later appends were already checked when their first bucket
+              // appeared, and same-size tail updates never create a new gap.
+              if (currentLiveSize === 1) {
+                this.tryRefreshLiveEdgeGap(entry, maxLiveTime);
+              }
               return;
             }
           }
@@ -1075,6 +1181,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
         this.notify(entry);
       }
 
+      this.tryRefreshLiveEdgeGap(entry, liveCandles[0]?.time);
       return;
     }
 
@@ -1116,6 +1223,11 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     });
 
     this.notify(entry);
+
+    // The first live bucket is the head of the materialized live overlay
+    // (already filtered to buckets after closed history). If it jumped past
+    // missing intermediate candles, backfill them with one bounded refresh.
+    this.tryRefreshLiveEdgeGap(entry, liveCandles[0]?.time);
   }
 
   // Creates (or returns) the internal StreamEntry for a (symbol, timeframe)
@@ -1201,7 +1313,12 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       });
     }
 
-    this.loadFreshHistory(entry);
+    // A live-edge gap refresh fired by the seed commit above already owns
+    // the fresh fetch; starting another load here would supersede and
+    // duplicate it.
+    if (!this.isHistoryRequestActive(entry)) {
+      this.loadFreshHistory(entry);
+    }
 
     return entry;
   }
@@ -1268,18 +1385,13 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       }
 
       if (
-        live.historyCandles.length > 0 ||
         live.historyLoading ||
         live.historyPageLoading ||
         live.abortController
       ) {
-        // Either the warm-up already supplied renderable history, or a real
-        // load is in flight and owns the flag (settleIdleLoading leaves it
-        // raised in that case). The first branch is taken by construction on a
-        // revisit, because ensureEntry seeds historyCandles from
-        // candleMemoryCache before we get here — and since no load was issued,
-        // nothing else would ever recompute `loading`. Settle it here instead
-        // of leaving the spinner up until some unrelated live tick commits.
+        // A real load is in flight and owns the flag (settleIdleLoading
+        // leaves it raised in that case). Settle here instead of leaving
+        // the spinner up until some unrelated live tick commits.
         this.settleIdleLoading(live);
         return;
       }
@@ -1292,6 +1404,29 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       if (supersedingPrefetchRecord && supersedingPrefetchRecord !== pendingPrefetchRecord) {
         this.joinPendingHistoryPrefetch(live, supersedingPrefetchRecord, initialLoadLimit);
         return;
+      }
+
+      if (
+        live.historyCandles.length > 0 &&
+        !isStaleHistorySeed(live.historyCandles, live.timeframe)
+      ) {
+        // The warm-up supplied fresh renderable history (or the cached seed
+        // is still within two buckets of now), so no extra REST request is
+        // needed. Settle loading here because a revisit seeded from cache
+        // reaches this branch by construction and nothing else would ever
+        // recompute it.
+        this.settleIdleLoading(live);
+        return;
+      }
+
+      // No usable fresh history: either there is no seed at all, or the only
+      // seed is stale cache history. A stale seed must not suppress a fresh
+      // REST fetch after a failed or timed-out warm-up — that trap left the
+      // chart painted with old candles and a permanent blank live-edge gap.
+      // Remember this history boundary so the fallback fires at most once
+      // per boundary, exactly like the live-edge gap refresh.
+      if (live.historyCandles.length > 0 && live.historyLastTime !== null) {
+        live.lastLiveEdgeGapRefreshBoundary = live.historyLastTime;
       }
 
       const fallbackLoadLimit = Math.min(
@@ -1323,11 +1458,33 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
   }
 
   private reloadEmptyIdleHistory(entry: StreamEntry): void {
-    if (entry.historyCandles.length > 0 || this.isHistoryRequestActive(entry)) {
+    if (this.isHistoryRequestActive(entry)) {
       return;
     }
 
-    this.loadFreshHistory(entry);
+    if (entry.historyCandles.length === 0) {
+      this.loadFreshHistory(entry);
+      return;
+    }
+
+    // Re-subscribing to a stream whose only history is a stale cache seed
+    // must not strand the chart on that seed: refresh it once per history
+    // boundary (the same guard the live-edge gap refresh uses), so a fresh
+    // REST fetch always replaces stale cached history.
+    if (
+      entry.seededFromCache &&
+      entry.historyLastTime !== null &&
+      entry.lastLiveEdgeGapRefreshBoundary !== entry.historyLastTime &&
+      isStaleHistorySeed(entry.historyCandles, entry.timeframe)
+    ) {
+      entry.lastLiveEdgeGapRefreshBoundary = entry.historyLastTime;
+      logDebug('stale_seed_history_refresh', {
+        symbol: entry.symbol,
+        timeframe: entry.timeframe,
+        historyLastTime: entry.historyLastTime,
+      });
+      this.loadFreshHistory(entry);
+    }
   }
 
   private unsubscribeListener(key: string, listener: StreamListener): void {

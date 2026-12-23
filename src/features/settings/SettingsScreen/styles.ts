@@ -7,8 +7,9 @@
 // clean iOS inset-grouped card design:
 //   - Borderless top header & expandable search pill
 //   - Large continuous-corner grouped cards (`groupCard`) separated by airy gaps
-//   - Centered active account profile header embedded at the top of Card 1 with
-//     a diagonal corner environment ribbon and right disclosure chevron
+//   - Institutional active account profile header embedded at the top of Card 1
+//     with a high-contrast broker emblem, account identity + environment pill,
+//     structured comma-formatted live balance strip, and circular right chevron
 //   - Compact 32x32 solid rounded-square icon tiles with aligned inset dividers
 //   - Dedicated grouped Logout action card at the bottom
 // =============================================================================
@@ -20,13 +21,13 @@ import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_NUMS, TEXT
 // Fixed dark-mode palette tokens used across the main Settings screen surfaces and rows.
 const SETTINGS_DARK_BACKGROUND = '#121212';
 const SETTINGS_DARK_CARD_BACKGROUND = '#1E1E1E';
-const SETTINGS_DARK_BORDER = 'rgba(255,255,255,0.07)';
-const SETTINGS_DARK_DIVIDER = 'rgba(255,255,255,0.09)';
-const SETTINGS_DARK_PRIMARY_TEXT = '#FFFFFF';
-const SETTINGS_DARK_ACCOUNT_META_TEXT = 'rgba(255,255,255,0.88)';
-const SETTINGS_DARK_SECONDARY_TEXT = 'rgba(235,235,245,0.58)';
+const SETTINGS_DARK_CARD_FOOTER_BACKGROUND = '#181818';
+const SETTINGS_DARK_BORDER = 'rgba(255, 255, 255, 0.08)';
+const SETTINGS_DARK_CARD_BORDER = 'rgba(255, 255, 255, 0.10)';
+const SETTINGS_DARK_DIVIDER = 'rgba(255, 255, 255, 0.08)';
+const SETTINGS_DARK_PRIMARY_TEXT = '#F8FAFC';
+const SETTINGS_DARK_SECONDARY_TEXT = 'rgba(235, 235, 245, 0.56)';
 const SETTINGS_DARK_DANGER = '#FF5A5F';
-const SETTINGS_DARK_SHADOW = '#000000';
 
 // Picks the dark override or light theme canvas color for the Settings screen background.
 const resolveSettingsBackground = (T: ThemeColors, themeMode: 'light' | 'dark') =>
@@ -36,8 +37,8 @@ const resolveSettingsBackground = (T: ThemeColors, themeMode: 'light' | 'dark') 
 const resolveSettingsCardBackground = (T: ThemeColors, themeMode: 'light' | 'dark') =>
   themeMode === 'dark' ? SETTINGS_DARK_CARD_BACKGROUND : T.glass2;
 
-// Shared iOS continuous-corner squircle radius for inset-grouped Settings cards.
-const SETTINGS_CARD_RADIUS = 24;
+// Shared modern continuous-corner squircle radius for all Settings cards.
+const SETTINGS_CARD_RADIUS = 20;
 const SETTINGS_CARD_CURVE = Platform?.OS === 'ios' ? ({ borderCurve: 'continuous' } as const) : {};
 const SETTINGS_ICON_CURVE = Platform?.OS === 'ios' ? ({ borderCurve: 'continuous' } as const) : {};
 
@@ -55,7 +56,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     // --- Screen Shell, Header & Search Bar ---
     screen: { flex: 1, backgroundColor: settingsBackground },
     container: { flex: 1, backgroundColor: settingsBackground },
-    content: { paddingTop: 6, paddingBottom: Platform?.OS === 'ios' ? 8 : 24 },
+    content: { paddingTop: 6, paddingBottom: Platform?.OS === 'ios' ? 20 : 28 },
 
     headerWrap: {
       backgroundColor: settingsBackground,
@@ -72,19 +73,13 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
       gap: 10,
     },
 
-    cardShadow: Platform?.OS === 'ios'
-      ? {
-          shadowOpacity: 0,
-          shadowRadius: 0,
-          elevation: 0,
-        }
-      : {
-          shadowColor: isDark ? SETTINGS_DARK_SHADOW : '#0F172A',
-          shadowOffset: { width: 0, height: isDark ? 4 : 6 },
-          shadowOpacity: isDark ? 0.2 : 0.04,
-          shadowRadius: isDark ? 12 : 18,
-          elevation: isDark ? 2 : 1,
-        },
+    // Keep Settings cards flat (hairline bordered, elevation 0) on both iOS and Android so
+    // Skia does not re-tessellate four rounded 3D elevation shadows under translucent drawer scrims.
+    cardShadow: {
+      shadowOpacity: 0,
+      shadowRadius: 0,
+      elevation: 0,
+    },
 
     // --- Grouped Inset Cards ---
     groupCard: {
@@ -99,62 +94,179 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     },
 
     groupCardSpaced: {
-      marginTop: 18,
+      marginTop: 16,
     },
 
-    // --- Active Account Profile Header (Embedded at Top of Card 1) ---
+    // --- Standalone Theme-Native Two-Zone Active Account Card (Balance Hero Above, Identity + Switch Below) ---
     accountCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
       position: 'relative',
+      marginHorizontal: 16,
+      borderRadius: SETTINGS_CARD_RADIUS,
+      borderWidth: 1,
+      borderColor: isDark ? SETTINGS_DARK_CARD_BORDER : T.border,
       overflow: 'hidden',
+      backgroundColor: settingsCardBackground,
+      ...SETTINGS_CARD_CURVE,
     },
 
     accountCardMain: {
-      flex: 1,
-      minWidth: 0,
-      flexDirection: 'row',
+      width: '100%',
+    },
+
+    // Top-right diagonal corner ribbon matching AccountsScreen (Demo / Real / Contest / Undefined).
+    accountEnvRibbon: {
+      position: 'absolute',
+      top: -3,
+      right: -48,
+      width: 130,
+      height: 34,
+      paddingTop: 6,
+      borderTopWidth: 0,
+      borderLeftWidth: 0,
+      borderRightWidth: 0,
+      justifyContent: 'center',
       alignItems: 'center',
-      gap: 12,
-      paddingTop: 15,
-      paddingBottom: 15,
-      paddingLeft: 16,
-      paddingRight: 8,
+      transform: [{ rotate: '45deg' }],
+      zIndex: 3,
+    },
+
+    accountEnvRibbonText: {
+      fontSize: FONT_SIZE.micro,
+      lineHeight: LINE_HEIGHT.micro,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.4,
+      ...TEXT_METRICS,
     },
 
     accountCardPressed: {
-      backgroundColor: isDark ? 'rgba(255,255,255,0.045)' : 'rgba(15, 23, 42, 0.035)',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.035)' : 'rgba(15, 23, 42, 0.025)',
+    },
+
+    // Zone 1 (Top): Airy Centered Balance Hero with eye toggle, uppercase label, and split-decimal amount.
+    accountBalanceRow: {
+      flexDirection: 'column',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingTop: 22,
+      paddingBottom: 20,
+      paddingHorizontal: 20,
+      backgroundColor: settingsCardBackground,
+      minWidth: 0,
+    },
+
+    accountBalanceHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+    },
+
+    accountBalanceEyeButton: {
+      paddingVertical: 2,
+      paddingRight: 2,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+
+    accountBalanceLabel: {
+      color: secondaryText,
+      fontSize: FONT_SIZE.xs,
+      lineHeight: LINE_HEIGHT.xs,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 1.15,
+      textTransform: 'uppercase',
+      textAlign: 'center',
+      flexShrink: 0,
+      ...TEXT_METRICS,
+    },
+
+    accountBalanceValueGroup: {
+      marginTop: 10,
+      width: '100%',
+      minWidth: 0,
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'center',
+      gap: 6,
+    },
+
+    accBalanceValue: {
+      color: primaryText,
+      fontSize: FONT_SIZE.displaySm,
+      lineHeight: LINE_HEIGHT.displaySm,
+      fontWeight: FONT_WEIGHT.bold,
+      fontVariant: TABULAR_NUMS,
+      letterSpacing: LETTER_SPACING.display,
+      flexShrink: 1,
+      ...TEXT_METRICS,
+    },
+
+    accBalanceFraction: {
+      color: isDark ? 'rgba(235, 235, 245, 0.72)' : '#4B5563',
+      fontSize: FONT_SIZE.title,
+      lineHeight: LINE_HEIGHT.displaySm,
+      fontWeight: FONT_WEIGHT.semibold,
+      fontVariant: TABULAR_NUMS,
+      letterSpacing: -0.2,
+      ...TEXT_METRICS,
+    },
+
+    accBalanceCurrency: {
+      color: secondaryText,
+      fontSize: FONT_SIZE.base,
+      lineHeight: LINE_HEIGHT.base,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.45,
+      flexShrink: 0,
+      ...TEXT_METRICS,
+    },
+
+    // Zone 2 (Bottom): Full-bleed recessed tonal strip with Logo, inline Name · Login · Server, and right chevron.
+    accountTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      minHeight: 60,
+      paddingVertical: 13,
+      paddingLeft: 16,
+      paddingRight: 46,
+      backgroundColor: isDark ? SETTINGS_DARK_CARD_FOOTER_BACKGROUND : '#F8FAFC',
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#E8EDF4',
+      minWidth: 0,
     },
 
     accountAvatarWrap: {
-      width: 42,
-      height: 42,
-      borderRadius: 21,
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#F1F5F9',
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.07)',
+      width: 34,
+      height: 34,
+      borderRadius: 10,
+      backgroundColor: isDark ? '#26262A' : '#F1F5F9',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#E2E8F0',
       alignItems: 'center',
       justifyContent: 'center',
       overflow: 'hidden',
       flexShrink: 0,
+      ...SETTINGS_ICON_CURVE,
     },
 
+    // Theme-matched broker emblem tile: soft light surface in Light Mode and rich dark surface in Dark Mode.
     accountAvatarLogoWrap: {
-      backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#FFFFFF',
-      borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15, 23, 42, 0.09)',
+      backgroundColor: isDark ? '#161B26' : '#F1F5F9',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.14)' : '#E2E8F0',
     },
 
     accountAvatarImage: {
-      width: 26,
-      height: 26,
+      width: 24,
+      height: 24,
     },
 
     accountAvatarInitials: {
-      color: primaryText,
-      fontSize: FONT_SIZE.md,
-      lineHeight: 19,
-      fontWeight: FONT_WEIGHT.semibold,
-      letterSpacing: 0.2,
+      color: isDark ? '#F8FAFC' : '#1E293B',
+      fontSize: FONT_SIZE.sm,
+      lineHeight: LINE_HEIGHT.sm,
+      fontWeight: FONT_WEIGHT.bold,
+      letterSpacing: 0.35,
       ...TEXT_METRICS,
     },
 
@@ -164,113 +276,66 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
       justifyContent: 'center',
     },
 
-    accountNameRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 7,
-      minWidth: 0,
+    accountInlineSummary: {
+      flexShrink: 1,
+      ...TEXT_METRICS,
     },
 
     accName: {
       color: primaryText,
-      fontSize: FONT_SIZE.titleSm,
-      lineHeight: 22,
+      fontSize: FONT_SIZE.base,
+      lineHeight: LINE_HEIGHT.base,
       fontWeight: FONT_WEIGHT.semibold,
-      letterSpacing: -0.25,
-      flexShrink: 1,
+      letterSpacing: -0.15,
       ...TEXT_METRICS,
-    },
-
-    accountEnvBadge: {
-      paddingHorizontal: 7,
-      paddingVertical: 2,
-      borderRadius: 6,
-      flexShrink: 0,
-    },
-
-    accountEnvBadgeText: {
-      fontSize: FONT_SIZE.micro,
-      lineHeight: 13,
-      fontWeight: FONT_WEIGHT.semibold,
-      letterSpacing: 0.1,
-      ...TEXT_METRICS,
-    },
-
-    accountMetaRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-      marginTop: 2,
-      minWidth: 0,
     },
 
     accServer: {
       color: secondaryText,
-      fontSize: FONT_SIZE.sm,
-      lineHeight: LINE_HEIGHT.sm,
-      fontWeight: FONT_WEIGHT.regular,
+      fontSize: FONT_SIZE.md,
+      lineHeight: LINE_HEIGHT.md,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: TABULAR_NUMS,
-      flexShrink: 1,
+      letterSpacing: 0.1,
       ...TEXT_METRICS,
     },
 
     accCompany: {
       color: secondaryText,
-      fontSize: FONT_SIZE.sm,
-      lineHeight: LINE_HEIGHT.sm,
-      fontWeight: FONT_WEIGHT.regular,
-      flexShrink: 1,
-      ...TEXT_METRICS,
-    },
-
-    accountBalanceRow: {
-      flexDirection: 'row',
-      alignItems: 'baseline',
-      gap: 4,
-      marginTop: 6,
-      minWidth: 0,
-    },
-
-    accBalanceValue: {
-      color: primaryText,
-      fontSize: FONT_SIZE.lg,
-      lineHeight: 20,
-      fontWeight: FONT_WEIGHT.semibold,
-      fontVariant: TABULAR_NUMS,
-      letterSpacing: -0.2,
-      flexShrink: 1,
-      ...TEXT_METRICS,
-    },
-
-    accBalanceCurrency: {
-      color: secondaryText,
-      fontSize: FONT_SIZE.xs,
-      lineHeight: 15,
+      fontSize: FONT_SIZE.md,
+      lineHeight: LINE_HEIGHT.md,
       fontWeight: FONT_WEIGHT.medium,
-      letterSpacing: 0.2,
-      flexShrink: 0,
       ...TEXT_METRICS,
     },
 
     accountChevronButton: {
-      width: 48,
-      alignSelf: 'stretch',
-      minHeight: 44,
-      paddingRight: 4,
+      position: 'absolute',
+      bottom: 0,
+      right: 6,
+      width: 38,
+      height: 60,
       alignItems: 'center',
       justifyContent: 'center',
-      flexShrink: 0,
+      zIndex: 2,
+    },
+
+    accountChevronPill: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'transparent',
     },
 
     accountChevronButtonPressed: {
-      backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15, 23, 42, 0.04)',
+      opacity: 0.6,
     },
 
+    // Clean vertical gap separating the standalone Active Account Card from Card 1.
     accountHeaderDivider: {
-      height: StyleSheet.hairlineWidth,
-      backgroundColor: dividerColor,
-      marginHorizontal: 16,
-      zIndex: 1,
+      height: 16,
+      backgroundColor: 'transparent',
     },
 
     // --- Rows, Icon Tiles & Dividers ---
@@ -284,7 +349,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     },
 
     rowPressed: {
-      backgroundColor: isDark ? 'rgba(255,255,255,0.055)' : 'rgba(15, 23, 42, 0.045)',
+      backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(15, 23, 42, 0.04)',
     },
 
     dividerInner: {
@@ -299,7 +364,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
       width: 34,
       height: 34,
       borderRadius: 10,
-      borderWidth: StyleSheet.hairlineWidth,
+      borderWidth: 1,
       alignItems: 'center',
       justifyContent: 'center',
       zIndex: 1,
@@ -310,8 +375,8 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
       width: 34,
       height: 34,
       borderRadius: 10,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15, 23, 42, 0.08)',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15, 23, 42, 0.10)',
       alignItems: 'center',
       justifyContent: 'center',
       overflow: 'hidden',
@@ -334,19 +399,19 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
 
     rowTitle: {
       color: primaryText,
-      fontSize: FONT_SIZE.xl,
-      lineHeight: LINE_HEIGHT.xl,
-      fontWeight: Platform?.OS === 'ios' ? FONT_WEIGHT.regular : FONT_WEIGHT.medium,
-      letterSpacing: Platform?.OS === 'ios' ? -0.15 : LETTER_SPACING.normal,
+      fontSize: FONT_SIZE.lg,
+      lineHeight: LINE_HEIGHT.lg,
+      fontWeight: FONT_WEIGHT.medium,
+      letterSpacing: -0.15,
       ...TEXT_METRICS,
     },
 
     rowSub: {
       color: secondaryText,
-      fontSize: FONT_SIZE.md,
-      lineHeight: LINE_HEIGHT.md,
+      fontSize: FONT_SIZE.sm,
+      lineHeight: LINE_HEIGHT.sm,
       fontWeight: FONT_WEIGHT.regular,
-      marginTop: 1,
+      marginTop: 2,
       ...TEXT_METRICS,
     },
 
@@ -397,35 +462,29 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
       minHeight: 54,
       paddingVertical: 11,
       paddingHorizontal: 16,
-      borderRadius: SETTINGS_CARD_RADIUS,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: cardBorderColor,
-      overflow: 'hidden',
       position: 'relative',
-      ...SETTINGS_CARD_CURVE,
     },
 
     singleRowCardLogoutPressed: {
       backgroundColor: isDark ? 'rgba(255,90,95,0.10)' : 'rgba(239,68,68,0.08)',
-      borderColor: isDark ? 'rgba(255,90,95,0.28)' : 'rgba(239,68,68,0.20)',
     },
 
     rowTitleSingle: {
       flex: 1,
       color: primaryText,
-      fontSize: FONT_SIZE.xl,
-      lineHeight: LINE_HEIGHT.xl,
-      fontWeight: Platform?.OS === 'ios' ? FONT_WEIGHT.regular : FONT_WEIGHT.medium,
-      letterSpacing: Platform?.OS === 'ios' ? -0.15 : LETTER_SPACING.normal,
+      fontSize: FONT_SIZE.lg,
+      lineHeight: LINE_HEIGHT.lg,
+      fontWeight: FONT_WEIGHT.medium,
+      letterSpacing: -0.15,
       marginLeft: 14,
       zIndex: 1,
       ...TEXT_METRICS,
     },
 
     logoutContainer: {
-      marginTop: 18,
-      marginBottom: 16,
-      paddingHorizontal: 16,
+      marginTop: 0,
+      marginBottom: 0,
+      paddingHorizontal: 0,
     },
   });
 };

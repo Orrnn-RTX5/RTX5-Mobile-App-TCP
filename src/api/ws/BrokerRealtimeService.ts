@@ -378,6 +378,24 @@ const HISTORY_INVALIDATION_COALESCE_MS = 250;
 // At least 1 second must pass between two history reloads.
 const HISTORY_INVALIDATION_COOLDOWN_MS = 1_000;
 
+// Reconnect-driven history reloads are throttled much harder (15 s): a
+// flapping socket that reopens every second must not re-walk the closed-
+// position history on every `onopen`. Real trade/close events bypass this
+// cooldown (they call with source 'trade'); only bare reconnects wait.
+const RECONNECT_HISTORY_INVALIDATION_COOLDOWN_MS = 15_000;
+
+// Reconnect-driven positions and account/order list refreshes share the same
+// 15 s cooldown so socket flaps on /trade do not trigger repeated REST bursts.
+// Initial session connects, session switches, and real trade events bypass.
+const RECONNECT_POSITIONS_RECONCILE_COOLDOWN_MS = 15_000;
+const RECONNECT_LIFECYCLE_NON_HISTORY_COOLDOWN_MS = 15_000;
+
+// Minimum spacing between credential-driven forced reconnects. Token refresh
+// cycles can emit several `credentials_updated` events in a burst; cycling
+// the socket 1:1 for each one churns the connection for no benefit (the
+// server checks the token only at upgrade time).
+const CREDENTIAL_CYCLE_COOLDOWN_MS = 3_000;
+
 // Error texts that mean "there is no valid login at all". When we see one of
 // them, retrying is useless, so the service waits for the next login.
 const AUTH_SESSION_UNAVAILABLE_PATTERN =
@@ -735,6 +753,11 @@ class BrokerRealtimeService {
   // 5 second pause between two reloads.
   private lastPositionsReconcileAt = 0;
 
+  // The clock time (in ms) of the last reconnect-driven positions reload for
+  // the current session identity. Survives socket/token rotations on the same
+  // session so flapping reconnects do not trigger a REST burst on every open.
+  private lastReconnectPositionsReconcileAt = 0;
+
   // The timer of the next history reload, or null when none is waiting.
   private historyInvalidationTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -757,6 +780,21 @@ class BrokerRealtimeService {
   // 1 second pause between two reloads.
   private lastHistoryInvalidationAt = 0;
 
+  // The clock time (in ms) of the last reconnect-driven history reload.
+  // Survives socket teardowns so reconnect flapping cannot reset the
+  // 15-second reconnect-history cooldown.
+  private lastReconnectHistoryInvalidationAt = 0;
+
+  // True when the pending history reload batch came only from a bare
+  // reconnect (no trade/close event). A trade event upgrades it to a
+  // bypass-the-cooldown batch.
+  private historyInvalidationFromReconnect = false;
+
+  // The clock time / owner-stamp key of the last credential-driven forced
+  // reconnect, used to dedupe unchanged-token events and rapid refresh bursts.
+  private lastCredentialCycleAt = 0;
+  private lastCredentialCycleStampKey: string | null = null;
+
   // Coalesced, barrier-aware invalidation state for LIFECYCLE_NON_HISTORY_CACHE_KEYS
   // (accountSummary, pendingOrders, ordersByLogin, accountOrders) so bursts of fills
   // do not fire N parallel GET /orders/pending + /account requests mid-order-burst.
@@ -765,6 +803,9 @@ class BrokerRealtimeService {
   private lifecycleNonHistoryPending = false;
   private lifecycleNonHistoryEpoch = 0;
   private lastLifecycleNonHistoryAt = 0;
+  private lastReconnectLifecycleNonHistoryAt = 0;
+  private lifecycleNonHistoryFromReconnect = false;
+  private lifecycleNonHistoryIdentity: ActiveBrokerSessionIdentity | null = null;
 
   // The keys of the SL/TP events we already handled, so a repeated event is
   // not handled twice. "readonly" means this set object is never replaced.
@@ -816,6 +857,35 @@ class BrokerRealtimeService {
       // That session is not the current one any more: do nothing.
       if (!isActiveBrokerSessionCurrent(identity)) {
         return;
+      }
+
+      // Dedupe credential cycles: skip events that carry the exact owner
+      // stamp the live socket already runs (unchanged token), and skip
+      // bursts that arrive inside the cooldown window after a cycle we
+      // already performed. A skipped burst does not extend the cooldown,
+      // so the next event after the window cycles with the latest token.
+      const ownerStamp = captureActiveBrokerSessionOwnerStamp();
+      if (ownerStamp) {
+        const stampKey = `${ownerStamp.cacheNamespace}:${ownerStamp.credentialGeneration}:${ownerStamp.credentialIdentity ?? ''}`;
+        const now = Date.now();
+        const socketLiveForStamp =
+          (this.ws?.readyState === WebSocket.OPEN || this.ws?.readyState === WebSocket.CONNECTING) &&
+          this.activeOwnerStamp !== null &&
+          sameOwnerStamp(this.activeOwnerStamp, ownerStamp);
+        if (socketLiveForStamp) {
+          return;
+        }
+        const withinCooldown =
+          this.lastCredentialCycleAt > 0 &&
+          now - this.lastCredentialCycleAt < CREDENTIAL_CYCLE_COOLDOWN_MS;
+        if (withinCooldown && stampKey === this.lastCredentialCycleStampKey) {
+          return;
+        }
+        if (withinCooldown && this.ws?.readyState === WebSocket.OPEN) {
+          return;
+        }
+        this.lastCredentialCycleStampKey = stampKey;
+        this.lastCredentialCycleAt = now;
       }
 
       // Close the socket and open it again with the new token.
@@ -1022,6 +1092,8 @@ class BrokerRealtimeService {
     this.reconnectAttempts = 0;
     this.pendingCredentialCycle = false;
     this.needsSubscribeOnResume = false;
+    this.lastCredentialCycleAt = 0;
+    this.lastCredentialCycleStampKey = null;
 
     // Forget the channels.
     this.activeChannels = [];
@@ -1247,20 +1319,32 @@ class BrokerRealtimeService {
         // REST reload of positions and invalidate cached lists — unless a
         // foreground recovery bootstrap just ran within the deduplication window.
         if (!hasRecentForegroundBootstrap(this.connectedAt)) {
-          this.schedulePositionsReconciliation(identity);
+          this.schedulePositionsReconciliation(identity, 'reconnect');
 
           if (loadNetworkQualitySafe()?.isLowBandwidthNetwork?.()) {
             // On low-bandwidth links, refresh active trading state (accountSummary +
             // pendingOrders) on reconnect and skip heavy history roots to avoid
-            // multi-MB REST storms on every 2G/3G blip.
-            void invalidateSessionQueryRoots(appQueryClient, ownerStamp.cacheNamespace, [
-              'accountSummary',
-              'pendingOrders',
-            ]);
+            // multi-MB REST storms on every 2G/3G blip — still respecting the
+            // 15 s reconnect cooldown on the same session identity.
+            const now = Date.now();
+            const sameLifecycleSession = sameIdentity(this.lifecycleNonHistoryIdentity, identity);
+            if (
+              !sameLifecycleSession ||
+              this.lastReconnectLifecycleNonHistoryAt === 0 ||
+              now - this.lastReconnectLifecycleNonHistoryAt >= RECONNECT_LIFECYCLE_NON_HISTORY_COOLDOWN_MS
+            ) {
+              this.lifecycleNonHistoryIdentity = identity;
+              this.lastReconnectLifecycleNonHistoryAt = now;
+              void invalidateSessionQueryRoots(appQueryClient, ownerStamp.cacheNamespace, [
+                'accountSummary',
+                'pendingOrders',
+              ]);
+            }
           } else {
             // For the same reason, mark the account summary, order and history
-            // lists as old, so they are loaded again.
-            this.invalidateLifecycleQueryRoots(identity);
+            // lists as old, so they are loaded again. All reconnect-sourced
+            // reloads are throttled to one per 15 s (real trade events bypass).
+            this.invalidateLifecycleQueryRoots(identity, 'all', 'reconnect');
           }
         }
       };
@@ -2478,7 +2562,7 @@ class BrokerRealtimeService {
         remainingTotalSwap,
         ticketIds: removedTickets,
       });
-      markOptimisticCloseConfirmed(removedTickets, {
+      markOptimisticCloseConfirmed?.(removedTickets, {
         expectedFlat: remainingPositions.length === 0,
       });
     } else if (
@@ -2515,7 +2599,10 @@ class BrokerRealtimeService {
   // -------------------------------------------------------------------------
 
   // Plans one REST reload of the positions list for the current session (WS or 0x3A).
-  private schedulePositionsReconciliation(identity: ActiveBrokerSessionIdentity): void {
+  private schedulePositionsReconciliation(
+    identity: ActiveBrokerSessionIdentity,
+    source: 'trade' | 'reconnect' = 'trade',
+  ): void {
     // Take the current socket (nullable when 0x3A pushes arrive off-socket) and owner stamp.
     const socket = this.ws;
     const ownerStamp = this.activeOwnerStamp ?? this.resolveEventOwnerStamp(identity);
@@ -2531,13 +2618,15 @@ class BrokerRealtimeService {
       return;
     }
 
+    const identityChanged = !sameIdentity(this.positionsReconcileIdentity, identity);
+
     // A reload is already planned.
     if (this.positionsReconcileTimer) {
       // It is for this same socket (or null), session and stamp: it will do the job,
       // so there is nothing more to plan.
       if (
         this.positionsReconcileSocket === socket &&
-        sameIdentity(this.positionsReconcileIdentity, identity) &&
+        !identityChanged &&
         sameOwnerStamp(this.positionsReconcileOwnerStamp, ownerStamp)
       ) {
         return;
@@ -2548,25 +2637,41 @@ class BrokerRealtimeService {
       this.positionsReconcileTimer = null;
     }
 
-    // The last plan was for another socket, session or stamp: tie the plan
-    // to the new ones, and forget the time of the last reload (so the new
-    // socket does not have to wait for the 5 second pause).
+    // Bind the plan to the current socket/session/stamp. Only reset the
+    // cooldown clocks when the actual session identity changes (account switch
+    // or fresh login); socket/token rotations on the same session preserve the
+    // clocks so flapping reconnects cannot fire a REST burst on every open.
     if (
       this.positionsReconcileSocket !== socket ||
-      !sameIdentity(this.positionsReconcileIdentity, identity) ||
+      identityChanged ||
       !sameOwnerStamp(this.positionsReconcileOwnerStamp, ownerStamp)
     ) {
       this.positionsReconcileSocket = socket;
       this.positionsReconcileIdentity = identity;
       this.positionsReconcileOwnerStamp = ownerStamp;
-      this.lastPositionsReconcileAt = 0;
+      if (identityChanged) {
+        this.lastPositionsReconcileAt = 0;
+        this.lastReconnectPositionsReconcileAt = 0;
+      }
+    }
+
+    const now = Date.now();
+    // Bare reconnects on the same session are throttled to one positions
+    // reload per 15 s (first connect of a session always runs immediately;
+    // trade-driven and urgent reconciliations bypass).
+    if (
+      source === 'reconnect' &&
+      this.lastReconnectPositionsReconcileAt > 0 &&
+      now - this.lastReconnectPositionsReconcileAt < RECONNECT_POSITIONS_RECONCILE_COOLDOWN_MS
+    ) {
+      return;
     }
 
     // How long to wait: until 5 seconds have passed since the last reload,
     // or no wait at all (never below zero).
     const delayMs = Math.max(
       0,
-      this.lastPositionsReconcileAt + POSITIONS_RECONCILE_COOLDOWN_MS - Date.now(),
+      this.lastPositionsReconcileAt + POSITIONS_RECONCILE_COOLDOWN_MS - now,
     );
 
     // Start the timer for the reload.
@@ -2599,13 +2704,19 @@ class BrokerRealtimeService {
         this.positionsReconcileSocket = null;
         this.positionsReconcileIdentity = null;
         this.positionsReconcileOwnerStamp = null;
-        this.lastPositionsReconcileAt = 0;
+        if (!currentIdentity || !sameIdentity(currentIdentity, identity)) {
+          this.lastPositionsReconcileAt = 0;
+          this.lastReconnectPositionsReconcileAt = 0;
+        }
 
         return;
       }
 
-      // Remember when this reload happened, for the 5 second pause.
-      this.lastPositionsReconcileAt = Date.now();
+      // Remember when this reload happened, for both the 5 s trade pause and
+      // the 15 s reconnect cooldown.
+      const refreshedAt = Date.now();
+      this.lastPositionsReconcileAt = refreshedAt;
+      this.lastReconnectPositionsReconcileAt = refreshedAt;
 
       // An SL/TP edit is running right now. Its helper owns the reload, so we
       // only give it a hint and let it decide when to read the list.
@@ -2643,6 +2754,10 @@ class BrokerRealtimeService {
       this.positionsReconcileOwnerStamp = null;
       this.urgentPositionsReconcileOwnerStamp = null;
       this.lastPositionsReconcileAt = 0;
+      this.lastReconnectPositionsReconcileAt = 0;
+      this.lastLifecycleNonHistoryAt = 0;
+      this.lastReconnectLifecycleNonHistoryAt = 0;
+      this.lifecycleNonHistoryIdentity = null;
     }
   }
 
@@ -2697,7 +2812,9 @@ class BrokerRealtimeService {
         return;
       }
 
-      this.lastPositionsReconcileAt = Date.now();
+      const refreshedAt = Date.now();
+      this.lastPositionsReconcileAt = refreshedAt;
+      this.lastReconnectPositionsReconcileAt = refreshedAt;
       if (hasProtectedPositionsMutation()) {
         notifyModifyPositionSocketHint(undefined, identity.accountLogin);
         return;
@@ -2763,6 +2880,7 @@ class BrokerRealtimeService {
   private scheduleHistoryQueryInvalidation(
     identity: ActiveBrokerSessionIdentity,
     scope: HistoryInvalidationScope = 'all',
+    source: 'trade' | 'reconnect' = 'trade',
   ): void {
     // Take the current socket (nullable for 0x3A pushes) and its owner stamp.
     const socket = this.ws;
@@ -2779,6 +2897,25 @@ class BrokerRealtimeService {
       return;
     }
 
+    // Track the batch origin BEFORE marking it pending. A bare reconnect
+    // starts a reconnect-sourced batch and is throttled to one reload per
+    // RECONNECT_HISTORY_INVALIDATION_COOLDOWN_MS; a real trade/close event
+    // upgrades any pending batch so it bypasses that cooldown entirely.
+    const wasPending = this.historyInvalidationPending;
+    const wasFromReconnect = this.historyInvalidationFromReconnect;
+    if (source === 'reconnect' && !wasPending) {
+      const now = Date.now();
+      if (
+        this.lastReconnectHistoryInvalidationAt > 0 &&
+        now - this.lastReconnectHistoryInvalidationAt < RECONNECT_HISTORY_INVALIDATION_COOLDOWN_MS
+      ) {
+        return;
+      }
+      this.historyInvalidationFromReconnect = true;
+    } else if (source === 'trade') {
+      this.historyInvalidationFromReconnect = false;
+    }
+
     // Remember that a reload is wanted.
     this.historyInvalidationPending = true;
 
@@ -2787,6 +2924,26 @@ class BrokerRealtimeService {
     if (scope === 'all') {
       // One closing event widens the whole coalesced batch.
       this.historyInvalidationCoversClosedPositions = true;
+    }
+
+    // A real trade event that upgrades a pending reconnect-only batch must
+    // not wait out that batch's long reconnect timer: cancel it and re-arm
+    // at the short trade delay below, so the event is served immediately.
+    if (
+      source === 'trade' &&
+      wasFromReconnect &&
+      this.historyInvalidationTimer &&
+      !this.historyInvalidationInFlight
+    ) {
+      clearTimeout(this.historyInvalidationTimer);
+      this.historyInvalidationTimer = null;
+      this.armHistoryQueryInvalidation(
+        socket,
+        identity,
+        ownerStamp,
+        this.historyInvalidationEpoch,
+      );
+      return;
     }
 
     // A timer is already waiting, or a reload is running: it will pick up
@@ -2823,11 +2980,21 @@ class BrokerRealtimeService {
       return;
     }
 
-    // How long to wait: at least 250 ms (to group events), and longer when
-    // the last reload was less than 1 second ago.
+    // How long to wait: at least 250 ms (to group events). A reconnect-
+    // sourced batch additionally waits out the 1 second spacing and the
+    // 15 s reconnect-history cooldown. A real trade batch bypasses both
+    // spacing clocks, so a close that arrives moments after any earlier
+    // reload (or after a socket close kept those clocks) still refreshes
+    // history at the short coalesce delay instead of waiting them out.
+    const now = Date.now();
     const delayMs = Math.max(
       HISTORY_INVALIDATION_COALESCE_MS,
-      this.lastHistoryInvalidationAt + HISTORY_INVALIDATION_COOLDOWN_MS - Date.now(),
+      this.historyInvalidationFromReconnect
+        ? this.lastHistoryInvalidationAt + HISTORY_INVALIDATION_COOLDOWN_MS - now
+        : 0,
+      this.historyInvalidationFromReconnect
+        ? this.lastReconnectHistoryInvalidationAt + RECONNECT_HISTORY_INVALIDATION_COOLDOWN_MS - now
+        : 0,
     );
 
     // Start the timer.
@@ -2885,6 +3052,7 @@ class BrokerRealtimeService {
       // Something changed: drop the wish, and do not reload.
       this.historyInvalidationPending = false;
       this.historyInvalidationCoversClosedPositions = false;
+      this.historyInvalidationFromReconnect = false;
       return;
     }
 
@@ -2902,14 +3070,19 @@ class BrokerRealtimeService {
       : ENTRY_DEAL_CACHE_KEYS;
 
     // The wish is now being served, so clear it and its width.
+    const servedFromReconnect = this.historyInvalidationFromReconnect;
     this.historyInvalidationPending = false;
     this.historyInvalidationCoversClosedPositions = false;
+    this.historyInvalidationFromReconnect = false;
 
     // Mark that a reload is running.
     this.historyInvalidationInFlight = true;
 
     // Remember when it started, for the 1 second pause.
     this.lastHistoryInvalidationAt = Date.now();
+    if (servedFromReconnect) {
+      this.lastReconnectHistoryInvalidationAt = this.lastHistoryInvalidationAt;
+    }
     try {
       // Mark every chosen list of this session as old, all at the same time,
       // and wait until all are done. "Cancel refetch" stops a load that is
@@ -2957,11 +3130,13 @@ class BrokerRealtimeService {
       this.historyInvalidationTimer = null;
     }
 
-    // Reset every flag and the time of the last reload.
+    // Reset every flag, but deliberately KEEP the last-reload timestamps:
+    // this runs on every socket close/teardown, and resetting them here let
+    // a flapping socket defeat both cooldowns on every reconnect.
     this.historyInvalidationInFlight = false;
     this.historyInvalidationPending = false;
     this.historyInvalidationCoversClosedPositions = false;
-    this.lastHistoryInvalidationAt = 0;
+    this.historyInvalidationFromReconnect = false;
 
     // Also cancel any waiting lifecycle non-history invalidation owned by this socket.
     this.clearLifecycleNonHistoryInvalidation();
@@ -2969,6 +3144,7 @@ class BrokerRealtimeService {
 
   private scheduleLifecycleNonHistoryInvalidation(
     identity: ActiveBrokerSessionIdentity,
+    source: 'trade' | 'reconnect' = 'trade',
   ): void {
     const socket = this.ws;
     const ownerStamp = this.resolveEventOwnerStamp(identity);
@@ -2981,7 +3157,40 @@ class BrokerRealtimeService {
       return;
     }
 
+    if (!sameIdentity(this.lifecycleNonHistoryIdentity, identity)) {
+      this.lifecycleNonHistoryIdentity = identity;
+      this.lastLifecycleNonHistoryAt = 0;
+      this.lastReconnectLifecycleNonHistoryAt = 0;
+    }
+
+    const wasPending = this.lifecycleNonHistoryPending;
+    const now = Date.now();
+    // Reconnect-only account/order invalidations are throttled to one per 15 s
+    // on the same session identity. Real trade events always bypass.
+    if (
+      source === 'reconnect' &&
+      !wasPending &&
+      this.lastReconnectLifecycleNonHistoryAt > 0 &&
+      now - this.lastReconnectLifecycleNonHistoryAt < RECONNECT_LIFECYCLE_NON_HISTORY_COOLDOWN_MS
+    ) {
+      return;
+    }
+
+    const upgradingFromReconnect =
+      source === 'trade' && wasPending && this.lifecycleNonHistoryFromReconnect;
+
     this.lifecycleNonHistoryPending = true;
+    if (source === 'reconnect' && !wasPending) {
+      this.lifecycleNonHistoryFromReconnect = true;
+    } else if (source === 'trade') {
+      this.lifecycleNonHistoryFromReconnect = false;
+    }
+
+    if (upgradingFromReconnect && this.lifecycleNonHistoryTimer && !this.lifecycleNonHistoryInFlight) {
+      clearTimeout(this.lifecycleNonHistoryTimer);
+      this.lifecycleNonHistoryTimer = null;
+    }
+
     if (this.lifecycleNonHistoryTimer || this.lifecycleNonHistoryInFlight) {
       return;
     }
@@ -3009,10 +3218,16 @@ class BrokerRealtimeService {
       return;
     }
 
-    const delayMs = Math.max(
-      HISTORY_INVALIDATION_COALESCE_MS,
-      this.lastLifecycleNonHistoryAt + HISTORY_INVALIDATION_COALESCE_MS - Date.now(),
-    );
+    const now = Date.now();
+    const spacingDelayMs = this.lifecycleNonHistoryFromReconnect
+      ? Math.max(
+          this.lastLifecycleNonHistoryAt + HISTORY_INVALIDATION_COALESCE_MS - now,
+          this.lastReconnectLifecycleNonHistoryAt > 0
+            ? this.lastReconnectLifecycleNonHistoryAt + RECONNECT_LIFECYCLE_NON_HISTORY_COOLDOWN_MS - now
+            : 0,
+        )
+      : this.lastLifecycleNonHistoryAt + HISTORY_INVALIDATION_COALESCE_MS - now;
+    const delayMs = Math.max(HISTORY_INVALIDATION_COALESCE_MS, spacingDelayMs);
 
     const invalidationTimer = setTimeout(() => {
       if (this.lifecycleNonHistoryTimer !== invalidationTimer) {
@@ -3052,6 +3267,7 @@ class BrokerRealtimeService {
       !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
     ) {
       this.lifecycleNonHistoryPending = false;
+      this.lifecycleNonHistoryFromReconnect = false;
       return;
     }
 
@@ -3061,8 +3277,10 @@ class BrokerRealtimeService {
     }
 
     this.lifecycleNonHistoryPending = false;
+    this.lifecycleNonHistoryFromReconnect = false;
     this.lifecycleNonHistoryInFlight = true;
     this.lastLifecycleNonHistoryAt = Date.now();
+    this.lastReconnectLifecycleNonHistoryAt = this.lastLifecycleNonHistoryAt;
     try {
       await invalidateSessionQueryRoots(
         appQueryClient,
@@ -3093,9 +3311,12 @@ class BrokerRealtimeService {
       this.lifecycleNonHistoryTimer = null;
     }
 
+    // Deliberately keep lastLifecycleNonHistoryAt / lastReconnectLifecycleNonHistoryAt
+    // across socket teardowns on the same session so flapping sockets cannot
+    // reset the 15 s reconnect cooldown on every reopen.
     this.lifecycleNonHistoryInFlight = false;
     this.lifecycleNonHistoryPending = false;
-    this.lastLifecycleNonHistoryAt = 0;
+    this.lifecycleNonHistoryFromReconnect = false;
   }
 
   // -------------------------------------------------------------------------
@@ -3242,6 +3463,7 @@ class BrokerRealtimeService {
   private invalidateLifecycleQueryRoots(
     identity: ActiveBrokerSessionIdentity,
     historyScope: HistoryInvalidationScope = 'all',
+    historySource: 'trade' | 'reconnect' = 'trade',
   ): void {
     // Take a fresh snapshot of the active session.
     const capture = captureActiveBrokerSession();
@@ -3257,12 +3479,13 @@ class BrokerRealtimeService {
     }
 
     // Plan the grouped history reload with the chosen width.
-    this.scheduleHistoryQueryInvalidation(identity, historyScope);
+    this.scheduleHistoryQueryInvalidation(identity, historyScope, historySource);
 
     // Coalesce and defer the account summary and three order list invalidations
     // until active market orders settle so rapid trade bursts are not starved
-    // by background GET storms.
-    this.scheduleLifecycleNonHistoryInvalidation(identity);
+    // by background GET storms. Reconnect-only invalidations share the 15 s
+    // same-session throttle while real trade events bypass immediately.
+    this.scheduleLifecycleNonHistoryInvalidation(identity, historySource);
   }
 
   // -------------------------------------------------------------------------
@@ -3526,12 +3749,22 @@ class BrokerRealtimeService {
       }
 
       // There is no owner stamp, or it is old (the token was renewed):
-      // close the socket quietly.
+      // close the socket quietly. The identity is still the active
+      // session, so schedule a reconnect instead of leaving the
+      // connection permanently dead when no other event revives it.
       if (
         !this.activeOwnerStamp ||
         !isActiveBrokerSessionOwnerStampCurrent(this.activeOwnerStamp)
       ) {
         this.teardownSocket();
+        if (
+          this.shouldReconnect &&
+          !this.isSuspended &&
+          !this.isOpening &&
+          !this.ws
+        ) {
+          this.scheduleReconnect(identity);
+        }
         return;
       }
 

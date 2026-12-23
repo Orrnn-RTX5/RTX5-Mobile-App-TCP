@@ -19,7 +19,9 @@ import {
   classifyTradingError,
   createFrontendTradingError,
   createTradingApiError,
+  extractNextOpeningFragment,
   formatTradingErrorFeedback,
+  getTradingErrorReceiptReason,
   parseRetryAfterSeconds,
 } from './tradingErrors';
 
@@ -295,4 +297,58 @@ test('unknown gateway codes show the server message', () => {
   );
 
   assert.equal(outage.message, 'Upstream maintenance until 10:00.');
+});
+
+// Verify a MARKET_CLOSED rejection keeps the server detail (including the
+// next opening time) in both `message` and `detail`, carries the code, and
+// yields a concise receipt reason with the opening fragment.
+test('MARKET_CLOSED propagates the server detail and next opening into the receipt reason', () => {
+  const serverDetail = 'Market is closed for XAUUSD; next opening at Mon 09:00';
+  const feedback = classifyTradingError(
+    createTradingApiError(409, { error: 'MARKET_CLOSED', message: serverDetail }),
+    { action: 'place-order', brokerId: 'Orrnn' },
+  );
+
+  assert.equal(feedback.title, 'Market Closed');
+  assert.equal(feedback.code, 'MARKET_CLOSED');
+  assert.equal(feedback.detail, serverDetail);
+  assert.equal(feedback.message, serverDetail);
+  assert.equal(
+    getTradingErrorReceiptReason(feedback),
+    'Market closed · next opening at Mon 09:00',
+  );
+  assert.equal(extractNextOpeningFragment(serverDetail), 'next opening at Mon 09:00');
+});
+
+// Verify a MARKET_CLOSED rejection without a useful detail keeps the mapped
+// copy and still yields the concise "Market closed" receipt reason.
+test('MARKET_CLOSED without opening detail keeps mapped copy and concise reason', () => {
+  const feedback = classifyTradingError(
+    createTradingApiError(409, { error: 'MARKET_CLOSED', message: 'x' }),
+    { action: 'place-order', brokerId: 'Orrnn' },
+  );
+
+  assert.match(feedback.message, /market is closed/i);
+  assert.equal(getTradingErrorReceiptReason(feedback), 'Market closed');
+});
+
+// Verify non-market failures also surface a concise reason instead of only a
+// generic failure word, and secrets stay redacted in the detail.
+test('receipt reasons prefer concise titles and redact secrets', () => {
+  const margin = classifyTradingError(
+    createTradingApiError(400, { error: 'INSUFFICIENT_MARGIN', message: 'no funds' }),
+    { action: 'place-order', brokerId: 'Orrnn' },
+  );
+  assert.equal(margin.code, 'INSUFFICIENT_MARGIN');
+  assert.equal(getTradingErrorReceiptReason(margin), 'no funds');
+
+  const secret = classifyTradingError(
+    createTradingApiError(409, {
+      error: 'MARKET_CLOSED',
+      message: `Market is closed; next opening at Mon 09:00 ?token=secret123`,
+    }),
+    { action: 'place-order', brokerId: 'Orrnn' },
+  );
+  assert.doesNotMatch(secret.detail ?? '', /secret123/);
+  assert.match(getTradingErrorReceiptReason(secret) ?? '', /Market closed/);
 });

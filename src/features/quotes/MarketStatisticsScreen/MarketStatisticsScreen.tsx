@@ -329,15 +329,19 @@ export function MarketStatisticsInteractiveContent({
       : Number.NaN;
   }, [liveSnapshot, q]);
 
-  const isUp = q.changePct >= 0;
+  const isUp = q.changePct > -0.005;
   const priceDigits = q.digits ?? 2;
   const pip = 1 / Math.pow(10, priceDigits);
   const midPrice = ((q.bid || 0) + (q.ask || 0)) / 2;
 
-  const absoluteChange = Number.isFinite(q.bid) && q.bid > 0 && Number.isFinite(openPrice) && openPrice > 0
-    ? q.bid - openPrice
+  const dailyReferencePrice = Number.isFinite(previousClosePrice) && previousClosePrice > 0
+    ? previousClosePrice
+    : openPrice;
+  const absoluteChange = Number.isFinite(q.bid) && q.bid > 0 && Number.isFinite(dailyReferencePrice) && dailyReferencePrice > 0
+    ? q.bid - dailyReferencePrice
     : Number.NaN;
   const pointsChange = pip > 0 && Number.isFinite(absoluteChange) ? absoluteChange / pip : Number.NaN;
+  const roundedPoints = Number.isFinite(pointsChange) ? (Math.round(pointsChange) || 0) : Number.NaN;
 
   const rangeSpan = bidHigh - bidLow;
   const rangePositionPct =
@@ -399,9 +403,14 @@ export function MarketStatisticsInteractiveContent({
   const hasDailyChange = Number.isFinite(q.changePct);
   const changeAccent = hasDailyChange ? (isUp ? T.up : T.down) : T.textMuted;
   const signedChange = formatBackendDailyChange(q.changePct);
-  const signedPoints = Number.isFinite(pointsChange)
-    ? `${pointsChange >= 0 ? '+' : ''}${Math.round(pointsChange).toLocaleString()} ${t('pts')}`
+  const signedPoints = Number.isFinite(roundedPoints)
+    ? `${roundedPoints > 0 ? '+' : ''}${roundedPoints.toLocaleString()} ${t('pts')}`
     : '--';
+  const pointsAccent = !Number.isFinite(roundedPoints)
+    ? T.textMuted
+    : roundedPoints < 0
+      ? T.down
+      : T.up;
   const spreadPointsText = parseFloat(Number(q.spread || 0).toFixed(2)).toString();
 
   // Unified Session Prices — every live session metric listed once with fixed instrument decimal precision.
@@ -567,7 +576,7 @@ export function MarketStatisticsInteractiveContent({
             <View style={styles.perfDivider} />
             <View style={styles.perfItem}>
               <Text style={styles.perfLabel} numberOfLines={1}>{t('Points')}</Text>
-              <Text style={[styles.perfValue, { color: pointsChange >= 0 ? T.up : T.down }]} numberOfLines={1} adjustsFontSizeToFit>
+              <Text style={[styles.perfValue, { color: pointsAccent }]} numberOfLines={1} adjustsFontSizeToFit>
                 {signedPoints}
               </Text>
             </View>

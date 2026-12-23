@@ -210,7 +210,46 @@ export function applyIosLoopbackConnectionCloseHeader(
   init: RequestInit | undefined,
   platformOs: string = getRuntimePlatformOs(),
 ): RequestInit | undefined {
-  if (platformOs !== 'ios' || !isLoopbackBridgeHttpUrl(input)) {
+  return applyIosConnectionCloseHeader(input, init, platformOs, isLoopbackBridgeHttpUrl(input));
+}
+
+// Matches the shared TCP status probe path on any origin, e.g.
+// `https://webterminal.orrnn.com/api/tcp-client/status`.
+const IOS_STATUS_PROBE_HTTP_URL_PATTERN =
+  /\/api\/tcp-client\/status(?:[/?#]|$)/i;
+
+/**
+ * Returns true when `input` targets the `/api/tcp-client/status` probe
+ * endpoint on any host (loopback bridge or external web terminal origin).
+ */
+export function isIosStatusProbeHttpUrl(input: RequestInfo | URL): boolean {
+  const url = extractRequestUrlString(input).trim();
+  return url.length > 0 && IOS_STATUS_PROBE_HTTP_URL_PATTERN.test(url);
+}
+
+/**
+ * On iOS, adds `Connection: close` to status-probe requests (`/api/tcp-client/status`)
+ * on ANY origin — including the external web-terminal HTTPS fallback — unless the
+ * caller already set a `Connection` header. External probes otherwise reuse pooled
+ * `NSURLSession` sockets that iOS may have reclaimed across background sleep
+ * (`RTX5-MOBILE-3` on Build #43), so each probe dials a fresh, short-lived socket
+ * instead of resurrecting a stale pooled connection on foreground resume.
+ */
+export function applyIosStatusProbeConnectionCloseHeader(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  platformOs: string = getRuntimePlatformOs(),
+): RequestInit | undefined {
+  return applyIosConnectionCloseHeader(input, init, platformOs, isIosStatusProbeHttpUrl(input));
+}
+
+function applyIosConnectionCloseHeader(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  platformOs: string,
+  shouldApply: boolean,
+): RequestInit | undefined {
+  if (platformOs !== 'ios' || !shouldApply) {
     return init;
   }
 

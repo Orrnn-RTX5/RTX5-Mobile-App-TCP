@@ -904,7 +904,13 @@ export function ChartPropertiesScreen({
       <ScrollView
         ref={scrollViewRef}
         keyboardShouldPersistTaps="always"
-        canCancelContentTouches={Platform.OS === 'ios'} style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        canCancelContentTouches={Platform.OS === 'ios'}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
 
         {/* Live chart preview card with Bid/Ask & Spread tiles, OHLC bar, chart canvas, and quick badges */}
         <View style={styles.previewCard}>
@@ -933,7 +939,10 @@ export function ChartPropertiesScreen({
           />
 
           <View style={[styles.previewChart, { backgroundColor: resolvedChartColors.background }]} onTouchStart={lockOuterScroll} onTouchEnd={unlockOuterScroll} onTouchCancel={unlockOuterScroll}>
-            {previewContentReady && isScreenFocused ? (
+            {/* Android: keep the preview mounted across transient blur (paused via
+                `active={previewActive}`) instead of destroying its WebView; it still
+                unmounts naturally when leaving Settings. */}
+            {previewContentReady && (Platform.OS === 'android' || isScreenFocused) ? (
               <LiveChartPreview
                 symbol={chartSymbol} timeframe={chartTimeframe} chartType={chartVisualType}
                 priceSource={priceSource} colors={resolvedChartColors} display={previewDisplay}

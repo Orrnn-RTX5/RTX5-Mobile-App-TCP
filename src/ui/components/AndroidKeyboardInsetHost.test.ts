@@ -8,6 +8,7 @@ import {
   isAndroidKeyboardGlidePaused,
   markAndroidKeyboardGlidePaused,
 } from './androidKeyboardGlideState';
+import { installBurstCoalescedSubscribe } from '../../state/storeBurstCoalescer';
 
 const hostSource = readFileSync(
   join(process.cwd(), 'src/ui/components/AndroidKeyboardInsetHost.tsx'),
@@ -166,6 +167,18 @@ test('AndroidKeyboardInsetHost uses Reanimated translucent Android IME animation
     'AndroidAnimatedTabBarLift must render an opaque bottom skirt under the lifted tab bar so chart content never peeks through',
   );
 
+  assert.doesNotMatch(
+    hostSource,
+    /setSkirtMounted/,
+    'AndroidTabBarKeyboardSkirt must toggle opacity on the UI thread instead of mounting/unmounting mid-glide',
+  );
+
+  assert.match(
+    hostSource,
+    /export function subscribeAndroidChartFooterLotKeyboardClosing/,
+    'AndroidKeyboardInsetHost must expose CLOSING notifications so Back/chevron dismiss blurs TextInput at frame 0',
+  );
+
   assert.match(
     hostSource,
     /pauseLiveQuoteSnapshotNotifications[\s\S]*pauseLiveSymbolQuoteNotifications/,
@@ -231,6 +244,56 @@ test('markAndroidKeyboardGlidePaused preserves a longer active deadline when a s
   clearAndroidKeyboardGlidePaused();
   assert.equal(isAndroidKeyboardGlidePaused(), false);
   assert.equal(flushed, 1);
+});
+
+test('installBurstCoalescedSubscribe defers an already-armed throttle flush when a glide starts', async () => {
+  clearAndroidKeyboardGlidePaused();
+
+  let state = { tick: 0 };
+  const rawListeners = new Set<(next: typeof state, prev: typeof state) => void>();
+  const api = {
+    getState: () => state,
+    subscribe: (listener: (next: typeof state, prev: typeof state) => void) => {
+      rawListeners.add(listener);
+      return () => rawListeners.delete(listener);
+    },
+  };
+
+  const controller = installBurstCoalescedSubscribe(api, { minNotifyIntervalMs: 40 });
+  const observed: number[] = [];
+  const unsubscribe = api.subscribe((next) => {
+    observed.push(next.tick);
+  });
+
+  const emit = (tick: number) => {
+    const prev = state;
+    state = { tick };
+    rawListeners.forEach((listener) => listener(state, prev));
+  };
+
+  // First tick delivers on the leading edge; second tick arms the 40ms steady-state throttle timer.
+  emit(1);
+  assert.deepEqual(observed, [1]);
+  emit(2);
+  assert.deepEqual(observed, [1]);
+
+  // A drawer/keyboard glide starts BEFORE the 40ms throttle timer fires.
+  // Use a generous ceiling so CPU-loaded test runs never expire the glide before the 75ms wait,
+  // and clear explicitly in finally.
+  markAndroidKeyboardGlidePaused(5_000);
+  try {
+    // Wait past the 40ms throttle deadline; the pending flush MUST stay deferred during the glide.
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    assert.deepEqual(observed, [1]);
+
+    // Clearing the glide immediately flushes the latest coalesced state.
+    clearAndroidKeyboardGlidePaused();
+    assert.deepEqual(observed, [1, 2]);
+  } finally {
+    clearAndroidKeyboardGlidePaused();
+    unsubscribe();
+    controller.reset();
+  }
 });
 
 test('iOS keyboard glide math handles open, close, mid-session resize, and instant hardware keyboards', () => {
@@ -319,4 +382,190 @@ test('iOS Chart footer lot editor uses UI-thread GPU translateY without floating
     /androidFooterLotKeyboardHeightShared\.value - iosFooterRestingBottomGapShared\.value/,
     'iOS GPU translateY must subtract the measured resting bottom gap so both iOS < 26 and iOS 26 Liquid Glass tab bars align flush above the Apply bar',
   );
+});
+
+const workletsSafetySource = readFileSync(
+  join(process.cwd(), 'src/utils/workletsTeardownSafety.ts'),
+  'utf8',
+);
+
+const shakeHostSource = readFileSync(
+  join(process.cwd(), 'src/features/settings/shakeToReport/ShakeToReportBugHost.tsx'),
+  'utf8',
+);
+
+// Mirror of the pure decision in workletsTeardownSafety.ts so the build and
+// capability matrix runs under Node without importing react-native.
+// Native reads are supplied through the options in this mirror.
+function mirrorIsAndroidWorkletsTeardownSafe(options?: {
+  platform?: string;
+  hasWorkletsTeardownSafeCapability?: boolean;
+  nativeBuildVersion?: string | number | null;
+}): boolean {
+  const platform = options?.platform ?? 'android';
+  if (platform !== 'android') {
+    return true;
+  }
+  if (options?.hasWorkletsTeardownSafeCapability === true) {
+    return true;
+  }
+  const raw = options !== undefined && 'nativeBuildVersion' in options
+    ? options.nativeBuildVersion
+    : null;
+  const parsed = typeof raw === 'number'
+    ? (Number.isFinite(raw) ? Math.trunc(raw) : Number.NaN)
+    : typeof raw === 'string' && raw.trim()
+      ? Number.parseInt(raw.trim(), 10)
+      : Number.NaN;
+  return Number.isFinite(parsed) && parsed >= 103;
+}
+
+test('worklets teardown safety matrix fails closed on older Android builds and stays open elsewhere', () => {
+  // Non-Android platforms are always safe, even on an old build number.
+  assert.equal(mirrorIsAndroidWorkletsTeardownSafe({ platform: 'ios', nativeBuildVersion: '102' }), true);
+  assert.equal(mirrorIsAndroidWorkletsTeardownSafe({ platform: 'web', nativeBuildVersion: null }), true);
+
+  // The native capability flag proves safety on its own.
+  assert.equal(mirrorIsAndroidWorkletsTeardownSafe({ platform: 'android', hasWorkletsTeardownSafeCapability: true, nativeBuildVersion: '1' }), true);
+
+  // Build numbers at or above the first safe build pass as text or number.
+  assert.equal(mirrorIsAndroidWorkletsTeardownSafe({ platform: 'android', nativeBuildVersion: '103' }), true);
+  assert.equal(mirrorIsAndroidWorkletsTeardownSafe({ platform: 'android', nativeBuildVersion: 104 }), true);
+  assert.equal(mirrorIsAndroidWorkletsTeardownSafe({ platform: 'android', hasWorkletsTeardownSafeCapability: false, nativeBuildVersion: '103' }), true);
+
+  // Older, missing, or unreadable build numbers fail closed.
+  assert.equal(mirrorIsAndroidWorkletsTeardownSafe({ platform: 'android', nativeBuildVersion: '102' }), false);
+  assert.equal(mirrorIsAndroidWorkletsTeardownSafe({ platform: 'android', nativeBuildVersion: 102 }), false);
+  assert.equal(mirrorIsAndroidWorkletsTeardownSafe({ platform: 'android', nativeBuildVersion: null }), false);
+  assert.equal(mirrorIsAndroidWorkletsTeardownSafe({ platform: 'android', nativeBuildVersion: '' }), false);
+  assert.equal(mirrorIsAndroidWorkletsTeardownSafe({ platform: 'android', nativeBuildVersion: 'unknown' }), false);
+  assert.equal(mirrorIsAndroidWorkletsTeardownSafe({ platform: 'android' }), false);
+
+  // The production helper exposes the same first safe build and reads the
+  // native capability plus the native build version lazily and safely.
+  assert.match(workletsSafetySource, /MIN_ANDROID_SAFE_WORKLETS_BUILD = 103/);
+  assert.match(workletsSafetySource, /export const isAndroidWorkletsTeardownSafe/);
+  assert.match(workletsSafetySource, /platform !== 'android'\) \{\s*return true;/);
+  assert.match(workletsSafetySource, /Rtx5BridgeCapabilities/);
+  assert.match(workletsSafetySource, /workletsTeardownSafe === true/);
+  assert.match(workletsSafetySource, /require\('expo-application'\)/);
+  assert.match(workletsSafetySource, /Number\.parseInt\(trimmed, 10\)/);
+  assert.match(workletsSafetySource, /parsed >= MIN_ANDROID_SAFE_WORKLETS_BUILD/);
+});
+
+test('legacy Android keyboard host uses plain keyboard events with zero animated hooks', () => {
+  const legacyStart = hostSource.indexOf('function AndroidKeyboardInsetHostLegacyAndroid');
+  assert.ok(legacyStart > 0, 'Legacy Android keyboard host component must exist');
+  const legacyEnd = hostSource.indexOf("Matches Apple's native iOS keyboard spring curve", legacyStart);
+  assert.ok(legacyEnd > legacyStart, 'Legacy Android host slice must end before the iOS host section');
+  const legacySlice = hostSource.slice(legacyStart, legacyEnd);
+
+  assert.doesNotMatch(legacySlice, /useAnimatedKeyboard/);
+  assert.doesNotMatch(legacySlice, /useAnimatedStyle/);
+  assert.doesNotMatch(legacySlice, /useDerivedValue/);
+  assert.doesNotMatch(legacySlice, /useSharedValue/);
+  assert.doesNotMatch(legacySlice, /useAnimatedReaction/);
+  assert.doesNotMatch(legacySlice, /AndroidKeyboardAnimationContext\.Provider/);
+
+  assert.match(legacySlice, /Keyboard\.addListener\('keyboardDidShow', handleShow\)/);
+  assert.match(legacySlice, /Keyboard\.addListener\('keyboardDidHide', handleHide\)/);
+  assert.match(legacySlice, /Math\.max\(0, Math\.round\(event\.endCoordinates\?\.height \?\? 0\)\)/);
+  assert.match(legacySlice, /const paddingBottom = resolveAndroidRootKeyboardPaddingBottom\(keyboardHeight\);/);
+  assert.match(legacySlice, /<View style=\{\[styles\.host, \{ paddingBottom \}\]\}>/);
+
+  // The native animated host stays fully intact for safe builds.
+  assert.match(hostSource, /function AndroidKeyboardInsetHostNative/);
+  assert.match(hostSource, /ANDROID_KEYBOARD_PADDING_QUANTIZE_STEP_DP = 8/);
+  assert.match(hostSource, /chartFooterLotTranslateMode\.value !== 1/);
+  assert.match(hostSource, /cancelAnimation\(bottomInsetShared\)/);
+  assert.match(hostSource, /cancelAnimation\(keyboard\.height\)/);
+  assert.match(hostSource, /cancelAnimation\(keyboard\.state\)/);
+
+  // Older Android builds route to the legacy host; safe builds keep native.
+  assert.match(
+    hostSource,
+    /Platform\.OS === 'android' && !isAndroidWorkletsTeardownSafe\(\)[\s\S]*<AndroidKeyboardInsetHostLegacyAndroid>/,
+    'Unsafe Android builds must render the legacy host',
+  );
+  assert.match(
+    hostSource,
+    /isAndroidWorkletsTeardownSafe\(\)[\s\S]*<AndroidKeyboardInsetHostNative>/,
+    'Safe Android builds must keep the native animated host',
+  );
+});
+
+test('shake sensor animated fallback is blocked on unsafe Android builds only', () => {
+  assert.match(
+    shakeHostSource,
+    /if \(Platform\.OS === 'android' && !isAndroidWorkletsTeardownSafe\(\)\) \{\s*return UNAVAILABLE_SHAKE_SENSOR;\s*\}/,
+    'Legacy Android shake fallback must return the unavailable sensor',
+  );
+  const guardIdx = shakeHostSource.indexOf("Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe()");
+  const fallbackIdx = shakeHostSource.indexOf('return reanimatedFallback;', guardIdx);
+  assert.ok(guardIdx > 0 && fallbackIdx > guardIdx, 'Guard must sit before the animated sensor fallback return');
+  // The primary native sensor path stays untouched ahead of the guard.
+  assert.match(shakeHostSource, /require\('expo-sensors'\)/);
+  assert.match(shakeHostSource, /return available \? accel : UNAVAILABLE_SHAKE_SENSOR;/);
+});
+
+test('Android per-tick SVG charts skip gradient definitions and use solid area fills', () => {
+  const read = (rel: string) => readFileSync(join(process.cwd(), rel), 'utf8');
+  const cases: Array<{ rel: string; solid: RegExp }> = [
+    {
+      rel: 'src/features/trade/OrderTickExecutionGraph/OrderTickExecutionGraph.tsx',
+      solid: /Platform\.OS === 'android'[\s\S]*?<Path d=\{bidAreaPath\} fill=\{resolvedBidColor\} fillOpacity=\{isDark \? 0\.16 : 0\.1\}/,
+    },
+    {
+      rel: 'src/features/modify-position/MiniTickChart.tsx',
+      solid: /Platform\.OS === 'android'[\s\S]*?<Path d=\{bidAreaPath\} fill=\{palette\.bidColor\} fillOpacity=\{isDark \? 0\.13 : 0\.1\}/,
+    },
+    {
+      rel: 'src/features/trade/OrderTypePreviewCard.tsx',
+      solid: /Platform\.OS === 'android'[\s\S]*?<Path d=\{areaPath\} fill=\{T\.accent\} fillOpacity=\{0\.28\}/,
+    },
+    {
+      rel: 'src/features/news/components/NewsEditorialArtwork.tsx',
+      solid: /Platform\.OS === 'android'[\s\S]*?<Path d=\{chart\.areaPath\} fill=\{theme\.strokeColor\} fillOpacity=\{theme\.areaTopOpacity\}/,
+    },
+  ];
+  for (const { rel, solid } of cases) {
+    const source = read(rel);
+    assert.match(source, /Platform\.OS !== 'android' \? \([\s\S]*?<(?:Svg)?LinearGradient/, `${rel} must skip its SVG gradient definitions on Android`);
+    assert.match(source, solid, `${rel} must use a solid fill with opacity on Android`);
+    assert.match(source, /fill=(?:\{`url\(#|'url\(#)/, `${rel} must keep the gradient fill on non-Android platforms`);
+  }
+});
+
+test('legacy Android (#102) lot editing prevents double-lift TabBar collision and Chart eliminates per-tick jank', () => {
+  // Root keyboard inset host tracks both native (>=103) and legacy (<103) Android hosts so ChartScreen
+  // never stacks chartTabBarKeyboardLift on top of AndroidKeyboardInsetHostLegacyAndroid paddingBottom.
+  assert.match(hostSource, /export function isAndroidRootKeyboardInsetHostActive\(\): boolean/);
+  assert.match(hostSource, /activeAndroidLegacyKeyboardInsetHosts \+= 1;/);
+  assert.match(chartScreenSource, /if \(Platform\.OS === 'android' && isAndroidRootKeyboardInsetHostActive\(\)\) \{\s*return true;\s*\}/);
+
+  // Android live ticks coalesce during active chart touch gestures (66ms) and pace to 50ms on low-RAM devices.
+  assert.match(chartScreenSource, /const restingTickIntervalMs = shouldConserveDeviceMemory\(\) \? 50 : 33;/);
+  assert.match(chartScreenSource, /!chartTradeLineDragActiveRef\.current && chartViewportTouchActiveRef\.current/);
+
+  // Trade buttons skip Android binary-search adjustsFontSizeToFit on normal prices and Skia blur shadows,
+  // and re-arm the lot tap overlay on keyboardDidHide when keyboard drops without editing.
+  const tradeButtonsSource = readFileSync(
+    join(process.cwd(), 'src/features/chart/components/ChartTradeButtonsFeature/ChartTradeButtonsFeature.tsx'),
+    'utf8',
+  );
+  const tradeButtonsStylesSource = readFileSync(
+    join(process.cwd(), 'src/features/chart/components/ChartTradeButtonsFeature/styles.ts'),
+    'utf8',
+  );
+  assert.match(tradeButtonsSource, /adjustsFontSizeToFit=\{Platform\.OS === 'ios' \|\| compact \|\| text\.length > 9\}/);
+  assert.match(tradeButtonsSource, /Keyboard\.addListener\('keyboardDidHide'/);
+  assert.match(tradeButtonsStylesSource, /Platform\.OS === 'ios'[\s\S]*textShadowRadius:\s*1\.5/);
+
+  // WebView skips in-bar period-separator SVG rebuilds, throttles tick health checks, and avoids duplicate bid line redraws.
+  const chartWebViewHtmlSource = readFileSync(
+    join(process.cwd(), 'src/features/chart/rendering/ChartWebViewHtml.ts'),
+    'utf8',
+  );
+  assert.match(chartWebViewHtmlSource, /if \(!isChartMotionActive && appendedNewBar\) \{\s*schedulePeriodSeparatorsUpdate\(\);\s*\}/);
+  assert.match(chartWebViewHtmlSource, /if \(marketLiveColor === liveColor\) return;/);
 });

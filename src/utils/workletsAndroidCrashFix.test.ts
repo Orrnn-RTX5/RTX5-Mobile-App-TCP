@@ -28,6 +28,9 @@ import test from 'node:test';
 const require = createRequire(import.meta.url);
 const {
   patchNativeProxyCpp,
+  patchViewStylesRepositoryHeader,
+  patchViewStylesRepositoryCpp,
+  patchReanimatedModuleProxyCpp,
   patchSensorSetter,
   patchKeyboardWorkletWrapper,
   patchReanimatedSensor,
@@ -37,6 +40,9 @@ const {
   patchNativeProxyKt,
 } = require('../../scripts/patch-reanimated-android-teardown.js') as {
   patchNativeProxyCpp: (source: string) => string;
+  patchViewStylesRepositoryHeader: (source: string) => string;
+  patchViewStylesRepositoryCpp: (source: string) => string;
+  patchReanimatedModuleProxyCpp: (source: string) => string;
   patchSensorSetter: (source: string) => string;
   patchKeyboardWorkletWrapper: (source: string) => string;
   patchReanimatedSensor: (source: string) => string;
@@ -88,6 +94,43 @@ test('NativeProxy.cpp patch cleans sensors before resetting the UI runtime and i
     'proxy reset must run before uiRuntime_.reset()',
   );
   assert.equal(patchNativeProxyCpp(patched), patched, 'second run must be a no-op');
+});
+
+test('ViewStylesRepository clearAllLastMountedRoots patches declare, define, and call the teardown clear, and are idempotent', () => {
+  const headerBefore = `  void setLastMountedRoot(const RootShadowNode::Shared &rootShadowNode);
+  void removeSurface(SurfaceId surfaceId);`;
+  const headerPatched = patchViewStylesRepositoryHeader(headerBefore);
+  assert.match(headerPatched, /void clearAllLastMountedRoots\(\);/);
+  assert.match(headerPatched, /RTX5-MOBILE-B: drop every pinned last-mounted root during teardown/);
+  assert.ok(
+    headerPatched.indexOf('void removeSurface(SurfaceId surfaceId);') <
+      headerPatched.indexOf('void clearAllLastMountedRoots();'),
+    'clearAllLastMountedRoots declaration must follow removeSurface in the public API',
+  );
+  assert.equal(patchViewStylesRepositoryHeader(headerPatched), headerPatched, 'second run must be a no-op');
+
+  const cppBefore = `void ViewStylesRepository::removeSurface(const SurfaceId surfaceId) {
+  lastMountedRootBySurface_.erase(surfaceId);
+}`;
+  const cppPatched = patchViewStylesRepositoryCpp(cppBefore);
+  assert.match(cppPatched, /void ViewStylesRepository::clearAllLastMountedRoots\(\) \{\s*lastMountedRootBySurface_\.clear\(\);\s*\}/);
+  assert.match(cppPatched, /RTX5-MOBILE-B: release every pinned root now/);
+  assert.equal(patchViewStylesRepositoryCpp(cppPatched), cppPatched, 'second run must be a no-op');
+
+  const proxyBefore = `void ReanimatedModuleProxy::cleanupSensors() {
+  animatedSensorModule_.unregisterAllSensors();
+}`;
+  const proxyPatched = patchReanimatedModuleProxyCpp(proxyBefore);
+  assert.match(proxyPatched, /if \(viewStylesRepository_\) \{/);
+  assert.match(proxyPatched, /auto lock = updatesRegistryManager_->lock\(\);/);
+  assert.match(proxyPatched, /viewStylesRepository_->clearAllLastMountedRoots\(\);/);
+  assert.match(proxyPatched, /RTX5-MOBILE-B: release the pinned last-mounted shadow roots BEFORE/);
+  assert.ok(
+    proxyPatched.indexOf('animatedSensorModule_.unregisterAllSensors();') <
+      proxyPatched.indexOf('viewStylesRepository_->clearAllLastMountedRoots();'),
+    'sensor cleanup must keep running before the root clear',
+  );
+  assert.equal(patchReanimatedModuleProxyCpp(proxyPatched), proxyPatched, 'second run must be a no-op');
 });
 
 test('Kotlin sensor/keyboard patches reset hybrid data synchronously, guard callbacks with @Synchronized, and are idempotent', () => {
@@ -194,6 +237,43 @@ test('Kotlin sensor/keyboard patches reset hybrid data synchronously, guard call
   assert.match(containerPatched, /sensors\.clear\(\)/);
   assert.equal(patchReanimatedSensorContainer(containerPatched), containerPatched);
 
+  // Init-failure leak: when sensor.initialize() returns false the sensor is
+  // never added to the sensors map, so unregisterAll()/cancel() can never
+  // reach its SensorSetter. Pristine -> both sub-patches in one run.
+  const registerSensorBefore = `    fun registerSensor(
+        sensorType: ReanimatedSensorType,
+        interval: Int,
+        setter: SensorSetter,
+    ): Int {
+        val sensor = ReanimatedSensor(reactContext, sensorType, interval, setter)
+        var sensorId = -1
+        if (sensor.initialize()) {
+            sensorId = nextSensorId
+            nextSensorId++
+            sensors[sensorId] = sensor
+        }
+        return sensorId
+    }`;
+  const containerPristine = `${registerSensorBefore}\n\n${containerBefore}`;
+  const containerFullyPatched = patchReanimatedSensorContainer(containerPristine);
+  assert.match(
+    containerFullyPatched,
+    /\} else \{[\s\S]*?setter\.resetNative\(\)[\s\S]*?\}\s*return sensorId/,
+    'failed initialize() must reset the setter synchronously before returning -1',
+  );
+  assert.match(containerFullyPatched, /fun unregisterAll\(\) \{/);
+  assert.equal(patchReanimatedSensorContainer(containerFullyPatched), containerFullyPatched);
+
+  // Prior-patched file (unregisterAll present, registerSensor untouched) must
+  // be upgraded in place, not skipped as "already patched", and must not gain
+  // a second unregisterAll().
+  const containerPriorPatched = `${registerSensorBefore}\n\n${containerPatched}`;
+  const containerUpgraded = patchReanimatedSensorContainer(containerPriorPatched);
+  assert.match(containerUpgraded, /setter\.resetNative\(\)/);
+  assert.match(containerUpgraded, /fun unregisterAll\(\) \{/);
+  assert.equal(containerUpgraded.match(/fun unregisterAll\(\)/g)?.length, 1);
+  assert.equal(patchReanimatedSensorContainer(containerUpgraded), containerUpgraded);
+
   const keyboardManagerBefore = `    fun unsubscribeFromKeyboardUpdates(listenerId: Int) {
         mListeners.remove(listenerId)
         if (mListeners.isEmpty()) {
@@ -235,11 +315,21 @@ test('Kotlin sensor/keyboard patches reset hybrid data synchronously, guard call
 
 test('teardown patch transforms throw on unexpected upstream snippets instead of guessing', () => {
   assert.throws(() => patchNativeProxyCpp('void NativeProxy::invalidateCpp() {}'), /invalidateCpp\(\) snippet changed/);
+  assert.throws(() => patchViewStylesRepositoryHeader('class ViewStylesRepository {};'), /ViewStylesRepository\.h snippet changed/);
+  assert.throws(() => patchViewStylesRepositoryCpp('class ViewStylesRepository {};'), /ViewStylesRepository\.cpp snippet changed/);
+  assert.throws(() => patchReanimatedModuleProxyCpp('void ReanimatedModuleProxy::cleanupSensors() {}'), /cleanupSensors\(\) snippet changed/);
   assert.throws(() => patchSensorSetter('class SensorSetter {}'), /SensorSetter\.kt snippet changed/);
   assert.throws(() => patchKeyboardWorkletWrapper('class KeyboardWorkletWrapper {}'), /KeyboardWorkletWrapper\.kt snippet changed/);
   assert.throws(() => patchReanimatedSensorListener('class ReanimatedSensorListener {}'), /ReanimatedSensorListener\.kt snippet changed/);
   assert.throws(() => patchKeyboardAnimationManager('class KeyboardAnimationManager {}'), /KeyboardAnimationManager\.kt snippet changed/);
   assert.throws(() => patchNativeProxyKt('fun invalidate() {}'), /NativeProxy\.kt invalidate\(\) snippet changed/);
+  assert.throws(
+    () =>
+      patchReanimatedSensorContainer(
+        '    fun registerSensor(sensorType: ReanimatedSensorType): Int {\n        return -1\n    }',
+      ),
+    /registerSensor\(\) snippet changed/,
+  );
 });
 
 test('teardown patch dry-runs against the installed Reanimated 4.7.1 files without mutating them', () => {
@@ -296,6 +386,33 @@ test('teardown patch dry-runs against the installed Reanimated 4.7.1 files witho
       patch: patchNativeProxyKt,
       mustMatch: /reanimatedSensorContainer\.unregisterAll\(\)/,
     },
+    {
+      label: 'ViewStylesRepository.h',
+      path: join(
+        process.cwd(),
+        'node_modules/react-native-reanimated/Common/cpp/reanimated/CSS/misc/ViewStylesRepository.h',
+      ),
+      patch: patchViewStylesRepositoryHeader,
+      mustMatch: /void clearAllLastMountedRoots\(\);/,
+    },
+    {
+      label: 'ViewStylesRepository.cpp',
+      path: join(
+        process.cwd(),
+        'node_modules/react-native-reanimated/Common/cpp/reanimated/CSS/misc/ViewStylesRepository.cpp',
+      ),
+      patch: patchViewStylesRepositoryCpp,
+      mustMatch: /void ViewStylesRepository::clearAllLastMountedRoots\(\) \{\s*lastMountedRootBySurface_\.clear\(\);/,
+    },
+    {
+      label: 'ReanimatedModuleProxy.cpp',
+      path: join(
+        process.cwd(),
+        'node_modules/react-native-reanimated/Common/cpp/reanimated/NativeModules/ReanimatedModuleProxy.cpp',
+      ),
+      patch: patchReanimatedModuleProxyCpp,
+      mustMatch: /viewStylesRepository_->clearAllLastMountedRoots\(\);/,
+    },
   ];
 
   for (const target of targets) {
@@ -339,14 +456,15 @@ test('shake sensor loader returns unavailable when isAvailableAsync rejects on a
 
 test('OTA reload waits for the foreground before calling reloadAsync', () => {
   const otaSource = readSource('src/utils/otaUpdates.ts');
+  const otaReloadSource = readSource('src/utils/otaReload.ts');
 
   assert.match(otaSource, /OTA_RELOAD_FOREGROUND_POLL_MS\s*=\s*250/);
   assert.match(otaSource, /OTA_RELOAD_FOREGROUND_WAIT_MS\s*=\s*2000/);
-  assert.match(otaSource, /AppState\.currentState !== 'active'/);
-  assert.match(otaSource, /OTA reload skipped while the app is not in the foreground/);
+  assert.match(otaReloadSource, /currentState !== 'active'/);
+  assert.match(otaReloadSource, /OTA reload skipped while the app is not in the foreground/);
 
   const settleIndex = otaSource.indexOf('await delayMs(OTA_MODAL_DISMISS_SETTLE_MS);');
-  const foregroundWaitIndex = otaSource.indexOf('await waitForForegroundBeforeOtaReload();');
+  const foregroundWaitIndex = otaSource.indexOf('await waitForForegroundBeforeOtaReload({');
   const reloadIndex = otaSource.indexOf('await reloadRef.current!();');
   assert.ok(settleIndex >= 0 && foregroundWaitIndex > settleIndex, 'foreground wait follows the modal settle delay');
   assert.ok(reloadIndex > foregroundWaitIndex, 'reload must only happen after the foreground wait');

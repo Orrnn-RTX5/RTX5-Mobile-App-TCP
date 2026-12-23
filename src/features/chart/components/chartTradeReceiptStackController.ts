@@ -40,6 +40,8 @@ export type ChartTradeQueueFeedback = {
   type: 'success' | 'error';
   title?: string;
   message?: string;
+  detail?: string | null;
+  code?: string | null;
   side?: TradeSide;
   symbol?: string;
   ticket?: string;
@@ -67,6 +69,12 @@ export type ChartTradeQueueEvent = {
   /** Immutable chart-window owner captured when the trade was submitted. */
   chartWindowPaneId?: string;
   feedback?: ChartTradeQueueFeedback;
+
+  /** Concise human failure reason (for example "Market closed · next opening at …"). */
+  failureReason?: string;
+
+  /** How many identical failures this row coalesces (1 for a single failure). */
+  failureCount?: number;
 };
 
 /**
@@ -96,6 +104,69 @@ const FAILED_DISMISS_MS = 2_000;
 const isTerminalStatus = (status: ChartTradeQueueStatus): boolean =>
   status === 'confirmed' || status === 'placed' || status === 'failed' || status === 'unconfirmed';
 
+// Short human reason for a failed event, derived from its explicit reason or
+// its feedback title/message when the sender did not set one.
+export function resolveChartTradeReceiptFailureReason(
+  event: Pick<ChartTradeQueueEvent, 'failureReason' | 'feedback'>,
+): string | undefined {
+  const explicit = event.failureReason?.trim();
+  if (explicit) return explicit;
+  const feedback = event.feedback;
+  if (!feedback) return undefined;
+  if (feedback.title === 'Market Closed') return 'Market closed';
+  const message = feedback.message?.trim();
+  if (message && /market(?:\s+is)?\s+closed/i.test(message)) return 'Market closed';
+  const title = feedback.title?.trim();
+  return title && title !== 'Order Rejected' && title !== 'Request Rejected'
+    ? title
+    : undefined;
+}
+
+// Stable identity used to coalesce repeated identical failures.
+const failedReceiptReasonKey = (event: ChartTradeQueueEvent): string =>
+  (resolveChartTradeReceiptFailureReason(event) || 'order failed').trim().toLowerCase();
+
+// Finds the newest failed row (other than `excludeQueueId`) that is the same
+// failure as `event`: same symbol, side, volume and failure reason.
+export function findDuplicateFailedReceipt(
+  snapshot: ChartTradeReceiptSnapshot,
+  event: ChartTradeQueueEvent,
+  excludeQueueId?: number,
+): ChartTradeQueueEvent | undefined {
+  if (event.status !== 'failed') return undefined;
+  const reasonKey = failedReceiptReasonKey(event);
+  for (let index = snapshot.length - 1; index >= 0; index -= 1) {
+    const entry = snapshot[index];
+    if (entry.queueId === excludeQueueId) continue;
+    if (entry.status !== 'failed') continue;
+    if (entry.symbol !== event.symbol || entry.side !== event.side || entry.volume !== event.volume) {
+      continue;
+    }
+    if (failedReceiptReasonKey(entry) !== reasonKey) continue;
+    return entry;
+  }
+  return undefined;
+}
+
+// Returns a copy of the snapshot with the duplicate failed row bumped in
+// place (count +1, freshest feedback/reason kept, same queueId and position).
+const coalesceDuplicateFailedReceipt = (
+  snapshot: ChartTradeReceiptSnapshot,
+  duplicate: ChartTradeQueueEvent,
+  event: ChartTradeQueueEvent,
+): ChartTradeReceiptSnapshot => {
+  const index = snapshot.findIndex((entry) => entry.queueId === duplicate.queueId);
+  if (index < 0) return snapshot;
+  const next = snapshot.slice();
+  next[index] = {
+    ...duplicate,
+    failureReason: event.failureReason ?? duplicate.failureReason,
+    failureCount: (duplicate.failureCount ?? 1) + 1,
+    feedback: event.feedback ?? duplicate.feedback,
+  };
+  return next;
+};
+
 // Returns the new card list after one event. It returns the same list object when nothing really
 // changed, so the screen does not redraw for nothing.
 /**
@@ -117,8 +188,25 @@ export function reduceChartTradeReceiptStack(
   }
 
   // A new trade: add its card at the end, in the order the user tapped.
+  // Exception: an immediately-failed new trade that repeats an identical
+  // failure already on screen coalesces into that row instead of stacking.
   if (existingIndex < 0) {
+    const duplicate = findDuplicateFailedReceipt(snapshot, event);
+    if (duplicate) {
+      return coalesceDuplicateFailedReceipt(snapshot, duplicate, event);
+    }
     return [...snapshot, event];
+  }
+
+  // Wrap-up of a pending row into the same failure already shown: drop the
+  // pending row and bump the existing failed row, so repeated doomed taps
+  // keep a single red row with a growing count.
+  if (event.status === 'failed') {
+    const duplicate = findDuplicateFailedReceipt(snapshot, event, event.queueId);
+    if (duplicate) {
+      const withoutCurrent = snapshot.filter((entry) => entry.queueId !== event.queueId);
+      return coalesceDuplicateFailedReceipt(withoutCurrent, duplicate, event);
+    }
   }
 
   // An update for an existing card: merge the new values into it.
@@ -146,6 +234,8 @@ export function reduceChartTradeReceiptStack(
     && current.volume === updated.volume
     && current.chartWindowPaneId === updated.chartWindowPaneId
     && current.feedback === updated.feedback
+    && current.failureReason === updated.failureReason
+    && current.failureCount === updated.failureCount
   ) {
     return snapshot;
   }
@@ -278,6 +368,12 @@ export function createChartTradeReceiptStackController(
       }
 
       // Update the list and tell listeners only when it really changed.
+      // A repeated identical failure coalesces into the earlier failed row,
+      // so its timer (not the new tap's) is the one refreshed below.
+      const duplicateFailed = event.status === 'failed'
+        ? findDuplicateFailedReceipt(snapshot, event, event.queueId)
+        : undefined;
+      const effectiveQueueId = duplicateFailed?.queueId ?? event.queueId;
       const next = reduceChartTradeReceiptStack(snapshot, event);
       if (next !== snapshot) {
         snapshot = next;
@@ -291,8 +387,11 @@ export function createChartTradeReceiptStackController(
       } else if (event.status === 'pending' && pendingDismissMs !== null) {
         scheduleDismiss(event.queueId, pendingDismissMs);
       } else if (isTerminalStatus(event.status)) {
+        if (effectiveQueueId !== event.queueId) {
+          clearDismissTimer(event.queueId);
+        }
         scheduleDismiss(
-          event.queueId,
+          effectiveQueueId,
           event.status === 'failed' ? failedDismissMs : terminalDismissMs,
         );
       }

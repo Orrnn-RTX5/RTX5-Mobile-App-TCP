@@ -18,10 +18,10 @@
 // Imports: buttons, icons, React Native views and text input, session and preferences, Order
 // Ticket preloading, lot and price helpers, styles, the trade handler and price checks.
 import { FastPressable as Pressable } from '../../../../ui/components/FastPressable';
-import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import {
   InputAccessoryView,
+  Keyboard,
   Platform,
   Text,
   TextInput,
@@ -49,28 +49,26 @@ import {
 import { toExecutableQuoteInput, useExecutableQuote } from '../../../quotes/useExecutableQuote';
 import { getChartTradeAction } from '../../chartTradeActions';
 import {
-  resolveFooterLotChevronPressBehavior,
-  resolveFooterLotChevronState,
-} from '../../chartTradeInteractionUtils';
-import {
   resolveChartTradeButtonDisplayQuote,
 } from './quoteFallback';
 import { splitFormattedChartTradePrice } from './pricePresentation';
 import { formatBackendPrice } from '../../../../utils/backendPrice';
 import { baseStyles, COMPACT_TRADE_FOOTER_ROW_HEIGHT, darkStyles, lightStyles, textBaseStyles } from './styles';
 import { useTradeHandler, type TradeFeedback } from './useTradeHandler';
-import { resolveChartTradeQuoteAvailability } from './tradeAvailability';
+import {
+  formatChartMarketClosedReason,
+  resolveChartTradeMarketClosed,
+  resolveChartTradeQuoteAvailability,
+} from './tradeAvailability';
+import { useMarketStatus } from '../../../../query/marketStatus';
+import { resolveChartMarketSessionPolicy } from '../../../../market/chartMarketSessionPolicy';
 import type { ChartTradeQueueEvent } from '../ChartTradeReceiptStack';
 
 // How the lot picker opens: to choose a lot directly, or to add positive lot increments.
 type FooterLotPickerMode = 'absolute' | 'increase';
 
-// Extra touch area around the lot arrows and around the lot value.
-const LOT_ADJUST_HIT_SLOP = { top: 8, bottom: 8, left: 6, right: 6 } as const;
+// Extra touch area around the lot value.
 const LOT_VALUE_HIT_SLOP = { top: 8, bottom: 8, left: 0, right: 0 } as const;
-
-// Move the lot arrows a little toward the middle on wide screens.
-const LOT_CHEVRON_INWARD_MARGIN = 20;
 
 // Frame-rate (60Hz) commits on both Android and iOS for crisp live Bid/Ask execution buttons.
 const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = 16;
@@ -118,6 +116,12 @@ type ChartTradeButtonsProps = {
 
   /** Keep quotes and lot editing visible without offering market execution. */
   executionDisabled?: boolean;
+
+  /** Confirmed market/trade-session closed for this symbol (from the chart host, when known). */
+  isMarketClosed?: boolean;
+
+  /** Human market-closed reason, including the next opening time when known. */
+  marketClosedReason?: string;
   active?: boolean;
 
   // Last known prices from the chart, shown while the live price is not there yet.
@@ -165,6 +169,8 @@ const ChartTradeButtonPriceText = React.memo(function ChartTradeButtonPriceText(
 
   return (
     // One line of white text that shrinks to fit; smaller in narrow panes.
+    // On Android, skip multi-pass binary-search adjustsFontSizeToFit on normal-length
+    // live Bid/Ask prices (e.g. "3594.42", "1.08542") to eliminate per-tick StaticLayout jank.
     <Text
       style={[
         baseStyles.actionBtnPriceText,
@@ -175,7 +181,7 @@ const ChartTradeButtonPriceText = React.memo(function ChartTradeButtonPriceText(
         },
       ]}
       numberOfLines={1}
-      adjustsFontSizeToFit
+      adjustsFontSizeToFit={Platform.OS === 'ios' || compact || text.length > 9}
       minimumFontScale={0.68}
       maxFontSizeMultiplier={1.25}
       testID={testID}
@@ -197,28 +203,25 @@ const ChartTradeButtonPriceText = React.memo(function ChartTradeButtonPriceText(
   );
 });
 
-// Isolated, memoized center lot cell (down arrow, persistent numeric editor /
-// value button, up arrow, and committed visual overlay). Keeping this outside
+// Isolated, memoized center lot cell (persistent numeric editor / value button
+// and committed visual overlay). Keeping this outside
 // `ChartTradeButtonsSessionScoped` prevents 60 fps live bid/ask quote commits
 // from re-rendering the focused lot TextInput while the user is typing.
 type ChartTradeLotSlotContentProps = {
   isDark: boolean;
-  compactPane: boolean;
-  narrowLotSlot?: boolean;
   isLotEditing: boolean;
   hasLotValueEditor: boolean;
   hasLotPicker: boolean;
-  canUseIncreaseLotControl: boolean;
   tradeControlsDisabled: boolean;
   lotDraft?: string;
   lotDisplayText: string;
   lotInvalid: boolean;
+  volumeBounds?: TradeVolumeBounds;
   lotInputRef?: React.RefObject<TextInput | null>;
   pendingLotDraftRef?: React.MutableRefObject<string | null>;
   onEditLot?: () => void;
   handleLotCenterPress?: () => void;
   handleLotCenterLongPress?: () => void;
-  handleIncreaseLotPress?: () => void;
   onLotDraftChange?: (text: string) => void;
   onLotDraftBlur?: () => void;
   onLotDraftEndEditing?: (event: any) => void;
@@ -228,22 +231,19 @@ type ChartTradeLotSlotContentProps = {
 
 const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
   isDark,
-  compactPane,
-  narrowLotSlot = false,
   isLotEditing,
   hasLotValueEditor,
   hasLotPicker,
-  canUseIncreaseLotControl,
   tradeControlsDisabled,
   lotDraft,
   lotDisplayText,
   lotInvalid,
+  volumeBounds,
   lotInputRef,
   pendingLotDraftRef,
   onEditLot,
   handleLotCenterPress,
   handleLotCenterLongPress,
-  handleIncreaseLotPress,
   onLotDraftChange,
   onLotDraftBlur,
   onLotDraftEndEditing,
@@ -251,17 +251,18 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
   handleLotAccessoryApply,
 }: ChartTradeLotSlotContentProps) {
   const themeStyles = isDark ? darkStyles : lightStyles;
-  const lotTextPaddingLeft = compactPane ? 6 : narrowLotSlot ? 10 : 24;
-  const lotChevronMarginRight = compactPane ? 0 : narrowLotSlot ? 8 : LOT_CHEVRON_INWARD_MARGIN;
   const keepPersistentAndroidInput =
     (Platform.OS === 'android' || Platform.OS === 'ios') && hasLotValueEditor;
 
-  // Keep native typing draft local to this memoized cell (<0.5ms per keystroke)
-  // on both Android and iOS so typing digits never triggers 42ms re-renders of
-  // 19k-line ChartScreen that would spill into the close glide when Done/Apply/Chart is tapped.
+  // Keep native typing draft and focused chrome local to this memoized cell (<0.5ms)
+  // on both Android and iOS so opening, typing digits, and closing never trigger 40ms
+  // re-renders of 23k-line ChartScreen mid-glide, and the tap overlay re-arms at frame 0
+  // on blur/submit so rapid consecutive re-taps always trigger clean selectTextOnFocus.
   const [localAndroidDraft, setLocalAndroidDraft] = React.useState<string | null>(null);
+  const [localInputFocused, setLocalInputFocused] = React.useState(false);
   const prevIsLotEditingRef = React.useRef(isLotEditing);
   const prevLotDisplayTextRef = React.useRef(lotDisplayText);
+  const effectiveIsLotEditing = isLotEditing || localInputFocused;
 
   const setSyncedLocalDraft = React.useCallback(
     (nextDraft: string | null) => {
@@ -286,7 +287,26 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
     if (displayChangedExternally || endedEditing) {
       setSyncedLocalDraft(null);
     }
+    if (endedEditing) {
+      setLocalInputFocused(false);
+    }
   }, [isLotEditing, lotDisplayText, setSyncedLocalDraft]);
+
+  // Android safety guard: if the user drops the keyboard via hardware Back or hide chevron
+  // without editing (or Android omits onBlur), re-arm the tap overlay immediately on
+  // keyboardDidHide so the next tap on the lot value always focuses cleanly.
+  React.useEffect(() => {
+    if (Platform.OS !== 'android' || !localInputFocused) {
+      return undefined;
+    }
+    const sub = Keyboard.addListener('keyboardDidHide', () => {
+      const input = lotInputRef?.current as (TextInput & { isFocused?: () => boolean }) | null | undefined;
+      if (!input || typeof input.isFocused !== 'function' || !input.isFocused()) {
+        setLocalInputFocused(false);
+      }
+    });
+    return () => sub.remove();
+  }, [localInputFocused, lotInputRef]);
 
   const handleAndroidDraftChange = React.useCallback(
     (text: string) => {
@@ -297,10 +317,40 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
     [onLotDraftChange, setSyncedLocalDraft],
   );
 
+  const handleAndroidInputFocus = React.useCallback(() => {
+    setLocalInputFocused(true);
+    onEditLot?.();
+  }, [onEditLot]);
+
+  const handleAndroidInputBlur = React.useCallback(() => {
+    setLocalInputFocused(false);
+    const activeDraft = pendingLotDraftRef?.current;
+    if (activeDraft !== null && activeDraft !== undefined) {
+      const trimmed = activeDraft.trim();
+      if (
+        !trimmed ||
+        trimmed === lotDisplayText ||
+        (isValidTradeVolume(trimmed, volumeBounds) &&
+          formatTradeVolume(normalizeTradeVolume(trimmed, volumeBounds), volumeBounds) === lotDisplayText)
+      ) {
+        setSyncedLocalDraft(null);
+      }
+    }
+    onLotDraftBlur?.();
+  }, [lotDisplayText, onLotDraftBlur, pendingLotDraftRef, setSyncedLocalDraft, volumeBounds]);
+
+  const handleAndroidInputSubmit = React.useCallback(
+    (event?: any) => {
+      setLocalInputFocused(false);
+      onLotDraftSubmit?.(event);
+    },
+    [onLotDraftSubmit],
+  );
+
   const androidInputValue =
     localAndroidDraft !== null
       ? localAndroidDraft
-      : isLotEditing
+      : effectiveIsLotEditing
         ? (lotDraft ?? lotDisplayText)
         : lotDisplayText;
 
@@ -313,9 +363,9 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
     () => [
       textBaseStyles.actionLotInput,
       themeStyles.actionLotInput,
-      lotInvalid && !isLotEditing && { color: INVALID_LOT_COLOR },
+      lotInvalid && !effectiveIsLotEditing && { color: INVALID_LOT_COLOR },
     ],
-    [isLotEditing, lotInvalid, themeStyles.actionLotInput],
+    [effectiveIsLotEditing, lotInvalid, themeStyles.actionLotInput],
   );
 
   return (
@@ -325,7 +375,7 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
         style={[
           baseStyles.actionLotControl,
           themeStyles.actionLotControl,
-          isLotEditing && baseStyles.actionLotControlEditing,
+          effectiveIsLotEditing && baseStyles.actionLotControlEditing,
           hasLotPicker && themeStyles.actionLotControlPicker,
         ]}
       >
@@ -336,16 +386,16 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
             setState, ZERO Fabric ShadowTree commits mid-glide, ZERO duplicate
             showSoftInput(), and ZERO IME detachment on close (no QWERTY flash). */}
         {keepPersistentAndroidInput ? (
-          <View style={[baseStyles.actionLotCenterSlot, { paddingLeft: lotTextPaddingLeft }]}>
+          <View style={baseStyles.actionLotCenterSlot}>
             <View style={baseStyles.actionLotInputWrap}>
               <TextInput
                 ref={lotInputRef}
                 style={androidInputStyle}
                 maxFontSizeMultiplier={1.25}
                 value={androidInputValue}
-                onFocus={onEditLot}
+                onFocus={handleAndroidInputFocus}
                 onChangeText={handleAndroidDraftChange}
-                onBlur={onLotDraftBlur}
+                onBlur={handleAndroidInputBlur}
                 onEndEditing={onLotDraftEndEditing}
                 keyboardType="decimal-pad"
                 keyboardAppearance={isDark ? 'dark' : 'light'}
@@ -360,7 +410,7 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
                 autoComplete="off"
                 autoCorrect={false}
                 spellCheck={false}
-                onSubmitEditing={onLotDraftSubmit}
+                onSubmitEditing={handleAndroidInputSubmit}
                 inputAccessoryViewID={Platform.OS === 'ios' ? IOS_LOT_INPUT_ACCESSORY_ID : undefined}
                 placeholder=""
               />
@@ -384,15 +434,15 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
             ) : null}
 
             <View
-              pointerEvents={isLotEditing ? 'none' : 'auto'}
+              pointerEvents={effectiveIsLotEditing ? 'none' : 'auto'}
               style={baseStyles.actionLotPillOverlay}
             >
               <Pressable
                 style={baseStyles.actionLotPill}
                 onPress={handleLotCenterPress}
                 onLongPress={handleLotCenterLongPress}
-                disabled={tradeControlsDisabled || isLotEditing}
-                accessibilityState={{ disabled: tradeControlsDisabled || isLotEditing }}
+                disabled={tradeControlsDisabled || effectiveIsLotEditing}
+                accessibilityState={{ disabled: tradeControlsDisabled || effectiveIsLotEditing }}
                 accessibilityLabel="Edit lot"
                 testID="chart-trade-lot-value-button"
                 hitSlop={LOT_VALUE_HIT_SLOP}
@@ -402,7 +452,7 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
           </View>
         ) : isLotEditing ? (
           <>
-            <View style={[baseStyles.actionLotInputWrap, { paddingLeft: lotTextPaddingLeft }]}>
+            <View style={baseStyles.actionLotInputWrap}>
               {/* Lot text field: decimal keyboard, selects all text and opens the keyboard at once. */}
               <TextInput
                 ref={lotInputRef}
@@ -446,7 +496,7 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
           </>
         ) : (
           <Pressable
-            style={[baseStyles.actionLotPill, { paddingLeft: lotTextPaddingLeft }]}
+            style={baseStyles.actionLotPill}
             onPress={handleLotCenterPress}
             onLongPress={handleLotCenterLongPress}
             disabled={tradeControlsDisabled}
@@ -471,39 +521,11 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
             </Text>
           </Pressable>
         )}
-
-        {/* Up arrow button: bigger lot. Dimmed and disabled when it cannot be used. */}
-        <Pressable
-          style={[
-            baseStyles.actionLotAdjustButton,
-            compactPane && baseStyles.actionLotAdjustButtonCompact,
-            (!canUseIncreaseLotControl || tradeControlsDisabled) && baseStyles.actionLotAdjustButtonDisabled,
-          ]}
-          onPress={handleIncreaseLotPress}
-          disabled={!canUseIncreaseLotControl || tradeControlsDisabled}
-          accessibilityState={{ disabled: !canUseIncreaseLotControl || tradeControlsDisabled }}
-          accessibilityLabel="Increase lot"
-          testID="chart-trade-lot-increase-button"
-          hitSlop={LOT_ADJUST_HIT_SLOP}
-          activateOnPressIn
-        >
-          {/* Up arrow icon, kept visible on Android (zero mount/unmount mid-glide); hidden on iOS when not typing. */}
-          <Ionicons
-            name="chevron-up"
-            size={12}
-            style={[
-              themeStyles.actionLotAdjustIcon,
-              { marginRight: lotChevronMarginRight },
-              (!canUseIncreaseLotControl || tradeControlsDisabled) && themeStyles.actionLotAdjustIconDisabled,
-              !keepPersistentAndroidInput && !isLotEditing && baseStyles.actionLotUnderlayIconHidden,
-            ]}
-          />
-        </Pressable>
       </View>
 
-      {/* When not typing (non-Android), draw the arrows and lot value again on top, as a picture only (it
-          ignores touches; the real buttons are underneath). On Android, the persistent TextInput and
-          chevrons stay visible permanently so opening/closing never mounts or unmounts 6 Fabric views. */}
+      {/* When not typing (non-Android/iOS), draw the lot value again on top as a picture only (it
+          ignores touches; the real button is underneath). On Android and iOS, the persistent
+          TextInput stays visible permanently so opening/closing never mounts or unmounts Fabric views. */}
       {!keepPersistentAndroidInput && !isLotEditing ? (
         <View
           pointerEvents="none"
@@ -517,7 +539,6 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
               textBaseStyles.actionLotValue,
               baseStyles.actionLotCommittedValue,
               themeStyles.actionLotValue,
-              { paddingLeft: lotTextPaddingLeft },
               lotInvalid && { color: INVALID_LOT_COLOR },
             ]}
             numberOfLines={1}
@@ -526,22 +547,6 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
           >
             {lotDisplayText}
           </Text>
-
-          {/* Right part of the overlay: the up arrow, dimmed when it cannot be used. */}
-          <View style={[
-            baseStyles.actionLotCommittedIconBox,
-            compactPane && baseStyles.actionLotCommittedIconBoxCompact,
-          ]}>
-            <Ionicons
-              name="chevron-up"
-              size={12}
-              style={[
-                themeStyles.actionLotAdjustIcon,
-                { marginRight: lotChevronMarginRight },
-                (!canUseIncreaseLotControl || tradeControlsDisabled) && themeStyles.actionLotAdjustIconDisabled,
-              ]}
-            />
-          </View>
         </View>
       ) : null}
     </>
@@ -599,10 +604,10 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   onLotDraftBlur,
   onLotDraftEndEditing,
   onLotDraftSubmit,
-  onDecreaseLot,
-  onIncreaseLot,
   variant = 'compact',
   executionDisabled = false,
+  isMarketClosed: hostIsMarketClosed = false,
+  marketClosedReason: hostMarketClosedReason,
   active = true,
   fallbackBid = null,
   fallbackAsk = null,
@@ -635,7 +640,6 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   const proportionalLotSlotWidth = !compactPane
     ? Math.round(Math.min(172, Math.max(108, effectiveControlWidth * 0.36)))
     : null;
-  const narrowLotSlot = proportionalLotSlotWidth !== null && proportionalLotSlotWidth < 156;
 
   // Make the row taller when the user picked a bigger text size.
   const footerRowHeight = Math.ceil(COMPACT_TRADE_FOOTER_ROW_HEIGHT * effectiveFontScale);
@@ -701,6 +705,26 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
       isPublicDemoTradePrompt,
     });
   }, [getCurrentExecutableQuoteState, isPublicDemoTradePrompt]);
+
+  // Confirmed market-closed state for this symbol: the chart host may pass it
+  // directly, and the per-symbol market-status query (shared cache with the
+  // chart host) covers hosts that only forward `executionDisabled`. A quote
+  // whose market state literally says closed counts too; unknown evidence
+  // fails open.
+  const { data: symbolMarketStatus } = useMarketStatus(symbol, active, active);
+  const symbolMarketSessionPolicy = React.useMemo(
+    () => resolveChartMarketSessionPolicy(symbolMarketStatus),
+    [symbolMarketStatus],
+  );
+  const quoteMarketStateSaysClosed = /closed/i.test(String(liveQuote?.marketState ?? ''));
+  const effectiveMarketClosed = resolveChartTradeMarketClosed({
+    isChartMarketClosed:
+      hostIsMarketClosed || quoteMarketStateSaysClosed,
+    tradeOpen: symbolMarketSessionPolicy.tradeOpen,
+  }) || symbolMarketSessionPolicy.quotePhase === 'closed';
+  const effectiveMarketClosedReason =
+    hostMarketClosedReason ||
+    formatChartMarketClosedReason(symbol, symbolMarketSessionPolicy.sessionOpen);
 
   // Prices to show: live, or the chart's last known prices.
   // Must pass a single options object — positional args crash when liveQuote is
@@ -774,24 +798,6 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   const lotEditorAction = hasLotValueEditor ? onEditLot : undefined;
   const lotPickerAction = typeof onOpenLotEditor === 'function' ? onOpenLotEditor : undefined;
 
-  // What the up arrow does: open the positive lot picker when there is one, else step the lot up.
-  const increaseLotPressBehavior = resolveFooterLotChevronPressBehavior({
-    hasStepAction: typeof onIncreaseLot === 'function',
-    hasLotPickerAction: typeof lotPickerAction === 'function',
-  });
-
-  // Can the lot still go up one step within the allowed lot limits?
-  const { canIncreaseLot } = resolveFooterLotChevronState({
-    lotSize,
-    bounds: volumeBounds,
-    hasDecreaseAction: false,
-    hasIncreaseAction: increaseLotPressBehavior !== 'none',
-  });
-
-  // The up arrow is usable when it opens the positive lot picker, or when one more step is allowed.
-  const canOpenIncreaseLotPicker = increaseLotPressBehavior === 'picker' && typeof lotPickerAction === 'function';
-  const canUseIncreaseLotControl = canOpenIncreaseLotPicker || canIncreaseLot;
-
   // Tap on the lot value: edit it, or open the picker to type a value. A long press opens the
   // picker. Memoized so 60 fps bid/ask ticks do not re-render ChartTradeLotSlotContent.
   const handleLotCenterFallbackPicker = React.useMemo(
@@ -802,17 +808,6 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   const memoizedLotCenterPress = lotEditorAction ?? handleLotCenterFallbackPicker;
   const handleLotCenterLongPress = handleLotCenterFallbackPicker;
   void handleLotCenterPress;
-
-  // What the up arrow does on tap: step up, open the positive lot picker, or nothing.
-  const handleIncreaseLotPress = React.useMemo(() => {
-    if (!canUseIncreaseLotControl) return undefined;
-    if (increaseLotPressBehavior === 'step') return onIncreaseLot;
-    if (increaseLotPressBehavior === 'picker' && lotPickerAction) {
-      return () => lotPickerAction('increase');
-    }
-
-    return undefined;
-  }, [canUseIncreaseLotControl, increaseLotPressBehavior, lotPickerAction, onIncreaseLot]);
 
   // Latest uncommitted native footer lot draft typed in `ChartTradeLotSlotContent`, so an
   // immediate Buy/Sell press commits and executes the typed lot (e.g. 0.05) instead of stale 0.01.
@@ -842,6 +837,8 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
     symbol,
     variant,
     executionDisabled,
+    isMarketClosed: effectiveMarketClosed,
+    marketClosedReason: effectiveMarketClosedReason,
     comment,
     stopLossPrice,
     takeProfitPrice,
@@ -891,8 +888,14 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   // freshness. The press handler still rechecks to close the render-to-tap race.
   const tradeBlocked = chartTradeActionDisabled || lotInvalid;
   // In investor read-only mode, keep Buy / Sell visible and tappable so tapping
-  // them always opens the "User Password Required" popup.
-  const tradeButtonDisabled = investorReadOnly ? !isCurrentChartSymbol : tradeBlocked;
+  // them always opens the "User Password Required" popup. The same applies
+  // when the market is closed: the tiles stay dimmed (visually disabled) but
+  // remain tappable so the handler can show the clear Market Closed reason
+  // instead of silently swallowing the tap — no order is ever fired. The
+  // typeof guard keeps this expression safe when a retained press callback
+  // is evaluated without the market-closed value in scope.
+  const tradeButtonDisabled = investorReadOnly ? !isCurrentChartSymbol : tradeBlocked && !(typeof effectiveMarketClosed !== 'undefined' && effectiveMarketClosed) || !isCurrentChartSymbol;
+  const tradeButtonVisuallyDisabled = tradeButtonDisabled || effectiveMarketClosed;
 
   // Light or dark colors, and the labels / test ids for each side.
   const themeStyles = isDark ? darkStyles : lightStyles;
@@ -950,9 +953,9 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
         elevation: 0,
       },
       lotInvalid && baseStyles.actionBtnLotInvalid,
-      tradeButtonDisabled && baseStyles.chartTradeActionButtonDisabled,
+      tradeButtonVisuallyDisabled && baseStyles.chartTradeActionButtonDisabled,
     ],
-    [isDark, lotInvalid, sellBusy, sellTileColor, tradeButtonDisabled],
+    [isDark, lotInvalid, sellBusy, sellTileColor, tradeButtonVisuallyDisabled],
   );
   const buyActionBtnStyle = React.useMemo(
     () => [
@@ -968,9 +971,9 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
         elevation: 0,
       },
       lotInvalid && baseStyles.actionBtnLotInvalid,
-      tradeButtonDisabled && baseStyles.chartTradeActionButtonDisabled,
+      tradeButtonVisuallyDisabled && baseStyles.chartTradeActionButtonDisabled,
     ],
-    [buyBusy, buyTileColor, isDark, lotInvalid, tradeButtonDisabled],
+    [buyBusy, buyTileColor, isDark, lotInvalid, tradeButtonVisuallyDisabled],
   );
 
   // The "mt5-market" style: two big buttons side by side, each with the side name and "lots ·
@@ -984,7 +987,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
             baseStyles.chartTradeMarketActionButton,
             { backgroundColor: sellColor },
             sellBusy && baseStyles.chartTradeMarketActionButtonBusy,
-            tradeButtonDisabled && baseStyles.chartTradeActionButtonDisabled,
+            tradeButtonVisuallyDisabled && baseStyles.chartTradeActionButtonDisabled,
           ]}
           disabled={tradeButtonDisabled}
           accessibilityState={{ disabled: tradeButtonDisabled, busy: isChartTradeActionBusy('sell') }}
@@ -1010,7 +1013,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
             baseStyles.chartTradeMarketActionButton,
             { backgroundColor: buyColor },
             buyBusy && baseStyles.chartTradeMarketActionButtonBusy,
-            tradeButtonDisabled && baseStyles.chartTradeActionButtonDisabled,
+            tradeButtonVisuallyDisabled && baseStyles.chartTradeActionButtonDisabled,
           ]}
           disabled={tradeButtonDisabled}
           accessibilityState={{ disabled: tradeButtonDisabled, busy: isChartTradeActionBusy('buy') }}
@@ -1084,22 +1087,19 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
       >
         <ChartTradeLotSlotContent
           isDark={isDark}
-          compactPane={compactPane}
-          narrowLotSlot={narrowLotSlot}
           isLotEditing={isLotEditing}
           hasLotValueEditor={hasLotValueEditor}
           hasLotPicker={typeof lotPickerAction === 'function'}
-          canUseIncreaseLotControl={canUseIncreaseLotControl}
           tradeControlsDisabled={tradeControlsDisabled}
           lotDraft={lotDraft}
           lotDisplayText={lotDisplayText}
           lotInvalid={lotInvalid}
+          volumeBounds={volumeBounds}
           lotInputRef={lotInputRef}
           pendingLotDraftRef={pendingLotDraftRef}
           onEditLot={onEditLot}
           handleLotCenterPress={memoizedLotCenterPress}
           handleLotCenterLongPress={handleLotCenterLongPress}
-          handleIncreaseLotPress={handleIncreaseLotPress}
           onLotDraftChange={onLotDraftChange}
           onLotDraftBlur={onLotDraftBlur}
           onLotDraftEndEditing={onLotDraftEndEditing}

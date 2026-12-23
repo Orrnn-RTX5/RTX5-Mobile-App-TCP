@@ -23,7 +23,10 @@ func startMobileBridge(customDataDir string) {
 	bridgeOnce.Do(func() {
 		// Cap Go heap growth on mobile devices (iOS + Android) so the in-process bridge
 		// stays lean (~8-24 MiB) and never contributes to iOS Jetsam or Android LMK kills.
-		debug.SetGCPercent(25)
+		// GCPercent is 50 (not 25): a 25% GC target thrashes slow mobile CPUs under
+		// TRIM_MEMORY_COMPLETE while SetMemoryLimit(24 MiB) below already caps the
+		// total Go heap cleanly, so the tighter GC cadence bought no safety.
+		debug.SetGCPercent(50)
 		debug.SetMemoryLimit(24 << 20)
 
 		dataDir := strings.TrimSpace(customDataDir)

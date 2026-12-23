@@ -34,6 +34,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getJournalLogs } from '../../../../api/journal';
 import { interactionLifecycle } from '../../../../utils/interactionLifecycle';
+import { isAndroidKeyboardGlidePaused } from '../../../../ui/components/androidKeyboardGlideState';
 import { shouldConserveDeviceMemory } from '../../../../utils/devicePerformanceTier';
 import { type JournalLogEntry } from './journalModel';
 import { createJournalResultCache } from './journalResultCache';
@@ -356,6 +357,7 @@ export function useServerJournal({
           void load(true);
         }
         autoRefreshTimer = setInterval(() => {
+          if (isAndroidKeyboardGlidePaused()) return;
           void load(false);
         }, JOURNAL_AUTO_REFRESH_MS);
       } else {

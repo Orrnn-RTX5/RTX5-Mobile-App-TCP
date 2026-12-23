@@ -209,3 +209,78 @@ test('OrderTicketScreen omits the volatility disclaimer and keeps compact no-scr
     'OrderTicketScreen ScrollView must not reserve 100dp of bottom padding that forces unnecessary scrolling',
   );
 });
+
+test('iOS Order Ticket formSheet prevents blank ScrollView collapse across all device sizes and orientations', () => {
+  const layoutSource = readFileSync('app/_layout.tsx', 'utf8');
+  const iosLayoutSource = readFileSync('src/features/trade/OrderTicketIosLayout.tsx', 'utf8');
+  const tradeHandlerSource = readFileSync(
+    'src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts',
+    'utf8',
+  );
+
+  // 1. app/_layout.tsx passes explicit flex/height onto RNSScreenContentWrapper via contentStyle.
+  const orderOpts = layoutSource.slice(
+    layoutSource.indexOf('const orderTicketSheetOptions'),
+    layoutSource.indexOf('const brokersScreenOptions'),
+  );
+  assert.match(orderOpts, /contentStyle:\s*\{\s*backgroundColor:\s*T\.bg,\s*flex:\s*1,\s*height:\s*'100%' as const\s*\}/);
+
+  // 2. OrderTicketScreen avoids inline `<Stack.Screen options={{ headerShown: false }} />`
+  //    (which called navigation.setOptions on every render and recreated UISheetPresentationController detents),
+  //    uses a bounded Fabric root container, and forwards bottomInset to the iOS layout.
+  assert.doesNotMatch(source.text, /<Stack\.Screen\b/);
+  assert.match(source.text, /collapsable=\{false\}[\s\S]{0,160}styles\.root,[\s\S]{0,40}styles\.rootSheetBounds/);
+  assert.match(
+    source.text,
+    /rootSheetBounds:\s*\{\s*width:\s*'100%',\s*height:\s*'100%',\s*minHeight:\s*0,\s*borderWidth:\s*0\s*\}/,
+  );
+  assert.match(source.text, /bottomInset=\{insets\.bottom\}/);
+
+  // 3. OrderTicketIosLayout measures TicketHeader (`collapsable={false}`) and computes a non-overflowing
+  //    minimum ScrollView height so an unbounded iOS formSheet Yoga pass can never clip the body to 0pt.
+  assert.match(iosLayoutSource, /export function resolveIosOrderTicketFormSheetMinScrollHeight/);
+  assert.match(iosLayoutSource, /collapsable=\{false\}[\s\S]{0,320}styles\.header/);
+  assert.match(iosLayoutSource, /formSheetMinScrollHeight > 0 && \{ minHeight: formSheetMinScrollHeight \}/);
+
+  // 4. Chart Buy/Sell with One-Click OFF dismisses any active chart keyboard before presenting the sheet.
+  assert.match(
+    tradeHandlerSource,
+    /if \(!isOneClickTradingActive\) \{[\s\S]{0,500}Keyboard\.dismiss\(\);[\s\S]{0,120}safeRouterNavigate\(router,/,
+  );
+
+  // 5. Execute the real exported height helper across phones, landscape, tablets, tiny panes, and embedded mode.
+  const fnStart = iosLayoutSource.indexOf('export function resolveIosOrderTicketFormSheetMinScrollHeight');
+  const fnEnd = iosLayoutSource.indexOf('// The top bar:', fnStart);
+  assert.ok(fnStart >= 0 && fnEnd > fnStart, 'resolveIosOrderTicketFormSheetMinScrollHeight not found');
+  const fnJs = ts.transpileModule(
+    iosLayoutSource.slice(fnStart, fnEnd).replace('export function', 'function'),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+  const resolveMinHeight = new Function(`${fnJs}; return resolveIosOrderTicketFormSheetMinScrollHeight;`)() as (args: {
+    isFormSheet: boolean;
+    windowHeight: number;
+    windowWidth: number;
+    topInset: number;
+    bottomInset: number;
+    headerHeight: number;
+  }) => number;
+
+  // Embedded Modify Position (`isFormSheet: false`) and invalid heights return 0.
+  assert.equal(resolveMinHeight({ isFormSheet: false, windowHeight: 852, windowWidth: 393, topInset: 59, bottomInset: 34, headerHeight: 70 }), 0);
+  assert.equal(resolveMinHeight({ isFormSheet: true, windowHeight: 0, windowWidth: 393, topInset: 59, bottomInset: 34, headerHeight: 70 }), 0);
+
+  // Portrait phones: always strictly positive and safely below the 0.75 detent body height.
+  const proPortrait = resolveMinHeight({ isFormSheet: true, windowHeight: 852, windowWidth: 393, topInset: 59, bottomInset: 34, headerHeight: 70 });
+  assert.ok(proPortrait >= 380 && proPortrait <= 460, `iPhone Pro portrait minHeight=${proPortrait}`);
+
+  const sePortrait = resolveMinHeight({ isFormSheet: true, windowHeight: 667, windowWidth: 375, topInset: 20, bottomInset: 0, headerHeight: 70 });
+  assert.ok(sePortrait >= 320 && sePortrait <= 390, `iPhone SE portrait minHeight=${sePortrait}`);
+
+  // Landscape phones: compact enough to fit and scroll cleanly without overflowing.
+  const proLandscape = resolveMinHeight({ isFormSheet: true, windowHeight: 393, windowWidth: 852, topInset: 0, bottomInset: 21, headerHeight: 70 });
+  assert.ok(proLandscape >= 140 && proLandscape <= 185, `iPhone Pro landscape minHeight=${proLandscape}`);
+
+  // iPad centered formSheet: bounded so it never exceeds centered modal height.
+  const ipadPortrait = resolveMinHeight({ isFormSheet: true, windowHeight: 1366, windowWidth: 1024, topInset: 24, bottomInset: 20, headerHeight: 70 });
+  assert.ok(ipadPortrait >= 420 && ipadPortrait <= 520, `iPad minHeight=${ipadPortrait}`);
+});

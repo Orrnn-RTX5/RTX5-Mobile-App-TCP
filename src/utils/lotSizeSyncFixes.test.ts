@@ -45,6 +45,7 @@ import {
 import { getChartTradeAction } from '../features/chart/chartTradeActions';
 import { dispatchChartTradeImmediately } from '../features/chart/components/ChartTradeButtonsFeature/chartTradeDispatch';
 import { createMarketOrderIntentId } from '../api/orders/marketOrderInFlight';
+import { safeRouterNavigate } from './navigation';
 
 const readSource = (relativePath: string) =>
   readFileSync(resolve(process.cwd(), relativePath), 'utf8');
@@ -186,6 +187,7 @@ test('useTradeHandler: non-one-click Buy/Sell opens Order Ticket with no one-cli
         navigations.push(route);
       },
     },
+    safeRouterNavigate,
     requestOneClickRiskDisclaimer: () => {
       disclaimerCalls += 1;
     },
@@ -314,5 +316,13 @@ test('ChartTradeButtonsFeature, ChartTradeFeature, OrderTicketIosLayout, ReplayQ
   assert.match(
     storeSource,
     /tradeVolume:\s*typeof state\.tradeVolume === 'number' && Number\.isFinite\(state\.tradeVolume\) && state\.tradeVolume > 0\s*\?\s*state\.tradeVolume\s*:\s*normalizeTradeVolume\(state\.tradeVolume \?\? DEFAULT_TRADE_VOLUME\)/,
+  );
+  assert.match(
+    storeSource,
+    /if \(get\(\)\.tradeVolume === next\)\s*\{\s*return;\s*\}/,
+  );
+  assert.match(
+    buttonsSource,
+    /const \[localInputFocused, setLocalInputFocused\] = React\.useState\(false\);/,
   );
 });

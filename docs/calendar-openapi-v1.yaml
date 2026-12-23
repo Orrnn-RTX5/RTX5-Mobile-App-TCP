@@ -1,0 +1,677 @@
+openapi: 3.1.0
+info:
+  title: Calendar API v1
+  version: 1.0.0
+  description: >
+    Complete A-to-Z Calendar REST & Sync API contract consumed by the React Native mobile client.
+    All timed events are stored in UTC ISO-8601 (`startAt`, `endAt`) with an IANA `timezone`;
+    all-day events use floating `YYYY-MM-DD` strings (`startDate`, `endDate`).
+servers:
+  - url: "{apiRootBaseUrl}/api/v1"
+    variables:
+      apiRootBaseUrl:
+        default: https://services.broker.example
+security:
+  - bearerAuth: []
+paths:
+  # ── A. Calendar Collections ────────────────────────────────────────────────
+  /calendars:
+    get:
+      summary: List all user calendars (owned and shared)
+      tags: [Calendars]
+      responses:
+        "200":
+          description: User calendars
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CalendarCollectionListEnvelope"
+    post:
+      summary: Create a new calendar
+      tags: [Calendars]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCalendarInput"
+      responses:
+        "201":
+          description: Created calendar
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CalendarCollectionEnvelope"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /calendars/{calendarId}:
+    parameters:
+      - $ref: "#/components/parameters/CalendarId"
+    get:
+      summary: Get single calendar metadata
+      tags: [Calendars]
+      responses:
+        "200":
+          description: Calendar metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CalendarCollectionEnvelope"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+    patch:
+      summary: Update calendar metadata
+      tags: [Calendars]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCalendarInput"
+      responses:
+        "200":
+          description: Updated calendar
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CalendarCollectionEnvelope"
+    delete:
+      summary: Soft-delete calendar
+      tags: [Calendars]
+      responses:
+        "204":
+          description: Deleted
+
+  /calendars/{calendarId}/share:
+    parameters:
+      - $ref: "#/components/parameters/CalendarId"
+    post:
+      summary: Share calendar with a collaborator
+      tags: [Calendars, Sharing]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShareCalendarInput"
+      responses:
+        "201":
+          description: Share record created
+
+  # ── B. Month Summary ───────────────────────────────────────────────────────
+  /calendar/summary:
+    get:
+      summary: Lightweight per-day event counts and dot colors for month grid
+      tags: [Summary]
+      parameters:
+        - name: start
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: end
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: tz
+          in: query
+          required: true
+          schema: { type: string }
+        - name: calendarIds
+          in: query
+          schema: { type: string, description: Comma-separated calendar IDs }
+      responses:
+        "200":
+          description: Day summary map keyed by YYYY-MM-DD
+
+  # ── C. Events CRUD, Recurrence & Batch ─────────────────────────────────────
+  /calendar/events:
+    get:
+      summary: List events in visible range (with optional recurrence expansion)
+      tags: [Events]
+      parameters:
+        - name: start
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: end
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: tz
+          in: query
+          required: true
+          schema: { type: string }
+        - name: calendarIds
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [confirmed, tentative, cancelled] }
+        - name: expandRecurring
+          in: query
+          schema: { type: boolean, default: true }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
+      responses:
+        "200":
+          description: Event list
+    post:
+      summary: Create single or recurring event (requires Idempotency-Key)
+      tags: [Events]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEventInput"
+      responses:
+        "201":
+          description: Created event
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /calendar/events/{eventId}:
+    parameters:
+      - $ref: "#/components/parameters/EventId"
+    get:
+      summary: Get full event details
+      tags: [Events]
+      responses:
+        "200":
+          description: Event details
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+    patch:
+      summary: Update event or recurring series with optimistic locking
+      tags: [Events]
+      parameters:
+        - name: scope
+          in: query
+          schema: { type: string, enum: [single, following, all] }
+        - name: If-Match
+          in: header
+          schema: { type: string, description: Expected integer version or ETag }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateEventInput"
+      responses:
+        "200":
+          description: Updated event
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      summary: Soft-delete single occurrence or series
+      tags: [Events]
+      parameters:
+        - name: scope
+          in: query
+          schema: { type: string, enum: [single, following, all] }
+      responses:
+        "204":
+          description: Deleted
+
+  /calendar/events/bulk:
+    post:
+      summary: Batch create/update/delete events for offline sync or multi-select
+      tags: [Events]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Bulk operation result
+
+  # ── D. Search & Filtering ──────────────────────────────────────────────────
+  /calendar/events/search:
+    get:
+      summary: Full-text search across title, description, location, and attendees
+      tags: [Search]
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string }
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+        - name: calendarIds
+          in: query
+          schema: { type: string }
+        - name: tags
+          in: query
+          schema: { type: string }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        "200":
+          description: Cursor-paginated search results
+
+  # ── E. Availability, Free/Busy & Bookings ──────────────────────────────────
+  /calendar/availability:
+    get:
+      summary: Compute open bookable time slots
+      tags: [Booking]
+      parameters:
+        - name: start
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: end
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: durationMin
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: bufferMin
+          in: query
+          schema: { type: integer, default: 0 }
+        - name: tz
+          in: query
+          required: true
+          schema: { type: string }
+        - name: hostId
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Bookable slots
+
+  /calendar/free-busy:
+    post:
+      summary: Privacy-safe busy intervals for one or more users
+      tags: [Booking]
+      responses:
+        "200":
+          description: Busy interval map keyed by userId
+
+  /calendar/bookings:
+    post:
+      summary: Reserve an available slot atomically (409 on double-booking)
+      tags: [Booking]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "201":
+          description: Confirmed booking
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /calendar/bookings/{bookingId}/reschedule:
+    patch:
+      summary: Atomically move a booking to a new slot
+      tags: [Booking]
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Rescheduled booking
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /calendar/bookings/{bookingId}/cancel:
+    post:
+      summary: Cancel a booking with optional reason
+      tags: [Booking]
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Cancelled booking
+
+  # ── F. Attendees & RSVP ────────────────────────────────────────────────────
+  /calendar/events/{eventId}/attendees:
+    post:
+      summary: Invite attendees by userId or email
+      tags: [Collaboration]
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: Updated attendee list
+
+  /calendar/events/{eventId}/attendees/{attendeeId}:
+    delete:
+      summary: Remove attendee from event
+      tags: [Collaboration]
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - name: attendeeId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Attendee removed
+
+  /calendar/events/{eventId}/rsvp:
+    patch:
+      summary: Respond to an event invitation
+      tags: [Collaboration]
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: Updated event / RSVP state
+
+  /calendar/invites:
+    get:
+      summary: List incoming calendar invitations
+      tags: [Collaboration]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, accepted, declined, tentative] }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Incoming invites
+
+  # ── G. Reminders & Push Devices ────────────────────────────────────────────
+  /calendar/events/{eventId}/reminders:
+    parameters:
+      - $ref: "#/components/parameters/EventId"
+    get:
+      summary: List reminders for an event
+      tags: [Reminders]
+      responses:
+        "200":
+          description: Reminder list
+    put:
+      summary: Replace reminders for an event
+      tags: [Reminders]
+      responses:
+        "200":
+          description: Updated reminders
+
+  /calendar/devices/push-token:
+    post:
+      summary: Register or update APNs/FCM token and device timezone
+      tags: [Reminders]
+      responses:
+        "200":
+          description: Registered push device
+
+  /calendar/devices/push-token/{deviceId}:
+    delete:
+      summary: Unregister push token on logout
+      tags: [Reminders]
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Unregistered
+
+  # ── H. Delta Sync & Real-Time Stream ───────────────────────────────────────
+  /calendar/sync:
+    get:
+      summary: Incremental delta sync using opaque syncToken (410 Gone forces full re-sync)
+      tags: [Sync]
+      parameters:
+        - name: syncToken
+          in: query
+          schema: { type: string }
+        - name: tz
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Delta sync batch
+        "410":
+          description: Expired syncToken; client must reset token and perform full re-sync
+
+  /calendar/stream:
+    get:
+      summary: Real-time SSE stream of cross-device calendar event updates
+      tags: [Sync]
+      responses:
+        "200":
+          description: text/event-stream
+
+  # ── I. ICS Import/Export & External Integrations ───────────────────────────
+  /calendar/export.ics:
+    get:
+      summary: Export RFC 5545 .ics calendar file
+      tags: [Integrations]
+      parameters:
+        - name: calendarId
+          in: query
+          schema: { type: string }
+        - name: start
+          in: query
+          schema: { type: string, format: date-time }
+        - name: end
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: text/calendar payload
+
+  /calendar/import/ics:
+    post:
+      summary: Multipart upload to parse and import .ics events
+      tags: [Integrations]
+      responses:
+        "200":
+          description: Import summary
+
+  /calendar/integrations/{provider}/connect:
+    post:
+      summary: Connect external calendar provider (google | outlook | apple)
+      tags: [Integrations]
+      parameters:
+        - $ref: "#/components/parameters/Provider"
+      responses:
+        "200":
+          description: Integration status
+
+  /calendar/integrations/{provider}/sync:
+    post:
+      summary: Trigger manual two-way provider sync
+      tags: [Integrations]
+      parameters:
+        - $ref: "#/components/parameters/Provider"
+      responses:
+        "200":
+          description: Sync status
+
+  /calendar/integrations/{provider}:
+    delete:
+      summary: Disconnect external calendar provider
+      tags: [Integrations]
+      parameters:
+        - $ref: "#/components/parameters/Provider"
+      responses:
+        "204":
+          description: Disconnected
+
+  # ── J. User Calendar Settings ──────────────────────────────────────────────
+  /calendar/settings:
+    get:
+      summary: Fetch user calendar settings and working hours
+      tags: [Settings]
+      responses:
+        "200":
+          description: User calendar settings
+    patch:
+      summary: Update user calendar preferences
+      tags: [Settings]
+      responses:
+        "200":
+          description: Updated settings
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    CalendarId:
+      name: calendarId
+      in: path
+      required: true
+      schema: { type: string }
+    EventId:
+      name: eventId
+      in: path
+      required: true
+      schema: { type: string }
+    Provider:
+      name: provider
+      in: path
+      required: true
+      schema: { type: string, enum: [google, outlook, apple] }
+  responses:
+    NotFoundError:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+    ConflictError:
+      description: Optimistic version mismatch (If-Match) or booking slot conflict
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+    ValidationError:
+      description: Field validation error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiErrorEnvelope" }
+  schemas:
+    ApiErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            fieldErrors:
+              type: object
+              additionalProperties:
+                type: array
+                items: { type: string }
+            requestId: { type: string }
+            conflictVersion: { type: integer }
+    CalendarCollection:
+      type: object
+      required: [id, name, color, timezone, isDefault]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        color: { type: string }
+        timezone: { type: string }
+        isDefault: { type: boolean }
+        isVisible: { type: boolean }
+        permission: { type: string, enum: [read, write, admin] }
+    CalendarCollectionEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/CalendarCollection" }
+    CalendarCollectionListEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/CalendarCollection" }
+    CreateCalendarInput:
+      type: object
+      required: [name, color, timezone]
+      properties:
+        name: { type: string }
+        color: { type: string }
+        timezone: { type: string }
+        isDefault: { type: boolean }
+    UpdateCalendarInput:
+      type: object
+      properties:
+        name: { type: string }
+        color: { type: string }
+        isVisible: { type: boolean }
+        timezone: { type: string }
+        isDefault: { type: boolean }
+    ShareCalendarInput:
+      type: object
+      required: [permission]
+      properties:
+        userId: { type: string }
+        email: { type: string, format: email }
+        permission: { type: string, enum: [read, write, admin] }
+    CreateEventInput:
+      type: object
+      required: [calendarId, title, isAllDay, startAt, endAt, timezone]
+      properties:
+        calendarId: { type: string }
+        title: { type: string }
+        description: { type: string }
+        location: { type: string }
+        isAllDay: { type: boolean }
+        startAt: { type: string, format: date-time }
+        endAt: { type: string, format: date-time }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        timezone: { type: string }
+        rrule: { type: string }
+        status: { type: string, enum: [confirmed, tentative, cancelled] }
+        color: { type: string }
+    UpdateEventInput:
+      type: object
+      properties:
+        calendarId: { type: string }
+        title: { type: string }
+        description: { type: string }
+        location: { type: string }
+        isAllDay: { type: boolean }
+        startAt: { type: string, format: date-time }
+        endAt: { type: string, format: date-time }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        timezone: { type: string }
+        rrule: { type: string }
+        status: { type: string, enum: [confirmed, tentative, cancelled] }
+        color: { type: string }

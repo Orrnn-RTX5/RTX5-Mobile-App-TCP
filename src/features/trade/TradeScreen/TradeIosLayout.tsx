@@ -22,9 +22,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import React, { memo, useCallback, useSyncExternalStore } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, StyleSheet, Text, View } from 'react-native';
 
 import { formatMarginLevel } from '../../../api/account';
+import type { PositionItem } from '../../../domain/tradingModels';
 import { blockInvestorTradeAction } from '../../../hooks/useInvestorReadOnlySession';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { useUserPreferences } from '../../../state/userPreferences';
@@ -36,22 +37,35 @@ import { useTheme } from '../../../ui/theme/useTheme';
 import { fmt } from '../../../utils/format';
 import { runImmediateAction } from '../../../utils/actionLatency';
 import { prefetchOrderTicketData } from '../../../utils/navigationPrefetch';
+import { safeRouterPush } from '../../../utils/navigation';
 import type { TradeAccountSummary } from '../accountSummary';
 import { requestOrrnnDemoTradeAuth } from '../tradeAuthPrompt';
+import {
+  getActiveSltpUnavailableMessage,
+  isExistingPositionModifyBackendLocked,
+  SLTP_COMING_SOON_TITLE,
+} from '../tradeBackendCapabilities';
+import { showTradePositionAction } from '../tradePositionActionHostController';
 
 // Full 44pt/44dp touch target (Apple HIG & Material) so the top-right "+" button
 // opens New Order reliably on the first tap without parent-bounds or edge clipping.
 // It is a clean borderless circle with just the icon, like History's top-right clock.
 const NEW_ORDER_BUTTON_SIZE = 44;
 
-/**
- * Width of the "+" button. The Trade screen gives this number to the top bar, so
- * both of the bar's side slots get this width and the title stays in the middle.
- * This mirrors History's header actions width.
- */
-export const TRADE_IOS_HEADER_ACTIONS_WIDTH = NEW_ORDER_BUTTON_SIZE;
+// Compact borderless icon-only Modify Position button placed directly before "+".
+const MODIFY_POSITION_BUTTON_SIZE = 40;
 
-const NEW_ORDER_BUTTON_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 12 } as const;
+/**
+ * Width of the right-hand top bar action group (`Modify Position` icon + `+` button).
+ * The Trade screen passes this width to `AppHeader` so both side slots mirror it
+ * and the live floating P/L title stays dead-center.
+ */
+export const TRADE_IOS_HEADER_ACTIONS_WIDTH =
+  MODIFY_POSITION_BUTTON_SIZE + NEW_ORDER_BUTTON_SIZE;
+
+// Non-overlapping inner hitSlops so adjacent Modify and "+" icons never collide on tap.
+const MODIFY_POSITION_BUTTON_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 2 } as const;
+const NEW_ORDER_BUTTON_HIT_SLOP = { top: 10, bottom: 10, left: 2, right: 12 } as const;
 
 // ---------------------------------------------------------------------------
 // The floating profit/loss shown in the top bar
@@ -136,8 +150,49 @@ export function openTradeIosNewOrder(options: {
   }
 
   runImmediateAction('trade.newOrder.open', () => {
-    router.push({ pathname: '/trade/order-ticket', params: { symbol, origin: 'trade' } });
+    safeRouterPush(router, { pathname: '/trade/order-ticket', params: { symbol, origin: 'trade' } });
     prefetchOrderTicketData(String(options.resolvedLogin ?? ''), symbol);
+  });
+}
+
+/**
+ * Opens the Modify Position screen directly from the icon-only top-bar button
+ * placed immediately before "+". Targets the currently expanded open position
+ * (or the top open position when none is expanded) after running the standard
+ * demo-auth, read-only investor, and broker SL/TP capability guards.
+ */
+export function openTradeIosModifyPosition(options: {
+  position: PositionItem | undefined;
+  primePositionSnapshot: (position: PositionItem) => void;
+  translate: (text: string) => string;
+}): void {
+  const { position, primePositionSnapshot, translate } = options;
+  if (!position) {
+    return;
+  }
+
+  if (
+    requestOrrnnDemoTradeAuth({
+      kind: 'position-action',
+      symbol: position.symbol,
+      action: 'modify',
+    })
+  ) {
+    return;
+  }
+
+  if (blockInvestorTradeAction(translate)) {
+    return;
+  }
+
+  if (isExistingPositionModifyBackendLocked()) {
+    Alert.alert(translate(SLTP_COMING_SOON_TITLE), translate(getActiveSltpUnavailableMessage()));
+    return;
+  }
+
+  runImmediateAction('trade.modifyPosition.open', () => {
+    primePositionSnapshot(position);
+    showTradePositionAction('modify', position.id);
   });
 }
 
@@ -146,18 +201,22 @@ export function openTradeIosNewOrder(options: {
 // ---------------------------------------------------------------------------
 
 /**
- * The iOS top bar of the Trade screen: menu button, live floating profit/loss, and "+".
+ * The mobile top bar of the Trade screen: menu button, live floating profit/loss,
+ * icon-only Modify Position button, and "+".
  *
- * `active` stays in the prop type so callers keep the same API, but the "+" button no
- * longer draws anything extra for it: like History's clock, it is a clean borderless
- * round tap target with just the icon, so it looks the same whether Trade is focused.
+ * `active` stays in the prop type so callers keep the same API, while both action
+ * buttons stay clean borderless circular icon targets (no labels, no glass shell).
  */
 export const TradeIosTopBar = memo(function TradeIosTopBar({
   active,
   onNewOrder,
+  onModifyPosition,
+  modifyDisabled = false,
 }: {
   active: boolean;
   onNewOrder: () => void;
+  onModifyPosition?: () => void;
+  modifyDisabled?: boolean;
 }) {
   const T = useTheme({ active });
   const { t } = useTranslation();
@@ -170,6 +229,7 @@ export const TradeIosTopBar = memo(function TradeIosTopBar({
     ? `${fmt.pnlPrecise(floating)} ${headline.currency || 'USD'}`
     : t('Trade');
   const titleColor = headline.hasOpenPositions ? (floating >= 0 ? T.up : T.down) : undefined;
+  const isModifyDisabled = modifyDisabled || !onModifyPosition;
 
   return (
     <AppHeader
@@ -178,24 +238,44 @@ export const TradeIosTopBar = memo(function TradeIosTopBar({
       noBorder
       sideSlotWidth={TRADE_IOS_HEADER_ACTIONS_WIDTH}
       rightActions={
-        // The round "+" button. Mirrors History's top-right icon: a clean borderless
-        // 44x44 circular tap target with just the icon, immediate touch-down
-        // activation on Android so right-edge taps open New Order reliably on the first tap,
-        // and clean release activation on iOS.
-        <FastPressable
-          onPress={onNewOrder}
-          activateOnPressIn={Platform.OS !== 'ios'}
-          activateOnTouchStart={Platform.OS !== 'ios'}
-          latencyLabel="trade.newOrder.open"
-          unstable_pressDelay={0}
-          hitSlop={NEW_ORDER_BUTTON_HIT_SLOP}
-          accessibilityRole="button"
-          accessibilityLabel={t('Order')}
-          testID="trade-ios-new-order-button"
-          style={styles.newOrderButton}
-        >
-          <Ionicons name="add" size={26} color={T.text} />
-        </FastPressable>
+        <View style={styles.topBarActions}>
+          {/* Icon-only Modify Position button positioned directly before "+". */}
+          <FastPressable
+            onPress={onModifyPosition}
+            disabled={isModifyDisabled}
+            activateOnPressIn={Platform.OS !== 'ios'}
+            activateOnTouchStart={Platform.OS !== 'ios'}
+            latencyLabel="trade.modifyPosition.open"
+            unstable_pressDelay={0}
+            hitSlop={MODIFY_POSITION_BUTTON_HIT_SLOP}
+            accessibilityRole="button"
+            accessibilityLabel={t('Modify position')}
+            accessibilityState={{ disabled: isModifyDisabled }}
+            testID="trade-ios-modify-position-button"
+            style={[styles.modifyPositionButton, isModifyDisabled && styles.topBarActionDisabled]}
+          >
+            <Ionicons name="create-outline" size={22} color={T.text} />
+          </FastPressable>
+
+          {/* The round "+" button. Mirrors History's top-right icon: a clean borderless
+              44x44 circular tap target with just the icon, immediate touch-down
+              activation on Android so right-edge taps open New Order reliably on the first tap,
+              and clean release activation on iOS. */}
+          <FastPressable
+            onPress={onNewOrder}
+            activateOnPressIn={Platform.OS !== 'ios'}
+            activateOnTouchStart={Platform.OS !== 'ios'}
+            latencyLabel="trade.newOrder.open"
+            unstable_pressDelay={0}
+            hitSlop={NEW_ORDER_BUTTON_HIT_SLOP}
+            accessibilityRole="button"
+            accessibilityLabel={t('Order')}
+            testID="trade-ios-new-order-button"
+            style={styles.newOrderButton}
+          >
+            <Ionicons name="add" size={26} color={T.text} />
+          </FastPressable>
+        </View>
       }
     />
   );
@@ -385,6 +465,27 @@ export const TradeIosSummaryDetails = memo(function TradeIosSummaryDetails({
 });
 
 const styles = StyleSheet.create({
+  // Horizontal row hosting the icon-only Modify Position button directly before "+".
+  topBarActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+
+  // Icon-only circular Modify Position button directly before "+".
+  modifyPositionButton: {
+    width: MODIFY_POSITION_BUTTON_SIZE,
+    height: MODIFY_POSITION_BUTTON_SIZE,
+    borderRadius: MODIFY_POSITION_BUTTON_SIZE / 2,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  topBarActionDisabled: {
+    opacity: 0.35,
+  },
+
   // The round "+" button: a clean borderless 44x44 circular tap target with just the
   // icon on top, like History's clock button.
   // Clip to the circle radius so Android press ripples stay neatly inside the ring.

@@ -86,7 +86,7 @@ import { findPositionById } from './tradeFlow';
 import { CRITICAL_TRADE_ACTION_MAX_LATENCY_MS, runImmediateAction } from '../../utils/actionLatency';
 import { formatBrokerPrice } from '../../utils/brokerPrice';
 import { validatePositionLevelChange } from './positionLevelValidation';
-import { safeRouterBack } from '../../utils/navigation';
+import { safeRouterBack, safeRouterSetParams } from '../../utils/navigation';
 import { useTranslation } from '../../i18n/useTranslation';
 import {
   isStopTargetOnCorrectSide,
@@ -103,8 +103,10 @@ import { useExecutableQuote } from '../quotes/useExecutableQuote';
 import {
   quoteActionBlockMessage,
   recordBlockedPriceAction,
+  resolveClosePositionQuoteAvailability,
   type QuoteActionAvailability,
 } from '../../market/quoteIntegrity';
+import { inferSymbolContractSize } from '../../utils/currencyConversion';
 import {
   captureModifyPositionSessionKey,
   isModifyPositionSessionKeyCurrent,
@@ -804,7 +806,7 @@ export function ModifyPositionScreen({
       return;
     }
 
-    router.setParams({ positionId: nextPositionId });
+    safeRouterSetParams(router, { positionId: nextPositionId });
   }, [hosted, position?.id]);
 
   /**
@@ -919,6 +921,14 @@ export function ModifyPositionScreen({
   // A retained painted price is display-only once the executable-quote gate
   // expires. Market-anchored edits and submission fail closed below.
   const hasUsableMarketPrice = quoteAvailability.allowed && closingMarketPrice > 0;
+
+  // Risk-reducing actions (clearing stops, like closing) follow the close gate
+  // used by ClosePositionScreen: only an unauthenticated session or an
+  // explicitly closed/halted market blocks them, never a stale local feed.
+  const closeQuoteAvailability = useMemo(
+    () => resolveClosePositionQuoteAvailability(executableQuote),
+    [executableQuote],
+  );
 
   // Reads the freshest executable closing price (Bid for BUY, Ask for SELL) right at button-press time to avoid stale renders.
   const getCurrentClosingMarketPrice = useCallback(() => {
@@ -1078,7 +1088,7 @@ export function ModifyPositionScreen({
     || (
       position
       && symbolsMatch
-      && (hasUsableMarketPrice || isClearingStopOnly)
+      && ((hasUsableMarketPrice || isClearingStopOnly) && (hasUsableMarketPrice || closeQuoteAvailability.allowed))
       && !existingPositionModifyLocked
       && !coordinatorBusy
       && !coordinatorRateLimited
@@ -1338,9 +1348,15 @@ export function ModifyPositionScreen({
 
     // Guard 2: Verify the symbol still has a fresh closing quote (Bid for BUY, Ask for SELL) when setting/moving non-zero stops (zero-clearing does not require a live quote), and re-validate SL/TP inputs, sides & stop distance.
     const currentMarket = getCurrentClosingMarketPrice();
-    if ((!currentMarket.availability.allowed || currentMarket.price === null) && !isClearingStopOnly) {
-      recordBlockedPriceAction('modify_position', currentMarket.availability);
-      const quoteBlockMessage = quoteActionBlockMessage(currentMarket.availability);
+    // Clearing stops is risk-reducing: it follows the close gate, so only an
+    // unauthenticated session or halted market blocks it (never a stale feed).
+    const clearingBlockedByCloseGate = isClearingStopOnly && !closeQuoteAvailability.allowed;
+    if (((!currentMarket.availability.allowed || currentMarket.price === null) && !isClearingStopOnly) || clearingBlockedByCloseGate) {
+      const availabilityForMessage = clearingBlockedByCloseGate
+        ? closeQuoteAvailability
+        : currentMarket.availability;
+      recordBlockedPriceAction('modify_position', availabilityForMessage);
+      const quoteBlockMessage = quoteActionBlockMessage(availabilityForMessage);
       setSubmitMessage(
         formatTradingErrorFeedback(
           createFrontendTradingError(
@@ -1897,10 +1913,14 @@ export function ModifyPositionScreen({
             while viewing the modified position's own symbol: the stepper math
             (clamping, estimates) is anchored to that symbol's live prices. */}
         {symbolsMatch && (() => {
-          const contractSize =
+          // Crypto-safe contract size: never default BTC/ETH-style symbols to
+          // a 100,000-unit FX lot when broker metadata is missing.
+          const contractSize = inferSymbolContractSize(
+            position.symbol,
             typeof instrumentMeta?.contractSize === 'number' && instrumentMeta.contractSize > 0
               ? instrumentMeta.contractSize
-              : 100000;
+              : null,
+          );
 
           const metaTickSize = instrumentMeta?.tickSize;
           const metaTickValue = instrumentMeta?.tickValue;

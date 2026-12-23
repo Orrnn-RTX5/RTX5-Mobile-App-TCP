@@ -484,14 +484,12 @@ test('expanded other account cards reuse the live account card shell', () => {
   assert.notEqual(expandedStart, -1);
   assert.notEqual(expandedEnd, -1);
 
-  // The style must have the same corners, border and shadow as the active card.
+  // The style must have the same corners, border and flat zero-elevation shell as the active card.
   assert.match(expandedStyle, /borderRadius: 16/);
   assert.match(expandedStyle, /borderColor: T\.border/);
-  assert.match(expandedStyle, /shadowColor: isDark \? '#000000' : '#64748B'/);
-  assert.match(expandedStyle, /shadowOffset: \{ width: 0, height: isDark \? 4 : 2 \}/);
-  assert.match(expandedStyle, /shadowOpacity: isDark \? 0\.08 : 0\.06/);
-  assert.match(expandedStyle, /shadowRadius: isDark \? 16 : 8/);
-  assert.match(expandedStyle, /elevation: isDark \? 4 : 1/);
+  assert.match(expandedStyle, /shadowOpacity: 0/);
+  assert.match(expandedStyle, /shadowRadius: 0/);
+  assert.match(expandedStyle, /elevation: 0/);
 
   // It must not use the accent glow or the highlighted border.
   assert.doesNotMatch(expandedStyle, /T\.accentGlow|T\.borderHi/);

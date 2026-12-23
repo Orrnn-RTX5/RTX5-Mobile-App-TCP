@@ -99,7 +99,7 @@ test('WebViews cap devicePixelRatio to 2, bound live arrays, trim magnifier/undo
   assert.match(previewSource, /window\.trimPreviewMemoryForBackground = function\(\)/);
   assert.match(previewSource, /data\.length > 1500/);
   assert.match(auxSource, /schemaColorsOverlayVisible/);
-  assert.match(auxSource, /\{isRouteFocused && appForeground && !schemaColorsOverlayVisible \? \(/);
+  assert.match(auxSource, /\{Platform\.OS === 'android' \|\| \(isRouteFocused && appForeground && !schemaColorsOverlayVisible\) \? \(/);
 });
 
 test('All inline <script> blocks in CH_HTML and LiveChartPreview compile with zero syntax errors', () => {
@@ -270,7 +270,7 @@ test('Native Go bridge, Expo plugin, package.json, and app.json enforce mobile R
   const appJson = JSON.parse(readSource('app.json'));
 
   // Go GC, memory limit, mobile buffers, order WS tracking, and Android JNI lifecycle hooks
-  assert.match(mainGo, /debug\.SetGCPercent\(25\)/);
+  assert.match(mainGo, /debug\.SetGCPercent\(50\)/);
   assert.match(mainGo, /debug\.SetMemoryLimit\(24 << 20\)/);
   assert.match(jniGo, /Java_com_rtx5_app_MainApplication_nativeSuspendRtx5Bridge/);
   assert.match(jniGo, /Java_com_rtx5_app_MainApplication_nativeTrimRtx5BridgeMemory/);
@@ -597,6 +597,6 @@ test('Android-specific RAM optimizations hold (1-byte ASCII WebView HTML, lazy A
   assert.match(candleMgr, /ANDROID_FLUSH_INTERVAL_MS = 33/);
   assert.match(sidebarHost, /SIDEBAR_DESTINATION_ADAPTER_LOADERS/);
   assert.match(sentrySrc, /category === 'touch' \|\| category === 'ui\.click'/);
-  assert.match(brokersSrc, /resizeMethod=\{Platform\.OS === 'android' \? 'resize' : undefined\}/);
+  assert.match(brokersSrc, /resizeMethod=\{Platform\.OS === 'android'(?: && !logoUri\.startsWith\('data:'\))? \? 'resize' : undefined\}/);
   assert.match(memDiagSrc, /parseAndroidProcMemInfoTotalBytes/);
 });

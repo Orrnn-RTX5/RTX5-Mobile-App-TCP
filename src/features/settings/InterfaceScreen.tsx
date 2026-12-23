@@ -55,7 +55,7 @@ import {
   scheduleLanguagePreferenceCommit,
 } from '../../i18n/languageCommit';
 import { safeRouterBack } from '../../utils/navigation';
-import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, MAX_FONT_SIZE_MULTIPLIER } from '../../ui/theme/typography';
 
 // Build the language list in the retained host before it is selected, so the
 // Settings row reveals a finished page instead of mounting 15 rows after the tap.
@@ -220,7 +220,13 @@ export const InterfaceScreenInner = memo(function InterfaceScreenInner({
         >
           <Ionicons name="arrow-back" size={24} color={T.text} />
         </Pressable>
-        <View style={styles.headerTitleSpacer} />
+        <Text
+          style={styles.headerTitle}
+          numberOfLines={1}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+        >
+          {translate('Language', visualLanguage)}
+        </Text>
         <View style={{ width: 40 }} />
       </View>
 
@@ -300,6 +306,13 @@ function buildInterfaceStyles(T: ThemeColors, isDark: boolean, safeTop: number) 
       backgroundColor: T.glass1,
     },
 
+    headerTitle: {
+      flex: 1,
+      textAlign: 'center',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+      color: T.text,
+    },
     headerTitleSpacer: { flex: 1 },
     inactiveBody: { flex: 1 },
     sectionLabel: {

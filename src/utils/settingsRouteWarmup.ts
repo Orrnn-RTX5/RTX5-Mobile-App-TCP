@@ -73,6 +73,46 @@ const SETTINGS_ROUTE_MODULE_LOADERS = [
 ] as const;
 
 // Module-level guard ensuring the Settings route warmup sequence runs only once.
+const SETTINGS_SINGLE_DESTINATION_LOADERS: Readonly<Record<string, () => Promise<unknown>>> = {
+  '/settings/accounts': () => preloadDeferredRouteModule(ACCOUNTS_ROUTE_MODULE_CACHE_KEY, loadAccountsScreenRoute),
+  '/settings/brokers': () => preloadDeferredRouteModule(BROKERS_ROUTE_MODULE_CACHE_KEY, loadBrokersScreenRoute),
+  '/settings/economic-calendar': () => import('../features/settings/EconomicCalendarScreen'),
+  '/settings/interface': () => import('../features/settings/InterfaceScreen'),
+  '/news': () => import('../features/news/NewsScreen'),
+  '/settings/journal': () => import('../features/settings/JournalScreen'),
+  '/settings/memory-performance': () => import('../features/settings/MemoryPerformanceScreen'),
+  '/settings/help': () => import('../features/settings/HelpScreen'),
+  '/settings/about': () => import('../features/settings/AboutScreen'),
+  '/settings/contact-developer': () => Promise.all([
+    import('../features/settings/AboutScreen'),
+    import('../features/settings/BugReportScreen'),
+  ]),
+  '/register-entry': () => import('../features/auth/DemoAccountScreen'),
+  '/register': () => import('../features/auth/DemoAccountScreen'),
+};
+
+const warmedSingleDestinations = new Set<string>();
+
+/**
+ * Warms ONLY the single destination module the user's finger just pressed down on
+ * (`onPressIn`). Zero speculative idle RAM is pinned on Android 4 GB devices, while
+ * Hermes finishes evaluating that single screen during the ~80-120 ms finger-down
+ * window before `onPress` fires `router.push(...)`.
+ */
+export function warmSettingsDestinationModule(routePath: string): void {
+  if (warmedSingleDestinations.has(routePath)) {
+    return;
+  }
+  const loader = SETTINGS_SINGLE_DESTINATION_LOADERS[routePath];
+  if (!loader) {
+    return;
+  }
+  warmedSingleDestinations.add(routePath);
+  void loader().catch(() => {
+    warmedSingleDestinations.delete(routePath);
+  });
+}
+
 let settingsRouteWarmupStarted = false;
 
 // Starts idle-sliced preloading of all Settings sub-route modules and returns a cancel function.

@@ -13,14 +13,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inspectBugReportFile, isPlainTextBytes, scrubBugReportLog } from './bugReportAttachmentPolicy';
 
-// Verify binary header inspection accepts PNG/JPEG/WEBP/HEIC images and rejects GIF, PDF, SVG, and ZIP
-test('file inspection recognizes supported image signatures and HEIC independently of extensions', () => {
+// Verify binary header inspection accepts PNG/JPEG/HEIC/MP4/PDF and rejects WebP, MOV, WebM, GIF, SVG, and ZIP
+test('file inspection recognizes supported image, MP4, and PDF signatures independently of extensions', () => {
   const png = new Uint8Array(24); png.set([137, 80, 78, 71, 13, 10, 26, 10]);
   assert.equal(inspectBugReportFile(png), 'image/png');
   assert.equal(inspectBugReportFile(new Uint8Array([255, 216, 255, 224])), 'image/jpeg');
-  assert.equal(inspectBugReportFile(new TextEncoder().encode('RIFF1234WEBPVP8 ')), 'image/webp');
   assert.equal(inspectBugReportFile(new TextEncoder().encode('0000ftypheic0000')), 'image/heic');
-  for (const data of ['GIF89a', '%PDF-1.4', '<svg/>', 'PK\x03\x04', 'not an image']) assert.equal(inspectBugReportFile(new TextEncoder().encode(data)), undefined);
+  assert.equal(inspectBugReportFile(new TextEncoder().encode('0000ftypmp420000isommp42')), 'video/mp4');
+  assert.equal(inspectBugReportFile(new TextEncoder().encode('%PDF-1.7\n')), 'application/pdf');
+  for (const data of ['RIFF1234WEBPVP8 ', '0000ftypqt  0000qt  ', 'GIF89a', '<svg/>', 'PK\x03\x04', 'not an image']) {
+    assert.equal(inspectBugReportFile(new TextEncoder().encode(data)), undefined);
+  }
 });
 
 // Verify plain-text checks allow valid multilingual UTF-8 logs while blocking empty, binary, or SVG/PDF files

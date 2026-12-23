@@ -106,7 +106,7 @@ test('quotes tab owns the full watchlist live feed snapshot path', () => {
   // while the user is tapping.
   assert.match(serviceSource, /resolveNextReconnectAttempt\(\{[\s\S]*currentAttempt: this\.reconnectAttempts/);
   assert.match(reconnectBackoffSource, /const upperBound = Math\.min\(safeCap, safeBase \* 2 \*\* safeAttempt\)/);
-  assert.match(reconnectBackoffSource, /return Math\.floor\(sample \* upperBound\)/);
+  assert.match(reconnectBackoffSource, /return Math\.max\(safeFloor, jitteredMs\)/);
   assert.match(serviceSource, /const QUOTE_WS_RECONNECT_BASE_DELAY_MS = 750/);
   assert.match(serviceSource, /const QUOTE_WS_RECONNECT_MAX_DELAY_MS = 5_000/);
   assert.match(serviceSource, /const QUOTE_WS_RECONNECT_COOLDOWN_MS = 10_000/);

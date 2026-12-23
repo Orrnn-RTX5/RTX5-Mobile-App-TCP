@@ -501,25 +501,29 @@ const WideMarketChartCard: React.FC<WideMarketChartCardProps> = memo(
                 height={plotHeight}
                 viewBox={`0 0 ${plotWidth} ${plotHeight}`}
               >
-                <Defs>
-                  <SvgLinearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
-                    <Stop
-                      offset="0%"
-                      stopColor={theme.strokeColor}
-                      stopOpacity={theme.areaTopOpacity}
-                    />
-                    <Stop
-                      offset="64%"
-                      stopColor={theme.strokeColor}
-                      stopOpacity={theme.areaMidOpacity}
-                    />
-                    <Stop
-                      offset="100%"
-                      stopColor={theme.strokeColor}
-                      stopOpacity={0}
-                    />
-                  </SvgLinearGradient>
-                </Defs>
+                {/* Skip the SVG gradient on Android so a card never stacks
+                    two gradient shaders; the area fill uses a solid tint. */}
+                {Platform.OS !== 'android' ? (
+                  <Defs>
+                    <SvgLinearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
+                      <Stop
+                        offset="0%"
+                        stopColor={theme.strokeColor}
+                        stopOpacity={theme.areaTopOpacity}
+                      />
+                      <Stop
+                        offset="64%"
+                        stopColor={theme.strokeColor}
+                        stopOpacity={theme.areaMidOpacity}
+                      />
+                      <Stop
+                        offset="100%"
+                        stopColor={theme.strokeColor}
+                        stopOpacity={0}
+                      />
+                    </SvgLinearGradient>
+                  </Defs>
+                ) : null}
 
                 {/* Crisp horizontal gridlines aligned to price rail ticks */}
                 {gridYs.map((y, idx) => (
@@ -563,7 +567,11 @@ const WideMarketChartCard: React.FC<WideMarketChartCardProps> = memo(
                   : null}
 
                 {/* Smooth vertical area wash under the close curve */}
-                <Path d={chart.areaPath} fill={`url(#${areaGradId})`} />
+                {Platform.OS === 'android' ? (
+                  <Path d={chart.areaPath} fill={theme.strokeColor} fillOpacity={theme.areaTopOpacity} />
+                ) : (
+                  <Path d={chart.areaPath} fill={`url(#${areaGradId})`} />
+                )}
 
                 {/* Recessed real OHLC candlesticks (wicks + bodies) */}
                 {chart.candles.map((c, idx) => (
@@ -822,25 +830,29 @@ const ThumbMarketChartCard: React.FC<{
             height="100%"
             viewBox={`0 0 ${THUMB_WIDTH} ${THUMB_PLOT_HEIGHT}`}
           >
-            <Defs>
-              <SvgLinearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
-                <Stop
-                  offset="0%"
-                  stopColor={theme.strokeColor}
-                  stopOpacity={isDark ? 0.28 : 0.22}
-                />
-                <Stop
-                  offset="68%"
-                  stopColor={theme.strokeColor}
-                  stopOpacity={isDark ? 0.07 : 0.05}
-                />
-                <Stop
-                  offset="100%"
-                  stopColor={theme.strokeColor}
-                  stopOpacity={0}
-                />
-              </SvgLinearGradient>
-            </Defs>
+            {/* Skip the SVG gradient on Android so a card never stacks
+                two gradient shaders; the area fill uses a solid tint. */}
+            {Platform.OS !== 'android' ? (
+              <Defs>
+                <SvgLinearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
+                  <Stop
+                    offset="0%"
+                    stopColor={theme.strokeColor}
+                    stopOpacity={isDark ? 0.28 : 0.22}
+                  />
+                  <Stop
+                    offset="68%"
+                    stopColor={theme.strokeColor}
+                    stopOpacity={isDark ? 0.07 : 0.05}
+                  />
+                  <Stop
+                    offset="100%"
+                    stopColor={theme.strokeColor}
+                    stopOpacity={0}
+                  />
+                </SvgLinearGradient>
+              </Defs>
+            ) : null}
 
             {/* Open-level reference baseline */}
             <Line
@@ -853,8 +865,12 @@ const ThumbMarketChartCard: React.FC<{
               strokeDasharray="2 2.5"
             />
 
-            {/* Smooth directional gradient fill */}
-            <Path d={chart.areaPath} fill={`url(#${areaGradId})`} />
+            {/* Smooth directional area fill */}
+            {Platform.OS === 'android' ? (
+              <Path d={chart.areaPath} fill={theme.strokeColor} fillOpacity={isDark ? 0.28 : 0.22} />
+            ) : (
+              <Path d={chart.areaPath} fill={`url(#${areaGradId})`} />
+            )}
 
             {/* Subtle dark-mode glow */}
             {isDark ? (
@@ -955,30 +971,16 @@ export const NewsEditorialArtwork: React.FC<NewsEditorialArtworkProps> = memo(
 );
 
 const styles = StyleSheet.create({
-  lightCardShadow: Platform.select({
-    ios: {
-      shadowColor: '#0F172A',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.05,
-      shadowRadius: 6,
-    },
-    android: {
-      elevation: 1,
-    },
-    default: {},
-  }),
-  lightThumbShadow: Platform.select({
-    ios: {
-      shadowColor: '#0F172A',
-      shadowOffset: { width: 0, height: 1 },
-      shadowOpacity: 0.04,
-      shadowRadius: 4,
-    },
-    android: {
-      elevation: 1,
-    },
-    default: {},
-  }),
+  lightCardShadow: {
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
+  },
+  lightThumbShadow: {
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
+  },
 
   // Hero & Reader Wide Cards
   heroShadowWrap: {

@@ -1007,7 +1007,7 @@ const MailboxVirtualList = memo(function MailboxVirtualList({
       maxToRenderPerBatch={8}
       updateCellsBatchingPeriod={16}
       windowSize={5}
-      removeClippedSubviews={Platform.OS === 'android'}
+      removeClippedSubviews={false}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}

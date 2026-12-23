@@ -76,7 +76,7 @@ test('error boundary reload remounts the crashed subtree and recovers OTA throug
   assert.match(source, /const OTA_RELOAD_TIMEOUT_MS = 9_000;/);
   assert.match(
     source,
-    /private reloadWithTimeout = async \(\) => \{[\s\S]*?prepareForOtaReload\([\s\S]*?Promise\.race\(\[\s*Updates\.reloadAsync\(\),[\s\S]*?OTA_RELOAD_TIMEOUT_MS/,
+    /private reloadWithTimeout = async \(\) => \{[\s\S]*?prepareForOtaReload\([\s\S]*?waitForForegroundBeforeOtaReload\(\);[\s\S]*?Promise\.race\(\[\s*runSharedOtaReload\(\(\) => Updates\.reloadAsync\(\)\),[\s\S]*?OTA_RELOAD_TIMEOUT_MS/,
   );
   assert.match(source, /await this\.reloadWithTimeout\(\)/);
   assert.match(source, /Install latest update/);

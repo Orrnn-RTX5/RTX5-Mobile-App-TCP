@@ -259,23 +259,29 @@ export function AppHeader({
         style,
       ]}
     >
-      {/* Left gutter — opens the global sidebar drawer */}
-      {/* UIKit must finish the opening tap before the drawer takes touch ownership. */}
-      <Pressable
+      {/* Left gutter — mirrored width keeps title centered; inner compact button prevents wide Android focus/ripple box */}
+      <View
         style={[
           styles.leftGutter,
           sideSlotStyle,
           rightActions ? { width: responsiveActionSlotWidth, minWidth: 44, flexShrink: 1 } : null,
         ]}
-        onPress={handleOpenSidebar}
-        activateOnTouchStart={Platform.OS !== 'ios'}
-        hitSlop={MENU_BUTTON_HIT_SLOP}
-        latencyLabel="appHeader.menu"
-        unstable_pressDelay={0}
       >
-        {/* Render the 3-line staggered vector hamburger icon tinted with the theme text color */}
-        <AppMenuIcon color={T.text} />
-      </Pressable>
+        {/* UIKit must finish the opening tap before the drawer takes touch ownership. */}
+        <Pressable
+          style={styles.menuButton}
+          onPress={handleOpenSidebar}
+          activateOnTouchStart={Platform.OS !== 'ios'}
+          hitSlop={MENU_BUTTON_HIT_SLOP}
+          latencyLabel="appHeader.menu"
+          unstable_pressDelay={0}
+          focusable={false}
+          android_ripple={null}
+        >
+          {/* Render the 3-line staggered vector hamburger icon tinted with the theme text color */}
+          <AppMenuIcon color={T.text} />
+        </Pressable>
+      </View>
 
       {/* Centered title */}
       <Text
@@ -349,6 +355,15 @@ const styles = StyleSheet.create({
 
     // Inset the icon 12px from the container padding so it sits at 28px from the screen edge.
     paddingLeft: MENU_BUTTON_LEFT_INSET,
+  },
+
+  // Compact rounded press target for the hamburger icon inside `leftGutter`.
+  menuButton: {
+    minHeight: 44,
+    minWidth: 44,
+    borderRadius: 22,
+    alignItems: 'flex-start',
+    justifyContent: 'center',
   },
 
   // Centered screen title typography and flex rules (global platform-calibrated navigation header).

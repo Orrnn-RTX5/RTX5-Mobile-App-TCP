@@ -111,10 +111,11 @@ test('ChartScreen and LiveChartPreview keep androidLayerType="none" (7905666263 
   assert.match(previewNative, /androidLayerType="none"/);
   assert.doesNotMatch(previewNative, /androidLayerType=\{appForeground \? 'hardware' : 'none'\}/);
 
-  // Tab blur uses light trim (false) instead of aggressive Android collapse, and clearCache runs only on aggressive trims.
+  // Tab blur uses light trim (false) instead of aggressive Android collapse, and the
+  // deferred clearCache timer is never scheduled on Android (inline HTML + LOAD_NO_CACHE).
   assert.match(chartNative, /trimChartWebViewMemoryRef\.current\(false\);/);
   assert.doesNotMatch(chartNative, /trimChartWebViewMemoryRef\.current\(Platform\.OS === 'android'\);/);
-  assert.match(chartNative, /if \(aggressive && Platform\.OS === 'android'\)/);
+  assert.match(chartNative, /if \(aggressive && Platform\.OS !== 'android'\)/);
 
   // Foreground resume off-Chart schedules idle restore if backgrounding collapsed Android canvases.
   assert.match(chartNative, /window\.restoreHiddenAndroidChartCanvases/);

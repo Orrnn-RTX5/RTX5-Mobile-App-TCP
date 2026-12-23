@@ -30,20 +30,24 @@ test('Trade screen: both iOS and Android show floating P/L and "+" in the top ba
   // Shared mobile switch enabled on both iOS and Android (Web keeps card fallback).
   assert.match(screen, /const TRADE_IOS_PLAIN_LAYOUT = Platform\.OS === 'ios' \|\| Platform\.OS === 'android';/);
 
-  // Mobile uses TradeIosTopBar; Web fallback stays intact in the other branch.
+  // Mobile uses TradeIosTopBar (icon-only Modify Position directly before "+"); Web fallback stays intact in the other branch.
   assert.match(
     screen,
-    /\{TRADE_IOS_PLAIN_LAYOUT \? \(\s*<TradeIosTopBar active=\{isScreenFocused\} onNewOrder=\{handleIosNewOrderPress\} \/>\s*\) : \(\s*<AppHeader title=\{t\('Trade'\)\} noBorder \/>\s*\)\}/,
+    /\{TRADE_IOS_PLAIN_LAYOUT \? \(\s*<TradeIosTopBar\s+active=\{isScreenFocused\}\s+onModifyPosition=\{handleIosModifyPositionPress\}\s+modifyDisabled=\{renderablePositions\.length === 0\}\s+onNewOrder=\{handleIosNewOrderPress\}\s*\/>\s*\) : \(\s*<AppHeader title=\{t\('Trade'\)\} noBorder \/>\s*\)\}/,
   );
 
-  // Circular "+" and rounded "..." buttons clip Android press ripples inside their bounds,
-  // and the top-right "+" button matches History's 44px touch target & Android first-tap activation.
-  // Like History's clock, it is a clean borderless target: no glass surface behind the icon.
+  // Circular Modify Position, "+" and rounded "..." buttons clip Android press ripples inside their bounds,
+  // and the top-right action slot mirrors both icons cleanly so floating P/L stays centered.
+  // Like History's clock, they are clean borderless icon targets: no glass surface or text label.
   assert.match(ios, /const NEW_ORDER_BUTTON_SIZE = 44;/);
-  assert.match(ios, /export const TRADE_IOS_HEADER_ACTIONS_WIDTH = NEW_ORDER_BUTTON_SIZE;/);
+  assert.match(ios, /const MODIFY_POSITION_BUTTON_SIZE = 40;/);
+  assert.match(ios, /export const TRADE_IOS_HEADER_ACTIONS_WIDTH =\s*MODIFY_POSITION_BUTTON_SIZE \+ NEW_ORDER_BUTTON_SIZE;/);
   assert.match(ios, /sideSlotWidth=\{TRADE_IOS_HEADER_ACTIONS_WIDTH\}/);
   assert.doesNotMatch(ios, /IosGlassSurface/);
+  assert.match(ios, /testID="trade-ios-modify-position-button"[\s\S]*<Ionicons name="create-outline"[\s\S]*testID="trade-ios-new-order-button"/);
+  assert.match(ios, /activateOnPressIn=\{Platform\.OS !== 'ios'\}[\s\S]*activateOnTouchStart=\{Platform\.OS !== 'ios'\}[\s\S]*testID="trade-ios-modify-position-button"/);
   assert.match(ios, /activateOnPressIn=\{Platform\.OS !== 'ios'\}[\s\S]*activateOnTouchStart=\{Platform\.OS !== 'ios'\}[\s\S]*testID="trade-ios-new-order-button"/);
+  assert.match(ios, /modifyPositionButton:\s*\{[\s\S]*borderRadius:\s*MODIFY_POSITION_BUTTON_SIZE \/ 2,[\s\S]*overflow:\s*'hidden',/);
   assert.match(ios, /newOrderButton:\s*\{[\s\S]*borderRadius:\s*NEW_ORDER_BUTTON_SIZE \/ 2,[\s\S]*overflow:\s*'hidden',/);
   assert.match(ios, /bandMenuButton:\s*\{[\s\S]*borderRadius:\s*8,[\s\S]*overflow:\s*'hidden',/);
 
@@ -66,10 +70,12 @@ test('Trade screen: both iOS and Android show floating P/L and "+" in the top ba
   // "+" runs the same guards as the "Trade" action of a position before opening the ticket,
   // then pushes it as a new native screen inside one immediate action (like History's clock).
   const open = ios.slice(ios.indexOf('export function openTradeIosNewOrder'), ios.indexOf('// Top bar'));
-  assert.ok(open.indexOf('requestOrrnnDemoTradeAuth') < open.indexOf('router.push('));
-  assert.ok(open.indexOf('blockInvestorTradeAction') < open.indexOf('router.push('));
+  const pushCallIdx = open.indexOf('safeRouterPush(router,');
+  assert.ok(pushCallIdx >= 0, 'openTradeIosNewOrder must use safeRouterPush');
+  assert.ok(open.indexOf('requestOrrnnDemoTradeAuth') < pushCallIdx);
+  assert.ok(open.indexOf('blockInvestorTradeAction') < pushCallIdx);
   assert.match(open, /runImmediateAction\('trade\.newOrder\.open'/);
-  assert.match(open, /router\.push\(/);
+  assert.match(open, /safeRouterPush\(router,/);
   assert.match(open, /pathname: '\/trade\/order-ticket', params: \{ symbol, origin: 'trade' \}/);
 
   // The row's plain look is opt-in and part of its memo check.
@@ -86,8 +92,8 @@ test('Trade "+" to Order Ticket matches History clock to filter: same sheet opti
   const history = readSource('src/features/history/HistoryScreen.tsx');
 
   // Both flows push a new native screen (no replace/navigate hop) inside an immediate action.
-  assert.match(history, /runImmediateAction\('history\.filter\.open', \(\) => \{[\s\S]*?router\.push\('\/history\/filter'\)/);
-  assert.match(tradeIos, /runImmediateAction\('trade\.newOrder\.open', \(\) => \{[\s\S]*?router\.push\(\{ pathname: '\/trade\/order-ticket', params: \{ symbol, origin: 'trade' \} \}\);/);
+  assert.match(history, /runImmediateAction\('history\.filter\.open', \(\) => \{[\s\S]*?(?:safeRouterPush\(router,\s*|router\.push\()'\/history\/filter'\)/);
+  assert.match(tradeIos, /runImmediateAction\('trade\.newOrder\.open', \(\) => \{[\s\S]*?(?:safeRouterPush\(router,\s*|router\.push\()\{ pathname: '\/trade\/order-ticket', params: \{ symbol, origin: 'trade' \} \}\);/);
 
   // Both top bars widen their side slots by the 44px action width so the title stays centred.
   assert.match(history, /sideSlotWidth=\{HISTORY_IOS_HEADER_ACTIONS_WIDTH\}/);

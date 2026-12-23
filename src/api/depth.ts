@@ -27,12 +27,17 @@ import {
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
 } from '../utils/apiLatency';
+import {
+  isLoopbackBridgeUrl,
+  waitForLoopbackBridgeReady,
+} from '../utils/loopbackBridgeReady';
 
 export const DEPTH_DEFAULT_LEVELS = 10;
 export const DEPTH_UNAVAILABLE_501_MESSAGE = 'Depth unavailable (501)';
 export const FRAME_BINARY_DEPTH_BATCH = 0x24;
 export const DEPTH_WS_HEARTBEAT_INTERVAL_MS = 20_000;
 export const DEPTH_WS_SILENCE_TIMEOUT_MS = 45_000;
+export const DEPTH_ANDROID_RESUME_STAGGER_MS = 240;
 
 const BINARY_SYMBOL_MAX_BYTES = 16;
 const BINARY_DEPTH_MAX_LEVELS = 10;
@@ -528,6 +533,56 @@ const loadReactNativeAppStateSafe = (): LazyAppState | null => {
   }
 };
 
+const loadReactNativePlatformOsSafe = (): string | null => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as { Platform?: { OS?: unknown } } | null;
+    return typeof rn?.Platform?.OS === 'string' ? rn.Platform.OS : null;
+  } catch {
+    return null;
+  }
+};
+
+// Registry of every live depth subscription so OTA quiesce can close all
+// depth sockets at once without depending on screens unmounting first.
+type DepthSubscriptionHandle = {
+  suspend: () => void;
+  resume: () => void;
+};
+const activeDepthSubscriptions = new Set<DepthSubscriptionHandle>();
+
+/**
+ * Closes every active depth WebSocket and cancels its reconnect and heartbeat
+ * timers cleanly, without unsubscribing the owning screens. Safe to call when
+ * no depth socket is active, and it never throws.
+ */
+export function suspendAllDepthSockets(): void {
+  for (const handle of [...activeDepthSubscriptions]) {
+    try {
+      handle.suspend();
+    } catch {
+      // Best-effort OTA suspend only: one bad socket must not block the rest.
+    }
+  }
+}
+
+/** Alias kept for callers that describe this as closing every depth socket. */
+export const closeAllDepthSockets = suspendAllDepthSockets;
+
+/**
+ * Reopens depth sockets that `suspendAllDepthSockets()` closed, when the OTA
+ * reload failed or stalled and the quiesce was released. Safe and never throws.
+ */
+export function resumeAllDepthSockets(): void {
+  for (const handle of [...activeDepthSubscriptions]) {
+    try {
+      handle.resume();
+    } catch {
+      // Best-effort OTA recovery only: one bad socket must not block the rest.
+    }
+  }
+}
+
 /**
  * Fetches initial `GET /api/v2/depth/{symbol}` and attaches live WebSocket
  * (`depth.{SYM}`) updates with AppState background suspend/resume lifecycle
@@ -545,13 +600,16 @@ export function subscribeOrderBookDepth(
   }
 
   const appState = loadReactNativeAppStateSafe();
+  const runtimePlatformOs = callbacks.platformOs ?? loadReactNativePlatformOsSafe();
   let active = true;
   let authFailed = false;
   let isBackground = appState?.currentState === 'background';
+  let needsLoopbackReadyCheckOnWake = isBackground;
   const restController = typeof AbortController !== 'undefined' ? new AbortController() : null;
   let ws: WebSocket | null = null;
   let wsGeneration = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let resumeWakeTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectAttempts = 0;
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let lastFrameAt = 0;
@@ -574,6 +632,13 @@ export function subscribeOrderBookDepth(
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
+    }
+  };
+
+  const clearResumeWakeTimer = (): void => {
+    if (resumeWakeTimer) {
+      clearTimeout(resumeWakeTimer);
+      resumeWakeTimer = null;
     }
   };
 
@@ -617,6 +682,7 @@ export function subscribeOrderBookDepth(
   const closeDepthSocket = (sendUnsubscribe = true): void => {
     stopHeartbeat();
     clearReconnectTimer();
+    clearResumeWakeTimer();
     wsGeneration += 1;
     const current = ws;
     ws = null;
@@ -699,11 +765,25 @@ export function subscribeOrderBookDepth(
   const openDepthSocket = (): void => {
     if (!active || authFailed || isLifecycleSuspended() || ws) return;
     clearReconnectTimer();
+    clearResumeWakeTimer();
     const generation = ++wsGeneration;
     void resolveWsUrl()
-      .then((wsUrl) => {
+      .then(async (wsUrl) => {
         if (!active || authFailed || isLifecycleSuspended() || generation !== wsGeneration || !wsUrl) return;
         if (identity && !isActiveBrokerSessionCurrent(identity)) return;
+        if (needsLoopbackReadyCheckOnWake && isLoopbackBridgeUrl(wsUrl)) {
+          await waitForLoopbackBridgeReady(wsUrl, {
+            shouldContinue: () =>
+              active && !authFailed && !isLifecycleSuspended() && generation === wsGeneration,
+          });
+          if (!active || authFailed || isLifecycleSuspended() || generation !== wsGeneration) {
+            // Preserve the wake barrier if we were re-suspended mid-await.
+            needsLoopbackReadyCheckOnWake = true;
+            return;
+          }
+          if (identity && !isActiveBrokerSessionCurrent(identity)) return;
+        }
+        needsLoopbackReadyCheckOnWake = false;
         const channel = `depth.${cleanSymbol}`;
         const resolvedPlatformOs = callbacks.platformOs ?? (
           typeof document !== 'undefined' && (typeof navigator === 'undefined' || navigator.product !== 'ReactNative')
@@ -793,12 +873,14 @@ export function subscribeOrderBookDepth(
     if (!active) return;
     if (nextState === 'background') {
       isBackground = true;
+      needsLoopbackReadyCheckOnWake = true;
       // Do not write an unsubscribe frame onto a closing loopback socket during background transition.
       closeDepthSocket(false);
       return;
     }
     if (nextState === 'inactive') {
       stopHeartbeat();
+      clearResumeWakeTimer();
       return;
     }
     if (nextState === 'active') {
@@ -807,8 +889,19 @@ export function subscribeOrderBookDepth(
       if (authFailed) return;
       reconnectAttempts = 0;
       clearReconnectTimer();
+      clearResumeWakeTimer();
       if (wasBackground || !ws) {
-        openDepthSocket();
+        if (wasBackground && runtimePlatformOs === 'android') {
+          resumeWakeTimer = setTimeout(() => {
+            resumeWakeTimer = null;
+            if (active && !authFailed && !isLifecycleSuspended() && !ws) {
+              openDepthSocket();
+            }
+          }, DEPTH_ANDROID_RESUME_STAGGER_MS);
+          (resumeWakeTimer as { unref?: () => void }).unref?.();
+        } else {
+          openDepthSocket();
+        }
       } else if (ws.readyState === WebSocket.OPEN) {
         startHeartbeat(ws, wsGeneration);
       }
@@ -827,11 +920,33 @@ export function subscribeOrderBookDepth(
     }
   });
 
+  // Register this subscription so OTA quiesce can suspend and later resume
+  // this socket without unmounting the screen that owns it.
+  const depthSubscriptionHandle: DepthSubscriptionHandle = {
+    suspend: () => {
+      try {
+        // Close without an unsubscribe frame: the runtime is being torn down
+        // or lifecycle-suspended, so no frame may be written to this socket.
+        closeDepthSocket(false);
+      } catch {
+        // Ignore close error during OTA suspend.
+      }
+    },
+    resume: () => {
+      if (active && !authFailed && !isLifecycleSuspended() && !ws && !isBackground) {
+        reconnectAttempts = 0;
+        openDepthSocket();
+      }
+    },
+  };
+  activeDepthSubscriptions.add(depthSubscriptionHandle);
+
   if (!isBackground) {
     openDepthSocket();
   }
 
   return () => {
+    activeDepthSubscriptions.delete(depthSubscriptionHandle);
     active = false;
     stopHeartbeat();
     try { appStateSub?.remove?.(); } catch { /* ignore */ }

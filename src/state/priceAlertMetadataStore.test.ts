@@ -55,7 +55,9 @@ test('memoryWarning and background eviction flush pending coalesced writes BEFOR
       assert.equal(usePriceAlertMetadataStore.getState().buckets[nsInactive], undefined);
       assert.ok(usePriceAlertMetadataStore.getState().buckets[nsActive]);
 
-      // Allow the flushed AsyncStorage promise chain to settle, then verify disk persistence.
+      // Persistence is deferred off the synchronous trim turn (setTimeout 0),
+      // so wait a macrotask for the deferred flush, then let its chain settle.
+      await new Promise((resolve) => setTimeout(resolve, 0));
       await Promise.resolve();
       await Promise.resolve();
       assert.ok(

@@ -20,4 +20,4 @@
  *   - `dismissTimer.ts`   — settle-frames dismiss helper
  */
 // Re-export the main `ActionSheet` UI component so callers can import from `.../ActionSheet`.
-export { ActionSheet } from './ActionSheet';
+export { ActionSheet, dismissTopmostOpenActionSheet } from './ActionSheet';

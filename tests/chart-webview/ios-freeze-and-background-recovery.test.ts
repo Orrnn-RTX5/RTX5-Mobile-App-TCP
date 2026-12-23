@@ -80,7 +80,8 @@ test('iOS WKWebView touch leaks, permanent loading spinner, blank preview reload
   // 2. ChartScreen preserves pendingChartDataPaintRef across backgrounding (no permanent iOS opacity:0 spinner)
   assert.doesNotMatch(chartSource, /if \(!isAppForeground && pendingChartDataPaintRef\.current\.token\)/);
   assert.match(chartSource, /if \(!isScreenFocused \|\| !isAppForegroundRef\.current\)/);
-  assert.match(chartSource, /AppState\.addEventListener\('memoryWarning', trimIosWebViewMemory\)/);
+  assert.doesNotMatch(chartSource, /AppState\.addEventListener\('memoryWarning', trimIosWebViewMemory\)/);
+  assert.match(chartSource, /if \(reason === 'memoryWarning'\) \{\s*\/\/ Single coalesced entry point[\s\S]*?trimIosWebViewMemory\(\);/);
   assert.match(chartSource, /if \(Platform\.OS === 'ios' && queue\.length > 2\)/);
 
   // 3. LiveChartPreview remounts by generation key on OS process death (never reloads empty about:blank) and loads HTML lazily

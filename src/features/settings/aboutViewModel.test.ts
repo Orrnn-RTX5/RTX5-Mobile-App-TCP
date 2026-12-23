@@ -6,6 +6,8 @@ import {
   ABOUT_ACTIONS,
   ABOUT_CONTACT_CATEGORIES,
   ABOUT_EXTERNAL_LINKS,
+  ACCOUNT_DELETION_TITLE_PRESETS,
+  buildAccountDeletionRequestMessage,
   buildDeveloperMailto,
   formatAboutPlatform,
   getAboutStoreTarget,
@@ -130,7 +132,33 @@ test('about account deletion request is available as an in-app contact category'
   assert.match(layoutSource, /AboutDetailDestinationHost/);
   assert.match(screenSource, /setContactTitle\(\(current\) => \(current\.trim\(\)\.length > 0 \? current : 'Account deletion request'\)\)/);
   assert.match(screenSource, /buildAccountDeletionRequestMessage\(\{/);
+  assert.match(screenSource, /const \[contactMessage, setContactMessage\] = useState\(''\);/);
   assert.match(screenSource, /categoryLocked=\{isAccountDeletion\}/);
+  assert.match(screenSource, /ACCOUNT_DELETION_TITLE_OPTIONS/);
+  assert.match(screenSource, /testID="account-deletion-title-dropdown-toggle"/);
+  assert.match(screenSource, /testID="account-deletion-title-sheet"/);
+  assert.ok(ACCOUNT_DELETION_TITLE_PRESETS.length >= 8);
+
+  const deletionMessage = buildAccountDeletionRequestMessage({ accountId: '200034', server: 'Orrnn' });
+  const deletionMailto = buildDeveloperMailto({
+    appName: 'RTX5',
+    appVersion: '1.31.2',
+    platform: 'Android',
+    category,
+    requesterName: 'Jane Doe',
+    requesterEmail: 'jane@example.com',
+    title: ACCOUNT_DELETION_TITLE_PRESETS[1],
+    message: deletionMessage,
+  });
+  const decodedDeletion = decodeURIComponent(deletionMailto);
+  assert.match(deletionMailto, /^mailto:support@rtx5\.app\?/);
+  assert.match(decodedDeletion, /subject=Delete my trading account and personal data/);
+  assert.match(decodedDeletion, /Category: Account Deletion/);
+  assert.match(decodedDeletion, /Name: Jane Doe/);
+  assert.match(decodedDeletion, /Email: jane@example\.com/);
+  assert.match(decodedDeletion, /Title: Delete my trading account and personal data/);
+  assert.match(decodedDeletion, /Account login: 200034/);
+  assert.match(decodedDeletion, /Server: Orrnn/);
 
   // LegalDocumentScreen also preserves its configured web privacy link fallback.
   const legalScreenSource = readSource('src/features/settings/LegalDocumentScreen.tsx');
@@ -173,7 +201,9 @@ test('about contact details input remains usable above the android keyboard', ()
   assert.match(screenSource, /<KeyboardAvoidingView[\s\S]*style=\{styles\.contactKeyboardAvoider\}[\s\S]*behavior=\{Platform\.OS === 'ios' \? 'padding' : undefined\}[\s\S]*enabled=\{Platform\.OS === 'ios'\}/);
   assert.match(screenSource, /const contactScrollRef = useRef<ScrollView>\(null\)/);
   assert.match(screenSource, /const contactScrollViewportRef = useRef<View>\(null\)/);
+  assert.match(screenSource, /const detailsCardRef = useRef<View>\(null\)/);
   assert.match(screenSource, /const detailsFieldRef = useRef<View>\(null\)/);
+  assert.match(screenSource, /ref=\{detailsCardRef\}[\s\S]*collapsable=\{false\}[\s\S]*onLayout=\{handleDetailsCardLayout\}/);
   assert.match(screenSource, /Keyboard\.addListener\('keyboardDidShow', handleKeyboardShow\)/);
   assert.match(screenSource, /Keyboard\.addListener\('keyboardDidHide', handleKeyboardHide\)/);
   assert.match(screenSource, /measureInWindow[\s\S]*Math\.min\(scrollViewportBottom, keyboardTop\)/);

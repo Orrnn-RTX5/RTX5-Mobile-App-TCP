@@ -621,6 +621,7 @@ export function hydrateAndPrewarmTradeHistory(
           from: posFrom,
           to: posTo,
           maxWindows: PREWARM_POSITIONS_MAX_WINDOWS,
+          dedupScope: cacheNamespace,
           onProgress: (partial) => {
             if (!isActiveBrokerSessionProvenanceCurrent(provenance) || partial.length === 0) return;
             if (!canCommitPrewarmPositions(partial)) return;

@@ -49,8 +49,11 @@ import { resolveCalculatorPriceStep, stepCalculatorInput } from './calculatorInp
 import { scheduleChartActionLaunchCovered } from './chartActionLaunchController';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
-// Money with 2 decimals and the currency, or a dash when the value is missing.
-// Format helpers — return "—" when an input is missing so the UI never shows
+// Quiet window (ms) before calculator inputs reach the server (see the
+// debounced inputs in the component: live ticks must not POST per tick).
+const CALCULATOR_INPUT_DEBOUNCE_MS = 300;
+
+// Money with 2 decimals and the currency, or a dash when the value is missing.// Format helpers — return "—" when an input is missing so the UI never shows
 // a misleading hardcoded number.
 const fmtMoney = (n: number | undefined, currency: string) =>
   n === undefined || !Number.isFinite(n) ? '—' : `${n.toFixed(2)} ${currency}`;
@@ -182,6 +185,24 @@ export function ChartTradingCalculatorScreen() {
   const effectiveOpen = openPrice.trim() ? parsePositiveDecimalInput(openPrice) : marketOpen;
   const effectiveClose = closePrice.trim() ? parsePositiveDecimalInput(closePrice) : marketClose;
 
+  // Debounced calculator inputs (300 ms). Live ticks change the effective
+  // prices on every tick while the price boxes are empty, and typing/stepper
+  // taps change them just as fast; without this pause each tick fired fresh
+  // margin + profit POSTs (the 503 storm). The screen paints from the typed
+  // values, only the server calculations wait for a quiet moment.
+  const [debouncedInputs, setDebouncedInputs] = useState(() => ({
+    side,
+    lots,
+    effectiveOpen,
+    effectiveClose,
+  }));
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedInputs({ side, lots, effectiveOpen, effectiveClose });
+    }, CALCULATOR_INPUT_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [side, lots, effectiveOpen, effectiveClose]);
+
   // The smallest price step of the symbol, used by the price minus / plus buttons.
   const priceStep = resolveCalculatorPriceStep(meta);
 
@@ -208,8 +229,8 @@ export function ChartTradingCalculatorScreen() {
   // POST /api/v2/calculate/margin — uses actual account leverage and broker specs.
   // Replaces the old hardcoded formula: (lots * contractSize * price) / 2000.
   const { data: marginResult, isFetching: marginFetching } = useMarginCalculation(
-    accountLogin && lots > 0
-      ? { account_login: accountLogin, symbol: currentSymbol, side, volume: lots }
+    accountLogin && debouncedInputs.lots > 0
+      ? { account_login: accountLogin, symbol: currentSymbol, side: debouncedInputs.side, volume: debouncedInputs.lots }
       : null,
   );
 
@@ -218,13 +239,13 @@ export function ChartTradingCalculatorScreen() {
   // POST /api/v2/calculate/profit — accurate currency conversion and contract math.
   // Replaces the old formula: (close - open) * lots * contractSize * sign.
   const { data: profitResult, isFetching: profitFetching } = useProfitCalculation(
-    lots > 0 && effectiveOpen && effectiveClose
+    debouncedInputs.lots > 0 && debouncedInputs.effectiveOpen && debouncedInputs.effectiveClose
       ? {
           symbol: currentSymbol,
-          volume: lots,
-          side,
-          open_price: effectiveOpen,
-          close_price: effectiveClose,
+          volume: debouncedInputs.lots,
+          side: debouncedInputs.side,
+          open_price: debouncedInputs.effectiveOpen,
+          close_price: debouncedInputs.effectiveClose,
         }
       : null,
   );

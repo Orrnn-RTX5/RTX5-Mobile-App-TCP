@@ -28,17 +28,78 @@ import { abortInFlightLoopbackBridgeReadyProbe } from './loopbackBridgeReady';
 
 const DEFAULT_OTA_QUIESCE_TIMEOUT_MS = 2500;
 const OTA_NATIVE_TEARDOWN_SETTLE_MS = 140;
+export const OTA_IOS_NATIVE_TEARDOWN_SETTLE_MS = OTA_NATIVE_TEARDOWN_SETTLE_MS;
+export const OTA_ANDROID_NATIVE_TEARDOWN_SETTLE_MS = 650;
+
+// Android gets a longer default quiesce budget than iOS because Fabric
+// commits, Hermes JSI calls, and native WebSocket close callbacks need real
+// drain time on Android before the JS runtime is torn down.
+const getPlatformOs = (): string => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as { Platform?: { OS?: string } } | null;
+    const os = rn?.Platform?.OS;
+    return typeof os === 'string' && os.length > 0 ? os : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+};
+
+const getDefaultOtaQuiesceTimeoutMs = (): number =>
+  getPlatformOs() === 'android' ? 3200 : DEFAULT_OTA_QUIESCE_TIMEOUT_MS;
+
+// Best-effort stop of the shake-to-report accelerometer. The expo-sensors
+// path exposes one clean static stop. The Reanimated sensor path has no
+// global stop to call from here (its host component owns the sensor), and
+// importing Reanimated here could itself fail on legacy Android binaries,
+// so it is deliberately not imported. Everything is guarded and never throws.
+const cancelActiveShakeSensorBestEffort = (): void => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const expoSensors = require('expo-sensors') as {
+      Accelerometer?: { removeAllListeners?: () => void };
+    } | null;
+    expoSensors?.Accelerometer?.removeAllListeners?.();
+  } catch {
+    // No cleanly accessible shake sensor stop on this binary: safe to skip.
+  }
+};
+
+// Waits for two animation frames when `requestAnimationFrame` exists, bounded
+// so a backgrounded or busy frame clock can never stall the whole quiesce.
+// Falls back to a short plain delay (well under the 64ms bound) otherwise.
+const waitForTwoAnimationFrames = async (): Promise<void> => {
+  const raf = (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+  if (typeof raf !== 'function') {
+    await delayMs(32);
+    return;
+  }
+  const requestFrame = raf as (callback: () => void) => unknown;
+  const twoFrames = new Promise<void>((resolve) => {
+    requestFrame(() => {
+      requestFrame(() => resolve());
+    });
+  });
+  await Promise.race([twoFrames, delayMs(64)]);
+};
 
 const delayMs = (ms: number): Promise<void> =>
   ms <= 0 ? Promise.resolve() : new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-const withTimeout = async (promise: Promise<unknown>, timeoutMs: number): Promise<void> => {
+const withTimeout = async (
+  promise: Promise<unknown>,
+  timeoutMs: number,
+  onTimeout?: () => void,
+): Promise<void> => {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     await Promise.race([
       promise.catch(() => undefined),
       new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, timeoutMs);
+        timer = setTimeout(() => {
+          onTimeout?.();
+          resolve();
+        }, timeoutMs);
       }),
     ]);
   } finally {
@@ -70,6 +131,7 @@ export function releaseOtaReloadQuiesce(): void {
         providersResult,
         sessionResult,
         publicContextResult,
+        depthResult,
       ] = await Promise.allSettled([
         import('../api/ws/BrokerRealtimeService'),
         import('../api/ws/accountSocket'),
@@ -80,6 +142,7 @@ export function releaseOtaReloadQuiesce(): void {
         import('../state/providers/AppProviders'),
         import('../state/activeBrokerSession'),
         import('../state/publicBrokerContext'),
+        import('../api/depth'),
       ]);
 
       const valueOf = <T,>(result: PromiseSettledResult<T>): T | null =>
@@ -96,6 +159,9 @@ export function releaseOtaReloadQuiesce(): void {
       safeCall(() => valueOf(accountResult)?.accountWsService.resume());
       safeCall(() => valueOf(candlesResult)?.candlesWsService.resume());
       safeCall(() => valueOf(legacyResult)?.wsService.resume());
+      // Depth sockets were closed by suspendAllDepthSockets() during quiesce;
+      // reopen them now that the reload failed and the quiesce gate is lifted.
+      safeCall(() => valueOf(depthResult)?.resumeAllDepthSockets());
 
       let hasActiveSession = false;
       try {
@@ -137,44 +203,67 @@ export function releaseOtaReloadQuiesce(): void {
  * Drains in-flight auth rotations, flushes persisted user/session state, stops all
  * active sockets/queries/streams, and lets native JSI HostObjects settle before
  * calling `Updates.reloadAsync()` (`RTX5-MOBILE-4`). Never throws and always
- * returns within `timeoutMs` so OTA reload can never stall.
+ * returns within the timeout budget so OTA reload can never stall. When the
+ * caller does not pass `timeoutMs`, Android gets 3200ms and other platforms
+ * get 2500ms. If the timeout fires, the orphaned work stops at the next step
+ * check instead of mutating quiesce state during or after the reload.
  */
-export async function prepareForOtaReload(
-  timeoutMs = DEFAULT_OTA_QUIESCE_TIMEOUT_MS,
-): Promise<void> {
+export async function prepareForOtaReload(timeoutMs?: number): Promise<void> {
   const startedAt = Date.now();
-  logStartupDiagnostic('updates.reload.quiesce.started', { timeoutMs });
+  const effectiveTimeoutMs =
+    typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? timeoutMs
+      : getDefaultOtaQuiesceTimeoutMs();
+  let timedOut = false;
+  logStartupDiagnostic('updates.reload.quiesce.started', { timeoutMs: effectiveTimeoutMs });
 
   await withTimeout(
     (async () => {
       // 1. Suspend all real-time WebSockets, binary fast-lane, latency probes,
       //    active Bar Replay timers, and TanStack Query fetches first so reconnect
       //    loops do not start a brand-new `/auth/refresh` or keep native sockets open.
-      try {
+      //    Each service is isolated: one failed import or one throwing close
+      //    must never skip suspending the remaining WebSockets.
+      {
         const [
-          { brokerRealtimeService },
-          { accountWsService },
-          { candlesWsService },
-          { wsService },
-          { quotesWsService },
-          { resetBinaryOrderFastLaneSocket },
-        ] = await Promise.all([
+          realtimeResult,
+          accountResult,
+          candlesResult,
+          legacyResult,
+          quotesResult,
+          binaryResult,
+          publicSocketResult,
+          depthResult,
+        ] = await Promise.allSettled([
           import('../api/ws/BrokerRealtimeService'),
           import('../api/ws/accountSocket'),
           import('../domain/candles/ws/candlesSocket'),
           import('../api/ws/socket'),
           import('../api/ws/quotesSocket'),
           import('../api/binaryTcpOrderClient'),
+          import('../api/ws/orrnnDemoPublicMarketSocket'),
+          import('../api/depth'),
         ]);
-        brokerRealtimeService.suspend();
-        accountWsService.suspend();
-        candlesWsService.suspend();
-        wsService.suspend();
-        quotesWsService.disconnect();
-        resetBinaryOrderFastLaneSocket();
-      } catch {
-        // Non-fatal in minimal test/recovery contexts.
+        const valueOf = <T,>(result: PromiseSettledResult<T>): T | null =>
+          result.status === 'fulfilled' ? result.value : null;
+        const safeCall = (call: () => void): void => {
+          try {
+            call();
+          } catch {
+            // Isolated per-service teardown: keep suspending the rest.
+          }
+        };
+        safeCall(() => valueOf(realtimeResult)?.brokerRealtimeService.suspend());
+        safeCall(() => valueOf(accountResult)?.accountWsService.suspend());
+        safeCall(() => valueOf(candlesResult)?.candlesWsService.suspend());
+        safeCall(() => valueOf(legacyResult)?.wsService.suspend());
+        safeCall(() => valueOf(quotesResult)?.quotesWsService.disconnect());
+        safeCall(() => valueOf(binaryResult)?.resetBinaryOrderFastLaneSocket());
+        safeCall(() => valueOf(publicSocketResult)?.orrnnDemoPublicMarketSocket.suspend());
+        safeCall(() => valueOf(depthResult)?.suspendAllDepthSockets());
+        safeCall(() => cancelActiveShakeSensorBestEffort());
       }
+      if (timedOut) return;
 
       // Immediately abort non-auth read/calculator fetches (e.g. `/broker/config`, `/quotes`)
       // before awaiting auth/storage flush so native iOS URLSession / ExpoFetchModule
@@ -199,6 +288,7 @@ export async function prepareForOtaReload(
           .then(({ appQueryClient }) => appQueryClient.cancelQueries())
           .catch(() => undefined),
       ]);
+      if (timedOut) return;
 
       // 2. Flush any post-login / post-account-switch credential callbacks that are
       //    still queued for a later visual frame, then wait for any in-flight
@@ -208,6 +298,10 @@ export async function prepareForOtaReload(
       await import('../state/postAuthCredentialFlush')
         .then(({ flushPendingPostAuthCredentialWork }) => flushPendingPostAuthCredentialWork())
         .catch(() => undefined);
+      if (timedOut) return;
+
+      // `waitForPendingRefreshes()` only awaits refresh promises that already
+      // exist, so draining here can never start a brand-new token rotation.
 
       await Promise.allSettled([
         import('../api/brokerApi')
@@ -223,6 +317,7 @@ export async function prepareForOtaReload(
           .then(({ waitForSavedLoginCredentialWrites }) => waitForSavedLoginCredentialWrites())
           .catch(() => undefined),
       ]);
+      if (timedOut) return;
 
       // 3. Flush coalesced preference, saved-accounts, & journal storage writes after auth/session drains.
       await Promise.allSettled([
@@ -236,10 +331,14 @@ export async function prepareForOtaReload(
           .then(({ flushTerminalJournalStorage }) => flushTerminalJournalStorage())
           .catch(() => undefined),
       ]);
+      if (timedOut) return;
 
       // 4. Block brand-new native HTTP fetches and cancel every remaining in-flight
       //    request/query so native iOS URLSession / ExpoFetchModule JSI HostObjects
       //    are never created or finalized concurrently across `Updates.reloadAsync()`.
+      //    The timeout check above is critical: a timed-out prepare must never
+      //    set the quiesce gate after `releaseOtaReloadQuiesce()` cleared it.
+      if (timedOut) return;
       setTimedFetchOtaReloadQuiesced(true);
       try {
         const { brokerApi } = await import('../api/brokerApi');
@@ -263,20 +362,49 @@ export async function prepareForOtaReload(
           .then(({ appQueryClient }) => appQueryClient.cancelQueries())
           .catch(() => undefined),
       ]);
+      if (timedOut) return;
 
-      // 5. Give native iOS URLSession / ExpoFetchModule / WebSocket cancellation
+      // 5. Give native URLSession / ExpoFetchModule / WebSocket cancellation
       //    callbacks and Hermes HostObject destructors a bounded settle window on the
       //    old JS runtime before `Updates.reloadAsync()` tears down the runtime.
-      const remainingMs = timeoutMs - (Date.now() - startedAt);
-      const settleMs = Math.min(OTA_NATIVE_TEARDOWN_SETTLE_MS, Math.max(0, remainingMs));
-      if (settleMs > 0) {
-        await delayMs(settleMs);
+      //    Android gets a much longer drain (two animation frames plus up to
+      //    650ms, with a guaranteed minimum floor) because Fabric commits and
+      //    native close callbacks need real time to finish on Android.
+      {
+        const isAndroid = getPlatformOs() === 'android';
+        const remainingMs = effectiveTimeoutMs - (Date.now() - startedAt);
+        if (isAndroid) {
+          await waitForTwoAnimationFrames();
+          if (timedOut) return;
+          const remainingAfterFramesMs = effectiveTimeoutMs - (Date.now() - startedAt);
+          const floorMs = Math.min(350, effectiveTimeoutMs);
+          const settleMs = Math.min(
+            OTA_ANDROID_NATIVE_TEARDOWN_SETTLE_MS,
+            Math.max(remainingAfterFramesMs, floorMs),
+          );
+          if (settleMs > 0) {
+            await delayMs(settleMs);
+          }
+        } else {
+          const settleMs = Math.min(
+            OTA_IOS_NATIVE_TEARDOWN_SETTLE_MS,
+            Math.max(0, remainingMs),
+          );
+          if (settleMs > 0) {
+            await delayMs(settleMs);
+          }
+        }
       }
+      if (timedOut) return;
     })(),
-    timeoutMs,
+    effectiveTimeoutMs,
+    () => {
+      timedOut = true;
+    },
   );
 
   logStartupDiagnostic('updates.reload.quiesce.finished', {
     elapsedMs: Date.now() - startedAt,
+    timedOut,
   });
 }

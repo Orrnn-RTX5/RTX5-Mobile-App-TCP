@@ -60,21 +60,27 @@ test('native chart reactively disables Buy and Sell on the strict per-symbol quo
   );
 
   assert.match(component, /const tradeBlocked = chartTradeActionDisabled \|\| lotInvalid/);
-  assert.match(component, /const tradeButtonDisabled = investorReadOnly \? !isCurrentChartSymbol : tradeBlocked/);
+  assert.match(
+    component,
+    /const tradeButtonDisabled = investorReadOnly \? !isCurrentChartSymbol : tradeBlocked && !\S*\(typeof effectiveMarketClosed[\s\S]*effectiveMarketClosed\)/,
+  );
   assert.doesNotMatch(component, /tradeBlocked = isPublicDemoTradePrompt/);
   assert.doesNotMatch(handler, /chartTradeActionDisabled = isPublicDemoTradePrompt/);
 
   // Off when the symbol is not the chart's symbol or the quote is not allowed. A quote is not
   // allowed when it is marked stale, is too old, or is degraded. Off buttons get the disabled
   // look.
-  assert.match(availability, /return !isCurrentChartSymbol \|\| !quoteActionAllowed/);
+  assert.match(
+    availability,
+    /return !isCurrentChartSymbol \|\| !quoteActionAllowed \|\| isMarketClosed \|\| tradeOpen === false/,
+  );
   assert.match(
     availability,
     /quote\.stale === true \|\| toReportedAgeMs\(quote\) > MARKET_QUOTE_STALE_AFTER_MS/,
   );
 
   assert.match(availability, /quote\.degraded === true/);
-  assert.match(component, /tradeButtonDisabled && baseStyles\.chartTradeActionButtonDisabled/);
+  assert.match(component, /tradeButtonVisuallyDisabled && baseStyles\.chartTradeActionButtonDisabled/);
 
   // At tap time the handler reads the newest quote check. There is no trade queue any more.
   // Every immediate dispatch is authorized from the current per-symbol cache.
@@ -133,8 +139,13 @@ test('web chart quick trades use the same strict current quote without candle fa
 
   assert.match(
     tradeButtons,
+    /const quoteActionAvailability = marketClosed\s*\? \{ \.\.\.rawQuoteActionAvailability, allowed: true \}/,
+  );
+  assert.match(
+    tradeButtons,
     /disabled=\{!quoteActionAvailability\.allowed\}/,
   );
+  assert.match(tradeButtons, /if \(marketClosed\) \{[\s\S]*Alert\.alert\('Market Closed', marketClosedMessage\)/);
 
   assert.match(
     tradeButtons,

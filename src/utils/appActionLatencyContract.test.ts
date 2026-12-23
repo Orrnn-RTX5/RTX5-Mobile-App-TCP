@@ -526,7 +526,7 @@ test('action destination modules warm without boot-time route prefetch', () => {
   assert.doesNotMatch(statisticsRouteSource, /SettingsRouteLaunchPreview|mountDelayMs|ROUTE_MOUNT_DELAY_MS/);
   assert.match(brokersRouteSource, /cacheKey=\{BROKERS_ROUTE_MODULE_CACHE_KEY\}/);
   assert.match(brokersRouteSource, /load=\{loadBrokersScreenRoute\}/);
-  assert.match(brokersRouteSource, /mountDelayMs=\{0\}/);
+  assert.doesNotMatch(brokersRouteSource, /mountDelayMs|ROUTE_MOUNT_DELAY_MS/);
   assert.match(brokersRouteSource, /fallback=\{brokersLaunchController\.isVisible\(\) \|\| brokerDetailLaunchController\.isVisible\(\)[\s\S]*\? null[\s\S]*: \([\s\S]*<BrokersLaunchShell/);
   assert.match(brokersRouteSource, /<BrokersLaunchShell[\s\S]*onSelectBroker=\{handleSelectBroker\}/);
   assert.match(brokersRouteSource, /showSidebarDestination\('accounts', 'route-sync'\);[\s\S]*if \(brokersLaunchController\.isVisible\(\)\) \{\s*hideBrokersLaunch\(\);\s*\}[\s\S]*scheduleBackNavigationAfterVisualFrame\(\(\) => \{[\s\S]*safeRouterBack\(router, '\/\(tabs\)\/quotes'\)/);
@@ -758,7 +758,7 @@ test('global action sheet actions avoid selecting rows while scrolling', () => {
   assert.match(source, /const actionListMaxToRenderPerBatch = activeDeferOffscreenActions[\s\S]*Math\.max\(12, initialActionRowsToRender\)[\s\S]*Math\.max\(4, Math\.min\(8, initialActionRowsToRender\)\)/);
   assert.match(source, /maxToRenderPerBatch=\{actionListMaxToRenderPerBatch\}/);
   assert.match(source, /windowSize=\{actionListWindowSize\}/);
-  assert.match(source, /removeClippedSubviews=\{[\s\S]*Platform\.OS === 'android'[\s\S]*&& !activeDeferOffscreenActions[\s\S]*&& !hasVariableActionRowHeights/);
+  assert.match(source, /removeClippedSubviews=\{false\}/);
   assert.match(source, /activateOnPressIn/);
   assert.match(source, /pointerEvents="box-none"/);
   assert.doesNotMatch(source, /traceUiInteraction/);
@@ -827,7 +827,7 @@ test('chart properties color picker keeps readouts live and commits chart colors
   assert.match(chartPropertiesSource, /<\/ScrollView>\s*<ChartPropertiesTimeframePickerHost[\s\S]*active=\{isScreenFocused\}/);
   assert.match(source, /const quoteActive = isScreenFocused && !colorEditorOpen/);
   assert.match(source, /const previewActive = previewContentReady && isScreenFocused && !colorEditorOpen/);
-  assert.match(source, /\{previewContentReady && isScreenFocused \? \([\s\S]*<LiveChartPreview[\s\S]*chart-live-preview-placeholder/);
+  assert.match(source, /\{previewContentReady && \(Platform\.OS === 'android' \|\| isScreenFocused\) \? \([\s\S]*<LiveChartPreview[\s\S]*active=\{previewActive\}[\s\S]*chart-live-preview-placeholder/);
   assert.match(source, /import \{ useLiveSymbolQuote \} from '\.\.\/\.\.\/query\/websocket'/);
   assert.match(source, /import \{ calculateQuoteSpreadPoints \} from '\.\.\/\.\.\/utils\/quoteSpread'/);
   assert.doesNotMatch(source, /useMarketData/);
@@ -1142,7 +1142,7 @@ test('settings navigation surfaces keep heavyweight routes responsive on first t
   assert.match(connectAccountSource, /const launchRevision = showBrokersLaunch\(\);[\s\S]*scheduleBrokersLaunchNavigation\(launchRevision, \(\) => \{[\s\S]*try \{[\s\S]*router\.push\('\/settings\/brokers'\);[\s\S]*hideSidebarDestination\(\);[\s\S]*catch \(error\) \{[\s\S]*hideBrokersLaunch\(launchRevision\);[\s\S]*throw error/);
   assert.ok(
     connectAccountSource.indexOf("router.push('/settings/brokers')")
-      < connectAccountSource.indexOf('hideSidebarDestination()'),
+    < connectAccountSource.indexOf('hideSidebarDestination()'),
     'Accounts must remain visible until the Brokers route push succeeds',
   );
 
@@ -1612,7 +1612,7 @@ test('theme toggles paint drawer chrome before retained scenes and preference pe
   assert.doesNotMatch(preferenceThemeSetterSource, /scheduleThemeModePreferenceCommit/);
   assert.ok(
     preferenceThemeSetterSource.indexOf('setImmediateThemeMode(mode)')
-      < preferenceThemeSetterSource.indexOf('set({ themeMode: mode })'),
+    < preferenceThemeSetterSource.indexOf('set({ themeMode: mode })'),
     'the lightweight theme clock must update before its persisted preference mirror',
   );
 
@@ -1650,7 +1650,7 @@ test('theme toggles paint drawer chrome before retained scenes and preference pe
 
   assert.ok(
     themeModeSource.indexOf('postPaintTasks.forEach((task) => {')
-      < themeModeSource.indexOf('const retainedMode = pendingRetainedThemeMode;'),
+    < themeModeSource.indexOf('const retainedMode = pendingRetainedThemeMode;'),
     'queued rapid reversals must resolve before the retained mode is captured',
   );
 

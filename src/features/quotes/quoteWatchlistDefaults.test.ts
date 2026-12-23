@@ -14,8 +14,13 @@ import test from 'node:test';
 
 import {
   buildDefaultQuoteWatchlist,
+  buildVerbatimWatchlistKeySet,
+  getWatchlistProtectionKeys,
   isMarketSymbolCatalogScopedToWatchlist,
+  isSymbolInVerbatimWatchlist,
+  reconcileWatchlistSymbols,
   resolveQuoteFeedSymbols,
+  shouldResetBloatedWatchlist,
 } from './quoteWatchlistDefaults';
 
 // A plain "BTCUSD" is not swapped for "BTCUSDm" just because the broker has it.
@@ -98,4 +103,122 @@ test('resolveQuoteFeedSymbols prefers the canonical-cased symbol when a duplicat
     resolveQuoteFeedSymbols(['BTCUSD'], ['BTCUSD', 'btcusd']),
     ['BTCUSD'],
   );
+});
+
+// BR-2026-12-01MA8Q6G7HFGNPKQRQ4X382VH1: a large user-curated watchlist whose
+// symbols the server has confirmed must never be reset to the starter list.
+test('shouldResetBloatedWatchlist never wipes a protected user-edited watchlist', () => {
+  const catalog = Array.from({ length: 30 }, (_, i) => `SYM${i}`);
+  const bloatedUserList = [...catalog.slice(0, 24), 'NATGAS-F'];
+
+  // No protection at all: the legacy bloated state may still be reset.
+  assert.equal(
+    shouldResetBloatedWatchlist({
+      currentSymbols: bloatedUserList,
+      catalogSymbols: catalog,
+    }),
+    true,
+  );
+
+  // Server-confirmed symbols present: reset is blocked.
+  assert.equal(
+    shouldResetBloatedWatchlist({
+      currentSymbols: bloatedUserList,
+      catalogSymbols: catalog,
+      protectedKeys: getWatchlistProtectionKeys(['NATGAS-F'], []),
+    }),
+    false,
+  );
+
+  // Explicitly added this session: reset is blocked even before the server
+  // refetch returns.
+  assert.equal(
+    shouldResetBloatedWatchlist({
+      currentSymbols: bloatedUserList,
+      catalogSymbols: catalog,
+      protectedKeys: getWatchlistProtectionKeys([], ['XAUEUR', 'XPDUSD']),
+    }),
+    false,
+  );
+
+  // A normal-sized list is never bloated, protected or not.
+  assert.equal(
+    shouldResetBloatedWatchlist({
+      currentSymbols: ['EURUSD', 'GBPUSD'],
+      catalogSymbols: catalog,
+    }),
+    false,
+  );
+});
+
+// Catalog pruning must keep protected symbols verbatim even when the catalog
+// is partial or uses different hyphenation, while still removing truly
+// delisted unprotected symbols and migrating casing.
+test('reconcileWatchlistSymbols preserves server-confirmed and session-added hyphenated symbols', () => {
+  const currentSymbols = [
+    'EURUSD',
+    'NATGAS-F',
+    'XAUEUR',
+    'XPDUSD',
+    'SILVER-PERP',
+    'XAGAUD',
+    'DELISTED1',
+    'xauusd',
+  ];
+  // Partial catalog: missing the hyphenated variants entirely.
+  const partialCatalog = ['EURUSD', 'NATGAS', 'SILVER', 'XAUUSD'];
+
+  const reconciled = reconcileWatchlistSymbols({
+    currentSymbols,
+    catalogSymbols: partialCatalog,
+    protectedKeys: getWatchlistProtectionKeys(
+      ['XAUEUR', 'XPDUSD'],
+      ['NATGAS-F', 'SILVER-PERP', 'XAGAUD'],
+    ),
+  });
+
+  // Protected hyphenated symbols survive verbatim; the delisted unprotected
+  // symbol is removed; lowercase xauusd migrates to the broker casing.
+  assert.deepEqual(reconciled, [
+    'EURUSD',
+    'NATGAS-F',
+    'XAUEUR',
+    'XPDUSD',
+    'SILVER-PERP',
+    'XAGAUD',
+    'XAUUSD',
+  ]);
+});
+
+test('reconcileWatchlistSymbols without protection still prunes symbols missing from the catalog', () => {
+  assert.deepEqual(
+    reconcileWatchlistSymbols({
+      currentSymbols: ['EURUSD', 'NATGAS-F', 'BTCUSD'],
+      catalogSymbols: ['EURUSD', 'NATGAS', 'BTCUSD'],
+    }),
+    ['EURUSD', 'BTCUSD'],
+  );
+
+  // Empty catalog: nothing can be proven delisted, so keep the deduped list.
+  assert.deepEqual(
+    reconcileWatchlistSymbols({
+      currentSymbols: ['EURUSD', 'eurusd', 'NATGAS-F'],
+      catalogSymbols: [],
+    }),
+    ['EURUSD', 'NATGAS-F'],
+  );
+});
+
+// The picker must use verbatim keys: NATGAS-F is not NATGAS and SILVER-PERP
+// is not SILVER, while casing differences still count as the same symbol.
+test('verbatim picker keys keep hyphenated broker variants distinct', () => {
+  const watchlistKeys = buildVerbatimWatchlistKeySet(['NATGAS-F', 'SILVER-PERP', 'EURUSD']);
+
+  assert.equal(isSymbolInVerbatimWatchlist('NATGAS-F', watchlistKeys), true);
+  assert.equal(isSymbolInVerbatimWatchlist('natgas-f', watchlistKeys), true);
+  assert.equal(isSymbolInVerbatimWatchlist('NATGAS', watchlistKeys), false);
+  assert.equal(isSymbolInVerbatimWatchlist('SILVER-PERP', watchlistKeys), true);
+  assert.equal(isSymbolInVerbatimWatchlist('SILVER', watchlistKeys), false);
+  assert.equal(isSymbolInVerbatimWatchlist('EURUSD', watchlistKeys), true);
+  assert.equal(isSymbolInVerbatimWatchlist('XAUEUR', watchlistKeys), false);
 });

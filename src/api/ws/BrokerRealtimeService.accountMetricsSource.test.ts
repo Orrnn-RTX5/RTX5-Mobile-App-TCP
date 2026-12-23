@@ -139,9 +139,11 @@ test('position_closed replaces the deals channel as the history refresh signal',
   );
 
   // The lifecycle refresh reaches the history roots the queries actually use.
+  // (The history source tag is threaded through: 'trade' by default, and
+  // 'reconnect' from the socket-open path for the 15 s throttle.)
   assert.match(
     brokerRealtimeSource,
-    /private invalidateLifecycleQueryRoots\([\s\S]*?this\.scheduleHistoryQueryInvalidation\(identity, historyScope\)/,
+    /private invalidateLifecycleQueryRoots\([\s\S]*?this\.scheduleHistoryQueryInvalidation\(identity, historyScope, historySource\)/,
   );
 
   // The three history cache names in the service ...

@@ -257,3 +257,36 @@ test('3rd and subsequent rapid taps inside ScrollView never drop when onTouchEnd
     }
   } finally { host.unmount(); }
 });
+
+test('FastPressable disables Android non-touch focus highlight by default while preserving explicit overrides and iOS defaults', () => {
+  const mountForPlatform = (os: 'android' | 'ios', extraProps: Record<string, unknown> = {}) => {
+    const lifecycle = createInteractionLifecycle();
+    let refIndex = 0;
+    const refs: { current: unknown }[] = [];
+    const react = {
+      useRef: (current: unknown) => refs[refIndex++] ?? (refs[refIndex - 1] = { current }),
+      useEffect: () => {},
+      createElement: (_type: unknown, props: unknown) => props,
+    };
+    const exports: Record<string, (props: object) => Record<string, unknown>> = {};
+    runInNewContext(ts.transpileModule(readFileSync('src/ui/components/FastPressable.tsx', 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020 },
+    }).outputText, {
+      exports,
+      setTimeout,
+      clearTimeout,
+      require: (name: string) => {
+        if (name === 'react') return { __esModule: true, default: react, memo: (component: unknown) => component, useCallback: (callback: unknown) => callback };
+        if (name === 'react-native') return { Pressable: 'Pressable', Platform: { OS: os } };
+        if (name.endsWith('interactionLifecycle')) return { interactionLifecycle: lifecycle, registerInteractionLifecycleHandler: lifecycle.register };
+        if (name.endsWith('actionLatency')) return { getInteractionNow: () => 0, FAST_PRESS_GUARD_RESET_MS: 10, scheduleActionLatencyCheck() {} };
+        return { recordAppActionJournalEvent() {} };
+      },
+    });
+    return exports.FastPressable({ onPress: () => {}, ...extraProps });
+  };
+
+  assert.equal(mountForPlatform('android').focusable, false);
+  assert.equal(mountForPlatform('android', { focusable: true }).focusable, true);
+  assert.equal(mountForPlatform('ios').focusable, undefined);
+});

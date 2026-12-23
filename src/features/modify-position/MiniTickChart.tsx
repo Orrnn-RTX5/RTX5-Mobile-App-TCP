@@ -3,7 +3,7 @@
 // not need to redraw every time a new tick arrives.
 
 import React, { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { View, type LayoutChangeEvent } from 'react-native';
+import { Platform, View, type LayoutChangeEvent } from 'react-native';
 import Svg, {
   Circle,
   ClipPath,
@@ -471,15 +471,21 @@ export const MiniTickChart = memo(function MiniTickChart({
     >
       <Svg width={width} height={height}>
         <Defs>
-          <LinearGradient id={corridorGradientId} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={palette.askColor} stopOpacity={0.18} />
-            <Stop offset="100%" stopColor={palette.bidColor} stopOpacity={0.1} />
-          </LinearGradient>
-          <LinearGradient id={bidAreaGradientId} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={palette.bidColor} stopOpacity={isDark ? 0.13 : 0.1} />
-            <Stop offset="55%" stopColor={palette.bidColor} stopOpacity={isDark ? 0.035 : 0.025} />
-            <Stop offset="100%" stopColor={palette.bidColor} stopOpacity={0} />
-          </LinearGradient>
+          {/* Skip SVG gradients on Android so frequent tick paints never
+              recreate native gradient shaders; fills use solid tints below. */}
+          {Platform.OS !== 'android' ? (
+            <>
+              <LinearGradient id={corridorGradientId} x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0%" stopColor={palette.askColor} stopOpacity={0.18} />
+                <Stop offset="100%" stopColor={palette.bidColor} stopOpacity={0.1} />
+              </LinearGradient>
+              <LinearGradient id={bidAreaGradientId} x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0%" stopColor={palette.bidColor} stopOpacity={isDark ? 0.13 : 0.1} />
+                <Stop offset="55%" stopColor={palette.bidColor} stopOpacity={isDark ? 0.035 : 0.025} />
+                <Stop offset="100%" stopColor={palette.bidColor} stopOpacity={0} />
+              </LinearGradient>
+            </>
+          ) : null}
           <ClipPath id={clipId}>
             <Rect x={0} y={PLOT_TOP} width={plotWidth} height={plotHeight} />
           </ClipPath>
@@ -534,11 +540,19 @@ export const MiniTickChart = memo(function MiniTickChart({
         {/* Area fill, spread corridor, SL/TP/Open lines, glowing Ask/Bid curves, and live dots. */}
         <G clipPath={`url(#${clipId})`}>
           {bidAreaPath ? (
-            <Path d={bidAreaPath} fill={`url(#${bidAreaGradientId})`} stroke="none" />
+            Platform.OS === 'android' ? (
+              <Path d={bidAreaPath} fill={palette.bidColor} fillOpacity={isDark ? 0.13 : 0.1} stroke="none" />
+            ) : (
+              <Path d={bidAreaPath} fill={`url(#${bidAreaGradientId})`} stroke="none" />
+            )
           ) : null}
 
           {corridorPath ? (
-            <Path d={corridorPath} fill={`url(#${corridorGradientId})`} stroke="none" />
+            Platform.OS === 'android' ? (
+              <Path d={corridorPath} fill={palette.askColor} fillOpacity={0.18} stroke="none" />
+            ) : (
+              <Path d={corridorPath} fill={`url(#${corridorGradientId})`} stroke="none" />
+            )
           ) : null}
 
           {overlayLevels.map((lvl) => (

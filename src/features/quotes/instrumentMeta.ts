@@ -15,6 +15,11 @@
 // =============================================================================
 
 import Ionicons from '@expo/vector-icons/Ionicons';
+import {
+  resolveChartSymbolCategory,
+  resolveChartSymbolFullName,
+  resolveChartSymbolKey,
+} from '../chart/chartSymbolMetadata';
 
 export const dCol = (c: number, T: any) => c > 0 ? T.up : c < 0 ? T.down : T.textMuted;
 
@@ -69,9 +74,38 @@ export const normalizeSessionHours = (hours: string) =>
 export const normalizeTradingSessions = (sessions: Array<[string, string]>) =>
   sessions.map(([day, hours]) => [day, normalizeSessionHours(hours)] as [string, string]);
 
+const MAJOR_FX_KEYS = new Set([
+  'EURUSD', 'GBPUSD', 'USDJPY', 'USDCHF', 'AUDUSD', 'USDCAD', 'NZDUSD',
+]);
+
 export function getMeta(sym: string): Meta {
+  const key = resolveChartSymbolKey(sym);
+  const explicit = META[sym] ?? META[key];
+  const resolvedCategory = resolveChartSymbolCategory(sym);
+  const resolvedName = resolveChartSymbolFullName(sym);
+
+  const inferredByCategory: Partial<Meta> =
+    resolvedCategory === 'CRYPTO'
+      ? { category: 'Crypto', sector: 'Digital Asset', calculation: 'Exchange', chartMode: 'By Last' }
+      : resolvedCategory === 'METAL'
+        ? { category: 'Commodity', sector: 'Precious Metal', calculation: 'CFD', chartMode: 'By Bid' }
+        : resolvedCategory === 'ENERGY'
+          ? { category: 'Commodity', sector: 'Energy', calculation: 'CFD', chartMode: 'By Bid' }
+          : resolvedCategory === 'COMMODITY'
+            ? { category: 'Commodity', sector: 'Commodities', calculation: 'CFD', chartMode: 'By Bid' }
+            : resolvedCategory === 'INDEX'
+              ? { category: 'Index', sector: 'Equity Index', calculation: 'CFD', chartMode: 'By Bid' }
+              : resolvedCategory === 'FOREX'
+                ? {
+                    category: MAJOR_FX_KEYS.has(key) ? 'Major' : 'Cross',
+                    sector: 'Currency',
+                    calculation: 'Forex',
+                    chartMode: 'By Bid',
+                  }
+                : { category: 'Instrument', sector: '', calculation: 'CFD', chartMode: 'By Bid' };
+
   const base = {
-    name: sym.replace(/m$/i, '') + ' Instrument',
+    name: resolvedName && resolvedName !== key ? resolvedName : `${sym.replace(/m$/i, '')} Instrument`,
     category: 'Major',
     sector: 'Currency',
     spreadMode: 'Floating',
@@ -79,7 +113,8 @@ export function getMeta(sym: string): Meta {
     calculation: 'Forex',
     chartMode: 'By Bid',
     sessions: DEFAULT_SESSIONS,
-    ...META[sym],
+    ...inferredByCategory,
+    ...explicit,
   };
 
   return {

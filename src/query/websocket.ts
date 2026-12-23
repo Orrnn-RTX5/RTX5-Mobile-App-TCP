@@ -156,7 +156,7 @@ import { SymbolQuoteBatch } from './symbolQuoteBatch';
 // Import visual-frame scheduler (`requestAnimationFrame` + post-paint scheduling) for smooth 60fps UI updates
 import { scheduleAfterVisualFrame } from '../utils/afterVisualFrame';
 import { getMarketOrderBurstRemainingMs, isMarketOrderBurstActive } from '../api/orders/marketOrderInFlight';
-import { deferUntilAndroidKeyboardGlideSettled } from '../ui/components/androidKeyboardGlideState';
+import { deferUntilAndroidKeyboardGlideSettled, isAndroidKeyboardGlidePaused } from '../ui/components/androidKeyboardGlideState';
 
 type IosScrollPauseModule = {
   isIosScrollPaused: () => boolean;
@@ -245,9 +245,13 @@ let liveQuoteRuntimeGeneration = 0;
 
 // Delivers a quote tick to a listener immediately, or buffers the latest tick if notifications are paused
 const deliverLiveSymbolTick = (listener: LiveSymbolQuoteListener, tick: QuoteTickEvent): void => {
-  // When a UI transition (like drawer open/close) has paused notifications, keep only the newest tick per listener
-  if (liveSymbolNotificationPauseDepth > 0) {
+  // When a UI transition (like drawer open/close or keyboard glide) has paused notifications,
+  // keep only the newest tick per listener and flush once the glide/pause settles.
+  if (liveSymbolNotificationPauseDepth > 0 || isAndroidKeyboardGlidePaused()) {
     pendingLiveSymbolTicks.set(listener, tick);
+    if (isAndroidKeyboardGlidePaused()) {
+      deferUntilAndroidKeyboardGlideSettled(flushPausedLiveSymbolTicks);
+    }
     return;
   }
 
@@ -263,7 +267,14 @@ const deliverLiveSymbolTick = (listener: LiveSymbolQuoteListener, tick: QuoteTic
 // Flushes all buffered latest ticks once the notification pause depth returns to zero
 const flushPausedLiveSymbolTicks = (): void => {
   // Do nothing if still paused or if no ticks arrived during the pause window
-  if (liveSymbolNotificationPauseDepth > 0 || pendingLiveSymbolTicks.size === 0) {
+  if (
+    liveSymbolNotificationPauseDepth > 0 ||
+    isAndroidKeyboardGlidePaused() ||
+    pendingLiveSymbolTicks.size === 0
+  ) {
+    if (isAndroidKeyboardGlidePaused() && pendingLiveSymbolTicks.size > 0) {
+      deferUntilAndroidKeyboardGlideSettled(flushPausedLiveSymbolTicks);
+    }
     return;
   }
 
@@ -1376,6 +1387,15 @@ export function useLiveSymbolQuote(
   const lastCommittedAtRef = React.useRef(0);
   const iosScrollUnsubscribeRef = React.useRef<(() => void) | null>(null);
   const scheduledCommitProvenanceRef = React.useRef<ActiveBrokerSessionProvenance | null>(null);
+  const pendingCommitFnRef = React.useRef<(() => void) | null>(null);
+  const flushAfterGlideRef = React.useRef<(() => void) | null>(null);
+  if (flushAfterGlideRef.current === null) {
+    flushAfterGlideRef.current = () => {
+      if (scheduledCommitProvenanceRef.current !== null) {
+        pendingCommitFnRef.current?.();
+      }
+    };
+  }
 
   // Cancels any pending visual-frame or timer commit
   const cancelScheduledCommit = React.useCallback(() => {
@@ -1391,6 +1411,7 @@ export function useLiveSymbolQuote(
     }
 
     scheduledCommitProvenanceRef.current = null;
+    pendingCommitFnRef.current = null;
   }, []);
 
   // Schedules a provenance-guarded React state commit for the latest merged tick in `liveQuoteRef`
@@ -1419,11 +1440,7 @@ export function useLiveSymbolQuote(
         return;
       }
 
-      if (deferUntilAndroidKeyboardGlideSettled(() => {
-        if (scheduledCommitProvenanceRef.current !== null) {
-          commit();
-        }
-      })) {
+      if (flushAfterGlideRef.current && deferUntilAndroidKeyboardGlideSettled(flushAfterGlideRef.current)) {
         return;
       }
 
@@ -1449,6 +1466,15 @@ export function useLiveSymbolQuote(
 
       // Verify session provenance both before calling `setLiveQuote` and inside the state updater
       const updateLiveQuote = () => {
+        // Re-check glide pause inside the transition callback so a React 19 `startTransition`
+        // scheduled moments before a drawer/keyboard glide cannot commit mid-slide.
+        if (isAndroidKeyboardGlidePaused()) {
+          scheduledCommitProvenanceRef.current = scheduledProvenance;
+          if (flushAfterGlideRef.current) {
+            deferUntilAndroidKeyboardGlideSettled(flushAfterGlideRef.current);
+          }
+          return;
+        }
         commitQuoteSnapshotIfSessionCurrent(scheduledProvenance, () => {
           const nextSnapshot = liveQuoteRef.current;
           setLiveQuote((current) => {
@@ -1469,6 +1495,7 @@ export function useLiveSymbolQuote(
         React.startTransition(updateLiveQuote);
       }
     };
+    pendingCommitFnRef.current = commit;
 
     if (safeCommitIntervalMs === 0) {
       commit();
@@ -1481,7 +1508,11 @@ export function useLiveSymbolQuote(
     }
 
     const elapsed = Date.now() - lastCommittedAtRef.current;
-    if (!getIosScrollPauseModule()?.isIosScrollPaused() && elapsed >= safeCommitIntervalMs) {
+    if (
+      !getIosScrollPauseModule()?.isIosScrollPaused() &&
+      !isAndroidKeyboardGlidePaused() &&
+      elapsed >= safeCommitIntervalMs
+    ) {
       commit();
       return;
     }
@@ -1672,6 +1703,15 @@ export function useLiveSymbolQuotes(
   const lastCommittedAtRef = React.useRef(0);
   const iosScrollUnsubscribeRef = React.useRef<(() => void) | null>(null);
   const scheduledCommitProvenanceRef = React.useRef<ActiveBrokerSessionProvenance | null>(null);
+  const pendingMultiCommitFnRef = React.useRef<(() => void) | null>(null);
+  const flushMultiAfterGlideRef = React.useRef<(() => void) | null>(null);
+  if (flushMultiAfterGlideRef.current === null) {
+    flushMultiAfterGlideRef.current = () => {
+      if (scheduledCommitProvenanceRef.current !== null) {
+        pendingMultiCommitFnRef.current?.();
+      }
+    };
+  }
 
   // Cancels any pending frame/timer commit and clears staged dirty symbols in `quoteBatch`
   const cancelScheduledCommit = React.useCallback(() => {
@@ -1687,6 +1727,7 @@ export function useLiveSymbolQuotes(
     }
 
     scheduledCommitProvenanceRef.current = null;
+    pendingMultiCommitFnRef.current = null;
     quoteBatch.clear();
   }, [quoteBatch]);
 
@@ -1711,11 +1752,7 @@ export function useLiveSymbolQuotes(
         return;
       }
 
-      if (deferUntilAndroidKeyboardGlideSettled(() => {
-        if (scheduledCommitProvenanceRef.current !== null) {
-          commit();
-        }
-      })) {
+      if (flushMultiAfterGlideRef.current && deferUntilAndroidKeyboardGlideSettled(flushMultiAfterGlideRef.current)) {
         return;
       }
 
@@ -1751,6 +1788,7 @@ export function useLiveSymbolQuotes(
         });
       });
     };
+    pendingMultiCommitFnRef.current = commit;
 
     if (safeCommitIntervalMs === 0) {
       commit();
@@ -1763,7 +1801,11 @@ export function useLiveSymbolQuotes(
     }
 
     const elapsed = Date.now() - lastCommittedAtRef.current;
-    if (!getIosScrollPauseModule()?.isIosScrollPaused() && elapsed >= safeCommitIntervalMs) {
+    if (
+      !getIosScrollPauseModule()?.isIosScrollPaused() &&
+      !isAndroidKeyboardGlidePaused() &&
+      elapsed >= safeCommitIntervalMs
+    ) {
       commit();
       return;
     }

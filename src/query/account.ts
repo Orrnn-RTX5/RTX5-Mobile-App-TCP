@@ -51,6 +51,25 @@ type PollingQueryOptions = {
   subscribed?: boolean;
 };
 
+type DevicePerformanceTierModule = {
+  shouldConserveDeviceMemory?: () => boolean;
+};
+
+let cachedDevicePerformanceTierModule: DevicePerformanceTierModule | null | undefined;
+const readShouldConserveDeviceMemory = (): boolean => {
+  if (cachedDevicePerformanceTierModule !== undefined) {
+    return Boolean(cachedDevicePerformanceTierModule?.shouldConserveDeviceMemory?.());
+  }
+  try {
+    // Lazy require preserves isolated VM sandbox tests that whitelist static imports.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedDevicePerformanceTierModule = require('../utils/devicePerformanceTier') as DevicePerformanceTierModule;
+  } catch {
+    cachedDevicePerformanceTierModule = null;
+  }
+  return Boolean(cachedDevicePerformanceTierModule?.shouldConserveDeviceMemory?.());
+};
+
 /**
  * Fetches and polls the active trading account summary and metrics.
  */
@@ -72,7 +91,14 @@ export function useAccountSummary(
 
   // Construct the session-bound query key for this login.
   const queryKey = getAccountSummaryQueryKey(cacheNamespace, login);
-  const configuredRefetchInterval = enabled ? (options.refetchInterval ?? 5_000) : false;
+  const fallbackRefetchInterval = options.refetchInterval ?? 5_000;
+  // On memory-conserving devices the fallback poll doubles (5s -> 10s) to cut
+  // GC churn; an explicit caller interval still wins and WS updates are untouched.
+  const configuredRefetchInterval = enabled
+    ? (options.refetchInterval === undefined && readShouldConserveDeviceMemory()
+      ? typeof fallbackRefetchInterval === 'number' ? fallbackRefetchInterval * 2 : fallbackRefetchInterval
+      : fallbackRefetchInterval)
+    : false;
 
   // Register and return the TanStack Query observer.
   return useQuery<AccountSummary, Error>({

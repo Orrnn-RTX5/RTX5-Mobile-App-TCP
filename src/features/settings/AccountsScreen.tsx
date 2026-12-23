@@ -305,6 +305,7 @@ import {
   // show the cover.
   showBrokersLaunch,
 } from './brokersLaunchController';
+import { preloadBrokersScreen } from './BrokersScreen/brokersScreenPreload';
 
 // The session coordinator: the only code allowed to change the logged-in session.
 import {
@@ -1544,11 +1545,15 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
    */
   const handleConnectAccount = React.useCallback(() => {
     // On iOS and Android, push `/settings/brokers` directly onto the native Stack
-    // (UIKit UINavigationController / Android ScreenStackFragment) instead of
-    // revealing the JS BrokersLaunchHost cover.
+    // inside `runImmediateAction` (matching History Filter & Trade "+" New Order)
+    // instead of revealing the JS BrokersLaunchHost cover.
     if (Platform.OS === 'ios' || Platform.OS === 'android') {
-      router.push('/settings/brokers');
-      hideSidebarDestination();
+      runImmediateAction('accounts.connect.open', () => {
+        router.push('/settings/brokers');
+        if (sidebarDestinationController.getSnapshot().activeDestination !== null) {
+          hideSidebarDestination();
+        }
+      });
       return;
     }
 
@@ -2511,8 +2516,9 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // A function that prepares a menu in the background.
   const preloadAccountsActionSheet = useUIState((s) => s.preloadScopedActionSheet);
 
-  // While visible, prepare the three-dot menu right after first visual paint so
-  // opening Accounts never triggers synchronous global UI-store churn mid-transition.
+  // While visible, prepare the three-dot menu and pre-seed BrokersScreen into
+  // DeferredRouteModule's cache after first visual paint so tapping "+" mounts
+  // BrokersScreen synchronously on Frame 0 (matching Settings -> Accounts and Trade "+").
   React.useEffect(() => {
     if (!isScreenFocused) {
       return;
@@ -2520,6 +2526,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
 
     return scheduleAfterVisualFrame(() => {
       preloadAccountsActionSheet('settingsAccounts', accountsOptionsSheetConfig);
+      void preloadBrokersScreen().catch(() => undefined);
     });
   }, [accountsOptionsSheetConfig, isScreenFocused, preloadAccountsActionSheet]);
 
@@ -2582,6 +2589,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   const keyOtherAccountRow = React.useCallback((row: OtherAccountRow) => row.key, []);
 
   const isGatewayHealthy = health?.status === 'healthy';
+  void isGatewayHealthy;
 
   const accountsListHeader = React.useMemo(() => (
     <>
@@ -2639,18 +2647,6 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           styles={styles}
           t={t}
         />
-
-        {/* Divider */}
-        <View style={styles.activeDivider} />
-
-        {/* Status row */}
-        <View style={styles.activeFooter}>
-          <View style={styles.statusRow}>
-            {/* The /api/mt5/status indicator was removed: that API does not exist (contract v3). */}
-            <View style={[styles.statusDot, { backgroundColor: isGatewayHealthy ? T.trading.profit : '#94A3B8' }]} />
-            <Text style={styles.statusText}>{t('Gateway')}</Text>
-          </View>
-        </View>
       </View>
 
       {/* ── Other Accounts ── */}
@@ -3594,12 +3590,7 @@ const SecondaryAccountCardRow = React.memo(function SecondaryAccountCardRow({
 
           <View style={styles.activeDivider} />
 
-          <View style={styles.activeFooter}>
-            <View style={styles.statusRow}>
-              <View style={[styles.statusDot, { backgroundColor: isGatewayHealthy ? T.trading.profit : '#94A3B8' }]} />
-              <Text style={styles.statusText}>{t('Gateway')}</Text>
-            </View>
-
+          <View style={[styles.activeFooter, { justifyContent: 'flex-end' }]}>
             {switchButton}
           </View>
         </>
@@ -4027,7 +4018,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     paddingHorizontal: 16,
   },
 
-  // ACTIVE CARD: the card box with a border, a shadow and rounded corners.
+  // ACTIVE CARD: the card box with a border and rounded corners.
   // ── Active Card ──
   activeCard: {
     marginTop: 8,
@@ -4037,12 +4028,9 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     borderWidth: 1,
     borderColor: T.border,
     padding: 10,
-    shadowColor: isDark ? '#000000' : '#64748B',
-    shadowOffset: { width: 0, height: isDark ? 4 : 2 },
-    shadowOpacity: isDark ? 0.08 : 0.06,
-    shadowRadius: isDark ? 16 : 8,
-    elevation: isDark ? 4 : 1,
-    ...(Platform.OS === 'ios' ? { shadowOpacity: 0, shadowRadius: 0 } : {}),
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
     overflow: 'hidden',
   },
 
@@ -4193,23 +4181,22 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     fontWeight: FONT_WEIGHT.semibold,
   },
 
-  // The grid of four boxes,
+  // The grid of four clean borderless metrics directly on the card surface,
   // Metrics grid
   metricsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 8,
+    gap: 10,
+    marginBottom: 10,
   },
 
-  // one box (about half of the width),
+  // one metric column (about half of the width) with no shaded background box,
   metricItem: {
     width: '47%' as any,
-    backgroundColor: isDark ? raisedBg : 'rgba(0,0,0,0.02)',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    minHeight: 48,
+    backgroundColor: 'transparent',
+    paddingHorizontal: 0,
+    paddingVertical: 6,
+    minHeight: 44,
   },
 
   // its label,
@@ -4230,25 +4217,24 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     fontVariant: ['tabular-nums'] as any,
   },
 
-  // The chips row,
+  // The detail metadata row (ID, broker, open trades) directly on the card surface,
   // Detail chips
   detailChipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 8,
+    gap: 14,
+    marginBottom: 4,
   },
 
-  // one chip,
+  // one detail item with no shaded background box,
   detailChip: {
     maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: isDark ? raisedBg : 'rgba(0,0,0,0.03)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 10,
-    gap: 6,
+    backgroundColor: 'transparent',
+    paddingHorizontal: 0,
+    paddingVertical: 2,
+    gap: 5,
   },
 
   // its text.
@@ -4344,24 +4330,18 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     padding: 10,
     overflow: 'hidden',
     marginBottom: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: isDark ? 0 : 0.04,
-    shadowRadius: 20,
-    elevation: isDark ? 0 : 4,
-    ...(Platform.OS === 'ios' ? { shadowOpacity: 0, shadowRadius: 0 } : {}),
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
   },
 
   // the look of a closed row,
   secondaryCardCollapsed: {
     borderRadius: 16,
     borderColor: T.border,
-    shadowColor: isDark ? '#000000' : '#64748B',
-    shadowOffset: { width: 0, height: isDark ? 4 : 2 },
-    shadowOpacity: isDark ? 0.08 : 0.06,
-    shadowRadius: isDark ? 16 : 8,
-    elevation: isDark ? 4 : 1,
-    ...(Platform.OS === 'ios' ? { shadowOpacity: 0, shadowRadius: 0 } : {}),
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
   },
 
   // the left part (logo and text),
@@ -4501,16 +4481,13 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     marginTop: 1,
   },
 
-  // The look of an opened row (the same corners, border and shadow as the active card).
+  // The look of an opened row (the same corners and border as the active card).
   secondaryCardExpanded: {
     borderRadius: 16,
     borderColor: T.border,
-    shadowColor: isDark ? '#000000' : '#64748B',
-    shadowOffset: { width: 0, height: isDark ? 4 : 2 },
-    shadowOpacity: isDark ? 0.08 : 0.06,
-    shadowRadius: isDark ? 16 : 8,
-    elevation: isDark ? 4 : 1,
-    ...(Platform.OS === 'ios' ? { shadowOpacity: 0, shadowRadius: 0 } : {}),
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
   },
 
   // The top row of a row card.

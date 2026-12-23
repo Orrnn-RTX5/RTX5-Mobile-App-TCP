@@ -299,3 +299,18 @@ test('order ticket SL/TP steppers explain a missing price seed instead of dying 
     'both SL and TP steppers must surface the missing-seed case',
   );
 });
+
+test('order ticket pending mode omits graph hint copy, hides Market Execution label on Android & iOS, and preserves bottom safe-area clearance', () => {
+  const source = readOrderTicketSource();
+  const iosSource = readFileSync(
+    resolve(process.cwd(), 'src/features/trade/OrderTicketIosLayout.tsx'),
+    'utf8',
+  );
+
+  assert.doesNotMatch(source, /Drag the dotted trigger line in the graph/i);
+  assert.match(source, /\{isMarketExecution \? \(\s*<>\s*<View style=\{styles\.executionModeRow\} testID="order-ticket-execution-mode-row">/);
+  assert.match(iosSource, /\{!isPending && props\.executionModeLabel \? \(/);
+  assert.match(source, /paddingBottom:\s*Math\.max\(insets\.bottom,\s*Platform\.OS === 'android' \? 12 : 0\)/);
+  assert.match(source, /paddingHorizontal:\s*14,\s*paddingTop:\s*2,\s*paddingBottom:\s*24/);
+  assert.match(source, /pendingSubmitPlaceholder:\s*\{[\s\S]*marginHorizontal:\s*0,/);
+});

@@ -10,6 +10,7 @@ import { subscribePublicBrokerContext } from '../../state/publicBrokerContext';
 import { subscribeTcpBrokerSwitch } from '../../state/tcpBrokerSwitchEvents';
 import { useUserPreferences } from '../../state/userPreferences';
 import { registerMemoryPressureListener } from '../../utils/memoryPressure';
+import { isAndroidKeyboardGlidePaused } from '../../ui/components/androidKeyboardGlideState';
 import {
   capitalizeNewsLabel,
   computeNewsSummaryCounts,
@@ -366,7 +367,7 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
     const startPolling = () => {
       if (disposed || intervalId !== null) return;
       intervalId = setInterval(() => {
-        if (!isForegroundState(AppState.currentState)) return;
+        if (!isForegroundState(AppState.currentState) || isAndroidKeyboardGlidePaused()) return;
         void load(false);
       }, NEWS_REFRESH_INTERVAL_MS);
     };

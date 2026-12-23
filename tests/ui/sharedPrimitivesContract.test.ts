@@ -107,7 +107,7 @@ test('LiveClock: gates 1s interval to foreground only, cleans up timer on unmoun
   assert.match(src, /import\s*\{\s*useAppForeground\s*\}\s*from\s*'\.\.\/\.\.\/hooks\/useAppForeground'/);
   assert.match(src, /const appForeground = useAppForeground\(\);/);
   assert.match(src, /if\s*\(!appForeground\)\s*return;/);
-  assert.match(src, /const timer = setInterval\(\(\) => setTime\(getBrokerTimeDate\(\)\), 1000\);/);
+  assert.match(src, /const timer = setInterval\(\(\) => \{[\s\S]*setTime\(getBrokerTimeDate\(\)\);[\s\S]*\}, 1000\);/);
   assert.match(src, /return\s*\(\)\s*=>\s*clearInterval\(timer\);/);
 
   // 24-hour synchronized broker time formatting with default tabular numerals and style passthrough.

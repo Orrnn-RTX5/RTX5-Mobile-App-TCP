@@ -48,6 +48,7 @@ import { cancelBulkPendingOrdersImmediately } from './pendingBulkFlow';
 import { useTranslation } from '../../i18n/useTranslation';
 import { openModifyPositionModal } from '../modify-position/modifyPositionModalController';
 import { pendingOrderToModifyTarget } from '../modify-position/utils/modifyPositionRuntimeDeps';
+import { safeRouterPush } from '../../utils/navigation';
 
 // Unified mobile typography refinement (iOS & Android) for pending order rows on the Trade screen.
 const PENDING_IOS_TYPOGRAPHY = Platform.OS === 'ios' || Platform.OS === 'android';
@@ -140,7 +141,7 @@ function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrde
   // the modal would only let them look at an order they cannot change.
   const handlePress = useCallback(() => {
     if (investorReadOnly) {
-      router.push({
+      safeRouterPush(router, {
         pathname: '/trade/pending-order',
         params: { ticket: String(order.ticket), accountScope: namespace },
       });

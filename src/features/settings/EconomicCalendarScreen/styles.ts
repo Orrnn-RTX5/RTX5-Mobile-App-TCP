@@ -425,7 +425,7 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean, isCompact
       flexDirection: 'row',
       alignItems: 'center',
       flexWrap: 'wrap',
-      gap: 5,
+      gap: 8,
     },
     timeText: {
       color: secondaryText,
@@ -440,11 +440,6 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean, isCompact
       fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
-    },
-    subDot: {
-      color: faintText,
-      fontSize: FONT_SIZE.xs,
-      fontWeight: FONT_WEIGHT.medium,
     },
     currencyCodeText: {
       color: subtleText,

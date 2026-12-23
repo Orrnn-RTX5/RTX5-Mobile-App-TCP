@@ -26,9 +26,15 @@
 // Import TanStack Query's `useQuery` hook.
 import { useQuery } from '@tanstack/react-query';
 
+// React's external-store subscription, used to (un)gate calculator queries
+// the moment feed health flips to/from `provider_down`.
+import { useSyncExternalStore } from 'react';
+
 // Import calculator API methods and request payload types.
 import {
   calculatorsApi,
+  isCalculatorCoolingDown,
+  isCalculatorCooldownError,
   MarginCalcPayload,
   ProfitCalcPayload,
 } from '../api/calculators';
@@ -41,8 +47,66 @@ import {
 } from './authenticatedQueryScope';
 import { createBoundedQueryRetry } from './retryPolicy';
 
+// Live feed-health snapshot/subscription (read-only use of the market feed
+// state machine): calculators are gated while the provider is down so a
+// dead upstream does not turn into a POST storm.
+import {
+  getFeedHealthRenderSnapshot,
+  subscribeFeedHealth,
+} from '../market/feedHealthRuntime';
+import {
+  feedHealthStateMatchesIdentity,
+  type FeedHealthIdentity,
+  type FeedHealthState,
+} from '../market/feedHealthState';
+import type { ActiveBrokerSession } from '../state/activeBrokerSession';
+
 // Root query key identifier for all calculator queries.
 export const CALCULATOR_KEY = 'calc';
+
+/** Builds the feed-health identity for a broker session (null without one). */
+export function buildCalculatorFeedIdentity(
+  session: ActiveBrokerSession | null,
+): FeedHealthIdentity | null {
+  if (!session) return null;
+  return {
+    brokerId: session.brokerId,
+    accountLogin: String(session.accountLogin ?? ''),
+    sessionEpoch: session.sessionEpoch,
+  };
+}
+
+/**
+ * True only when the feed-health state belongs to this exact session and
+ * reports `provider_down`. A mismatched/unbound feed state never gates
+ * calculators (the price socket may simply not be bound yet).
+ */
+export function isCalculatorFeedProviderDown(
+  state: FeedHealthState,
+  identity: FeedHealthIdentity | null,
+): boolean {
+  return Boolean(
+    identity &&
+    state.status === 'provider_down' &&
+    feedHealthStateMatchesIdentity(state, identity),
+  );
+}
+
+// Subscribes the render to meaningful feed-health transitions and reports
+// whether this session's provider is down.
+function useCalculatorProviderDown(session: ActiveBrokerSession | null): boolean {
+  const snapshot = useSyncExternalStore(
+    subscribeFeedHealth,
+    getFeedHealthRenderSnapshot,
+  );
+  return isCalculatorFeedProviderDown(snapshot, buildCalculatorFeedIdentity(session));
+}
+
+// Retry once on transient failure, but never on a breaker-cooldown rejection
+// (no request was sent; retrying would just spin locally and re-fail).
+const calculatorRetry = createBoundedQueryRetry(1);
+const retryCalculatorQuery = (failureCount: number, error: unknown): boolean =>
+  !isCalculatorCooldownError(error) && calculatorRetry(failureCount, error);
 
 // Builds a session-scoped query key for a margin calculation payload.
 export const getMarginCalculationQueryKey = (
@@ -76,9 +140,14 @@ export function useMarginCalculation(payload: MarginCalcPayload | null) {
   // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
 
+  // Gate while this session's feed provider is down or the 503 breaker is cooling.
+  const providerDown = useCalculatorProviderDown(session);
+
   // Enable the query only when a session exists and the payload has valid account_login, symbol, and positive volume.
   const enabled =
     Boolean(session) &&
+    !providerDown &&
+    !isCalculatorCoolingDown(cacheNamespace) &&
     payload !== null &&
     !!payload.account_login &&
     !!payload.symbol &&
@@ -92,7 +161,7 @@ export function useMarginCalculation(payload: MarginCalcPayload | null) {
     // Execute the POST calculation inside the session-bound provenance guard.
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
-      () => calculatorsApi.calculateMargin(payload!),
+      () => calculatorsApi.calculateMargin(payload!, cacheNamespace),
     ),
 
     // Gate execution on valid session and input fields.
@@ -101,8 +170,8 @@ export function useMarginCalculation(payload: MarginCalcPayload | null) {
     // Cache for 30s — live prices shift margin slightly but not dramatically
     staleTime: 30_000,
 
-    // Retry once on transient failure (skipping 4xx/aborts/suspension).
-    retry: createBoundedQueryRetry(1),
+    // Retry once on transient failure (skipping 4xx/aborts/suspension and breaker cooldowns).
+    retry: retryCalculatorQuery,
   });
 }
 
@@ -125,9 +194,14 @@ export function useProfitCalculation(payload: ProfitCalcPayload | null) {
   // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
 
+  // Gate while this session's feed provider is down or the 503 breaker is cooling.
+  const providerDown = useCalculatorProviderDown(session);
+
   // Enable the query only when a session exists and symbol, volume, open_price, and close_price are all positive/valid.
   const enabled =
     Boolean(session) &&
+    !providerDown &&
+    !isCalculatorCoolingDown(cacheNamespace) &&
     payload !== null &&
     !!payload.symbol &&
     payload.volume > 0 &&
@@ -142,7 +216,7 @@ export function useProfitCalculation(payload: ProfitCalcPayload | null) {
     // Execute the POST calculation inside the session-bound provenance guard.
     queryFn: () => runSessionBoundQuery(
       cacheNamespace,
-      () => calculatorsApi.calculateProfit(payload!),
+      () => calculatorsApi.calculateProfit(payload!, cacheNamespace),
     ),
 
     // Gate execution on valid session and input fields.
@@ -151,7 +225,7 @@ export function useProfitCalculation(payload: ProfitCalcPayload | null) {
     // Keep identical profit scenario results fresh for 30 seconds.
     staleTime: 30_000,
 
-    // Retry once on transient failure (skipping 4xx/aborts/suspension).
-    retry: createBoundedQueryRetry(1),
+    // Retry once on transient failure (skipping 4xx/aborts/suspension and breaker cooldowns).
+    retry: retryCalculatorQuery,
   });
 }

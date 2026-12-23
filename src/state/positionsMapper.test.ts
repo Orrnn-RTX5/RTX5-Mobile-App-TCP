@@ -254,3 +254,66 @@ test('isRenderablePositionSymbol rejects placeholder symbol sentinels', () => {
   assert.equal(isRenderablePositionSymbol('undefined'), false);
   assert.equal(isRenderablePositionSymbol('EURUSD'), true);
 });
+
+// Test 10: A `'pnl'` fast-path tick that refreshes profit WITHOUT a fresh price
+// must not leave a stale profit/price pairing for calibration: `priceTimeMsc`
+// is cleared so live estimators skip calibration for this snapshot.
+test('pnl fast-path profit without fresh price clears priceTimeMsc pairing', () => {
+  const existing: PositionItem = {
+    id: '904',
+    symbol: 'EURUSD',
+    side: 'buy',
+    volume: 0.1,
+    openPrice: 1.1,
+    currentPrice: 1.101,
+    pnl: 10,
+    swap: -1.25,
+    commission: -0.5,
+    openTime: '2026-04-11T10:00:00.000Z',
+    priceTimeMsc: 111,
+    hasBackendCurrentPrice: true,
+  };
+
+  const mapped = mapPositionToItem({
+    ticket: 904,
+    update_kind: 'pnl',
+    profit: 61.5,
+    price_time_msc: 999,
+  }, existing);
+
+  assert.equal(mapped.pnl, 59.75);
+  assert.equal(mapped.currentPrice, 1.101);
+  assert.equal(mapped.priceTimeMsc, undefined);
+  assert.equal(mapped.hasBackendCurrentPrice, true);
+});
+
+// Test 11: A `'pnl'` fast-path tick carrying BOTH fresh price and profit keeps
+// the pair aligned (price and its timestamp advance together).
+test('pnl fast-path with fresh price and profit keeps the pairing aligned', () => {
+  const existing: PositionItem = {
+    id: '905',
+    symbol: 'EURUSD',
+    side: 'buy',
+    volume: 0.1,
+    openPrice: 1.1,
+    currentPrice: 1.101,
+    pnl: 10,
+    swap: -1.25,
+    commission: -0.5,
+    openTime: '2026-04-11T10:00:00.000Z',
+    priceTimeMsc: 111,
+  };
+
+  const mapped = mapPositionToItem({
+    ticket: 905,
+    update_kind: 'pnl',
+    profit: 61.5,
+    price_current: 1.102,
+    price_time_msc: 999,
+  }, existing);
+
+  assert.equal(mapped.pnl, 59.75);
+  assert.equal(mapped.currentPrice, 1.102);
+  assert.equal(mapped.priceTimeMsc, 999);
+  assert.equal(mapped.hasBackendCurrentPrice, true);
+});

@@ -708,10 +708,13 @@ registerMemoryPressureListener((reason) => {
     return;
   }
 
-  // Always flush pending coalesced storage writes BEFORE evicting inactive
+  // Flush pending coalesced storage writes BEFORE evicting inactive
   // namespaces (or entering background) so queued alert metadata edits are
-  // never silently dropped.
-  flushAllPendingBucketWritesNow();
+  // never silently dropped. Deferred to the next macrotask: the synchronous
+  // trim turn must never run JSON.stringify / AsyncStorage writes inline.
+  setTimeout(() => {
+    flushAllPendingBucketWritesNow();
+  }, 0);
 
   const activeNamespace = captureActiveBrokerSession()?.session.cacheNamespace || lastAccessedNamespace;
   usePriceAlertMetadataStore.setState((state) => {
@@ -748,7 +751,10 @@ registerMemoryPressureListener((reason) => {
       if (ns !== activeNamespace) {
         dirtyNamespaces.delete(ns);
         // Defensively flush if any write was queued synchronously before eviction.
-        flushBucketWriteNow(ns);
+        // Deferred like the flush above so no serialization runs on the trim turn.
+        setTimeout(() => {
+          flushBucketWriteNow(ns);
+        }, 0);
       }
     }
 

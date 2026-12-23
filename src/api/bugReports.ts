@@ -39,16 +39,21 @@ export const BUG_REPORTS_PATH = '/bug-reports';
 export const BUG_REPORT_MAX_ATTACHMENTS = 5;
 
 // Maximum individual file attachment size in MiB
-export const BUG_REPORT_MAX_ATTACHMENT_MB = 8;
+export const BUG_REPORT_MAX_ATTACHMENT_MB = 10;
 
-// Maximum individual file attachment size in bytes (8 MiB)
-export const BUG_REPORT_MAX_ATTACHMENT_BYTES = 8_388_608;
+// Maximum individual file attachment size in bytes (10 MiB)
+export const BUG_REPORT_MAX_ATTACHMENT_BYTES = 10_485_760;
 
-// Maximum total multipart request size in bytes (24 MiB)
-export const BUG_REPORT_MAX_REQUEST_BYTES = 25_165_824;
+// Maximum total multipart request size in bytes (30 MiB)
+export const BUG_REPORT_MAX_REQUEST_BYTES = 31_457_280;
 
 // Allowlisted MIME types for bug report file attachments
-export const BUG_REPORT_ACCEPTED_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'text/plain'] as const;
+export const BUG_REPORT_ACCEPTED_MIME_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'video/mp4',
+  'application/pdf',
+] as const;
 
 // Maximum UTF-8 byte lengths for text fields and diagnostic context attributes
 // (`connection_state` capped at 32 bytes to match SuperAdmin `bug_reports_ingest.go:262`)
@@ -236,13 +241,13 @@ export function validateBugReport(draft: BugReportDraft, options?: BugReportOpti
   else for (const file of files) {
     if (!Number.isSafeInteger(file.size) || file.size <= 0) errors.attachments = 'Empty or unreadable attachments cannot be uploaded.';
     else if (file.size > maxBytes) errors.attachments = `Each attachment must be at most ${(maxBytes / 1_048_576).toFixed(1)} MiB.`;
-    else if (!file.contentVerified || !(BUG_REPORT_ACCEPTED_MIME_TYPES as readonly string[]).includes(file.mimeType)) errors.attachments = 'Choose a valid PNG, JPEG, WebP or plain-text file.';
+    else if (!file.contentVerified || !(BUG_REPORT_ACCEPTED_MIME_TYPES as readonly string[]).includes(file.mimeType)) errors.attachments = 'Choose a valid PNG, JPG, MP4, or PDF file.';
     else if (!file.reviewed) errors.attachments = 'Preview and review every attachment before sending.';
 
     if (errors.attachments) break;
   }
 
-  if (!errors.attachments && estimateBugReportRequestBytes(draft) > BUG_REPORT_MAX_REQUEST_BYTES) errors.attachments = 'The complete upload must fit within 24 MiB. Remove an attachment.';
+  if (!errors.attachments && estimateBugReportRequestBytes(draft) > BUG_REPORT_MAX_REQUEST_BYTES) errors.attachments = 'The complete upload must fit within 30 MiB. Remove an attachment.';
 
   return errors;
 }
@@ -313,7 +318,7 @@ export async function loadBugReportOptions(api: BugReportApiClient = brokerApi, 
       throw new BugReportError('server', 'The report options returned by the gateway are incomplete.');
     }
 
-    return { categories, severities, enabled: data.enabled, maxAttachments: Math.min(Number(data.max_attachments), 5), maxFileBytes: Math.min(Number(data.max_file_bytes), BUG_REPORT_MAX_ATTACHMENT_BYTES) };
+    return { categories, severities, enabled: data.enabled, maxAttachments: Math.min(Number(data.max_attachments), 5), maxFileBytes: BUG_REPORT_MAX_ATTACHMENT_BYTES };
   } catch (error) {
     if (options.signal?.aborted || error instanceof StaleBrokerSessionError) throw error;
     if (error instanceof BugReportError) throw error;

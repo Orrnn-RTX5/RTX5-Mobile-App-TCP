@@ -37,11 +37,19 @@ test('an interrupted drawer close releases locks/overlays, and late completion c
   const callbacks: Array<(finished?: boolean) => void> = [];
   const translateX = { value: 0 };
   const isDrawerOpenShared = { value: true };
+  const drawerAnimGenShared = { value: 0 };
+  const closeFallbackTimerRef = ref<ReturnType<typeof setTimeout> | null>(null);
+  const clearCloseFallbackTimer = () => {
+    if (closeFallbackTimerRef.current !== null) {
+      clearTimeout(closeFallbackTimerRef.current);
+      closeFallbackTimerRef.current = null;
+    }
+  };
   const code = [
     fragment('  const hideInteractiveNow = useCallback', '  const finalizeDrawerClose = useCallback'),
     fragment('  const finalizeDrawerClose = useCallback', '  // Handle taps on the Light/Dark theme segmented control'),
     fragment('  const revealDrawerImmediately = useCallback', '  const showInteractiveAfterVisualFrame'),
-    fragment('  const handleClose = useCallback', '  useEffect(() => {\n    const unsubscribe = useUIState.subscribe'),
+    fragment('  const handleClose = useCallback', '  // Synchronizes JS refs + fallback timer'),
     fragment('  const snapClosedForNavigation = useCallback', '  const closeForNavigation'),
     fragment('  const resetDrawerForLifecycle = useCallback', '  useEffect(() => registerInteractionLifecycleHandler'),
   ].join('\n') + '\n({ reset: resetDrawerForLifecycle, close: handleClose, reopen: revealDrawerImmediately });';
@@ -49,25 +57,34 @@ test('an interrupted drawer close releases locks/overlays, and late completion c
   const controller = runInNewContext(ts.transpileModule(code, {
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
   }).outputText, {
-    useCallback: (callback: unknown) => callback, clearTimeout,
-    drawerAnimationGenerationRef: generation, animatedVisibleRef: visible, isClosingRef: closing,
+    useCallback: (callback: unknown) => callback, setTimeout, clearTimeout,
+    drawerAnimationGenerationRef: generation, drawerAnimGenShared, animatedVisibleRef: visible, isClosingRef: closing,
     translateX, isDrawerOpenShared, closedTranslateXRef, pendingAfterCloseRef: pendingAfterClose,
     cancelAnimation: () => { cancelAnimCalls++; },
     withTiming: (toValue: number, _cfg: unknown, callback?: (finished?: boolean) => void) => {
       if (callback) {
         callbacks.push(callback);
-        return translateX.value;
+        if (toValue !== 0) {
+          return translateX.value;
+        }
       }
       return toValue;
     },
     runOnJS: (fn: (...args: unknown[]) => void) => (...args: unknown[]) => fn(...args),
     ReanimatedEasing: { out: (value: unknown) => value, cubic: 0 },
+    DRAWER_MOTION_EASING: 0,
     cancelOpenCommitRef: ref(() => { cancellations++; }), interactiveGenerationRef: ref(0),
     containerRef: ref({ setNativeProps: (props: object) => Object.assign(native, props) }),
     setInteractive: (value: boolean) => { interactive = value; },
+    setSidebarOpen: (value: boolean) => { globalOpen = value; },
     invalidateSidebarOpenVisualWork() {}, navigationLockedRef: locked,
     navigationUnlockTimerRef: unlockTimer,
-    clearCloseFallbackTimer() {},
+    closeFallbackTimerRef,
+    clearOpenFallbackTimer() {},
+    clearCloseFallbackTimer,
+    markAndroidKeyboardGlidePaused() {},
+    clearAndroidKeyboardGlidePaused() {},
+    scheduleNextFrame: (fn: () => void) => { fn(); },
     pendingActiveRoutePathRef: ref<string | null>(null),
     pendingInterruptedTabCommitRef: ref<(() => void) | null>(null),
     setActiveRoutePath() {},
@@ -76,39 +93,44 @@ test('an interrupted drawer close releases locks/overlays, and late completion c
     invalidatePendingSidebarTabNavigation() {},
     onClose: () => { globalOpen = false; closeCalls++; },
     Keyboard: { dismiss() {} },
-    DRAWER_OPEN_ANIMATION_MS: 220, DRAWER_CLOSE_ANIMATION_MS: 180, SIDEBAR_RECONNECT_DEFER_MS: 100,
+    DRAWER_OPEN_ANIMATION_MS: 300, DRAWER_CLOSE_ANIMATION_MS: 260,
+    DRAWER_NAV_CLOSE_FALLBACK_BUFFER_MS: 80, SIDEBAR_RECONNECT_DEFER_MS: 100,
     quotesWsService: { deferReconnectForInteraction() {} },
   }) as { reset: (phase: 'suspend' | 'resume') => void; close: () => void; reopen: () => void };
 
-  controller.close();
-  assert.equal(closing.current, true);
-  assert.equal(isDrawerOpenShared.value, false);
-  assert.equal(interactive, true, 'React still owns an open drawer when the native callback is lost');
-  assert.equal(native.pointerEvents, 'none');
-  assert.equal(callbacks.length, 1);
+  try {
+    controller.close();
+    assert.equal(closing.current, true);
+    assert.equal(isDrawerOpenShared.value, false);
+    assert.equal(interactive, true, 'React still owns an open drawer when the native callback is lost');
+    assert.equal(native.pointerEvents, 'none');
+    assert.equal(callbacks.length, 1);
 
-  controller.reset('suspend');
-  assert.equal(closing.current, false); assert.equal(visible.current, false); assert.equal(locked.current, false);
-  assert.equal(globalOpen, false); assert.equal(interactive, false);
-  assert.equal(isDrawerOpenShared.value, false); assert.equal(pendingAfterClose.current, null);
-  assert.equal(native.pointerEvents, 'none'); assert.equal(translateX.value, -312);
-  assert.equal(cancellations, 1); assert.ok(cancelAnimCalls >= 2);
+    controller.reset('suspend');
+    assert.equal(closing.current, false); assert.equal(visible.current, false); assert.equal(locked.current, false);
+    assert.equal(globalOpen, false); assert.equal(interactive, false);
+    assert.equal(isDrawerOpenShared.value, false); assert.equal(pendingAfterClose.current, null);
+    assert.equal(native.pointerEvents, 'none'); assert.equal(translateX.value, -312);
+    assert.equal(cancellations, 1); assert.ok(cancelAnimCalls >= 2);
 
-  controller.reset('suspend');
-  assert.equal(cancellations, 1, 'pending open-commit cancellation runs once');
+    controller.reset('suspend');
+    assert.equal(cancellations, 1, 'pending open-commit cancellation runs once');
 
-  const beforeReopen = closeCalls;
-  controller.reopen();
-  assert.equal(visible.current, true);
-  assert.equal(isDrawerOpenShared.value, true);
-  assert.equal(translateX.value, 0);
+    const beforeReopen = closeCalls;
+    controller.reopen();
+    assert.equal(visible.current, true);
+    assert.equal(isDrawerOpenShared.value, true);
+    assert.equal(translateX.value, 0);
 
-  // Stale close completion callback fires after the drawer was reopened.
-  callbacks[0](true);
-  assert.equal(visible.current, true);
-  assert.equal(isDrawerOpenShared.value, true);
-  assert.equal(translateX.value, 0);
-  assert.equal(closeCalls, beforeReopen, 'late close completion cannot close the new menu');
+    // Stale close completion callback fires after the drawer was reopened.
+    callbacks[0](true);
+    assert.equal(visible.current, true);
+    assert.equal(isDrawerOpenShared.value, true);
+    assert.equal(translateX.value, 0);
+    assert.equal(closeCalls, beforeReopen, 'late close completion cannot close the new menu');
+  } finally {
+    clearCloseFallbackTimer();
+  }
 });
 
 // Checks that SidebarThemeSelector keeps optimistic pendingThemeMode active until appliedThemeMode catches up or changes externally

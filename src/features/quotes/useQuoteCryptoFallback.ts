@@ -49,6 +49,11 @@ export type UseQuoteCryptoFallbackParams = Readonly<{
   /** Authenticated session namespace for optional InstrumentMeta category lookup. */
   instrumentMetaNamespace: string;
   dismissedSymbols: ReadonlySet<string>;
+  /**
+   * Symbols the user explicitly added this session. They stay visible during
+   * crypto-only fallback instead of being silently hidden.
+   */
+  protectedSymbols?: readonly string[];
 }>;
 
 export type QuoteCryptoFallbackState = Readonly<{
@@ -128,6 +133,7 @@ export function useQuoteCryptoFallback({
   credentialScopeKey,
   instrumentMetaNamespace,
   dismissedSymbols,
+  protectedSymbols,
 }: UseQuoteCryptoFallbackParams): QuoteCryptoFallbackState {
   const isCrypto = useCallback(
     (symbol: string): boolean => {
@@ -199,6 +205,7 @@ export function useQuoteCryptoFallback({
 
   // Precompute watchlist partition, normalized keysets, and candidate pools once
   // per watchlist/candidate/dismissal change so throttled evaluations stay O(pool).
+  const protectedSymbolsKey = (protectedSymbols ?? []).join('\x1f');
   const precomputedFallbackContext = useMemo(
     () =>
       buildQuoteFallbackContext({
@@ -207,8 +214,11 @@ export function useQuoteCryptoFallback({
         dismissedSymbols,
         maxFallbackCryptoCount: DEFAULT_CRYPTO_FALLBACK_MAX_COUNT,
         isCrypto,
+        protectedSymbols,
       }),
-    [watchlistSymbols, fallbackCryptoCandidates, dismissedSymbols, isCrypto],
+    // protectedSymbolsKey changes exactly when the protected list changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [watchlistSymbols, fallbackCryptoCandidates, dismissedSymbols, isCrypto, protectedSymbolsKey],
   );
 
   const computeCurrentState = useCallback(
@@ -237,6 +247,7 @@ export function useQuoteCryptoFallback({
         maxFallbackCryptoCount: DEFAULT_CRYPTO_FALLBACK_MAX_COUNT,
         isCrypto,
         precomputedContext: precomputedFallbackContext,
+        protectedSymbols,
       });
 
       const subscriptionExtraFeedSymbols =
@@ -261,6 +272,7 @@ export function useQuoteCryptoFallback({
       fallbackCryptoFeedByDisplay,
       isCrypto,
       precomputedFallbackContext,
+      protectedSymbolsKey,
       sessionScopeKey,
       watchlistFeedByDisplay,
       watchlistSymbols,

@@ -1412,3 +1412,23 @@ for (const fileName of SOURCE_FILES_WITHOUT_RAW_PRESSABLE) {
     }
   });
 }
+
+test('computeProtectionImpact clamps implausible crypto contract sizes to 1 coin', () => {
+  // A generic backend default of 100 must never inflate a BTC estimate:
+  // 1000.00 move * 1 coin * 0.01 lots = $10, not $1000.
+  const result = mustImpact(computeProtectionImpact({
+    side: 'BUY',
+    role: 'TP',
+    targetPrice: 65000,
+    openPrice: 64000,
+    refPrice: 64000,
+    volume: 0.01,
+    digits: 2,
+    tickSize: null,
+    tickValue: null,
+    contractSize: 100000,
+    symbol: 'BTCUSD',
+  }));
+  approx(result.estAmount as number, 10);
+  assert.equal(result.estSign, '+');
+});

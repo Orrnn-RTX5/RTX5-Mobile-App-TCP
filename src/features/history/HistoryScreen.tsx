@@ -267,10 +267,6 @@ const getPlainHistoryItemLayout = (
   index,
 });
 
-// Minimum staleness window before a rapid tab-flip back to History triggers a fresh
-// 3-endpoint focus refetch when no local close/order/invalidation mutation occurred.
-const HISTORY_FOCUS_REFETCH_MIN_STALE_MS = 10_000;
-
 // How far the details card is pulled up under the balance card (see the note above).
 /**
  * The summary details card is the first thing in the FlatList header, so its top
@@ -905,13 +901,19 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   useEffect(() => {
     // Not visible: no need to prepare the sheet.
     if (!isScreenFocused) {
-      return;
+      return undefined;
     }
 
-    // Build the sheet ahead of time so opening it does not need extra work on the tap.
-    // Warm the shared history host with the Sort By config so open never pays
-    // first-measure cost on the press frame (same idea as chart ⋮ preload).
-    preloadHistoryActionSheet('history', historySortSheetConfig);
+    // Wait briefly so rapid tab sweeps across History never churn GlobalActionSheetHost,
+    // and never evict Chart's already-warm 167-view Drawing Tools sheet for this lightweight
+    // 6-row Sort sheet (which renders on demand in <3ms when the user taps Sort).
+    const timer = setTimeout(() => {
+      if (useUIState.getState().preloadedScopedActionSheets.chart) {
+        return;
+      }
+      preloadHistoryActionSheet('history', historySortSheetConfig);
+    }, 450);
+    return () => clearTimeout(timer);
   }, [historySortSheetConfig, isScreenFocused, preloadHistoryActionSheet]);
 
   // The trading account number, and whether the app is in the foreground.
@@ -1005,21 +1007,25 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     to: positionHistoryRange.to,
   });
 
-  // Staleness & mutation gate for focus refetches: skips redundant HTTP storms
-  // during rapid tab flips (< 10 s with no order/close/invalidation mutations), while always
-  // refreshing on initial load, foreground resume, error states, or post-trade visits.
+  // Staleness & mutation gate for focus refetches. `refetch()` bypasses
+  // TanStack Query's staleTime, so forcing it on every tab focus re-walked
+  // the multi-window history endpoint even when the cached data was still
+  // fresh. The gate now refetches only when a query is genuinely stale
+  // (invalidated by a close/trade event, or past its own staleTime — the
+  // history query's is the 5-minute safety net), when it never loaded, when
+  // it errored, or when local trade state changed since the last focus.
+  // Fresh data is served from cache and the normal poll/invalidation paths
+  // keep it current.
   const historyFocusRefetchGateRef = useRef<{
     lastRefetchedAt: number;
-    hadTabBlur: boolean;
     lastMutationToken: string;
-    shouldRefetch: (isForegroundResume: boolean) => boolean;
+    shouldRefetch: () => boolean;
   }>({
     lastRefetchedAt: 0,
-    hadTabBlur: false,
     lastMutationToken: '',
     shouldRefetch: () => true,
   });
-  historyFocusRefetchGateRef.current.shouldRefetch = (isForegroundResume: boolean) => {
+  historyFocusRefetchGateRef.current.shouldRefetch = () => {
     const gate = historyFocusRefetchGateRef.current;
     const now = Date.now();
     const posState = usePositionsState.getState();
@@ -1028,36 +1034,24 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
       positionsUpdatedAt > 0 &&
       dealsUpdatedAt > 0 &&
       (!ordersTabActive || ordersUpdatedAt > 0);
-    const freshestAnchor = Math.max(
-      gate.lastRefetchedAt,
-      allQueriesTimestamped
-        ? (ordersTabActive
-          ? Math.min(positionsUpdatedAt, dealsUpdatedAt, ordersUpdatedAt)
-          : Math.min(positionsUpdatedAt, dealsUpdatedAt))
-        : 0,
-    );
-    const withinStaleWindow =
-      freshestAnchor > 0 && now - freshestAnchor < HISTORY_FOCUS_REFETCH_MIN_STALE_MS;
     const mutationOccurred =
       gate.lastMutationToken !== '' && gate.lastMutationToken !== mutationToken;
+    const anyStale =
+      positionsStale ||
+      dealsStale ||
+      (ordersTabActive && ordersStale);
 
     const shouldRefetch =
-      isForegroundResume ||
-      !gate.hadTabBlur ||
-      freshestAnchor === 0 ||
+      !allQueriesTimestamped ||
       mutationOccurred ||
       positionsError ||
       dealsError ||
       (ordersTabActive && ordersError) ||
-      positionsStale ||
-      dealsStale ||
-      (ordersTabActive && ordersStale) ||
-      !withinStaleWindow;
+      anyStale;
 
     if (shouldRefetch) {
       gate.lastRefetchedAt = now;
       gate.lastMutationToken = mutationToken;
-      gate.hadTabBlur = false;
     }
     return shouldRefetch;
   };
@@ -1070,21 +1064,14 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // Chart, etc.) appear in the list without waiting for the polling interval.
   const wasFocusedRef = useRef(historyDataActive);
   useEffect(() => {
-    if (!isScreenFocused && typeof historyFocusRefetchGateRef !== 'undefined') {
-      historyFocusRefetchGateRef.current.hadTabBlur = true;
-    }
-
-    // The user just came (back) to History: reload active lists at once, so trades closed on
-    // other screens show up without waiting for the next automatic refresh, skipping redundant
-    // rapid tab-bounce refetches inside the 10 s staleness window when no mutations occurred.
+    // The user just came (back) to History: reload active lists only when
+    // they are stale/errored/never-loaded or local trade state changed
+    // (see the gate above). Fresh cached data within staleTime is served
+    // as-is instead of forcing a bypass-staleTime refetch storm. Trades
+    // closed on other screens invalidate these queries, which flips them
+    // stale and passes the gate.
     if (historyDataActive && !wasFocusedRef.current) {
-      const isForegroundResume =
-        typeof historyFocusRefetchGateRef === 'undefined' ||
-        !historyFocusRefetchGateRef.current.hadTabBlur;
-      const shouldRefetch =
-        typeof historyFocusRefetchGateRef === 'undefined' ||
-        historyFocusRefetchGateRef.current.shouldRefetch(isForegroundResume);
-      if (shouldRefetch) {
+      if (historyFocusRefetchGateRef.current.shouldRefetch()) {
         refetchPositionHistory();
         refetchDeals();
         if (typeof ordersTabActive === 'undefined' || ordersTabActive) {
@@ -1673,14 +1660,11 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     shouldConserveDeviceMemory,
   );
   const lowMemoryListThrottling = conserveMemory;
-  // Keep iOS virtualized list window & initial render count constant across tab switches on
-  // high-RAM devices, while tightening windowSize/batching on low-RAM iOS and Android devices.
-  const listInitialNumToRender = Platform.OS === 'ios'
-    ? viewportConfig.initialRenderCount
-    : (isScreenFocused ? viewportConfig.initialRenderCount : 3);
-  const listWindowSize = Platform.OS === 'ios'
-    ? 5
-    : (isScreenFocused ? 4 : 2);
+  // Keep virtualized list window & initial render count constant across tab switches on
+  // high-RAM devices (both iOS and Android) so rapid tab sweeps never shrink/regrow History
+  // FlatList cells, while tightening windowSize/batching on memory-conserving devices.
+  const listInitialNumToRender = viewportConfig.initialRenderCount;
+  const listWindowSize = Platform.OS === 'ios' ? 5 : 4;
   const effectiveListInitialNumToRender = lowMemoryListThrottling
     ? (isScreenFocused ? Math.min(viewportConfig.initialRenderCount, 8) : 3)
     : listInitialNumToRender;
@@ -1862,7 +1846,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
           maxToRenderPerBatch={lowMemoryListThrottling ? 4 : (Platform.OS === 'ios' ? 6 : 8)}
           updateCellsBatchingPeriod={lowMemoryListThrottling ? 50 : (Platform.OS === 'ios' ? 32 : 16)}
           windowSize={effectiveListWindowSize}
-          removeClippedSubviews={Platform.OS === 'android' && useUniformHistoryRowLayout}
+          removeClippedSubviews={false}
           onEndReached={handleLoadMoreHistory}
           onEndReachedThreshold={0.45}
           {...iosScrollPauseHandlers}

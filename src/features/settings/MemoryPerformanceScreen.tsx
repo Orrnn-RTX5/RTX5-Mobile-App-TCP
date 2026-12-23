@@ -524,27 +524,35 @@ export function MemoryPerformanceScreen() {
       startLiveLoopIfEligible();
     };
 
-    if (!hasSnapshotRef.current) {
-      if (Platform.OS === 'ios') {
-        // Defer past UIKit's `ios_from_right` push animation using RN 0.88-safe timers + rAF.
+    const schedulePostTransition = (task: () => void) => {
+      if (Platform.OS === 'ios' || Platform.OS === 'android') {
+        // Defer past UIKit's `ios_from_right` and Android's ScreenStackFragment push
+        // animations using RN 0.88-safe timers + rAF so native memory/ROM probes never
+        // stall Frame 0 of the Settings transition.
         fallbackTimer = setTimeout(() => {
           fallbackTimer = null;
-          if (cancelled || initialTriggered) return;
+          if (cancelled) return;
           if (typeof requestAnimationFrame === 'function') {
             rafId = requestAnimationFrame(() => {
               rafId = null;
-              runInitialAndStartLoop();
+              if (!cancelled) task();
             });
           } else {
-            runInitialAndStartLoop();
+            task();
           }
         }, POST_TRANSITION_SAMPLE_FALLBACK_MS);
       } else {
-        runInitialAndStartLoop();
+        task();
       }
+    };
+
+    if (!hasSnapshotRef.current) {
+      schedulePostTransition(runInitialAndStartLoop);
     } else if (isLivePolling && isAppActive) {
-      void collectLiveTick();
-      startLiveLoopIfEligible();
+      schedulePostTransition(() => {
+        void collectLiveTick();
+        startLiveLoopIfEligible();
+      });
     } else if (pollIntervalRef.current) {
       clearInterval(pollIntervalRef.current);
       pollIntervalRef.current = null;

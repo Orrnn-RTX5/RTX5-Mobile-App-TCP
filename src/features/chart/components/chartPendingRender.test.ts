@@ -176,7 +176,7 @@ test('chart SL/TP trade sheet omits LiveOrderTickExecutionGraph and avoids dupli
   assert.match(nativeChartSource, /chartTradeSheetScrollRef\.current\?\.scrollToEnd\(\{ animated \}\)/);
   assert.match(nativeChartSource, /keyboardWillChangeFrame/);
   assert.match(nativeChartSource, /onCommentContentSizeChange: scrollChartTradeCommentIntoView/);
-  assert.match(tradeFeatureSource, /removeClippedSubviews=\{Platform\.OS === 'android' && !sheet\.chartTradeCommentFocused\}/);
+  assert.match(tradeFeatureSource, /removeClippedSubviews=\{false\}/);
   assert.match(tradeFeatureSource, /onContentSizeChange=\{\(\) => \{\s*if \(sheet\.chartTradeCommentFocused\) \{\s*handlers\.onCommentContentSizeChange\?\.\(\);/);
   assert.match(tradeFeatureSource, /accessibilityLabel=\{t\('Apply comment'\)\}\s*onPress=\{handlers\.onSubmitComment\}/);
 });

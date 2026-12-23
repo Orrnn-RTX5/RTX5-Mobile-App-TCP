@@ -14,8 +14,24 @@ import type { EdgeInsets } from 'react-native-safe-area-context';
 import type { ThemeColors } from '../../ui/theme/useTheme';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
+const DEMO_ACCOUNT_STYLES_CACHE = new Map<string, ReturnType<typeof buildDemoAccountStyles>>();
+const MAX_DEMO_ACCOUNT_STYLES_CACHE = 4;
+
 /** Preserve the previous Demo Account screen's chrome, fields and blue action. */
 export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: number, fontScale: number, keyboardVisible = false) {
+  const key = `${isDark ? 'd' : 'l'}|${T.bg}|${insets.top}|${insets.bottom}|${insets.left}|${insets.right}|${Math.round(width)}|${fontScale.toFixed(2)}|${keyboardVisible ? 1 : 0}`;
+  const cached = DEMO_ACCOUNT_STYLES_CACHE.get(key);
+  if (cached) return cached;
+  const built = buildDemoAccountStyles(T, isDark, insets, width, fontScale, keyboardVisible);
+  if (DEMO_ACCOUNT_STYLES_CACHE.size >= MAX_DEMO_ACCOUNT_STYLES_CACHE) {
+    const oldestKey = DEMO_ACCOUNT_STYLES_CACHE.keys().next().value;
+    if (oldestKey !== undefined) DEMO_ACCOUNT_STYLES_CACHE.delete(oldestKey);
+  }
+  DEMO_ACCOUNT_STYLES_CACHE.set(key, built);
+  return built;
+}
+
+function buildDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: number, fontScale: number, keyboardVisible = false) {
   // Derive light/dark surface tokens, extra scroll clearance while the keyboard
   // is open, and whether narrow screens or large fonts should stack paired fields.
   const pageBg = isDark ? T.bg : '#F2F4F8';
@@ -299,11 +315,9 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       borderRadius: 8,
       marginTop: 0,
       overflow: 'hidden',
-      shadowColor: primaryBlue,
-      shadowOpacity: 0.28,
-      shadowRadius: 14,
-      shadowOffset: { width: 0, height: 8 },
-      elevation: 6,
+      shadowOpacity: 0,
+      shadowRadius: 0,
+      elevation: 0,
     },
 
     registerGradient: {

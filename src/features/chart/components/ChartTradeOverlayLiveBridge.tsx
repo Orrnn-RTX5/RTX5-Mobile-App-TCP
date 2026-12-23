@@ -22,6 +22,10 @@ import {
   registerInteractionLifecycleHandler,
 } from '../../../utils/interactionLifecycle';
 import { isIosScrollPaused, subscribeIosScrollPause } from '../../../utils/iosScrollPauseState';
+import {
+  deferUntilAndroidKeyboardGlideSettled,
+  isAndroidKeyboardGlidePaused,
+} from '../../../ui/components/androidKeyboardGlideState';
 import { normalizeChartOverlaySymbol } from '../chartOverlays/symbolUtils';
 
 // Smooth live P/L push cadence: caps WebView injectJavaScript frequency (~15Hz) so high-rate
@@ -89,6 +93,36 @@ export const ChartTradeOverlayLiveBridge = React.memo(
     activeRef.current = active;
     const onQuoteRef = useRef(onQuote);
     onQuoteRef.current = onQuote;
+    const flushAfterGlideRef = useRef<(() => void) | null>(null);
+    if (flushAfterGlideRef.current === null) {
+      flushAfterGlideRef.current = () => {
+        if (!activeRef.current || !pendingQuoteRef.current) return;
+        if (!interactionLifecycle.isActive() || isAndroidKeyboardGlidePaused()) return;
+        if (Platform.OS === 'ios' && isIosScrollPaused()) return;
+        if (pendingTimerRef.current !== null) {
+          clearTimeout(pendingTimerRef.current);
+          pendingTimerRef.current = null;
+        }
+        if (pendingRafRef.current !== null) {
+          return;
+        }
+        const flushQueuedAfterGlide = () => {
+          pendingRafRef.current = null;
+          if (!activeRef.current || !interactionLifecycle.isActive() || isAndroidKeyboardGlidePaused()) return;
+          if (Platform.OS === 'ios' && isIosScrollPaused()) return;
+          const queued = pendingQuoteRef.current;
+          pendingQuoteRef.current = null;
+          if (!queued) return;
+          lastDeliveredAtRef.current = Date.now();
+          onQuoteRef.current(queued);
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          pendingRafRef.current = requestAnimationFrame(flushQueuedAfterGlide);
+        } else {
+          flushQueuedAfterGlide();
+        }
+      };
+    }
 
     // Clean up any queued trailing-edge delivery on unmount or deactivation.
     useEffect(() => {
@@ -120,6 +154,12 @@ export const ChartTradeOverlayLiveBridge = React.memo(
         const flushAfterScroll = () => {
           pendingRafRef.current = null;
           if (!activeRef.current || !interactionLifecycle.isActive() || isIosScrollPaused()) return;
+          if (isAndroidKeyboardGlidePaused()) {
+            if (flushAfterGlideRef.current) {
+              deferUntilAndroidKeyboardGlideSettled(flushAfterGlideRef.current);
+            }
+            return;
+          }
           const queued = pendingQuoteRef.current;
           pendingQuoteRef.current = null;
           if (!queued) return;
@@ -152,6 +192,12 @@ export const ChartTradeOverlayLiveBridge = React.memo(
           pendingRafRef.current = null;
           if (!activeRef.current || !interactionLifecycle.isActive()) return;
           if (Platform.OS === 'ios' && isIosScrollPaused()) return;
+          if (isAndroidKeyboardGlidePaused()) {
+            if (flushAfterGlideRef.current) {
+              deferUntilAndroidKeyboardGlideSettled(flushAfterGlideRef.current);
+            }
+            return;
+          }
           const queued = pendingQuoteRef.current;
           pendingQuoteRef.current = null;
           if (!queued) return;
@@ -208,8 +254,15 @@ export const ChartTradeOverlayLiveBridge = React.memo(
         (!hasUsableBid && !hasUsableAsk)
       ) {
         if (active && backendPnlSignature) {
-          if (!interactionLifecycle.isActive() || (Platform.OS === 'ios' && isIosScrollPaused())) {
+          if (
+            !interactionLifecycle.isActive() ||
+            isAndroidKeyboardGlidePaused() ||
+            (Platform.OS === 'ios' && isIosScrollPaused())
+          ) {
             pendingQuoteRef.current = liveQuote ?? {};
+            if (isAndroidKeyboardGlidePaused() && flushAfterGlideRef.current) {
+              deferUntilAndroidKeyboardGlideSettled(flushAfterGlideRef.current);
+            }
             return;
           }
           lastDeliveredAtRef.current = Date.now();
@@ -225,10 +278,17 @@ export const ChartTradeOverlayLiveBridge = React.memo(
       }
 
       // Defer bridge pushes while the interaction lifecycle is transiently suspended
-      // (backgrounded/blurred) or while an iOS scroll/momentum pause is active; the
-      // resume / scroll-settle listeners above flush the latest quote immediately.
-      if (!interactionLifecycle.isActive() || (Platform.OS === 'ios' && isIosScrollPaused())) {
+      // (backgrounded/blurred), while an iOS scroll/momentum pause is active, or during
+      // a drawer/keyboard glide; the settle listeners above flush the latest quote immediately.
+      if (
+        !interactionLifecycle.isActive() ||
+        isAndroidKeyboardGlidePaused() ||
+        (Platform.OS === 'ios' && isIosScrollPaused())
+      ) {
         pendingQuoteRef.current = liveQuote;
+        if (isAndroidKeyboardGlidePaused() && flushAfterGlideRef.current) {
+          deferUntilAndroidKeyboardGlideSettled(flushAfterGlideRef.current);
+        }
         return;
       }
 
@@ -263,6 +323,12 @@ export const ChartTradeOverlayLiveBridge = React.memo(
           pendingRafRef.current = null;
           if (!activeRef.current || !interactionLifecycle.isActive()) return;
           if (Platform.OS === 'ios' && isIosScrollPaused()) return;
+          if (isAndroidKeyboardGlidePaused()) {
+            if (flushAfterGlideRef.current) {
+              deferUntilAndroidKeyboardGlideSettled(flushAfterGlideRef.current);
+            }
+            return;
+          }
           const queued = pendingQuoteRef.current;
           pendingQuoteRef.current = null;
           if (!queued) return;

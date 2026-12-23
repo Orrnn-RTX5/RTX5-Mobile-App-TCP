@@ -77,6 +77,7 @@ import {
 import { CountryBadge, ImpactSignalBars } from './subComponents';
 import { makeEconomicCalendarStyles, type EconomicCalendarStyles } from './styles';
 import { useNextFrameValue } from '../../../hooks/useNextFrameValue';
+import { useDeferredActiveFlag } from '../../../hooks/useDeferredActiveFlag';
 import { useAppForeground } from '../../../hooks/useAppForeground';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { runImmediateAction } from '../../../utils/actionLatency';
@@ -976,11 +977,17 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   );
 });
 
-// Route wrapper that reads navigation focus and defers it by 1 frame so the
-// transition completes before heavier focus effects fire.
+// Route wrapper that lets the native push transition settle before kicking off
+// live HTTP refresh and full-list expansion (header + cached rows still paint on Frame 0).
+const ECON_CALENDAR_FOCUS_TRANSITION_DELAY_MS = 260;
+
 export function EconomicCalendarScreen() {
   const isScreenFocused = useIsFocused();
-  const deferredScreenFocused = useNextFrameValue(isScreenFocused);
+  const transitionReady = useDeferredActiveFlag(
+    isScreenFocused,
+    Platform.OS === 'ios' || Platform.OS === 'android' ? ECON_CALENDAR_FOCUS_TRANSITION_DELAY_MS : 0,
+  );
+  const deferredScreenFocused = useNextFrameValue(transitionReady);
   return <EconomicCalendarScreenInner isScreenFocused={deferredScreenFocused} />;
 }
 
@@ -1091,9 +1098,7 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
             ) : (
               <Text style={styles.timeText} numberOfLines={1}>{event.time}</Text>
             )}
-            <Text style={styles.subDot}>·</Text>
             <Text style={styles.currencyCodeText} numberOfLines={1}>{event.currency}</Text>
-            <Text style={styles.subDot}>·</Text>
             <View style={styles.impactGroup}>
               <ImpactSignalBars
                 impact={event.impact}
@@ -1110,7 +1115,7 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
               ) : null}
             </View>
             {event.period ? (
-              <Text style={styles.periodInline} numberOfLines={1}>· {event.period}</Text>
+              <Text style={styles.periodInline} numberOfLines={1}>{event.period}</Text>
             ) : null}
             {!isPureHoliday && forecastDiff ? (
               <View style={[styles.statusChip, { backgroundColor: forecastDiff.color + '18' }]}>

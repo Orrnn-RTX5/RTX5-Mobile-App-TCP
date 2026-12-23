@@ -190,3 +190,33 @@ test('every shared menu opener advances its request while dismissals preserve it
     assert.equal(useUIState.getState().actionSheetOpenRevision, before + 1);
   }
 });
+
+// Verify that `hideActionSheet()` is a strict referential no-op (zero Zustand listener notifications)
+// when no sheet is open and only a preloaded scoped sheet is warm (e.g., opening the sidebar from
+// History, Settings, Trade, or Chart).
+test('hideActionSheet preserves preloaded actionSheetScope with zero store notifications when no sheet is open', () => {
+  useUIState.getState().preloadScopedActionSheet('history', {
+    title: 'History Filter',
+    instantOpen: true,
+    actions: [{ label: 'Today' }],
+  });
+
+  const before = useUIState.getState();
+  assert.equal(before.actionSheetScope, 'history');
+  assert.equal(before.scopedActionSheets.history, null);
+
+  let notifications = 0;
+  const unsubscribe = useUIState.subscribe(() => {
+    notifications += 1;
+  });
+
+  try {
+    useUIState.getState().hideActionSheet();
+    const after = useUIState.getState();
+    assert.strictEqual(after, before, 'hideActionSheet must return the exact same state when nothing is open');
+    assert.equal(after.actionSheetScope, 'history');
+    assert.equal(notifications, 0, 'opening the sidebar must not wake ActionSheet subscribers');
+  } finally {
+    unsubscribe();
+  }
+});

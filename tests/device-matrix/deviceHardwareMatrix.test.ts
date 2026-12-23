@@ -103,6 +103,47 @@ test('Samsung Galaxy M56 5G (1080x2340, 2.625/2.8125 DPR, 120Hz, One UI 7 / API 
     /level\s*>=\s*android\.content\.ComponentCallbacks2\.TRIM_MEMORY_RUNNING_LOW\s*&&\s*\r?\n?\s*level\s*!=\s*android\.content\.ComponentCallbacks2\.TRIM_MEMORY_UI_HIDDEN/,
   );
   assert.match(bridgePlugin, /lastActivityStoppedAtMs/);
+
+  // 5b. v8 hardening: JS emitJsMemoryWarning() is rate-limited to once per
+  //     15s (elapsedRealtime + AtomicLong CAS) and fires only at
+  //     RUNNING_CRITICAL (15) / COMPLETE (80) — never RUNNING_LOW (10) or
+  //     BACKGROUND (40) — while the Go trim block above it is unchanged.
+  for (const [label, source] of [
+    ['withRtx5BinaryTcpBridge.js', bridgePlugin],
+    [
+      'MainApplication.kt',
+      readSource('android/app/src/main/java/com/rtx5/app/MainApplication.kt'),
+    ],
+  ] as const) {
+    assert.match(source, /rtx5-binary-tcp-bridge-v8/, `${label} must carry the v8 marker`);
+    assert.match(source, /private val lastJsMemoryWarningAtMs = java\.util\.concurrent\.atomic\.AtomicLong\(0L\)/, `${label} must hold the atomic emit timestamp`);
+    const emitStart = source.indexOf('private fun emitJsMemoryWarning()');
+    const emitEnd = source.indexOf('override fun onTrimMemory(level: Int)', emitStart);
+    assert.ok(emitStart >= 0 && emitEnd > emitStart, `${label} must define emitJsMemoryWarning before onTrimMemory`);
+    const emitBlock = source.slice(emitStart, emitEnd);
+    assert.match(emitBlock, /android\.os\.SystemClock\.elapsedRealtime\(\)/, `${label} rate limit must use elapsedRealtime`);
+    assert.match(emitBlock, /nowMs - lastEmitMs < 15_000L/, `${label} must rate-limit emits to one per 15_000L ms`);
+    assert.match(emitBlock, /lastJsMemoryWarningAtMs\.compareAndSet\(lastEmitMs, nowMs\)/, `${label} must stamp the emit atomically`);
+
+    const trimStart = source.indexOf('override fun onTrimMemory(level: Int)');
+    const lowMemStart = source.indexOf('override fun onLowMemory()', trimStart);
+    assert.ok(trimStart >= 0 && lowMemStart > trimStart, `${label} must define onTrimMemory before onLowMemory`);
+    const trimBlock = source.slice(trimStart, lowMemStart);
+    // Go trim on the background executor still runs from RUNNING_LOW up.
+    assert.match(
+      trimBlock,
+      /level >= android\.content\.ComponentCallbacks2\.TRIM_MEMORY_RUNNING_LOW/,
+      `${label} Go trim gate must stay at RUNNING_LOW`,
+    );
+    const pressureStart = trimBlock.indexOf('val isTrueMemoryPressure =');
+    assert.ok(pressureStart >= 0, `${label} must keep the isTrueMemoryPressure gate`);
+    const pressureBlock = trimBlock.slice(pressureStart);
+    assert.match(pressureBlock, /level == android\.content\.ComponentCallbacks2\.TRIM_MEMORY_RUNNING_CRITICAL/, `${label} must emit at RUNNING_CRITICAL (15)`);
+    assert.match(pressureBlock, /level == android\.content\.ComponentCallbacks2\.TRIM_MEMORY_COMPLETE/, `${label} must emit at COMPLETE (80)`);
+    assert.doesNotMatch(pressureBlock, /TRIM_MEMORY_RUNNING_LOW/, `${label} must NOT emit JS warning at RUNNING_LOW (10)`);
+    assert.doesNotMatch(pressureBlock, /TRIM_MEMORY_BACKGROUND/, `${label} must NOT emit JS warning at BACKGROUND (40)`);
+    assert.match(pressureBlock, /emitJsMemoryWarning\(\)/, `${label} true-pressure gate must call emitJsMemoryWarning`);
+  }
 });
 
 test('Legacy Android WebView (API 24-29 / Chrome 51-86) syntax and API safety', () => {
@@ -175,15 +216,15 @@ test('iOS 16.4-27 home-button landscape tab bar, landscape choice-sheet insets &
   assert.equal(bootFallback.top, 59);
 });
 
-test('Low-RAM (<=4.25 GB Android & iOS) quote flush 50ms cadence & zero-allocation canonical tick normalizer', () => {
-  // Real runtime check: 50ms (~20Hz) under memory conservation vs 33ms (~30Hz) on high-RAM devices
-  assert.equal(resolveNativeQuoteFlushIntervalMs(false, true), 50);
-  assert.equal(resolveNativeQuoteFlushIntervalMs(true, true), 50);
+test('Low-RAM (<=4.25 GB Android & iOS) quote flush 120ms cadence & zero-allocation canonical tick normalizer', () => {
+  // Real runtime check: 120ms under memory conservation vs 33ms (~30Hz) on high-RAM devices
+  assert.equal(resolveNativeQuoteFlushIntervalMs(false, true), 120);
+  assert.equal(resolveNativeQuoteFlushIntervalMs(true, true), 120);
   assert.equal(resolveNativeQuoteFlushIntervalMs(false, false), 33);
   assert.equal(resolveNativeQuoteFlushIntervalMs(true, false), 33);
 
   const flushPipelineSrc = readSource('src/api/ws/quotesSocket/flushPipeline.ts');
-  assert.match(flushPipelineSrc, /const\s+LOW_MEMORY_QUOTE_STORE_FLUSH_INTERVAL_MS\s*=\s*50\b/);
+  assert.match(flushPipelineSrc, /const\s+LOW_MEMORY_QUOTE_STORE_FLUSH_INTERVAL_MS\s*=\s*120\b/);
   assert.match(flushPipelineSrc, /shouldConserveDeviceMemory\s*\(\s*\)/);
   assert.match(
     flushPipelineSrc,
@@ -336,9 +377,10 @@ test('Chart WebView memory probe coalescing, payload eviction release, BG ANR gu
   assert.match(soundSrc.slice(memWarnIdx, memWarnIdx + 700), /pendingProcessRecoveryRef\.current\s*=\s*false/);
   const bgConserveIdx = soundSrc.indexOf("nextState === 'background' && shouldConserveDeviceMemory()");
   assert.ok(bgConserveIdx >= 0);
-  const bgConserveSlice = soundSrc.slice(bgConserveIdx, bgConserveIdx + 1400);
+  const bgConserveSlice = soundSrc.slice(bgConserveIdx, bgConserveIdx + 2800);
   assert.match(bgConserveSlice, /Platform\.OS\s*===\s*['"]ios['"][\s\S]{0,260}pendingIdleUnmountRef\.current\s*=\s*true/);
-  assert.match(bgConserveSlice, /if\s*\(\s*pendingIdleUnmountRef\.current\s*\)[\s\S]{0,260}setMounted\(false\)/);
+  assert.match(bgConserveSlice, /Platform\.OS\s*===\s*['"]android['"][\s\S]{0,260}androidAudioStaleRef\.current\s*=\s*true/);
+  assert.match(bgConserveSlice, /if\s*\(\s*pendingIdleUnmountRef\.current\s*\)[\s\S]{0,420}setMounted\(false\)/);
 });
 
 test('Security hardening: 2FA OTP, BiometricLockGate curtain/BackHandler, SecuritySettings, Mailbox namespace & Company HTTPS/non-IP', () => {

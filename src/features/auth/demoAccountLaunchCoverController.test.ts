@@ -129,7 +129,8 @@ test('the cover is a display-only copy that is cheap to reveal and never left be
   // or hidden native Modals, while still releasing any active launch covers onShow.
   assert.doesNotMatch(host, /<DemoAccountLaunchCover\b/);
   assert.match(host, /if \(!guestModalOpen\) \{\s*return null;\s*\}/);
-  assert.match(host, /onShow=\{releaseLaunchCoversAfterPresented\}/);
+  assert.match(host, /onShow=\{handleModalShow\}/);
+  assert.match(host, /const handleModalShow = useCallback\(\(\) => \{\s*releaseLaunchCoversAfterPresented\(\);/);
   assert.match(host, /function releaseLaunchCoversAfterPresented\(\) \{\s*releaseDemoAccountLaunchCoverAfterPresented\(\);/);
 
   // The preview takes no input and does no hidden work.

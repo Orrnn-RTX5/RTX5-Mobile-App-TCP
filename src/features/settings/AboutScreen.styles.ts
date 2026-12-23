@@ -13,9 +13,11 @@
 // from `makeAboutStyles(isDark)`.
 // =============================================================================
 
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import { GDark, GLight } from '../../ui/theme/glass';
-import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, TABULAR_NUMS } from '../../ui/theme/typography';
+
+const CARD_CURVE = Platform?.OS === 'ios' ? ({ borderCurve: 'continuous' } as const) : {};
 
 // Accent icon colors reused directly by AboutScreen components.
 export const ABOUT_STAR = '#F5B400';
@@ -29,24 +31,32 @@ function buildAboutStyles(isDark = false) {
     surface: isDark ? GDark.glass2 : '#FFFFFF',
     surfaceAlt: isDark ? GDark.bg : '#F2F4F8',
     surfaceRecessed: isDark ? '#151515' : '#F7F8FA',
+    logoBg: isDark ? '#131418' : '#F3F5F9',
+    logoBorder: isDark ? 'rgba(255,255,255,0.11)' : 'rgba(15,23,42,0.08)',
     iconSurface: isDark ? 'rgba(255,255,255,0.06)' : '#F3F4F6',
+    chipBg: isDark ? 'rgba(255,255,255,0.06)' : '#F1F5F9',
     pressed: isDark ? GDark.glass3 : '#F4F4F5',
-    pressedSoft: isDark ? GDark.glass3 : '#F2F6FF',
-    activeSoft: isDark ? 'rgba(52,125,255,0.16)' : '#EEF8FF',
-    disabled: isDark ? '#1A1A1A' : '#E5E7EB',
+    pressedSoft: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.03)',
+    activeSoft: isDark ? 'rgba(52,125,255,0.14)' : 'rgba(37,99,235,0.08)',
+    disabled: isDark ? 'rgba(255,255,255,0.06)' : '#E2E8F0',
     text: isDark ? GDark.text : '#050505',
-    textStrong: isDark ? GDark.text : '#101828',
-    textSoft: isDark ? GDark.textSub : '#344054',
-    textMuted: isDark ? GDark.textMuted : '#667085',
-    textDim: isDark ? GDark.textDimmed : '#98A2B3',
+    textStrong: isDark ? GDark.text : '#0F172A',
+    textSoft: isDark ? GDark.textSub : '#334155',
+    textMuted: isDark ? GDark.textMuted : '#64748B',
+    textDim: isDark ? GDark.textDimmed : '#94A3B8',
     appName: isDark ? GDark.textSub : '#4A4A4A',
     border: isDark ? GDark.border : '#E4E7EC',
-    borderSoft: isDark ? GDark.borderSubtle : '#EEF2F7',
-    borderStrong: isDark ? 'rgba(96,165,250,0.38)' : '#93C5FD',
-    accent: isDark ? '#60A5FA' : '#0A6EEB',
-    badgeGoldBg: isDark ? 'rgba(230,165,26,0.14)' : '#FEF3C7',
-    badgeGoldBorder: isDark ? 'rgba(230,165,26,0.30)' : '#FDE68A',
-    badgeGoldText: isDark ? '#FBBF24' : '#B45309',
+    borderSoft: isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.07)',
+    inputBorder: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.12)',
+    borderStrong: isDark ? 'rgba(96,165,250,0.45)' : '#2563EB',
+    accent: isDark ? '#347DFF' : '#2563EB',
+    accentGlyph: isDark ? '#60A5FA' : '#2563EB',
+    accentBorder: isDark ? 'rgba(91,155,255,0.28)' : 'rgba(37,99,235,0.22)',
+    destructive: isDark ? '#DC2626' : '#E11D48',
+    dangerTileBg: isDark ? 'rgba(244,63,94,0.13)' : 'rgba(225,29,72,0.08)',
+    dangerTileBorder: isDark ? 'rgba(251,113,133,0.28)' : 'rgba(225,29,72,0.20)',
+    dangerText: isDark ? '#FB7185' : '#BE123C',
+    dangerRowBg: isDark ? 'rgba(239,68,68,0.07)' : 'rgba(239,68,68,0.04)',
     shadow: isDark ? '#000000' : '#0F172A',
   };
 
@@ -166,31 +176,29 @@ function buildAboutStyles(isDark = false) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingHorizontal: 16,
-      paddingBottom: 12,
+      paddingHorizontal: 12,
+      paddingBottom: 10,
       backgroundColor: palette.screen,
       borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: palette.border,
+      borderBottomColor: palette.borderSoft,
     },
 
-    contactHeaderLeft: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      flex: 1,
-      minWidth: 0,
-      paddingRight: 10,
+    contactHeaderSide: {
+      width: 40,
+      alignItems: 'flex-start',
+      justifyContent: 'center',
     },
 
     contactBackButton: {
       width: 38,
       height: 38,
-      borderRadius: 11,
-      backgroundColor: palette.iconSurface,
-      borderWidth: 1,
-      borderColor: palette.borderSoft,
+      borderRadius: 19,
       alignItems: 'center',
       justifyContent: 'center',
-      marginRight: 12,
+    },
+
+    contactBackButtonPressed: {
+      backgroundColor: palette.pressedSoft,
     },
 
     contactPageTitle: {
@@ -200,27 +208,8 @@ function buildAboutStyles(isDark = false) {
       fontSize: FONT_SIZE.title,
       lineHeight: 24,
       fontWeight: FONT_WEIGHT.uiSemibold,
-      letterSpacing: -0.2,
-    },
-
-    contactHeaderBadge: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      paddingHorizontal: 9,
-      paddingVertical: 4,
-      borderRadius: 999,
-      backgroundColor: palette.activeSoft,
-      borderWidth: 1,
-      borderColor: palette.borderStrong,
-    },
-
-    contactHeaderBadgeText: {
-      color: palette.accent,
-      fontSize: FONT_SIZE.micro,
-      lineHeight: 13,
-      fontWeight: FONT_WEIGHT.medium,
-      letterSpacing: 0.5,
+      letterSpacing: -0.3,
+      textAlign: 'center',
     },
 
     // ── Contact form scrollable body wrapper ─────────────────────────────────
@@ -240,42 +229,50 @@ function buildAboutStyles(isDark = false) {
     },
 
     contactFormContent: {
-      paddingHorizontal: 16,
-      paddingTop: 14,
-      paddingBottom: 24,
+      width: '100%',
+      maxWidth: 620,
+      alignSelf: 'center',
+      paddingHorizontal: 13,
+      paddingTop: 11,
+      paddingBottom: 22,
+      gap: 11,
     },
 
-    // ── Hero summary card at the top of the Contact / Deletion form ──────────
+    // ── Executive hero card + compact 2x2 hairline request context grid ──────
     contactHeroCard: {
-      padding: 16,
-      borderRadius: 16,
+      padding: 14,
+      borderRadius: 18,
       backgroundColor: palette.surface,
       borderWidth: 1,
-      borderColor: palette.border,
-      marginBottom: 16,
+      borderColor: palette.borderSoft,
+      ...CARD_CURVE,
     },
 
     contactHeroTopRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 13,
+      gap: 14,
     },
 
-    contactHeroLogoWrap: {
-      width: 54,
-      height: 54,
+    contactHeroIconTile: {
+      width: 46,
+      height: 46,
       borderRadius: 14,
-      backgroundColor: '#2D2C31',
       borderWidth: 1,
-      borderColor: 'rgba(255,255,255,0.12)',
       alignItems: 'center',
       justifyContent: 'center',
+      flexShrink: 0,
+      ...CARD_CURVE,
     },
 
-    contactHeroLogo: {
-      width: 36,
-      height: 36,
-      borderRadius: 8,
+    contactHeroIconTileDanger: {
+      backgroundColor: palette.dangerTileBg,
+      borderColor: palette.dangerTileBorder,
+    },
+
+    contactHeroIconTileAccent: {
+      backgroundColor: palette.activeSoft,
+      borderColor: palette.accentBorder,
     },
 
     contactHeroCopy: {
@@ -283,279 +280,285 @@ function buildAboutStyles(isDark = false) {
       minWidth: 0,
     },
 
-    contactHeroEyebrow: {
-      color: palette.accent,
-      fontSize: FONT_SIZE.micro,
-      lineHeight: 13,
-      fontWeight: FONT_WEIGHT.medium,
-      letterSpacing: 0.7,
-      textTransform: 'uppercase',
-      marginBottom: 2,
-    },
-
     contactHeroTitle: {
       color: palette.textStrong,
-      fontSize: FONT_SIZE.title,
-      lineHeight: 23,
+      fontSize: FONT_SIZE.titleSm,
+      lineHeight: 22,
       fontWeight: FONT_WEIGHT.uiSemibold,
-      letterSpacing: -0.2,
+      letterSpacing: -0.25,
     },
 
-    contactHeroMetaPill: {
-      alignSelf: 'flex-start',
-      marginTop: 5,
-      paddingHorizontal: 8,
-      paddingVertical: 2,
-      borderRadius: 6,
-      backgroundColor: palette.surfaceRecessed,
-      borderWidth: 1,
-      borderColor: palette.borderSoft,
-    },
-
-    contactHeroMeta: {
-      color: palette.textMuted,
-      fontSize: FONT_SIZE.xs,
-      lineHeight: 14,
-      fontWeight: FONT_WEIGHT.medium,
-      letterSpacing: 0.4,
-      textTransform: 'uppercase',
+    contactHeroTitleAccent: {
+      color: '#E6A51A',
+      fontWeight: FONT_WEIGHT.bold,
     },
 
     contactHeroText: {
-      color: palette.textSoft,
-      fontSize: FONT_SIZE.md,
-      lineHeight: 19,
+      color: palette.textMuted,
+      fontSize: FONT_SIZE.sm,
+      lineHeight: 18.5,
       fontWeight: FONT_WEIGHT.regular,
-      letterSpacing: 0,
+      marginTop: 3,
+    },
+
+    summaryRows: {
       marginTop: 12,
-      paddingTop: 12,
+      paddingTop: 5,
       borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: palette.border,
+      borderTopColor: palette.borderSoft,
     },
 
-    // Three trust badges below the hero text ("Verified Flow", "Data Erasure", "Audit Logged").
-    contactHeroAssuranceRow: {
-      flexDirection: 'row',
-      gap: 8,
-      marginTop: 12,
-    },
-
-    contactHeroAssurancePill: {
-      flex: 1,
-      minWidth: 0,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 5,
-      paddingVertical: 7,
-      paddingHorizontal: 6,
-      borderRadius: 9,
-      backgroundColor: palette.surfaceRecessed,
-      borderWidth: 1,
-      borderColor: palette.borderSoft,
-    },
-
-    contactHeroAssuranceText: {
-      color: palette.textSoft,
-      fontSize: FONT_SIZE.xs,
-      lineHeight: 13,
-      fontWeight: FONT_WEIGHT.medium,
-    },
-
-    // ── Form field labels and single-line text input cards ───────────────────
-    formField: {
-      marginBottom: 14,
-    },
-
-    formFieldHeaderRow: {
+    summaryMetaRow: {
+      minHeight: 32,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      gap: 14,
+      paddingVertical: 6,
+    },
+
+    summaryMetaRowLast: {
+      paddingBottom: 0,
+      minHeight: 28,
+    },
+
+    summaryMetaDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: palette.borderSoft,
+    },
+
+    summaryMetaLabel: {
+      color: palette.textMuted,
+      fontSize: FONT_SIZE.xs,
+      lineHeight: 15,
+      fontWeight: FONT_WEIGHT.regular,
+      flexShrink: 0,
+    },
+
+    summaryMetaValue: {
+      flex: 1,
+      minWidth: 0,
+      color: palette.textStrong,
+      fontSize: FONT_SIZE.sm,
+      lineHeight: 16,
+      fontWeight: FONT_WEIGHT.medium,
+      textAlign: 'right',
+    },
+
+    summaryMetaValueTabular: {
+      fontVariant: TABULAR_NUMS,
+    },
+
+    // ── Main Request Form Card (BugReport-grade transparent bordered inputs) ─
+    contactFormCard: {
+      padding: 14,
+      borderRadius: 18,
+      backgroundColor: palette.surface,
+      borderWidth: 1,
+      borderColor: palette.borderSoft,
+      ...CARD_CURVE,
+    },
+
+    contactSectionOverline: {
+      color: palette.textMuted,
+      fontSize: FONT_SIZE.xs,
+      lineHeight: 16,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+      letterSpacing: 0.7,
+      textTransform: 'uppercase',
+    },
+
+    formField: {
+      marginBottom: 12,
+    },
+
+    formFieldLast: {
+      marginBottom: 0,
+    },
+
+    contactDetailsCard: {
+      paddingTop: 14,
+      paddingHorizontal: 14,
+      paddingBottom: 2,
+      borderRadius: 18,
+      backgroundColor: palette.surface,
+      borderWidth: 1,
+      borderColor: palette.borderSoft,
+      ...CARD_CURVE,
+    },
+
+    detailsSectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 8,
+    },
+
+    detailsLabelLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+
+    fieldLabelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
       marginBottom: 7,
-      paddingHorizontal: 2,
     },
 
     formFieldLabel: {
       color: palette.textSoft,
-      fontSize: FONT_SIZE.xs,
-      lineHeight: 15,
-      fontWeight: FONT_WEIGHT.medium,
-      letterSpacing: 0.6,
-      marginBottom: 7,
-      textTransform: 'uppercase',
+      fontSize: FONT_SIZE.md,
+      lineHeight: 19,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
-    formFieldLabelInline: {
-      color: palette.textSoft,
-      fontSize: FONT_SIZE.xs,
-      lineHeight: 15,
-      fontWeight: FONT_WEIGHT.medium,
-      letterSpacing: 0.6,
-      textTransform: 'uppercase',
+    formFieldLabelFocused: {
+      color: palette.accentGlyph,
     },
 
-    formFieldContextBadge: {
-      paddingHorizontal: 7,
-      paddingVertical: 2,
-      borderRadius: 6,
-      backgroundColor: palette.activeSoft,
-      borderWidth: 1,
-      borderColor: palette.borderStrong,
-    },
-
-    formFieldContextBadgeText: {
-      color: palette.accent,
-      fontSize: FONT_SIZE.micro,
-      lineHeight: 12,
-      fontWeight: FONT_WEIGHT.medium,
-      letterSpacing: 0.4,
-      textTransform: 'uppercase',
+    requiredMark: {
+      color: '#EF4444',
+      fontSize: FONT_SIZE.md,
+      lineHeight: 19,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     textFieldCard: {
-      minHeight: 52,
+      minHeight: 48,
       borderRadius: 12,
       borderWidth: 1,
-      borderColor: palette.border,
-      backgroundColor: palette.surface,
+      borderColor: palette.inputBorder,
+      backgroundColor: 'transparent',
+      justifyContent: 'center',
+      paddingHorizontal: 14,
+    },
+
+    textFieldCardRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 11,
-      paddingHorizontal: 10,
+      paddingRight: 6,
+      gap: 6,
+    },
+
+    textFieldCardFocused: {
+      borderColor: palette.borderStrong,
     },
 
     textFieldCardError: {
       borderColor: '#EF4444',
     },
 
-    textFieldIconWrap: {
-      width: 34,
-      height: 34,
-      borderRadius: 9,
-      backgroundColor: palette.iconSurface,
-      borderWidth: 1,
-      borderColor: palette.borderSoft,
+    lineInput: {
+      minHeight: 46,
+      color: palette.textStrong,
+      fontSize: FONT_SIZE.base,
+      lineHeight: 20,
+      fontWeight: FONT_WEIGHT.regular,
+      letterSpacing: 0,
+      paddingHorizontal: 0,
+      paddingVertical: 10,
+    },
+
+    lineInputFlex: {
+      flex: 1,
+      minWidth: 0,
+    },
+
+    fieldDropdownTrigger: {
+      width: 36,
+      height: 36,
+      borderRadius: 10,
       alignItems: 'center',
       justifyContent: 'center',
     },
 
-    textFieldIcon: {
-      transform: [{ translateY: 0 }],
-    },
-
-    lineInput: {
-      flex: 1,
-      minWidth: 0,
-      height: 50,
-      color: palette.textStrong,
-      fontSize: FONT_SIZE.base,
-      lineHeight: 20,
-      fontWeight: FONT_WEIGHT.uiSemibold,
-      letterSpacing: 0,
-      paddingHorizontal: 0,
-      paddingVertical: 0,
+    errorInlineRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      marginTop: 6,
     },
 
     formFieldError: {
       color: '#DC2626',
       fontSize: FONT_SIZE.sm,
-      lineHeight: 16,
-      fontWeight: FONT_WEIGHT.uiSemibold,
-      letterSpacing: 0,
-      marginTop: 6,
+      lineHeight: 18,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     contactLinePressed: {
       backgroundColor: palette.pressedSoft,
     },
 
-    // ── Category picker card and multiline problem details box ───────────────
+    // ── Explicit Category field row & multiline Details input ────────────────
     categorySelectCard: {
-      minHeight: 64,
+      minHeight: 46,
       borderRadius: 12,
       borderWidth: 1,
-      borderColor: palette.border,
-      backgroundColor: palette.surface,
+      borderColor: palette.inputBorder,
+      backgroundColor: 'transparent',
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 11,
-      paddingHorizontal: 10,
-      paddingVertical: 10,
+      gap: 10,
+      paddingHorizontal: 14,
+      marginTop: 7,
     },
 
-    categorySelectCopy: {
+    categorySelectCardLocked: {
+      backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(15,23,42,0.025)',
+      borderColor: palette.borderSoft,
+    },
+
+    categorySelectLeft: {
       flex: 1,
       minWidth: 0,
+      flexDirection: 'row',
+      alignItems: 'center',
     },
 
     categorySelectValue: {
+      flex: 1,
+      minWidth: 0,
       color: palette.textStrong,
       fontSize: FONT_SIZE.base,
-      lineHeight: 19,
-      fontWeight: FONT_WEIGHT.uiSemibold,
-      letterSpacing: 0,
-    },
-
-    categorySelectHint: {
-      color: palette.textMuted,
-      fontSize: FONT_SIZE.sm,
-      lineHeight: 16,
-      fontWeight: FONT_WEIGHT.regular,
-      letterSpacing: 0,
-      marginTop: 2,
-    },
-
-    categoryLockedPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      borderRadius: 7,
-      backgroundColor: palette.badgeGoldBg,
-      borderWidth: 1,
-      borderColor: palette.badgeGoldBorder,
-    },
-
-    categoryLockedPillText: {
-      color: palette.badgeGoldText,
-      fontSize: FONT_SIZE.micro,
-      lineHeight: 12,
+      lineHeight: 20,
       fontWeight: FONT_WEIGHT.medium,
-      letterSpacing: 0.4,
-      textTransform: 'uppercase',
     },
 
     problemInput: {
       height: 136,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: palette.border,
-      backgroundColor: palette.surface,
+      borderWidth: 0,
+      backgroundColor: 'transparent',
       color: palette.textStrong,
-      fontSize: FONT_SIZE.md,
-      lineHeight: 19,
+      fontSize: FONT_SIZE.base,
+      lineHeight: 21,
       fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
-      paddingHorizontal: 13,
-      paddingTop: 11,
-      paddingBottom: 11,
+      paddingHorizontal: 0,
+      paddingTop: 4,
+      paddingBottom: 0,
     },
 
-    // ── Data-processing consent checkbox & Privacy Policy link row ───────────
+    // ── Consent toggle card & quiet Privacy Policy link ──────────────────────
+    consentSection: {
+      gap: 10,
+    },
+
     consentBlock: {
-      minHeight: 68,
+      minHeight: 54,
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 13,
-      marginTop: 2,
-      padding: 13,
-      borderRadius: 13,
+      gap: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      borderRadius: 16,
       backgroundColor: palette.surface,
       borderWidth: 1,
-      borderColor: palette.border,
+      borderColor: palette.borderSoft,
+      ...CARD_CURVE,
     },
 
     consentText: {
@@ -563,20 +566,19 @@ function buildAboutStyles(isDark = false) {
       minWidth: 0,
       color: palette.textSoft,
       fontSize: FONT_SIZE.md,
-      lineHeight: 18.5,
+      lineHeight: 19.5,
       fontWeight: FONT_WEIGHT.regular,
-      letterSpacing: 0,
     },
 
     checkbox: {
-      width: 26,
-      height: 26,
-      borderRadius: 7,
+      width: 22,
+      height: 22,
+      borderRadius: 6,
       borderWidth: 1.5,
-      borderColor: isDark ? 'rgba(255,255,255,0.28)' : '#98A2B3',
+      borderColor: isDark ? 'rgba(255,255,255,0.28)' : '#94A3B8',
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: palette.surfaceRecessed,
+      backgroundColor: 'transparent',
     },
 
     checkboxChecked: {
@@ -585,50 +587,33 @@ function buildAboutStyles(isDark = false) {
     },
 
     privacyRow: {
+      minHeight: 36,
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
-      marginTop: 10,
-      paddingHorizontal: 13,
-      paddingVertical: 11,
-      borderRadius: 12,
-      backgroundColor: palette.surface,
-      borderWidth: 1,
-      borderColor: palette.border,
+      justifyContent: 'center',
+      flexWrap: 'wrap',
+      gap: 5,
+      paddingHorizontal: 12,
+      paddingVertical: 4,
+      borderRadius: 10,
     },
 
-    privacyRowLeft: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      flex: 1,
-      minWidth: 0,
+    privacyRowPressed: {
+      opacity: 0.72,
     },
 
     privacyText: {
-      color: palette.textSoft,
+      color: palette.textMuted,
       fontSize: FONT_SIZE.sm,
       lineHeight: 17,
       fontWeight: FONT_WEIGHT.regular,
-      letterSpacing: 0,
-    },
-
-    privacyLinkWrap: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      paddingHorizontal: 9,
-      paddingVertical: 4,
-      borderRadius: 7,
-      backgroundColor: palette.activeSoft,
     },
 
     privacyLink: {
-      color: palette.accent,
+      color: palette.accentGlyph,
       fontSize: FONT_SIZE.sm,
-      lineHeight: 16,
+      lineHeight: 17,
       fontWeight: FONT_WEIGHT.uiSemibold,
-      letterSpacing: 0,
     },
 
     // ── Inline category dropdown menu ────────────────────────────────────────
@@ -642,25 +627,32 @@ function buildAboutStyles(isDark = false) {
     },
 
     inlineCategoryOption: {
-      minHeight: 50,
+      minHeight: 46,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      borderBottomWidth: 1,
+      gap: 10,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: palette.borderSoft,
-      paddingHorizontal: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+    },
+
+    inlineCategoryOptionLast: {
+      borderBottomWidth: 0,
     },
 
     inlineCategoryText: {
+      flex: 1,
+      minWidth: 0,
       color: palette.textStrong,
       fontSize: FONT_SIZE.base,
       lineHeight: 19,
       fontWeight: FONT_WEIGHT.medium,
-      letterSpacing: 0,
     },
 
     inlineCategoryTextSelected: {
-      color: palette.accent,
+      color: palette.accentGlyph,
       fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
@@ -668,44 +660,35 @@ function buildAboutStyles(isDark = false) {
     contactPageFooter: {
       backgroundColor: palette.screen,
       borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: palette.border,
-      paddingHorizontal: 16,
-      paddingTop: 10,
-    },
-
-    contactDisclaimerRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      gap: 7,
-      paddingHorizontal: 2,
-      paddingBottom: 10,
-    },
-
-    contactDisclaimer: {
-      flex: 1,
-      minWidth: 0,
-      color: palette.textMuted,
-      fontSize: FONT_SIZE.xs,
-      lineHeight: 16,
-      fontWeight: FONT_WEIGHT.regular,
-      letterSpacing: 0,
+      borderTopColor: palette.borderSoft,
+      paddingHorizontal: 13,
+      paddingTop: 9,
     },
 
     contactSendButton: {
-      height: 50,
-      borderRadius: 12,
+      width: '100%',
+      maxWidth: 594,
+      alignSelf: 'center',
+      minHeight: 50,
+      borderRadius: 14,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       gap: 8,
       backgroundColor: palette.disabled,
-      borderWidth: 1,
-      borderColor: palette.borderSoft,
+      ...CARD_CURVE,
     },
 
     contactSendButtonEnabled: {
       backgroundColor: palette.accent,
-      borderColor: palette.accent,
+    },
+
+    contactSendButtonDestructive: {
+      backgroundColor: palette.destructive,
+    },
+
+    contactSendButtonPressed: {
+      opacity: 0.86,
     },
 
     contactSendText: {
@@ -718,6 +701,120 @@ function buildAboutStyles(isDark = false) {
 
     contactSendTextEnabled: {
       color: '#FFFFFF',
+    },
+
+    // ── Smooth native-driver bottom sheet for Request Title presets ──────────
+    titleSheetOverlay: {
+      ...StyleSheet.absoluteFillObject,
+      justifyContent: 'flex-end',
+      zIndex: 50,
+      elevation: 50,
+    },
+
+    titleSheetBackdrop: {
+      ...StyleSheet.absoluteFillObject,
+      backgroundColor: isDark ? 'rgba(0, 0, 0, 0.56)' : 'rgba(15, 23, 42, 0.34)',
+    },
+
+    titleSheetCard: {
+      width: '100%',
+      maxWidth: 620,
+      alignSelf: 'center',
+      maxHeight: '72%',
+      borderTopLeftRadius: 22,
+      borderTopRightRadius: 22,
+      backgroundColor: palette.surface,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: palette.border,
+      overflow: 'hidden',
+      ...CARD_CURVE,
+    },
+
+    titleSheetHandle: {
+      width: 36,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.16)',
+      alignSelf: 'center',
+      marginTop: 10,
+      marginBottom: 6,
+    },
+
+    titleSheetHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 18,
+      paddingTop: 4,
+      paddingBottom: 12,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: palette.borderSoft,
+    },
+
+    titleSheetHeading: {
+      flex: 1,
+      minWidth: 0,
+      color: palette.textStrong,
+      fontSize: FONT_SIZE.base,
+      lineHeight: 19,
+      fontWeight: FONT_WEIGHT.medium,
+      letterSpacing: -0.1,
+    },
+
+    titleSheetCloseBtn: {
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+
+    titleSheetScroll: {
+      flexGrow: 0,
+    },
+
+    titleSheetList: {
+      paddingHorizontal: 14,
+      paddingTop: 6,
+      paddingBottom: 4,
+    },
+
+    titleSheetRow: {
+      minHeight: 44,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: 10,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: palette.borderSoft,
+    },
+
+    titleSheetRowSelected: {
+      backgroundColor: palette.activeSoft,
+      borderBottomColor: 'transparent',
+    },
+
+    titleSheetRowTitle: {
+      flex: 1,
+      minWidth: 0,
+      color: palette.textStrong,
+      fontSize: FONT_SIZE.md,
+      lineHeight: 18,
+      fontWeight: FONT_WEIGHT.regular,
+    },
+
+    titleSheetRowTitleSelected: {
+      color: palette.accentGlyph,
+      fontWeight: FONT_WEIGHT.medium,
+    },
+
+    titleSheetCheckSlot: {
+      width: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
   });
 }

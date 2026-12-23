@@ -10,7 +10,7 @@
 // The row height constant is also used by the split chart window and the chart trade feature.
 // =============================================================================
 
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS } from '../../../../ui/theme/typography';
 
 // Height of the Buy / Sell row in points (it grows with a bigger system text size).
@@ -84,9 +84,9 @@ export const baseStyles = StyleSheet.create({
     width: 82, minWidth: 82, maxWidth: 82,
   },
 
-  // The lot box: arrow, value, arrow in one row with a border.
+  // The lot box: centered lot value in one row with a border.
   actionLotControl: {
-    flexDirection: 'row', alignItems: 'center', width: '100%', height: '100%',
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%',
     borderRadius: 0, borderWidth: 1, overflow: 'hidden',
   },
 
@@ -196,8 +196,9 @@ export const baseStyles = StyleSheet.create({
 
   actionBtnLabelTitle: { color: '#FFFFFF', fontSize: FONT_SIZE.nano, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: LETTER_SPACING.badge, ...TEXT_METRICS },
 
-  // Big white price on a tile, with a soft shadow. Digits have equal widths so the price does not
-  // jump when it changes.
+  // Big white price on a tile. Digits have equal widths so the price does not jump when it
+  // changes. Keep Gaussian textShadow on iOS only — Android Skia blur uploads stall HWUI on
+  // high-frequency Bid/Ask ticks.
   actionBtnPriceText: {
     width: '100%',
     color: '#FFFFFF',
@@ -208,9 +209,13 @@ export const baseStyles = StyleSheet.create({
     textAlign: 'center',
     paddingHorizontal: 4,
     includeFontPadding: false,
-    textShadowColor: 'rgba(0,0,0,0.35)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 1.5,
+    ...(Platform.OS === 'ios'
+      ? {
+          textShadowColor: 'rgba(0,0,0,0.35)',
+          textShadowOffset: { width: 0, height: 1 },
+          textShadowRadius: 1.5,
+        }
+      : null),
   },
 
   // Narrower overlay arrow box in compact mode.
@@ -277,6 +282,7 @@ export const textBaseStyles = StyleSheet.create({
     fontWeight: FONT_WEIGHT.semibold,
     fontVariant: TABULAR_NUMS,
     textAlign: 'center',
+    textAlignVertical: 'center',
     includeFontPadding: false,
     position: 'relative',
     zIndex: 4,
@@ -286,7 +292,8 @@ export const textBaseStyles = StyleSheet.create({
   // Lot text field text.
   actionLotInput: {
     width: '100%', fontSize: FONT_SIZE.lg, lineHeight: LINE_HEIGHT.base, fontWeight: FONT_WEIGHT.semibold,
-    fontVariant: TABULAR_NUMS, textAlign: 'center', paddingVertical: 0,
+    fontVariant: TABULAR_NUMS, textAlign: 'center', textAlignVertical: 'center',
+    paddingVertical: 0, paddingHorizontal: 0,
     includeFontPadding: false,
   },
 

@@ -30,6 +30,10 @@ import { RetainedRoutePrewarmGateContext } from './retainedRoutePrewarmContext';
 import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
 import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 
+// Import AppState and Platform so Android background releases can be staggered
+// and re-checked against the live app state before unmounting hidden bodies.
+import { AppState, Platform } from 'react-native';
+
 // Props for the pass-through `DeferredRouteMount` wrapper component.
 type DeferredRouteMountProps = {
   // Child elements rendered directly by `DeferredRouteMount`.
@@ -68,6 +72,11 @@ type CachedRouteModule = {
 
 // Module-level singleton map caching loaded route components by `cacheKey` for the lifetime of the JS runtime.
 const routeModuleCache = new Map<string, CachedRouteModule>();
+
+// Monotonic counter giving every retained-body mount a deterministic small
+// stagger slot, so Android background releases never unmount every hidden
+// body in the same JS turn (the +350ms background trim/unmount burst).
+let deferredRouteMountInstanceCounter = 0;
 
 // Preload and cache a lazy route component by `cacheKey`, deduplicating in-flight requests and evicting failed loads.
 export function preloadDeferredRouteModule(
@@ -238,11 +247,32 @@ export function useRetainedRouteContentReady(focused: boolean, prewarmDelayMs = 
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
 
+  // Per-mount staggered delay (150ms + 0..5 slots of 120ms) for Android
+  // background releases, assigned once from the module counter.
+  const backgroundReleaseStaggerRef = useRef(-1);
+  if (backgroundReleaseStaggerRef.current < 0) {
+    backgroundReleaseStaggerRef.current = 150 + (deferredRouteMountInstanceCounter % 6) * 120;
+    deferredRouteMountInstanceCounter += 1;
+  }
+  const backgroundReleaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Cancel any pending staggered Android background release.
+  const clearBackgroundReleaseTimer = useCallback(() => {
+    if (backgroundReleaseTimerRef.current !== null) {
+      clearTimeout(backgroundReleaseTimerRef.current);
+      backgroundReleaseTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     if (focused && releasedForMemory) {
       setReleasedForMemory(false);
     }
-  }, [focused, releasedForMemory]);
+    if (focused) {
+      // A focused body must never be released by a stale background timer.
+      clearBackgroundReleaseTimer();
+    }
+  }, [clearBackgroundReleaseTimer, focused, releasedForMemory]);
 
   const bodyMounted = focused ? ready : (!releasedForMemory && ready);
 
@@ -255,12 +285,35 @@ export function useRetainedRouteContentReady(focused: boolean, prewarmDelayMs = 
     }
   }, [bodyMounted]);
 
-  useEffect(() => registerMemoryPressureListener(() => {
+  useEffect(() => registerMemoryPressureListener((reason) => {
     if (!focusedRef.current && bodyBuiltRef.current) {
+      if (reason === 'background' && Platform.OS === 'android') {
+        // Stagger Android background releases per mount instead of unmounting
+        // every hidden body in one turn. The timer re-checks the live app
+        // state, so a quick foreground return cancels the release for free.
+        clearBackgroundReleaseTimer();
+        backgroundReleaseTimerRef.current = setTimeout(() => {
+          backgroundReleaseTimerRef.current = null;
+          if (
+            AppState.currentState === 'background' &&
+            !focusedRef.current &&
+            bodyBuiltRef.current
+          ) {
+            bodyBuiltRef.current = false;
+            setReleasedForMemory(true);
+          }
+        }, backgroundReleaseStaggerRef.current);
+        return;
+      }
+      // Memory warnings (and non-Android backgrounding) release immediately.
+      clearBackgroundReleaseTimer();
       bodyBuiltRef.current = false;
       setReleasedForMemory(true);
     }
-  }), []);
+  }), [clearBackgroundReleaseTimer]);
+
+  // Cancel any pending staggered background release on unmount.
+  useEffect(() => () => clearBackgroundReleaseTimer(), [clearBackgroundReleaseTimer]);
 
   // Return whether the retained screen's heavy body content should be mounted in the UI.
   return bodyMounted;

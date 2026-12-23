@@ -31,6 +31,7 @@ import { useUIState } from '../../state/uiState';
 import { useUserPreferences } from '../../state/userPreferences';
 import { preloadChartScreenModule } from '../../features/chart/ChartScreen';
 import { prefetchChartSelectionHistory } from '../../utils/navigationPrefetch';
+import { scheduleIdleWork } from '../../utils/startupScheduler';
 import { fmt } from '../../utils/format';
 import { forceClearIosScrollPause } from '../../utils/iosScrollPauseState';
 import {
@@ -196,19 +197,43 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
     [router],
   );
 
+  const latestTabPressRevisionRef = useRef(0);
+  const cancelPendingChartPrefetchRef = useRef<(() => void) | null>(null);
+
+  useEffect(
+    () => () => {
+      cancelPendingChartPrefetchRef.current?.();
+      cancelPendingChartPrefetchRef.current = null;
+    },
+    [],
+  );
+
   const handleNativeTabPress = useCallback((routeName?: string) => {
+    const pressRevision = latestTabPressRevisionRef.current + 1;
+    latestTabPressRevisionRef.current = pressRevision;
+    cancelPendingChartPrefetchRef.current?.();
+    cancelPendingChartPrefetchRef.current = null;
+
     invalidatePendingSidebarTabNavigation();
     forceClearIosScrollPause();
     useUIState.getState().hideActionSheet();
     if (routeName === 'chart') {
       preloadChartScreenModule();
-      const preferences = useUserPreferences.getState();
-      if (preferences.chartSymbol && preferences.chartTimeframe) {
-        void prefetchChartSelectionHistory(
-          preferences.chartSymbol,
-          preferences.chartTimeframe,
-        );
-      }
+      // Defer candle-history prefetch to an idle slice off the tap frame and cancel
+      // if the user taps another tab during rapid Quotes <-> Chart <-> Settings sweeps.
+      cancelPendingChartPrefetchRef.current = scheduleIdleWork(() => {
+        cancelPendingChartPrefetchRef.current = null;
+        if (latestTabPressRevisionRef.current !== pressRevision) {
+          return;
+        }
+        const preferences = useUserPreferences.getState();
+        if (preferences.chartSymbol && preferences.chartTimeframe) {
+          void prefetchChartSelectionHistory(
+            preferences.chartSymbol,
+            preferences.chartTimeframe,
+          );
+        }
+      }, { timeoutMs: 500 });
     }
   }, []);
 

@@ -628,6 +628,16 @@ export function FastTabView({
   // Map of tab route names to their mounted native `View` layer instances.
   const layerRefs = useRef<Partial<Record<FastTabRouteName, View | null>>>({});
 
+  // Route keys whose scene layer has finished its first Fabric commit. A route
+  // enters this set only from the layout effect below, after React commits the
+  // tree, so a discarded concurrent render can never mark it as committed.
+  const committedRouteKeysRef = useRef<Set<string>>(new Set());
+
+  // Latest route list for resolving a route name to its stable route key inside
+  // the stable touch-down callback below.
+  const routesRef = useRef(state.routes);
+  routesRef.current = state.routes;
+
   // Tracks which tab route is currently shown on the native `SceneLayer` views.
   const nativeVisualRouteRef = useRef<FastTabRouteName>(focusedRoute.name as FastTabRouteName);
 
@@ -649,6 +659,16 @@ export function FastTabView({
     // Never conceal the current scene unless the retained destination is
     // actually mounted and can cover it in this same handoff.
     if (!nextLayer) {
+      return;
+    }
+
+    // A destination whose scene layer has not committed to Fabric yet (for
+    // example a never-visited chart tab still mounting its windows layout)
+    // has no live shadow node to receive native props. Skip the imperative
+    // reveal and let the normal React commit show it atomically instead.
+    // Routes already in the committed set keep the instant touch-down swap.
+    const nextRouteKey = routesRef.current.find((route) => route.name === routeName)?.key ?? routeName;
+    if (!committedRouteKeysRef.current.has(nextRouteKey)) {
       return;
     }
 
@@ -731,6 +751,17 @@ export function FastTabView({
     resolveExplicitTabBarHeight(descriptors, focusedRouteKey),
   );
 
+  // Mark a route as committed only after React commits its scene layer, in a
+  // layout effect and never during render. The layer ref is attached by then,
+  // so this proves the Fabric shadow node exists for the touch-down handoff.
+  useLayoutEffect(() => {
+    for (const route of state.routes) {
+      if (layerRefs.current[route.name as FastTabRouteName]) {
+        committedRouteKeysRef.current.add(route.key);
+      }
+    }
+  });
+
   // Register `applyNativeVisualRouteNow` with the global fast-tab visual controller before paint.
   useLayoutEffect(
     () => registerFastTabVisualApplier(applyNativeVisualRouteNow),
@@ -751,6 +782,9 @@ export function FastTabView({
   );
 
   // Once a main screen has loaded, keep it mounted for later taps and Back.
+  // Loaded only decides mounting, so it may be recorded here during render.
+  // It never proves a Fabric commit happened; the committed set above is
+  // filled in the layout effect instead, after React actually commits.
   loadedRouteKeysRef.current.add(focusedRouteKey);
   for (const routeKey of state.preloadedRouteKeys) {
     loadedRouteKeysRef.current.add(routeKey);
@@ -1070,21 +1104,22 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
   },
 
-  // Visible active tab scene (`opacity: 1, zIndex: 1`).
+  // Visible active tab scene (`opacity: 1`). Keep `zIndex` constant across all
+  // 5 scenes so React Native Fabric never calls ViewGroup removeView/addView
+  // (`REMOVE=4 / INSERT=4`) to re-sort sibling SceneLayers — which detached and
+  // re-attached the Chromium Chart WebView twice on every tab switch (40-46ms).
   sceneLayerVisible: {
     opacity: 1,
-    zIndex: 1,
   },
 
-  // Elevated z-index (`zIndex: 2`) applied during an imperative touch-down reveal so the incoming screen always sits above the outgoing screen.
+  // Reveal-first marker style applied during touch-down handoff without mutating zIndex.
   sceneLayerOptimistic: {
-    zIndex: 2,
+    opacity: 1,
   },
 
-  // Hidden retained tab scene (`opacity: 0, zIndex: 0`), kept mounted in memory for instant switching.
+  // Hidden retained tab scene (`opacity: 0`), kept mounted in fixed child order for instant switching.
   sceneLayerHidden: {
     opacity: 0,
-    zIndex: 0,
   },
 
   fastBottomTabBar: {

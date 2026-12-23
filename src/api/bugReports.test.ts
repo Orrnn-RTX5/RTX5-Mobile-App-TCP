@@ -31,13 +31,13 @@ import {
 } from './bugReports';
 
 // Sample `/bug-reports/options` JSON payload returned by the backend
-const optionsBody = { categories: ['market_data', 'other'], severities: ['low', 'medium', 'high'], enabled: true, max_attachments: 5, max_file_bytes: 8388608 };
+const optionsBody = { categories: ['market_data', 'other'], severities: ['low', 'medium', 'high'], enabled: true, max_attachments: 5, max_file_bytes: 10_485_760 };
 
 // Normalized form options fixture used in validation and submission tests
 const formOptions: BugReportOptions = {
   categories: [{ value: 'market_data', label: 'Market data' }, { value: 'other', label: 'Other' }],
   severities: [{ value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }],
-  enabled: true, maxAttachments: 5, maxFileBytes: 8388608,
+  enabled: true, maxAttachments: 5, maxFileBytes: 10_485_760,
 };
 
 // Minimal valid bug report draft fixture
@@ -104,7 +104,7 @@ test('context is bounded, strips sensitive query/URL credentials and omits unkno
 
 // Verify that `appendBugReportFormData` writes a `payload` JSON text field followed by ordered `attachments` parts
 test('multipart has a regular JSON text field with repeated ordered file parts, including no-file reports', () => {
-  for (const files of [[], [attachment(), attachment({ uri: 'file:///log.txt', name: 'log.txt', mimeType: 'text/plain' })]]) {
+  for (const files of [[], [attachment(), attachment({ uri: 'file:///report.pdf', name: 'report.pdf', mimeType: 'application/pdf' })]]) {
     const entries: Array<[string, unknown]> = [];
     appendBugReportFormData({ append: (name, value) => entries.push([name, value]) }, { ...validDraft, attachments: files }, formOptions);
     assert.equal(entries[0][0], 'payload'); assert.equal(typeof entries[0][1], 'string');
@@ -116,27 +116,30 @@ test('multipart has a regular JSON text field with repeated ordered file parts, 
 
 // Verify per-attachment validation rules (count, size, MIME type, contentVerified, reviewed)
 test('empty, excessive, unreviewed, unsupported and oversized attachments are rejected', () => {
-  for (const files of [Array(6).fill(attachment()), [attachment({ size: 0 })], [attachment({ size: NaN })], [attachment({ size: BUG_REPORT_MAX_ATTACHMENT_BYTES + 1 })], [attachment({ mimeType: 'application/pdf' })], [attachment({ contentVerified: false })], [attachment({ reviewed: false })]]) assert.ok(validateBugReport({ ...validDraft, attachments: files }, formOptions).attachments);
-  assert.equal(validateBugReport({ ...validDraft, attachments: [attachment({ size: BUG_REPORT_MAX_ATTACHMENT_BYTES })] }, formOptions).attachments, undefined);
+  for (const files of [Array(6).fill(attachment()), [attachment({ size: 0 })], [attachment({ size: NaN })], [attachment({ size: BUG_REPORT_MAX_ATTACHMENT_BYTES + 1 })], [attachment({ mimeType: 'image/webp' })], [attachment({ mimeType: 'video/quicktime' })], [attachment({ mimeType: 'text/plain' })], [attachment({ contentVerified: false })], [attachment({ reviewed: false })]]) assert.ok(validateBugReport({ ...validDraft, attachments: files }, formOptions).attachments);
+  for (const mimeType of ['image/png', 'image/jpeg', 'video/mp4', 'application/pdf'] as const) {
+    assert.equal(validateBugReport({ ...validDraft, attachments: [attachment({ mimeType, size: BUG_REPORT_MAX_ATTACHMENT_BYTES })] }, formOptions).attachments, undefined);
+  }
   assert.ok(validateBugReport({ ...validDraft, attachments: [attachment({ size: 101 })] }, { ...formOptions, maxFileBytes: 100 }).attachments);
   assert.ok(validateBugReport({ ...validDraft, attachments: [attachment()] }, { ...formOptions, maxAttachments: 0 }).attachments);
 });
 
-// Verify total 24 MiB request size budget including multipart overhead
+// Verify total 30 MiB request size budget including multipart overhead
 test('combined multipart budget reserves payload, filenames, headers and boundaries', () => {
-  const files = Array(3).fill(attachment({ size: 8_388_608 }));
+  const files = Array(3).fill(attachment({ size: 10_485_760 }));
   assert.ok(validateBugReport({ ...validDraft, attachments: files }).attachments);
-  assert.ok(estimateBugReportRequestBytes({ ...validDraft, attachments: files }) > 25_165_824);
-  assert.equal(validateBugReport({ ...validDraft, attachments: Array(5).fill(attachment({ size: 4_000_000 })) }).attachments, undefined);
+  assert.ok(estimateBugReportRequestBytes({ ...validDraft, attachments: files }) > 31_457_280);
+  assert.equal(validateBugReport({ ...validDraft, attachments: Array(5).fill(attachment({ size: 5_000_000 })) }).attachments, undefined);
 });
 
 // Verify that `loadBugReportOptions` maps option labels and caps `maxAttachments` and `maxFileBytes`
 test('options preserve exact API values, friendly labels, disabled state and broker limits', async () => {
   const loaded = await loadBugReportOptions(api(optionsBody, 200));
   assert.equal(loaded.categories[0].value, 'market_data'); assert.equal(loaded.categories[0].label, 'Market data');
-  assert.equal(loaded.enabled, true); assert.equal(loaded.maxFileBytes, 8388608);
+  assert.equal(loaded.enabled, true); assert.equal(loaded.maxFileBytes, 10_485_760);
   assert.equal((await loadBugReportOptions(api({ ...optionsBody, enabled: false }, 200))).enabled, false);
-  assert.equal((await loadBugReportOptions(api({ ...optionsBody, max_attachments: 10, max_file_bytes: 9000000 }, 200))).maxAttachments, 5);
+  assert.equal((await loadBugReportOptions(api({ ...optionsBody, max_attachments: 10, max_file_bytes: 15_000_000 }, 200))).maxAttachments, 5);
+  assert.equal((await loadBugReportOptions(api({ ...optionsBody, max_attachments: 10, max_file_bytes: 15_000_000 }, 200))).maxFileBytes, 10_485_760);
 });
 
 // Verify that malformed or failed options responses throw `BugReportError` and disabled options block submission

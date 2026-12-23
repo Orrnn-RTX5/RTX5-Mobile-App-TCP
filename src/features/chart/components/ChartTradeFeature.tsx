@@ -2783,9 +2783,17 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
   const tradeSheetFrameBottom = tradeSheetBottomInset;
 
   // Build the sheet while the chart screen is focused, even when it is not shown yet. Then a tap
-  // on SL / TP can show it at once, with no build delay.
-  // Pre-mounted while Chart is focused for legacy/internal sheet routes.
+  // on SL / TP can show it at once, with no build delay. Retain once warmed so rapid tab switches
+  // away from and back to Chart never delete and recreate 33+ native views on every visit, while
+  // still releasing the retained tree if low-RAM iOS/Android memory pressure evicts the portal.
   const mountTradeSheet = !!(sheet.mountChartTradeSheet || sheet.showChartTradeSheet);
+  const retainedTradeSheetRef = React.useRef(mountTradeSheet);
+  if (mountTradeSheet) {
+    retainedTradeSheetRef.current = true;
+  } else if (sheet.chartTradeSheetPortalEnabled && !sheet.chartTradeSheetPortalKeepMounted) {
+    retainedTradeSheetRef.current = false;
+  }
+  const keepTradeSheetMounted = mountTradeSheet || retainedTradeSheetRef.current;
 
   return (
     // A fragment: groups the parts without adding an extra box around them.
@@ -2800,7 +2808,7 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
         bottom={sheet.chartTradeSheetPortalBottom}
       >
         {/* The sheet itself. */}
-        {mountTradeSheet ? (
+        {keepTradeSheetMounted ? (
           // Full-size layer for the sheet. While the sheet is closed it stays built but invisible:
           // no touches, opacity zero, and hidden from screen readers.
           <View
@@ -2916,10 +2924,11 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
                     overScrollMode="never"
                     decelerationRate="normal"
 
-                    // On Android, skip drawing parts that are scrolled out of view, except while
-                    // editing a comment so Fabric never detaches the focused TextInput while
-                    // scrolling it above the keyboard.
-                    removeClippedSubviews={Platform.OS === 'android' && !sheet.chartTradeCommentFocused}
+                    // Android Fabric: never detach off-screen subviews here. The clipping
+                    // state in ReactViewGroup.updateClippingToRect desyncs when children
+                    // mount/mutate dynamically and crashes SurfaceMountingManager.addViewAt;
+                    // windowSize already bounds how many rows stay mounted.
+                    removeClippedSubviews={false}
                     showsVerticalScrollIndicator={false}
 
                     // Taps work while the keyboard is open.

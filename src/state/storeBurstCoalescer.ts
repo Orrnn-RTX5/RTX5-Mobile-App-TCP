@@ -149,41 +149,46 @@ export function installBurstCoalescedSubscribe<S>(
       return;
     }
 
-    // If a burst, Android keyboard glide, or iOS scroll is still active and we have not hit the safety cap, snooze briefly.
-    if (
-      deferStartedAtMs > 0 &&
-      (isMarketOrderBurstActive() || isAndroidKeyboardGlidePaused() || isIosScrollBusy()) &&
-      Date.now() - deferStartedAtMs < maxDeferMs
-    ) {
-      if (isAndroidKeyboardGlidePaused()) {
-        deferUntilAndroidKeyboardGlideSettled(flush);
+    // If a burst, Android keyboard/drawer glide, or iOS scroll is active (including when this
+    // flush was originally armed by the steady-state 33ms throttle timer right before the glide
+    // started) and we have not hit the safety cap, defer until the glide settles.
+    const isBusyNow =
+      isMarketOrderBurstActive() || isAndroidKeyboardGlidePaused() || isIosScrollBusy();
+    if (isBusyNow) {
+      if (deferStartedAtMs === 0) {
+        deferStartedAtMs = Date.now();
       }
-      if (isIosScrollBusy() && !iosScrollUnsubscribe) {
-        const iosScrollPause = getIosScrollPause();
-        if (iosScrollPause) {
-          iosScrollUnsubscribe = iosScrollPause.subscribeIosScrollPause((paused) => {
-            if (!paused) {
-              iosScrollUnsubscribe?.();
-              iosScrollUnsubscribe = null;
-              clearTimer();
-              flushScheduled = true;
-              timerKind = 'busy';
-              // Stagger store flush 1 frame behind QuoteRow live commits to avoid a single-frame scroll-end hitch.
-              notifyTimer = setTimeout(flush, 16);
-              (notifyTimer as { unref?: () => void }).unref?.();
-            }
-          });
+      if (Date.now() - deferStartedAtMs < maxDeferMs) {
+        if (isAndroidKeyboardGlidePaused()) {
+          deferUntilAndroidKeyboardGlideSettled(flush);
         }
-      }
-      const nextDelayMs = isMarketOrderBurstActive()
-        ? Math.max(80, Math.min(250, getMarketOrderBurstRemainingMs() + 50))
-        : 120;
-      flushScheduled = true;
-      timerKind = 'busy';
-      notifyTimer = setTimeout(flush, nextDelayMs);
-      (notifyTimer as { unref?: () => void }).unref?.();
+        if (isIosScrollBusy() && !iosScrollUnsubscribe) {
+          const iosScrollPause = getIosScrollPause();
+          if (iosScrollPause) {
+            iosScrollUnsubscribe = iosScrollPause.subscribeIosScrollPause((paused) => {
+              if (!paused) {
+                iosScrollUnsubscribe?.();
+                iosScrollUnsubscribe = null;
+                clearTimer();
+                flushScheduled = true;
+                timerKind = 'busy';
+                // Stagger store flush 1 frame behind QuoteRow live commits to avoid a single-frame scroll-end hitch.
+                notifyTimer = setTimeout(flush, 16);
+                (notifyTimer as { unref?: () => void }).unref?.();
+              }
+            });
+          }
+        }
+        const nextDelayMs = isMarketOrderBurstActive()
+          ? Math.max(80, Math.min(250, getMarketOrderBurstRemainingMs() + 50))
+          : 120;
+        flushScheduled = true;
+        timerKind = 'busy';
+        notifyTimer = setTimeout(flush, nextDelayMs);
+        (notifyTimer as { unref?: () => void }).unref?.();
 
-      return;
+        return;
+      }
     }
 
     // Notify every listener once with the newest state and the very first pre-burst state.
@@ -398,32 +403,34 @@ export function installAndroidKeyboardGlideCoalescedSubscribe<S>(
       return;
     }
     const scrollBusy = isIosScrollBusy();
+    const isBusyNow = isAndroidKeyboardGlidePaused() || scrollBusy;
     const effectiveMaxDeferMs = scrollBusy ? iosScrollMaxDeferMs : maxDeferMs;
-    if (
-      deferStartedAtMs > 0 &&
-      (isAndroidKeyboardGlidePaused() || scrollBusy) &&
-      Date.now() - deferStartedAtMs < effectiveMaxDeferMs
-    ) {
-      if (isAndroidKeyboardGlidePaused()) {
-        deferUntilAndroidKeyboardGlideSettled(flush);
+    if (isBusyNow) {
+      if (deferStartedAtMs === 0) {
+        deferStartedAtMs = Date.now();
       }
-      if (scrollBusy && !iosScrollUnsubscribe) {
-        const iosScrollPause = getIosScrollPause();
-        if (iosScrollPause) {
-          iosScrollUnsubscribe = iosScrollPause.subscribeIosScrollPause((paused) => {
-            if (!paused) {
-              clearIosScrollWakeup();
-              clearTimer();
-              notifyTimer = setTimeout(flush, 16);
-              (notifyTimer as { unref?: () => void }).unref?.();
-            }
-          });
+      if (Date.now() - deferStartedAtMs < effectiveMaxDeferMs) {
+        if (isAndroidKeyboardGlidePaused()) {
+          deferUntilAndroidKeyboardGlideSettled(flush);
         }
+        if (scrollBusy && !iosScrollUnsubscribe) {
+          const iosScrollPause = getIosScrollPause();
+          if (iosScrollPause) {
+            iosScrollUnsubscribe = iosScrollPause.subscribeIosScrollPause((paused) => {
+              if (!paused) {
+                clearIosScrollWakeup();
+                clearTimer();
+                notifyTimer = setTimeout(flush, 16);
+                (notifyTimer as { unref?: () => void }).unref?.();
+              }
+            });
+          }
+        }
+        const remainingMs = Math.max(16, effectiveMaxDeferMs - (Date.now() - deferStartedAtMs));
+        notifyTimer = setTimeout(flush, Math.min(150, remainingMs));
+        (notifyTimer as { unref?: () => void }).unref?.();
+        return;
       }
-      const remainingMs = Math.max(16, effectiveMaxDeferMs - (Date.now() - deferStartedAtMs));
-      notifyTimer = setTimeout(flush, Math.min(150, remainingMs));
-      (notifyTimer as { unref?: () => void }).unref?.();
-      return;
     }
     clearIosScrollWakeup();
     deferStartedAtMs = 0;

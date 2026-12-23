@@ -43,6 +43,11 @@
 // returns. "Readonly" means nobody may change the values after creating them.
 // ----------------------------------------------------------------------------
 
+// The shortest wait we ever allow before a reconnect retry, in milliseconds.
+// Full jitter can sample near zero inside the first window; without this floor
+// a flapping socket (1006 churn) redials almost immediately, over and over.
+export const RECONNECT_MIN_BACKOFF_MS = 500;
+
 // The input of the function that calculates one waiting time.
 export type FullJitterBackoffOptions = Readonly<{
   // Which retry this is, counted from zero (zero = the first retry).
@@ -53,6 +58,10 @@ export type FullJitterBackoffOptions = Readonly<{
 
   // The waiting window can never grow bigger than this, in milliseconds.
   capMs: number;
+
+  // Optional: never wait less than this many milliseconds (default 500 ms).
+  // The effective floor is clamped to the cap window for this attempt.
+  minMs?: number;
 
   // Optional: a function that returns a random number from 0 up to 1.
   // Tests pass a fixed function here so the result is always the same.
@@ -87,6 +96,9 @@ export type NextReconnectAttemptOptions = Readonly<{
 
   // The biggest waiting window allowed, in milliseconds.
   capMs: number;
+
+  // Optional: shortest allowed wait in milliseconds (default RECONNECT_MIN_BACKOFF_MS).
+  minMs?: number;
 
   // Optional random number function (same meaning as above).
   random?: () => number;
@@ -135,11 +147,11 @@ export const hasStableConnectionSucceeded = ({
 // ----------------------------------------------------------------------------
 // SECTION 3: HOW LONG TO WAIT BEFORE ONE RETRY
 // Example with a base of 1000 ms and a cap of 15000 ms:
-//   retry 0 -> wait a random time between 0 and 1000 ms
-//   retry 1 -> wait a random time between 0 and 2000 ms
-//   retry 2 -> wait a random time between 0 and 4000 ms
-//   retry 3 -> wait a random time between 0 and 8000 ms
-//   retry 4 and later -> between 0 and 15000 ms (the cap stops the growth)
+//   retry 0 -> wait a random time between 500 ms (the floor) and 1000 ms
+//   retry 1 -> wait a random time between 500 ms and 2000 ms
+//   retry 2 -> wait a random time between 500 ms and 4000 ms
+//   retry 3 -> wait a random time between 500 ms and 8000 ms
+//   retry 4 and later -> between 500 ms and 15000 ms (the cap stops the growth)
 // ----------------------------------------------------------------------------
 
 /**
@@ -151,6 +163,7 @@ export function resolveFullJitterBackoffMs({
   attempt,
   baseMs,
   capMs,
+  minMs,
 
   // If the caller gives no random function, use the normal built-in one.
   random = Math.random,
@@ -174,7 +187,16 @@ export function resolveFullJitterBackoffMs({
   const sample = Math.max(0, Math.min(0.999999999, Number(random()) || 0));
 
   // Pick a point inside the window and round down to whole milliseconds.
-  return Math.floor(sample * upperBound);
+  const jitteredMs = Math.floor(sample * upperBound);
+
+  // Enforce the minimum-wait floor: full jitter may sample ~0 ms, which turns
+  // a flapping socket into an immediate-redial loop. The floor never exceeds
+  // this attempt's window, so small custom windows stay safe.
+  const requestedFloor = minMs === undefined ? RECONNECT_MIN_BACKOFF_MS : Math.floor(minMs);
+  const safeFloor = Number.isFinite(requestedFloor)
+    ? Math.min(safeCap, Math.max(0, requestedFloor))
+    : RECONNECT_MIN_BACKOFF_MS;
+  return Math.max(safeFloor, jitteredMs);
 }
 
 // ----------------------------------------------------------------------------
@@ -189,6 +211,7 @@ export function resolveNextReconnectAttempt({
   maxAttempts,
   baseMs,
   capMs,
+  minMs,
   random,
 }: NextReconnectAttemptOptions): NextReconnectAttempt {
   // Clean the "retries already made" number: whole, and 0 if it is invalid.
@@ -222,6 +245,7 @@ export function resolveNextReconnectAttempt({
       // Pass the remaining settings through unchanged.
       baseMs,
       capMs,
+      minMs,
       random,
     }),
   });

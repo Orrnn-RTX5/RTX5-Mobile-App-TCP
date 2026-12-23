@@ -485,7 +485,7 @@ export const ObjectsHomeSections = safeMemo(function ObjectsHomeSections({
         initialNumToRender={12}
         maxToRenderPerBatch={12}
         windowSize={7}
-        removeClippedSubviews={Platform.OS === 'android' && useUniformLayout}
+        removeClippedSubviews={false}
       />
     );
   }

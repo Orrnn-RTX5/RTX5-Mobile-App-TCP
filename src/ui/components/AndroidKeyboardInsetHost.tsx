@@ -31,7 +31,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Dimensions, Keyboard, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { AppState, Dimensions, Keyboard, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -48,6 +48,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { pauseLiveQuoteSnapshotNotifications } from '../../features/quotes/useLiveQuotes';
 import { pauseLiveSymbolQuoteNotifications } from '../../query/websocket';
+import { isAndroidWorkletsTeardownSafe } from '../../utils/workletsTeardownSafety';
 import { useThemeMode } from '../../state/themeMode';
 import { GDark } from '../theme/glass';
 import {
@@ -62,6 +63,7 @@ import {
 const ANDROID_KEYBOARD_PADDING_QUANTIZE_STEP_DP = 8;
 
 let activeAndroidAnimatedKeyboardInsetHosts = 0;
+let activeAndroidLegacyKeyboardInsetHosts = 0;
 
 // Short-lived live-tick pause handles held ONLY while Gboard is actively
 // sliding open or closed during Chart footer lot GPU-translate mode (~210 ms).
@@ -73,7 +75,9 @@ let activeKeyboardGlideSymbolPauseRelease: (() => void) | null = null;
 
 export type AndroidChartFooterLotKeyboardSettledState = 'open' | 'closed';
 type KeyboardSettledListener = (state: AndroidChartFooterLotKeyboardSettledState) => void;
+type KeyboardClosingListener = () => void;
 const chartFooterLotKeyboardSettledListeners = new Set<KeyboardSettledListener>();
+const chartFooterLotKeyboardClosingListeners = new Set<KeyboardClosingListener>();
 
 /**
  * Pause live quote/symbol React commits for the duration of a native Android or
@@ -124,6 +128,26 @@ export function subscribeAndroidChartFooterLotKeyboardSettled(
   return () => {
     chartFooterLotKeyboardSettledListeners.delete(listener);
   };
+}
+
+/**
+ * Subscribe to UI-thread Android IME CLOSING transitions (e.g. hardware Back
+ * key or Gboard hide chevron) while Chart footer lot GPU-translate mode is
+ * active, so the lot TextInput can blur immediately at frame 0 of close.
+ */
+export function subscribeAndroidChartFooterLotKeyboardClosing(
+  listener: KeyboardClosingListener,
+): () => void {
+  chartFooterLotKeyboardClosingListeners.add(listener);
+  return () => {
+    chartFooterLotKeyboardClosingListeners.delete(listener);
+  };
+}
+
+function notifyAndroidChartFooterLotKeyboardClosing(): void {
+  chartFooterLotKeyboardClosingListeners.forEach((listener) => {
+    listener();
+  });
 }
 
 function notifyAndroidChartFooterLotKeyboardSettled(
@@ -196,6 +220,20 @@ export function isAndroidAnimatedKeyboardInsetActive(): boolean {
 }
 
 /**
+ * Returns true on Android whenever ANY root `AndroidKeyboardInsetHost`
+ * (either the Reanimated UI-thread host on builds >= 103 or the plain legacy
+ * `paddingBottom` host on builds < 103) already owns root keyboard resizing.
+ * ChartScreen uses this to guarantee `chartTabBarKeyboardLift` stays 0 and
+ * never double-lifts the bottom tab bar on top of the resized root container.
+ */
+export function isAndroidRootKeyboardInsetHostActive(): boolean {
+  return (
+    Platform.OS === 'android' &&
+    (activeAndroidAnimatedKeyboardInsetHosts > 0 || activeAndroidLegacyKeyboardInsetHosts > 0)
+  );
+}
+
+/**
  * Returns the UI-thread Android keyboard sync shared values (or `null` on
  * iOS/web or outside `AndroidKeyboardInsetHost`).
  */
@@ -246,6 +284,28 @@ function AndroidKeyboardInsetHostNative({ children }: PropsWithChildren) {
     return Math.max(0, rawKeyboardHeight - safeBottomInset);
   });
 
+  // Cancel every Android shared value on unmount and on backgrounding so no
+  // worklet retains stale Fabric ShadowNodes across Activity teardown
+  // (mirrors the iOS branch's cancelAnimation cleanup).
+  useEffect(() => {
+    const cancelAndroidKeyboardAnimations = () => {
+      cancelAnimation(bottomInsetShared);
+      cancelAnimation(chartFooterLotTranslateMode);
+      cancelAnimation(chartFooterLotEditorActive);
+      cancelAnimation(keyboard.height);
+      cancelAnimation(keyboard.state);
+    };
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'background') {
+        cancelAndroidKeyboardAnimations();
+      }
+    });
+    return () => {
+      appStateSub.remove();
+      cancelAndroidKeyboardAnimations();
+    };
+  }, [bottomInsetShared, chartFooterLotEditorActive, chartFooterLotTranslateMode, keyboard.height, keyboard.state]);
+
   // Root container `paddingBottom` for non-Chart screens under Android edge-to-edge:
   // the root host sits at the physical screen bottom (y = screenHeight), so use the
   // full IME height (eliminating the 48–56 dp shortfall on 3-button navigation bars).
@@ -269,8 +329,11 @@ function AndroidKeyboardInsetHostNative({ children }: PropsWithChildren) {
     return Math.max(0, Math.round(rawKeyboardHeight));
   });
 
-  const handleKeyboardGlideStart = useCallback(() => {
+  const handleKeyboardGlideStart = useCallback((isClosing: boolean) => {
     pauseAndroidKeyboardGlideLiveWork(ANDROID_KEYBOARD_GLIDE_LIVE_PAUSE_MS);
+    if (isClosing) {
+      notifyAndroidChartFooterLotKeyboardClosing();
+    }
   }, []);
 
   const handleKeyboardGlideSettled = useCallback(
@@ -307,7 +370,7 @@ function AndroidKeyboardInsetHostNative({ children }: PropsWithChildren) {
         (current.state === KeyboardState.OPENING ||
           current.state === KeyboardState.CLOSING)
       ) {
-        runOnJS(handleKeyboardGlideStart)();
+        runOnJS(handleKeyboardGlideStart)(current.state === KeyboardState.CLOSING);
       }
 
       if (
@@ -366,6 +429,43 @@ function AndroidKeyboardInsetHostNative({ children }: PropsWithChildren) {
       </Animated.View>
     </AndroidKeyboardAnimationContext.Provider>
   );
+}
+
+// Plain legacy Android host for older shipped binaries whose native
+// worklet teardown path is unsafe. This branch uses only standard React
+// state and the standard keyboard events, so it never allocates animated
+// shared objects. It deliberately renders without the animation sync
+// context because every consumer already handles a missing context value.
+function AndroidKeyboardInsetHostLegacyAndroid({ children }: PropsWithChildren) {
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  useEffect(() => {
+    activeAndroidLegacyKeyboardInsetHosts += 1;
+    const handleShow = (event: { endCoordinates?: { height?: number } }) => {
+      const nextHeight = Math.max(0, Math.round(event.endCoordinates?.height ?? 0));
+      pauseAndroidKeyboardGlideLiveWork(260);
+      setKeyboardHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+    };
+    const handleHide = () => {
+      pauseAndroidKeyboardGlideLiveWork(220);
+      setKeyboardHeight((prev) => (prev === 0 ? prev : 0));
+    };
+    const showSub = Keyboard.addListener('keyboardDidShow', handleShow);
+    const hideSub = Keyboard.addListener('keyboardDidHide', handleHide);
+    return () => {
+      activeAndroidLegacyKeyboardInsetHosts = Math.max(
+        0,
+        activeAndroidLegacyKeyboardInsetHosts - 1,
+      );
+      showSub.remove();
+      hideSub.remove();
+      resumeAndroidKeyboardGlideLiveWork();
+    };
+  }, []);
+
+  const paddingBottom = resolveAndroidRootKeyboardPaddingBottom(keyboardHeight);
+
+  return <View style={[styles.host, { paddingBottom }]}>{children}</View>;
 }
 
 // Matches Apple's native iOS keyboard spring curve (UIViewAnimationCurve(7),
@@ -627,6 +727,14 @@ export function AndroidKeyboardInsetHost({ children }: PropsWithChildren) {
     );
   }
 
+  if (Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe()) {
+    return (
+      <AndroidKeyboardInsetHostLegacyAndroid>
+        {children}
+      </AndroidKeyboardInsetHostLegacyAndroid>
+    );
+  }
+
   return (
     <AndroidKeyboardInsetHostNative>
       {children}
@@ -634,18 +742,32 @@ export function AndroidKeyboardInsetHost({ children }: PropsWithChildren) {
   );
 }
 
-const AndroidTabBarKeyboardSkirt = memo(function AndroidTabBarKeyboardSkirt() {
+const AndroidTabBarKeyboardSkirt = memo(function AndroidTabBarKeyboardSkirt({
+  translateMode,
+}: {
+  translateMode: SharedValue<number>;
+}) {
   const themeMode = useThemeMode();
   const { height: windowHeight } = useWindowDimensions();
   const skirtBackgroundColor = themeMode === 'dark' ? GDark.bg : '#ffffff';
-  const skirtHeight = Math.max(Number.isFinite(windowHeight) ? windowHeight : 0, 480);
+  // Cap the solid IME skirt to 600dp (covers every phone/tablet soft keyboard)
+  // and toggle opacity purely on the UI thread (zero React mount/unmount Fabric
+  // commits or bitmap uploads mid-glide; HWUI skips opacity-0 views at rest).
+  const skirtHeight = Math.min(
+    Math.max(Number.isFinite(windowHeight) ? windowHeight : 480, 480),
+    600,
+  );
+  const skirtAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: translateMode.value === 1 ? 1 : 0,
+  }));
 
   return (
-    <View
+    <Animated.View
       pointerEvents="none"
       style={[
         styles.androidTabBarKeyboardSkirt,
         { backgroundColor: skirtBackgroundColor, height: skirtHeight },
+        skirtAnimatedStyle,
       ]}
     />
   );
@@ -657,18 +779,6 @@ const AndroidAnimatedTabBarLiftInner = memo(function AndroidAnimatedTabBarLiftIn
 }: PropsWithChildren<{ keyboardSync: AndroidChartFooterLotKeyboardSync }>) {
   const lift = keyboardSync.lift;
   const translateMode = keyboardSync.chartFooterLotTranslateMode;
-  const [skirtMounted, setSkirtMounted] = useState(false);
-
-  // Mount the dynamic opaque keyboard skirt ONLY while Chart footer GPU-translate mode is active,
-  // avoiding a permanent offscreen HWUI surface and theme subscription at rest.
-  useAnimatedReaction(
-    () => translateMode.value === 1,
-    (active, previous) => {
-      if (active !== Boolean(previous)) {
-        runOnJS(setSkirtMounted)(active);
-      }
-    },
-  );
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateMode.value === 1 ? -lift.value : 0 }],
@@ -677,7 +787,7 @@ const AndroidAnimatedTabBarLiftInner = memo(function AndroidAnimatedTabBarLiftIn
   return (
     <Animated.View style={[styles.androidTabBarLiftHost, animatedStyle]}>
       {children}
-      {skirtMounted ? <AndroidTabBarKeyboardSkirt /> : null}
+      <AndroidTabBarKeyboardSkirt translateMode={translateMode} />
     </Animated.View>
   );
 });

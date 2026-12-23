@@ -38,6 +38,7 @@ import { useTheme } from '../../../ui/theme/useTheme';
 import { useUIState } from '../../../state/uiState';
 import { getTradingErrorOriginLabel } from '../../../api/tradingErrors';
 import { prefetchOrderTicketData } from '../../../utils/navigationPrefetch';
+import { safeRouterNavigate, safeRouterPush } from '../../../utils/navigation';
 import { preloadDeferredRouteModule } from '../../../ui/components/DeferredRouteMount';
 import {
   ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
@@ -54,14 +55,15 @@ import { closeBulkPositionsImmediately, closePositionImmediately } from '../clos
 import { filterPositionsForBulk, positionPairCandidates } from '../tradeFlow';
 import { getLatestLiveSymbolQuote, getLatestLiveSymbolQuotes, LiveSymbolQuoteCommitIntervalProvider } from '../../../query/websocket';
 import { isIosScrollPaused, useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
+import { isAndroidKeyboardGlidePaused } from '../../../ui/components/androidKeyboardGlideState';
 import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
 import { requestOrrnnDemoTradeAuth } from '../tradeAuthPrompt';
 import { getActiveSltpUnavailableMessage, isExistingPositionModifyBackendLocked, SLTP_COMING_SOON_TITLE } from '../tradeBackendCapabilities';
 import { IOS_STICKY_HERO_DEFAULT_HEIGHT, TradeSummaryDetailsHeader, TradeSummaryHeader } from './SummaryHeader';
 import { makeTradeScreenStyles } from './styles';
 
-// The iPhone look of this screen: a top bar with the live floating profit/loss and a "+" button.
-import { TradeIosTopBar, openTradeIosNewOrder } from './TradeIosLayout';
+// The unified mobile top bar: live floating profit/loss, icon-only Modify Position, and "+".
+import { TradeIosTopBar, openTradeIosModifyPosition, openTradeIosNewOrder } from './TradeIosLayout';
 import {
   captureActiveBrokerSession,
   captureActiveBrokerSessionOwnerStamp,
@@ -206,6 +208,7 @@ const TradePositionListRow = React.memo(function TradePositionListRow({
   positionRowsActive,
   onPress,
   onLongPress,
+  onExpandChange,
   onBulkPress,
   onCloseSellPress,
   onSwipeActiveChange,
@@ -218,6 +221,7 @@ const TradePositionListRow = React.memo(function TradePositionListRow({
   positionRowsActive: boolean;
   onPress: (item: PositionItem) => void;
   onLongPress: (item: PositionItem) => void;
+  onExpandChange: (item: PositionItem, expanded: boolean) => void;
   onBulkPress: () => void;
   onCloseSellPress: () => void;
   onSwipeActiveChange: (swiping: boolean, rowId?: string) => void;
@@ -243,6 +247,7 @@ const TradePositionListRow = React.memo(function TradePositionListRow({
       item={item}
       onPress={onPress}
       onLongPress={onLongPress}
+      onExpandChange={onExpandChange}
       onBulkPress={onBulkPress}
       onCloseSellPress={onCloseSellPress}
       onSwipeActiveChange={onSwipeActiveChange}
@@ -478,7 +483,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     let cancelled = false;
     let lastLedgerRestSyncAt = 0;
     const refreshVisibleTradeLedger = () => {
-      if (cancelled || !appForegroundRef.current || isIosScrollPaused()) {
+      if (cancelled || !appForegroundRef.current || isIosScrollPaused() || isAndroidKeyboardGlidePaused()) {
         return;
       }
       // When the live trade WebSocket / Binary TCP stream is connected, back off
@@ -512,7 +517,10 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     } else {
       refreshVisibleTradeLedger();
     }
-    const refreshIntervalId = setInterval(refreshVisibleTradeLedger, TRADE_SCREEN_REFRESH_INTERVAL_MS);
+    const refreshIntervalId = setInterval(
+      refreshVisibleTradeLedger,
+      conserveMemory ? TRADE_SCREEN_REFRESH_INTERVAL_MS * 2 : TRADE_SCREEN_REFRESH_INTERVAL_MS,
+    );
 
     return () => {
       cancelled = true;
@@ -522,7 +530,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       }
       clearInterval(refreshIntervalId);
     };
-  }, [appForeground, tradeFetchActive, resolvedLogin, fetchPositions]);
+  }, [appForeground, tradeFetchActive, resolvedLogin, fetchPositions, conserveMemory]);
 
   // Load pending orders (Buy/Sell Limit & Stop orders waiting to fill) and account summary (leverage, balance, currency).
   const positionRowsActive = tradeLiveActive && appForeground && activeSection === 'positions';
@@ -1032,7 +1040,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
                     return;
                   }
 
-                  router.navigate({
+                  safeRouterNavigate(router, {
                     pathname: '/trade/order-ticket',
                     params: { symbol: item.symbol, origin: 'trade' },
                   });
@@ -1049,7 +1057,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
               activateOnPressIn: true,
               onPress: () => {
                 setChartSymbol(item.symbol);
-                router.push('/(tabs)/chart');
+                safeRouterPush(router, '/(tabs)/chart');
               },
             },
           ],
@@ -1068,6 +1076,18 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     },
     [accountLoginString, activeSessionNamespace, primePositionSnapshot, renderablePositions, resolvedLogin, setChartSymbol, showTradeActionSheet, t],
   );
+
+  // Tracks the most recently expanded open position so the top-bar Modify Position
+  // icon opens that exact position (falling back to the top open position when none is expanded).
+  const activeExpandedPositionIdRef = useRef<string | null>(null);
+  const handleRowExpandChange = useCallback((item: PositionItem, expanded: boolean) => {
+    const id = String(item.id);
+    if (expanded) {
+      activeExpandedPositionIdRef.current = id;
+    } else if (activeExpandedPositionIdRef.current === id) {
+      activeExpandedPositionIdRef.current = null;
+    }
+  }, []);
 
   // Renders a single open-position row or virtualized pending-order row.
   const renderPositionRow = useCallback(
@@ -1090,6 +1110,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
           positionRowsActive={positionRowsActive}
           onPress={showPositionSheet}
           onLongPress={showPositionSheet}
+          onExpandChange={handleRowExpandChange}
           onBulkPress={showBulkSheet}
           onCloseSellPress={showCloseSellPositions}
           onSwipeActiveChange={handleRowSwipeActiveChange}
@@ -1102,6 +1123,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       activeSection,
       activeSessionNamespace,
       appForeground,
+      handleRowExpandChange,
       handleRowSwipeActiveChange,
       hasSellPositions,
       pnlCurrency,
@@ -1124,6 +1146,24 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       loadOrderTicketScreenRoute,
     ).catch(() => undefined);
   }, [isLiveScreenFocused]);
+
+  // Top-bar icon-only Modify Position button (directly before "+"): opens Modify Position
+  // for the expanded row if one is open, otherwise the top open position.
+  const handleIosModifyPositionPress = useCallback(() => {
+    const livePositions = usePositionsState
+      .getState()
+      .positions.filter((position) => isRenderablePositionSymbol(position.symbol));
+    const candidates = livePositions.length > 0 ? livePositions : renderablePositions;
+    const expandedId = activeExpandedPositionIdRef.current;
+    const target =
+      (expandedId ? candidates.find((position) => String(position.id) === expandedId) : undefined)
+      ?? candidates[0];
+    openTradeIosModifyPosition({
+      position: target,
+      primePositionSnapshot,
+      translate: t,
+    });
+  }, [primePositionSnapshot, renderablePositions, t]);
 
   // iPhone look: the "+" in the top bar opens the New Order screen for the symbol last shown on
   // the chart (the first open position's symbol is the fallback).
@@ -1208,7 +1248,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
           The iPhone look has its own top bar: the live floating profit/loss as the title and a "+"
           button that opens the New Order screen. */}
       {TRADE_IOS_PLAIN_LAYOUT ? (
-        <TradeIosTopBar active={isScreenFocused} onNewOrder={handleIosNewOrderPress} />
+        <TradeIosTopBar
+          active={isScreenFocused}
+          onModifyPosition={handleIosModifyPositionPress}
+          modifyDisabled={renderablePositions.length === 0}
+          onNewOrder={handleIosNewOrderPress}
+        />
       ) : (
         <AppHeader title={t('Trade')} noBorder />
       )}
@@ -1322,7 +1367,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
                   : (Platform.OS === 'android' ? 3 : 5)
               }
               updateCellsBatchingPeriod={lowMemoryListThrottling ? 50 : 16}
-              removeClippedSubviews={Platform.OS === 'android'}
+              removeClippedSubviews={false}
               viewabilityConfig={TRADE_POSITION_VIEWABILITY_CONFIG}
               onViewableItemsChanged={handleViewablePositionRowsChanged}
               scrollEventThrottle={16}

@@ -25,14 +25,18 @@ export function inspectBugReportFile(bytes: Uint8Array): string | undefined {
   // Helper checking whether a known byte signature appears at a given byte offset.
   const at = (offset: number, signature: number[]) => signature.every((value, i) => bytes[offset + i] === value);
 
-  // Check standard binary headers for PNG, JPEG, and RIFF/WebP images.
+  // Check standard binary headers for PNG, JPEG, and PDF files.
   if (at(0, [137, 80, 78, 71, 13, 10, 26, 10]) && bytes.length >= 24) return 'image/png';
   if (at(0, [255, 216, 255]) && bytes.length >= 4) return 'image/jpeg';
-  if (at(0, [82, 73, 70, 70]) && at(8, [87, 69, 66, 80]) && bytes.length >= 16) return 'image/webp';
+  if (at(0, [37, 80, 68, 70, 45]) && bytes.length >= 5) return 'application/pdf';
 
-  // Check ISO Base Media "ftyp" brand box used by Apple HEIC/HEIF photos.
+  // Check ISO Base Media "ftyp" brand box used by Apple HEIC/HEIF screenshots and MP4 videos.
   const ascii = Array.from(bytes.subarray(0, 48), (byte) => String.fromCharCode(byte)).join('');
-  if (ascii.slice(4, 8) === 'ftyp' && /heic|heix|hevc|hevx|mif1|msf1/.test(ascii.slice(8))) return 'image/heic';
+  if (ascii.slice(4, 8) === 'ftyp') {
+    const brands = ascii.slice(8);
+    if (/heic|heix|hevc|hevx|mif1|msf1/.test(brands)) return 'image/heic';
+    if (/isom|iso2|iso3|iso4|iso5|iso6|mp41|mp42|M4V|avc1|3gp|3g2|mmp4|mp71|f4v|MSNV/.test(brands)) return 'video/mp4';
+  }
 
   return undefined;
 }

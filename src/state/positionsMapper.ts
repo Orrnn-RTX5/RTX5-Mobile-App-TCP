@@ -238,11 +238,13 @@ export function mapPositionToItem(
       return existing;
     }
 
-    // Resolve updated current market price.
-    const nextCurrentPrice =
-      toFiniteNumber(
-        source.price_current ?? source.currentPrice ?? source.current_price ?? source.price,
-      ) ?? existing.currentPrice;
+    // Resolve updated current market price, noting whether this payload
+    // actually carried a fresh price alongside any refreshed profit.
+    const freshPriceValue = toFiniteNumber(
+      source.price_current ?? source.currentPrice ?? source.current_price ?? source.price,
+    );
+    const hasFreshPrice = freshPriceValue !== undefined;
+    const nextCurrentPrice = freshPriceValue ?? existing.currentPrice;
 
     // Resolve updated raw profit and add `existing.swap` + `existing.commission` to form net `pnl`.
     const explicitPatchProfit = toFiniteNumber(
@@ -259,22 +261,30 @@ export function mapPositionToItem(
         ? explicitPatchProfit + (existing.swap ?? 0) + (existing.commission ?? 0)
         : existing.pnl;
 
+    // Profit refreshed WITHOUT a matching fresh price leaves a mismatched
+    // profit/price pair: keeping the old priceTimeMsc would let downstream
+    // calibration pair the new profit with the stale snapshot price. Mark the
+    // pairing invalid by clearing priceTimeMsc (live estimators skip
+    // calibration for unpaired `'pnl'` snapshots) and never claim a fresh
+    // backend price that this payload did not carry.
+    const profitRefreshedWithoutPrice = explicitPatchProfit !== undefined && !hasFreshPrice;
+
     const nextMargin = toFiniteNumber(
       source.used_margin ?? source.margin_used ?? source.margin,
     );
 
-    return {
+    const merged: PositionItem = {
       ...existing,
       currentPrice: nextCurrentPrice,
       pnl: nextPnl,
       pnlReported: explicitPatchProfit !== undefined ? true : existing.pnlReported,
       pnl_available: true,
       hasBackendProfit: true,
-      hasBackendCurrentPrice: true,
+      hasBackendCurrentPrice: hasFreshPrice ? true : (existing.hasBackendCurrentPrice ?? false),
       ...(nextMargin !== undefined && nextMargin >= 0
         ? { margin: nextMargin, hasBackendMargin: true }
         : {}),
-      ...(incomingPriceTimeMsc !== undefined ? { priceTimeMsc: incomingPriceTimeMsc } : {}),
+      ...(incomingPriceTimeMsc !== undefined && !profitRefreshedWithoutPrice ? { priceTimeMsc: incomingPriceTimeMsc } : {}),
       ...(incomingStateVersion !== undefined
         ? { stateVersion: incomingStateVersion }
         : existing.stateVersion !== undefined
@@ -282,6 +292,12 @@ export function mapPositionToItem(
           : {}),
       updateKind: 'pnl',
     };
+
+    if (profitRefreshedWithoutPrice) {
+      delete merged.priceTimeMsc;
+    }
+
+    return merged;
   }
 
   // Resolve `swap` and `commission` costs, falling back to `existing` or `0`.

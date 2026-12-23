@@ -14,6 +14,7 @@ import { Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { FastPressable } from '../../../ui/components/FastPressable';
 import type { ThemeColors } from '../../../ui/theme/glass';
+import { SettingsVectorIcon } from './SettingsVectorIcons';
 import type { SettingsStyles } from './styles';
 
 // Generous press-retention area so slight finger drift during a quick tap still triggers the row.
@@ -59,6 +60,9 @@ export const SettingRow = React.memo(function SettingRow({
   styles: SettingsStyles;
 }) {
   const resolvedChevronColor = chevronColor ?? T.textMuted;
+  const vectorIcon = !iconElement && typeof icon === 'string'
+    ? <SettingsVectorIcon name={icon} size={18} color={color} />
+    : null;
 
   return (
     <FastPressable
@@ -76,7 +80,7 @@ export const SettingRow = React.memo(function SettingRow({
       android_ripple={rightElement ? undefined : { color: `${color}24` }}
       accessibilityRole={onPress ? 'button' : undefined}
     >
-      {/* Leading institutional tinted squircle icon tile (or custom badge element) */}
+      {/* Leading institutional satin squircle icon tile with bespoke SVG vector glyph */}
       {iconElement ? (
         <View style={[styles.iconBoxCustom, iconBg ? { backgroundColor: iconBg } : null, iconBorderColor ? { borderColor: iconBorderColor } : null]}>
           {iconElement}
@@ -91,7 +95,7 @@ export const SettingRow = React.memo(function SettingRow({
             },
           ]}
         >
-          <Ionicons name={icon} size={19} color={color} />
+          {vectorIcon ?? <Ionicons name={icon} size={18} color={color} />}
         </View>
       )}
 

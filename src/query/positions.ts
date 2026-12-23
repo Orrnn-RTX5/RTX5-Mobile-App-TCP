@@ -182,12 +182,37 @@ type PollingQueryOptions = {
   to?: number;
 };
 
+type DevicePerformanceTierModule = {
+  shouldConserveDeviceMemory?: () => boolean;
+};
+
+let cachedDevicePerformanceTierModule: DevicePerformanceTierModule | null | undefined;
+const readShouldConserveDeviceMemory = (): boolean => {
+  if (cachedDevicePerformanceTierModule !== undefined) {
+    return Boolean(cachedDevicePerformanceTierModule?.shouldConserveDeviceMemory?.());
+  }
+  try {
+    // Lazy require preserves isolated VM sandbox tests that whitelist static imports.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedDevicePerformanceTierModule = require('../utils/devicePerformanceTier') as DevicePerformanceTierModule;
+  } catch {
+    cachedDevicePerformanceTierModule = null;
+  }
+  return Boolean(cachedDevicePerformanceTierModule?.shouldConserveDeviceMemory?.());
+};
+
 // Computes the effective polling interval when `enabled` is true, or `false` when disabled.
+// On memory-conserving devices the fallback poll doubles (5s -> 10s) to cut GC churn;
+// caller overrides and WebSocket real-time updates are untouched.
 const resolvePollingRefetchInterval = (
   enabled: boolean,
   fallbackMs: number,
   override?: number | false,
-) => (enabled ? (override ?? fallbackMs) : false);
+) => {
+  if (!enabled) return false;
+  if (override !== undefined) return override;
+  return readShouldConserveDeviceMemory() ? fallbackMs * 2 : fallbackMs;
+};
 
 type MarketOrderBurstModule = {
   hasPendingMarketOrders?: () => boolean;
@@ -375,6 +400,7 @@ export function usePositionHistoryQuery(
             maxWindows: options.maxPages,
             from: options.from,
             to: options.to,
+            dedupScope: cacheNamespace,
             isSuperseded: load.isSuperseded,
             onProgress: (partial) => {
               // Stream progressive multi-window snapshots only on cold loads (or when expanding

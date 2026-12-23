@@ -522,12 +522,11 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
         />
       ) : (
         // Standard single-line text label for Quotes, Chart, History, and Settings.
-        // Skip CoreText binary-search adjustsFontSizeToFit on normal-length iOS tab labels.
+        // Skip binary-search adjustsFontSizeToFit on normal-length tab labels across both iOS and Android.
         <Text
           maxFontSizeMultiplier={BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER}
           numberOfLines={1}
           adjustsFontSizeToFit={
-            Platform.OS !== 'ios' ||
             label.length > 9 ||
             tabFontScale > 1.15 ||
             tabWindowWidth < 360
@@ -1490,7 +1489,8 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
     tabBarItemStyle: TAB_BAR_ITEM_TRANSPARENT_STYLE,
 
     // Automatically hide the tab bar when the keyboard opens on non-Chart tabs (Chart manages its own keyboard lift).
-    tabBarHideOnKeyboard: !isChartTab,
+    // Derive from `route.name` instead of `isChartTab` so entering/leaving Chart never rebuilds `screenOptions` or all 5 tab buttons.
+    tabBarHideOnKeyboard: route.name !== 'chart',
 
     // Render our custom zero-latency `FastTabBarButton` for every tab item.
     tabBarButton: (props: BottomTabBarButtonProps) => {
@@ -1516,11 +1516,22 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
     bottomTabActiveColor,
     conserveMemory,
     inactiveTabColor,
-    isChartTab,
     resolvedTabBarStyle,
     shouldLazyMountTab,
     useInlineLabels,
   ]);
+
+  const chartScreenOptions = useMemo(
+    () => ({
+      title: t('Chart'),
+      lazy: shouldLazyMountTab || conserveMemory,
+      sceneStyle: chartSceneStyle,
+    }),
+    [chartSceneStyle, conserveMemory, shouldLazyMountTab, t],
+  );
+  const tradeScreenOptions = useMemo(() => ({ title: t('Trade') }), [t]);
+  const historyScreenOptions = useMemo(() => ({ title: t('History') }), [t]);
+  const settingsScreenOptions = useMemo(() => ({ title: t('Settings') }), [t]);
 
   // Render the custom `FastTabs` (`Tabs`) navigator and its 5 tab screens.
   return (
@@ -1545,23 +1556,16 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
       <Tabs.Screen name='quotes' options={{ title: t('Quotes'), lazy: false }} />
 
       {/* Tab 2: Interactive Candlestick Chart screen (`/chart`). */}
-      <Tabs.Screen
-        name='chart'
-        options={{
-          title: t('Chart'),
-          lazy: shouldLazyMountTab || conserveMemory,
-          sceneStyle: chartSceneStyle,
-        }}
-      />
+      <Tabs.Screen name='chart' options={chartScreenOptions} />
 
       {/* Tab 3: Live Trade positions and orders screen (`/trade`). */}
-      <Tabs.Screen name='trade' options={{ title: t('Trade') }} />
+      <Tabs.Screen name='trade' options={tradeScreenOptions} />
 
       {/* Tab 4: Closed deals and orders History screen (`/history`). */}
-      <Tabs.Screen name='history' options={{ title: t('History') }} />
+      <Tabs.Screen name='history' options={historyScreenOptions} />
 
       {/* Tab 5: Account management and app Settings screen (`/settings`). */}
-      <Tabs.Screen name='settings' options={{ title: t('Settings') }} />
+      <Tabs.Screen name='settings' options={settingsScreenOptions} />
     </Tabs>
   );
 });
@@ -1608,6 +1612,15 @@ const DeferredTabRetainedHosts = memo(function DeferredTabRetainedHosts() {
   const [mounted, setMounted] = useState(false);
   const [mountStage, setMountStage] = useState(1);
 
+  // Until physical RAM is confirmed high, treat this device like a low-RAM
+  // phone: only the global sheet host mounts in Stage 1 so low-tier devices
+  // never commit several transformed sheet hosts in one Fabric batch.
+  const hasConfirmedHighRam = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    hasConfirmedHighRamDevice,
+    hasConfirmedHighRamDevice,
+  );
+
   useEffect(() => {
     return scheduleAfterVisualFrame(() => {
       setMounted(true);
@@ -1623,9 +1636,9 @@ const DeferredTabRetainedHosts = memo(function DeferredTabRetainedHosts() {
       () => {
         setMountStage(2);
       },
-      { delayMs: 80, timeoutMs: 600 },
+      { delayMs: hasConfirmedHighRam ? 80 : 280, timeoutMs: hasConfirmedHighRam ? 600 : 900 },
     );
-  }, [mountStage, mounted]);
+  }, [hasConfirmedHighRam, mountStage, mounted]);
 
   if (!mounted) {
     return null;
@@ -1649,8 +1662,9 @@ const DeferredTabRetainedHosts = memo(function DeferredTabRetainedHosts() {
       {/* Pre-mounted host for global and scoped bottom ActionSheets. */}
       <GlobalActionSheetHost />
 
-      {/* Pre-mounted host for the Quotes screen symbol action sheet (New Order, Chart, Properties, etc.). */}
-      <QuotesSymbolActionSheetHost />
+      {/* Pre-mounted host for the Quotes screen symbol action sheet (New Order, Chart, Properties, etc.).
+          On low-RAM or unconfirmed-RAM devices it waits for Stage 2 so Stage 1 only commits the global host. */}
+      {hasConfirmedHighRam || mountStage >= 2 ? <QuotesSymbolActionSheetHost /> : null}
 
       {/* Stage 2: Keep the chart picker pre-mounted beside global hosts. Its dedicated
           layer can reveal on the first native frame without competing with

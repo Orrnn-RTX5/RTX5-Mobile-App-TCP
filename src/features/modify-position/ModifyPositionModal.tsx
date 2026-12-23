@@ -376,23 +376,41 @@ function ModifyPositionDialogContent({
     });
   }, []);
 
-  // On resume, refresh the freshness clock and reload the open positions.
+  // On resume, refresh the freshness clock immediately and reload the open
+  // positions after a 350ms stagger so the refresh never collides with the
+  // T+0 foreground-resume burst. Cancelled on background/unmount.
   useEffect(() => {
+    let resumeRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearResumeRefreshTimer = () => {
+      if (resumeRefreshTimer !== null) {
+        clearTimeout(resumeRefreshTimer);
+        resumeRefreshTimer = null;
+      }
+    };
     const subscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         setFreshnessTick((tick) => tick + 1);
-        if (isSessionCurrent()) {
-          const accountId = capturedSessionRef.current.accountId;
-          if (accountId) {
-            void usePositionsState
-              .getState()
-              .refreshPositions(accountId)
-              .catch(() => undefined);
+        clearResumeRefreshTimer();
+        resumeRefreshTimer = setTimeout(() => {
+          resumeRefreshTimer = null;
+          if (isSessionCurrent()) {
+            const accountId = capturedSessionRef.current.accountId;
+            if (accountId) {
+              void usePositionsState
+                .getState()
+                .refreshPositions(accountId)
+                .catch(() => undefined);
+            }
           }
-        }
+        }, 350);
+      } else {
+        clearResumeRefreshTimer();
       }
     });
-    return () => subscription.remove();
+    return () => {
+      clearResumeRefreshTimer();
+      subscription.remove();
+    };
   }, [isSessionCurrent]);
 
   // Unset SL/TP on open positions continuously track the exact live market price
@@ -1561,15 +1579,38 @@ export function ModifyPositionModal({
     onClose();
   }, [onClose]);
 
+  const modalVisible = isOpen && Boolean(position);
+  const syncModalStatusBar = useCallback(() => {
+    StatusBar?.setBarStyle?.(isDark ? 'light-content' : 'dark-content');
+  }, [isDark]);
+
+  const handleModalShow = useCallback(() => {
+    syncModalStatusBar();
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      globalThis.requestAnimationFrame(() => {
+        syncModalStatusBar();
+      });
+    }
+    setTimeout(syncModalStatusBar, 80);
+  }, [syncModalStatusBar]);
+
+  useEffect(() => {
+    if (!modalVisible) return;
+    syncModalStatusBar();
+    const timer = setTimeout(syncModalStatusBar, 80);
+    return () => clearTimeout(timer);
+  }, [modalVisible, syncModalStatusBar]);
+
   return (
     <Modal
-      visible={isOpen && Boolean(position)}
+      visible={modalVisible}
       transparent
       animationType="slide"
       {...OVERLAY_MODAL_PROPS}
+      onShow={handleModalShow}
       onRequestClose={handleRequestClose}
     >
-      {isOpen && Boolean(position) ? (
+      {modalVisible ? (
         <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       ) : null}
       <View

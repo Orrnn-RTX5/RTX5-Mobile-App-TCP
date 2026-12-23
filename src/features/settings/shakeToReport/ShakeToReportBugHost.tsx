@@ -4,9 +4,10 @@
 // WHAT THIS FILE DOES (in simple words):
 // Root-level host that powers "Shake to Report a Bug" across the whole mobile
 // app (iOS and Android). When a user shakes their phone while the app is open
-// (and they are not already on the Bug Report screen), this host captures the
-// current screen's diagnostic context, dismisses the keyboard, and opens
-// BugReportScreen inside a full-screen modal.
+// (and they are not already on the Bug Report screen, an order-entry route, or
+// actively typing), this host first asks via a lightweight confirmation alert;
+// only choosing "Report a Bug" captures the current screen's diagnostic
+// context, dismisses the keyboard, and opens BugReportScreen full-screen.
 //
 // HOW IT WORKS:
 // - Connects ReanimatedShakeMotionSensor (hardware accelerometer) ->
@@ -19,7 +20,7 @@
 import { usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, Keyboard, Modal, Platform } from 'react-native';
+import { Alert, AppState, Keyboard, Modal, Platform, StatusBar as NativeStatusBar } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import { useTheme } from '../../../ui/theme/useTheme';
@@ -29,8 +30,14 @@ import { isBiometricAppLocked, subscribeBiometricAppLocked } from '../BiometricL
 import { primeBugReportContext, requestBugReportClose } from '../bugReportRuntime';
 import { aboutDetailDestinationController } from '../aboutDetailDestinationController';
 import { subscribeToShake, type ShakeSensor } from './shakeSubscription';
+import {
+  isShakeReportExcludedRoute,
+  loadShakeReportDisabled,
+  saveShakeReportDisabled,
+} from './shakeReportPreferences';
 import { createReanimatedShakeSensorBridge } from './reanimatedShakeSensorBridge';
 import { ReanimatedShakeMotionSensor } from './ReanimatedShakeMotionSensor';
+import { isAndroidWorkletsTeardownSafe } from '../../../utils/workletsTeardownSafety';
 
 const UNAVAILABLE_SHAKE_SENSOR: ShakeSensor = {
   isAvailableAsync: async () => false,
@@ -74,6 +81,12 @@ async function loadPlatformShakeSensor(reanimatedFallback: ShakeSensor): Promise
       // Fall back to Reanimated sensor on legacy native binaries.
     }
   }
+  // On older Android builds without safe worklet teardown, never fall back
+  // to the animated sensor path. The unavailable sensor keeps shake
+  // detection safely off instead of mounting the animated sensor.
+  if (Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe()) {
+    return UNAVAILABLE_SHAKE_SENSOR;
+  }
   return reanimatedFallback;
 }
 
@@ -86,6 +99,27 @@ export function ShakeToReportBugHost() {
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
   const openRef = useRef(false);
+  // Persisted "Disable Shake-to-Report" choice and live keyboard visibility,
+  // mirrored into refs so the shake subscription's canOpen() reads fresh values.
+  const shakeDisabledRef = useRef(false);
+  const keyboardVisibleRef = useRef(false);
+  const alertOpenRef = useRef(false);
+
+  // Load the persisted disable choice once on mount.
+  useEffect(() => {
+    let cancelled = false;
+    void loadShakeReportDisabled().then((disabled) => {
+      if (!cancelled) shakeDisabledRef.current = disabled;
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Track keyboard editing so a shake while typing never hijacks the screen.
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', () => { keyboardVisibleRef.current = true; });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => { keyboardVisibleRef.current = false; });
+    return () => { showSub.remove(); hideSub.remove(); };
+  }, []);
 
   // Create one sensor bridge instance and track its active generation so hardware polling stops in background.
   const sensorBridge = useMemo(createReanimatedShakeSensorBridge, []);
@@ -114,20 +148,55 @@ export function ShakeToReportBugHost() {
         if (isBiometricAppLocked()) {
           return false;
         }
+        if (shakeDisabledRef.current || keyboardVisibleRef.current) {
+          return false;
+        }
         const detail = aboutDetailDestinationController.getSnapshot();
 
         return !openRef.current
-          && pathnameRef.current !== '/settings/contact-developer'
+          && !alertOpenRef.current
+          && !isShakeReportExcludedRoute(pathnameRef.current)
           && !(detail.visible && detail.destination === 'contact-developer');
       },
       onShake: () => {
-        if (isBiometricAppLocked()) {
+        if (isBiometricAppLocked() || shakeDisabledRef.current || alertOpenRef.current) {
           return;
         }
-        primeBugReportContext(pathnameRef.current);
-        openRef.current = true;
-        Keyboard.dismiss();
-        setVisible(true);
+        // Never hijack an accidental shake with a full-screen modal: ask first.
+        // The keyboard is only dismissed if the user chooses "Report a Bug".
+        alertOpenRef.current = true;
+        Alert.alert(
+          'Shake Detected',
+          'Would you like to report a bug?',
+          [
+            {
+              text: 'Report a Bug',
+              onPress: () => {
+                alertOpenRef.current = false;
+                if (isBiometricAppLocked()) return;
+                primeBugReportContext(pathnameRef.current);
+                openRef.current = true;
+                Keyboard.dismiss();
+                setVisible(true);
+              },
+            },
+            {
+              text: 'Cancel',
+              style: 'cancel',
+              onPress: () => { alertOpenRef.current = false; },
+            },
+            {
+              text: 'Disable Shake-to-Report',
+              style: 'destructive',
+              onPress: () => {
+                alertOpenRef.current = false;
+                shakeDisabledRef.current = true;
+                void saveShakeReportDisabled(true);
+              },
+            },
+          ],
+          { cancelable: true, onDismiss: () => { alertOpenRef.current = false; } },
+        );
       },
     });
   }, [sensorBridge]);
@@ -138,10 +207,35 @@ export function ShakeToReportBugHost() {
     openRef.current = false;
   }, []);
 
+  const isDark = useIsDarkTheme();
+  const syncModalStatusBar = useCallback(() => {
+    NativeStatusBar?.setBarStyle?.(isDark ? 'light-content' : 'dark-content');
+  }, [isDark]);
+
+  const handleModalShow = useCallback(() => {
+    syncModalStatusBar();
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      globalThis.requestAnimationFrame(() => {
+        syncModalStatusBar();
+      });
+    }
+    setTimeout(syncModalStatusBar, 80);
+  }, [syncModalStatusBar]);
+
+  useEffect(() => {
+    if (!visible) return;
+    syncModalStatusBar();
+    const timer = setTimeout(syncModalStatusBar, 80);
+    return () => clearTimeout(timer);
+  }, [syncModalStatusBar, visible]);
+
   return (
     <>
-      {/* Mount the native motion sensor only while the bridge has an active foreground listener */}
-      {sensorGeneration > 0 && (Platform.OS === 'android' || Platform.OS === 'ios') ? (
+      {/* Mount the native motion sensor only while the bridge has an active foreground listener.
+          Defense-in-depth render gate: on Android the animated sensor (useAnimatedSensor ->
+          native SensorSetter HybridData) can NEVER mount on unsafe worklets-teardown builds,
+          even if any bridge/sensor fallback ever raised `sensorGeneration > 0` there. */}
+      {sensorGeneration > 0 && (Platform.OS === 'android' || Platform.OS === 'ios') && (Platform.OS !== 'android' || isAndroidWorkletsTeardownSafe()) ? (
         <ReanimatedShakeMotionSensor
           key={sensorGeneration}
           generation={sensorGeneration}
@@ -156,6 +250,7 @@ export function ShakeToReportBugHost() {
           {...OVERLAY_MODAL_PROPS}
           visible
           animationType="none"
+          onShow={handleModalShow}
           onRequestClose={() => requestBugReportClose(close)}
         >
           <SafeAreaProvider style={{ flex: 1, backgroundColor: T.bg }}>

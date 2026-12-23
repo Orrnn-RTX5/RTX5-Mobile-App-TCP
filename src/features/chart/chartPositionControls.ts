@@ -27,7 +27,7 @@
 import type { PositionItem, QuoteItem } from '../../domain/tradingModels';
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../../market/quotePolicy';
 import { resolveLivePositionEquityPnl } from '../trade/livePositionMetrics';
-import type { ConversionQuotesMap } from '../../utils/currencyConversion';
+import { resolvePositionPriceToAccountPnlFactor, type ConversionQuotesMap } from '../../utils/currencyConversion';
 import { normalizeChartOverlaySymbol } from './chartOverlays/symbolUtils';
 import { parseChartPositionStopDragKey } from './chartOverlays/positionStopDragKeys';
 
@@ -135,14 +135,31 @@ export function positionProfitDisplay(
   const liquidation = position.side === 'buy' ? quote?.bid : quote?.ask;
   const hasLiquidation =
     typeof liquidation === 'number' && Number.isFinite(liquidation) && liquidation > 0;
-  const stamp = quote?.lastReceivedAt ?? quote?.lastTickAt;
+  // Freshness: the latest valid timestamp among every field a quote may carry
+  // must be recent. Explicit zero/invalid or too old timestamps are never
+  // fresh. A quote carrying no timestamp at all is undated: the chart overlay
+  // builder only passes those built from the current tick's live bid/ask, so
+  // they are accepted here (still blocked by the stale/tradable flags below).
+  const looseQuote = quote as unknown as Record<string, unknown> | undefined;
+  const stampFields: unknown[] = [
+    quote?.lastReceivedAt,
+    quote?.lastTickAt,
+    quote?.feedTickAt,
+    quote?.lastPriceChangedAt,
+    looseQuote?.receivedAt,
+    looseQuote?.updatedAt,
+    looseQuote?.quoteTime,
+  ];
+  const presentStamps = stampFields.filter((value) => value !== undefined && value !== null);
+  const validStamps = presentStamps.filter(
+    (value): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0,
+  );
+  const stamp = validStamps.length > 0 ? Math.max(...validStamps) : undefined;
   const fresh =
     quote?.stale !== true &&
     quote?.tradable !== false &&
-    (stamp === undefined || (
-      typeof stamp === 'number' &&
-      Number.isFinite(stamp) &&
-      stamp > 0 &&
+    (presentStamps.length === 0 || (
+      stamp !== undefined &&
       now - stamp >= -5_000 &&
       now - stamp <= MARKET_QUOTE_STALE_AFTER_MS
     ));
@@ -155,18 +172,53 @@ export function positionProfitDisplay(
     const hasOpenPrice = Number.isFinite(openPrice) && openPrice > 0;
 
     // 1. Broker-calibrated live P/L when the position snapshot moved away from entry price.
-    if (hasCurrentPrice && hasOpenPrice) {
+    //    Skipped when the snapshot is an unpaired `'pnl'` fast-path update (profit refreshed
+    //    without its price, `priceTimeMsc` cleared by positionsMapper) and bounded to
+    //    within +/-25% of the theoretical converted factor when an explicit contract
+    //    size is known, so a stale snapshot price can never inflate the live label.
+    const calibrationPairTrusted = !(position.updateKind === 'pnl' && position.priceTimeMsc === undefined);
+    if (calibrationPairTrusted && hasCurrentPrice && hasOpenPrice) {
       const delta = direction * (currentPrice - openPrice);
       const charges = (Number(position.swap) || 0) + commission;
       if (Math.abs(delta) > 1e-10) {
         const factor = (reported - charges) / delta;
         if (Number.isFinite(factor) && factor > 0) {
+          let effectiveFactor = factor;
+          const explicitContractSize = Number(position.contractSize);
+          if (
+            Number.isFinite(explicitContractSize) && explicitContractSize > 0
+            && Number.isFinite(position.volume) && position.volume > 0
+          ) {
+            const theoretical = resolvePositionPriceToAccountPnlFactor({
+              symbol: position.symbol,
+              volume: position.volume,
+              accountCurrency,
+              quote: quote ? {
+                bid: quote.bid,
+                ask: quote.ask,
+                contractSize: explicitContractSize,
+                profitCurrency: quote.profitCurrency,
+                baseCurrency: quote.baseCurrency,
+                digits: quote.digits,
+                point: quote.point,
+              } : undefined,
+              entryPrice: openPrice,
+              targetPrice: liquidation,
+              conversionQuotes,
+            });
+            if (
+              theoretical?.converted && Number.isFinite(theoretical.factor) && theoretical.factor > 0
+              && (factor < theoretical.factor * 0.75 || factor > theoretical.factor * 1.25)
+            ) {
+              effectiveFactor = theoretical.factor;
+            }
+          }
           if (liquidation === currentPrice) {
             return { value: reportedFloating, estimated: false };
           }
 
           return {
-            value: reportedFloating + direction * (liquidation - currentPrice) * factor,
+            value: reportedFloating + direction * (liquidation - currentPrice) * effectiveFactor,
             estimated: true,
           };
         }
@@ -177,7 +229,10 @@ export function positionProfitDisplay(
     //    stream live P/L using the exact same canonical formula as TradePositionRow. Freshness was
     //    already verified above against `now`, so omit timestamp re-parsing inside `resolveLivePositionEquityPnl`.
     if (hasOpenPrice && (!hasCurrentPrice || liquidation !== currentPrice || liquidation !== openPrice)) {
-      const verifiedLiveQuote = { ...quote, lastReceivedAt: undefined, lastTickAt: undefined };
+      // Freshness was verified above against `now`; stamp the handoff quote as
+      // received at `now` so the shared estimator (which now requires a dated
+      // quote) accepts this already-verified live tick.
+      const verifiedLiveQuote = { ...quote, lastReceivedAt: now, lastTickAt: undefined };
       const liveValue = resolveLivePositionEquityPnl(position, verifiedLiveQuote, now, accountCurrency, conversionQuotes);
       if (Number.isFinite(liveValue)) {
         return {

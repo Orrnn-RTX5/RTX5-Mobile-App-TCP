@@ -182,37 +182,28 @@ test('chart trade button rows use ltr layout so buy and sell touch targets canno
   );
 });
 
-test('compact footer lot control removes chevron-down/negative picker and keeps editable lot + positive chevron-up picker', () => {
+test('compact footer lot control removes both chevron arrows and keeps centered editable lot value', () => {
   const buttonSource = readSource(
     'src/features/chart/components/ChartTradeButtonsFeature/ChartTradeButtonsFeature.tsx',
   );
 
-  const stylesSource = readSource('src/features/chart/components/ChartTradeButtonsFeature/styles.ts');
   const increaseButtonIndex = buttonSource.indexOf('testID="chart-trade-lot-increase-button"');
   const valueButtonIndex = buttonSource.indexOf('testID="chart-trade-lot-value-button"');
   const decreaseButtonIndex = buttonSource.indexOf('testID="chart-trade-lot-decrease-button"');
 
   assert.match(
     buttonSource,
-    /const LOT_ADJUST_HIT_SLOP = \{ top: 8, bottom: 8, left: 6, right: 6 \} as const;/,
-  );
-
-  assert.match(
-    buttonSource,
     /const LOT_VALUE_HIT_SLOP = \{ top: 8, bottom: 8, left: 0, right: 0 \} as const;/,
   );
 
-  // Decrease chevron & negative lot picker must be completely absent on both Android and iOS.
+  // Both decrease and increase chevrons must be completely absent on Android, iOS, and web.
   assert.equal(decreaseButtonIndex, -1, 'decrease lot button must be removed from compact footer');
+  assert.equal(increaseButtonIndex, -1, 'increase lot button must be removed from compact footer');
   assert.doesNotMatch(buttonSource, /name="chevron-down"/);
+  assert.doesNotMatch(buttonSource, /name="chevron-up"/);
   assert.doesNotMatch(buttonSource, /lotPickerAction\('decrease'\)/);
+  assert.doesNotMatch(buttonSource, /lotPickerAction\('increase'\)/);
 
-  assert.match(
-    buttonSource,
-    /onPress=\{handleIncreaseLotPress\}[\s\S]*testID="chart-trade-lot-increase-button"[\s\S]*hitSlop=\{LOT_ADJUST_HIT_SLOP\}[\s\S]*activateOnPressIn/,
-  );
-
-  assert.match(buttonSource, /return \(\) => lotPickerAction\('increase'\);/);
   assert.match(
     buttonSource,
     /const handleLotCenterPress = lotEditorAction \?\? \(lotPickerAction \? \(\) => lotPickerAction\('absolute'\) : undefined\)/,
@@ -228,28 +219,7 @@ test('compact footer lot control removes chevron-down/negative picker and keeps 
     /style=\{baseStyles\.actionLotPill\}[\s\S]{0,260}hitSlop=\{8\}/,
   );
 
-  assert.match(
-    stylesSource,
-    /actionLotAdjustButton:\s*\{[\s\S]*zIndex:\s*2[\s\S]*elevation:\s*2/,
-  );
-
-  assert.match(buttonSource, /const LOT_CHEVRON_INWARD_MARGIN = 20;/);
-  assert.match(
-    buttonSource,
-    /const lotChevronMarginRight = compactPane \? 0 : narrowLotSlot \? 8 : LOT_CHEVRON_INWARD_MARGIN;/,
-  );
-  assert.equal(
-    buttonSource.match(/\{ marginRight: lotChevronMarginRight \}/g)?.length,
-    2,
-    'up chevron must use the compact/narrow-aware inward offset in both display and edit modes',
-  );
-
-  assert.ok(increaseButtonIndex >= 0, 'increase lot button should render in compact footer');
   assert.ok(valueButtonIndex >= 0, 'lot value/edit button should render in compact footer');
-  assert.ok(
-    valueButtonIndex < increaseButtonIndex,
-    'compact footer lot controls should render value-left/center, increase-right',
-  );
 });
 
 test('compact footer lot slot paints the full center area in dark theme', () => {

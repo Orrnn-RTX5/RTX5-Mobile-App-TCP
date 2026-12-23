@@ -26,7 +26,7 @@
 // =============================================================================
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, LayoutChangeEvent, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, LayoutChangeEvent, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { GDark, GLight } from '../../../ui/theme/glass';
 import { useAppForeground } from '../../../hooks/useAppForeground';
@@ -613,13 +613,17 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     <View style={[styles.card, { height, backgroundColor: surfaceColor, borderRadius }]} onLayout={handleLayout}>
       {layoutWidth > 0 && tickCount > 0 ? (
         <Svg width={layoutWidth} height={height}>
-          <Defs>
-            <LinearGradient id={bidAreaGradientId} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor={resolvedBidColor} stopOpacity={isDark ? 0.16 : 0.10} />
-              <Stop offset="75%" stopColor={resolvedBidColor} stopOpacity={isDark ? 0.03 : 0.02} />
-              <Stop offset="100%" stopColor={resolvedBidColor} stopOpacity={0} />
-            </LinearGradient>
-          </Defs>
+          {/* Skip the SVG gradient on Android so frequent tick paints never
+              recreate a native gradient shader; use a matching solid tint. */}
+          {Platform.OS !== 'android' ? (
+            <Defs>
+              <LinearGradient id={bidAreaGradientId} x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0%" stopColor={resolvedBidColor} stopOpacity={isDark ? 0.16 : 0.10} />
+                <Stop offset="75%" stopColor={resolvedBidColor} stopOpacity={isDark ? 0.03 : 0.02} />
+                <Stop offset="100%" stopColor={resolvedBidColor} stopOpacity={0} />
+              </LinearGradient>
+            </Defs>
+          ) : null}
 
           {/* Horizontal price grid: subtle MT5-style dashed guides + right-axis tick notches */}
           {priceLevels.map((priceLevel, index) => {
@@ -684,7 +688,13 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
           <Line x1={plotRight} y1={0} x2={plotRight} y2={height} stroke={axisColor} strokeWidth="0.75" />
 
           {/* Subtle depth gradient beneath Bid and translucent spread corridor between Ask and Bid */}
-          {bidAreaPath ? <Path d={bidAreaPath} fill={`url(#${bidAreaGradientId})`} /> : null}
+          {bidAreaPath ? (
+            Platform.OS === 'android' ? (
+              <Path d={bidAreaPath} fill={resolvedBidColor} fillOpacity={isDark ? 0.16 : 0.1} />
+            ) : (
+              <Path d={bidAreaPath} fill={`url(#${bidAreaGradientId})`} />
+            )
+          ) : null}
           {spreadBandPath ? (
             <Path d={spreadBandPath} fill={resolvedAskColor} fillOpacity={isDark ? 0.11 : 0.07} />
           ) : null}

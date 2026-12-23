@@ -335,26 +335,33 @@ export const tradePositionRowStyles = StyleSheet.create({
   /* ── Expanded Details ── */
   // Wrapper revealed below the summary when the user taps the card to expand details.
   expandedSection: {
-    // 12px margin separating the expanded section from the collapsed summary above.
-    marginTop: 12,
+    // 10px margin separating the expanded section from the collapsed summary above.
+    marginTop: 10,
 
-    // 12px padding below the top divider line.
-    paddingTop: 12,
+    // 10px padding below the subtle hairline top divider.
+    paddingTop: 10,
 
-    // 1px top border separating the expanded details grid from the summary header.
-    borderTopWidth: 1,
+    // Crisp hairline top divider separating the expanded details from the summary header.
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
 
-  // Single 2-column horizontal row inside the expanded details section (2 rows total).
-  detailGrid: {
-    // Lay out the 2 detail cells side by side horizontally.
-    flexDirection: 'row',
+  // Plain mobile Trade row refinement: tighter rhythm matching the flat ledger list.
+  expandedSectionPlain: {
+    marginTop: 8,
+    paddingTop: 10,
+  },
 
-    // Horizontal spacing separating the 2 columns so values never collide.
+  // Single 2-column symmetric horizontal row inside the 2x2 expanded details grid.
+  detailGrid: {
+    // Lay out left metric pair, center divider, and right metric pair on one shared baseline.
+    flexDirection: 'row',
+    alignItems: 'center',
+
+    // Consistent horizontal spacing flanking the subtle vertical center divider.
     gap: 12,
 
-    // 8px vertical spacing below each 2-column grid row.
-    marginBottom: 8,
+    // 7px vertical spacing between Row 1 (OPEN | Ticket) and Row 2 (Swap | Commission).
+    marginBottom: 7,
   },
 
   // Removes trailing bottom margin on the final row of the expanded details grid.
@@ -362,98 +369,40 @@ export const tradePositionRowStyles = StyleSheet.create({
     marginBottom: 0,
   },
 
-  // Individual column cell inside `detailGrid` (each takes 1/2 of the row width).
-  detailCell: {
-    // Equal 1/2 width share across the 2 columns.
+  // Horizontal key-value cell (`Label` pinned left, tabular `Value` pinned right) taking 50% width.
+  detailPairCell: {
     flex: 1,
-
-    // Allow text children to shrink cleanly inside flex columns.
     minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: 6,
   },
 
-  // Cell 1 wrapper hosting the Modify Position action pill aligned cleanly against Cell 2 (OPEN).
-  modifyActionCell: {
-    flex: 1.25,
-    justifyContent: 'center',
+  // Subtle vertical hairline dividing the left and right 50% ledger columns cleanly.
+  detailColDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 14,
+    opacity: 0.7,
   },
 
-  // Uppercase muted caption above each expanded metric (e.g., "OPEN", "SWAP", "COMMISSION", "TICKET").
+  // Muted caption label on the left side of each expanded metric pair.
   detailLabel: {
-    fontSize: FONT_SIZE.micro,
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
     fontWeight: FONT_WEIGHT.medium,
-    letterSpacing: LETTER_SPACING.caps,
+    letterSpacing: LETTER_SPACING.subtle,
     textTransform: 'uppercase',
+    flexShrink: 0,
     ...TEXT_METRICS,
-    marginBottom: 2,
   },
 
-  // Primary value text inside each expanded detail cell.
+  // Right-aligned tabular value on the right side of each expanded metric pair.
   detailValue: {
     ...TYPE.dataValue,
-  },
-
-  // Institutional Modify Position inline action inside the expanded details row (background-free).
-  limitsPill: {
-    // Lay out edit icon, action label, and chevron icon side by side.
-    flexDirection: 'row',
-
-    // Vertically center icons and text inside the inline action.
-    alignItems: 'center',
-
-    // Comfortable tap target height while staying crisp inside the expanded row.
-    minHeight: 34,
-
-    // Let the inline action shrink inside its cell on narrow phones or large fontScale.
+    textAlign: 'right',
     flexShrink: 1,
-
-    // Never let the inline action grow wider than its detail cell.
-    maxWidth: '100%',
-
-    // Hug content width on the left edge of the cell.
-    alignSelf: 'flex-start',
-
-    // 5px gap between icon, label, and trailing chevron.
-    gap: 5,
-
-    // Clean, background-free inline accent action (zero fill box or border).
-    backgroundColor: 'transparent',
-    borderWidth: 0,
-    borderRadius: 0,
-    paddingHorizontal: 0,
-    paddingVertical: 4,
-  },
-
-  // iPhone plain-mode refinements for the Modify Position inline action.
-  limitsPillPlain: {
-    backgroundColor: 'transparent',
-    borderWidth: 0,
-    borderRadius: 0,
-    paddingHorizontal: 0,
-    paddingVertical: 4,
-  },
-
-  // Action label inside `limitsPill`: bold institutional legibility with safe single-line shrink.
-  limitsPillText: {
-    flexShrink: 1,
-    fontSize: FONT_SIZE.sm,
-    lineHeight: LINE_HEIGHT.sm,
-    fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: LETTER_SPACING.normal,
-    ...TEXT_METRICS,
-  },
-
-  // Plain-mode typography for the Modify Position pill label on iOS.
-  limitsPillTextPlain: {
-    fontSize: FONT_SIZE.md,
-    lineHeight: LINE_HEIGHT.md,
-    fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: LETTER_SPACING.subtle,
-  },
-
-  // Leading edit and trailing chevron icons inside `limitsPill`.
-  limitsPillIcon: {
-    // Never shrink or clip pill icons.
-    flexShrink: 0,
+    fontVariant: TABULAR_NUMS,
   },
 
   // Optional badge style for modification indicators inside the expanded section.
@@ -689,13 +638,13 @@ export const tradePositionRowStyles = StyleSheet.create({
     fontSize: FONT_SIZE.xs,
     lineHeight: LINE_HEIGHT.xs,
     fontWeight: FONT_WEIGHT.medium,
-    letterSpacing: LETTER_SPACING.caps,
+    letterSpacing: LETTER_SPACING.subtle,
   },
 
   detailValuePlain: {
-    fontSize: FONT_SIZE.md,
-    lineHeight: LINE_HEIGHT.md,
-    fontWeight: FONT_WEIGHT.medium,
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: LETTER_SPACING.subtle,
     fontVariant: TABULAR_NUMS,
   },

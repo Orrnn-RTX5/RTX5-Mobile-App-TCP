@@ -32,7 +32,7 @@
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import {
   createContext,
@@ -306,16 +306,17 @@ function OrderTicketInitialShell() {
     });
   }, [originHref, router]);
 
+  // `app/_layout.tsx` already declares `headerShown: false` in `orderTicketSheetOptions`.
+  // Avoid setting Stack screen options inline here, which calls `navigation.setOptions`
+  // mid-presentation and forces iOS `RNSModalScreen` to recreate `UISheetPresentationController`
+  // detents during sheet layout.
   return (
-    <>
-      <Stack.Screen options={{ headerShown: false }} />
-      <OrderTicketLaunchShell
-        symbol={symbol}
-        active
-        onBack={handleBack}
-        backLatencyLabel="orderTicket.route.shell.back"
-      />
-    </>
+    <OrderTicketLaunchShell
+      symbol={symbol}
+      active
+      onBack={handleBack}
+      backLatencyLabel="orderTicket.route.shell.back"
+    />
   );
 }
 
@@ -1023,14 +1024,40 @@ function OrderTicketInteractiveContent() {
   const marginDisplay = orderTicketMarginDisplay(serverRequiredMargin, currency);
 
   const baseSymbol = symbol.replace(/[a-z_.-].*$/, '');
-  const pipSize = baseSymbol.includes('JPY') ? 0.01 : baseSymbol.includes('BTC') ? 10 : baseSymbol.includes('XAU') ? 0.1 : 0.0001;
-  const priceTickSize = instrumentMeta?.tickSize && instrumentMeta.tickSize > 0 ? instrumentMeta.tickSize : pipSize;
+  const liveQuoteDigits =
+    typeof liveQuote?.digits === 'number' && Number.isFinite(liveQuote.digits) && liveQuote.digits >= 0
+      ? Math.round(liveQuote.digits)
+      : undefined;
+  const liveQuotePoint =
+    typeof liveQuote?.point === 'number' && Number.isFinite(liveQuote.point) && liveQuote.point > 0
+      ? liveQuote.point
+      : undefined;
+  const brokerTickSize =
+    instrumentMeta?.tickSize && instrumentMeta.tickSize > 0
+      ? instrumentMeta.tickSize
+      : liveQuotePoint;
+  const knownDigits = instrumentMeta?.digits ?? liveQuoteDigits;
+  const pipSize = baseSymbol.includes('JPY')
+    ? 0.01
+    : baseSymbol.includes('BTC')
+      ? 10
+      : baseSymbol.includes('XAU')
+        ? 0.1
+        : Math.max(Math.abs(BID), Math.abs(ASK)) >= 100
+          ? 0.01
+          : 0.0001;
+  const priceTickSize =
+    brokerTickSize && brokerTickSize > 0
+      ? brokerTickSize
+      : knownDigits !== undefined
+        ? Math.pow(10, -knownDigits)
+        : pipSize;
 
-  // Price precision comes from broker tick size when available; otherwise the
-  // ticket falls back to a symbol-family pip size.
+  // Price precision comes from broker digits/tick size when available; otherwise the
+  // ticket falls back to a symbol-family or price-scale pip size.
   const priceDecimals = useMemo(
-    () => instrumentMeta?.digits ?? resolveOrderTicketPriceDecimals(priceTickSize, BID, ASK),
-    [ASK, BID, priceTickSize, instrumentMeta?.digits],
+    () => knownDigits ?? resolveOrderTicketPriceDecimals(priceTickSize, BID, ASK),
+    [ASK, BID, knownDigits, priceTickSize],
   );
 
   // Smallest price point, minimum trigger offset from live Bid/Ask, and Stop Limit offset used to seed valid pending orders.
@@ -1192,7 +1219,7 @@ function OrderTicketInteractiveContent() {
     [isStopLimitOrderType, orderType, roundPendingPrice, stopLimitOffset],
   );
 
-  // Helper text explains which pending-order line can be moved in the preview.
+  // Helper text explains the selected pending order's trigger price (and stop-limit price).
   const pendingPreviewSummary = useMemo(() => {
     const triggerValue = pendingEntryPrice > 0 ? formatBackendPrice(pendingEntryPrice) : '--';
     if (!isPendingOrderType) {
@@ -1201,16 +1228,16 @@ function OrderTicketInteractiveContent() {
 
     if (isStopLimitOrderType) {
       const stopLimitValue = pendingStopLimitPrice > 0 ? formatBackendPrice(pendingStopLimitPrice) : '--';
-      return `Drag the dotted trigger line in the graph to move the pending price.\nTrigger: ${triggerValue}\nStop Limit: ${stopLimitValue}`;
+      return `${t('Set your trigger and stop-limit prices below.')}\n${t('Trigger')}: ${triggerValue}\n${t('Stop Limit')}: ${stopLimitValue}`;
     }
 
-    return `Drag the dotted trigger line in the graph to move the pending price.\nTrigger: ${triggerValue}`;
+    return `${t('Set your trigger price below to schedule this pending order.')}\n${t('Trigger')}: ${triggerValue}`;
   }, [
     isPendingOrderType,
     isStopLimitOrderType,
     pendingEntryPrice,
     pendingStopLimitPrice,
-    priceDecimals,
+    t,
   ]);
 
   // Tracks in-flight BUY/SELL market requests and pending-order locks without blocking rapid independent market clicks.
@@ -2675,11 +2702,18 @@ function OrderTicketInteractiveContent() {
 
   return (
     <View
-      style={[styles.root, { paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}
+      collapsable={false}
+      style={[
+        styles.root,
+        styles.rootSheetBounds,
+        {
+          paddingBottom: Math.max(insets.bottom, Platform.OS === 'android' ? 12 : 0),
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        },
+      ]}
       onLayout={({ nativeEvent }) => orderTicketReceiptAnchor.update({ rootHeight: nativeEvent.layout.height })}
     >
-      {embeddedHost ? null : <Stack.Screen options={{ headerShown: false }} />}
-
       {/* iPhone look: the top bar, the form, the prices and the buttons are drawn by
           OrderTicketIosLayout.tsx. Every value and every action still comes from this component,
           so the trading logic is the same on both platforms. Android draws the layout below. */}
@@ -2689,6 +2723,7 @@ function OrderTicketInteractiveContent() {
           isDark={isDark}
           t={t}
           topInset={insets.top}
+          bottomInset={insets.bottom}
           isFormSheet={!embeddedHost}
           symbol={symbol}
           active={isScreenFocused}
@@ -2794,7 +2829,7 @@ function OrderTicketInteractiveContent() {
       <ScrollView
         canCancelContentTouches={Platform.OS === 'ios'}
         style={styles.root}
-        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 2, paddingBottom: 10 }}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 2, paddingBottom: 24 }}
         onLayout={({ nativeEvent }) => orderTicketReceiptAnchor.update({
           viewportTop: nativeEvent.layout.y, viewportHeight: nativeEvent.layout.height,
         })}
@@ -2826,24 +2861,28 @@ function OrderTicketInteractiveContent() {
         <Text style={styles.sectionTitle}>ORDER TYPE</Text>
         {androidOrderTypeTabsNode}
 
-        <View style={styles.executionModeRow} testID="order-ticket-execution-mode-row">
-          <Text style={styles.rowLabel}>{t('Execution')}</Text>
-          <Text
-            style={[
-              styles.rowValueWhite,
-              !executionModeSupported && { color: SELL_C },
-            ]}
-          >
-            {t(executionModeLabel)}
-          </Text>
-        </View>
-        {!executionModeSupported ? (
-          <View style={styles.marketDataGuard} accessibilityRole="alert" testID="order-ticket-unsupported-execution-banner">
-            <Ionicons name="warning-outline" size={18} color={T.trading.sell.primary} />
-            <Text style={styles.marketDataGuardText}>
-              {t('This instrument execution mode is unsupported on this client.')}
-            </Text>
-          </View>
+        {isMarketExecution ? (
+          <>
+            <View style={styles.executionModeRow} testID="order-ticket-execution-mode-row">
+              <Text style={styles.rowLabel}>{t('Execution')}</Text>
+              <Text
+                style={[
+                  styles.rowValueWhite,
+                  !executionModeSupported && { color: SELL_C },
+                ]}
+              >
+                {t(executionModeLabel)}
+              </Text>
+            </View>
+            {!executionModeSupported ? (
+              <View style={styles.marketDataGuard} accessibilityRole="alert" testID="order-ticket-unsupported-execution-banner">
+                <Ionicons name="warning-outline" size={18} color={T.trading.sell.primary} />
+                <Text style={styles.marketDataGuardText}>
+                  {t('This instrument execution mode is unsupported on this client.')}
+                </Text>
+              </View>
+            ) : null}
+          </>
         ) : null}
         <View style={styles.hairline} />
 
@@ -3440,7 +3479,10 @@ function createOrderTicketStyles(T: ThemeColors, isDark: boolean) {
 
   return StyleSheet.create({
     // Top screen shell, header bar, and symbol picker "$" button.
+    // `rootSheetBounds` keeps the root view a bounded Fabric layout container inside iOS
+    // formSheet (preventing RNSModalScreen / RNSScreenContentWrapper 0-height collapse).
     root: { flex: 1, backgroundColor: BG },
+    rootSheetBounds: { width: '100%', height: '100%', minHeight: 0, borderWidth: 0 },
     header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingBottom: 6, zIndex: 10 },
     backBtn: { width: 40, height: 40, alignItems: 'flex-start', justifyContent: 'center' },
     hCenter: { flex: 1, alignItems: 'center' },
@@ -3628,10 +3670,10 @@ function createOrderTicketStyles(T: ThemeColors, isDark: boolean) {
       flexDirection: 'row',
       alignItems: 'flex-start',
       gap: 12,
-      marginHorizontal: 12,
+      marginHorizontal: 0,
       marginTop: 4,
       paddingHorizontal: 14,
-      paddingVertical: 14,
+      paddingVertical: 11,
       borderRadius: 12,
       backgroundColor: SURFACE,
       borderWidth: 1,

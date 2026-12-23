@@ -127,6 +127,12 @@ export type ClosePositionExecutionDeps = Readonly<{
   // Sends the close request and gives back the server's answer.
   send: (descriptor: ClosePositionRequestDescriptor) => Promise<CloseTransportResponse>;
 
+  /**
+   * Optional sleep used between `503 NO_FRESH_QUOTE` retries. Tests inject an
+   * instant recorder; production defaults to a real timer.
+   */
+  sleep?: (ms: number) => Promise<void>;
+
   // Keeps asking the server for the final result of one command (found by its id).
   pollCommand: (clientOrderId: string) => Promise<PollOrderCommandOutcome>;
 
@@ -316,6 +322,23 @@ const isPositionAlreadyClosed = (status: number, body: unknown): boolean =>
   // Check both HTTP status 409 and extracted trading error code `'POSITION_ALREADY_CLOSED'`.
   status === 409 && getTradingErrorCode({ status, data: body }) === 'POSITION_ALREADY_CLOSED';
 
+/**
+ * Bounded retry budget for transient `503 NO_FRESH_QUOTE` close failures:
+ * wait 600 ms, resend once; wait 1200 ms, resend once more (3 sends total).
+ * Every retry reuses the EXACT same descriptor, hence the exact same
+ * `client_order_id` idempotency key, so the gateway can never double-close.
+ */
+export const CLOSE_NO_FRESH_QUOTE_RETRY_DELAYS_MS: readonly number[] = [600, 1200];
+
+// Default real-timer sleep between NO_FRESH_QUOTE retries.
+const defaultCloseRetrySleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => { setTimeout(resolve, ms); });
+
+// True only for the transient "no fresh broker quote yet" close failure.
+const isNoFreshQuote503 = (response: CloseTransportResponse): boolean =>
+  response.status === 503
+  && getTradingErrorCode({ status: response.status, data: response.body }) === 'NO_FRESH_QUOTE';
+
 // ---------------------------------------------------------------------------
 // MAIN FUNCTION
 // ---------------------------------------------------------------------------
@@ -340,8 +363,20 @@ export const executeClosePositionRequest = async (
 
 // Resolves to a normalized `ClosePositionResponse` or throws a trading/order error.
 ): Promise<ClosePositionResponse> => {
-  // Send the request and wait for the server's first answer.
-  const response = await deps.send(descriptor);
+  // Send the request and wait for the server's first answer. A transient
+  // `503 NO_FRESH_QUOTE` is retried with bounded backoff (600 ms, then
+  // 1200 ms) reusing the exact same descriptor/client_order_id, so a retry
+  // can never double-close; every other failure follows the table below.
+  const sleep = deps.sleep ?? defaultCloseRetrySleep;
+  let response = await deps.send(descriptor);
+  for (
+    let retryIndex = 0;
+    retryIndex < CLOSE_NO_FRESH_QUOTE_RETRY_DELAYS_MS.length && isNoFreshQuote503(response);
+    retryIndex += 1
+  ) {
+    await sleep(CLOSE_NO_FRESH_QUOTE_RETRY_DELAYS_MS[retryIndex] as number);
+    response = await deps.send(descriptor);
+  }
 
   // ----- CASE 1: status 200 = the trade was closed right away -----
   if (response.status === 200) {

@@ -55,7 +55,7 @@ test('initial load and changed broker, symbol, appearance, or document cannot un
 test('Android loader and empty target cannot cover or erase a confirmed timeframe surface', () => {
   const source = readFileSync(resolve(process.cwd(), 'src/features/chart/ChartScreen.native.tsx'), 'utf8');
   assert.match(source, /const shouldShowChartLoadingOverlay =\s*Platform\.OS !== 'android' &&/);
-  assert.match(source, /opacity: hasUsableRetainedChart \|\| retainPreviousChartSurface \? 1 : 0/);
+  assert.match(source, /opacity: Platform\.OS === 'android' \? 1 : \(hasUsableRetainedChart \|\| retainPreviousChartSurface \? 1 : 0\)/);
   assert.match(source, /if \(retainPreviousChartSurface && !hasCanonicalHistoryCandles\) \{[\s\S]*?return;[\s\S]*?if \(renderableCandles\.length === 0\)/);
   assert.match(source, /const visibleChartTimeframe = retainPreviousChartSurface[\s\S]*?\.timeframe[\s\S]*?\{visibleChartTimeframe\}/);
   assert.match(source, /pointerEvents=\{retainPreviousChartSurface \? 'none' : 'auto'\}/);

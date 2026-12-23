@@ -433,6 +433,15 @@ export type PositionHistoryOptions = Readonly<{
   // Optional check returning `true` when this history load has been superseded by a newer request.
   isSuperseded?: () => boolean;
 
+  /**
+   * Session-isolation scope for the in-flight walk sharing below (the query
+   * layer passes its cache namespace). Two sessions that happen to share a
+   * login number and range never join each other's walk when they pass
+   * different scopes.
+   */
+  // Optional session scope that isolates shared in-flight history walks per broker session.
+  dedupScope?: string;
+
 // End of `PositionHistoryOptions` type.
 }>;
 
@@ -576,6 +585,101 @@ const pageSignature = (rows: ClosedPosition[]): string => {
 };
 
 // ---------------------------------------------------------------------------
+// IN-FLIGHT WALK SHARING (cross-screen deduplication)
+// ---------------------------------------------------------------------------
+
+/**
+ * How long a finished walk may still be joined by a late caller, in ms.
+ * Screens mount within the same second (Chart + History + Journal + the
+ * background prewarm), so a caller that arrives just after the shared walk
+ * settled still reuses its rows instead of firing a second multi-window
+ * walk. Kept brief (1 s) so a trade close right after a walk is never
+ * served pre-close rows for long.
+ */
+export const POSITION_HISTORY_DEDUP_COALESCE_MS = 1_000;
+
+// One shared walk: its promise plus every joined caller's progress and
+// supersession callbacks, fanned out from the single underlying walk.
+type PositionHistoryWalkEntry = {
+  // Effective window budget of the underlying walk (joiners need >= their own).
+  effectiveMaxWindows: number;
+  // The shared walk promise; null only in the brief moment before it is set.
+  promise: Promise<ClosedPosition[]> | null;
+  // Epoch ms when the walk settled successfully; 0 while still running.
+  settledAtMs: number;
+  // Every joined caller's progress callback.
+  progressCallbacks: Set<(records: ClosedPosition[]) => void>;
+  // Every joined caller's supersession check; the walk stops only when ALL say yes.
+  supersededChecks: Set<() => boolean>;
+  // Latest partial snapshot, replayed to late joiners so they paint at once.
+  lastProgress: ClosedPosition[] | null;
+};
+
+// Shared walks by base key (login + scope + range + window size + loader identity).
+const sharedPositionHistoryWalks = new Map<string, PositionHistoryWalkEntry[]>();
+
+// Identity numbers for injected test loaders, so two different fakes never
+// share a walk while the same fake used twice concurrently does.
+const fetchWindowIdentityIds = new WeakMap<object, number>();
+let nextFetchWindowIdentityId = 0;
+const fetchWindowIdentityPart = (fetchWindow?: PositionHistoryOptions['fetchWindow']): string => {
+  if (!fetchWindow) return '';
+  let id = fetchWindowIdentityIds.get(fetchWindow);
+  if (id === undefined) {
+    nextFetchWindowIdentityId += 1;
+    id = nextFetchWindowIdentityId;
+    fetchWindowIdentityIds.set(fetchWindow, id);
+  }
+  return `fw-${id}`;
+};
+
+// The effective window budget a walk runs with, mirroring the defaults below.
+const resolveEffectiveWalkMaxWindows = (options: PositionHistoryOptions): number => {
+  if (Number.isFinite(options.maxWindows)) {
+    return Math.max(1, Math.floor(options.maxWindows as number));
+  }
+  return Number.isFinite(options.from)
+    ? POSITION_HISTORY_BOUNDED_MAX_WINDOWS
+    : POSITION_HISTORY_MAX_WINDOWS;
+};
+
+/**
+ * Builds the sharing key for one history walk: login, session scope, the
+ * effective from/to range, the window size and the loader identity. A
+ * missing range end joins other missing-end walks (their start "now" differs
+ * by at most a second or two, and sharing the fresher-or-equal walk is the
+ * point); a missing window budget is NOT part of the key — coverage is
+ * matched by effective budget at join time instead.
+ */
+export function buildPositionHistoryWalkKey(
+  login: number,
+  options: PositionHistoryOptions = {},
+): string {
+  const fromPart = Number.isFinite(options.from) ? String(Math.floor(options.from as number)) : '';
+  const toPart = Number.isFinite(options.to)
+    ? String(Math.floor(options.to as number))
+    : Number.isFinite(options.nowSeconds)
+      ? String(Math.floor(options.nowSeconds as number))
+      : 'now';
+  const windowPart = Number.isFinite(options.windowSeconds)
+    ? String(Math.floor(options.windowSeconds as number))
+    : '';
+  return [
+    String(login),
+    options.dedupScope ?? '',
+    fromPart,
+    toPart,
+    windowPart,
+    fetchWindowIdentityPart(options.fetchWindow),
+  ].join('|');
+}
+
+/** Test seam: drops every shared walk (in-flight promises still settle for their callers). */
+export function __resetPositionHistoryWalkSharingForTests(): void {
+  sharedPositionHistoryWalks.clear();
+}
+
+// ---------------------------------------------------------------------------
 // THE MAIN FUNCTION
 // ---------------------------------------------------------------------------
 
@@ -610,7 +714,7 @@ const pageSignature = (rows: ClosedPosition[]): string => {
  * and a trading error when the server answers with an error.
  */
 // Loads and deduplicates closed positions for `login` by walking backward across time windows.
-export async function getPositionHistory(
+async function walkPositionHistory(
   // Trading account login number to load history for.
   login: number,
 
@@ -921,4 +1025,114 @@ export async function getPositionHistory(
   return records.length > effectiveMaxRecords ? records.slice(0, effectiveMaxRecords) : records;
 
 // End of `getPositionHistory`.
+}
+
+/**
+ * Closed-position history with cross-screen walk sharing.
+ *
+ * Chart markers, the History screen, the Server Journal and the background
+ * trade-history prewarm can all ask for the same account/range in the same
+ * second. Each used to fire its own multi-window walk (and the gateway
+ * journals every window request). Concurrent callers now join ONE in-flight
+ * walk when an existing walk's window budget covers theirs: progress is
+ * fanned out to every joiner, the walk stops only when every joiner has
+ * been superseded, and a caller arriving within
+ * POSITION_HISTORY_DEDUP_COALESCE_MS of the walk settling reuses its rows.
+ * A caller whose budget exceeds every running walk starts its own. Callers
+ * with an abort signal never share (their cancellation stays private).
+ */
+export async function getPositionHistory(
+  login: number,
+  options: PositionHistoryOptions = {},
+): Promise<ClosedPosition[]> {
+  if (options.signal) {
+    return walkPositionHistory(login, options);
+  }
+
+  const key = buildPositionHistoryWalkKey(login, options);
+  const effectiveMaxWindows = resolveEffectiveWalkMaxWindows(options);
+  const nowMs = Date.now();
+
+  // Drop expired settled entries, then pick the smallest running walk whose
+  // coverage meets this caller's budget.
+  const existing = (sharedPositionHistoryWalks.get(key) ?? []).filter(
+    (entry) => entry.settledAtMs === 0 || nowMs - entry.settledAtMs <= POSITION_HISTORY_DEDUP_COALESCE_MS,
+  );
+  let entry = existing
+    .filter((candidate) => candidate.effectiveMaxWindows >= effectiveMaxWindows)
+    .sort((a, b) => a.effectiveMaxWindows - b.effectiveMaxWindows)[0];
+
+  const isNewEntry = !entry;
+  if (!entry) {
+    entry = {
+      effectiveMaxWindows,
+      promise: null,
+      settledAtMs: 0,
+      progressCallbacks: new Set(),
+      supersededChecks: new Set(),
+      lastProgress: null,
+    };
+  }
+
+  // Register this caller's callbacks BEFORE starting a new walk: the walk's
+  // first supersession check runs synchronously, and a caller that is
+  // already superseded must stop it before its first request.
+  if (options.onProgress) {
+    entry.progressCallbacks.add(options.onProgress);
+    if (entry.lastProgress) {
+      try {
+        options.onProgress(entry.lastProgress);
+      } catch {
+        // A throwing progress handler must not break the shared walk.
+      }
+    }
+  }
+  if (options.isSuperseded) {
+    entry.supersededChecks.add(options.isSuperseded);
+  }
+
+  if (isNewEntry) {
+    const sharedEntry = entry;
+    const promise = walkPositionHistory(login, {
+      ...options,
+      onProgress: (records) => {
+        sharedEntry.lastProgress = records;
+        for (const callback of [...sharedEntry.progressCallbacks]) {
+          try {
+            callback(records);
+          } catch {
+            // One joiner's progress handler must not break the shared walk.
+          }
+        }
+      },
+      isSuperseded: () => sharedEntry.supersededChecks.size > 0
+        && [...sharedEntry.supersededChecks].every((check) => {
+          try {
+            return check();
+          } catch {
+            return false;
+          }
+        }),
+    });
+    sharedEntry.promise = promise;
+    existing.push(sharedEntry);
+    sharedPositionHistoryWalks.set(key, existing);
+    // Success keeps the entry for the brief coalescing window; failure never does.
+    promise.then(
+      () => {
+        sharedEntry.settledAtMs = Date.now();
+      },
+      () => {
+        const entries = sharedPositionHistoryWalks.get(key);
+        if (entries) {
+          sharedPositionHistoryWalks.set(
+            key,
+            entries.filter((candidate) => candidate !== sharedEntry),
+          );
+        }
+      },
+    );
+  }
+
+  return entry.promise as Promise<ClosedPosition[]>;
 }

@@ -21,6 +21,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "Installing update",
     "Installing...": "Installing...",
     "Later": "Later",
+    "Cancel": "Cancel",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "If you cancel, the update will apply automatically next time you reopen the app.",
     "The update was not downloaded. Please try again.": "The update was not downloaded. Please try again."
   },
   "es": {
@@ -34,6 +36,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "Instalando actualización",
     "Installing...": "Instalando...",
     "Later": "Más tarde",
+    "Cancel": "Cancelar",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "Si cancelas, la actualización se aplicará automáticamente la próxima vez que vuelvas a abrir la aplicación.",
     "The update was not downloaded. Please try again.": "No se descargó la actualización. Inténtalo de nuevo."
   },
   "pt": {
@@ -47,6 +51,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "Instalando atualização",
     "Installing...": "Instalando...",
     "Later": "Mais tarde",
+    "Cancel": "Cancelar",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "Se você cancelar, a atualização será aplicada automaticamente na próxima vez que abrir o aplicativo.",
     "The update was not downloaded. Please try again.": "A atualização não foi baixada. Tente novamente."
   },
   "fr": {
@@ -60,6 +66,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "Installation de la mise à jour",
     "Installing...": "Installation...",
     "Later": "Plus tard",
+    "Cancel": "Annuler",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "Si vous annulez, la mise à jour s’appliquera automatiquement lors de la prochaine ouverture de l’application.",
     "The update was not downloaded. Please try again.": "La mise à jour n’a pas été téléchargée. Réessayez."
   },
   "de": {
@@ -73,6 +81,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "Update wird installiert",
     "Installing...": "Installation läuft...",
     "Later": "Später",
+    "Cancel": "Abbrechen",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "Wenn Sie abbrechen, wird das Update beim nächsten Öffnen der App automatisch angewendet.",
     "The update was not downloaded. Please try again.": "Das Update wurde nicht heruntergeladen. Versuchen Sie es erneut."
   },
   "it": {
@@ -86,6 +96,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "Installazione aggiornamento",
     "Installing...": "Installazione...",
     "Later": "Più tardi",
+    "Cancel": "Annulla",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "Se annulli, l’aggiornamento verrà applicato automaticamente alla prossima riapertura dell’app.",
     "The update was not downloaded. Please try again.": "L’aggiornamento non è stato scaricato. Riprova."
   },
   "ru": {
@@ -99,6 +111,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "Установка обновления",
     "Installing...": "Установка...",
     "Later": "Позже",
+    "Cancel": "Отмена",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "Если вы отмените, обновление применится автоматически при следующем открытии приложения.",
     "The update was not downloaded. Please try again.": "Обновление не загружено. Повторите попытку."
   },
   "tr": {
@@ -112,6 +126,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "Güncelleme yükleniyor",
     "Installing...": "Yükleniyor...",
     "Later": "Daha sonra",
+    "Cancel": "İptal",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "İptal ederseniz güncelleme uygulamayı bir sonraki açışınızda otomatik olarak uygulanır.",
     "The update was not downloaded. Please try again.": "Güncelleme indirilmedi. Yeniden deneyin."
   },
   "ar": {
@@ -125,6 +141,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "جارٍ تثبيت التحديث",
     "Installing...": "جارٍ التثبيت...",
     "Later": "لاحقًا",
+    "Cancel": "إلغاء",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "إذا قمت بالإلغاء، فسيتم تطبيق التحديث تلقائيًا في المرة القادمة التي تعيد فيها فتح التطبيق.",
     "The update was not downloaded. Please try again.": "لم يتم تنزيل التحديث. حاول مرة أخرى."
   },
   "hi": {
@@ -138,6 +156,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "अपडेट इंस्टॉल हो रहा है",
     "Installing...": "इंस्टॉल हो रहा है...",
     "Later": "बाद में",
+    "Cancel": "रद्द करें",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "यदि आप रद्द करते हैं, तो अगली बार ऐप खोलने पर अपडेट अपने आप लागू हो जाएगा।",
     "The update was not downloaded. Please try again.": "अपडेट डाउनलोड नहीं हुआ। फिर से कोशिश करें।"
   },
   "bn": {
@@ -151,6 +171,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "আপডেট ইনস্টল হচ্ছে",
     "Installing...": "ইনস্টল হচ্ছে...",
     "Later": "পরে",
+    "Cancel": "বাতিল করুন",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "আপনি বাতিল করলে পরের বার অ্যাপ খোলার সময় আপডেটটি স্বয়ংক্রিয়ভাবে প্রয়োগ হবে।",
     "The update was not downloaded. Please try again.": "আপডেট ডাউনলোড হয়নি। আবার চেষ্টা করুন।"
   },
   "zh": {
@@ -164,6 +186,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "正在安装更新",
     "Installing...": "正在安装...",
     "Later": "稍后",
+    "Cancel": "取消",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "如果您取消，下次重新打开应用时更新将自动生效。",
     "The update was not downloaded. Please try again.": "更新未下载。请重试。"
   },
   "ja": {
@@ -177,6 +201,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "更新をインストールしています",
     "Installing...": "インストール中...",
     "Later": "後で",
+    "Cancel": "キャンセル",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "キャンセルした場合、次回アプリを再度開いたときに更新が自動的に適用されます。",
     "The update was not downloaded. Please try again.": "更新をダウンロードできませんでした。再試行してください。"
   },
   "ko": {
@@ -190,6 +216,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "업데이트 설치 중",
     "Installing...": "설치 중...",
     "Later": "나중에",
+    "Cancel": "취소",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "취소하면 다음에 앱을 다시 열 때 업데이트가 자동으로 적용됩니다.",
     "The update was not downloaded. Please try again.": "업데이트가 다운로드되지 않았습니다. 다시 시도하세요."
   },
   "id": {
@@ -203,6 +231,8 @@ export const otaSurface: Record<LanguageCode, Record<string, string>> = {
     "Installing update": "Menginstal pembaruan",
     "Installing...": "Menginstal...",
     "Later": "Nanti",
+    "Cancel": "Batal",
+    "If you cancel, the update will apply automatically next time you reopen the app.": "Jika dibatalkan, pembaruan akan diterapkan secara otomatis saat Anda membuka kembali aplikasi.",
     "The update was not downloaded. Please try again.": "Pembaruan tidak diunduh. Coba lagi."
   }
 };

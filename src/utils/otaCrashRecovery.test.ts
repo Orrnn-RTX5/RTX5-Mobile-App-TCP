@@ -41,6 +41,7 @@ function loadOtaCrashRecoveryModule(options?: {
   reloadImpl?: () => Promise<void>;
   quiesceImpl?: () => Promise<void>;
   nowMs?: () => number;
+  appStateCurrentState?: string | null;
 }) {
   const source = readSource('src/utils/otaCrashRecovery.ts');
   const transpiled = ts.transpileModule(source, {
@@ -125,13 +126,59 @@ function loadOtaCrashRecoveryModule(options?: {
         return {
           Platform: { OS: options?.platformOs ?? 'ios' },
           AppState: {
-            currentState: 'active',
+            currentState:
+              options?.appStateCurrentState !== undefined ? options.appStateCurrentState : 'active',
             addEventListener: (_event: string, listener: (state: string) => void) => {
               appStateListeners.add(listener);
               return { remove: () => appStateListeners.delete(listener) };
             },
           },
         };
+      case './otaReload': {
+        // Faithful single-flight stand-in for the real shared coordinators:
+        // concurrent reloads/checks join one in-flight promise, locks release
+        // in finally, and the foreground guard throws when RN AppState is a
+        // real non-active string (and resolves when it is missing/active).
+        let sharedReloadPending: Promise<void> | null = null;
+        let sharedCheckPending: Promise<unknown> | null = null;
+        return {
+          createOtaReloadCoordinator: (fn: () => Promise<void>) => {
+            let pending: Promise<void> | null = null;
+            return () => {
+              if (!pending) {
+                pending = Promise.resolve().then(fn).finally(() => { pending = null; });
+              }
+              return pending;
+            };
+          },
+          runSharedOtaReload: (fn: () => Promise<void>) => {
+            if (!sharedReloadPending) {
+              sharedReloadPending = Promise.resolve().then(fn).finally(() => { sharedReloadPending = null; });
+            }
+            return sharedReloadPending;
+          },
+          runSharedOtaCheck: <T,>(fn: () => Promise<T>) => {
+            if (!sharedCheckPending) {
+              sharedCheckPending = Promise.resolve().then(fn).finally(() => { sharedCheckPending = null; });
+            }
+            return sharedCheckPending as Promise<T>;
+          },
+          isSharedOtaReloadInFlight: () => sharedReloadPending !== null,
+          waitForForegroundBeforeOtaReload: async () => {
+            const state =
+              options?.appStateCurrentState !== undefined ? options.appStateCurrentState : 'active';
+            if (typeof state === 'string' && state !== 'active') {
+              throw new Error(
+                'OTA reload skipped while the app is not in the foreground. Please reopen the app and try again.',
+              );
+            }
+          },
+          __resetSharedOtaCoordinatorsForTests: () => {
+            sharedReloadPending = null;
+            sharedCheckPending = null;
+          },
+        };
+      }
       case '../config/appDisplayVersion':
         return { APP_DISPLAY_VERSION: '1.4.46' };
       case './errorSerialization':
@@ -410,6 +457,38 @@ test('recovery handles pending updates, no-update fallback, manual continue, and
   const decision = await hungStorageCtx.mod.beginOtaBootWatch();
   assert.equal(decision, 'proceed');
   assert.ok(Date.now() - startedAt < 1500, 'Boot watch should fail open quickly when storage hangs');
+});
+
+test('recovery routes check and reload through shared coordinators with Android budgets and foreground guard', async () => {
+  const source = readSource('src/utils/otaCrashRecovery.ts');
+  assert.match(source, /runSharedOtaCheck\(\(\) => deps\.updates\.checkForUpdateAsync\(\)\)/);
+  assert.match(source, /runSharedOtaReload\(\(\) => deps\.updates\.reloadAsync\(\)\)/);
+  assert.match(source, /waitForForegroundBeforeOtaReload\(\)/);
+  assert.match(source, /OTA_RECOVERY_QUIESCE_TIMEOUT_MS_ANDROID = 2600/);
+  assert.match(source, /platformOs === 'android' \? 2400 : 1400/);
+
+  // Real RN AppState backgrounded: foreground guard must block the reload.
+  const backgrounded = loadOtaCrashRecoveryModule({
+    platformOs: 'android',
+    appStateCurrentState: 'background',
+    checkResult: { isAvailable: true, manifest: { id: 'x', extra: { expoClient: { version: '1.4.47' } } } },
+    fetchResult: { isNew: true },
+  });
+  backgrounded.mod.activateOtaSafeRecovery('boot-crash-loop');
+  await backgrounded.mod.runOtaRecoveryUpdate();
+  assert.equal(backgrounded.getCounts().reloadCalls, 0, 'Backgrounded reload must never reach native reloadAsync');
+  assert.equal(backgrounded.mod.getOtaRecoverySnapshot().phase, 'error');
+
+  // Missing AppState (pure Node): guard is skipped and the reload proceeds.
+  const noAppState = loadOtaCrashRecoveryModule({
+    platformOs: 'android',
+    appStateCurrentState: null,
+    checkResult: { isAvailable: true, manifest: { id: 'y', extra: { expoClient: { version: '1.4.47' } } } },
+    fetchResult: { isNew: true },
+  });
+  noAppState.mod.activateOtaSafeRecovery('boot-crash-loop');
+  await noAppState.mod.runOtaRecoveryUpdate();
+  assert.equal(noAppState.getCounts().reloadCalls, 1, 'Missing AppState in Node must not block recovery reload');
 });
 
 test('4-layer anti-brick static architecture contracts remain intact across app.json, entry-classic, layout, ErrorBoundary, and recovery screen', () => {

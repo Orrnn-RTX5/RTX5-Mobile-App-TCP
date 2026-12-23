@@ -42,7 +42,8 @@ test('auxiliary pane is session-keyed and hidden-screen work is gated', () => {
   assert.doesNotMatch(source, /scopeKey[^\n]*symbol|scopeKey[^\n]*paneId|normalizeSymbol\(props\.symbol\)/);
   assert.match(source, /useExecutableQuote\([\s\S]*symbol,[\s\S]*isScreenFocused/);
   assert.match(source, /useInstrumentMeta\(symbol, isScreenFocused\)/);
-  assert.match(source, /\{isRouteFocused && appForeground && !schemaColorsOverlayVisible \? \([\s\S]*<LiveChartPreviewNative/);
+  assert.match(source, /\{Platform\.OS === 'android' \|\| \(isRouteFocused && appForeground && !schemaColorsOverlayVisible\) \? \([\s\S]*<LiveChartPreviewNative/);
+  assert.match(source, /<LiveChartPreviewNative[\s\S]*active=\{paneRuntimeActive\}/);
   assert.doesNotMatch(source, /^import\s+LiveChartPreviewNative\b/m);
   assert.match(source, /require\('\.\.\/preview\/LiveChartPreview\.native'\)/);
   assert.match(source, /manageQuoteSubscription=\{false\}/);

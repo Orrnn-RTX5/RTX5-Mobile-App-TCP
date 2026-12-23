@@ -452,23 +452,23 @@ test('batched live websocket tick clears poisoned stale/REST flags when optional
   assert.equal(live.ageSec, undefined);
 });
 
-// RULE: native mobile flush cadence steps down from 33ms (~30Hz) to 50ms (~20Hz)
-// whenever device memory conservation is active (matching guest mode).
-test('native quote flush interval honors shouldConserveDeviceMemory (50ms vs 33ms)', () => {
+// RULE: native mobile flush cadence steps down from 33ms (~30Hz) to 120ms (~8Hz)
+// whenever device memory conservation is active.
+test('native quote flush interval honors shouldConserveDeviceMemory (120ms vs 33ms)', () => {
   __resetMemoryPressureForTests();
   __resetDevicePerformanceTierForTests(false);
   try {
     assert.equal(resolveNativeQuoteFlushIntervalMs(true, false), 33);
     assert.equal(resolveNativeQuoteFlushIntervalMs(false, false), 33);
-    assert.equal(resolveNativeQuoteFlushIntervalMs(true, true), 50);
-    assert.equal(resolveNativeQuoteFlushIntervalMs(false, true), 50);
+    assert.equal(resolveNativeQuoteFlushIntervalMs(true, true), 120);
+    assert.equal(resolveNativeQuoteFlushIntervalMs(false, true), 120);
 
-    // Default uses live shouldConserveDeviceMemory(): 33ms normally, 50ms after memoryWarning.
+    // Default uses live shouldConserveDeviceMemory(): 33ms normally, 120ms after memoryWarning.
     assert.equal(resolveNativeQuoteFlushIntervalMs(true), 33);
     assert.equal(resolveNativeQuoteFlushIntervalMs(false), 33);
     dispatchMemoryPressureTrim('memoryWarning');
-    assert.equal(resolveNativeQuoteFlushIntervalMs(true), 50);
-    assert.equal(resolveNativeQuoteFlushIntervalMs(false), 50);
+    assert.equal(resolveNativeQuoteFlushIntervalMs(true), 120);
+    assert.equal(resolveNativeQuoteFlushIntervalMs(false), 120);
   } finally {
     __resetDevicePerformanceTierForTests(null);
     __resetMemoryPressureForTests();

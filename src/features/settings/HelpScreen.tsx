@@ -3,8 +3,9 @@
 //
 // WHAT THIS FILE DOES (in simple words):
 // Renders the Help & FAQ screen inside Settings. Users can search FAQ items by
-// keyword, filter by topic chip (All, Account, Trading, Charts, Safety), and
-// tap any question row to expand or collapse its answer.
+// keyword, filter by topic (All, Account, Trading, Charts, Safety) via the
+// top-right header dropdown menu, and tap any question row to expand or
+// collapse its answer.
 //
 // HOW IT WORKS:
 // - Pre-mounts the static FAQ list inside a retained screen layer so opening
@@ -17,7 +18,7 @@ import { AppMenuIcon } from '../../ui/components/AppMenuIcon';
 import { useIsFocused } from '@react-navigation/native';
 import { useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, ScrollView, Text, TextInput, View } from 'react-native';
+import { BackHandler, Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActiveOrDeferredThemeMode } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
@@ -31,10 +32,9 @@ import { MAX_FONT_SIZE_MULTIPLIER } from '../../ui/theme/typography';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
 import { useTranslation } from '../../i18n/useTranslation';
 import { makeHelpStyles, type HelpStyles } from './HelpScreen.styles';
-import { HelpQuestionForm } from './HelpQuestionForm';
+import { resolveSettingsRowIconTheme, SettingsVectorIcon } from './SettingsScreen/SettingsVectorIcons';
 import {
   HELP_CATEGORY_FILTERS,
-  HELP_HEADER,
   getHelpCategoryCounts,
   selectHelpFaqItems,
   type HelpFaqCategory,
@@ -70,11 +70,12 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
   // Build theme-aware styles once per dark/light mode change.
   const styles = useMemo(() => makeHelpStyles(T, isDark), [T, isDark]);
 
-  // Track active topic filter, search text, expanded accordion item, and question dialog visibility.
+  // Track active topic filter, top-right filter dropdown state, search text/focus, and expanded accordion items.
   const [selectedCategory, setSelectedCategory] = useState<HelpFaqCategory>('All');
+  const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
   const [faqQuery, setFaqQuery] = useState('');
-  const [expandedFaqId, setExpandedFaqId] = useState<string>('connect-account');
-  const [questionFormOpen, setQuestionFormOpen] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [expandedFaqIds, setExpandedFaqIds] = useState<string[]>(['connect-account']);
   const [allFaqsReady, setAllFaqsReady] = useState(Platform.OS !== 'android');
   useEffect(() => {
     if (allFaqsReady) return undefined;
@@ -97,15 +98,26 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
     return matched;
   }, [allFaqsReady, faqQuery, selectedCategory]);
 
-  // The FAQ rows and topic chips stay mounted in the hidden retained layer, so
-  // a Settings/sidebar tap reveals the finished page instead of building the
-  // list after the tap. Each visit still starts from the top of the page.
+  // The FAQ rows stay mounted in the hidden retained layer, so a Settings/sidebar
+  // tap reveals the finished page instead of building the list after the tap.
+  // Each visit still starts from the top of the page with the dropdown closed.
   const faqScrollRef = useRef<ScrollView>(null);
   useEffect(() => {
     if (!isScreenFocused) {
+      setCategoryMenuOpen(false);
       faqScrollRef.current?.scrollTo({ y: 0, animated: false });
     }
   }, [isScreenFocused]);
+
+  // Dismiss the category filter dropdown on Android hardware Back before popping Help.
+  useEffect(() => {
+    if (!categoryMenuOpen || !isScreenFocused) return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setCategoryMenuOpen(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [categoryMenuOpen, isScreenFocused]);
 
   const normalizedQuery = faqQuery.trim();
   const menuIconColor = isDark ? T.text : '#050505';
@@ -122,7 +134,17 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
 
   // Automatically expands the first visible FAQ row after a filter or search change.
   const updateVisibleSelection = useCallback((category: HelpFaqCategory, query: string) => {
-    setExpandedFaqId(selectHelpFaqItems({ category, query })[0]?.id ?? '');
+    const firstId = selectHelpFaqItems({ category, query })[0]?.id;
+    setExpandedFaqIds(firstId ? [firstId] : []);
+  }, []);
+
+  // Allows users to expand or collapse multiple FAQ items independently.
+  const handleToggleFaq = useCallback((faqId: string) => {
+    setExpandedFaqIds((current) =>
+      current.includes(faqId)
+        ? current.filter((id) => id !== faqId)
+        : [...current, faqId],
+    );
   }, []);
 
   /**
@@ -130,8 +152,18 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
    */
   const handleSelectCategory = useCallback((category: HelpFaqCategory) => {
     setSelectedCategory(category);
+    setCategoryMenuOpen(false);
     updateVisibleSelection(category, faqQuery);
   }, [faqQuery, updateVisibleSelection]);
+
+  const handleToggleCategoryMenu = useCallback(() => {
+    Keyboard.dismiss();
+    setCategoryMenuOpen((open) => !open);
+  }, []);
+
+  const handleCloseCategoryMenu = useCallback(() => {
+    setCategoryMenuOpen(false);
+  }, []);
 
   /**
    * Updates the search term state, actively filtering the FAQ list as the user types.
@@ -151,7 +183,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
 
   return (
     <Screen noBottomInset style={styles.screen}>
-      {/* Top navigation bar with menu drawer trigger, title, and support badge */}
+      {/* Top navigation bar with menu drawer trigger and title */}
       <View
         style={[
           styles.header,
@@ -184,16 +216,34 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
           )}
           <Text style={styles.headerTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('Help')}</Text>
         </View>
-        <View style={styles.headerBadge}>
-          <Ionicons name="help-buoy-outline" size={11} color={accentColor} />
-          <Text style={styles.headerBadgeText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('SUPPORT')}</Text>
-        </View>
+        <FastPressable
+          testID="help-category-filter-button"
+          onPress={handleToggleCategoryMenu}
+          activateOnPressIn={Platform.OS !== 'ios'}
+          latencyLabel="help.filter.toggle"
+          hitSlop={10}
+          style={[
+            styles.headerFilterButton,
+            (categoryMenuOpen || selectedCategory !== 'All') && styles.headerFilterButtonActive,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={t('Filter FAQ category')}
+          accessibilityState={{ expanded: categoryMenuOpen }}
+        >
+          <Ionicons
+            name="options-outline"
+            size={18}
+            color={categoryMenuOpen || selectedCategory !== 'All' ? accentColor : menuIconColor}
+          />
+          {selectedCategory !== 'All' ? <View style={styles.headerFilterActiveDot} /> : null}
+        </FastPressable>
       </View>
 
       {/* Main scrollable FAQ body (rendered once the retained route layer is ready) */}
       {routeBodyReady ? <ScrollView
         ref={faqScrollRef}
         keyboardShouldPersistTaps="always"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         canCancelContentTouches={Platform.OS === 'ios'}
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         style={styles.scroll}
@@ -207,130 +257,55 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Summary hero card with total topic count and keyword search box */}
-        <View style={styles.summaryPanel}>
-          <View style={styles.summaryTopRow}>
-            <View style={styles.summaryIcon}>
-              <Ionicons name="help-buoy-outline" size={22} color={accentColor} />
-            </View>
-            <View style={styles.summaryTitleWrap}>
-              <Text style={styles.summaryLabel} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t(HELP_HEADER.label)}</Text>
-              <Text style={styles.summaryTitle} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>{t(HELP_HEADER.title)}</Text>
-            </View>
-            <View style={styles.summaryStatPill}>
-              <Text style={styles.summaryStatValue} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}>{categoryCounts.All}</Text>
-              <Text style={styles.summaryStatLabel} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('Topics')}</Text>
-            </View>
-          </View>
-          <Text style={styles.summaryBody} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>{t(HELP_HEADER.body)}</Text>
-          <View style={styles.searchBox}>
-            <Ionicons name="search" size={16} color={accentColor} />
-            <TextInput
-              accessibilityLabel={t('Search FAQ')}
-              value={faqQuery}
-              onChangeText={handleChangeQuery}
-              placeholder={t('Search FAQ')}
-              placeholderTextColor={isDark ? T.textMuted : '#98A2B3'}
-              style={styles.searchInput}
-              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="search"
-            />
-            {faqQuery ? (
-              <FastPressable
-                onPress={handleClearQuery}
-                latencyLabel="help.search.clear"
-                hitSlop={8}
-                style={styles.searchClear}
-                accessibilityRole="button"
-                accessibilityLabel="Clear FAQ search"
-              >
-                <Ionicons name="close-circle" size={16} color={isDark ? T.textMuted : '#667085'} />
-              </FastPressable>
-            ) : null}
-          </View>
+        {/* Standalone FAQ search bar */}
+        <View style={[styles.searchBox, searchFocused && styles.searchBoxFocused]}>
+          <Ionicons
+            name="search-outline"
+            size={17}
+            color={searchFocused ? accentColor : mutedIconColor}
+          />
+          <TextInput
+            accessibilityLabel={t('Search FAQ')}
+            value={faqQuery}
+            onChangeText={handleChangeQuery}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
+            placeholder={t('Search FAQ')}
+            placeholderTextColor={isDark ? 'rgba(235,235,245,0.44)' : '#98A2B3'}
+            style={styles.searchInput}
+            maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+          />
+          {faqQuery ? (
+            <FastPressable
+              onPress={handleClearQuery}
+              latencyLabel="help.search.clear"
+              hitSlop={8}
+              style={styles.searchClear}
+              accessibilityRole="button"
+              accessibilityLabel="Clear FAQ search"
+            >
+              <Ionicons name="close-circle" size={17} color={mutedIconColor} />
+            </FastPressable>
+          ) : null}
         </View>
 
-        {/* Disabled "Ask a question" card indicating this screen currently offers FAQ-only support */}
-        <FastPressable
-          style={styles.questionOption}
-          disabled
-          accessibilityState={{ disabled: true }}
-          latencyLabel="help.question.open"
-          accessibilityRole="button"
-          accessibilityLabel={t('Ask a question')}
-        >
-          <View style={styles.questionOptionIconWrap}>
-            <Ionicons name="chatbubble-ellipses-outline" size={18} color={accentColor} />
-          </View>
-          <View style={styles.summaryTitleWrap}>
-            <View style={styles.questionOptionHeaderRow}>
-              <Text style={styles.questionOptionTitle}>{t('Ask a question')}</Text>
-              <View style={styles.questionStatusBadge}>
-                <Text style={styles.questionStatusBadgeText}>{t('FAQ Only')}</Text>
-              </View>
-            </View>
-            <Text style={styles.questionOptionBody}>{t('Question submission is currently unavailable. Please use the FAQ.')}</Text>
-          </View>
-        </FastPressable>
-
-        {/* Horizontal row of category filter chips showing counts per topic */}
-        <ScrollView
-          horizontal
-          keyboardShouldPersistTaps="always"
-          canCancelContentTouches={Platform.OS === 'ios'}
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterRail}
-        >
-          {HELP_CATEGORY_FILTERS.map((category) => {
-            const selected = category === selectedCategory;
-
-            return (
-              <FastPressable
-                key={category}
-                style={[styles.filterChip, { minHeight: 40 }, selected && styles.filterChipActive]}
-                onPress={() => handleSelectCategory(category)}
-                latencyLabel={`help.filter.${category}`}
-                accessibilityRole="button"
-              >
-                <Ionicons
-                  name={CATEGORY_ICONS[category]}
-                  size={13}
-                  color={selected ? accentColor : mutedIconColor}
-                />
-                <Text
-                  maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
-                  style={[styles.filterChipText, selected && styles.filterChipTextActive]}
-                >
-                  {t(category)}
-                </Text>
-                <Text
-                  maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}
-                  style={[
-                    styles.filterChipCount,
-                    { height: undefined, minHeight: 20 },
-                    selected && styles.filterChipCountActive,
-                  ]}
-                >
-                  {categoryCounts[category]}
-                </Text>
-              </FastPressable>
-            );
-          })}
-        </ScrollView>
-
-        {/* Section heading and total matching FAQ count badge */}
+        {/* Streamlined FAQ section bar and matching count badge */}
         <View style={styles.listHeader}>
-          <View style={styles.listHeaderCopy}>
-            <Text style={styles.listEyebrow}>
-              {selectedCategory === 'All' ? t('FAQ Library') : `${t(selectedCategory)} ${t('FAQ')}`}
-            </Text>
-            <Text style={styles.listTitle}>
-              {normalizedQuery ? t('Search results') : t('Frequently asked questions')}
-            </Text>
-          </View>
-          <View style={[styles.resultPill, { height: undefined, minHeight: 26, paddingVertical: 3 }]}>
+          <Text
+            style={styles.listSectionLabel}
+            numberOfLines={1}
+            maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+          >
+            {normalizedQuery
+              ? t('Search results')
+              : selectedCategory === 'All'
+                ? t('Frequently asked questions')
+                : `${t(selectedCategory)} · ${t('FAQ')}`}
+          </Text>
+          <View style={styles.resultPill}>
             <Text style={styles.resultPillText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}>
               {visibleFaqItems.length}
             </Text>
@@ -343,10 +318,11 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
             <FaqRow
               key={item.id}
               item={item}
-              expanded={item.id === expandedFaqId}
+              expanded={expandedFaqIds.includes(item.id)}
               styles={styles}
               iconColor={accentColor}
-              onToggle={() => setExpandedFaqId((current) => (current === item.id ? '' : item.id))}
+              themeMode={screenThemeMode}
+              onToggle={handleToggleFaq}
             />
           )) : (
             <View style={styles.emptyPanel}>
@@ -360,12 +336,67 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
         </View>
       </ScrollView> : <View style={styles.scroll} />}
 
-      {/* Optional support question dialog (mounted only while open on the active screen) */}
-      {questionFormOpen && isScreenFocused ? (
-        <HelpQuestionForm
-          visible
-          onClose={() => setQuestionFormOpen(false)}
-        />
+      {/* Top-right category filter dropdown menu (All, Account, Trading, Charts, Safety) */}
+      {categoryMenuOpen && isScreenFocused ? (
+        <View style={styles.dropdownOverlay} pointerEvents="box-none">
+          <FastPressable
+            style={StyleSheet.absoluteFillObject}
+            onPress={handleCloseCategoryMenu}
+            latencyLabel="help.filter.backdrop"
+            accessibilityRole="button"
+            accessibilityLabel={t('Close category filter')}
+          />
+          <View
+            testID="help-category-dropdown"
+            style={[
+              styles.dropdownMenu,
+              {
+                top: Math.max(insets.top, 0) + 54,
+                right: 18 + insets.right,
+              },
+            ]}
+          >
+            {HELP_CATEGORY_FILTERS.map((category) => {
+              const selected = category === selectedCategory;
+
+              return (
+                <FastPressable
+                  key={category}
+                  style={({ pressed }) => [
+                    styles.dropdownItem,
+                    selected && styles.dropdownItemActive,
+                    pressed && styles.dropdownItemPressed,
+                  ]}
+                  onPress={() => handleSelectCategory(category)}
+                  latencyLabel={`help.filter.${category}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                >
+                  <Ionicons
+                    name={CATEGORY_ICONS[category]}
+                    size={14}
+                    color={selected ? accentColor : mutedIconColor}
+                  />
+                  <Text
+                    maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+                    numberOfLines={1}
+                    style={[styles.dropdownItemText, selected && styles.dropdownItemTextActive]}
+                  >
+                    {t(category)}
+                  </Text>
+                  <View style={[styles.dropdownItemCountBadge, selected && styles.dropdownItemCountBadgeActive]}>
+                    <Text
+                      maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}
+                      style={[styles.dropdownItemCountText, selected && styles.dropdownItemCountTextActive]}
+                    >
+                      {categoryCounts[category]}
+                    </Text>
+                  </View>
+                </FastPressable>
+              );
+            })}
+          </View>
+        </View>
       ) : null}
 
     </Screen>
@@ -382,36 +413,48 @@ export function HelpScreen() {
 /**
  * A collapsible UI component representing a single Frequently Asked Question and its detailed answer.
  */
-function FaqRow({
+const FaqRow = memo(function FaqRow({
   item,
   expanded,
   styles,
   iconColor,
+  themeMode,
   onToggle,
 }: {
   item: HelpFaqItem;
   expanded: boolean;
   styles: HelpStyles;
   iconColor: string;
-  onToggle: () => void;
+  themeMode: 'light' | 'dark';
+  onToggle: (faqId: string) => void;
 }) {
   const { t } = useTranslation();
-
+  const tileTheme = resolveSettingsRowIconTheme(item.icon, themeMode, {
+    bg: '#2563EB',
+    border: themeMode === 'dark' ? 'rgba(147, 197, 253, 0.28)' : 'rgba(37, 99, 235, 0.22)',
+    glyph: '#FFFFFF',
+  });
   return (
     <FastPressable
-      style={[styles.faqRow, expanded && styles.faqRowExpanded]}
-      onPress={onToggle}
+      style={styles.faqRow}
+      android_ripple={null}
+      onPress={() => onToggle(item.id)}
       latencyLabel={`help.faq.${item.id}`}
       accessibilityRole="button"
       accessibilityState={{ expanded }}
     >
       <View style={styles.faqQuestionRow}>
-        <View style={[styles.faqIcon, expanded && styles.faqIconExpanded]}>
-          <Ionicons name={item.icon} size={18} color={iconColor} />
+        <View
+          style={[
+            styles.faqIcon,
+            { backgroundColor: tileTheme.bg, borderColor: tileTheme.border },
+          ]}
+        >
+          <SettingsVectorIcon name={item.icon} size={18} color={tileTheme.glyph} />
         </View>
         <View style={styles.faqQuestionContent}>
-          <Text style={styles.faqCategory}>{t(item.category)}</Text>
-          <Text style={styles.faqQuestion}>{item.question}</Text>
+          <Text style={styles.faqCategory} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t(item.category)}</Text>
+          <Text style={styles.faqQuestion} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>{item.question}</Text>
         </View>
         <View style={[styles.faqChevronWrap, expanded && styles.faqChevronWrapExpanded]}>
           <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={iconColor} />
@@ -419,9 +462,9 @@ function FaqRow({
       </View>
       {expanded ? (
         <View style={styles.answerPanel}>
-          <Text style={styles.answerText}>{item.answer}</Text>
+          <Text style={styles.answerText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>{item.answer}</Text>
         </View>
       ) : null}
     </FastPressable>
   );
-}
+});

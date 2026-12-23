@@ -89,14 +89,54 @@ function toTimestampMs(value: unknown): number | undefined {
   return Math.floor(numeric * 1000);
 }
 
-// Returns true when the quote is tradable, non-stale, and either undated or fresher than the stale-quote cutoff.
+// Reads every timestamp field a quote may carry and returns the latest valid
+// one (in ms). `present` tells whether any timestamp field was set at all, so
+// callers can tell "no date given" (undated, gated upstream) apart from an
+// explicit zero/invalid date, which is never live.
+function readLiveQuoteTimestamps(quote: QuoteLike): { present: boolean; latestMs: number | undefined } {
+  const loose = quote as unknown as Record<string, unknown> | undefined;
+  const fields: unknown[] = [
+    quote?.lastReceivedAt,
+    quote?.lastTickAt,
+    quote?.feedTickAt,
+    quote?.lastPriceChangedAt,
+    loose?.receivedAt,
+    loose?.updatedAt,
+    loose?.quoteTime,
+  ];
+  let present = false;
+  let latestMs: number | undefined;
+  for (const field of fields) {
+    if (field === undefined || field === null) continue;
+    present = true;
+    const ms = toTimestampMs(field);
+    if (ms !== undefined && (latestMs === undefined || ms > latestMs)) {
+      latestMs = ms;
+    }
+  }
+  return { present, latestMs };
+}
+
+// Returns true when the quote is tradable and non-stale. A dated quote is live
+// only when its latest valid timestamp is recent; explicit zero/invalid or too
+// old timestamps are never live. A quote carrying no timestamp at all is
+// undated: callers such as the chart overlay builder only pass those from the
+// current tick, so they are accepted here and still blocked when the quote
+// flags itself stale or untradable.
 function isUsableLiveQuote(quote: QuoteLike, now = Date.now()): boolean {
   if (!quote || quote.stale === true || quote.tradable === false) {
     return false;
   }
 
-  const lastTickAt = toTimestampMs(quote.lastReceivedAt) ?? toTimestampMs(quote.lastTickAt);
-  return lastTickAt === undefined || now - lastTickAt <= LIVE_QUOTE_STALE_MS;
+  const { present, latestMs } = readLiveQuoteTimestamps(quote);
+  if (!present) {
+    return true;
+  }
+  if (latestMs === undefined) {
+    return false;
+  }
+
+  return now - latestMs <= LIVE_QUOTE_STALE_MS;
 }
 
 // Reads the broker-reported profit on a position, or null when unavailable.
@@ -271,10 +311,62 @@ function derivePriceToPnlFactor(
     toFiniteNumber(position.currentPrice) ?? position.openPrice,
   );
 
+  // Theoretical converted factor (`volume * contractSize * crossRate`), computed
+  // lazily only when a sanity bound or the zero-delta fallback needs it.
+  const resolveTheoreticalFactor = (): number | null => {
+    const volume = toFiniteNumber(position.volume) ?? 0;
+    if (volume <= 0) {
+      return null;
+    }
+    const resolved = resolvePositionPriceToAccountPnlFactor({
+      symbol: position.symbol,
+      volume,
+      accountCurrency,
+      quote: {
+        bid: quote?.bid,
+        ask: quote?.ask,
+        contractSize: position.contractSize ?? quote?.contractSize,
+        profitCurrency: quote?.profitCurrency,
+        baseCurrency: quote?.baseCurrency,
+        digits: quote?.digits,
+        point: quote?.point,
+      },
+      entryPrice: position.openPrice,
+      targetPrice: toFiniteNumber(position.side === 'sell' ? quote?.ask ?? quote?.bid : quote?.bid ?? quote?.ask) ?? position.openPrice,
+      conversionQuotes,
+    });
+    return resolved && resolved.converted && Number.isFinite(resolved.factor) && resolved.factor > 0
+      ? resolved.factor
+      : null;
+  };
+
+  // A `'pnl'` fast-path snapshot whose price was not refreshed alongside its
+  // profit (positionsMapper clears `priceTimeMsc` for that pairing) must never
+  // calibrate: pairing fresh profit with a stale snapshot price near entry is
+  // exactly how inflated 6x+ factors were produced.
+  const calibrationPairTrusted = !(
+    position.updateKind === 'pnl' && position.priceTimeMsc === undefined
+  );
+
   // If the trade has moved away from openPrice, calibrate the exact positive multiplier from broker P/L.
-  if (Math.abs(snapshotDelta) > Number.EPSILON) {
+  if (calibrationPairTrusted && Math.abs(snapshotDelta) > Number.EPSILON) {
     const calibratedFactor = baseProfit / snapshotDelta;
     if (Number.isFinite(calibratedFactor) && calibratedFactor > 0) {
+      // Sanity bound (mirrors currencyConversion.ts): when an explicit contract
+      // size and a live conversion rate are both known, a calibrated factor more
+      // than 25% away from the theoretical factor means the snapshot price and
+      // profit are out of sync — fall back to the theoretical factor instead.
+      const explicitContractSize = toFiniteNumber(position.contractSize ?? quote?.contractSize);
+      if (explicitContractSize !== undefined && explicitContractSize > 0) {
+        const theoreticalFactor = resolveTheoreticalFactor();
+        if (
+          theoreticalFactor !== null
+          && (calibratedFactor < theoreticalFactor * 0.75 || calibratedFactor > theoreticalFactor * 1.25)
+        ) {
+          calibratedFactorCache.set(position, theoreticalFactor);
+          return theoreticalFactor;
+        }
+      }
       calibratedFactorCache.set(position, calibratedFactor);
       return calibratedFactor;
     }
@@ -283,37 +375,8 @@ function derivePriceToPnlFactor(
   // Otherwise fall back to quote-to-account converted `volume * contractSize * crossRate`
   // while the trade sits right at its entry price (0-delta before first broker tick),
   // preventing unconverted ~1.87x (EURNZD) or ~155x (USDJPY) spikes on the opening tick.
-  const volume = toFiniteNumber(position.volume) ?? 0;
-  if (volume <= 0) {
-    return 0;
-  }
-  const fallbackConversion = resolvePositionPriceToAccountPnlFactor({
-    symbol: position.symbol,
-    volume,
-    accountCurrency,
-    quote: {
-      bid: quote?.bid,
-      ask: quote?.ask,
-      contractSize: position.contractSize ?? quote?.contractSize,
-      profitCurrency: quote?.profitCurrency,
-      baseCurrency: quote?.baseCurrency,
-      digits: quote?.digits,
-      point: quote?.point,
-    },
-    entryPrice: position.openPrice,
-    targetPrice: toFiniteNumber(position.side === 'sell' ? quote?.ask ?? quote?.bid : quote?.bid ?? quote?.ask) ?? position.openPrice,
-    conversionQuotes,
-  });
-  if (
-    fallbackConversion
-    && fallbackConversion.converted
-    && Number.isFinite(fallbackConversion.factor)
-    && fallbackConversion.factor > 0
-  ) {
-    return fallbackConversion.factor;
-  }
   // Never silently treat unconverted quote-currency units as account currency.
-  return 0;
+  return resolveTheoreticalFactor() ?? 0;
 }
 
 // Returns the live closing price for a position (Bid for BUY, Ask for SELL),

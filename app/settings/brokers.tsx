@@ -163,7 +163,9 @@ export default function BrokersRoute() {
   };
 
   return (
-    // Lazy-load and mount the full Brokers directory screen while providing an instant preview shell fallback.
+    // Mount BrokersScreen synchronously on Frame 0 once preloaded into DeferredRouteModule's
+    // shared cache (matching OrderTicketRoute & AccountsRoute), avoiding the 2-frame
+    // BrokersLaunchShell mount -> mid-transition unmount -> BrokersScreen remount stall.
     <DeferredRouteModule
 
       // Reuse or store the loaded Brokers screen component under the shared 'settings/brokers' cache key.
@@ -171,9 +173,6 @@ export default function BrokersRoute() {
 
       // Function that dynamically imports the full Brokers directory screen module.
       load={loadBrokersScreenRoute}
-
-      // Wait 0 ms (two visual frames) before mounting so route transitions paint smoothly.
-      mountDelayMs={0}
 
       // Render nothing for the local fallback if a root-level Brokers or Broker Detail cover is already visible on top.
       fallback={brokersLaunchController.isVisible() || brokerDetailLaunchController.isVisible()

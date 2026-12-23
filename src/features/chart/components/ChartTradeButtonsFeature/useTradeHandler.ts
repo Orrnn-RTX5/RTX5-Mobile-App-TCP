@@ -24,8 +24,9 @@
  * opens the order ticket with One Click disabled.
  */
 import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { Keyboard } from 'react-native';
 import { router } from 'expo-router';
-import { classifyTradingError } from '../../../../api/tradingErrors';
+import { classifyTradingError, getTradingErrorReceiptReason } from '../../../../api/tradingErrors';
 import { usePlaceOrderExecutor, usePendingMarketOrderSides } from '../../../../query/orders';
 import { createMarketOrderIntentId } from '../../../../api/orders/marketOrderInFlight';
 import { resolveTradingLogin } from '../../../../state/tradingLogin';
@@ -62,6 +63,7 @@ import {
   REPLAY_TRADING_DISABLED_TOOLTIP,
 } from '../../../bar-replay/liveOrderGuard';
 import { markTradeIntent } from '../../../../utils/tradeIntent';
+import { safeRouterNavigate } from '../../../../utils/navigation';
 
 // Debug logging is off unless the build sets a special environment flag.
 const CHART_TRADE_DIAGNOSTICS_ENABLED =
@@ -92,6 +94,8 @@ type TradeFeedback = {
   type: 'success' | 'error';
   title?: string;
   message?: string;
+  detail?: string | null;
+  code?: string | null;
   side?: TradeSide;
   symbol?: string;
   ticket?: string;
@@ -132,6 +136,12 @@ export type TradeHandlerOptions = {
   symbol: string;
   variant?: 'compact' | 'mt5-market';
   executionDisabled?: boolean;
+
+  /** True when the market/trade session is confirmed closed for this symbol. */
+  isMarketClosed?: boolean;
+
+  /** Human market-closed reason (may include the next opening time). */
+  marketClosedReason?: string;
   comment?: string;
   stopLossPrice?: number | null;
   takeProfitPrice?: number | null;
@@ -162,6 +172,8 @@ export function useTradeHandler({
   symbol,
   variant = 'compact',
   executionDisabled = false,
+  isMarketClosed = false,
+  marketClosedReason,
   comment,
   stopLossPrice,
   takeProfitPrice,
@@ -179,6 +191,10 @@ export function useTradeHandler({
   // between redraws without causing a redraw.
   const executionDisabledRef = useRef(executionDisabled);
   executionDisabledRef.current = executionDisabled;
+  const marketClosedRef = useRef(isMarketClosed);
+  marketClosedRef.current = isMarketClosed;
+  const marketClosedReasonRef = useRef(marketClosedReason);
+  marketClosedReasonRef.current = marketClosedReason;
   const pendingVolumeOverrideRef = useRef<number | null>(null);
 
   // The symbol the main chart shows now.
@@ -283,6 +299,9 @@ export function useTradeHandler({
     // Send the receipt update. The pane id and message are added only when they exist. Errors
     // while showing it are only logged; they must not affect the trade.
     try {
+      const failureReason = status === 'failed' && ownedFeedback
+        ? getTradingErrorReceiptReason(ownedFeedback)
+        : undefined;
       onTradeQueueEventRef.current?.({
         queueId: acceptedTrade.id,
         status,
@@ -293,6 +312,7 @@ export function useTradeHandler({
           ? { chartWindowPaneId: acceptedTrade.chartWindowPaneId }
           : {}),
         ...(ownedFeedback ? { feedback: ownedFeedback } : {}),
+        ...(failureReason ? { failureReason } : {}),
       });
     } catch (error) {
       warnChartTradeDiagnostic('[Trade] receipt presentation failed', error);
@@ -437,6 +457,8 @@ export function useTradeHandler({
             type: 'error',
             title: feedback.title,
             message: feedback.message,
+            detail: feedback.detail ?? null,
+            code: feedback.code ?? null,
             side: action.side,
           };
 
@@ -532,6 +554,8 @@ export function useTradeHandler({
           type: 'error',
           title: feedback.title,
           message: feedback.message,
+          detail: feedback.detail ?? null,
+          code: feedback.code ?? null,
           side: action.side,
         };
 
@@ -631,13 +655,33 @@ export function useTradeHandler({
       return;
     }
 
+    // Market/trade session confirmed closed: never fire a doomed order (and
+    // never open the ticket for one). Tell the user clearly, with the next
+    // opening time when the caller supplied it. The typeof guards keep this
+    // retained callback safe when evaluated without these refs in scope.
+    if (typeof marketClosedRef !== 'undefined' && marketClosedRef?.current) {
+      emitTradeResult({
+        visible: true,
+        type: 'error',
+        title: 'Market Closed',
+        message: (typeof marketClosedReasonRef !== 'undefined' ? marketClosedReasonRef?.current : undefined) || `Market is closed for ${symbol}.`,
+        side: action.side,
+      });
+      return;
+    }
+
     // One-click trading is OFF: open the Order Ticket screen directly with no One-Click popup.
     // Read at tap time so a retained chart callback respects setting changes.
     if (!isOneClickTradingActive) {
       if (typeof pendingVolumeOverrideRef !== 'undefined') {
         pendingVolumeOverrideRef.current = null;
       }
-      router.navigate({
+      // Dismiss any active chart lot-size keyboard before presenting the native iOS formSheet
+      // so an in-flight keyboard animation never races with ScrollView keyboard-inset layout.
+      if (typeof Keyboard !== 'undefined' && typeof Keyboard.dismiss === 'function') {
+        Keyboard.dismiss();
+      }
+      safeRouterNavigate(router, {
         pathname: '/trade/order-ticket',
         params: {
           symbol,
@@ -680,16 +724,26 @@ export function useTradeHandler({
     const currentQuoteAvailability = resolveCurrentQuoteActionAvailability();
 
     // No fresh price (market closed, feed stale, no data): record it and show "Market Data
-    // Unavailable".
+    // Unavailable" — or the clearer "Market Closed" reason when the session is closed.
     if (!currentQuoteAvailability.allowed) {
       recordBlockedPriceAction('chart_trade', currentQuoteAvailability);
-      emitTradeResult({
-        visible: true,
-        type: 'error',
-        title: 'Market Data Unavailable',
-        message: quoteActionBlockMessage(currentQuoteAvailability),
-        side: action.side,
-      });
+      if (typeof marketClosedRef !== 'undefined' && marketClosedRef?.current) {
+        emitTradeResult({
+          visible: true,
+          type: 'error',
+          title: 'Market Closed',
+          message: (typeof marketClosedReasonRef !== 'undefined' ? marketClosedReasonRef?.current : undefined) || `Market is closed for ${symbol}.`,
+          side: action.side,
+        });
+      } else {
+        emitTradeResult({
+          visible: true,
+          type: 'error',
+          title: 'Market Data Unavailable',
+          message: quoteActionBlockMessage(currentQuoteAvailability),
+          side: action.side,
+        });
+      }
 
       return;
     }
@@ -852,6 +906,8 @@ export function useTradeHandler({
         type: 'error',
         title: feedback.title,
         message: feedback.message,
+        detail: feedback.detail ?? null,
+        code: feedback.code ?? null,
         side: action.side,
       };
 
@@ -907,6 +963,7 @@ export function useTradeHandler({
     isCurrentChartSymbol,
     oneClickAccepted: true,
     quoteActionAllowed,
+    isMarketClosed,
   });
 
   // What the buttons get: the tap handler, busy / locked checks per side, the disabled flag,

@@ -1502,6 +1502,9 @@ export const useUserPreferences = create<UserPreferencesState>()(
           ? volume
           : normalizeTradeVolume(volume);
 
+        if (get().tradeVolume === next) {
+          return;
+        }
         set({ tradeVolume: next });
       },
 

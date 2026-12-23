@@ -17,13 +17,21 @@
  *        guard the JNI callback with the same lock + `isValid` check, so a
  *        sensor/UI-thread callback can never race a JS-thread teardown.
  *     3. `ReanimatedSensor.kt` / `ReanimatedSensorContainer.kt`: unregistering
- *        a sensor (or all sensors) resets its `SensorSetter` right away, and
+ *        a sensor (or all sensors) resets its `SensorSetter` right away, a
+ *        sensor whose `initialize()` failed (never entering the map) resets
+ *        its `SensorSetter` in `registerSensor()` itself, and
  *        `ReanimatedSensorListener.kt` reports through `safeSensorSetter(...)`.
  *     4. `KeyboardAnimationManager.kt`: unsubscribing a keyboard listener
  *        (or all listeners) resets its wrapper right away, and
  *        `notifyAboutKeyboardChange()` reports through `safeInvoke(...)`.
  *     5. `NativeProxy.kt`: `invalidate()` unregisters all sensors and keyboard
  *        listeners BEFORE `invalidateCpp()` tears down the UI runtime.
+ *     6. `ViewStylesRepository.h/.cpp` + `ReanimatedModuleProxy.cpp`: a new
+ *        `clearAllLastMountedRoots()` (called from `cleanupSensors()` under
+ *        the updates-registry lock, before `invalidateCpp()` resets the
+ *        proxy/UI runtime) releases every pinned root `RootShadowNode`, so
+ *        no `ShadowNode::~ShadowNode` runs into a dead UI runtime during
+ *        teardown (Sentry #7907627414).
  *
  * HOW TO RUN IT / WHEN IT RUNS:
  *   - Automatically runs after `npm install` via `package.json` `postinstall`.
@@ -241,10 +249,48 @@ function patchReanimatedSensor(source) {
   return next.replace(beforeCancel, afterCancel);
 }
 
-// Add `unregisterAll()` to the sensor container (cancels + resets every sensor).
+// Add `unregisterAll()` to the sensor container (cancels + resets every sensor),
+// and reset the `SensorSetter` synchronously when `registerSensor()` fails to
+// initialize (that sensor never enters the `sensors` map, so `unregisterAll()`/
+// `cancel()` would never reach it and its C++ finalizer would be left to GC
+// after UI-runtime teardown).
 function patchReanimatedSensorContainer(source) {
-  if (source.includes('fun unregisterAll()')) return source;
-  const before = `    fun unregisterSensor(sensorId: Int) {
+  const hasUnregisterAll = source.includes('fun unregisterAll()');
+  const hasInitFailureCleanup = source.includes('setter.resetNative()');
+  // Fully patched by this version. Running again must be a no-op.
+  if (hasUnregisterAll && hasInitFailureCleanup) return source;
+  let next = source;
+  if (!hasInitFailureCleanup) {
+    const beforeRegister = `        if (sensor.initialize()) {
+            sensorId = nextSensorId
+            nextSensorId++
+            sensors[sensorId] = sensor
+        }
+        return sensorId`;
+    const afterRegister = `        if (sensor.initialize()) {
+            sensorId = nextSensorId
+            nextSensorId++
+            sensors[sensorId] = sensor
+        } else {
+            // RTX5-MOBILE-B: initialize() failed, so this sensor is never
+            // added to \`sensors\` and unregisterAll()/cancel() will never
+            // reach it. Destroy its retained SensorSetter worklet now,
+            // while the UI runtime is still alive, instead of leaving its
+            // C++ finalizer to GC after runtime teardown.
+            setter.resetNative()
+        }
+        return sensorId`;
+    if (next.includes(beforeRegister)) {
+      next = next.replace(beforeRegister, afterRegister);
+    } else if (next.includes('fun registerSensor(')) {
+      // A full file whose registerSensor() drifted must fail loudly. A
+      // fragment fixture without registerSensor() (tests) keeps the lenient
+      // unregisterAll-only behavior below.
+      throw new Error('ReanimatedSensorContainer.kt registerSensor() snippet changed; init-failure resetNative patch could not be applied.');
+    }
+  }
+  if (!hasUnregisterAll) {
+    const before = `    fun unregisterSensor(sensorId: Int) {
         val sensor = sensors[sensorId]
         if (sensor != null) {
             sensor.cancel()
@@ -254,7 +300,7 @@ function patchReanimatedSensorContainer(source) {
         }
     }
 }`;
-  const after = `    fun unregisterSensor(sensorId: Int) {
+    const after = `    fun unregisterSensor(sensorId: Int) {
         val sensor = sensors[sensorId]
         if (sensor != null) {
             sensor.cancel()
@@ -274,10 +320,12 @@ function patchReanimatedSensorContainer(source) {
         }
     }
 }`;
-  if (!source.includes(before)) {
-    throw new Error('ReanimatedSensorContainer.kt snippet changed; unregisterAll patch could not be applied.');
+    if (!next.includes(before)) {
+      throw new Error('ReanimatedSensorContainer.kt snippet changed; unregisterAll patch could not be applied.');
+    }
+    next = next.replace(before, after);
   }
-  return source.replace(before, after);
+  return next;
 }
 
 // Reset the wrapper on unsubscribe, add `unsubscribeAll()` for invalidate,
@@ -346,6 +394,78 @@ function patchKeyboardAnimationManager(source) {
     next = next.replace(beforeNotify, afterNotify);
   }
   return next;
+}
+
+// Add `clearAllLastMountedRoots()` to `ViewStylesRepository` (header). The
+// repository map has no internal mutex: every existing mutator
+// (`setLastMountedRoot`/`removeSurface`) is called under the
+// updates-registry lock by ReanimatedMountHook/ReanimatedCommitHook, so the
+// new method follows the same caller-holds-the-lock protocol.
+function patchViewStylesRepositoryHeader(source) {
+  if (source.includes('void clearAllLastMountedRoots();')) return source;
+  const before = `  void setLastMountedRoot(const RootShadowNode::Shared &rootShadowNode);
+  void removeSurface(SurfaceId surfaceId);`;
+  const after = `  void setLastMountedRoot(const RootShadowNode::Shared &rootShadowNode);
+  void removeSurface(SurfaceId surfaceId);
+  // RTX5-MOBILE-B: drop every pinned last-mounted root during teardown
+  // (callers hold the updates-registry lock, same as set/removeSurface).
+  void clearAllLastMountedRoots();`;
+  if (!source.includes(before)) {
+    throw new Error('ViewStylesRepository.h snippet changed; clearAllLastMountedRoots declaration could not be applied.');
+  }
+  return source.replace(before, after);
+}
+
+// Define `clearAllLastMountedRoots()` next to `removeSurface()` in the .cpp.
+function patchViewStylesRepositoryCpp(source) {
+  if (source.includes('void ViewStylesRepository::clearAllLastMountedRoots()')) return source;
+  const before = `void ViewStylesRepository::removeSurface(const SurfaceId surfaceId) {
+  lastMountedRootBySurface_.erase(surfaceId);
+}`;
+  const after = `void ViewStylesRepository::removeSurface(const SurfaceId surfaceId) {
+  lastMountedRootBySurface_.erase(surfaceId);
+}
+
+// RTX5-MOBILE-B: release every pinned root now, while the UI runtime is
+// still alive, instead of letting RootShadowNode destructors run during
+// ReanimatedModuleProxy destruction after runtime teardown (Sentry
+// #7907627414 ShadowNode::~ShadowNode SIGSEGV). The caller holds the
+// updates-registry lock, matching setLastMountedRoot()/removeSurface().
+void ViewStylesRepository::clearAllLastMountedRoots() {
+  lastMountedRootBySurface_.clear();
+}`;
+  if (!source.includes(before)) {
+    throw new Error('ViewStylesRepository.cpp snippet changed; clearAllLastMountedRoots definition could not be applied.');
+  }
+  return source.replace(before, after);
+}
+
+// Clear the pinned roots from `cleanupSensors()`. Its only caller is
+// `NativeProxy::invalidateCpp()` (no updates-registry lock held there), so
+// taking `updatesRegistryManager_->lock()` here — the same lock the mount
+// hook holds while mutating the repository map — cannot deadlock, and the
+// roots are released BEFORE the proxy reset and uiRuntime_.reset().
+function patchReanimatedModuleProxyCpp(source) {
+  if (source.includes('viewStylesRepository_->clearAllLastMountedRoots();')) return source;
+  const before = `void ReanimatedModuleProxy::cleanupSensors() {
+  animatedSensorModule_.unregisterAllSensors();
+}`;
+  const after = `void ReanimatedModuleProxy::cleanupSensors() {
+  animatedSensorModule_.unregisterAllSensors();
+  // RTX5-MOBILE-B: release the pinned last-mounted shadow roots BEFORE
+  // NativeProxy::invalidateCpp() resets this proxy and the UI runtime, so
+  // no RootShadowNode held only by ViewStylesRepository destructs into a
+  // dead runtime (Sentry #7907627414). The updates-registry lock is the
+  // same lock ReanimatedMountHook holds while mutating the repository map.
+  if (viewStylesRepository_) {
+    auto lock = updatesRegistryManager_->lock();
+    viewStylesRepository_->clearAllLastMountedRoots();
+  }
+}`;
+  if (!source.includes(before)) {
+    throw new Error('ReanimatedModuleProxy.cpp cleanupSensors() snippet changed; clearAllLastMountedRoots call could not be applied.');
+  }
+  return source.replace(before, after);
 }
 
 // Unregister all sensors/keyboard listeners in `invalidate()` before C++ teardown.
@@ -418,7 +538,7 @@ function patchFileOnce(absolutePath, label, transform, options = {}) {
   return { ok: true, changed: true };
 }
 
-// Resolve the installed Reanimated package root and patch all eight targets.
+// Resolve the installed Reanimated package root and patch all eleven targets.
 function runMain() {
   const allowSkip = isSkipModeEnabled();
   let reanimatedRoot;
@@ -471,6 +591,21 @@ function runMain() {
       'KeyboardAnimationManager unsubscribeAll',
       patchKeyboardAnimationManager,
     ],
+    [
+      path.join(reanimatedRoot, 'Common', 'cpp', 'reanimated', 'CSS', 'misc', 'ViewStylesRepository.h'),
+      'ViewStylesRepository clearAllLastMountedRoots declaration',
+      patchViewStylesRepositoryHeader,
+    ],
+    [
+      path.join(reanimatedRoot, 'Common', 'cpp', 'reanimated', 'CSS', 'misc', 'ViewStylesRepository.cpp'),
+      'ViewStylesRepository clearAllLastMountedRoots definition',
+      patchViewStylesRepositoryCpp,
+    ],
+    [
+      path.join(reanimatedRoot, 'Common', 'cpp', 'reanimated', 'NativeModules', 'ReanimatedModuleProxy.cpp'),
+      'ReanimatedModuleProxy cleanupSensors clears last-mounted roots',
+      patchReanimatedModuleProxyCpp,
+    ],
   ];
 
   const failures = [];
@@ -498,6 +633,9 @@ if (require.main === module) {
 
 module.exports = {
   patchNativeProxyCpp,
+  patchViewStylesRepositoryHeader,
+  patchViewStylesRepositoryCpp,
+  patchReanimatedModuleProxyCpp,
   patchSensorSetter,
   patchKeyboardWorkletWrapper,
   patchReanimatedSensor,

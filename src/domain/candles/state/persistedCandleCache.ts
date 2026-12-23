@@ -34,6 +34,7 @@ import { sanitizeCandlesForChart } from '../normalization/chartAdapter';
 import {
   MAX_PERSISTED_CANDLE_CACHE_ENTRIES,
   MAX_CANDLE_SERIES_LENGTH,
+  isRecentCandleBootstrapSeed,
   isTrustworthyCandleBootstrapSeed,
   normalizeSymbol,
   normalizeTimeframeStrict,
@@ -51,6 +52,23 @@ import {
 } from '../../../state/activeBrokerSession';
 
 const STORAGE_KEY_PREFIX = CANDLE_SESSION_CACHE_STORAGE_PREFIX;
+
+/**
+ * Tells whether persisted candles are too old to trust as a fresh seed.
+ *
+ * A series whose newest bar is more than two timeframe buckets behind now
+ * is stale. Stale candles may still paint instantly while fresh REST
+ * history loads, but they must not be promoted into the shared store as
+ * trusted history — that promotion used to suppress the fresh fetch and
+ * strand the chart with a permanent blank gap after a long disconnect.
+ */
+export const isPersistedCandleSeedStale = (
+  candles: Candle[],
+  timeframe: string,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+): boolean =>
+  candles.length > 0 &&
+  !isRecentCandleBootstrapSeed(candles, timeframe, 2, nowSeconds);
 
 /** Schema version. Bump this if `PersistedCandleCacheEntry` structure changes. */
 const STORAGE_VERSION = 4;
@@ -225,6 +243,57 @@ const lastScheduledSignature = new Map<string, string>();
 const lastRawInputSignature = new Map<string, string>();
 const hydrationPromises = new Map<string, Promise<Candle[]>>();
 
+// Non-essential candle persistence pauses for 5 minutes after an OS
+// `memoryWarning`, and for 5 minutes after a storage-full write failure, so
+// low-RAM / low-storage devices stop churning disk writes and GC pressure
+// (`RTX5-MOBILE-2C` `DEVICE_STORAGE_LOW`).
+const CANDLE_CACHE_MEMORY_WARNING_COOLDOWN_MS = 5 * 60_000;
+const CANDLE_CACHE_STORAGE_FULL_COOLDOWN_MS = 5 * 60_000;
+
+let lastCandleCacheMemoryWarningAtMs = 0;
+let candleCacheStorageFullCooldownUntilMs = 0;
+
+/** True while a recent OS `memoryWarning` should suppress candle-cache disk writes. */
+export const hasRecentMemoryPressure = (nowMs: number = Date.now()): boolean =>
+  lastCandleCacheMemoryWarningAtMs > 0 &&
+  nowMs - lastCandleCacheMemoryWarningAtMs < CANDLE_CACHE_MEMORY_WARNING_COOLDOWN_MS;
+
+const isPersistedCandleCacheWriteCoolingDown = (nowMs: number = Date.now()): boolean =>
+  hasRecentMemoryPressure(nowMs) || nowMs < candleCacheStorageFullCooldownUntilMs;
+
+// Recognizes storage-full failures from AsyncStorage/SQLite (`SQLiteFull`,
+// `database is full`, `ENOSPC`, "no space left on device", quota errors) so
+// only genuine disk-full writes trip the 5-minute persistence cooldown.
+const isStorageFullError = (error: unknown): boolean => {
+  const parts: string[] = [];
+  if (error instanceof Error) {
+    parts.push(error.name, error.message);
+  } else if (typeof error === 'string') {
+    parts.push(error);
+  }
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === 'string') {
+    parts.push(code);
+  }
+  const haystack = parts.join(' ').toLowerCase();
+  return /sqlitefull|database is full|database full|disk full|no space left|enospc|storage.*full|quota.*exceed/.test(haystack);
+};
+
+// Drops dedupe signatures for keys whose write was skipped/cooled down so a
+// later persist of the same candles re-queues instead of being skipped forever.
+const clearPersistedCandleCacheSignatures = (keys: Iterable<string>): void => {
+  for (const key of keys) {
+    lastScheduledSignature.delete(key);
+    lastRawInputSignature.delete(key);
+  }
+};
+
+/** Test helper: clears both candle-cache write cooldowns (memory warning + storage full). */
+export const __resetPersistedCandleCacheWriteGuardsForTests = (): void => {
+  lastCandleCacheMemoryWarningAtMs = 0;
+  candleCacheStorageFullCooldownUntilMs = 0;
+};
+
 // Cancels all pending write timers, clears in-memory snapshots/queues, and
 // bumps `candleCacheResetGeneration` so any in-flight async read/write ignores its result.
 const clearPersistedCandleCacheRuntime = (): void => {
@@ -239,6 +308,9 @@ const clearPersistedCandleCacheRuntime = (): void => {
   lastScheduledSignature.clear();
   lastRawInputSignature.clear();
   hydrationPromises.clear();
+  // A fresh broker session may persist again immediately after a storage-full
+  // episode; the device-level memory-warning clock intentionally survives.
+  candleCacheStorageFullCooldownUntilMs = 0;
   storageSnapshot = null;
   storageReadPromise = null;
   diskWriter?.cancel();
@@ -349,12 +421,26 @@ const flushPersistedEntry = (key: string, scheduledScope: CandleCacheScope) => {
     return;
   }
 
+  // Timer fired during a memory-pressure / storage-full cooldown: drop this
+  // non-essential write (signatures cleared so a later persist can re-queue)
+  // instead of churning disk IO and GC on a distressed device.
+  if (isPersistedCandleCacheWriteCoolingDown()) {
+    clearPersistedCandleCacheSignatures([key]);
+    return;
+  }
+
   lastWriteAt.set(key, Date.now());
   if (!diskWriter) {
     diskWriter = createCoalescedWriter<string, PendingPersistedCandleWrite>((batch) => {
       const operation = storageWriteQueue.then(async () => {
         const currentBatch = batch.filter(([, item]) => isCandleCacheScopeCurrent(item.scope));
         if (!currentBatch.length) return;
+        // Cooldown reached while this batch waited: skip the disk write
+        // entirely and clear signatures so post-cooldown persists can retry.
+        if (isPersistedCandleCacheWriteCoolingDown()) {
+          clearPersistedCandleCacheSignatures(currentBatch.map(([entryKey]) => entryKey));
+          return;
+        }
         const scope = currentBatch[0][1].scope;
         const current = await readStorage(scope);
         if (!isCandleCacheScopeCurrent(scope)) return;
@@ -364,7 +450,20 @@ const flushPersistedEntry = (key: string, scheduledScope: CandleCacheScope) => {
           version: STORAGE_VERSION, cacheNamespace: scope.cacheNamespace, entries: trimEntries(entries),
         };
 
-        await AsyncStorage.setItem(getPersistedCandleStorageKey(scope.cacheNamespace), JSON.stringify(nextState));
+        try {
+          await AsyncStorage.setItem(getPersistedCandleStorageKey(scope.cacheNamespace), JSON.stringify(nextState));
+        } catch (error) {
+          // Storage-full (`SQLiteFull`/`ENOSPC`/...): swallow the failure and
+          // cool down candle persistence for 5 minutes so low-storage devices
+          // stop retrying disk writes. Other errors keep the old behavior of
+          // clearing signatures + logging, minus the throw into the writer.
+          if (isStorageFullError(error)) {
+            candleCacheStorageFullCooldownUntilMs = Date.now() + CANDLE_CACHE_STORAGE_FULL_COOLDOWN_MS;
+          }
+          clearPersistedCandleCacheSignatures(currentBatch.map(([entryKey]) => entryKey));
+          console.error('[persistedCandleCache] Failed to write candle cache', error);
+          return;
+        }
         if (isCandleCacheScopeCurrent(scope)) {
           // Keep the parsed snapshot warm in memory on Android too (released by
           // `registerMemoryPressureListener` on background/memory warnings) so
@@ -455,6 +554,14 @@ export const persistCanonicalCandleCache = (
     return;
   }
 
+  // Non-essential persistence is skipped under recent memory pressure or a
+  // storage-full cooldown (checked before signature/sanitize work so a
+  // distressed device does no wasted CPU either). Signatures stay untouched,
+  // so the next post-cooldown persist retries this exact series.
+  if (isPersistedCandleCacheWriteCoolingDown()) {
+    return;
+  }
+
   const rawSignature = buildRawInputSignature(candles);
   if (lastRawInputSignature.get(normalized.key) === rawSignature) {
     return;
@@ -531,11 +638,17 @@ export const hydratePersistedCandleCache = async (
         return [];
       }
 
-      useTradingState.getState().setCandleHistory(
-        normalized.symbol,
-        normalized.timeframe,
-        safeCandles,
-      );
+      // Stale seeds still return so the chart can paint instantly, but they
+      // are not promoted into the shared store as trusted history. The
+      // candle stream manager treats stale seeds as a cue to fetch fresh
+      // REST history, so a stale disk series can never suppress that fetch.
+      if (!isPersistedCandleSeedStale(safeCandles, normalized.timeframe)) {
+        useTradingState.getState().setCandleHistory(
+          normalized.symbol,
+          normalized.timeframe,
+          safeCandles,
+        );
+      }
 
       return safeCandles;
     })
@@ -572,8 +685,12 @@ subscribeActiveBrokerSession((event) => {
 });
 
 // Release the duplicate in-memory AsyncStorage snapshot under memory pressure or backgrounding;
-// disk data remains intact and reloads lazily if needed again.
-registerMemoryPressureListener(() => {
+// disk data remains intact and reloads lazily if needed again. A genuine OS
+// `memoryWarning` also starts the 5-minute write cooldown above.
+registerMemoryPressureListener((reason) => {
+  if (reason === 'memoryWarning') {
+    lastCandleCacheMemoryWarningAtMs = Date.now();
+  }
   storageSnapshot = null;
   storageReadPromise = null;
 });

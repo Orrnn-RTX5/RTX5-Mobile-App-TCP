@@ -18,7 +18,7 @@
 // =============================================================================
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import {
   applyIosLoopbackConnectionCloseHeader,
   isTimedFetchBackgroundSuspended,
@@ -41,6 +41,22 @@ const STARTUP_BRIDGE_STATUS_TIMEOUT_MS = 450;
 
 let startupIoPrewarmed = false;
 let activeStartupBridgeProbeController: AbortController | null = null;
+
+/**
+ * True when this raw startup fetch must not launch: the timed-fetch background
+ * gate or OTA reload quiesce is active, or the native AppState itself is in
+ * the background (or transient iOS inactive). The AppState part matters on
+ * cold start, because prewarm runs before AppProviders has set the
+ * timed-fetch flags. An unknown currentState is treated as not suspended.
+ */
+export function isStartupPrewarmLifecycleSuspended(): boolean {
+  return (
+    isTimedFetchBackgroundSuspended() ||
+    isTimedFetchOtaReloadQuiesced() ||
+    AppState?.currentState === 'background' ||
+    (Platform.OS === 'ios' && AppState?.currentState === 'inactive')
+  );
+}
 
 /** Aborts the cold-start `/api/tcp-client/status` prewarm fetch if still in flight (`RTX5-MOBILE-6` / `RTX5-MOBILE-4`). */
 export function abortStartupIoPrewarmFetch(): void {
@@ -83,6 +99,7 @@ export function prewarmStartupIo(): void {
   if (
     typeof globalThis.fetch === 'function' &&
     !isPrewarmedTcpBridgeStatusInvalidated() &&
+    !isStartupPrewarmLifecycleSuspended() &&
     !isTimedFetchBackgroundSuspended() &&
     !isTimedFetchOtaReloadQuiesced()
   ) {
@@ -94,6 +111,11 @@ export function prewarmStartupIo(): void {
           ? setTimeout(() => controller.abort(), STARTUP_BRIDGE_STATUS_TIMEOUT_MS)
           : null;
         try {
+          // Re-check immediately before the raw fetch: suspension may have
+          // engaged between the outer launch check and this request.
+          if (isStartupPrewarmLifecycleSuspended()) {
+            return null;
+          }
           const response = await globalThis.fetch(
             LOCAL_TCP_BRIDGE_STATUS_URL,
             applyIosLoopbackConnectionCloseHeader(LOCAL_TCP_BRIDGE_STATUS_URL, {

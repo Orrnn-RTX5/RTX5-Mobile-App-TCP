@@ -779,6 +779,18 @@ export class PublicMarketSocketService {
     this.restartReusingCatalog();
   }
 
+  // Public OTA suspend entry: stops the feed socket, the candle socket, the
+  // 3 second watch timer, and any planned reconnect, while keeping the
+  // listener demand so a later `rescan()` can restore the same streams.
+  // Safe to call when already stopped, and it never throws.
+  public suspend(): void {
+    try {
+      this.stop();
+    } catch {
+      // Best-effort suspend only: OTA quiesce must continue for other services.
+    }
+  }
+
   // Reconciles wire subscribe/unsubscribe delta on an already-open feed socket
   // against `this.sentFeedSymbols` (what was actually sent over the wire).
   private flushOpenFeedDelta() {

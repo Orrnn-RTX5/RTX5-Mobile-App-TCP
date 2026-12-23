@@ -19,6 +19,7 @@ import {
   GUIDE_MANUAL_SECTIONS,
   buildGuideSummary,
 } from './userGuideViewModel';
+import { resolveSettingsRowIconTheme } from './SettingsScreen/settingsIconTheme';
 
 // Check that intro copy brands the app as RTX5 Mobile App and never references MetaTrader
 test('user guide intro is RTX5-specific and does not mention MetaTrader', () => {
@@ -82,4 +83,31 @@ test('user guide screen uses the simple about-flow mobile manual layout', () => 
   assert.match(screenSource, /makeUserGuideStyles\(isDark\)/);
   assert.match(styleSource, /makeUserGuideStyles = \(isDark = false\)/);
   assert.match(styleSource, /screen: isDark \? '#121212' : '#F2F4F8'/);
+  assert.doesNotMatch(screenSource, /headerBadge/);
+  assert.doesNotMatch(screenSource, /t\('MANUAL'\)/);
+  assert.match(screenSource, /SettingsVectorIcon/);
+  assert.match(screenSource, /section\.summary/);
+
+  const vectorIconsSource = readFileSync(
+    resolve(process.cwd(), 'src/features/settings/SettingsScreen/SettingsVectorIcons.tsx'),
+    'utf8',
+  );
+  const fallback = { bg: '#000000', border: '#000000', glyph: '#000000' };
+  for (const section of GUIDE_MANUAL_SECTIONS) {
+    assert.match(vectorIconsSource, new RegExp(`case '${section.icon}':`), `missing bespoke vector glyph for ${section.icon}`);
+    for (const mode of ['dark', 'light'] as const) {
+      assert.notEqual(
+        resolveSettingsRowIconTheme(section.icon, mode, fallback),
+        fallback,
+        `missing satin icon theme for ${section.icon} in ${mode}`,
+      );
+    }
+  }
+
+  const bugReportStylesSource = readFileSync(
+    resolve(process.cwd(), 'src/features/settings/BugReportScreen.styles.ts'),
+    'utf8',
+  );
+  assert.match(bugReportStylesSource, /input:\s*\{[^}]*backgroundColor:\s*'transparent'/);
+  assert.match(bugReportStylesSource, /multiline:\s*\{[^}]*backgroundColor:\s*'transparent'/);
 });

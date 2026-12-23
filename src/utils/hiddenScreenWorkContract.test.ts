@@ -478,7 +478,7 @@ test('settings, trade, and history screens pause work when another screen is foc
   assert.match(tradeSource, /const primePositionSnapshot = usePositionsState\(\(state\) => state\.primePositionSnapshot\)/);
   assert.match(tradeSource, /void hydrateCachedPositions\(String\(resolvedLogin\)\)/);
   assert.match(tradeSource, /if \(!tradeFetchActive \|\| !resolvedLogin\) \{/);
-  assert.match(tradeSource, /refreshVisibleTradeLedger\(\);[\s\S]*setInterval\(refreshVisibleTradeLedger, TRADE_SCREEN_REFRESH_INTERVAL_MS\)/);
+  assert.match(tradeSource, /refreshVisibleTradeLedger\(\);[\s\S]*setInterval\(\s*refreshVisibleTradeLedger,\s*conserveMemory \? TRADE_SCREEN_REFRESH_INTERVAL_MS \* 2 : TRADE_SCREEN_REFRESH_INTERVAL_MS,?\s*\)/);
   assert.match(tradeSource, /clearInterval\(refreshIntervalId\)/);
   assert.match(tradeSource, /const positionRowsActive = tradeLiveActive/);
   assert.doesNotMatch(tradeSource, /const liveQuotes = useLiveSymbolQuotes\(liveQuoteSymbols, tradeLiveActive, 0\)/);

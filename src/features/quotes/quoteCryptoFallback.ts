@@ -465,6 +465,8 @@ export type PrecomputedQuoteFallbackContext = Readonly<{
   extraCryptoCandidateKeys: readonly string[];
   nonDismissedWatchlistCrypto: readonly string[];
   hasMainSymbols: boolean;
+  protectedMainSymbols: readonly string[];
+  protectedKeySet: ReadonlySet<string>;
 }>;
 
 /**
@@ -478,12 +480,18 @@ export const buildQuoteFallbackContext = ({
   dismissedSymbols,
   maxFallbackCryptoCount = DEFAULT_CRYPTO_FALLBACK_MAX_COUNT,
   isCrypto = isCryptoSymbol,
+  protectedSymbols,
 }: Readonly<{
   watchlistSymbols: readonly string[];
   catalogSymbols: readonly string[];
   dismissedSymbols?: ReadonlySet<string>;
   maxFallbackCryptoCount?: number;
   isCrypto?: (symbol: string) => boolean;
+  /**
+   * Symbols the user explicitly added this session. Protected main symbols
+   * stay visible even while crypto-only fallback is active.
+   */
+  protectedSymbols?: readonly string[];
 }>): PrecomputedQuoteFallbackContext => {
   const { mainSymbols, cryptoSymbols: watchlistCryptoSymbols } = partitionWatchlistSymbols(
     watchlistSymbols,
@@ -518,6 +526,17 @@ export const buildQuoteFallbackContext = ({
     }
   }
 
+  const protectedKeySet = new Set<string>();
+  for (const symbol of protectedSymbols ?? []) {
+    const key = normalizeQuoteSymbolKey(symbol);
+    if (key) {
+      protectedKeySet.add(key);
+    }
+  }
+  const protectedMainSymbols = mainSymbols.filter((symbol) =>
+    protectedKeySet.has(normalizeQuoteSymbolKey(symbol)),
+  );
+
   return {
     mainSymbols,
     watchlistCryptoSymbols,
@@ -528,6 +547,8 @@ export const buildQuoteFallbackContext = ({
     extraCryptoCandidateKeys,
     nonDismissedWatchlistCrypto,
     hasMainSymbols: mainSymbols.length > 0,
+    protectedMainSymbols,
+    protectedKeySet,
   };
 };
 
@@ -549,6 +570,11 @@ export type ResolveQuoteDisplayFallbackOptions = Readonly<{
   isCrypto?: (symbol: string) => boolean;
   /** Optional precomputed partition/pool/keyset from `buildQuoteFallbackContext`. */
   precomputedContext?: PrecomputedQuoteFallbackContext;
+  /**
+   * Symbols the user explicitly added this session. They stay visible in
+   * crypto-only mode instead of being silently hidden.
+   */
+  protectedSymbols?: readonly string[];
 }>;
 
 /**
@@ -583,6 +609,7 @@ export const resolveQuoteDisplayFallbackDecision = ({
   liveWindowMs = MAIN_SYMBOL_LIVE_WINDOW_MS,
   isCrypto = isCryptoSymbol,
   precomputedContext,
+  protectedSymbols,
 }: ResolveQuoteDisplayFallbackOptions): QuoteDisplayFallbackDecision => {
   const ctx =
     precomputedContext ??
@@ -592,6 +619,7 @@ export const resolveQuoteDisplayFallbackDecision = ({
       dismissedSymbols,
       maxFallbackCryptoCount,
       isCrypto,
+      protectedSymbols,
     });
   const {
     mainSymbols,
@@ -603,6 +631,18 @@ export const resolveQuoteDisplayFallbackDecision = ({
     extraCryptoCandidateKeys,
     nonDismissedWatchlistCrypto,
   } = ctx;
+
+  // Symbols explicitly added this session must never be silently hidden by
+  // crypto-only fallback. Prefer the explicit option when given; otherwise
+  // fall back to the precomputed context (older contexts may omit the field).
+  const protectedMainSymbols: readonly string[] = protectedSymbols
+    ? mainSymbols.filter((symbol) => {
+        const key = normalizeQuoteSymbolKey(symbol);
+        return protectedSymbols.some(
+          (candidate) => normalizeQuoteSymbolKey(candidate) === key,
+        );
+      })
+    : ctx.protectedMainSymbols ?? [];
 
   // Empty watchlist or already 100% crypto: keep the user's list untouched.
   if (mainSymbols.length === 0) {
@@ -707,6 +747,17 @@ export const resolveQuoteDisplayFallbackDecision = ({
       if (!watchlistKeySet.has(key)) {
         extraDisplaySymbols.push(symbol);
       }
+    }
+
+    // Keep symbols the user explicitly added this session visible even in
+    // crypto-only mode, in watchlist order, without counting them against
+    // the supplemental crypto cap.
+    for (let i = 0; i < protectedMainSymbols.length; i += 1) {
+      const symbol = protectedMainSymbols[i];
+      const key = normalizeQuoteSymbolKey(symbol);
+      if (!key || displayKeySet.has(key)) continue;
+      displayKeySet.add(key);
+      displaySymbols.push(symbol);
     }
 
     if (displaySymbols.length > 0) {

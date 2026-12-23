@@ -55,7 +55,7 @@ import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-c
 import { bindNativeQueryFocus } from './nativeQueryFocus';
 
 // Lifecycle helper that resets stuck UI touch/press states when the app blurs, backgrounds, or resumes.
-import { bindNativeInteractionLifecycle } from '../../utils/interactionLifecycle';
+import { bindNativeInteractionLifecycle, interactionLifecycle } from '../../utils/interactionLifecycle';
 import {
   abortAllInFlightTimedFetches,
   abortInFlightSuspendableTimedFetches,
@@ -561,7 +561,17 @@ export function AppProviders({ children }: PropsWithChildren) {
       if (reason === 'memoryWarning' || reason === 'manual') {
         clearEconomicCalendarCache();
       }
-      dispatchMemoryPressureTrim(reason);
+      if (reason === 'memoryWarning') {
+        // Stagger the cross-subsystem trim bus one tick behind the cheap query
+        // sweep above so a low-memory episode does not stack the query-cache
+        // scan and every registered trim listener into a single blocking JS
+        // turn. Repeated warnings are coalesced inside the bus itself.
+        setTimeout(() => {
+          dispatchMemoryPressureTrim(reason);
+        }, 0);
+      } else {
+        dispatchMemoryPressureTrim(reason);
+      }
     };
 
     // Keep React Query's default `gcTime` synced whenever device RAM classification
@@ -572,18 +582,40 @@ export function AppProviders({ children }: PropsWithChildren) {
       })
       : null;
 
-    // On Android, defer background cache trims + Fabric unmounts by 350ms so
+    // On Android, defer background cache trims + Fabric unmounts by 1200ms so
     // MainActivity.onPause / onStop / saveInstanceState finish cleanly before
     // JS heap churn runs (prevents low-RAM Background ANRs, Sentry #7907569039).
-    const ANDROID_BACKGROUND_TRIM_DEFER_MS = 350;
+    const ANDROID_BACKGROUND_TRIM_DEFER_MS = 1200;
     const androidBackgroundTrimTimerRef: { current: ReturnType<typeof setTimeout> | null } = {
       current: null,
     };
+    // Timestamp of the last memoryWarning handler sweep, so a burst of OS
+    // warnings inside one pressure episode runs the heavy sweep only once.
+    let lastMemoryWarningTrimAtMs = 0;
     const clearAndroidBackgroundTrimTimer = () => {
       if (androidBackgroundTrimTimerRef.current !== null) {
         clearTimeout(androidBackgroundTrimTimerRef.current);
         androidBackgroundTrimTimerRef.current = null;
       }
+    };
+    // On iOS, defer lifecycle-aborted query recovery on foreground resume by
+    // 350ms so the refetch burst never detonates at T+0ms in the same turn as
+    // resume layout (Sentry #7903032228). Cancelled if backgrounded again.
+    let iosResumeRecoverTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearIosResumeRecoverTimer = () => {
+      if (iosResumeRecoverTimer !== null) {
+        clearTimeout(iosResumeRecoverTimer);
+        iosResumeRecoverTimer = null;
+      }
+    };
+    const scheduleIosResumeRecovery = () => {
+      clearIosResumeRecoverTimer();
+      iosResumeRecoverTimer = setTimeout(() => {
+        iosResumeRecoverTimer = null;
+        if (AppState.currentState === 'active') {
+          void recoverLifecycleAbortedActiveQueries(appQueryClient).catch(() => undefined);
+        }
+      }, 350);
     };
     const scheduleBackgroundTrim = () => {
       if (Platform.OS !== 'android') {
@@ -606,13 +638,32 @@ export function AppProviders({ children }: PropsWithChildren) {
         clearAndroidBackgroundTrimTimer();
         observedMemoryWarningForGc = true;
         syncDynamicQueryGcTime(true);
+        const nowMs = Date.now();
+        if (nowMs - lastMemoryWarningTrimAtMs < 1000) {
+          return;
+        }
+        lastMemoryWarningTrimAtMs = nowMs;
         trimInactiveQueryCaches('memoryWarning');
       })
       : null;
 
-    // Sync initial background network gate immediately on mount.
+    // Sync initial background network gate immediately on mount. A cold launch
+    // can begin in iOS 'inactive' (transient overlays) or in 'background', and
+    // both must gate new reads until the app is truly active again.
     if (Platform.OS !== 'web') {
-      setTimedFetchBackgroundSuspended(AppState.currentState === 'background');
+      const initialState = AppState.currentState;
+      const initiallySuspended = initialState === 'background' || (Platform.OS === 'ios' && initialState === 'inactive');
+      setTimedFetchBackgroundSuspended(initiallySuspended);
+      // Mirror the bind-time AppState sync explicitly so the shared interaction
+      // lifecycle never stays at its foreground default after a cold launch in
+      // the background. iOS inactive keeps foreground true (transient overlays
+      // must not tear down foreground taps) while suspending active gestures;
+      // the timed-fetch gate above covers background reads for that state.
+      if (Platform.OS === 'ios' && initialState === 'inactive') {
+        (interactionLifecycle as { setActive?: (active: boolean, suspendGestures?: boolean) => void } | undefined)?.setActive?.(false, true);
+      } else if (initialState === 'active' || initialState === 'background') {
+        (interactionLifecycle as { setActive?: (active: boolean, suspendGestures?: boolean) => void } | undefined)?.setActive?.(initialState === 'active');
+      }
     }
 
     // On both iOS and Android, immediately gate new background reads, cancel in-flight
@@ -622,6 +673,7 @@ export function AppProviders({ children }: PropsWithChildren) {
     const backgroundTrimSubscription = Platform.OS !== 'web'
       ? AppState.addEventListener('change', (state) => {
         if (Platform.OS === 'ios' && state === 'inactive') {
+          clearIosResumeRecoverTimer();
           // When logged in, `app/_layout.tsx` owns the authoritative `inactive` abort pass
           // so these 5 calls execute once per transition instead of twice.
           if (rootLayoutLifecycleOwnerActive) {
@@ -639,6 +691,7 @@ export function AppProviders({ children }: PropsWithChildren) {
           return;
         }
         if (state === 'background') {
+          clearIosResumeRecoverTimer();
           if (rootLayoutLifecycleOwnerActive) {
             // Logged-in root lifecycle already runs the core network/query aborts once;
             // run only the complementary AppProviders cleanup and cache trim here.
@@ -659,7 +712,18 @@ export function AppProviders({ children }: PropsWithChildren) {
         } else if (state === 'active') {
           clearAndroidBackgroundTrimTimer();
           setTimedFetchBackgroundSuspended(false);
-          void recoverLifecycleAbortedActiveQueries(appQueryClient).catch(() => undefined);
+          if (Platform.OS === 'ios') {
+            // Defer the recovery refetch burst 350ms past resume layout instead
+            // of firing it synchronously at T+0ms on every iOS resume.
+            scheduleIosResumeRecovery();
+          } else if (Platform.OS === 'android') {
+            // Android shares the same 350ms deferral (timer auto-cancels via
+            // clearIosResumeRecoverTimer on inactive/background) so the query
+            // recovery burst never collides with the T+0 foreground resume burst.
+            scheduleIosResumeRecovery();
+          } else {
+            void recoverLifecycleAbortedActiveQueries(appQueryClient).catch(() => undefined);
+          }
         }
       })
       : null;
@@ -857,6 +921,7 @@ export function AppProviders({ children }: PropsWithChildren) {
       memoryWarningSubscription?.remove();
       unsubscribeMemoryConservation?.();
       clearAndroidBackgroundTrimTimer();
+      clearIosResumeRecoverTimer();
       backgroundTrimSubscription?.remove();
       idleSweepStateSubscription?.remove();
       stopForegroundIdleSweep();

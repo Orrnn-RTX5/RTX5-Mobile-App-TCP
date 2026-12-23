@@ -15,7 +15,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../../../../market/quotePolicy';
 import {
+  formatChartMarketClosedReason,
+  hasOpenSellPositionForSymbol,
   resolveChartTradeActionDisabled,
+  resolveChartTradeMarketClosed,
   resolveChartTradeQuoteAvailability,
 } from './tradeAvailability';
 
@@ -93,4 +96,67 @@ test('public and split chart controls reject explicit stale or degraded symbol p
       now: NOW,
     }).allowed, false);
   }
+});
+
+// Rule: a confirmed closed market (or trade_open === false) disables Buy and
+// Sell even with a fresh quote, so no doomed market-closed order can fire.
+test('market-closed sessions disable quick trades even with a fresh quote', () => {
+  assert.equal(resolveChartTradeActionDisabled({
+    isCurrentChartSymbol: true,
+    oneClickAccepted: true,
+    quoteActionAllowed: true,
+    isMarketClosed: true,
+  }), true);
+  assert.equal(resolveChartTradeActionDisabled({
+    isCurrentChartSymbol: true,
+    oneClickAccepted: true,
+    quoteActionAllowed: true,
+    tradeOpen: false,
+  }), true);
+  assert.equal(resolveChartTradeActionDisabled({
+    isCurrentChartSymbol: true,
+    oneClickAccepted: false,
+    quoteActionAllowed: true,
+    isMarketClosed: true,
+  }), true);
+  // Unknown evidence fails open.
+  assert.equal(resolveChartTradeActionDisabled({
+    isCurrentChartSymbol: true,
+    oneClickAccepted: true,
+    quoteActionAllowed: true,
+    tradeOpen: null,
+  }), false);
+});
+
+// Rule: closed detection follows only confirmed evidence.
+test('resolveChartTradeMarketClosed follows confirmed closed evidence only', () => {
+  assert.equal(resolveChartTradeMarketClosed({ isChartMarketClosed: true, tradeOpen: null }), true);
+  assert.equal(resolveChartTradeMarketClosed({ isChartMarketClosed: false, tradeOpen: false }), true);
+  assert.equal(resolveChartTradeMarketClosed({ isChartMarketClosed: false, tradeOpen: true }), false);
+  assert.equal(resolveChartTradeMarketClosed({}), false);
+});
+
+// Rule: the market-closed reason names the symbol and, when known, the next
+// opening time (backend timestamps are unix seconds; ms are also accepted).
+test('formatChartMarketClosedReason includes the next opening when known', () => {
+  assert.equal(formatChartMarketClosedReason('XAUUSD', null), 'Market is closed for XAUUSD');
+  const fromSeconds = formatChartMarketClosedReason('XAUUSD', 1_800_000_000);
+  assert.match(fromSeconds, /Market is closed for XAUUSD; next opening at /);
+  assert.match(fromSeconds, new RegExp(String(new Date(1_800_000_000_000).getFullYear())));
+  assert.equal(
+    formatChartMarketClosedReason('XAUUSD', 1_800_000_000_000),
+    fromSeconds,
+  );
+});
+
+// Rule: an open SELL position on the chart symbol is detected (normalized
+// symbol match); BUY positions and other symbols do not count.
+test('hasOpenSellPositionForSymbol detects open SELL positions on the symbol', () => {
+  assert.equal(hasOpenSellPositionForSymbol([{ symbol: 'XAUUSD', side: 'sell' }], 'XAUUSD'), true);
+  assert.equal(hasOpenSellPositionForSymbol([{ symbol: 'xauusd', side: 'SELL' }], 'XAUUSD'), true);
+  assert.equal(hasOpenSellPositionForSymbol([{ symbol: 'XAUUSD', side: 'buy' }], 'XAUUSD'), false);
+  assert.equal(hasOpenSellPositionForSymbol([{ symbol: 'EURUSD', side: 'sell' }], 'XAUUSD'), false);
+  assert.equal(hasOpenSellPositionForSymbol([], 'XAUUSD'), false);
+  assert.equal(hasOpenSellPositionForSymbol(null, 'XAUUSD'), false);
+  assert.equal(hasOpenSellPositionForSymbol(undefined, 'XAUUSD'), false);
 });

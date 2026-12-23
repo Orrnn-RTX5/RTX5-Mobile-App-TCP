@@ -25,7 +25,7 @@
 
 import Constants from 'expo-constants';
 import type { ComponentType, ErrorInfo } from 'react';
-import { Dimensions, NativeModules, Platform } from 'react-native';
+import { AppState, Dimensions, NativeModules, Platform } from 'react-native';
 import * as Sentry from '@sentry/react-native';
 import { APP_DISPLAY_VERSION } from '../config/appDisplayVersion';
 import {
@@ -352,6 +352,15 @@ export const ensureSentryInitialized = (): void => {
         return redactDiagnosticValue(breadcrumb) as typeof breadcrumb;
       },
     });
+    // Close the deferred-init hole: if this (Frame-0-deferred) init lands while
+    // iOS is inactive/backgrounded, AppHang tracking must start paused so the
+    // suspended span never counts toward the 5s watchdog. Guarded for Node
+    // tests where AppState may be partial/absent.
+    try {
+      if (Platform.OS === 'ios' && AppState?.currentState && AppState.currentState !== 'active') {
+        pauseSentryAppHangTracking();
+      }
+    } catch {}
     Sentry.setTag('ota_version', APP_DISPLAY_VERSION);
     Sentry.setTag(
       'native_crash_handler',
@@ -415,6 +424,26 @@ export const ensureSentryInitialized = (): void => {
   } catch {
     // Never let telemetry initialization break app startup.
   }
+};
+
+// Pause iOS AppHang tracking while the app is backgrounded/suspended so the
+// suspended wall-clock span never counts toward the 5s hang watchdog
+// (Sentry #7903032228 false positives). Crash-safe no-op on other platforms,
+// when Sentry is disabled/not yet initialized, or on SDKs without the API.
+export const pauseSentryAppHangTracking = (): void => {
+  if (!sentryInitialized || !isSentryEnabled || Platform.OS !== 'ios') return;
+  try {
+    if (typeof Sentry.pauseAppHangTracking === 'function') Sentry.pauseAppHangTracking();
+  } catch {}
+};
+
+// Resume iOS AppHang tracking after foreground settle (the caller delays this
+// past resume layout). Same crash-safe guards as the pause helper above.
+export const resumeSentryAppHangTracking = (): void => {
+  if (!sentryInitialized || !isSentryEnabled || Platform.OS !== 'ios') return;
+  try {
+    if (typeof Sentry.resumeAppHangTracking === 'function') Sentry.resumeAppHangTracking();
+  } catch {}
 };
 
 // Wraps the root React component with Sentry instrumentation when enabled.

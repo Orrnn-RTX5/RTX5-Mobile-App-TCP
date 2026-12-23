@@ -31,15 +31,26 @@
  *     `src/utils/webviewAndroidStabilityFix.test.ts` without touching
  *     `node_modules/`.
  *
+ * V3 (Sentry #7905666263, Native Build #103+):
+ *   - `RNCWebView.java` gains `onDetachedFromWindow()`/`onAttachedToWindow()`
+ *     pause/resume hooks, a two-Choreographer-frame + 64ms deferred
+ *     `performFinalSuperDestroy()` (96ms direct fallback when Choreographer
+ *     throws), and a `destroy()` that routes through
+ *     `cleanupCallbacksAndDestroy()` instead of destroying synchronously.
+ *   - `RNCWebViewManagerImpl.kt` clamps `"hardware"` to `LAYER_TYPE_NONE`
+ *     on Android (keeping the redundant-setLayerType dedup guard), so no JS
+ *     bundle can ever re-arm `LAYER_TYPE_HARDWARE` FBO churn.
+ *
  * SAFETY NOTE:
- *   Every patch checks for its `RTX5-WEBVIEW-ANDROID-STABILITY-V2` marker before
+ *   Every patch checks for its `RTX5-WEBVIEW-ANDROID-STABILITY-V3` marker before
  *   writing, so running this script multiple times is safe (idempotent). A
- *   file carrying only the v1 `RTX5-WEBVIEW-ANDROID-STABILITY` marker is
- *   upgraded in place to v2. By
- *   default, any missing file or drifted snippet FAILS LOUDLY (non-zero exit)
- *   so a future react-native-webview upgrade cannot silently re-arm these
- *   Android WebView crashes. Set `RTX5_ALLOW_WEBVIEW_PATCH_SKIP=1` only when
- *   intentionally auditing a react-native-webview upgrade.
+ *   file carrying only the v2 `RTX5-WEBVIEW-ANDROID-STABILITY-V2` marker, or
+ *   only the v1 `RTX5-WEBVIEW-ANDROID-STABILITY` marker, is upgraded in place
+ *   to v3. By default, any missing file or drifted snippet FAILS LOUDLY
+ *   (non-zero exit) so a future react-native-webview upgrade cannot silently
+ *   re-arm these Android WebView crashes. Set
+ *   `RTX5_ALLOW_WEBVIEW_PATCH_SKIP=1` only when intentionally auditing a
+ *   react-native-webview upgrade.
  */
 
 const fs = require('node:fs');
@@ -47,16 +58,25 @@ const path = require('node:path');
 
 const projectRoot = path.resolve(__dirname, '..');
 
-// Marker present in every v2-patched file so re-runs are no-ops. The v1
-// marker is a prefix of it, so v1 files are detected by the legacy constant
-// only after the v2 check has missed.
-const MARKER = 'RTX5-WEBVIEW-ANDROID-STABILITY-V2';
+// Marker present in every v3-patched file so re-runs are no-ops. The v1
+// marker is a prefix of both versioned markers, so older files are detected
+// by checking v3 first, then v2, then the bare legacy constant.
+const MARKER = 'RTX5-WEBVIEW-ANDROID-STABILITY-V3';
+const V2_MARKER = 'RTX5-WEBVIEW-ANDROID-STABILITY-V2';
 const LEGACY_MARKER = 'RTX5-WEBVIEW-ANDROID-STABILITY';
 
-// Rewrite every bare v1 marker (not already followed by "-V2") to the v2
-// marker, so an upgraded file carries only v2 markers afterwards.
+// Rewrite every bare v1 marker (not already followed by "-V2"/"-V3") to the
+// v2 marker, so an upgraded file carries only v2 markers afterwards.
 function upgradeLegacyMarkers(source) {
-  return source.replace(/RTX5-WEBVIEW-ANDROID-STABILITY(?!-V2)/g, MARKER);
+  return source.replace(/RTX5-WEBVIEW-ANDROID-STABILITY(?!-V[23])/g, V2_MARKER);
+}
+
+// Rewrite every v2 (or bare v1) marker to the v3 marker, so an upgraded file
+// carries only v3 markers afterwards.
+function upgradeMarkersToV3(source) {
+  return source
+    .replace(/RTX5-WEBVIEW-ANDROID-STABILITY-V2/g, MARKER)
+    .replace(/RTX5-WEBVIEW-ANDROID-STABILITY(?!-V3)/g, MARKER);
 }
 
 // ---------------------------------------------------------------------------
@@ -109,12 +129,200 @@ function upgradeRncWebViewJavaV1ToV2(source) {
   return upgradeLegacyMarkers(next);
 }
 
+// Upgrade a v2-patched RNCWebView.java to v3 in place: add the Choreographer
+// import, pause on detach / resume on attach, guard the cleanup body, wait
+// for two Choreographer frames + 64ms before the deferred destroy (96ms
+// direct fallback), route a direct destroy() through cleanup, and move the
+// single super.destroy() into performFinalSuperDestroy(). Tolerates the
+// abbreviated v1-upgraded shape (no guard fields, no destroy() override, no
+// destroyRunnable definition) so v1 files upgrade cleanly too. Throws when a
+// v2 snippet drifted.
+function upgradeRncWebViewJavaV2ToV3(source) {
+  let next = ensureImport(source, 'import android.view.Choreographer;', 'import android.os.Build;', 'RNCWebView.java');
+
+  // Guard fields: a v1-upgraded file may not have them yet.
+  if (!next.includes('private boolean mRtx5Destroyed = false;')) {
+    const v3Fields = `    // RTX5-WEBVIEW-ANDROID-STABILITY-V3: idempotent teardown guards (see
+    // cleanupCallbacksAndDestroy() and destroy() below).
+    private boolean mRtx5Destroyed = false;
+    private boolean mRtx5SuperDestroyed = false;`;
+    const fieldAnchor = '    protected boolean nestedScrollEnabled = false;';
+    if (next.includes(fieldAnchor)) {
+      next = next.replace(fieldAnchor, `${fieldAnchor}\n${v3Fields}`);
+    } else if (next.includes('public class RNCWebView {')) {
+      next = next.replace('public class RNCWebView {', `public class RNCWebView {\n${v3Fields}`);
+    } else {
+      throw new Error('RNCWebView.java fields anchor changed; v2-to-v3 upgrade could not be applied.');
+    }
+  }
+
+  // Pause Chromium on temporary detachment (before HWUI tears down
+  // RenderNodes) and resume on re-attach, unless teardown already ran.
+  if (!next.includes('onDetachedFromWindow')) {
+    const cleanupAnchor = '    protected void cleanupCallbacksAndDestroy() {';
+    if (!next.includes(cleanupAnchor)) {
+      throw new Error('RNCWebView.java cleanupCallbacksAndDestroy() anchor changed; v2-to-v3 upgrade could not be applied.');
+    }
+    const hooks = `    // RTX5-WEBVIEW-ANDROID-STABILITY-V3: pause Chromium before HWUI tears
+    // down RenderNodes on temporary detachment, and resume on re-attach
+    // only while teardown has not run.
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        try { onPause(); } catch (Throwable ignored) {}
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (!mRtx5Destroyed && !mRtx5SuperDestroyed) {
+            try { onResume(); } catch (Throwable ignored) {}
+        }
+    }
+
+${cleanupAnchor}`;
+    next = next.replace(cleanupAnchor, hooks);
+  }
+
+  // Idempotent guard inside cleanup (v1-upgraded files lack it).
+  if (!next.includes('if (mRtx5Destroyed) {')) {
+    const cleanupOpen = '    protected void cleanupCallbacksAndDestroy() {\n';
+    if (!next.includes(cleanupOpen)) {
+      throw new Error('RNCWebView.java cleanupCallbacksAndDestroy() opening changed; v2-to-v3 upgrade could not be applied.');
+    }
+    next = next.replace(
+      cleanupOpen,
+      `${cleanupOpen}        // RTX5-WEBVIEW-ANDROID-STABILITY-V3: idempotent teardown guard.\n        if (mRtx5Destroyed) {\n            return;\n        }\n        mRtx5Destroyed = true;\n`,
+    );
+  }
+
+  // Deferred destroy tail: two Choreographer frames let the HWUI
+  // RenderThread flush in-flight DrawGL functors, then the usual 64ms
+  // main-looper deferral runs performFinalSuperDestroy() exactly once.
+  const afterTail = `        final Runnable destroyRunnable = new Runnable() {
+            @Override
+            public void run() {
+                performFinalSuperDestroy();
+            }
+        };
+        // RTX5-WEBVIEW-ANDROID-STABILITY-V3: wait for two Choreographer
+        // frames so the HWUI RenderThread finishes flushing in-flight
+        // DrawGL functors before glDeleteTextures runs inside super.destroy().
+        try {
+            Choreographer.getInstance().postFrameCallback(new Choreographer.FrameCallback() {
+                @Override
+                public void doFrame(long frameTimeNanos) {
+                    Choreographer.getInstance().postFrameCallback(new Choreographer.FrameCallback() {
+                        @Override
+                        public void doFrame(long frameTimeNanos2) {
+                            new Handler(Looper.getMainLooper()).postDelayed(destroyRunnable, 64L);
+                        }
+                    });
+                }
+            });
+        } catch (Throwable ignored) {
+            new Handler(Looper.getMainLooper()).postDelayed(destroyRunnable, 96L);
+        }`;
+  const beforeTail = `        final Runnable destroyRunnable = new Runnable() {
+            @Override
+            public void run() {
+                destroy();
+            }
+        };
+        try {
+            if (!new Handler(Looper.getMainLooper()).postDelayed(destroyRunnable, 64L)) {
+                destroy();
+            }
+        } catch (Throwable ignored) {
+            destroy();
+        }`;
+  const beforeTailShort = `        try {
+            if (!new Handler(Looper.getMainLooper()).postDelayed(destroyRunnable, 64L)) {
+                destroy();
+            }
+        } catch (Throwable ignored) {
+            destroy();
+        }`;
+  if (next.includes(beforeTail)) {
+    next = next.replace(beforeTail, afterTail);
+  } else if (next.includes(beforeTailShort)) {
+    next = next.replace(beforeTailShort, afterTail);
+  } else {
+    throw new Error('RNCWebView.java v2 deferred destroy tail changed; v2-to-v3 upgrade could not be applied.');
+  }
+
+  // destroy() routing + the single-super.destroy() helper. A v1-shaped file
+  // has no destroy() override at all, so insert the pair before the class
+  // closing brace instead.
+  const beforeDestroy = `    @Override
+    public void destroy() {
+        // RTX5-WEBVIEW-ANDROID-STABILITY-V2: super.destroy() runs at most once,
+        // no matter how many teardown paths race to call destroy().
+        if (mRtx5SuperDestroyed) {
+            return;
+        }
+        mRtx5SuperDestroyed = true;
+        try {
+            if (mWebChromeClient != null) {
+                mWebChromeClient.onHideCustomView();
+            }
+        } catch (Throwable ignored) {}
+        super.destroy();
+    }`;
+  const afterDestroy = `    @Override
+    public void destroy() {
+        // RTX5-WEBVIEW-ANDROID-STABILITY-V3: a direct destroy() while still
+        // attached (or before cleanupCallbacksAndDestroy() ran) routes
+        // through the deferred teardown instead of destroying synchronously.
+        if (!mRtx5Destroyed) {
+            cleanupCallbacksAndDestroy();
+            return;
+        }
+        performFinalSuperDestroy();
+    }
+
+    private void performFinalSuperDestroy() {
+        // RTX5-WEBVIEW-ANDROID-STABILITY-V3: super.destroy() runs at most
+        // once, no matter how many teardown paths race to destroy.
+        if (mRtx5SuperDestroyed) {
+            return;
+        }
+        mRtx5SuperDestroyed = true;
+        try {
+            if (mWebChromeClient != null) {
+                mWebChromeClient.onHideCustomView();
+            }
+        } catch (Throwable ignored) {}
+        super.destroy();
+    }`;
+  if (next.includes(beforeDestroy)) {
+    next = next.replace(beforeDestroy, afterDestroy);
+  } else if (!next.includes('private void performFinalSuperDestroy()')) {
+    const lastBrace = next.lastIndexOf('}');
+    if (lastBrace === -1) {
+      throw new Error('RNCWebView.java class closing brace changed; v2-to-v3 upgrade could not be applied.');
+    }
+    next = `${next.slice(0, lastBrace)}${afterDestroy}\n${next.slice(lastBrace)}`;
+  }
+
+  return upgradeMarkersToV3(next);
+}
+
 // Make RNCWebView teardown safe/idempotent, exclude it from Android 12+
 // ScrollCapture, and ensure the imports those changes need are present
 // exactly once.
 function patchRncWebViewJava(source) {
   if (source.includes(MARKER)) return source;
-  if (source.includes(LEGACY_MARKER)) return upgradeRncWebViewJavaV1ToV2(source);
+  if (source.includes(V2_MARKER)) return upgradeRncWebViewJavaV2ToV3(source);
+  // Pristine upstream or a v1-patched file: first reach the v2 shape, then
+  // apply the same v2-to-v3 upgrade so every path lands on identical V3 code.
+  const v2Source = source.includes(LEGACY_MARKER)
+    ? upgradeRncWebViewJavaV1ToV2(source)
+    : patchRncWebViewJavaFromPristine(source);
+  return upgradeRncWebViewJavaV2ToV3(v2Source);
+}
+
+function patchRncWebViewJavaFromPristine(source) {
   let next = source;
   // Required imports, each added only when missing (View is already imported
   // by upstream 14.0.1, so it must never be duplicated).
@@ -245,8 +453,14 @@ function patchRncWebViewJava(source) {
 // ScrollCapture in `init`, ensuring Build/View imports exist exactly once.
 function patchRncWebViewWrapperKt(source) {
   if (source.includes(MARKER)) return source;
-  // The v1 wrapper patch is identical to v2 apart from the marker text.
-  if (source.includes(LEGACY_MARKER)) return upgradeLegacyMarkers(source);
+  // The v1 and v2 wrapper patches are identical apart from the marker text,
+  // so every older shape upgrades by reaching v2 first, then bumping to v3.
+  if (source.includes(V2_MARKER)) return upgradeMarkersToV3(source);
+  if (source.includes(LEGACY_MARKER)) return upgradeMarkersToV3(upgradeLegacyMarkers(source));
+  return upgradeMarkersToV3(patchRncWebViewWrapperKtFromPristine(source));
+}
+
+function patchRncWebViewWrapperKtFromPristine(source) {
   let next = source;
   next = ensureImport(next, 'import android.os.Build', 'import android.graphics.Color', 'RNCWebViewWrapper.kt');
   next = ensureImport(next, 'import android.view.View', 'import android.os.Build', 'RNCWebViewWrapper.kt');
@@ -311,12 +525,81 @@ function upgradeRncWebViewManagerImplV1ToV2(source) {
   return upgradeLegacyMarkers(source.replace(beforeDropV1, afterDropV2));
 }
 
+// Upgrade a v2-patched RNCWebViewManagerImpl.kt to v3 in place: clamp the
+// `"hardware"` layer type to LAYER_TYPE_NONE on Android (keeping the dedup
+// guard), so no JS bundle or fallback can ever re-arm FBO
+// LAYER_TYPE_HARDWARE churn on MediaTek/Android HWUI. Accepts both the v2
+// layer block (with guard) and the pristine block (no guard, hardware) so a
+// v1 file whose layer function was never patched upgrades cleanly too.
+// Throws when the layer function drifted; a fragment without the function
+// at all (drop-only fixture) just gets its markers bumped.
+function upgradeRncWebViewManagerImplV2ToV3(source) {
+  const beforeLayerV2 = `    fun setAndroidLayerType(viewWrapper: RNCWebViewWrapper, layerTypeString: String?) {
+        val view = viewWrapper.webView
+        val layerType = when (layerTypeString) {
+            "hardware" -> View.LAYER_TYPE_HARDWARE
+            "software" -> View.LAYER_TYPE_SOFTWARE
+            else -> View.LAYER_TYPE_NONE
+        }
+        // RTX5-WEBVIEW-ANDROID-STABILITY-V2: skip redundant setLayerType calls so
+        // an unchanged layer type does not invalidate the HWUI RenderNode on
+        // every Fabric commit.
+        if (view.layerType == layerType) {
+            return
+        }
+        view.setLayerType(layerType, null)
+    }`;
+  const beforeLayerPristine = `    fun setAndroidLayerType(viewWrapper: RNCWebViewWrapper, layerTypeString: String?) {
+        val view = viewWrapper.webView
+        val layerType = when (layerTypeString) {
+            "hardware" -> View.LAYER_TYPE_HARDWARE
+            "software" -> View.LAYER_TYPE_SOFTWARE
+            else -> View.LAYER_TYPE_NONE
+        }
+        view.setLayerType(layerType, null)
+    }`;
+  const afterLayerV3 = `    fun setAndroidLayerType(viewWrapper: RNCWebViewWrapper, layerTypeString: String?) {
+        val view = viewWrapper.webView
+        val layerType = when (layerTypeString) {
+            "hardware" -> View.LAYER_TYPE_NONE
+            "software" -> View.LAYER_TYPE_SOFTWARE
+            else -> View.LAYER_TYPE_NONE
+        }
+        // RTX5-WEBVIEW-ANDROID-STABILITY-V3: "hardware" is clamped to
+        // LAYER_TYPE_NONE on Android so no JS bundle can re-arm FBO
+        // LAYER_TYPE_HARDWARE churn, and the dedup guard below skips
+        // redundant setLayerType() calls entirely.
+        if (view.layerType == layerType) {
+            return
+        }
+        view.setLayerType(layerType, null)
+    }`;
+  let next = source;
+  if (next.includes(beforeLayerV2)) {
+    next = next.replace(beforeLayerV2, afterLayerV3);
+  } else if (next.includes(beforeLayerPristine)) {
+    next = next.replace(beforeLayerPristine, afterLayerV3);
+  } else if (next.includes('fun setAndroidLayerType')) {
+    throw new Error('RNCWebViewManagerImpl.kt setAndroidLayerType() snippet changed; v2-to-v3 upgrade could not be applied.');
+  }
+  return upgradeMarkersToV3(next);
+}
+
 // Skip redundant setLayerType() calls (no HWUI RenderNode invalidation when
 // the layer type is unchanged) and, in onDropViewInstance(), detach the
 // WebView, run teardown, then clear the Chrome client.
 function patchRncWebViewManagerImplKt(source) {
   if (source.includes(MARKER)) return source;
-  if (source.includes(LEGACY_MARKER)) return upgradeRncWebViewManagerImplV1ToV2(source);
+  if (source.includes(V2_MARKER)) return upgradeRncWebViewManagerImplV2ToV3(source);
+  // Pristine upstream or a v1-patched file: first reach the v2 shape, then
+  // apply the same v2-to-v3 upgrade so every path lands on identical V3 code.
+  const v2Source = source.includes(LEGACY_MARKER)
+    ? upgradeRncWebViewManagerImplV1ToV2(source)
+    : patchRncWebViewManagerImplFromPristine(source);
+  return upgradeRncWebViewManagerImplV2ToV3(v2Source);
+}
+
+function patchRncWebViewManagerImplFromPristine(source) {
   let next = source;
 
   const beforeLayerType = `    fun setAndroidLayerType(viewWrapper: RNCWebViewWrapper, layerTypeString: String?) {
@@ -480,6 +763,7 @@ if (require.main === module) {
 
 module.exports = {
   MARKER,
+  V2_MARKER,
   LEGACY_MARKER,
   patchRncWebViewJava,
   patchRncWebViewWrapperKt,

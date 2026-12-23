@@ -105,9 +105,10 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   const fastTabVisualSource = readSource('src/ui/navigation/fastTabVisualController.ts');
   const liveSymbolSource = readSource('src/query/websocket.ts');
 
-  assert.match(source, /const DRAWER_OPEN_ANIMATION_MS = 220/);
-  assert.match(source, /const DRAWER_CLOSE_ANIMATION_MS = 180/);
-  assert.match(source, /const IOS_DRAWER_NAV_CLOSE_ANIMATION_MS = 150/);
+  assert.match(source, /const DRAWER_OPEN_ANIMATION_MS = 300/);
+  assert.match(source, /const DRAWER_CLOSE_ANIMATION_MS = 260/);
+  assert.match(source, /const IOS_DRAWER_NAV_CLOSE_ANIMATION_MS = 200/);
+  assert.match(source, /const DRAWER_MOTION_EASING = ReanimatedEasing\.bezier\(0\.05, 0\.0, 0\.15, 1\.0\)/);
   assert.match(source, /const DRAWER_CLOSED_TRANSLATE_X = -DRAWER_WIDTH - 2/);
   assert.match(source, /const SIDEBAR_NAVIGATION_LOCK_MS = 50/);
   assert.match(source, /const SIDEBAR_RECONNECT_DEFER_MS = 1_000/);
@@ -116,23 +117,58 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
     source,
     /SIDEBAR_LIVE_WORK_PAUSE_TIMEOUT_MS|SIDEBAR_LIVE_WORK_RESUME_DELAY_MS|pauseLiveWorkForDrawer|pauseLiveQuoteSnapshotNotifications|pauseLiveSymbolQuoteNotifications|scheduleLiveWorkResumeAfterClose|resumeReconnectAfterInteraction/,
   );
-  // UI-thread Reanimated + RNGH pan gesture drives drawer open/close/drag without JS bridge churn.
+  // UI-thread Reanimated + RNGH pan gesture drives drawer open/close/drag without JS bridge churn
+  // and keeps `drawerSwipeGesture` stable across open/close (never depending on `interactive`).
   assert.match(source, /import \{ Gesture, GestureDetector \} from 'react-native-gesture-handler'/);
   assert.match(source, /from 'react-native-reanimated'/);
   assert.match(source, /const translateX = useSharedValue\(initialSidebarOpenRef\.current \? 0 : closedTranslateX\)/);
   assert.match(source, /const closedTranslateXShared = useSharedValue\(closedTranslateX\)/);
   assert.match(source, /const isDrawerOpenShared = useSharedValue\(initialSidebarOpenRef\.current\)/);
-  assert.match(source, /const drawerSwipeGesture = useMemo\(\(\) => \{\s*return Gesture\.Pan\(\)/);
+  assert.match(source, /const drawerAnimGenShared = useSharedValue\(0\)/);
+  assert.match(source, /const drawerSwipeGesture = useMemo\(\(\) => \{\s*return Gesture\.Pan\(\)\s*\.enabled\(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\)/);
   assert.match(source, /<GestureDetector gesture=\{drawerSwipeGesture\}>/);
   const revealSource = source.slice(source.indexOf('const revealDrawerImmediately = useCallback'), source.indexOf('const showInteractiveAfterVisualFrame = useCallback'));
   assert.match(
     revealSource,
-    /cancelAnimation\(translateX\);\s*translateX\.value = closedTranslateXRef\.current;\s*translateX\.value = withTiming\(0, \{[\s\S]*duration: DRAWER_OPEN_ANIMATION_MS,[\s\S]*easing: ReanimatedEasing\.out\(ReanimatedEasing\.cubic\),[\s\S]*quotesWsService\.deferReconnectForInteraction\?\.\(SIDEBAR_RECONNECT_DEFER_MS\)/,
+    /markAndroidKeyboardGlidePaused\(DRAWER_OPEN_ANIMATION_MS \+ 40\);\s*cancelAnimation\(translateX\);\s*translateX\.value = closedTranslateXRef\.current;\s*translateX\.value = withTiming\(\s*0,\s*\{[\s\S]*duration: DRAWER_OPEN_ANIMATION_MS,[\s\S]*easing: DRAWER_MOTION_EASING,[\s\S]*runOnJS\(finalizeDrawerOpen\)\(animationGeneration\);[\s\S]*quotesWsService\.deferReconnectForInteraction\?\.\(SIDEBAR_RECONNECT_DEFER_MS\)/,
   );
   assert.doesNotMatch(revealSource, /setTimeout|setInteractive|setSidebarOpen/);
+  assert.match(source, /import \{\s*clearAndroidKeyboardGlidePaused,\s*markAndroidKeyboardGlidePaused,\s*\} from '\.\/androidKeyboardGlideState'/);
+  assert.match(source, /const finalizeDrawerOpen = useCallback\(\(animationGeneration: number\) => \{\s*if \(animationGeneration !== drawerAnimationGenerationRef\.current \|\| !animatedVisibleRef\.current\) \{\s*return;\s*\}\s*clearOpenFallbackTimer\(\);[\s\S]*clearAndroidKeyboardGlidePaused\(\);/);
+  const quotesScreenSource = readSource('src/features/quotes/QuotesScreen.tsx');
+  assert.match(quotesScreenSource, /if \(\(Platform\.OS === 'ios' && isIosScrollPaused\(\)\) \|\| isAndroidKeyboardGlidePaused\(\)\) return;/);
   assert.match(liveSymbolSource, /export const pauseLiveSymbolQuoteNotifications = \(durationMs = 2_500\)/);
-  assert.match(liveSymbolSource, /if \(liveSymbolNotificationPauseDepth > 0\) \{\s*pendingLiveSymbolTicks\.set\(listener, tick\);\s*return;/);
+  assert.match(
+    liveSymbolSource,
+    /if \(liveSymbolNotificationPauseDepth > 0 \|\| isAndroidKeyboardGlidePaused\(\)\) \{\s*pendingLiveSymbolTicks\.set\(listener, tick\);/,
+  );
   assert.match(liveSymbolSource, /flushPausedLiveSymbolTicks\(\)/);
+  assert.match(
+    liveSymbolSource,
+    /const updateLiveQuote = \(\) => \{[\s\S]{0,220}if \(isAndroidKeyboardGlidePaused\(\)\) \{/,
+  );
+  const chartNativeSource = readSource('src/features/chart/ChartScreen.native.tsx');
+  assert.match(
+    chartNativeSource,
+    /const flushCanonicalLivePaint = \(\) => \{[\s\S]{0,600}if \(isAndroidKeyboardGlidePaused\(\)\) \{\s*deferUntilAndroidKeyboardGlideSettled\(flushCanonicalLivePaint\);\s*return;\s*\}/,
+  );
+  assert.match(
+    chartNativeSource,
+    /const publishChartLiveOhlc = useCallback\([\s\S]{0,360}deferUntilAndroidKeyboardGlideSettled\(/,
+  );
+  assert.match(source, /const containerAnimatedProps = useAnimatedProps\(\(\) => \(\{\s*pointerEvents: isDrawerOpenShared\.value \? \('auto' as const\) : \('none' as const\),\s*\}\)\);/);
+  const chartOverlayBridgeSource = readSource('src/features/chart/components/ChartTradeOverlayLiveBridge.tsx');
+  assert.match(chartOverlayBridgeSource, /isAndroidKeyboardGlidePaused\(\)/);
+  assert.match(chartOverlayBridgeSource, /deferUntilAndroidKeyboardGlideSettled\(/);
+  const liveClockSource = readSource('src/ui/components/LiveClock.tsx');
+  assert.match(liveClockSource, /if \(isAndroidKeyboardGlidePaused\(\)\) return;/);
+  const pingBadgeSource = readSource('src/ui/components/HeaderGatewayPingBadge.tsx');
+  assert.match(pingBadgeSource, /isAndroidKeyboardGlidePaused\(\)/);
+  const settingsStylesSource = readSource('src/features/settings/SettingsScreen/styles.ts');
+  assert.match(settingsStylesSource, /cardShadow:\s*\{\s*shadowOpacity:\s*0,\s*shadowRadius:\s*0,\s*elevation:\s*0,\s*\}/);
+  // Both iOS and Android use the lightweight 2D drawerEdgeShadow strip instead of per-frame shadow rasterization.
+  assert.doesNotMatch(source, /shadowRadius:\s*16/);
+  assert.match(source, /<Animated\.View pointerEvents="none" style=\{\[ds\.drawerEdgeShadow, overlayAnimatedStyle\]\}>/);
   assert.match(source, /import \{ useDeferredActiveFlag \} from '..\/..\/hooks\/useDeferredActiveFlag'/);
   assert.match(source, /const SIDEBAR_PROFILE_DATA_DELAY_MS = 1200/);
   assert.doesNotMatch(source, /const visible = useUIState\(\(s\) => s\.sidebarOpen\)/);
@@ -154,7 +190,10 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.doesNotMatch(source, /const snapClosed = useCallback/);
   assert.match(source, /const showInteractiveAfterVisualFrame = useCallback/);
   assert.match(source, /containerRef\.current\?\.setNativeProps\(\{\s*pointerEvents: 'auto',\s*importantForAccessibility: 'auto',\s*accessibilityElementsHidden: false/);
-  assert.match(source, /scheduleAfterSidebarOpenVisual\(\(\) => \{[\s\S]*interactiveGenerationRef\.current === generation && animatedVisibleRef\.current[\s\S]*setInteractive\(true\);\s*setSidebarOpen\(true\)/);
+  assert.match(
+    source,
+    /const finalizeDrawerOpen = useCallback\(\(animationGeneration: number\) => \{[\s\S]*animationGeneration !== drawerAnimationGenerationRef\.current \|\| !animatedVisibleRef\.current[\s\S]*setInteractive\(true\);\s*setSidebarOpen\(true\);/,
+  );
   assert.match(source, /const hideInteractiveNow = useCallback/);
   assert.match(source, /containerRef\.current\?\.setNativeProps\(\{ pointerEvents: 'none' \}\)/);
   assert.match(source, /setInteractive\(false\);/);
@@ -192,12 +231,12 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.match(navigateMobileSource, /const destination = resolveSidebarHostDestination\(route\);/);
   assert.match(navigateMobileSource, /const nativeStackRoute = SIDEBAR_NATIVE_STACK_ROUTES\[destination\];/);
   assert.match(navigateMobileSource, /hideSidebarDestination\(\);\s*slideOutForIosNavigation\(\);\s*unlockSidebarNavigation\(\);/);
-  assert.match(navigateMobileSource, /if \(isIosPushedStackPath\(currentPath\)\) \{\s*router\.replace\(pushTarget as any\);\s*\} else \{\s*router\.push\(pushTarget as any\);\s*\}/);
+  assert.match(navigateMobileSource, /if \(isIosPushedStackPath\(currentPath\)\) \{\s*safeRouterReplace\(router, pushTarget as any\);\s*\} else \{\s*safeRouterPush\(router, pushTarget as any\);\s*\}/);
   assert.match(
     navigateMobileSource,
-    /if \(Platform\.OS === 'android' && hasFastTabVisualAppliers\(\)\) \{\s*showFastTabVisualForSidebar\(route\);\s*\}\s*slideOutForIosNavigation\(\(\) => \{[\s\S]*router\.dismissTo\(route as any\);/,
+    /if \(Platform\.OS === 'android' && hasFastTabVisualAppliers\(\)\) \{\s*showFastTabVisualForSidebar\(route\);\s*\}\s*slideOutForIosNavigation\(\(\) => \{[\s\S]*safeRouterDismissTo\(router, route as any\);/,
   );
-  assert.match(navigateMobileSource, /router\.dismissTo\(route as any\);/);
+  assert.match(navigateMobileSource, /safeRouterDismissTo\(router, route as any\);/);
 
   // Pathname is read from a ref (fed by the null-rendering SidebarPathnameSync
   // child) so route changes do NOT re-render the drawer — usePathname directly
@@ -210,7 +249,7 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.doesNotMatch(drawerComponentSource, /const pathname = usePathname\(\)/);
   assert.match(runNavigationSource, /SIDEBAR_MOUNTED_TAB_ROUTES\.has\(route\) && shouldPushSidebarRoute\(currentPath\)/);
   assert.match(runNavigationSource, /SIDEBAR_MOUNTED_TAB_ROUTES\.has\(route\) && navigateMountedSidebarTab\(route\)/);
-  assert.match(runNavigationSource, /router\.dismissTo\(route as any\);\s*return;/);
+  assert.match(runNavigationSource, /safeRouterDismissTo\(router, route as any\);\s*return;/);
   assert.doesNotMatch(runNavigationSource, /router\.back\(\)|scheduleAfterTapVisualFrame/);
   const supportStart = source.indexOf('const openSupportEmail = useCallback', navigateStart);
   assert.notEqual(supportStart, -1);
@@ -263,7 +302,7 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.match(fastTabVisualSource, /export function scheduleFastTabNavigation\(\s*revision: number,\s*action: \(\) => void,\s*settleDelayMs: number = FAST_TAB_NAVIGATION_SETTLE_DELAY_MS,\s*\)/);
   assert.match(
     source,
-    /import \{[\s\S]*invalidateSidebarOpenVisualWork,[\s\S]*navigateMountedSidebarTab,[\s\S]*preloadMountedSidebarTab,[\s\S]*registerSidebarOpenHandler,[\s\S]*scheduleAfterSidebarOpenVisual,[\s\S]*\} from '\.\/sidebarDrawerController'/,
+    /import \{[\s\S]*invalidateSidebarOpenVisualWork,[\s\S]*navigateMountedSidebarTab,[\s\S]*preloadMountedSidebarTab,[\s\S]*registerSidebarOpenHandler,[\s\S]*\} from '\.\/sidebarDrawerController'/,
   );
   assert.match(source, /if \(!animatedVisibleRef\.current\) revealDrawerImmediately\(\);\s*showInteractiveAfterVisualFrame\(\);/);
   assert.match(source, /useUIState\.subscribe\(\(state, previousState\) => \{/);
@@ -272,22 +311,23 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.doesNotMatch(source, /useLayoutEffect/);
   assert.match(
     source,
-    /withTiming\(\s*closedTranslateXRef\.current,\s*\{\s*duration: DRAWER_CLOSE_ANIMATION_MS,\s*easing: ReanimatedEasing\.out\(ReanimatedEasing\.cubic\),\s*\},\s*\(\) => \{\s*'worklet';\s*runOnJS\(finalizeDrawerClose\)\(animationGeneration\);/,
+    /withTiming\(\s*closedTranslateXRef\.current,\s*\{\s*duration: DRAWER_CLOSE_ANIMATION_MS,\s*easing: DRAWER_MOTION_EASING,\s*\},\s*\(\) => \{\s*'worklet';\s*runOnJS\(finalizeDrawerClose\)\(animationGeneration\);/,
   );
   assert.match(
     source,
-    /const finalizeDrawerClose = useCallback\(\(animationGeneration: number\) => \{[\s\S]*animationGeneration !== drawerAnimationGenerationRef\.current[\s\S]*\|\| animatedVisibleRef\.current[\s\S]*afterClose\?\.\(\);[\s\S]*return;[\s\S]*cancelAnimation\(translateX\);\s*translateX\.value = closedTranslateXRef\.current;\s*onClose\(\);\s*hideInteractiveNow\(\);\s*isClosingRef\.current = false;/,
+    /const finalizeDrawerClose = useCallback\(\(animationGeneration: number\) => \{[\s\S]*animationGeneration !== drawerAnimationGenerationRef\.current[\s\S]*\|\| animatedVisibleRef\.current[\s\S]*afterClose\?\.\(\);[\s\S]*return;[\s\S]*isDrawerOpenShared\.value = false;\s*cancelAnimation\(translateX\);\s*translateX\.value = closedTranslateXRef\.current;\s*onClose\(\);\s*hideInteractiveNow\(\);\s*isClosingRef\.current = false;/,
   );
-  assert.match(source, /ReanimatedEasing\.out\(ReanimatedEasing\.cubic\)/);
+  assert.match(source, /DRAWER_MOTION_EASING = ReanimatedEasing\.bezier\(0\.05, 0\.0, 0\.15, 1\.0\)/);
   assert.doesNotMatch(source, /const \[keepDrawerMounted, setKeepDrawerMounted\]/);
   assert.doesNotMatch(source, /const shouldRenderDrawer = visible \|\| keepDrawerMounted/);
   assert.match(source, /Keep the drawer warm offscreen and reveal its final position on touch-down/);
   assert.match(source, /pointerEvents=\{interactive \? 'auto' : 'none'\}/);
-  assert.match(source, /ref=\{containerRef\}/);
+  assert.match(source, /ref=\{containerRef as any\}/);
   assert.match(source, /importantForAccessibility=\{interactive \? 'auto' : 'no-hide-descendants'\}/);
   assert.match(source, /accessibilityElementsHidden=\{!interactive\}/);
   assert.doesNotMatch(source, /containerHidden:/);
-  assert.match(source, /style=\{\[ds\.container, \{ opacity: interactive \? 1 : 0 \}\]\}/);
+  assert.match(source, /const containerAnimatedStyle = useAnimatedStyle\(\(\) => \{[\s\S]*const visible = isDrawerOpenShared\.value \|\| translateX\.value > closedX \+ 0\.5;[\s\S]*opacity: visible \? 1 : 0/);
+  assert.match(source, /style=\{\[ds\.container, containerAnimatedStyle\]\}/);
   assert.doesNotMatch(source, /if \(!shouldRenderDrawer\) \{\s*return null;\s*\}/);
   assert.match(source, /BackHandler\.addEventListener\('hardwareBackPress'/);
   assert.match(source, /if \(!animatedVisibleRef\.current\) return false;\s*handleClose\(\);/);
@@ -314,8 +354,8 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.match(source, /overlay: \{[\s\S]*left: 0,[\s\S]*zIndex: 0,[\s\S]*elevation: 0,/);
   assert.match(
     source,
-    /overlay: \{[\s\S]*backgroundColor: 'rgba\(0,0,0,0\.3\)'/,
-    'both themes keep the translucent scrim so the main screen updates visibly alongside the sidebar drawer',
+    /overlay: \{[\s\S]*backgroundColor: 'rgba\(0,0,0,0\.45\)'/,
+    'both themes keep the translucent Material scrim so the main screen recedes cleanly while staying visible',
   );
 
   assert.doesNotMatch(source, /overlay: \{\s*\.\.\.StyleSheet\.absoluteFillObject/);
@@ -365,19 +405,23 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   // visited detail. Replace keeps the detail stack one level deep while (tabs)
   // stays mounted underneath — replacing INTO a tab route is still forbidden.
   assert.match(source, /SIDEBAR_STACK_ROUTES\.has\(route\) \|\| shouldPushSidebarRoute\(route\)/);
-  assert.match(source, /if \(shouldPushSidebarRoute\(currentPath\)\) \{\s*router\.replace\(route as any\);\s*return;\s*\}/);
-  assert.match(source, /router\.push\(route as any\)/);
+  assert.match(source, /if \(shouldPushSidebarRoute\(currentPath\)\) \{\s*safeRouterReplace\(router, route as any\);\s*return;\s*\}/);
+  assert.match(source, /safeRouterPush\(router, route as any\)/);
   assert.doesNotMatch(source, /router\.replace\('\/\(tabs\)/);
-  assert.match(source, /router\.navigate\(route as any\)/);
+  assert.match(source, /safeRouterNavigate\(router, route as any\)/);
   assert.doesNotMatch(source, /prefetchSidebarRoute\(route\);\s*router\.push\(route as any\)/);
   assert.match(source, /unlockSidebarNavigation\(\)/);
 
-  // Menu rows are memoized so drawer-level state flips (interactive, profile
-  // data) cannot re-reconcile eight Pressables mid-animation.
-  assert.match(source, /const SidebarMenuRow = memo\(function SidebarMenuRow/);
-  assert.match(source, /onPress=\{\(\) => onPressItem\(item\)\}/);
+  // Menu rows are memoized and press-on-release so left-swipes over menu items
+  // smoothly close the drawer instead of accidentally triggering navigation on touch-down.
+  const menuRowStart = source.indexOf('const SidebarMenuRow = memo');
+  const menuRowEnd = source.indexOf('type SidebarProfileHeaderProps', menuRowStart);
+  assert.ok(menuRowStart > 0 && menuRowEnd > menuRowStart);
+  const menuRowSource = source.slice(menuRowStart, menuRowEnd);
+  assert.match(menuRowSource, /onPress=\{\(\) => onPressItem\(item\)\}/);
+  assert.doesNotMatch(menuRowSource, /activateOnPressIn|activateOnTouchStart/);
+  assert.match(menuRowSource, /pressRetentionOffset=\{SIDEBAR_MENU_ROW_PRESS_RETENTION_OFFSET\}/);
   assert.match(source, /onPressItem=\{handleMenuItemPress\}/);
-  assert.match(source, /activateOnPressIn/);
   assert.match(source, /hitSlop=\{SIDEBAR_MENU_ITEM_HIT_SLOP\}/);
   assert.match(source, /minHeight: 48/);
   assert.match(source, /latencyLabel=\{`sidebar\.menu\.\$\{item\.label\}`\}/);
@@ -408,7 +452,7 @@ test('trade route keeps its structural body mounted while deferring live work', 
   assert.match(source, /const tradeLiveActive = isLiveScreenFocused/);
   assert.match(source, /const tradeFetchActive = useDeferredActiveFlag\(isScreenFocused && firstPaintReady, TRADE_SCREEN_FETCH_DELAY_MS\)/);
   assert.match(source, /if \(!tradeFetchActive \|\| !resolvedLogin\) \{/);
-  assert.match(source, /refreshVisibleTradeLedger\(\);[\s\S]*setInterval\(refreshVisibleTradeLedger, TRADE_SCREEN_REFRESH_INTERVAL_MS\)/);
+  assert.match(source, /refreshVisibleTradeLedger\(\);[\s\S]*setInterval\(\s*refreshVisibleTradeLedger,\s*conserveMemory \? TRADE_SCREEN_REFRESH_INTERVAL_MS \* 2 : TRADE_SCREEN_REFRESH_INTERVAL_MS,?\s*\)/);
   assert.match(source, /clearInterval\(refreshIntervalId\)/);
   assert.match(source, /const positionRowsActive = tradeLiveActive/);
   assert.match(source, /<TradeSummaryHeader[\s\S]*active=\{tradeLiveActive\}/);
@@ -563,7 +607,10 @@ test('sidebar profile avatar shows the logged-in broker logo with RTX5 fallback'
   assert.match(source, /resolveSidebarBrokerLogoCandidates\(\{[\s\S]*brokerConfig, brokerServers/);
   assert.match(source, /useBrokerServers\(false\)/);
   assert.match(source, /const \[failedBrokerLogoUrls, setFailedBrokerLogoUrls\] = useState<string\[\]>\(\[\]\)/);
-  assert.match(source, /setFailedBrokerLogoUrls\(\[\]\);\s*\}, \[brokerId, accountDetails\?\.id, isLoggedIn, interactive\]\)/);
+  assert.match(source, /setFailedBrokerLogoUrls\(\(prev\) => \(prev\.length === 0 \? prev : \[\]\)\);[\s\S]*\}, \[brokerId, accountDetails\?\.id, isLoggedIn, interactive\]\)/);
+  assert.match(source, /backgroundColor: themeMode === 'light' \? '#F1F5F9' : '#161B26'/);
+  assert.match(source, /resolveSettingsAccountLogoCandidates\(/);
+  assert.match(source, /resolveRenderableSuperAdminLogoUri\(/);
   assert.match(source, /brokerLogoCandidates\.find\(\(uri\) => !failedBrokerLogoUrls\.includes\(uri\)\)/);
   assert.match(source, /<Image[\s\S]*key=\{activeBrokerLogoUrl\}[\s\S]*resizeMode="contain"[\s\S]*source=\{\{ uri: activeBrokerLogoUrl \}\}[\s\S]*setFailedBrokerLogoUrls/);
   assert.match(source, /\) : \(\s*<AppLogo style=\{ds\.avatarImage\} \/>\s*\)/);
@@ -608,12 +655,12 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
   assert.doesNotMatch(source, /MQL5 Algo Trading|\/settings\/mql5-algo-trading|Traders Community|\/settings\/traders-community/);
   assert.match(source, /'\/settings\/accounts'/);
   assert.match(source, /'\/login'/);
-  // iOS keeps the card slide-in; Android uses no animation with an opaque
-  // theme background so the drawer-close swap has no ghosting or delayed
-  // right-edge slide-in.
+  // iOS keeps the native UIKit card slide-in; Android matches History Filter
+  // (`historyFilterSheetOptions`) with native `default` ScreenStackFragment transition,
+  // `containedTransparentModal`, `gestureEnabled: false`, and an opaque theme background.
   assert.match(
     rootLayoutSource,
-    /const sidebarDetailScreenOptions = \{[\s\S]*headerShown: false,[\s\S]*animation: 'ios_from_right' as const,[\s\S]*presentation: 'card' as const,[\s\S]*gestureEnabled: true,[\s\S]*animation: 'none' as const,[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
+    /const sidebarDetailScreenOptions = \{[\s\S]*headerShown: false,[\s\S]*animation: 'ios_from_right' as const,[\s\S]*presentation: 'card' as const,[\s\S]*gestureEnabled: true,[\s\S]*animation: 'default' as const,[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*gestureEnabled: false,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
   );
   assert.doesNotMatch(rootLayoutSource, /name='settings\/news'|name='settings\/mailbox'/);
   assert.match(rootLayoutSource, /name='settings\/journal' options=\{sidebarDetailScreenOptions\}/);
@@ -876,7 +923,7 @@ test('retained destinations hold their first visible rows before the reveal', ()
   assert.match(helpSource, /\{visibleFaqItems\.length > 0 \? visibleFaqItems\.map\(\(item\) => \(/);
 
   // Overlays stay focus-only.
-  assert.match(helpSource, /\{questionFormOpen && isScreenFocused \? \(/);
+  assert.match(helpSource, /\{categoryMenuOpen && isScreenFocused \? \(/);
 
   const calendarSource = readSource('src/features/settings/EconomicCalendarScreen/EconomicCalendarScreen.tsx');
   assert.doesNotMatch(calendarSource, /isScreenFocused \? sections : \[\]/);
@@ -925,15 +972,15 @@ test('android sidebar switches cleanly without ghosting, profile height jump, or
   const newsFeedSource = readSource('src/features/news/useNewsFeed.ts');
 
   // Both sidebar Stack option objects keep the iOS card slide-in, while
-  // Android gets no animation and an opaque theme background so the
-  // drawer-close swap cannot ghost or slide in late from the right edge.
+  // Android matches History Filter (`historyFilterSheetOptions`) using native
+  // `default` ScreenStackFragment animation with an opaque theme background.
   assert.match(
     layoutSource,
-    /const sidebarDetailScreenOptions = \{[\s\S]*animation: 'ios_from_right' as const,[\s\S]*presentation: 'card' as const,[\s\S]*animation: 'none' as const,[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
+    /const sidebarDetailScreenOptions = \{[\s\S]*animation: 'ios_from_right' as const,[\s\S]*presentation: 'card' as const,[\s\S]*animation: 'default' as const,[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*gestureEnabled: false,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
   );
   assert.match(
     layoutSource,
-    /const sidebarHeaderScreenOptions = \{[\s\S]*animation: 'ios_from_right' as const,[\s\S]*presentation: 'card' as const,[\s\S]*animation: 'none' as const,[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
+    /const sidebarHeaderScreenOptions = \{[\s\S]*animation: 'ios_from_right' as const,[\s\S]*presentation: 'card' as const,[\s\S]*animation: 'default' as const,[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*gestureEnabled: false,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
   );
 
   // The tapped row records its target path at tap time without forcing a Frame-0
@@ -945,6 +992,8 @@ test('android sidebar switches cleanly without ghosting, profile height jump, or
   assert.match(drawerSource, /setActiveRoutePath\(pendingActiveRoutePath\);/);
   assert.match(drawerSource, /isActive=\{isSidebarMenuItemActive\(item, activeRoutePath\)\}/);
   assert.match(drawerSource, /isActive && ds\.menuItemActive,/);
+  assert.match(drawerSource, /ANDROID_SIDEBAR_ROW_RIPPLE_BY_MODE/);
+  assert.match(drawerSource, /android_ripple=\{Platform\.OS === 'android' && !isActive \? androidRipple : undefined\}/);
   assert.match(drawerSource, /\{item\.label === 'Company' \? <View style=\{ds\.menuGroupDivider\} \/> : null\}/);
   assert.match(drawerSource, /<View style=\{\[ds\.drawerFooter, \{ paddingBottom: Math\.max\(12, insets\.bottom\) \}\]\}>/);
 
@@ -959,7 +1008,7 @@ test('android sidebar switches cleanly without ghosting, profile height jump, or
   // flashes the wrong tab or competes with the slide-out animation.
   assert.match(
     drawerSource,
-    /if \(Platform\.OS === 'android' && hasFastTabVisualAppliers\(\)\) \{\s*showFastTabVisualForSidebar\(route\);\s*\}\s*slideOutForIosNavigation\(\(\) => \{[\s\S]*router\.dismissTo\(route as any\);/,
+    /if \(Platform\.OS === 'android' && hasFastTabVisualAppliers\(\)\) \{\s*showFastTabVisualForSidebar\(route\);\s*\}\s*slideOutForIosNavigation\(\(\) => \{[\s\S]*safeRouterDismissTo\(router, route as any\);/,
   );
   assert.match(drawerSource, /\.activeOffsetX\(Platform\.OS === 'android' \? -16 : -10\)/);
 

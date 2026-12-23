@@ -30,6 +30,7 @@ import { IosSettingsStackBackButton } from '../../ui/components/IosSettingsStack
 import { AppLogo } from '../../ui/components/AppLogo';
 import { openSidebarDrawerImmediately, scheduleAfterSidebarOpenVisual } from '../../ui/components/sidebarDrawerController';
 import { makeUserGuideStyles, type UserGuideStyles } from './UserGuideScreen.styles';
+import { resolveSettingsRowIconTheme, SettingsVectorIcon } from './SettingsScreen/SettingsVectorIcons';
 import { MAX_FONT_SIZE_MULTIPLIER } from '../../ui/theme/typography';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
 import { useTranslation } from '../../i18n/useTranslation';
@@ -92,8 +93,8 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
   }, [allSectionsReady, keepSectionsPopulated, selectedSectionId]);
 
   const menuIconColor = isDark ? '#F8FAFC' : '#050505';
-  const sectionIconColor = isDark ? '#60A5FA' : '#0A6EEB';
   const bodySectionIconColor = bodyIsDark ? '#60A5FA' : '#0A6EEB';
+  const bodyResolvedThemeMode: 'dark' | 'light' = bodyIsDark ? 'dark' : 'light';
   const appName = Constants.expoConfig?.name ?? 'RTX5';
 
   // Opens the app's left navigation drawer immediately and hides any lingering action sheet afterward.
@@ -102,7 +103,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
     scheduleAfterSidebarOpenVisual(hideActionSheet);
   }, [hideActionSheet]);
 
-  // Memoized scrollable manual body: intro hero, topic chip rail, filtered chapter cards, and footer disclaimer.
+  // Memoized scrollable manual body: editorial hero, high-contrast chapter pills, jewel-icon chapter cards, and quiet legal footnote.
   const guideBodyContent = useMemo(
     () => (
       <ScrollView
@@ -119,48 +120,47 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Intro hero card with app logo, manual overview, and 3 summary counters */}
+        {/* Flagship editorial hero card with theme-matched emblem and unified hairline stat bar */}
         <View style={bodyStyles.hero}>
           <View style={bodyStyles.heroTopRow}>
             <View style={bodyStyles.logoWrap}>
               <AppLogo style={bodyStyles.logo} resizeMode="contain" />
             </View>
             <View style={bodyStyles.heroIdentityCol}>
-              <AppNameTitle appName={appName} styles={bodyStyles} />
-              <Text style={bodyStyles.heroSubtitle} numberOfLines={1}>
-                {t(GUIDE_MANUAL_INTRO.subtitle)} {'•'} {t('Platform Reference')}
+              <Text style={bodyStyles.heroEyebrow} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+                {t('Platform Reference')}
               </Text>
+              <AppNameTitle appName={appName} styles={bodyStyles} />
             </View>
           </View>
 
-          <Text style={bodyStyles.introText}>{GUIDE_MANUAL_INTRO.body}</Text>
+          <Text style={bodyStyles.introText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>
+            {GUIDE_MANUAL_INTRO.body}
+          </Text>
 
-          <View style={bodyStyles.summaryRow}>
-            <SummaryCard
-              icon="layers-outline"
+          <View style={bodyStyles.summaryBar}>
+            <SummaryStat
               value={summary.sectionCount}
               label={t('Sections')}
-              iconColor={bodySectionIconColor}
               styles={bodyStyles}
             />
-            <SummaryCard
-              icon="checkmark-done-circle-outline"
+            <View style={bodyStyles.summaryDivider} />
+            <SummaryStat
               value={summary.bulletCount}
               label={t('Guide points')}
-              iconColor={bodySectionIconColor}
               styles={bodyStyles}
             />
-            <SummaryCard
-              icon="phone-portrait-outline"
+            <View style={bodyStyles.summaryDivider} />
+            <SummaryStat
               value={t(summary.localStateLabel)}
               label={t('Preferences')}
-              iconColor={bodySectionIconColor}
+              compactValue
               styles={bodyStyles}
             />
           </View>
         </View>
 
-        {/* Horizontal topic filter bar allowing quick jumps to any single chapter */}
+        {/* High-contrast chapter filter pill bar */}
         <View style={bodyStyles.filterSection}>
           <ScrollView
             horizontal
@@ -178,12 +178,8 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
                 selectedSectionId === 'all' && bodyStyles.filterChipActive,
               ]}
               accessibilityRole="button"
+              accessibilityState={{ selected: selectedSectionId === 'all' }}
             >
-              <Ionicons
-                name="grid-outline"
-                size={12}
-                color={selectedSectionId === 'all' ? bodySectionIconColor : (bodyIsDark ? 'rgba(235,235,245,0.54)' : '#64748B')}
-              />
               <Text
                 maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
                 style={[
@@ -205,12 +201,8 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
                   latencyLabel={`userGuide.filter.${section.id}`}
                   style={[bodyStyles.filterChip, { minHeight: 36 }, active && bodyStyles.filterChipActive]}
                   accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
                 >
-                  <Ionicons
-                    name={section.icon}
-                    size={12}
-                    color={active ? bodySectionIconColor : (bodyIsDark ? 'rgba(235,235,245,0.54)' : '#64748B')}
-                  />
                   <Text
                     maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
                     style={[bodyStyles.filterChipText, active && bodyStyles.filterChipTextActive]}
@@ -224,31 +216,36 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
           </ScrollView>
         </View>
 
-        {/* Filtered guide chapter cards with bulleted walkthrough tips */}
+        {/* Filtered guide chapter cards with jewel-satin vector icons, summaries, and structured takeaways */}
         <View style={bodyStyles.guideList}>
           {visibleSections.map((section) => (
             <GuideSectionRow
               key={section.id}
               section={section}
               styles={bodyStyles}
-              iconColor={bodySectionIconColor}
+              accentColor={bodySectionIconColor}
+              themeMode={bodyResolvedThemeMode}
             />
           ))}
         </View>
 
-        {/* Bottom disclaimer clarifying that the guide is informational and not financial advice */}
+        {/* Quiet editorial regulatory notice */}
         <View style={bodyStyles.footerCard}>
           <View style={bodyStyles.footerHeaderRow}>
-            <Ionicons name="shield-checkmark-outline" size={15} color={bodySectionIconColor} />
-            <Text style={bodyStyles.footerHeaderTitle}>{t('Platform & Regulatory Notice')}</Text>
+            <Ionicons name="shield-checkmark-outline" size={14} color={bodySectionIconColor} />
+            <Text style={bodyStyles.footerHeaderTitle} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+              {t('Platform & Regulatory Notice')}
+            </Text>
           </View>
-          <Text style={bodyStyles.footerNote}>{GUIDE_FOOTER_NOTE}</Text>
+          <Text style={bodyStyles.footerNote} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>
+            {GUIDE_FOOTER_NOTE}
+          </Text>
         </View>
       </ScrollView>
     ),
     [
       appName,
-      bodyIsDark,
+      bodyResolvedThemeMode,
       bodySectionIconColor,
       bodyStyles,
       insets.bottom,
@@ -266,7 +263,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
 
   return (
     <Screen noBottomInset style={styles.screen}>
-      {/* Sticky header bar with sidebar drawer trigger, screen title, and MANUAL badge */}
+      {/* Clean top navigation bar */}
       <View
         style={[
           styles.header,
@@ -297,11 +294,9 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
               <AppMenuIcon color={menuIconColor} />
             </FastPressable>
           )}
-          <Text style={styles.headerTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('User Guide')}</Text>
-        </View>
-        <View style={styles.headerBadge}>
-          <Ionicons name="book-outline" size={11} color={sectionIconColor} />
-          <Text style={styles.headerBadgeText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('MANUAL')}</Text>
+          <Text style={styles.headerTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+            {t('User Guide')}
+          </Text>
         </View>
       </View>
 
@@ -318,16 +313,20 @@ export function UserGuideScreen() {
   return <UserGuideScreenInner isScreenFocused={deferredScreenFocused} />;
 }
 
-// Formats the app title inside the hero card, highlighting the trailing "5" in RTX5 with the accent color.
+// Formats the app title inside the hero card, highlighting the trailing "5" in RTX5 with the brand gold accent.
 function AppNameTitle({ appName, styles }: { appName: string; styles: UserGuideStyles }) {
   const accentMatch = appName.match(/^(.*?)(5)$/);
 
   if (!accentMatch) {
-    return <Text style={styles.heroTitle}>{appName}</Text>;
+    return (
+      <Text style={styles.heroTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>
+        {appName}
+      </Text>
+    );
   }
 
   return (
-    <Text style={styles.heroTitle} numberOfLines={1}>
+    <Text style={styles.heroTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>
       {accentMatch[1]}
       <Text style={styles.heroAccent}>{accentMatch[2]}</Text>
       {' Mobile App'}
@@ -335,75 +334,99 @@ function AppNameTitle({ appName, styles }: { appName: string; styles: UserGuideS
   );
 }
 
-// Compact hero stat card displaying an icon, bold count/status value, and short caption.
-function SummaryCard({
-  icon,
+// Clean hairline-separated metric column inside the hero stat bar.
+function SummaryStat({
   value,
   label,
-  iconColor,
+  compactValue = false,
   styles,
 }: {
-  icon: keyof typeof Ionicons.glyphMap;
   value: number | string;
   label: string;
-  iconColor: string;
+  compactValue?: boolean;
   styles: UserGuideStyles;
 }) {
   return (
-    <View style={styles.summaryCard}>
-      <View style={styles.summaryIconWrap}>
-        <Ionicons name={icon} size={12} color={iconColor} />
-      </View>
+    <View style={styles.summaryStat}>
       <Text
-        style={styles.summaryValue}
+        style={[styles.summaryValue, compactValue && styles.summaryValueCompact]}
         numberOfLines={1}
         adjustsFontSizeToFit
-        minimumFontScale={0.78}
+        minimumFontScale={0.82}
         maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}
       >
         {value}
       </Text>
-      <Text style={styles.summaryLabel} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{label}</Text>
+      <Text style={styles.summaryLabel} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+        {label}
+      </Text>
     </View>
   );
 }
 
-// Single chapter card rendering its category tag, title, and bulleted tips.
-function GuideSectionRow({
+// Single chapter card rendering its jewel-satin icon, category tag, chapter index, summary lead, and structured takeaways.
+const GuideSectionRow = memo(function GuideSectionRow({
   section,
   styles,
-  iconColor,
+  accentColor,
+  themeMode,
 }: {
   section: GuideManualSection;
   styles: UserGuideStyles;
-  iconColor: string;
+  accentColor: string;
+  themeMode: 'dark' | 'light';
 }) {
   const { t } = useTranslation();
+  const tileTheme = resolveSettingsRowIconTheme(section.icon, themeMode, {
+    bg: '#2563EB',
+    border: themeMode === 'dark' ? 'rgba(147, 197, 253, 0.28)' : 'rgba(37, 99, 235, 0.22)',
+    glyph: '#FFFFFF',
+  });
 
   return (
     <View style={styles.sectionRow}>
       <View style={styles.sectionContent}>
         <View style={styles.sectionHeader}>
-          <View style={styles.sectionIcon}>
-            <Ionicons name={section.icon} size={19} color={iconColor} />
+          <View
+            style={[
+              styles.sectionIcon,
+              { backgroundColor: tileTheme.bg, borderColor: tileTheme.border },
+            ]}
+          >
+            <SettingsVectorIcon name={section.icon} size={19} color={tileTheme.glyph} />
           </View>
           <View style={styles.sectionTitleCol}>
-            <View style={styles.sectionTagRow}>
-              <Text style={styles.sectionTag}>{t(section.tag)}</Text>
-            </View>
-            <Text style={styles.sectionTitle} numberOfLines={2}>{t(section.title)}</Text>
+            <Text style={styles.sectionTag} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+              {t(section.tag)}
+            </Text>
+            <Text style={styles.sectionTitle} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>
+              {t(section.title)}
+            </Text>
+          </View>
+          <View style={styles.indexRail}>
+            <Text style={styles.indexRailText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}>
+              {section.index}
+            </Text>
           </View>
         </View>
+
+        <Text style={styles.sectionSummary} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>
+          {section.summary}
+        </Text>
 
         <View style={styles.bulletList}>
           {section.bullets.map((bullet) => (
             <View key={bullet} style={styles.bulletRow}>
-              <View style={styles.bulletDot} />
-              <Text style={styles.bulletText}>{bullet}</Text>
+              <View style={styles.bulletBadge}>
+                <Ionicons name="checkmark" size={11} color={accentColor} />
+              </View>
+              <Text style={styles.bulletText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>
+                {bullet}
+              </Text>
             </View>
           ))}
         </View>
       </View>
     </View>
   );
-}
+});

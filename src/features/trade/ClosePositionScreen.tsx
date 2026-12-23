@@ -354,6 +354,12 @@ export function ClosePositionScreen({
   // Canonical unrealized floating P/L (`profit + swap`, matching Trade Row, Top Header, and Equity).
   const livePnl = position ? resolveLivePositionEquityPnl(position, executableQuote) : 0;
 
+  // The displayed close price/P&L is only an estimate when the live feed is
+  // stale, missing, or not executable: execution still fills at the broker's
+  // live price, so warn clearly instead of presenting a stale number as firm.
+  const isStaleCloseQuote =
+    !executableQuote || executableQuote.stale === true || !quoteAvailability.allowed;
+
   // If the user opened this screen via a deep link before positions loaded, trigger a positions refresh right away.
   useEffect(() => {
     if (isScreenFocused && !position && resolvedLogin) {
@@ -811,7 +817,7 @@ export function ClosePositionScreen({
             muted
           />
           <MetricRow
-            label={t('Current Price')}
+            label={t(isBuy ? 'Current Price (Bid)' : 'Current Price (Ask)')}
             value={formatBackendPrice(
               livePrice,
               '--',
@@ -825,6 +831,15 @@ export function ClosePositionScreen({
               {fmt.pnl(livePnl)}
             </Text>
           </View>
+
+          {isStaleCloseQuote ? (
+            <View style={styles.staleBadge} accessibilityRole="alert">
+              <Ionicons name="warning-outline" size={14} color={T.trading.loss} />
+              <Text style={styles.staleBadgeText}>
+                {t('Delayed quote: displayed P/L is an estimate. Execution fills at the live broker price.')}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         {/* Inline feedback banner showing close errors, confirmation text, or stale market-quote warnings. */}
@@ -1034,6 +1049,27 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
 
   negative: { color: T.trading.loss },
   positive: { color: T.trading.profit },
+
+  staleBadge: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: isDark ? 'rgba(239,68,68,0.34)' : 'rgba(220,38,38,0.24)',
+    backgroundColor: T.downGlow,
+  },
+
+  staleBadgeText: {
+    flex: 1,
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
+    lineHeight: 16,
+    color: T.trading.loss,
+  },
 
   // Status banners (error/success) and bottom submit button stack.
   statusBox: {

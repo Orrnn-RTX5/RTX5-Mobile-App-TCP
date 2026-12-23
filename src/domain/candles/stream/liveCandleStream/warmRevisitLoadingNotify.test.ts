@@ -307,14 +307,18 @@ test('cached A -> B -> A stays renderable and aborts a never-settling freshness 
   assert.equal(revisitedEntry.bufferedEvents.length, 0, 'warm refresh must not buffer live ticks');
   assert.equal(revisitedEntry.pendingEvents.length, 1, 'live tick must stay on the normal flush path');
 
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await new Promise((resolve) => setTimeout(resolve, 80));
 
   assert.equal(revisitedEntry.loading, false);
   assert.equal(revisitedEntry.historyLoading, false);
   assert.equal(revisitedEntry.abortController, null);
   assert.equal(revisitedEntry.historyRequestTimeoutTimer, null);
   assert.equal(revisitedEntry.error, HISTORY_REQUEST_TIMEOUT_ERROR_MESSAGE);
-  assert.equal(observedSignals.length, 3);
+  // 4 signals: first A visit, B visit, A revisit freshness refresh, plus one
+  // live-edge gap backfill. The quote tick above opens a bucket far past the
+  // seeded history; once the freshness refresh times out and clears the
+  // in-flight flags, that gap backfill fires exactly once for this boundary.
+  assert.equal(observedSignals.length, 4);
   assert.equal(observedSignals[observedSignals.length - 1]?.aborted, true);
   leaveRevisitedA();
 });

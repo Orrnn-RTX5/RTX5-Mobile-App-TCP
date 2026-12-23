@@ -23,6 +23,7 @@ import { getBrokerTimeDate } from '../../utils/brokerTime';
 
 // Import foreground lifecycle hook so the 1-second interval never runs in background.
 import { useAppForeground } from '../../hooks/useAppForeground';
+import { isAndroidKeyboardGlidePaused } from './androidKeyboardGlideState';
 
 // Props accepted by the `LiveClock` leaf component.
 interface LiveClockProps {
@@ -45,8 +46,11 @@ export function LiveClock({ style, suffix = '' }: LiveClockProps) {
     if (!appForeground) return;
     setTime(getBrokerTimeDate());
 
-    // Tick every 1 second (1000ms).
-    const timer = setInterval(() => setTime(getBrokerTimeDate()), 1000);
+    // Tick every 1 second (1000ms), skipping commits while a drawer/keyboard glide is active.
+    const timer = setInterval(() => {
+      if (isAndroidKeyboardGlidePaused()) return;
+      setTime(getBrokerTimeDate());
+    }, 1000);
 
     // Clear the interval timer when backgrounded or unmounted to prevent background JS wakeups.
     return () => clearInterval(timer);

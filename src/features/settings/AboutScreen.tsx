@@ -47,11 +47,16 @@ import { useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Animated,
+  BackHandler,
+  Dimensions,
+  Easing,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
   Platform,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   View,
@@ -85,6 +90,7 @@ import { useNextFrameValue } from '../../hooks/useNextFrameValue';
 import { useTranslation } from '../../i18n/useTranslation';
 import { BugReportScreen } from './BugReportScreen';
 import { primeBugReportContext } from './bugReportRuntime';
+import { SettingsVectorIcon } from './SettingsScreen/SettingsVectorIcons';
 import {
   ABOUT_LINK_CHEVRON,
   ABOUT_STAR,
@@ -95,6 +101,7 @@ import {
   ABOUT_ACTIONS,
   ABOUT_CONTACT_CATEGORIES,
   ABOUT_EXTERNAL_LINKS,
+  ACCOUNT_DELETION_TITLE_OPTIONS,
   buildAccountDeletionRequestMessage,
   buildDeveloperMailto,
   formatAboutPlatform,
@@ -104,6 +111,7 @@ import {
   resolveAboutBuildLabel,
   type AboutAction,
   type AboutContactCategory,
+  type AccountDeletionTitlePreset,
 } from './aboutViewModel';
 
 // Minimal shape of Expo's Android config block used to read the Play Store package name.
@@ -263,16 +271,16 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
           contentContainerStyle={
             Platform.OS === 'ios'
               ? {
-                  flexGrow: 1,
-                  paddingBottom: Math.max(insets.bottom, 16) + 16,
-                  paddingLeft: insets.left,
-                  paddingRight: insets.right,
-                }
+                flexGrow: 1,
+                paddingBottom: Math.max(insets.bottom, 16) + 16,
+                paddingLeft: insets.left,
+                paddingRight: insets.right,
+              }
               : {
-                  flexGrow: 1,
-                  paddingLeft: insets.left,
-                  paddingRight: insets.right,
-                }
+                flexGrow: 1,
+                paddingLeft: insets.left,
+                paddingRight: insets.right,
+              }
           }
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
@@ -353,7 +361,7 @@ export function DeveloperContactRequestScreen({
   const [contactEmail, setContactEmail] = useState('');
   const [contactTitle, setContactTitle] = useState(() => (isAccountDeletion ? 'Account deletion request' : ''));
 
-  // Builds the default deletion-request email text populated with the signed-in account login and server.
+  // Builds the structured deletion-request email body (Account login & Server) included on send.
   const buildDeletionMessage = useCallback(
     () =>
       buildAccountDeletionRequestMessage({
@@ -363,31 +371,18 @@ export function DeveloperContactRequestScreen({
     [accountDetails?.id, accountDetails?.server],
   );
 
-  const [contactMessage, setContactMessage] = useState(() => (isAccountDeletion ? buildDeletionMessage() : ''));
+  const [contactMessage, setContactMessage] = useState('');
   const [contactConsent, setContactConsent] = useState(false);
-  const accountDeletionSeedRef = useRef(isAccountDeletion ? contactMessage : '');
 
-  // Keep the pre-filled account-deletion message synced with account changes unless the user edited it.
+  // Keep Account Deletion category and default subject synced without pre-filling the Details input.
   useEffect(() => {
     if (!isAccountDeletion) {
       return;
     }
 
-    const nextMessage = buildDeletionMessage();
-    const previousSeed = accountDeletionSeedRef.current;
-
     setSelectedContactCategory(getAboutContactCategory('account-deletion'));
     setContactTitle((current) => (current.trim().length > 0 ? current : 'Account deletion request'));
-    setContactMessage((current) => {
-      if (current.trim().length === 0 || current === previousSeed) {
-        accountDeletionSeedRef.current = nextMessage;
-        return nextMessage;
-      }
-
-      accountDeletionSeedRef.current = nextMessage;
-      return current;
-    });
-  }, [buildDeletionMessage, isAccountDeletion]);
+  }, [isAccountDeletion]);
 
   // Opens a mailto or external URL in the device's default app, alerting if no handler exists.
   const openExternalUrl = async (url: string, failureTitle: string) => {
@@ -414,6 +409,11 @@ export function DeveloperContactRequestScreen({
       return;
     }
 
+    const trimmedDetails = contactMessage.trim();
+    const outboundMessage = isAccountDeletion
+      ? `${buildDeletionMessage()}${trimmedDetails ? `\n\nAdditional details:\n${trimmedDetails}` : ''}`
+      : contactMessage;
+
     const mailtoUrl = buildDeveloperMailto({
       appName,
       appVersion,
@@ -423,7 +423,7 @@ export function DeveloperContactRequestScreen({
       requesterName: contactName,
       requesterEmail: contactEmail,
       title: contactTitle,
-      message: contactMessage,
+      message: outboundMessage,
       developerEmail: getConfiguredDeveloperEmail(),
     });
 
@@ -459,8 +459,12 @@ export function DeveloperContactRequestScreen({
       appName={appName}
       appVersion={appVersion}
       appBuildVersion={appBuildVersion}
+      platformLabel={platformLabel}
+      recipientEmail={getConfiguredDeveloperEmail()}
+      accountId={accountDetails?.id}
+      serverName={accountDetails?.server}
       screenTitle={isAccountDeletion ? t('Request Account Deletion') : t('Contact Developer')}
-      heroTitle={isAccountDeletion ? `${appName} ${t('account deletion')}` : `${appName} ${t('support')}`}
+      heroTitle={isAccountDeletion ? `${appName} ${t('Account Deletion')}` : `${appName} ${t('support')}`}
       heroText={
         isAccountDeletion
           ? t('Send a dedicated request to delete your app account and related personal data.')
@@ -472,6 +476,7 @@ export function DeveloperContactRequestScreen({
           : t('Describe your problem in detail here')
       }
       categoryLocked={isAccountDeletion}
+      titlePresets={isAccountDeletion ? ACCOUNT_DELETION_TITLE_OPTIONS : undefined}
       name={contactName}
       email={contactEmail}
       title={contactTitle}
@@ -569,11 +574,16 @@ function ContactDeveloperScreen({
   appName,
   appVersion,
   appBuildVersion,
+  platformLabel,
+  recipientEmail,
+  accountId,
+  serverName,
   screenTitle,
   heroTitle,
   heroText,
   detailsPlaceholder,
   categoryLocked = false,
+  titlePresets,
   name,
   email,
   title,
@@ -603,11 +613,16 @@ function ContactDeveloperScreen({
   appName: string;
   appVersion: string;
   appBuildVersion: string | null;
+  platformLabel: string;
+  recipientEmail: string;
+  accountId?: string | number | null;
+  serverName?: string | null;
   screenTitle?: string;
   heroTitle?: string;
   heroText?: string;
   detailsPlaceholder?: string;
   categoryLocked?: boolean;
+  titlePresets?: readonly AccountDeletionTitlePreset[];
   name: string;
   email: string;
   title: string;
@@ -637,16 +652,23 @@ function ContactDeveloperScreen({
   // Theme icon/placeholder colors and layout/keyboard measurement refs for the scrollable form.
   const { t } = useTranslation();
   const iconColor = isDark ? GDark.text : '#050505';
-  const supportIconColor = isDark ? GDark.textMuted : '#64748B';
-  const placeholderColor = isDark ? GDark.textFaint : '#9CA3AF';
+  const placeholderColor = isDark ? 'rgba(235,235,245,0.34)' : '#94A3B8';
   const categoryChevronColor = isDark ? GDark.textMuted : '#7B7B7B';
-  const categoryCheckColor = isDark ? GDark.accent : '#2563EB';
+  const categoryCheckColor = isDark ? '#60A5FA' : '#2563EB';
+  const [detailsFocused, setDetailsFocused] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [titleDropdownOpen, setTitleDropdownOpen] = useState(false);
   const contactScrollRef = useRef<ScrollView>(null);
   const contactScrollViewportRef = useRef<View>(null);
+  const detailsCardRef = useRef<View>(null);
   const detailsFieldRef = useRef<View>(null);
   const contactScrollYRef = useRef(0);
   const detailsFocusedRef = useRef(false);
+  const keyboardVisibleRef = useRef(false);
+  const detailsCardLayoutRef = useRef<ContactDetailsLayout | null>(null);
   const detailsLayoutRef = useRef<ContactDetailsLayout | null>(null);
+  const detailsScrollRafRef = useRef<number | null>(null);
+  const detailsScrollTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const keyboardInsetRef = useRef(0);
   const keyboardTopRef = useRef(Number.POSITIVE_INFINITY);
   const scrollViewportHeightRef = useRef(0);
@@ -664,109 +686,224 @@ function ContactDeveloperScreen({
     isEmailValid &&
     selectedCategory !== null &&
     title.trim().length > 0 &&
-    message.trim().length > 0 &&
+    (categoryLocked || message.trim().length > 0) &&
     consentAccepted;
 
   // Fallback copy used if optional title/hero/placeholder props are omitted.
   const resolvedScreenTitle = screenTitle ?? t('Contact Developer');
-  const resolvedHeroTitle = heroTitle ?? `${appName} ${t('support')}`;
   const resolvedHeroText =
     heroText ??
     t('Send a structured request to the developer team. Include the area, title, and details so the issue can be reviewed clearly.');
 
   const resolvedDetailsPlaceholder = detailsPlaceholder ?? t('Describe your problem in detail here');
   const resolvedSendAccessibilityLabel = sendAccessibilityLabel ?? 'Send developer support request';
+  const resolvedAccountLogin = String(accountId ?? '').trim() || t('Not provided');
+  const resolvedServerName = serverName?.trim() || t('Not provided');
+  const resolvedAppSummary = `${appName} v${appVersion} · ${platformLabel}`;
+  const resolvedHeroTitle = heroTitle ?? `${appName} ${t('Account Deletion')}`;
+  void appBuildVersion;
+  const heroIconKey = categoryLocked ? 'person-remove-outline' : 'headset-outline';
+  const heroIconColor = categoryLocked
+    ? (isDark ? '#FB7185' : '#E11D48')
+    : categoryCheckColor;
+  const heroTitleAccentMatch = resolvedHeroTitle.match(/^([A-Za-z]+)(5)(\s+.*)$/);
+
+  const clearScheduledDetailsScroll = useCallback(() => {
+    if (detailsScrollRafRef.current !== null) {
+      cancelAnimationFrame(detailsScrollRafRef.current);
+      detailsScrollRafRef.current = null;
+    }
+    if (detailsScrollTimersRef.current.length > 0) {
+      for (const timer of detailsScrollTimersRef.current) {
+        clearTimeout(timer);
+      }
+      detailsScrollTimersRef.current = [];
+    }
+  }, []);
 
   // Fallback scroll calculation using cached layout positions when window measurement isn't available.
   const scrollDetailsFromLayout = useCallback((animated = true) => {
-    const layout = detailsLayoutRef.current;
+    const cardLayout = detailsCardLayoutRef.current;
+    const layout = cardLayout ?? detailsLayoutRef.current;
     const viewportHeight = scrollViewportHeightRef.current;
 
     if (!layout || viewportHeight <= 0) {
       return;
     }
 
-    const visibleHeight = Math.max(
-      0,
-      viewportHeight - keyboardInsetRef.current - CONTACT_DETAILS_VISIBLE_GAP,
-    );
-
+    const visibleHeight = Math.max(0, viewportHeight - CONTACT_DETAILS_VISIBLE_GAP);
     const nextY = Math.max(0, layout.y + layout.height - visibleHeight);
-    contactScrollRef.current?.scrollTo({ y: nextY, animated });
+    if (nextY > contactScrollYRef.current + 1) {
+      contactScrollRef.current?.scrollTo({ y: nextY, animated });
+    }
   }, []);
 
-  // Measures the Details box in screen coordinates and scrolls it above the on-screen keyboard if covered.
+  // Measures the full Details card in screen coordinates and scrolls it cleanly above the
+  // sticky SEND footer and on-screen keyboard whenever any part of it is covered.
   const scrollDetailsAboveKeyboard = useCallback((animated = true) => {
+    if (!detailsFocusedRef.current) {
+      return;
+    }
+
     const scrollView = contactScrollRef.current;
     const scrollViewport = contactScrollViewportRef.current;
-    const detailsField = detailsFieldRef.current;
+    const targetView = detailsCardRef.current ?? detailsFieldRef.current;
 
-    if (!scrollView || !scrollViewport || !detailsField) {
+    if (!scrollView || !scrollViewport || !targetView) {
       scrollDetailsFromLayout(animated);
       return;
     }
 
     scrollViewport.measureInWindow((_scrollX, scrollY, _scrollWidth, scrollHeight) => {
-      detailsField.measureInWindow((_fieldX, fieldY, _fieldWidth, fieldHeight) => {
+      targetView.measureInWindow((_fieldX, fieldY, _fieldWidth, fieldHeight) => {
+        if (!detailsFocusedRef.current) {
+          return;
+        }
         if (scrollHeight <= 0 || fieldHeight <= 0) {
           scrollDetailsFromLayout(animated);
           return;
         }
 
+        // Derive the exact live ScrollView offset from content geometry so native Android
+        // caret auto-scroll cannot leave `contactScrollYRef` stale and undershoot.
+        const cardLayout = detailsCardLayoutRef.current;
+        if (detailsCardRef.current && cardLayout) {
+          const liveScrollY = Math.max(0, cardLayout.y - (fieldY - scrollY));
+          if (Math.abs(liveScrollY - contactScrollYRef.current) > 1) {
+            contactScrollYRef.current = liveScrollY;
+          }
+        }
+
         const keyboardTop = keyboardTopRef.current;
         const scrollViewportBottom = scrollY + scrollHeight;
         const visibleBottom = Math.min(scrollViewportBottom, keyboardTop) - CONTACT_DETAILS_VISIBLE_GAP;
-        const overlap = fieldY + fieldHeight - visibleBottom;
+        const effectiveViewportHeight = Math.max(0, visibleBottom - scrollY);
+        let overlap = fieldY + fieldHeight - visibleBottom;
 
-        if (overlap > 0) {
+        // On ultra-short landscape viewports (e.g. iPhone landscape with keyboard open) where
+        // the Details card is taller than the visible strip, align its top cleanly instead of
+        // scrolling the heading and typing cursor off the top of the screen.
+        if (overlap > 0 && fieldHeight > effectiveViewportHeight) {
+          const maxSafeOverlap = Math.max(0, fieldY - (scrollY + 8));
+          overlap = Math.min(overlap, maxSafeOverlap);
+        }
+
+        if (overlap > 1) {
           scrollView.scrollTo({ y: Math.max(0, contactScrollYRef.current + overlap), animated });
         }
       });
     });
   }, [scrollDetailsFromLayout]);
 
-  // Runs the keyboard scroll adjustment on the next animation frame after layout settles.
+  // Runs the keyboard scroll adjustment immediately and again after the Android/iOS IME
+  // animation settles so the entire Details box clears the SEND footer cleanly.
   const scheduleDetailsScrollAboveKeyboard = useCallback((animated = true) => {
-    requestAnimationFrame(() => {
+    clearScheduledDetailsScroll();
+    detailsScrollRafRef.current = requestAnimationFrame(() => {
+      detailsScrollRafRef.current = null;
       scrollDetailsAboveKeyboard(animated);
     });
-  }, [scrollDetailsAboveKeyboard]);
+    const settleDelays = Platform.OS === 'android' ? [120, 260, 420] : [120, 320, 480];
+    detailsScrollTimersRef.current = settleDelays.map((delayMs) =>
+      setTimeout(() => {
+        scrollDetailsAboveKeyboard(animated);
+      }, delayMs),
+    );
+  }, [clearScheduledDetailsScroll, scrollDetailsAboveKeyboard]);
 
   // Records keyboard height/position when opened and scrolls the Details field into view if focused.
   const handleKeyboardShow = useCallback((event: KeyboardEvent) => {
     const nextKeyboardInset = Math.max(event.endCoordinates.height, 0);
-    keyboardInsetRef.current = nextKeyboardInset;
-    keyboardTopRef.current = event.endCoordinates.screenY;
+    const nextKeyboardTop = event.endCoordinates.screenY;
+    const windowMetrics = Dimensions.get('window');
+    const isDockedBottomKeyboard =
+      nextKeyboardInset > 0 &&
+      (Platform.OS !== 'ios' ||
+        ((!event.endCoordinates.width || event.endCoordinates.width >= windowMetrics.width * 0.85) &&
+          nextKeyboardTop + nextKeyboardInset >= windowMetrics.height - 32));
 
-    if (detailsFocusedRef.current) {
+    keyboardInsetRef.current = isDockedBottomKeyboard ? nextKeyboardInset : 0;
+    keyboardTopRef.current = isDockedBottomKeyboard ? nextKeyboardTop : Number.POSITIVE_INFINITY;
+    keyboardVisibleRef.current = isDockedBottomKeyboard;
+    setKeyboardVisible(isDockedBottomKeyboard);
+
+    if (detailsFocusedRef.current && isDockedBottomKeyboard) {
       scheduleDetailsScrollAboveKeyboard();
     }
   }, [scheduleDetailsScrollAboveKeyboard]);
+
+  // Handles iOS QuickType / InputAccessoryView frame updates (iPhone 15/16 Pro & iOS 18/26).
+  const handleIosKeyboardChangeFrame = useCallback((event: KeyboardEvent) => {
+    if (!keyboardVisibleRef.current) {
+      return;
+    }
+    const nextHeight = Math.max(event.endCoordinates.height, 0);
+    const nextTop = event.endCoordinates.screenY;
+    const windowMetrics = Dimensions.get('window');
+    if (nextHeight <= 0 || nextTop >= windowMetrics.height - 8) {
+      keyboardInsetRef.current = 0;
+      keyboardTopRef.current = Number.POSITIVE_INFINITY;
+      keyboardVisibleRef.current = false;
+      setKeyboardVisible(false);
+      return;
+    }
+    handleKeyboardShow(event);
+  }, [handleKeyboardShow]);
 
   // Resets stored keyboard measurements when the on-screen keyboard closes.
   const handleKeyboardHide = useCallback(() => {
     keyboardInsetRef.current = 0;
     keyboardTopRef.current = Number.POSITIVE_INFINITY;
-  }, []);
+    keyboardVisibleRef.current = false;
+    setKeyboardVisible(false);
+    clearScheduledDetailsScroll();
+  }, [clearScheduledDetailsScroll]);
 
   // Subscribe to native keyboard show/hide events so the bottom padding and scroll position stay accurate.
   useEffect(() => {
+    const keyboardWillShowSubscription = Platform.OS === 'ios'
+      ? Keyboard.addListener('keyboardWillShow', handleKeyboardShow)
+      : null;
+    const keyboardWillChangeSubscription = Platform.OS === 'ios'
+      ? Keyboard.addListener('keyboardWillChangeFrame', handleIosKeyboardChangeFrame)
+      : null;
+    const keyboardWillHideSubscription = Platform.OS === 'ios'
+      ? Keyboard.addListener('keyboardWillHide', handleKeyboardHide)
+      : null;
     const keyboardShowSubscription = Keyboard.addListener('keyboardDidShow', handleKeyboardShow);
     const keyboardHideSubscription = Keyboard.addListener('keyboardDidHide', handleKeyboardHide);
 
     return () => {
+      clearScheduledDetailsScroll();
+      keyboardWillShowSubscription?.remove();
+      keyboardWillChangeSubscription?.remove();
+      keyboardWillHideSubscription?.remove();
       keyboardShowSubscription.remove();
       keyboardHideSubscription.remove();
     };
-  }, [handleKeyboardHide, handleKeyboardShow]);
+  }, [clearScheduledDetailsScroll, handleIosKeyboardChangeFrame, handleKeyboardHide, handleKeyboardShow]);
 
   // Track viewport height, scroll offset, Details box geometry, and Details focus state.
+  // Re-scroll when the viewport shrinks during AndroidKeyboardInsetHost / iOS KAV transitions.
   const handleContactScrollLayout = useCallback((event: LayoutChangeEvent) => {
-    scrollViewportHeightRef.current = event.nativeEvent.layout.height;
-  }, []);
+    const nextHeight = event.nativeEvent.layout.height;
+    const prevHeight = scrollViewportHeightRef.current;
+    scrollViewportHeightRef.current = nextHeight;
+
+    if (detailsFocusedRef.current && nextHeight > 0 && prevHeight > 0 && nextHeight < prevHeight) {
+      requestAnimationFrame(() => {
+        scrollDetailsAboveKeyboard(true);
+      });
+    }
+  }, [scrollDetailsAboveKeyboard]);
 
   const handleContactScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     contactScrollYRef.current = event.nativeEvent.contentOffset.y;
+  }, []);
+
+  const handleDetailsCardLayout = useCallback((event: LayoutChangeEvent) => {
+    const { height, y } = event.nativeEvent.layout;
+    detailsCardLayoutRef.current = { y, height };
   }, []);
 
   const handleDetailsLayout = useCallback((event: LayoutChangeEvent) => {
@@ -776,27 +913,30 @@ function ContactDeveloperScreen({
 
   const handleDetailsFocus = useCallback(() => {
     detailsFocusedRef.current = true;
+    setDetailsFocused(true);
     scheduleDetailsScrollAboveKeyboard();
   }, [scheduleDetailsScrollAboveKeyboard]);
 
   const handleDetailsBlur = useCallback(() => {
     detailsFocusedRef.current = false;
-  }, []);
+    setDetailsFocused(false);
+    clearScheduledDetailsScroll();
+  }, [clearScheduledDetailsScroll]);
 
   return (
     <Screen noBottomInset style={styles.contactScreen}>
-      {/* Top navigation header with Back button and page title */}
+      {/* Clean symmetric top navigation header with centered title */}
       <View
         style={[
           styles.contactPageHeader,
           {
-            paddingTop: Math.max(insetsTop, 0) + 8,
-            paddingLeft: 16 + insetsLeft,
-            paddingRight: 16 + insetsRight,
+            paddingTop: Math.max(insetsTop, 0) + 6,
+            paddingLeft: 12 + insetsLeft,
+            paddingRight: 12 + insetsRight,
           },
         ]}
       >
-        <View style={styles.contactHeaderLeft}>
+        <View style={styles.contactHeaderSide}>
           <FastPressable
             onPress={onClose}
             activateOnPressIn
@@ -804,17 +944,24 @@ function ContactDeveloperScreen({
             unstable_pressDelay={0}
             latencyLabel="about.contact.back"
             hitSlop={12}
-            style={styles.contactBackButton}
+            style={({ pressed }) => [styles.contactBackButton, pressed && styles.contactBackButtonPressed]}
             accessibilityRole="button"
             accessibilityLabel="Back to About"
           >
-            <Ionicons name="arrow-back" size={20} color={iconColor} />
+            <Ionicons
+              name={Platform.OS === 'ios' ? 'chevron-back' : 'arrow-back'}
+              size={Platform.OS === 'ios' ? 24 : 21}
+              color={iconColor}
+            />
           </FastPressable>
-          <Text style={styles.contactPageTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{resolvedScreenTitle}</Text>
         </View>
+        <Text style={styles.contactPageTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+          {resolvedScreenTitle}
+        </Text>
+        <View style={styles.contactHeaderSide} />
       </View>
 
-      {/* Scrollable form body wrapped in iOS keyboard avoidance (Android root padding is owned by AndroidKeyboardInsetHost) plus sticky bottom SEND footer */}
+      {/* Scrollable inset-grouped form body wrapped in iOS keyboard avoidance plus sticky bottom SEND footer */}
       <KeyboardAvoidingView
         style={styles.contactKeyboardAvoider}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -824,198 +971,246 @@ function ContactDeveloperScreen({
           <ScrollView
             ref={contactScrollRef}
             canCancelContentTouches={Platform.OS === 'ios'}
+            nestedScrollEnabled
             style={[styles.contactFormScroll, { paddingLeft: insetsLeft, paddingRight: insetsRight }]}
             contentContainerStyle={styles.contactFormContent}
             keyboardShouldPersistTaps="always"
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
             onLayout={handleContactScrollLayout}
             onScroll={handleContactScroll}
             scrollEventThrottle={16}
             showsVerticalScrollIndicator={false}
           >
-            {/* Hero banner showing RTX5 branding, version pill, summary copy, and honest email-request pills */}
+            {/* Card 1: Executive header + clean full-width request context rows */}
             <View style={styles.contactHeroCard}>
               <View style={styles.contactHeroTopRow}>
-                <View style={styles.contactHeroLogoWrap}>
-                  <AppLogo style={styles.contactHeroLogo} resizeMode="contain" />
+                <View
+                  style={[
+                    styles.contactHeroIconTile,
+                    categoryLocked ? styles.contactHeroIconTileDanger : styles.contactHeroIconTileAccent,
+                  ]}
+                >
+                  <SettingsVectorIcon name={heroIconKey} size={22} color={heroIconColor} />
                 </View>
                 <View style={styles.contactHeroCopy}>
-                  <Text style={styles.contactHeroTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>{resolvedHeroTitle}</Text>
-                  <View style={styles.contactHeroMetaPill}>
-                    <Text style={styles.contactHeroMeta} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
-                      {t('App version')} {appVersion}
+                  {heroTitleAccentMatch ? (
+                    <Text style={styles.contactHeroTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>
+                      {heroTitleAccentMatch[1]}
+                      <Text style={styles.contactHeroTitleAccent}>{heroTitleAccentMatch[2]}</Text>
+                      {heroTitleAccentMatch[3]}
+                    </Text>
+                  ) : (
+                    <Text style={styles.contactHeroTitle} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}>
+                      {resolvedHeroTitle}
+                    </Text>
+                  )}
+                  <Text style={styles.contactHeroText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>
+                    {resolvedHeroText}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.summaryRows}>
+                <View style={styles.summaryMetaRow}>
+                  <Text style={styles.summaryMetaLabel} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+                    {t('Account Login')}
+                  </Text>
+                  <Text style={[styles.summaryMetaValue, styles.summaryMetaValueTabular]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}>
+                    {resolvedAccountLogin}
+                  </Text>
+                </View>
+                <View style={styles.summaryMetaDivider} />
+                <View style={styles.summaryMetaRow}>
+                  <Text style={styles.summaryMetaLabel} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+                    {t('Server')}
+                  </Text>
+                  <Text style={styles.summaryMetaValue} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+                    {resolvedServerName}
+                  </Text>
+                </View>
+                <View style={styles.summaryMetaDivider} />
+                <View style={styles.summaryMetaRow}>
+                  <Text style={styles.summaryMetaLabel} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+                    {t('Send To')}
+                  </Text>
+                  <Text style={styles.summaryMetaValue} numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+                    {recipientEmail}
+                  </Text>
+                </View>
+                <View style={styles.summaryMetaDivider} />
+                <View style={[styles.summaryMetaRow, styles.summaryMetaRowLast]}>
+                  <Text style={styles.summaryMetaLabel} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+                    {t('App & Platform')}
+                  </Text>
+                  <Text style={[styles.summaryMetaValue, styles.summaryMetaValueTabular]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}>
+                    {resolvedAppSummary}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Card 2: Cohesive Request Form (BugReport-grade transparent bordered inputs + explicit Category field) */}
+            <View style={styles.contactFormCard}>
+              <LineTextInput
+                label="Your Name"
+                value={name}
+                onChangeText={onChangeName}
+                placeholder="Enter your full name"
+                keyboardType="default"
+                placeholderColor={placeholderColor}
+                required
+                styles={styles}
+              />
+
+              <LineTextInput
+                label="Your Email"
+                value={email}
+                onChangeText={onChangeEmail}
+                placeholder="Enter your email address"
+                keyboardType="email-address"
+                placeholderColor={placeholderColor}
+                error={emailError}
+                required
+                styles={styles}
+              />
+
+              {/* Explicit Category field (clean locked row in deletion mode, interactive selector otherwise) */}
+              <View style={styles.formField}>
+                <Text style={styles.formFieldLabel}>{t('Category')}</Text>
+                <FastPressable
+                  onPress={categoryLocked ? undefined : onOpenCategorySheet}
+                  activateOnPressIn={Platform.OS !== 'ios'}
+                  disabled={categoryLocked}
+                  latencyLabel="about.contact.category.open"
+                  style={({ pressed }) => [
+                    styles.categorySelectCard,
+                    categoryLocked && styles.categorySelectCardLocked,
+                    pressed && !categoryLocked && styles.contactLinePressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Select category"
+                  accessibilityState={{ disabled: categoryLocked }}
+                >
+                  <View style={styles.categorySelectLeft}>
+                    <Text style={styles.categorySelectValue} numberOfLines={1}>
+                      {selectedCategory ? t(selectedCategory.label) : t('Select Category')}
                     </Text>
                   </View>
-                </View>
-              </View>
-              <Text style={styles.contactHeroText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>
-                {resolvedHeroText}
-              </Text>
-              <View style={styles.contactHeroAssuranceRow}>
-                <View style={styles.contactHeroAssurancePill}>
-                  <Ionicons name="mail-outline" size={12} color={categoryCheckColor} />
-                  <Text style={styles.contactHeroAssuranceText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('Email Request')}</Text>
-                </View>
-                <View style={styles.contactHeroAssurancePill}>
-                  <Ionicons name="trash-outline" size={12} color={categoryCheckColor} />
-                  <Text style={styles.contactHeroAssuranceText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('Account Deletion')}</Text>
-                </View>
-                <View style={styles.contactHeroAssurancePill}>
-                  <Ionicons name="shield-checkmark-outline" size={12} color={categoryCheckColor} />
-                  <Text style={styles.contactHeroAssuranceText} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>{t('Support Review')}</Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Requester contact fields (full name and validated email address) */}
-            <LineTextInput
-              label="Your Name"
-              value={name}
-              onChangeText={onChangeName}
-              placeholder="Enter your full name"
-              icon="person-outline"
-              keyboardType="default"
-              iconColor={categoryCheckColor}
-              placeholderColor={placeholderColor}
-              styles={styles}
-            />
-            <LineTextInput
-              label="Your Email"
-              value={email}
-              onChangeText={onChangeEmail}
-              placeholder="Enter your email address"
-              icon="mail-outline"
-              keyboardType="email-address"
-              iconColor={categoryCheckColor}
-              placeholderColor={placeholderColor}
-              error={emailError}
-              styles={styles}
-            />
-
-            {/* Support category selector (locked to Account Deletion when opened in deletion mode) */}
-            <View style={styles.formField}>
-              <Text style={styles.formFieldLabel}>{t('Category')}</Text>
-              <FastPressable
-                onPress={categoryLocked ? undefined : onOpenCategorySheet}
-                activateOnPressIn={Platform.OS !== 'ios'}
-                disabled={categoryLocked}
-                latencyLabel="about.contact.category.open"
-                style={({ pressed }) => [
-                  styles.categorySelectCard,
-                  pressed && !categoryLocked && styles.contactLinePressed,
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel="Select category"
-                accessibilityState={{ disabled: categoryLocked }}
-              >
-                <View style={styles.textFieldIconWrap}>
-                  <Ionicons
-                    name={categoryLocked ? 'trash-outline' : 'folder-open-outline'}
-                    size={17}
-                    color={categoryCheckColor}
-                  />
-                </View>
-                <View style={styles.categorySelectCopy}>
-                  <Text style={styles.categorySelectValue} numberOfLines={1}>
-                    {selectedCategory ? t(selectedCategory.label) : t('Select Category')}
-                  </Text>
-                  <Text style={styles.categorySelectHint} numberOfLines={1}>
-                    {selectedCategory ? t(selectedCategory.subtitle) : t('Choose the closest request type')}
-                  </Text>
-                </View>
-                {!categoryLocked ? (
-                  <Ionicons
-                    name="chevron-down"
-                    size={22}
-                    color={categoryChevronColor}
+                  {categoryLocked ? (
+                    <Ionicons name="lock-closed-outline" size={15} color={categoryChevronColor} />
+                  ) : (
+                    <Ionicons name="chevron-down" size={18} color={categoryChevronColor} />
+                  )}
+                </FastPressable>
+                {categorySheetOpen && !categoryLocked ? (
+                  <ContactCategoryDropdown
+                    selectedCategory={selectedCategory}
+                    onSelect={onSelectCategory}
+                    onClose={onCloseCategorySheet}
+                    checkColor={categoryCheckColor}
+                    styles={styles}
                   />
                 ) : null}
-              </FastPressable>
-              {categorySheetOpen && !categoryLocked ? (
-                <ContactCategoryDropdown
-                  selectedCategory={selectedCategory}
-                  onSelect={onSelectCategory}
-                  onClose={onCloseCategorySheet}
-                  checkColor={categoryCheckColor}
-                  styles={styles}
-                />
-              ) : null}
-            </View>
+              </View>
 
-            {/* Subject title and multiline details box */}
-            <LineTextInput
-              label="Title"
-              value={title}
-              onChangeText={onChangeTitle}
-              placeholder="Short summary"
-              icon="create-outline"
-              keyboardType="default"
-              iconColor={categoryCheckColor}
-              placeholderColor={placeholderColor}
-              styles={styles}
-            />
-
-            <View ref={detailsFieldRef} style={styles.formField} onLayout={handleDetailsLayout}>
-              <Text style={styles.formFieldLabel}>{t('Details')}</Text>
-              <TextInput
-                value={message}
-                onChangeText={onChangeMessage}
-                placeholder={resolvedDetailsPlaceholder}
-                placeholderTextColor={placeholderColor}
-                style={styles.problemInput}
-                multiline
-                scrollEnabled
-                blurOnSubmit={false}
-                textAlignVertical="top"
-                onFocus={handleDetailsFocus}
-                onBlur={handleDetailsBlur}
+              <LineTextInput
+                label="Title"
+                value={title}
+                onChangeText={onChangeTitle}
+                placeholder="Short summary"
+                keyboardType="default"
+                placeholderColor={placeholderColor}
+                required
+                isLast
+                hasPresetTrigger={Boolean(titlePresets && titlePresets.length > 0)}
+                presetsOpen={titleDropdownOpen}
+                onTogglePresets={() => {
+                  Keyboard.dismiss();
+                  setTitleDropdownOpen((open) => !open);
+                }}
+                presetCheckColor={categoryCheckColor}
+                presetChevronColor={categoryChevronColor}
+                styles={styles}
               />
             </View>
 
-            {/* Required data-processing consent checkbox and in-app Privacy Policy link */}
-            <View style={styles.consentBlock}>
+            {/* Card 3: Dedicated borderless Details section */}
+            <View
+              ref={detailsCardRef}
+              collapsable={false}
+              style={styles.contactDetailsCard}
+              onLayout={handleDetailsCardLayout}
+            >
+              <View ref={detailsFieldRef} style={styles.formField} onLayout={handleDetailsLayout}>
+                <View style={styles.detailsSectionHeader}>
+                  <View style={styles.detailsLabelLeft}>
+                    <Text style={[styles.contactSectionOverline, detailsFocused && styles.formFieldLabelFocused]}>
+                      {t('Details')}
+                    </Text>
+                  </View>
+                </View>
+                <TextInput
+                  value={message}
+                  onChangeText={onChangeMessage}
+                  placeholder={resolvedDetailsPlaceholder}
+                  placeholderTextColor={placeholderColor}
+                  underlineColorAndroid="transparent"
+                  style={styles.problemInput}
+                  multiline
+                  scrollEnabled
+                  blurOnSubmit={false}
+                  textAlignVertical="top"
+                  onFocus={handleDetailsFocus}
+                  onBlur={handleDetailsBlur}
+                />
+              </View>
+            </View>
+
+            {/* Card 4: Consent & Privacy */}
+            <View style={styles.consentSection}>
               <FastPressable
                 onPress={onToggleConsent}
                 latencyLabel="about.contact.consent"
-                hitSlop={12}
-                style={[styles.checkbox, consentAccepted && styles.checkboxChecked]}
+                style={({ pressed }) => [styles.consentBlock, pressed && styles.contactLinePressed]}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: consentAccepted }}
                 accessibilityLabel="Agree to personal data processing"
               >
-                {consentAccepted ? <Ionicons name="checkmark" size={17} color="#FFFFFF" /> : null}
+                <View style={[styles.checkbox, consentAccepted && styles.checkboxChecked]}>
+                  {consentAccepted ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
+                </View>
+                <Text style={styles.consentText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}>
+                  {t('I agree to the processing of my personal data by RTX5 for request handling purposes.')}
+                </Text>
               </FastPressable>
-              <Text style={styles.consentText}>
-                {t('I agree to the processing of my personal data by RTX5 for request handling purposes.')}
-              </Text>
-            </View>
 
-            <View style={styles.privacyRow}>
-              <View style={styles.privacyRowLeft}>
-                <Ionicons name="document-lock-outline" size={16} color={categoryCheckColor} />
-                <Text style={styles.privacyText} numberOfLines={1}>{t('Please have a look at our')}</Text>
-              </View>
               <FastPressable
                 onPress={onOpenPrivacyPolicy}
                 latencyLabel="about.contact.privacy"
-                style={styles.privacyLinkWrap}
+                style={({ pressed }) => [styles.privacyRow, pressed && styles.privacyRowPressed]}
                 accessibilityRole="link"
                 accessibilityLabel="Privacy Policy"
               >
-                <Text style={styles.privacyLink}>{t('Privacy Policy')}</Text>
+                <Text style={styles.privacyText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+                  {t('Please have a look at our')}
+                </Text>
+                <Text style={styles.privacyLink} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}>
+                  {t('Privacy Policy')}
+                </Text>
                 <Ionicons name="open-outline" size={13} color={categoryCheckColor} />
               </FastPressable>
             </View>
           </ScrollView>
         </View>
 
-        {/* Bottom sticky action footer with the SEND button (disabled until form is complete) */}
+        {/* Bottom sticky action footer with full-width primary button */}
         <View
           style={[
             styles.contactPageFooter,
             {
-              paddingBottom: Math.max(insetsBottom, 8) + 6,
-              paddingLeft: 16 + insetsLeft,
-              paddingRight: 16 + insetsRight,
+              paddingBottom: keyboardVisible ? 10 : Math.max(insetsBottom, 8) + 6,
+              paddingLeft: 13 + insetsLeft,
+              paddingRight: 13 + insetsRight,
             },
           ]}
         >
@@ -1023,10 +1218,11 @@ function ContactDeveloperScreen({
             onPress={canSend ? onSend : undefined}
             disabled={!canSend}
             latencyLabel="about.contact.send"
-            style={[
+            style={({ pressed }) => [
               styles.contactSendButton,
-              { height: undefined, minHeight: 50, paddingVertical: 12 },
-              canSend && styles.contactSendButtonEnabled,
+              { height: undefined, minHeight: 52, paddingVertical: 13 },
+              canSend && (categoryLocked ? styles.contactSendButtonDestructive : styles.contactSendButtonEnabled),
+              canSend && pressed && styles.contactSendButtonPressed,
             ]}
             accessibilityRole="button"
             accessibilityLabel={resolvedSendAccessibilityLabel}
@@ -1034,8 +1230,8 @@ function ContactDeveloperScreen({
           >
             <Ionicons
               name="paper-plane-outline"
-              size={16}
-              color={canSend ? '#FFFFFF' : (isDark ? GDark.textDimmed : '#98A2B3')}
+              size={17}
+              color={canSend ? '#FFFFFF' : (isDark ? GDark.textDimmed : '#94A3B8')}
             />
             <Text
               maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}
@@ -1047,57 +1243,288 @@ function ContactDeveloperScreen({
         </View>
       </KeyboardAvoidingView>
 
+      {/* Smooth native-driver animated bottom sheet for selecting a valid Account Deletion Title */}
+      {titlePresets && titlePresets.length > 0 ? (
+        <TitlePresetBottomSheet
+          visible={titleDropdownOpen}
+          selectedTitle={title}
+          presets={titlePresets}
+          insetsBottom={insetsBottom}
+          insetsLeft={insetsLeft}
+          insetsRight={insetsRight}
+          checkColor={categoryCheckColor}
+          closeIconColor={iconColor}
+          onSelect={(preset) => {
+            onChangeTitle(preset);
+            setTitleDropdownOpen(false);
+          }}
+          onClose={() => setTitleDropdownOpen(false)}
+          styles={styles}
+        />
+      ) : null}
+
     </Screen>
   );
 }
 
-// Reusable single-line text input card with a leading icon and optional red
-// validation error message underneath.
+// Smooth 60fps native-driver bottom sheet for choosing a valid Account Deletion request title.
+function TitlePresetBottomSheet({
+  visible,
+  selectedTitle,
+  presets,
+  insetsBottom,
+  insetsLeft,
+  insetsRight,
+  checkColor,
+  closeIconColor,
+  onSelect,
+  onClose,
+  styles,
+}: {
+  visible: boolean;
+  selectedTitle: string;
+  presets: readonly AccountDeletionTitlePreset[];
+  insetsBottom: number;
+  insetsLeft: number;
+  insetsRight: number;
+  checkColor: string;
+  closeIconColor: string;
+  onSelect: (presetTitle: string) => void;
+  onClose: () => void;
+  styles: AboutStyles;
+}) {
+  const { t } = useTranslation();
+  const [mounted, setMounted] = useState(visible);
+  const progress = useRef(new Animated.Value(visible ? 1 : 0)).current;
+
+  useEffect(() => {
+    if (visible) {
+      setMounted(true);
+      progress.stopAnimation();
+      Animated.timing(progress, {
+        toValue: 1,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
+      return;
+    }
+
+    if (!mounted) return;
+    progress.stopAnimation();
+    Animated.timing(progress, {
+      toValue: 0,
+      duration: 180,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished) {
+        setMounted(false);
+      }
+    });
+  }, [mounted, progress, visible]);
+
+  useEffect(() => {
+    if (!visible) return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onClose, visible]);
+
+  if (!mounted) {
+    return null;
+  }
+
+  const sheetTranslateY = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [340, 0],
+  });
+
+  return (
+    <View style={styles.titleSheetOverlay} pointerEvents={visible ? 'auto' : 'none'}>
+      <Animated.View style={[styles.titleSheetBackdrop, { opacity: progress }]}>
+        <FastPressable
+          style={StyleSheet.absoluteFillObject}
+          onPress={onClose}
+          latencyLabel="about.contact.title.sheet.backdrop"
+          accessibilityRole="button"
+          accessibilityLabel={t('Close')}
+        />
+      </Animated.View>
+
+      <Animated.View
+        testID="account-deletion-title-sheet"
+        style={[
+          styles.titleSheetCard,
+          {
+            paddingBottom: Math.max(insetsBottom, 16) + 8,
+            paddingLeft: insetsLeft,
+            paddingRight: insetsRight,
+            transform: [{ translateY: sheetTranslateY }],
+          },
+        ]}
+      >
+        <View style={styles.titleSheetHandle} />
+        <View style={styles.titleSheetHeader}>
+          <Text
+            style={styles.titleSheetHeading}
+            numberOfLines={1}
+            maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.heading}
+          >
+            {t('Select Request Title')}
+          </Text>
+          <FastPressable
+            onPress={onClose}
+            activateOnPressIn={Platform.OS !== 'ios'}
+            hitSlop={8}
+            latencyLabel="about.contact.title.sheet.close"
+            style={({ pressed }) => [styles.titleSheetCloseBtn, pressed && styles.contactBackButtonPressed]}
+            accessibilityRole="button"
+            accessibilityLabel={t('Close')}
+          >
+            <Ionicons name="close" size={20} color={closeIconColor} />
+          </FastPressable>
+        </View>
+
+        <ScrollView
+          style={styles.titleSheetScroll}
+          contentContainerStyle={styles.titleSheetList}
+          keyboardShouldPersistTaps="always"
+          canCancelContentTouches={Platform.OS === 'ios'}
+          showsVerticalScrollIndicator={false}
+        >
+          {presets.map((option, index) => {
+            const selected = selectedTitle.trim() === option.title;
+            const isLast = index === presets.length - 1;
+            return (
+              <FastPressable
+                key={option.title}
+                onPress={() => onSelect(option.title)}
+                latencyLabel={`about.contact.title.preset.${index}`}
+                style={({ pressed }) => [
+                  styles.titleSheetRow,
+                  selected && styles.titleSheetRowSelected,
+                  isLast && styles.inlineCategoryOptionLast,
+                  pressed && styles.contactLinePressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+              >
+                <Text
+                  style={[styles.titleSheetRowTitle, selected && styles.titleSheetRowTitleSelected]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+                >
+                  {t(option.title)}
+                </Text>
+                <View style={styles.titleSheetCheckSlot}>
+                  {selected ? <Ionicons name="checkmark-circle" size={17} color={checkColor} /> : null}
+                </View>
+              </FastPressable>
+            );
+          })}
+        </ScrollView>
+      </Animated.View>
+    </View>
+  );
+}
+
+// Reusable single-line text input matching BugReportScreen's transparent bordered input style,
+// with an optional trigger button to open the smooth Title preset bottom sheet.
 function LineTextInput({
   label,
   value,
   onChangeText,
   placeholder,
-  icon,
   keyboardType,
-  iconColor,
   placeholderColor,
   error,
+  required = false,
+  isLast = false,
+  hasPresetTrigger = false,
+  presetsOpen = false,
+  onTogglePresets,
+  presetCheckColor,
+  presetChevronColor,
   styles,
 }: {
   label: string;
   value: string;
   onChangeText: (value: string) => void;
   placeholder: string;
-  icon: keyof typeof Ionicons.glyphMap;
   keyboardType: 'default' | 'email-address';
-  iconColor: string;
   placeholderColor: string;
   error?: string;
+  required?: boolean;
+  isLast?: boolean;
+  hasPresetTrigger?: boolean;
+  presetsOpen?: boolean;
+  onTogglePresets?: () => void;
+  presetCheckColor?: string;
+  presetChevronColor?: string;
   styles: AboutStyles;
 }) {
   const { t } = useTranslation();
+  const [focused, setFocused] = useState(false);
   const hasError = Boolean(error);
+  const showTrigger = Boolean(hasPresetTrigger && onTogglePresets);
 
   return (
-    <View style={styles.formField}>
-      <Text style={styles.formFieldLabel}>{t(label)}</Text>
-      <View style={[styles.textFieldCard, hasError && styles.textFieldCardError]}>
-        <View style={styles.textFieldIconWrap}>
-          <Ionicons name={icon} size={17} color={iconColor} style={styles.textFieldIcon} />
-        </View>
+    <View style={[styles.formField, isLast && styles.formFieldLast]}>
+      <View style={styles.fieldLabelRow}>
+        <Text style={styles.formFieldLabel}>{t(label)}</Text>
+        {required ? <Text style={styles.requiredMark}>*</Text> : null}
+      </View>
+      <View
+        style={[
+          styles.textFieldCard,
+          hasError && styles.textFieldCardError,
+          showTrigger && styles.textFieldCardRow,
+          !hasError && (focused || presetsOpen) && styles.textFieldCardFocused,
+        ]}
+      >
         <TextInput
           value={value}
           onChangeText={onChangeText}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           placeholder={t(placeholder)}
           placeholderTextColor={placeholderColor}
+          underlineColorAndroid="transparent"
           keyboardType={keyboardType}
           autoCapitalize={keyboardType === 'email-address' ? 'none' : 'sentences'}
           autoCorrect={keyboardType === 'email-address' ? false : undefined}
-          style={styles.lineInput}
+          style={[styles.lineInput, showTrigger && styles.lineInputFlex]}
         />
+        {showTrigger ? (
+          <FastPressable
+            testID="account-deletion-title-dropdown-toggle"
+            onPress={onTogglePresets}
+            activateOnPressIn={Platform.OS !== 'ios'}
+            hitSlop={8}
+            latencyLabel="about.contact.title.presets.toggle"
+            style={styles.fieldDropdownTrigger}
+            accessibilityRole="button"
+            accessibilityLabel={t('Select Title')}
+            accessibilityState={{ expanded: presetsOpen }}
+          >
+            <Ionicons
+              name={presetsOpen ? 'chevron-up' : 'chevron-down'}
+              size={18}
+              color={presetsOpen ? (presetCheckColor ?? '#2563EB') : (presetChevronColor ?? '#7B7B7B')}
+            />
+          </FastPressable>
+        ) : null}
       </View>
-      {hasError ? <Text style={styles.formFieldError}>{error}</Text> : null}
+      {hasError ? (
+        <View style={styles.errorInlineRow}>
+          <Ionicons name="alert-circle-outline" size={14} color={styles.formFieldError.color} />
+          <Text style={styles.formFieldError}>{error}</Text>
+        </View>
+      ) : null}
     </View>
   );
 }

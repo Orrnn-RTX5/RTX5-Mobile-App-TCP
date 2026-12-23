@@ -272,8 +272,11 @@ test('rapid chart trades use one uncapped MT5-style receipt row per accepted tap
   // rows one by one, and never cuts the list to a fixed size.
   assert.match(
     controllerSource,
-    /if \(existingIndex < 0\) \{\s*return \[\.\.\.snapshot, event\];/,
+    /if \(existingIndex < 0\) \{[\s\S]*?return \[\.\.\.snapshot, event\];/,
   );
+  // Identical repeated failures coalesce into the existing failed row.
+  assert.match(controllerSource, /findDuplicateFailedReceipt/);
+  assert.match(controllerSource, /failureCount/);
 
   assert.match(controllerSource, /const dismissTimers = new Map<number,/);
   assert.match(controllerSource, /removeChartTradeReceipt\(snapshot, queueId\)/);

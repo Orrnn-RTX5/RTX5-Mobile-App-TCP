@@ -47,6 +47,12 @@ import { AppState, Platform } from 'react-native';
 import { APP_DISPLAY_VERSION } from '../config/appDisplayVersion';
 import { serializeStartupError } from './errorSerialization';
 import { redactSensitiveString } from './securityRedaction';
+import {
+  __resetSharedOtaCoordinatorsForTests,
+  runSharedOtaCheck,
+  runSharedOtaReload,
+  waitForForegroundBeforeOtaReload,
+} from './otaReload';
 
 export const OTA_BOOT_WATCHDOG_STORAGE_KEY = 'rtx5.ota.boot_watchdog.v1';
 
@@ -64,7 +70,16 @@ export const OTA_INCOMPLETE_BOOT_THRESHOLD = 2;
 export const OTA_BOOT_WATCH_READ_TIMEOUT_MS = 100;
 
 // Cap `prepareForOtaReload()` quiesce wait during emergency recovery reload.
+// Android gets a longer outer budget because native teardown needs more drain
+// time there; the inner prepare budget is 2400ms on Android and 1400ms else.
 export const OTA_RECOVERY_QUIESCE_TIMEOUT_MS = 1500;
+export const OTA_RECOVERY_QUIESCE_TIMEOUT_MS_ANDROID = 2600;
+
+const resolveOtaRecoveryQuiesceMs = (platformOs: string): number =>
+  platformOs === 'android' ? 2400 : 1400;
+
+const resolveOtaRecoveryQuiesceOuterMs = (platformOs: string): number =>
+  platformOs === 'android' ? OTA_RECOVERY_QUIESCE_TIMEOUT_MS_ANDROID : OTA_RECOVERY_QUIESCE_TIMEOUT_MS;
 
 // Watchdog timeout if native `Updates.reloadAsync()` fails to restart the JS runtime.
 export const OTA_RECOVERY_RELOAD_TIMEOUT_MS = 9000;
@@ -139,7 +154,18 @@ const defaultQuiesceBeforeReload = async (): Promise<void> => {
   try {
     const mod = await import('./otaSessionQuiesce');
     if (typeof mod.prepareForOtaReload === 'function') {
-      await mod.prepareForOtaReload(Math.max(500, OTA_RECOVERY_QUIESCE_TIMEOUT_MS - 100));
+      let platformOs = 'unknown';
+      try {
+        const candidate = deps.platformOs();
+        if (typeof candidate === 'string' && candidate.length > 0) platformOs = candidate;
+      } catch {
+        try {
+          platformOs = Platform.OS;
+        } catch {
+          platformOs = 'unknown';
+        }
+      }
+      await mod.prepareForOtaReload(resolveOtaRecoveryQuiesceMs(platformOs));
     }
   } catch {
     // Never let session quiesce failures block emergency OTA recovery reload.
@@ -630,18 +656,37 @@ export function runOtaRecoveryUpdate(): Promise<void> {
       await raceWithTimeout(clearBootRecord(), 400, undefined);
 
       // Flush in-flight auth/session writes with a strict timeout so wedged storage
-      // cannot block emergency recovery reload.
+      // cannot block emergency recovery reload. Android gets the longer budget.
+      let recoveryPlatformOs = 'unknown';
+      try {
+        const candidate = deps.platformOs();
+        if (typeof candidate === 'string' && candidate.length > 0) recoveryPlatformOs = candidate;
+      } catch {
+        recoveryPlatformOs = 'unknown';
+      }
       await raceWithTimeout(
         deps.quiesceBeforeReload().catch(() => undefined),
-        OTA_RECOVERY_QUIESCE_TIMEOUT_MS,
+        resolveOtaRecoveryQuiesceOuterMs(recoveryPlatformOs),
         undefined,
       );
+
+      // Never reload while backgrounded. Only wait when a real RN AppState
+      // value exists, so pure-Node unit tests without AppState stay clean.
+      let hasRealAppState = false;
+      try {
+        hasRealAppState = typeof AppState?.currentState === 'string';
+      } catch {
+        hasRealAppState = false;
+      }
+      if (hasRealAppState) {
+        await waitForForegroundBeforeOtaReload();
+      }
 
       let reloadStalled = false;
       let stallTimer: ReturnType<typeof setTimeout> | null = null;
       try {
         await Promise.race([
-          deps.updates.reloadAsync(),
+          runSharedOtaReload(() => deps.updates.reloadAsync()),
           new Promise<void>((_, reject) => {
             stallTimer = setTimeout(() => {
               reloadStalled = true;
@@ -678,7 +723,7 @@ export function runOtaRecoveryUpdate(): Promise<void> {
       let lastCheckError: unknown = null;
       for (let attempt = 1; attempt <= OTA_RECOVERY_RETRY_LIMIT; attempt += 1) {
         try {
-          checkResult = await deps.updates.checkForUpdateAsync();
+          checkResult = await runSharedOtaCheck(() => deps.updates.checkForUpdateAsync());
           lastCheckError = null;
           break;
         } catch (error) {
@@ -911,4 +956,11 @@ export function __resetOtaCrashRecoveryForTests(
   bootCrashRecordedThisSession = false;
   bootWatchPromise = null;
   inFlightRecoveryPromise = null;
+  try {
+    if (typeof __resetSharedOtaCoordinatorsForTests === 'function') {
+      __resetSharedOtaCoordinatorsForTests();
+    }
+  } catch {
+    // Shared coordinators are best-effort in minimal test contexts.
+  }
 }

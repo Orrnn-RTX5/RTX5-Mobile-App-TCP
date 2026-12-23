@@ -76,6 +76,8 @@ test('resume restores retained scene touch ownership despite unchanged route cac
   // Extract and evaluate the production `applyNativeVisualRouteNow` function from `FastTabNavigator.tsx`.
   const scene = evaluate(fragment('src/ui/navigation/FastTabNavigator.tsx', 'const applyNativeVisualRouteNow = useCallback', '  const previousFocusedRouteKeyRef') + '\napplyNativeVisualRouteNow;', {
     useCallback: (callback: unknown) => callback, nativeVisualRouteRef: { current: 'quotes' },
+    routesRef: { current: FAST_TAB_ROUTE_NAMES.map(route => ({ name: route, key: `${route}-key` })) },
+    committedRouteKeysRef: { current: new Set(FAST_TAB_ROUTE_NAMES.map(route => `${route}-key`)) },
     layerRefs: { current: layers }, styles: {}, FAST_TAB_ROUTE_NAMES,
   }) as (route: typeof FAST_TAB_ROUTE_NAMES[number], force?: boolean) => void;
 

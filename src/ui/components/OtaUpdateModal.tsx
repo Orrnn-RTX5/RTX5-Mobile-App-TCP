@@ -8,7 +8,8 @@
 //   - Displays update status ("Update available" or "Update failed"), a live
 //     percentage progress bar (`0..100%`) and spinner while downloading or
 //     restarting, a primary "Install latest version" / "Retry install" button,
-//     and a secondary "Later" deferral button when idle.
+//     and a secondary "Cancel" button so traders in active positions can defer
+//     without interruption while the update stages for the next app launch.
 //   - Deliberately uses React Native's built-in `Pressable` rather than
 //     `FastPressable` so the install CTA remains tappable even if app-level
 //     gesture lifecycle state is unhealthy.
@@ -30,6 +31,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   View,
@@ -53,6 +55,18 @@ const OTA_ANDROID_RIPPLE = { color: 'rgba(148, 163, 184, 0.2)', foreground: true
 const OTA_MODAL_SHOW_WATCHDOG_MS = 800;
 const OTA_MODAL_RETRY_INTERVAL_MS = 2500;
 const OTA_MODAL_MAX_RETRIES = 8;
+
+// Detects whether the underlying app theme background is dark so we restore the exact
+// right Android StatusBar icon color when the dark-scrim OTA modal closes.
+const isDarkThemeBackground = (bg: string): boolean => {
+  const hex = bg.trim().replace(/^#/, '');
+  if (hex.length !== 6) return true;
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return true;
+  return (r * 299 + g * 587 + b * 114) / 1000 < 128;
+};
 
 // Props for `OtaUpdateModal` match the `OtaUpdatePromptController` state and action callbacks.
 type OtaUpdateModalProps = OtaUpdatePromptController;
@@ -91,7 +105,7 @@ function OtaUpdateModalContent({
   // Callback to retry downloading after an error.
   onRetry,
 
-  // Callback to dismiss/defer the prompt ("Later").
+  // Callback to cancel/defer the prompt for this session so the update auto-applies on next launch.
   onDismiss,
 
   // Callback notifying the OTA controller when native `<Modal>` presentation actually succeeds.
@@ -145,14 +159,47 @@ function OtaUpdateModalContent({
     return () => clearTimeout(timer);
   }, [visible, modalRetryAttempt, presentationRetryKey]);
 
+  // Keep Android status bar icons light/readable over the full-screen dark translucent scrim,
+  // and restore the underlying theme's barStyle cleanly on unmount.
+  const restoreThemeBarStyle = useCallback(() => {
+    if (Platform.OS !== 'android') return;
+    StatusBar.setBarStyle(isDarkThemeBackground(T.bg) ? 'light-content' : 'dark-content');
+  }, [T.bg]);
+
+  const syncScrimStatusBar = useCallback(() => {
+    if (Platform.OS !== 'android') return;
+    StatusBar.setBarStyle('light-content');
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    syncScrimStatusBar();
+    const timer = setTimeout(syncScrimStatusBar, 80);
+    return () => {
+      clearTimeout(timer);
+      restoreThemeBarStyle();
+    };
+  }, [restoreThemeBarStyle, syncScrimStatusBar]);
+
   // Mark the modal as presented once UIKit/Android fires `onShow`.
   const handleModalShow = useCallback(() => {
     hasShownRef.current = true;
+    syncScrimStatusBar();
+    if (Platform.OS === 'android') {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(syncScrimStatusBar);
+      }
+      setTimeout(syncScrimStatusBar, 80);
+    }
     onModalShown?.();
-  }, [onModalShown]);
+  }, [onModalShown, syncScrimStatusBar]);
 
-  // True while the update bundle is actively downloading or restarting the app (disables dismissal and buttons).
+  // True while the update bundle is actively downloading or restarting the app (disables primary install button).
   const isInstalling = status === 'downloading' || status === 'restarting';
+
+  // Traders can safely tap Cancel (or Android Back) anytime before the native reload itself begins.
+  // Cancelling during download hides the modal immediately while letting the update stage for next launch.
+  const canCancel = status !== 'restarting';
 
   // Show the progress bar and spinner section whenever installation is in progress.
   const showProgress = isInstalling;
@@ -187,8 +234,8 @@ function OtaUpdateModalContent({
       // Render over a translucent dark backdrop so the underlying screen is dimmed.
       transparent
 
-      // Allow Android hardware back button to dismiss the modal only when an install is not actively running.
-      onRequestClose={() => { if (!isInstalling) onDismiss(); }}
+      // Allow Android hardware back button to cancel/defer the modal anytime before native restart begins.
+      onRequestClose={() => { if (canCancel) onDismiss(); }}
 
       // Use instant presentation on iOS to avoid UIKit animated cross-dissolve Modal races
       // (especially with the presentation retry watchdog); keep smooth fade on Android.
@@ -206,6 +253,7 @@ function OtaUpdateModalContent({
           progressPercent={progressPercent}
           errorMessage={errorMessage}
           isInstalling={isInstalling}
+          canCancel={canCancel}
           showProgress={showProgress}
           buttonText={buttonText}
           handlePress={handlePress}
@@ -224,6 +272,7 @@ type OtaUpdateModalBodyProps = {
   progressPercent: number;
   errorMessage?: string | null;
   isInstalling: boolean;
+  canCancel: boolean;
   showProgress: boolean;
   buttonText: string;
   handlePress: () => void;
@@ -238,6 +287,7 @@ function OtaUpdateModalBody({
   progressPercent,
   errorMessage,
   isInstalling,
+  canCancel,
   showProgress,
   buttonText,
   handlePress,
@@ -279,6 +329,13 @@ function OtaUpdateModalBody({
               ? t(errorMessage ?? 'Please check your internet connection and try again.')
               : t('Install the latest version to get the newest app update.')}
           </Text>
+
+          {/* Reassuring next-launch note so traders know cancelling will not interrupt active positions */}
+          {status !== 'error' ? (
+            <Text style={styles.nextLaunchHint}>
+              {t('If you cancel, the update will apply automatically next time you reopen the app.')}
+            </Text>
+          ) : null}
 
           {/* Live download/restart progress bar and spinner shown while `isInstalling` is true */}
           {showProgress ? (
@@ -324,22 +381,22 @@ function OtaUpdateModalBody({
             </Text>
           </Pressable>
 
-          {/* Secondary "Later" dismissal button, hidden once download/installation has started */}
-          {!isInstalling ? (
+          {/* Secondary "Cancel" deferral button, available anytime before native restart begins */}
+          {canCancel ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={t('Later')}
+              accessibilityLabel={t('Cancel')}
               onPress={onDismiss}
               hitSlop={16}
               pressRetentionOffset={OTA_PRESS_RETENTION_OFFSET}
               unstable_pressDelay={0}
               android_ripple={OTA_ANDROID_RIPPLE}
               style={({ pressed }) => [
-                styles.laterButton,
-                pressed ? styles.laterButtonPressed : null,
+                styles.cancelButton,
+                pressed ? styles.cancelButtonPressed : null,
               ]}
             >
-              <Text style={styles.laterText}>{t('Later')}</Text>
+              <Text style={styles.cancelText}>{t('Cancel')}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -393,6 +450,14 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
     color: T.textSub,
     fontSize: FONT_SIZE.base,
     lineHeight: 20,
+  },
+
+  // Subtle helper note explaining automatic next-launch installation when cancelled.
+  nextLaunchHint: {
+    marginTop: 8,
+    color: T.textMuted,
+    fontSize: FONT_SIZE.sm,
+    lineHeight: 18,
   },
 
   // Vertical stack containing the progress header, progress bar track, and spinner.
@@ -460,14 +525,28 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
     opacity: 0.72,
   },
 
-  // Secondary "Later" dismissal button below the primary button.
-  laterButton: { minHeight: 48, marginTop: 8, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
+  // Secondary "Cancel" deferral button below the primary button.
+  cancelButton: {
+    minHeight: 48,
+    marginTop: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: T.border,
+    backgroundColor: T.glass3,
+    paddingHorizontal: 16,
+  },
 
-  // Subtle pressed feedback for the secondary "Later" button.
-  laterButtonPressed: { opacity: 0.72 },
+  // Subtle pressed feedback for the secondary "Cancel" button.
+  cancelButtonPressed: { opacity: 0.72 },
 
-  // Muted text style for the "Later" button.
-  laterText: { color: T.textSub, fontSize: FONT_SIZE.lg },
+  // Clear label style for the "Cancel" button.
+  cancelText: {
+    color: T.text,
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+  },
 
   // Bold white label inside the primary CTA button.
   buttonText: {

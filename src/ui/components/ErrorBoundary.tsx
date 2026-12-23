@@ -39,11 +39,12 @@ import { captureErrorBoundaryException } from '../../services/sentry';
 
 // Import boot crash recorder so startup ErrorBoundary crashes engage Safe Recovery on next launch.
 import { recordOtaBootCrash } from '../../utils/otaCrashRecovery';
+import { runSharedOtaCheck, runSharedOtaReload, waitForForegroundBeforeOtaReload } from '../../utils/otaReload';
 import { FONT_SIZE, FONT_WEIGHT, MAX_FONT_SIZE_MULTIPLIER } from '../theme/typography';
 
 const ERROR_BOUNDARY_PRESS_RETENTION_OFFSET = { top: 20, bottom: 20, left: 20, right: 20 } as const;
 const ERROR_BOUNDARY_ANDROID_RIPPLE = { color: 'rgba(148, 163, 184, 0.2)', foreground: true } as const;
-const OTA_QUIESCE_TIMEOUT_MS = 1_500;
+const OTA_QUIESCE_TIMEOUT_MS = Platform.OS === 'android' ? 2600 : 1500;
 const OTA_RELOAD_TIMEOUT_MS = 9_000;
 
 // Props accepted by `ErrorBoundary` (wraps the application's child component tree).
@@ -106,14 +107,28 @@ export class ErrorBoundary extends Component<Props, State> {
     // automatically on next tap if the user exits before an update is downloaded.
     void recordOtaBootCrash('error-boundary', error);
 
-    // Immediately probe XPrem in the background so if a fixed OTA bundle is already live,
-    // the app downloads and restarts into the fix automatically without waiting for manual taps.
-    this.autoCheckAndApplyOtaFix();
+    // Probe for a fix in the background so a fixed OTA bundle can be downloaded and
+    // applied without waiting for manual taps. On Android, wait a bounded settle
+    // first so an actively unwinding native error finishes unwinding before any
+    // native update check or reload starts.
+    if (Platform.OS === 'android') {
+      if (this.autoCheckDelayTimer !== null) {
+        clearTimeout(this.autoCheckDelayTimer);
+      }
+      this.autoCheckDelayTimer = setTimeout(() => {
+        this.autoCheckDelayTimer = null;
+        this.autoCheckAndApplyOtaFix();
+      }, 1200);
+    } else {
+      this.autoCheckAndApplyOtaFix();
+    }
   }
 
   // Track whether an automatic post-crash OTA check is already running for this error instance.
   private autoCheckInFlight = false;
   private isBoundaryMounted = false;
+  // Android-only post-catch settle timer before the automatic OTA check starts.
+  private autoCheckDelayTimer: ReturnType<typeof setTimeout> | null = null;
 
   public componentDidMount() {
     this.isBoundaryMounted = true;
@@ -121,6 +136,10 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentWillUnmount() {
     this.isBoundaryMounted = false;
+    if (this.autoCheckDelayTimer !== null) {
+      clearTimeout(this.autoCheckDelayTimer);
+      this.autoCheckDelayTimer = null;
+    }
   }
 
   // Shared timeout-protected OTA reload helper used by both automatic post-crash recovery
@@ -131,7 +150,7 @@ export class ErrorBoundary extends Component<Props, State> {
     try {
       await Promise.race([
         import('../../utils/otaSessionQuiesce')
-          .then(({ prepareForOtaReload }) => prepareForOtaReload(1400))
+          .then(({ prepareForOtaReload }) => prepareForOtaReload(Platform.OS === 'android' ? 2400 : 1400))
           .catch(() => undefined),
         new Promise<void>((resolve) => {
           quiesceTimer = setTimeout(resolve, OTA_QUIESCE_TIMEOUT_MS);
@@ -143,10 +162,14 @@ export class ErrorBoundary extends Component<Props, State> {
       }
     }
 
+    // Never reload while backgrounded: native teardown would race the dying
+    // JS runtime. This throws a retryable error when the app stays inactive.
+    await waitForForegroundBeforeOtaReload();
+
     let reloadTimer: ReturnType<typeof setTimeout> | null = null;
     try {
       await Promise.race([
-        Updates.reloadAsync(),
+        runSharedOtaReload(() => Updates.reloadAsync()),
         new Promise<void>((_, reject) => {
           reloadTimer = setTimeout(() => reject(new Error('Reload timed out')), OTA_RELOAD_TIMEOUT_MS);
         }),
@@ -171,17 +194,20 @@ export class ErrorBoundary extends Component<Props, State> {
           if (this.isBoundaryMounted) {
             this.setState({ installStatus: 'working', installError: null });
           }
+          if (!this.isBoundaryMounted) return;
           await this.reloadWithTimeout();
           return;
         }
 
-        const check = await Updates.checkForUpdateAsync();
+        const check = await runSharedOtaCheck(() => Updates.checkForUpdateAsync());
         if (check.isAvailable || check.isRollBackToEmbedded) {
           if (this.isBoundaryMounted) {
             this.setState({ installStatus: 'working', installError: null });
           }
+          if (!this.isBoundaryMounted) return;
           const fetchResult = await Updates.fetchUpdateAsync();
           if (fetchResult.isNew || fetchResult.isRollBackToEmbedded) {
+            if (!this.isBoundaryMounted) return;
             await this.reloadWithTimeout();
             return;
           }
@@ -205,6 +231,10 @@ export class ErrorBoundary extends Component<Props, State> {
 
   // Handler for the "Tap to Reload" button: releases any lingering OTA quiesce gate and remounts children.
   private handleRestart = () => {
+    if (this.autoCheckDelayTimer !== null) {
+      clearTimeout(this.autoCheckDelayTimer);
+      this.autoCheckDelayTimer = null;
+    }
     void import('../../utils/otaSessionQuiesce')
       .then(({ releaseOtaReloadQuiesce }) => releaseOtaReloadQuiesce())
       .catch(() => undefined);
@@ -224,8 +254,9 @@ export class ErrorBoundary extends Component<Props, State> {
    * recovery fallback without needing the modal or a clean remount.
    */
   private handleInstallUpdate = () => {
-    // Ignore taps if OTA updates are unavailable in this environment or an install is already running.
-    if (!canInstallOtaFromBoundary() || this.state.installStatus === 'working') {
+    // Ignore taps if OTA updates are unavailable in this environment, an install is
+    // already running, or an automatic post-crash check is still in flight.
+    if (!canInstallOtaFromBoundary() || this.autoCheckInFlight || this.state.installStatus === 'working') {
       return;
     }
 
@@ -236,7 +267,7 @@ export class ErrorBoundary extends Component<Props, State> {
     void (async () => {
       try {
         // Query the Expo Updates server for a newer bundle or rollback directive.
-        const check = await Updates.checkForUpdateAsync();
+        const check = await runSharedOtaCheck(() => Updates.checkForUpdateAsync());
         if (check.isAvailable || check.isRollBackToEmbedded) {
           // Download the new OTA bundle or rollback package to local storage.
           const fetchResult = await Updates.fetchUpdateAsync();

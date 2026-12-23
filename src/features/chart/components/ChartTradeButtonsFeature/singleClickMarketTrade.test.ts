@@ -22,6 +22,7 @@ import ts from 'typescript';
 import { buildChartMarketOrderPayload, getChartTradeAction } from '../../chartTradeActions';
 import { dispatchChartTradeImmediately } from './chartTradeDispatch';
 import { createMarketOrderIntentId } from '../../../../api/orders/marketOrderInFlight';
+import { safeRouterNavigate } from '../../../../utils/navigation';
 
 // The chart trade handler hook, read as a syntax tree.
 const file = ts.createSourceFile('useTradeHandler.ts', readFileSync(
@@ -57,9 +58,12 @@ function harness(oneClickAccepted: boolean, variant: 'compact' | 'mt5-market', o
     oneClickAccepted, variant, symbol: 'EURUSD', lotSize: 0.01, pointSize: 0.00001,
     comment: '', stopLossPrice: undefined, takeProfitPrice: undefined, protectionDraftId: undefined,
     chartWindowPaneId: 'main', nextChartTradeReceiptId: 1, executionDisabledRef: { current: false },
+    marketClosedRef: { current: false }, marketClosedReasonRef: { current: undefined as string | undefined },
+    getTradingErrorReceiptReason: () => undefined,
     isLiveTradingBlockedByReplay: () => false, REPLAY_TRADING_DISABLED_TOOLTIP: 'Trading is disabled during replay',
     useUserPreferences: { getState: () => state }, resolveSymbolExecutionOwnership: () => true,
     router: { navigate: (route: unknown) => navigation.push(JSON.parse(JSON.stringify(route))) },
+    safeRouterNavigate,
     isSymbolExecutionOwner: undefined, requestOrrnnDemoTradeAuth: () => false, blockInvestorTradeAction: () => false, normalizeSymbol: (value: string) => value,
     getChartTradeAction, createMarketOrderIntentId, resolveTradingLogin: () => 123,
     resolveCurrentQuoteActionAvailability: () => ({ allowed: true, bid: 1.1, ask: 1.1002 }),
@@ -211,12 +215,15 @@ test('web Buy/Sell opens the ticket when OFF and executes directly when ON', () 
       shouldLogTradeDiagnostics: false, tradeTapLockRef: { current: false },
       markTradeIntent() {}, requestOrrnnDemoTradeAuth: () => false,
       useUserPreferences: { getState: () => state }, router: { navigate: (route: unknown) => navigation.push(JSON.parse(JSON.stringify(route))) },
+      safeRouterNavigate,
       getChartTradeAction, buildChartMarketOrderPayload, createMarketOrderIntentId,
       createTradeReceipt: () => ({}),
       getCurrentExecutableQuoteState: () => { quoteReads++; return { quote: { bid: 1.1, ask: 1.1002 } }; },
       resolveChartTradeQuoteAvailability: () => ({ allowed: true }),
       captureActiveBrokerSessionProvenance: () => ({ identity: { accountLogin: '123' } }),
       resolveTradingLogin: () => 123, placeOrder: (order: any) => orders.push(order),
+      marketClosed: false, marketClosedMessage: 'Market is closed for EURUSD.',
+      Alert: { alert: () => {} },
     };
 
     // Load the real web tap handler and tap once.
@@ -260,5 +267,60 @@ test('unaccepted One-Click disclaimer routes chart Buy/Sell to Order Ticket with
     h.press(side);
     assert.equal(h.orders.length, 1);
     assert.equal(h.orders[0].side, side);
+  }
+});
+
+// Rule: when the market is confirmed closed, a tap fires no order and opens
+// no ticket in either One-Click mode; it shows a Market Closed error whose
+// message carries the next opening time from the supplied reason.
+test('market-closed taps are blocked with a clear reason and never submit or navigate', () => {
+  for (const enabled of [true, false]) {
+    for (const side of ['buy', 'sell'] as const) {
+      const reason = 'Market is closed for EURUSD; next opening at Mon 09:00';
+      const h = harness(enabled, 'compact', {
+        marketClosedRef: { current: true },
+        marketClosedReasonRef: { current: reason },
+      });
+      h.press(side);
+      assert.equal(h.orders.length, 0, `${side} must not submit when closed`);
+      assert.deepEqual(h.navigation, [], `${side} must not open the ticket when closed`);
+      assert.equal(h.feedback.length, 1);
+      assert.equal(h.feedback[0].title, 'Market Closed');
+      assert.match(h.feedback[0].message, /next opening at Mon 09:00/);
+      assert.equal(h.feedback[0].side, side);
+    }
+  }
+});
+
+// Rule (web): a market-closed tap shows the Market Closed alert and sends
+// nothing, in either One-Click mode.
+test('web market-closed taps alert Market Closed and never submit or navigate', () => {
+  const webFile = ts.createSourceFile('ChartScreen.web.tsx', readFileSync(
+    'src/features/chart/ChartScreen.web.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  for (const enabled of [false, true]) for (const side of ['buy', 'sell'] as const) {
+    const state = { oneClickAccepted: enabled };
+    const orders: any[] = [], navigation: any[] = [], alerts: any[] = [];
+    const scope = {
+      symbol: 'EURUSD', lotSize: 0.01, isPublicDemoTradePrompt: false,
+      markTradeIntent() {}, requestOrrnnDemoTradeAuth: () => false,
+      useUserPreferences: { getState: () => state }, router: { navigate: (route: unknown) => navigation.push(JSON.parse(JSON.stringify(route))) },
+      safeRouterNavigate,
+      getChartTradeAction, buildChartMarketOrderPayload, createMarketOrderIntentId,
+      createTradeReceipt: () => ({}),
+      getCurrentExecutableQuoteState: () => ({ quote: { bid: 1.1, ask: 1.1002 } }),
+      resolveChartTradeQuoteAvailability: () => ({ allowed: true }),
+      captureActiveBrokerSessionProvenance: () => ({ identity: { accountLogin: '123' } }),
+      resolveTradingLogin: () => 123, placeOrder: (order: any) => orders.push(order),
+      marketClosed: true,
+      marketClosedMessage: 'Market is closed for EURUSD; next opening at Mon 09:00',
+      Alert: { alert: (title: string, message: string) => alerts.push([title, message]) },
+    };
+    const press = runInNewContext(ts.transpileModule(`(${callback('handleTrade', webFile)})`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText, scope);
+    press(side);
+    assert.equal(orders.length, 0, side);
+    assert.deepEqual(navigation, [], side);
+    assert.deepEqual(alerts, [['Market Closed', 'Market is closed for EURUSD; next opening at Mon 09:00']]);
   }
 });

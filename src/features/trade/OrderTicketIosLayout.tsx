@@ -385,6 +385,40 @@ const PriceRow = memo(function PriceRow({
   );
 });
 
+// Computes a conservative minimum viewport height for the iOS formSheet ScrollView body so a
+// Fabric RNSModalScreen / RNSScreenContentWrapper unbounded layout pass can never collapse the
+// ScrollView (flexBasis: 0 + clipsToBounds) to 0pt and render a blank sheet below the header.
+export function resolveIosOrderTicketFormSheetMinScrollHeight({
+  isFormSheet,
+  windowHeight,
+  windowWidth,
+  topInset,
+  bottomInset,
+  headerHeight,
+}: {
+  isFormSheet: boolean;
+  windowHeight: number;
+  windowWidth: number;
+  topInset: number;
+  bottomInset: number;
+  headerHeight: number;
+}): number {
+  if (!isFormSheet || !Number.isFinite(windowHeight) || windowHeight <= 0) {
+    return 0;
+  }
+  const safeTop = Number.isFinite(topInset) && topInset > 0 ? topInset : 0;
+  const safeBottom = Number.isFinite(bottomInset) && bottomInset > 0 ? bottomInset : 0;
+  const safeHeader = Number.isFinite(headerHeight) && headerHeight > 0 ? headerHeight : 72;
+  const isLargeCenteredSheet =
+    Number.isFinite(windowWidth) && windowWidth >= 700 && windowHeight >= 700;
+  const usableHeight = Math.max(windowHeight - safeTop - 16, windowHeight * 0.65);
+  const estimatedSheetHeight = isLargeCenteredSheet
+    ? Math.min(Math.floor(usableHeight * 0.68), 580)
+    : Math.floor(usableHeight * 0.68);
+  const availableBodyHeight = estimatedSheetHeight - safeHeader - safeBottom;
+  return Math.max(0, Math.min(availableBodyHeight, 520));
+}
+
 // The top bar: round back button, symbol with arrow, full name.
 const TicketHeader = memo(function TicketHeader({
   symbol,
@@ -396,6 +430,7 @@ const TicketHeader = memo(function TicketHeader({
   glassActive,
   onBack,
   onOpenSymbolPicker,
+  onHeightChange,
   backLatencyLabel,
   backLabel,
   pickSymbolLabel,
@@ -409,6 +444,7 @@ const TicketHeader = memo(function TicketHeader({
   glassActive: boolean;
   onBack: () => void;
   onOpenSymbolPicker?: () => void;
+  onHeightChange?: (height: number) => void;
   backLatencyLabel: string;
   backLabel: string;
   pickSymbolLabel: string;
@@ -418,7 +454,20 @@ const TicketHeader = memo(function TicketHeader({
   const headerPaddingTop = isFormSheet && Platform.OS === 'ios' ? 14 : topInset + 6;
 
   return (
-    <View style={[styles.header, { paddingTop: headerPaddingTop, borderBottomColor: colors.line }]}>
+    <View
+      collapsable={false}
+      onLayout={
+        onHeightChange
+          ? ({ nativeEvent }) => {
+              const nextHeight = Math.round(nativeEvent.layout.height);
+              if (nextHeight > 0) {
+                onHeightChange(nextHeight);
+              }
+            }
+          : undefined
+      }
+      style={[styles.header, { paddingTop: headerPaddingTop, borderBottomColor: colors.line }]}
+    >
       <FastPressable
         onPress={onBack}
         activateOnPressIn
@@ -475,6 +524,7 @@ export type OrderTicketIosLayoutProps = Readonly<{
   isDark: boolean;
   t: (text: string) => string;
   topInset: number;
+  bottomInset?: number;
   isFormSheet?: boolean;
 
   // Top bar.
@@ -610,17 +660,38 @@ export const OrderTicketIosLayout = memo(function OrderTicketIosLayout(props: Or
     protectionLocked, priceDecimals, priceStep, roundPrice,
   } = props;
   const isActive = props.active ?? true;
+  const isFormSheet = props.isFormSheet ?? Platform.OS === 'ios';
   const rawDims = typeof useWindowDimensions === 'function' ? useWindowDimensions() : undefined;
   const measuredWindowWidth =
     typeof rawDims?.width === 'number' && Number.isFinite(rawDims.width) && rawDims.width > 0
       ? rawDims.width
+      : 0;
+  const measuredWindowHeight =
+    typeof rawDims?.height === 'number' && Number.isFinite(rawDims.height) && rawDims.height > 0
+      ? rawDims.height
       : 0;
   const effectiveFontScale =
     typeof rawDims?.fontScale === 'number' && Number.isFinite(rawDims.fontScale) && rawDims.fontScale > 0
       ? Math.max(1, rawDims.fontScale)
       : 1;
   const [layoutWidth, setLayoutWidth] = useState(0);
+  const [headerHeight, setHeaderHeight] = useState(72);
+  const handleHeaderHeightChange = useCallback((nextHeight: number) => {
+    setHeaderHeight((current) => (current === nextHeight ? current : nextHeight));
+  }, []);
   const availableWidth = layoutWidth > 0 ? layoutWidth : measuredWindowWidth;
+  const formSheetMinScrollHeight = useMemo(
+    () =>
+      resolveIosOrderTicketFormSheetMinScrollHeight({
+        isFormSheet: isFormSheet && Platform.OS === 'ios',
+        windowHeight: measuredWindowHeight,
+        windowWidth: availableWidth,
+        topInset: props.topInset,
+        bottomInset: props.bottomInset ?? 0,
+        headerHeight,
+      }),
+    [availableWidth, headerHeight, isFormSheet, measuredWindowHeight, props.bottomInset, props.topInset],
+  );
   const compactPrice = availableWidth > 0 && availableWidth < Math.round(335 * effectiveFontScale);
   const compactVolume = availableWidth > 0 && availableWidth < Math.round(295 * effectiveFontScale);
 
@@ -741,6 +812,8 @@ export const OrderTicketIosLayout = memo(function OrderTicketIosLayout(props: Or
   const notSet = t('not set');
   const sellDisabled = props.isSideDisabled(TRADE_SIDE.sell);
   const buyDisabled = props.isSideDisabled(TRADE_SIDE.buy);
+  const sellBusy = props.isSideBusy(TRADE_SIDE.sell);
+  const buyBusy = props.isSideBusy(TRADE_SIDE.buy);
 
   const handleStepPendingPrice = useCallback(
     (direction: -1 | 1) => stepPrice(props.pendingPrice, direction, props.onPendingPriceChange),
@@ -766,13 +839,14 @@ export const OrderTicketIosLayout = memo(function OrderTicketIosLayout(props: Or
       <TicketHeader
         symbol={symbol}
         topInset={props.topInset}
-        isFormSheet={props.isFormSheet ?? Platform.OS === 'ios'}
+        isFormSheet={isFormSheet}
         colors={colors}
         T={T}
         isDark={isDark}
         glassActive
         onBack={props.onBack}
         onOpenSymbolPicker={props.onOpenSymbolPicker}
+        onHeightChange={handleHeaderHeightChange}
         backLatencyLabel="orderTicket.back"
         backLabel={t('Back')}
         pickSymbolLabel={t('Select Symbol')}
@@ -782,7 +856,10 @@ export const OrderTicketIosLayout = memo(function OrderTicketIosLayout(props: Or
           while the keyboard is open. */}
       <ScrollView
         canCancelContentTouches={Platform.OS === 'ios'}
-        style={styles.scroll}
+        style={[
+          styles.scroll,
+          formSheetMinScrollHeight > 0 && { minHeight: formSheetMinScrollHeight },
+        ]}
         contentContainerStyle={styles.scrollContent}
         onLayout={({ nativeEvent }) => {
           const nextWidth = Math.round(nativeEvent.layout.width);
@@ -833,7 +910,7 @@ export const OrderTicketIosLayout = memo(function OrderTicketIosLayout(props: Or
           />
           <View style={[styles.hairline, { backgroundColor: colors.line }]} />
 
-          {props.executionModeLabel ? (
+          {!isPending && props.executionModeLabel ? (
             <>
               <View style={styles.row} testID="order-ticket-ios-execution-mode">
                 <Text style={[styles.rowLabel, { color: colors.text }]}>{t('Execution')}</Text>
@@ -1240,15 +1317,25 @@ export const OrderTicketIosLayout = memo(function OrderTicketIosLayout(props: Or
                 disabled={sellDisabled}
                 accessibilityRole="button"
                 accessibilityLabel="SELL"
-                accessibilityState={{ disabled: sellDisabled, busy: props.isSideBusy(TRADE_SIDE.sell) }}
+                accessibilityState={{ disabled: sellDisabled, busy: sellBusy }}
                 testID="order-ticket-sell-market-button"
                 style={[
                   styles.actionButton,
                   { backgroundColor: colors.sell },
+                  sellBusy && styles.actionButtonBusy,
                   props.tradeUnavailable && styles.actionButtonDisabled,
                 ]}
               >
                 <Text style={styles.actionText}>{t('Sell')}</Text>
+                {sellBusy ? (
+                  <ActivityIndicator
+                    size="small"
+                    color="#FFFFFF"
+                    pointerEvents="none"
+                    style={styles.actionBusySpinner}
+                    testID="order-ticket-sell-busy-indicator"
+                  />
+                ) : null}
               </FastPressable>
 
               <FastPressable
@@ -1260,15 +1347,25 @@ export const OrderTicketIosLayout = memo(function OrderTicketIosLayout(props: Or
                 disabled={buyDisabled}
                 accessibilityRole="button"
                 accessibilityLabel="BUY"
-                accessibilityState={{ disabled: buyDisabled, busy: props.isSideBusy(TRADE_SIDE.buy) }}
+                accessibilityState={{ disabled: buyDisabled, busy: buyBusy }}
                 testID="order-ticket-buy-market-button"
                 style={[
                   styles.actionButton,
                   { backgroundColor: colors.buy },
+                  buyBusy && styles.actionButtonBusy,
                   props.tradeUnavailable && styles.actionButtonDisabled,
                 ]}
               >
                 <Text style={styles.actionText}>{t('Buy')}</Text>
+                {buyBusy ? (
+                  <ActivityIndicator
+                    size="small"
+                    color="#FFFFFF"
+                    pointerEvents="none"
+                    style={styles.actionBusySpinner}
+                    testID="order-ticket-buy-busy-indicator"
+                  />
+                ) : null}
               </FastPressable>
             </>
           )}
@@ -1336,7 +1433,7 @@ export function OrderTicketIosLaunchPreview({
       <TicketHeader
         symbol={symbol}
         topInset={topInset}
-        isFormSheet={false}
+        isFormSheet={Platform.OS === 'ios'}
         colors={colors}
         T={T}
         isDark={isDark}
@@ -1488,6 +1585,7 @@ const styles = StyleSheet.create({
   // The scrolling body.
   scroll: {
     flex: 1,
+    width: '100%',
   },
 
   scrollContent: {
@@ -1717,6 +1815,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 8,
+  },
+
+  // Zero-layout-shift per-side visual cue while an order is in flight (keeps
+  // repeat taps enabled and Sell/Buy labels centered without dimming).
+  actionButtonBusy: {
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.72)',
+  },
+
+  actionBusySpinner: {
+    position: 'absolute',
+    right: 12,
   },
 
   // Same dim as the Android screen uses when trading is blocked.

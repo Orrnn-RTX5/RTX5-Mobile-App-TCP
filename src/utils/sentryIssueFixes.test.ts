@@ -69,9 +69,18 @@ import {
   __resetConnectionLatencyForTests,
   abortInFlightGatewayLatencyProbe,
   GATEWAY_RESUME_PROBE_STAGGER_MS,
+  isAppStateSuspendedForLatencyProbe,
+  isLatencyProbeLifecycleSuspended,
   probeGatewayLatencyOnce,
   subscribeConnectionLatency,
 } from '../state/connectionLatency';
+import {
+  __resetMemoryPressureForTests,
+  dispatchMemoryPressureTrim,
+  MEMORY_WARNING_TRIM_COOLDOWN_MS,
+  registerMemoryPressureListener,
+  resetMemoryPressureCooldownForTest,
+} from './memoryPressure';
 import {
   __clearSuperAdminBrokerLogoCacheForTests,
   abortInFlightSuperAdminLogoFetches,
@@ -453,7 +462,7 @@ test('RTX5-MOBILE-6 & RTX5-MOBILE-3: native iOS loader, Go mobile bridge, AppPro
 
   // ErrorBoundary & otaCrashRecovery must bound quiesce budget and always release quiesce on reload failure/dismissal.
   const errorBoundarySource = readSource('src/ui/components/ErrorBoundary.tsx');
-  assert.match(errorBoundarySource, /prepareForOtaReload\(1400\)/);
+  assert.match(errorBoundarySource, /prepareForOtaReload\(Platform\.OS === 'android' \? 2400 : 1400\)/);
   assert.ok(
     (errorBoundarySource.match(/releaseOtaReloadQuiesce\(\)/g) ?? []).length >= 4,
     'ErrorBoundary must release OTA reload quiesce across auto-fix catch, handleRestart, inner fallback catch, and outer catch',
@@ -1197,7 +1206,7 @@ test('iOS background SIGPIPE / JSC::PreciseAllocation::lastChanceToFinalize: Web
   assert.match(depthSource, /closeDepthSocket\(false\)/);
   assert.match(
     tradeSoundHost,
-    /if \(reason === 'memoryWarning'\) \{[\s\S]*?pendingProcessRecoveryRef\.current = false;[\s\S]*?if \(AppState\.currentState !== 'active'\) \{\s*if \(mountedRef\.current\) \{\s*pendingIdleUnmountRef\.current = true;\s*\}\s*return;\s*\}/,
+    /if \(reason === 'memoryWarning'\) \{[\s\S]*?pendingProcessRecoveryRef\.current = false;[\s\S]*?if \(AppState\.currentState !== 'active'\) \{\s*if \(Platform\.OS === 'android'\) \{[\s\S]*?androidAudioStaleRef\.current = true;\s*return;\s*\}\s*if \(mountedRef\.current\) \{\s*pendingIdleUnmountRef\.current = true;\s*\}\s*return;\s*\}[\s\S]*?if \(Platform\.OS === 'android'\) \{\s*silenceAndroidAudioWebView\(\);\s*androidAudioStaleRef\.current = true;\s*return;\s*\}/,
   );
   const candlesSocket = readSource('src/domain/candles/ws/candlesSocket/CandlesWebSocketService.ts');
   assert.match(candlesSocket, /private send\(payload: unknown\): void \{\s*if \(this\.isSuspended \|\| AppState\.currentState === 'background'\)/);
@@ -1258,11 +1267,39 @@ test('Android glDeleteTextures SIGSEGV (#7905666263) & ReadableNativeMap.importK
     );
   }
 
-  // 2. Native MainActivity.setWebViewsPaused guards against detached WebViews before onPause/onResume.
+  // 2. Native MainActivity V3 lifecycle: the v3 marker replaces v1/v2 blocks
+  //    in place, attached WebViews are collected into a WeakReference cache on
+  //    resume, and onPause pauses only that cache (never a decorView walk).
   const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  assert.match(bridgePlugin, /const WEBVIEW_LIFECYCLE_V3_MARKER = 'rtx5-webview-lifecycle-v3';/);
+  assert.match(bridgePlugin, /if \(contents\.includes\(WEBVIEW_LIFECYCLE_V3_MARKER\)\)/);
+  assert.match(bridgePlugin, /v1 and v2 blocks are stripped below and replaced with v3 in place/);
   assert.match(
     bridgePlugin,
-    /if \(root is android\.webkit\.WebView\) \{\s*if \(!root\.isAttachedToWindow\) return/,
+    /private val rtx5CachedWebViews = java\.util\.ArrayList<java\.lang\.ref\.WeakReference<android\.webkit\.WebView>>\(4\)/,
+  );
+  assert.match(
+    bridgePlugin,
+    /if \(root is android\.webkit\.WebView\) \{\s*if \(root\.isAttachedToWindow\) \{\s*out\.add\(java\.lang\.ref\.WeakReference\(root\)\)/,
+  );
+  assert.match(
+    bridgePlugin,
+    /private fun setCachedWebViewsPaused\(paused: Boolean\) \{[\s\S]{0,600}if \(webView == null \|\| !webView\.isAttachedToWindow\) \{[\s\S]{0,200}rtx5CachedWebViews\.removeAt\(i\)/,
+  );
+  assert.match(
+    bridgePlugin,
+    /override fun onResume\(\) \{[\s\S]{0,300}collectAttachedWebViews\(window\?\.decorView, rtx5CachedWebViews\)[\s\S]{0,200}setCachedWebViewsPaused\(false\)/,
+  );
+  const onPauseIdx = bridgePlugin.indexOf('override fun onPause() {');
+  assert.ok(onPauseIdx > 0, 'V3 MainActivity onPause must exist');
+  const onPauseEnd = bridgePlugin.indexOf('override fun onResume() {', onPauseIdx);
+  assert.ok(onPauseEnd > onPauseIdx, 'V3 MainActivity onResume must follow onPause');
+  const onPauseSlice = bridgePlugin.slice(onPauseIdx, onPauseEnd);
+  assert.match(onPauseSlice, /setCachedWebViewsPaused\(true\)/);
+  assert.doesNotMatch(
+    onPauseSlice,
+    /collectAttachedWebViews|getChildAt|decorView/,
+    'onPause must pause only the cached WeakReference WebViews with zero recursive decorView traversal',
   );
 
   // 3. Sentry context sanitization strips null/undefined/NaN entries before crossing JNI ReadableNativeMap.
@@ -1433,15 +1470,30 @@ test('RTX5-MOBILE-1: production sources forbid PushNotificationIOS, new NativeEv
 });
 
 test('Android 12 ScrollCaptureSearchResults.getTopResult NPE (#7905924084): MainActivity/MainApplication/decor views and every WebView exclude ScrollCapture on API 31-32, hidden audio host stays at origin', () => {
-  // 1. Expo plugin defines the v2 lifecycle marker, upgrades legacy generated
-  //    MainActivity files by stripping the old lifecycle block, and injects
-  //    the ScrollCapture exclusion in both onCreate and onWindowFocusChanged.
+  // 1. Expo plugin defines the v3 lifecycle marker, upgrades legacy v1/v2
+  //    generated MainActivity files by stripping the old lifecycle block, and
+  //    injects the ScrollCapture exclusion in both onCreate and onWindowFocusChanged.
   const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
-  assert.match(bridgePlugin, /const WEBVIEW_LIFECYCLE_V2_MARKER = 'rtx5-webview-lifecycle-v2';/);
+  assert.match(bridgePlugin, /const WEBVIEW_LIFECYCLE_V3_MARKER = 'rtx5-webview-lifecycle-v3';/);
   assert.match(bridgePlugin, /const BRIDGE_ANDROID_V6_MARKER = 'rtx5-binary-tcp-bridge-v6';/);
-  assert.match(bridgePlugin, /if \(contents\.includes\(WEBVIEW_LIFECYCLE_V2_MARKER\)\)/);
+  assert.match(bridgePlugin, /if \(contents\.includes\(WEBVIEW_LIFECYCLE_V3_MARKER\)\)/);
+  assert.match(bridgePlugin, /v1 and v2 blocks are stripped below and replaced with v3 in place/);
   assert.match(bridgePlugin, /if \(contents\.includes\(WEBVIEW_LIFECYCLE_MARKER\)\) \{[\s\S]{0,260}contents\.slice\(0, legacyMarkerIdx\)/);
   assert.match(bridgePlugin, /contents\.indexOf\('\/\/ ' \+ WEBVIEW_LIFECYCLE_MARKER\)/);
+  assert.match(bridgePlugin, /private val rtx5CachedWebViews = java\.util\.ArrayList<java\.lang\.ref\.WeakReference<android\.webkit\.WebView>>\(4\)/);
+  assert.match(bridgePlugin, /if \(root is android\.webkit\.WebView\) \{\s*if \(root\.isAttachedToWindow\) \{/);
+  assert.match(bridgePlugin, /if \(webView == null \|\| !webView\.isAttachedToWindow\) \{/);
+  const lifecycleOnPauseIdx = bridgePlugin.indexOf('override fun onPause() {');
+  assert.ok(lifecycleOnPauseIdx > 0, 'V3 lifecycle onPause must exist');
+  const lifecycleOnPauseEnd = bridgePlugin.indexOf('override fun onResume() {', lifecycleOnPauseIdx);
+  assert.ok(lifecycleOnPauseEnd > lifecycleOnPauseIdx, 'V3 lifecycle onResume must follow onPause');
+  const lifecycleOnPauseSlice = bridgePlugin.slice(lifecycleOnPauseIdx, lifecycleOnPauseEnd);
+  assert.match(lifecycleOnPauseSlice, /setCachedWebViewsPaused\(true\)/);
+  assert.doesNotMatch(
+    lifecycleOnPauseSlice,
+    /collectAttachedWebViews|getChildAt|decorView/,
+    'V3 onPause must use rtx5CachedWebViews with zero recursive decorView traversal',
+  );
   assert.match(bridgePlugin, /super\.onCreate\(null\)[\s\S]{0,160}applyAndroid12ScrollCaptureExclusion\(window\?\.decorView\)/);
   assert.match(bridgePlugin, /override fun onWindowFocusChanged\(hasFocus: Boolean\) \{[\s\S]{0,260}applyAndroid12ScrollCaptureExclusion\(window\?\.decorView\)/);
   assert.match(bridgePlugin, /private fun applyAndroid12ScrollCaptureExclusion\(view: android\.view\.View\?\) \{/);
@@ -1467,12 +1519,26 @@ test('Android 12 ScrollCaptureSearchResults.getTopResult NPE (#7905924084): Main
   assert.match(bridgePlugin, /reactContext\.removeExtraWindowEventListener\(extraWindowListener\)/);
 
   // 4. When the generated local MainActivity.kt is present on disk, it must be
-  //    synced to the same v2 lifecycle (no stale legacy generated file).
+  //    synced to the same v3 lifecycle (no stale legacy generated file).
   const mainActivityPath = 'android/app/src/main/java/com/rtx5/app/MainActivity.kt';
   if (existsSync(resolve(process.cwd(), mainActivityPath))) {
     const mainActivity = readSource(mainActivityPath);
-    assert.match(mainActivity, /rtx5-webview-lifecycle-v2/);
-    assert.match(mainActivity, /if \(!root\.isAttachedToWindow\) return/);
+    assert.match(mainActivity, /rtx5-webview-lifecycle-v3/);
+    assert.match(mainActivity, /private val rtx5CachedWebViews = java\.util\.ArrayList<java\.lang\.ref\.WeakReference<android\.webkit\.WebView>>\(4\)/);
+    assert.match(mainActivity, /if \(root is android\.webkit\.WebView\) \{\s*if \(root\.isAttachedToWindow\) \{/);
+    assert.match(mainActivity, /if \(webView == null \|\| !webView\.isAttachedToWindow\) \{/);
+    assert.match(mainActivity, /collectAttachedWebViews\(window\?\.decorView, rtx5CachedWebViews\)/);
+    const generatedOnPauseIdx = mainActivity.indexOf('override fun onPause() {');
+    assert.ok(generatedOnPauseIdx > 0, 'Generated MainActivity V3 onPause must exist');
+    const generatedOnPauseEnd = mainActivity.indexOf('override fun onResume() {', generatedOnPauseIdx);
+    assert.ok(generatedOnPauseEnd > generatedOnPauseIdx, 'Generated MainActivity onResume must follow onPause');
+    const generatedOnPauseSlice = mainActivity.slice(generatedOnPauseIdx, generatedOnPauseEnd);
+    assert.match(generatedOnPauseSlice, /setCachedWebViewsPaused\(true\)/);
+    assert.doesNotMatch(
+      generatedOnPauseSlice,
+      /collectAttachedWebViews|getChildAt|decorView/,
+      'Generated MainActivity onPause must pause cached WebViews with zero recursive decorView traversal',
+    );
     assert.match(mainActivity, /applyAndroid12ScrollCaptureExclusion\(window\?\.decorView\)/);
   }
 
@@ -1654,4 +1720,134 @@ test('Universal fix guarantee (#7905924084, #7906011804, #7905666263, #790211793
       `${relPath} must apply universally and never hardcode a specific device model, chipset, or OS build`,
     );
   }
+});
+
+test('Sentry #7881172415: connectionLatency re-checks lifecycle suspension inside tryFetchStatus, before the external fallback leg, and aborts in-flight probes on suspension', async (t) => {
+  const latencySource = readSource('src/state/connectionLatency.ts');
+
+  // Shared guard helper exists and combines every suspension signal.
+  assert.match(latencySource, /export function isLatencyProbeLifecycleSuspended\(\)/);
+  assert.match(latencySource, /export function isAppStateSuspendedForLatencyProbe\(\)/);
+  assert.match(
+    latencySource,
+    /AppState\?\.currentState === 'background' \|\| \(Platform\.OS === 'ios' && AppState\?\.currentState === 'inactive'\)/,
+  );
+
+  // The probe entry gate consults the shared guard first.
+  const probeStart = latencySource.indexOf('export function probeGatewayLatencyOnce');
+  assert.ok(probeStart >= 0, 'probeGatewayLatencyOnce must exist');
+  assert.match(latencySource.slice(probeStart, probeStart + 800), /isLatencyProbeLifecycleSuspended\(\)/);
+
+  // tryFetchStatus re-checks suspension before its first fetch call.
+  const tryStart = latencySource.indexOf('const tryFetchStatus = async');
+  assert.ok(tryStart >= 0, 'tryFetchStatus must exist');
+  const trySlice = latencySource.slice(tryStart, tryStart + 600);
+  const tryGuardIdx = trySlice.indexOf('isLatencyProbeLifecycleSuspended()');
+  assert.ok(
+    tryGuardIdx >= 0 && tryGuardIdx < trySlice.indexOf('fetchWithTimeout('),
+    'tryFetchStatus must re-check lifecycle suspension before launching its request',
+  );
+
+  // After the primary leg finishes, suspension is re-checked before the
+  // fallback leg (the external webterminal leg, or the local bridge leg on a
+  // cold start with no broker session) is launched.
+  const primaryIdx = latencySource.indexOf('let parsed = await tryFetchStatus(statusUrl);');
+  const fallbackGuardIdx = latencySource.indexOf('isLatencyProbeLifecycleSuspended()', primaryIdx);
+  const fallbackFetchIdx = latencySource.indexOf('await tryFetchStatus(fallbackStatusUrl)', primaryIdx);
+  assert.ok(
+    primaryIdx > 0 && fallbackGuardIdx > primaryIdx && fallbackFetchIdx > fallbackGuardIdx,
+    'fallback leg must re-check lifecycle suspension after the primary probe and before tryFetchStatus(fallbackStatusUrl)',
+  );
+
+  // The timed-fetch lifecycle listener aborts the in-flight probe controller
+  // the moment suspension engages.
+  const listenerIdx = latencySource.indexOf('subscribeTimedFetchLifecycle(() => {');
+  assert.ok(listenerIdx >= 0, 'connectionLatency must subscribe to timed-fetch lifecycle changes');
+  assert.match(latencySource.slice(listenerIdx, listenerIdx + 400), /probeAbortController\?\.abort\(\)/);
+
+  // Startup contracts: AppProviders gates iOS inactive on cold launch and the
+  // startup prewarm raw fetch checks the native AppState directly.
+  const appProviders = readSource('src/state/providers/AppProviders.tsx');
+  assert.match(
+    appProviders,
+    /const initiallySuspended = initialState === 'background' \|\| \(Platform\.OS === 'ios' && initialState === 'inactive'\);/,
+  );
+  const startupSource = readSource('src/utils/startupIoPrewarm.ts');
+  assert.match(startupSource, /AppState\?\.currentState === 'background'/);
+  assert.match(startupSource, /Platform\.OS === 'ios' && AppState\?\.currentState === 'inactive'/);
+
+  // Runtime: an undefined AppState (Node) is tolerated as not suspended, while
+  // the timed-fetch background flag engages the shared guard.
+  const originalFetch = globalThis.fetch;
+  const fetchedUrls: string[] = [];
+  setTimedFetchBackgroundSuspended(false);
+  setTimedFetchOtaReloadQuiesced(false);
+  __resetConnectionLatencyForTests();
+  assert.equal(isAppStateSuspendedForLatencyProbe(), false, 'missing AppState in Node must not suspend probes');
+  assert.equal(isLatencyProbeLifecycleSuspended(), false, 'foreground baseline must not be suspended');
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    fetchedUrls.push(String(input));
+    // Suspension engages while the primary (external) leg is in flight.
+    setTimedFetchBackgroundSuspended(true);
+    return new Response(JSON.stringify({ connected: false }), { status: 200 });
+  }) as typeof fetch;
+
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    setTimedFetchBackgroundSuspended(false);
+    setTimedFetchOtaReloadQuiesced(false);
+    __resetConnectionLatencyForTests();
+  });
+
+  // Already-suspended entry: no leg may launch at all (cold-start path included).
+  setTimedFetchBackgroundSuspended(true);
+  assert.equal(isLatencyProbeLifecycleSuspended(), true);
+  await probeGatewayLatencyOnce();
+  assert.equal(fetchedUrls.length, 0, 'suspended cold-start probe must not touch native fetch');
+  setTimedFetchBackgroundSuspended(false);
+
+  // Race: suspension engages during the primary external leg. The fallback
+  // leg must never launch after the primary probe resolves.
+  await probeGatewayLatencyOnce();
+  assert.equal(fetchedUrls.length, 1, 'fallback leg must not launch after suspension engaged mid-probe');
+  assert.match(fetchedUrls[0], /webterminal\.orrnn\.com\/api\/tcp-client\/status/);
+});
+
+test('Sentry #7909489898: memoryPressure coalesces rapid memoryWarning trims within the cooldown window', () => {
+  assert.equal(MEMORY_WARNING_TRIM_COOLDOWN_MS, 4_000);
+  __resetMemoryPressureForTests();
+  const seen: string[] = [];
+  const unsubscribe = registerMemoryPressureListener((reason) => {
+    seen.push(reason);
+  });
+  try {
+    // First warning runs synchronously; the immediate repeat is coalesced so
+    // dozens of listeners cannot stack into one blocking JS turn.
+    dispatchMemoryPressureTrim('memoryWarning');
+    dispatchMemoryPressureTrim('memoryWarning');
+    assert.deepEqual(seen, ['memoryWarning'], 'rapid repeat memoryWarning trims must coalesce within the cooldown');
+
+    // Explicit force still runs a fresh pass right away (and re-arms the window).
+    dispatchMemoryPressureTrim('memoryWarning', { force: true });
+    assert.deepEqual(seen, ['memoryWarning', 'memoryWarning']);
+    dispatchMemoryPressureTrim('memoryWarning');
+    assert.deepEqual(seen, ['memoryWarning', 'memoryWarning'], 'forced pass must re-arm the cooldown window');
+
+    // The test reset helper clears the cooldown clock without waiting it out.
+    resetMemoryPressureCooldownForTest();
+    dispatchMemoryPressureTrim('memoryWarning');
+    assert.deepEqual(seen, ['memoryWarning', 'memoryWarning', 'memoryWarning']);
+
+    // Other reasons keep their existing immediate/coalesced behavior.
+    dispatchMemoryPressureTrim('manual');
+    assert.equal(seen[seen.length - 1], 'manual');
+  } finally {
+    unsubscribe();
+    __resetMemoryPressureForTests();
+  }
+
+  const memorySource = readSource('src/utils/memoryPressure.ts');
+  assert.match(memorySource, /MEMORY_WARNING_TRIM_COOLDOWN_MS = 4_000/);
+  assert.match(memorySource, /lastMemoryWarningTrimAtMs/);
 });

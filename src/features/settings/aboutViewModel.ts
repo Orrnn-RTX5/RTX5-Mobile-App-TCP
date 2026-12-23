@@ -108,6 +108,51 @@ export const ABOUT_ACTIONS: AboutAction[] = [
   },
 ];
 
+export type AccountDeletionTitlePreset = Readonly<{
+  title: string;
+  subtitle: string;
+}>;
+
+// Valid subject presets for the Request Account Deletion Title sheet.
+export const ACCOUNT_DELETION_TITLE_OPTIONS: readonly AccountDeletionTitlePreset[] = [
+  {
+    title: 'Account deletion request',
+    subtitle: 'Delete my RTX5 app account and profile data.',
+  },
+  {
+    title: 'Delete my trading account and personal data',
+    subtitle: 'Remove both my trading account and personal details.',
+  },
+  {
+    title: 'Delete my demo trading account',
+    subtitle: 'Remove a practice demo account I no longer use.',
+  },
+  {
+    title: 'Close account and remove saved data',
+    subtitle: 'Close my account and clear stored contact information.',
+  },
+  {
+    title: 'Permanent personal data erasure request',
+    subtitle: 'Erase all eligible personal records under privacy rules.',
+  },
+  {
+    title: 'Delete duplicate or unused account',
+    subtitle: 'Remove an extra or inactive account linked to my email.',
+  },
+  {
+    title: 'Withdraw consent and delete account',
+    subtitle: 'Revoke personal data consent and close my account.',
+  },
+  {
+    title: 'Confirm account and data deletion',
+    subtitle: 'Request confirmation that my account data was deleted.',
+  },
+];
+
+// Flat title list kept for quick checks and tests.
+export const ACCOUNT_DELETION_TITLE_PRESETS: readonly string[] =
+  ACCOUNT_DELETION_TITLE_OPTIONS.map((option) => option.title);
+
 // Selectable support categories offered when contacting the developer team.
 export const ABOUT_CONTACT_CATEGORIES: AboutContactCategory[] = [
   {

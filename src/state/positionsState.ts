@@ -2542,7 +2542,7 @@ readSlTpMonitorModule()?.registerSlTpReconcileRuntime({
 // or backgrounding while leaving every currently open position intact.
 registerMemoryPressureListener((reason) => {
   pruneExpiredPositionGuards();
-  const isTradeClose = (reason as string) === 'tradeClose';
+  const isTradeClose = (reason as string) === 'tradeClose' || (reason as string) === 'tradeBurst';
   const maxRecentClosed = reason === 'memoryWarning' || reason === 'manual' ? 30 : isTradeClose ? 60 : 80;
   usePositionsState.setState((state) => {
     const openIds = new Set(state.positions.map((pos) => String(pos.id)));

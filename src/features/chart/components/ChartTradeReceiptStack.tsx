@@ -425,12 +425,13 @@ export const ChartTradeReceiptStack = React.memo(({
                 onLayout={handleListLayout}
                 style={{ width: listWidth, height: listHeight, maxHeight: '100%', flexGrow: 0 }}
 
-                // Keep baseline initial render lean (8 cells) while synchronously expanding on bursts so
-                // every newly tapped popup renders immediately without batching delay.
-                initialNumToRender={Math.max(8, receipts.length)}
-                maxToRenderPerBatch={Math.max(8, receipts.length)}
+                // Keep baseline initial render lean (8 cells), expand synchronously up to 40 cells
+                // for rapid tap bursts with zero batching delay, and cap above 40 with a tighter
+                // windowSize (3 vs 7) so 100-trade bursts stay virtualized without mounting 100 cards.
+                initialNumToRender={Math.min(40, Math.max(8, receipts.length))}
+                maxToRenderPerBatch={Math.min(40, Math.max(8, receipts.length))}
                 updateCellsBatchingPeriod={0}
-                windowSize={7}
+                windowSize={3}
                 removeClippedSubviews={false}
 
                 // Allow scrolling, and show the scroll bar, only when the cards do not all fit.

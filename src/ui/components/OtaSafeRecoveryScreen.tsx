@@ -145,10 +145,11 @@ export function OtaSafeRecoveryScreen() {
     };
   }, []);
 
+  const isRestarting = recovery.phase === 'restarting';
   const isBusy =
     recovery.phase === 'checking' ||
     recovery.phase === 'downloading' ||
-    recovery.phase === 'restarting';
+    isRestarting;
 
   const headline =
     recovery.phase === 'downloading'
@@ -240,17 +241,17 @@ export function OtaSafeRecoveryScreen() {
 
           <Pressable
             accessibilityRole="button"
-            accessibilityState={{ disabled: isBusy }}
-            disabled={isBusy}
+            accessibilityState={{ disabled: isRestarting }}
+            disabled={isRestarting}
             hitSlop={16}
             pressRetentionOffset={RECOVERY_PRESS_RETENTION_OFFSET}
             unstable_pressDelay={0}
-            android_ripple={!isBusy ? RECOVERY_ANDROID_RIPPLE : undefined}
+            android_ripple={!isRestarting ? RECOVERY_ANDROID_RIPPLE : undefined}
             onPress={dismissOtaSafeRecoveryAndContinue}
             style={({ pressed }) => [
               styles.secondaryButton,
-              isBusy ? styles.buttonDisabled : null,
-              pressed && !isBusy ? styles.buttonPressed : null,
+              isRestarting ? styles.buttonDisabled : null,
+              pressed && !isRestarting ? styles.buttonPressed : null,
             ]}
           >
             <Text style={styles.secondaryButtonText}>Try Opening App</Text>

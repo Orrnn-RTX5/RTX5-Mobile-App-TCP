@@ -1525,6 +1525,19 @@ const fetchBrokerDirectoryRawFromBase = async (
   try {
     // Request `/broker/servers` from the directory base URL with a 10s timeout
     response = await requestServers();
+    // On mobile cold start over 4G/5G, the embedded loopback bridge listener can accept
+    // connections before its upstream Binary TCP tunnel finishes dialing and briefly return
+    // 502/503/504. Wait for bridge tunnel readiness and retry once cleanly.
+    if (
+      !response.ok &&
+      isLoopbackOriginUrl(baseUrl) &&
+      (response.status === 502 || response.status === 503 || response.status === 504) &&
+      !isTimedFetchBackgroundSuspended() &&
+      !isTimedFetchOtaReloadQuiesced()
+    ) {
+      await waitForLoopbackBridgeReady(baseUrl, { maxWaitMs: 2500 });
+      response = await requestServers();
+    }
   } catch (firstError) {
     // A loopback bridge that is still waking up can refuse the very first
     // connection. Wait briefly for the local bridge to accept connections
@@ -1537,7 +1550,7 @@ const fetchBrokerDirectoryRawFromBase = async (
     let retriedResponse: Response | null = null;
     if (isLoopbackOriginUrl(baseUrl) && !isLifecycleSuspended) {
       try {
-        await waitForLoopbackBridgeReady(baseUrl);
+        await waitForLoopbackBridgeReady(baseUrl, { maxWaitMs: 2500 });
         retriedResponse = await requestServers();
       } catch (retryError) {
         networkError = retryError;
@@ -1545,6 +1558,14 @@ const fetchBrokerDirectoryRawFromBase = async (
     }
 
     if (!retriedResponse) {
+      // Preserve lifecycle-suspension aborts (e.g. iOS cold-launch `'inactive'` frame)
+      // untouched so `recoverLifecycleAbortedActiveQueries()` automatically refetches
+      // `/broker/servers` the instant the app reaches `'active'` instead of stranding
+      // Quotes on "Unable to load market quotes".
+      if (isAbortOrLifecycleSuspensionError(networkError)) {
+        throw networkError;
+      }
+
       // Convert AbortError / TimeoutError into a user-friendly timeout error message
       if (networkError instanceof Error && (networkError.name === 'AbortError' || networkError.name === 'TimeoutError')) {
         throw new BrokerConfigError(

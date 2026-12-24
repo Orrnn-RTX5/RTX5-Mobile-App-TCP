@@ -292,7 +292,13 @@ const MAX_FORMATTED_TIME_CACHE_ENTRIES = 2500;
 const formattedBrokerTimeCache = new Map<string, string>();
 
 registerMemoryPressureListener((reason) => {
-  if (reason === 'memoryWarning' || reason === 'manual' || reason === 'background' || (reason as string) === 'tradeClose') {
+  if (
+    reason === 'memoryWarning' ||
+    reason === 'manual' ||
+    reason === 'background' ||
+    (reason as string) === 'tradeClose' ||
+    (reason as string) === 'tradeBurst'
+  ) {
     formattedBrokerTimeCache.clear();
   }
 });
@@ -1430,7 +1436,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   useEffect(() => registerMemoryPressureListener((reason) => {
     if (
       !isScreenFocusedRef.current &&
-      (reason === 'background' || reason === 'memoryWarning' || reason === 'manual' || (reason as string) === 'tradeClose')
+      (reason === 'background' || reason === 'memoryWarning' || reason === 'manual' || (reason as string) === 'tradeClose' || (reason as string) === 'tradeBurst')
     ) {
       mappedCacheRef.current = { byTab: new Map() };
       retainedRecentlyClosedRef.current = { recentlyClosedPositions: EMPTY_CLOSED_POSITIONS, recentlyClosedDeals: EMPTY_DEALS };

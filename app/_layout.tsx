@@ -1571,6 +1571,7 @@ function RootLayout() {
 
     let cancelIdle: (() => void) | undefined;
     let cancelFollowUpFrame: (() => void) | undefined;
+    let delayedFollowUpTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
 
     const clearPending = () => {
@@ -1579,6 +1580,10 @@ function RootLayout() {
       cancelIdle = undefined;
       cancelFollowUpFrame?.();
       cancelFollowUpFrame = undefined;
+      if (delayedFollowUpTimer !== null) {
+        clearTimeout(delayedFollowUpTimer);
+        delayedFollowUpTimer = null;
+      }
       if (!deviceRamProbeCompleted) {
         deviceRamProbeScheduled = false;
       }
@@ -1626,7 +1631,26 @@ function RootLayout() {
             cancelFollowUpFrame = scheduleAfterVisualFrame(() => {
               cancelFollowUpFrame = undefined;
               if (!disposed && ramProbeMountedRef.current && !deviceRamProbeCompleted) {
-                void runProbe(false);
+                void runProbe(false).finally(() => {
+                  // On App Store #43 iOS builds (without synchronous native RAM constant),
+                  // `RNSentry.initNativeSdk()` initializes asynchronously on the native queue;
+                  // run one calm 900ms follow-up if the 1-frame probe ran before it finished
+                  // so high-RAM iPhones promote out of conserved mode before the 2s OTA check.
+                  if (
+                    Platform.OS === 'ios' &&
+                    !disposed &&
+                    ramProbeMountedRef.current &&
+                    !deviceRamProbeCompleted &&
+                    delayedFollowUpTimer === null
+                  ) {
+                    delayedFollowUpTimer = setTimeout(() => {
+                      delayedFollowUpTimer = null;
+                      if (!disposed && ramProbeMountedRef.current && !deviceRamProbeCompleted) {
+                        void runProbe(false);
+                      }
+                    }, 900);
+                  }
+                });
               }
             });
           });
@@ -2100,8 +2124,9 @@ function RootLayout() {
     setOtaRecoveryHostMounted(true);
   }, []);
 
-  // Once the real app UI (`InnerLayout`) has rendered and survived cleanly for 6 seconds,
-  // mark this OTA launch healthy so boot crash-loop counters reset to 0.
+  // Once the real app UI (`InnerLayout`) has rendered and survived cleanly for
+  // `OTA_BOOT_HEALTHY_SETTLE_MS` (1.5s), mark this OTA launch healthy so boot crash-loop
+  // counters reset to 0 before normal quick close/reopen flows can false-trigger recovery.
   useEffect(() => {
     if (!hasHydrated || !sessionRestoreComplete || !fontsReady || otaRecoveryState.active) {
       return;

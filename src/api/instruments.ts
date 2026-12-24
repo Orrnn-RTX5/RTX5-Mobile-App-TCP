@@ -82,13 +82,24 @@ export async function fetchInstrumentCatalogResponse(
         return apiJsonClient<unknown>('/instruments');
       }
 
-      await waitForLoopbackBridgeReady(apiBase);
+      await waitForLoopbackBridgeReady(apiBase, { maxWaitMs: 2500 });
       try {
-        return await apiJsonClient<unknown>('/instruments');
+        const firstResult = await apiJsonClient<unknown>('/instruments');
+        // Retry once if the loopback bridge returned transient 502/503/504 while its
+        // upstream Binary TCP mux tunnel was still finishing cold-start handshake.
+        if (
+          !firstResult.ok &&
+          (firstResult.status === 502 || firstResult.status === 503 || firstResult.status === 504) &&
+          captureActiveBrokerSessionProvenance()?.cacheNamespace === cacheNamespace
+        ) {
+          await waitForLoopbackBridgeReady(apiBase, { maxWaitMs: 2500 });
+          return await apiJsonClient<unknown>('/instruments');
+        }
+        return firstResult;
       } catch (error) {
         if (isAbortOrLifecycleSuspensionError(error)) throw error;
         if (captureActiveBrokerSessionProvenance()?.cacheNamespace !== cacheNamespace) throw error;
-        await waitForLoopbackBridgeReady(apiBase);
+        await waitForLoopbackBridgeReady(apiBase, { maxWaitMs: 2500 });
         return apiJsonClient<unknown>('/instruments');
       }
     })();

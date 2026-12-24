@@ -273,11 +273,13 @@ function WebViewTradeSoundHost({
     try { webViewRef.current?.stopLoading?.(); } catch {}
   }, []);
 
-  // Android: pause any in-page audio elements instead of destroying the WebView.
+  // Android: pause any in-page audio elements and suspend AudioContext instead of
+  // destroying the WebView, freeing active native audio mixer buffers while keeping
+  // the Chromium instance safely mounted (#7905666263).
   const silenceAndroidAudioWebView = useCallback(() => {
     try {
       webViewRef.current?.injectJavaScript(
-        'try{document.querySelectorAll("audio").forEach(function(el){try{el.pause();el.currentTime=0;}catch(_e){}});}catch(_e){}true;',
+        'try{if(typeof window.__rtx5SuspendAudio==="function"){window.__rtx5SuspendAudio();}else{document.querySelectorAll("audio").forEach(function(el){try{el.pause();el.currentTime=0;}catch(_e){}});}}catch(_e){}true;',
       );
     } catch {}
   }, []);

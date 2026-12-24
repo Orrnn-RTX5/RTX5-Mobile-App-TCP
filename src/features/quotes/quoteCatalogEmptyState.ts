@@ -19,6 +19,7 @@ export type QuotesCatalogEmptyStateInput = Readonly<{
   catalogIsLoading: boolean;
   catalogIsFetching: boolean;
   catalogIsError: boolean;
+  catalogErrorIsLifecycleAbort?: boolean;
   hasActiveMarketSource: boolean;
   isNetworkOffline: boolean;
   bootstrapGraceElapsed: boolean;
@@ -36,9 +37,10 @@ export function shouldShowQuotesCatalogRetry(input: QuotesCatalogEmptyStateInput
   if (input.isNetworkOffline) {
     return true;
   }
-  // An actual catalog request failure or timeout immediately offers Retry.
+  // A lifecycle-suspension abort (e.g. iOS cold-launch `'inactive'` frame) is automatically
+  // recovered as soon as AppState reaches `'active'` — never flash a false timeout error.
   if (input.catalogIsError) {
-    return true;
+    return !input.catalogErrorIsLifecycleAbort;
   }
   // While guest broker discovery or auth session restore is still bootstrapping,
   // suppress premature timeout copy until the grace window expires.

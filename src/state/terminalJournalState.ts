@@ -333,11 +333,24 @@ function getRetentionStartMs(nowMs: number): number {
 
 // Filters `entries` to those within the 90-day retention window and caps the list at 500 entries.
 function retainRecentEntries(entries: TerminalJournalEntry[], nowMs = Date.now()) {
+  if (entries.length === 0) {
+    return entries;
+  }
   const retentionStartMs = getRetentionStartMs(nowMs);
+  const capped = entries.length > TERMINAL_JOURNAL_MAX_ENTRIES
+    ? entries.slice(0, TERMINAL_JOURNAL_MAX_ENTRIES)
+    : entries;
 
-  return entries
-    .filter((entry) => parseEntryTimeMs(entry) >= retentionStartMs)
-    .slice(0, TERMINAL_JOURNAL_MAX_ENTRIES);
+  // Fast O(1) tail check for newest-first journal bursts: when both the newest and
+  // oldest entry in the capped window are within 90 days (99.9% of live trade appends),
+  // skip scanning and re-allocating a 400-element filtered copy on every single trade row.
+  const firstTime = parseEntryTimeMs(capped[0]);
+  const lastTime = parseEntryTimeMs(capped[capped.length - 1]);
+  if (firstTime >= retentionStartMs && lastTime >= retentionStartMs) {
+    return capped;
+  }
+
+  return capped.filter((entry) => parseEntryTimeMs(entry) >= retentionStartMs);
 }
 
 // Resolves a trimmed account login string from an explicit value or the active trading session.
@@ -616,9 +629,12 @@ installBurstCoalescedSubscribe(useTerminalJournalState, {
 });
 
 const MEMORY_WARNING_MAX_TERMINAL_JOURNAL_ENTRIES = 50;
+const TRADE_BURST_MAX_TERMINAL_JOURNAL_ENTRIES = 150;
 
 registerMemoryPressureListener((reason) => {
-  if (reason !== 'memoryWarning' && reason !== 'manual') {
+  const isSevereTrim = reason === 'memoryWarning' || reason === 'manual';
+  const isTradeTrim = (reason as string) === 'tradeClose' || (reason as string) === 'tradeBurst';
+  if (!isSevereTrim && !isTradeTrim) {
     return;
   }
 
@@ -630,7 +646,11 @@ registerMemoryPressureListener((reason) => {
     pendingRequests.delete(oldestKey);
   }
 
-  if (useTerminalJournalState.getState().entries.length <= MEMORY_WARNING_MAX_TERMINAL_JOURNAL_ENTRIES) {
+  const maxEntries = isSevereTrim
+    ? MEMORY_WARNING_MAX_TERMINAL_JOURNAL_ENTRIES
+    : TRADE_BURST_MAX_TERMINAL_JOURNAL_ENTRIES;
+
+  if (useTerminalJournalState.getState().entries.length <= maxEntries) {
     return;
   }
 
@@ -640,11 +660,11 @@ registerMemoryPressureListener((reason) => {
   suppressTerminalJournalPersistWrite = true;
   try {
     useTerminalJournalState.setState((state) => {
-      if (state.entries.length <= MEMORY_WARNING_MAX_TERMINAL_JOURNAL_ENTRIES) {
+      if (state.entries.length <= maxEntries) {
         return state;
       }
       return {
-        entries: state.entries.slice(0, MEMORY_WARNING_MAX_TERMINAL_JOURNAL_ENTRIES),
+        entries: state.entries.slice(0, maxEntries),
       };
     });
   } finally {

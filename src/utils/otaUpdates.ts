@@ -87,9 +87,11 @@ import { logStartupDiagnostic, serializeStartupError } from './startupDiagnostic
 export const OTA_SILENT_BACKGROUND_AUTO_APPLY = true;
 
 // Calm idle settle delay before silently staging an already-discovered OTA bundle
-// on conserved (<=4.25 GiB) devices so startup/resume bursts never trigger ANRs
-// (`RTX5-MOBILE-2C`/`25`/`2A`) while every device still receives silent next-launch updates.
-export const OTA_CONSERVED_SILENT_STAGE_DELAY_MS = 20_000;
+// on conserved (<=4.25 GiB) or unprobed devices. 4s after manifest discovery (~6s past
+// cold start) stays strictly outside the initial startup burst (preventing ANRs on low-RAM
+// devices) while still finishing inside a normal first session so 1 close -> reopen applies
+// the update on both iOS and Android instead of requiring repeated app launches.
+export const OTA_CONSERVED_SILENT_STAGE_DELAY_MS = 4_000;
 
 // Bounded watchdog for `Updates.fetchUpdateAsync()` so a hung bundle download can never
 // wedge `isInstallingRef` or leave the modal stuck indefinitely.
@@ -111,10 +113,14 @@ const OTA_CHECK_DELAY_MS = 1500;
 // "Install latest version" skips waiting and restarts immediately; on slower links the modal reveals
 // cleanly while the exact same single-flight download keeps streaming in the background.
 const OTA_SILENT_PREFETCH_REVEAL_MS = 4500;
-// Wait past the 0-4s cold-start burst before running the lightweight (~1 KB) manifest
-// probe on conserved / unprobed devices so available updates are discovered on Launch #1
-// without waiting 12s while still keeping the startup UI completely smooth.
-const OTA_CONSERVED_LAUNCH_CHECK_DELAY_MS = 4_500;
+// Wait past the initial first-paint burst before running the lightweight (~1 KB)
+// manifest probe on conserved / unprobed devices so available updates are discovered
+// quickly on Launch #1 without competing with cold-start layout.
+const OTA_CONSERVED_LAUNCH_CHECK_DELAY_MS = 2_000;
+// Bounded automatic retry delay if the initial launch manifest probe fails transiently
+// while the device is online (e.g. cold-start 5G/cellular TLS handshake race where NetInfo
+// does not emit a second connectivity-change event).
+const OTA_LAUNCH_TRANSIENT_RETRY_DELAY_MS = 8_000;
 // Short non-intrusive delay after tapping Cancel before silently staging the update in the
 // background so the modal dismissal and active trading screens remain completely smooth,
 // while still finishing before the user closes the app.
@@ -125,6 +131,12 @@ type OtaNetworkQualityModule = {
   isOfflineNetwork?: () => boolean;
   isLowBandwidthNetwork?: () => boolean;
   is2gCellularNetwork?: () => boolean;
+  getNetworkQualitySnapshot?: () => {
+    isOnline?: boolean;
+    connectionType?: string;
+    cellularGeneration?: string | null;
+    lowBandwidth?: boolean;
+  };
   subscribeNetworkQuality?: (
     listener: (snapshot: {
       isOnline?: boolean;
@@ -680,6 +692,8 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   const needsNextLaunchStageRef = useRef(false);
   const nextLaunchStageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const conservedSilentStageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const launchTransientRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const launchTransientRetryUsedRef = useRef(false);
 
   // Mirrors current modal status for synchronous guards inside Cancel callbacks.
   const statusRef = useRef<OtaUpdateStatus>('idle');
@@ -930,12 +944,33 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     return prefetchPromise;
   }, [isCurrentTargetStaged, syncTargetVersionFromManifest]);
 
+  // Returns true only when the live network snapshot explicitly confirms an online
+  // high-speed link (Wi-Fi, 4G, or 5G) whose `lowBandwidth` flag came from transient
+  // startup RTT/timeouts rather than a genuine 2G/3G or unknown slow connection.
+  const isConfirmedHighSpeedTransientRttLink = useCallback((): boolean => {
+    const nq = readOtaNetworkQuality();
+    if (!nq || nq.isOfflineNetwork?.() || nq.is2gCellularNetwork?.()) {
+      return false;
+    }
+    const snap = nq.getNetworkQualitySnapshot?.();
+    if (!snap || snap.isOnline === false) {
+      return false;
+    }
+    if (snap.cellularGeneration === '4g' || snap.cellularGeneration === '5g') {
+      return true;
+    }
+    if (snap.connectionType === 'wifi' && snap.cellularGeneration !== '2g' && snap.cellularGeneration !== '3g') {
+      return true;
+    }
+    return false;
+  }, []);
+
   // Schedules an idle-settled background download on conserved (<=4.25 GiB) devices
-  // when silent next-launch mode is active (no manual Install popup exists). Waits
-  // past the fragile startup/resume window (`OTA_CONSERVED_SILENT_STAGE_DELAY_MS`)
-  // and still enforces bandwidth, memory-warning, free-disk, and active-trade/gesture
+  // (or confirmed Wi-Fi/4G/5G links with transient startup RTT blips) when silent
+  // next-launch mode is active. Waits past the startup window (`OTA_CONSERVED_SILENT_STAGE_DELAY_MS`)
+  // and still enforces offline/2G/3G, memory-warning, free-disk, and active-trade/gesture
   // safety gates before staging the bundle on disk for the next cold launch.
-  const scheduleConservedIdleSilentStage = useCallback(() => {
+  const scheduleConservedIdleSilentStage = useCallback((allowHighSpeedLinkRtt = false) => {
     if (
       !OTA_SILENT_BACKGROUND_AUTO_APPLY ||
       !canCheckForUpdates ||
@@ -960,12 +995,17 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         // Re-defer quietly until active trades/gestures/forms settle.
         conservedSilentStageTimerRef.current = setTimeout(() => {
           conservedSilentStageTimerRef.current = null;
-          scheduleConservedIdleSilentStage();
+          scheduleConservedIdleSilentStage(allowHighSpeedLinkRtt);
         }, OTA_DEFERRED_PROMPT_SETTLE_MS * 4);
         return;
       }
       void (async () => {
-        const secondaryDecision = await evaluateSilentOtaPrefetchGate({ conserving: false });
+        const canBypassTransientRtt =
+          allowHighSpeedLinkRtt && isConfirmedHighSpeedTransientRttLink();
+        const secondaryDecision = await evaluateSilentOtaPrefetchGate({
+          conserving: false,
+          ...(canBypassTransientRtt ? { isLowBandwidth: false } : {}),
+        });
         if (!isMountedRef.current || AppState.currentState !== 'active') {
           return;
         }
@@ -976,7 +1016,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         await startBackgroundPrefetch();
       })();
     }, OTA_CONSERVED_SILENT_STAGE_DELAY_MS);
-  }, [canCheckForUpdates, isCurrentTargetStaged, startBackgroundPrefetch]);
+  }, [canCheckForUpdates, isConfirmedHighSpeedTransientRttLink, isCurrentTargetStaged, startBackgroundPrefetch]);
 
   // Single entry point for every SILENT background download (launch check,
   // Cancel staging, foreground/NetInfo recovery): evaluates
@@ -985,8 +1025,9 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   // download 15 MB in the foreground. A blocked decision leaves
   // `needsNextLaunchStageRef` set so recovery paths retry once conditions
   // clear. In silent-only mode (`OTA_SILENT_BACKGROUND_AUTO_APPLY = true`),
-  // a `conserving`-only deferral schedules one calm idle-settled download past
-  // startup so <=4.25 GiB devices still receive updates on the next cold launch.
+  // a `conserving` deferral — or a transient RTT blip on confirmed Wi-Fi/4G/5G —
+  // schedules one calm idle-settled download past startup so every device stages
+  // cleanly on Launch #1 for automatic next-launch install.
   const tryStartSilentBackgroundPrefetch = useCallback(async () => {
     const decision = await evaluateSilentOtaPrefetchGate();
     logOtaPrefetchDecisionBreadcrumb(decision);
@@ -997,12 +1038,18 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     });
     if (!decision.allowed) {
       if (OTA_SILENT_BACKGROUND_AUTO_APPLY && decision.reason === 'conserving') {
-        scheduleConservedIdleSilentStage();
+        scheduleConservedIdleSilentStage(isConfirmedHighSpeedTransientRttLink());
+      } else if (
+        OTA_SILENT_BACKGROUND_AUTO_APPLY &&
+        decision.reason === 'low-bandwidth' &&
+        isConfirmedHighSpeedTransientRttLink()
+      ) {
+        scheduleConservedIdleSilentStage(true);
       }
       return null;
     }
     return startBackgroundPrefetch();
-  }, [scheduleConservedIdleSilentStage, startBackgroundPrefetch]);
+  }, [isConfirmedHighSpeedTransientRttLink, scheduleConservedIdleSilentStage, startBackgroundPrefetch]);
 
   // Silently stages an available OTA bundle on disk in the background after the user taps
   // Cancel so closing and reopening the app automatically boots into the new OTA update
@@ -1349,6 +1396,29 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     } catch (error) {
       if (!isPermanentIncompatibleOtaError(error)) {
         lastCheckFailedOfflineRef.current = true;
+        // If the initial launch manifest check failed transiently while online
+        // (e.g. cold-start 5G/cellular TLS handshake race), schedule ONE bounded
+        // foreground retry because NetInfo will not emit a connectivity event on
+        // an already-connected cellular link.
+        if (
+          reason === 'launch' &&
+          !launchTransientRetryUsedRef.current &&
+          launchTransientRetryTimerRef.current === null &&
+          isMountedRef.current
+        ) {
+          launchTransientRetryUsedRef.current = true;
+          launchTransientRetryTimerRef.current = setTimeout(() => {
+            launchTransientRetryTimerRef.current = null;
+            if (!isMountedRef.current || AppState.currentState !== 'active' || !lastCheckFailedOfflineRef.current) {
+              return;
+            }
+            const nq = readOtaNetworkQuality();
+            if (nq?.isOfflineNetwork?.() || nq?.is2gCellularNetwork?.()) {
+              return;
+            }
+            void checkForAvailableUpdate('retry');
+          }, OTA_LAUNCH_TRANSIENT_RETRY_DELAY_MS);
+        }
       }
       // Expected when offline: informational, not a console.error.
       logStartupDiagnostic('updates.check.failed', { reason, error: serializeStartupError(error) });
@@ -1799,13 +1869,14 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
             }
             const nowMs = Date.now();
             if (
+              !lastCheckFailedOfflineRef.current &&
               lastForegroundCheckAtRef.current > 0 &&
               nowMs - lastForegroundCheckAtRef.current < OTA_FOREGROUND_CHECK_COOLDOWN_MS
             ) {
               return;
             }
             lastForegroundCheckAtRef.current = nowMs;
-            void checkForAvailableUpdate('foreground');
+            void checkForAvailableUpdate(lastCheckFailedOfflineRef.current ? 'retry' : 'foreground');
           }, OTA_CHECK_DELAY_MS);
         }
       }
@@ -2001,6 +2072,10 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       clearSilentPrefetchRevealTimer();
       clearDeferredSafetyRevealTimer();
       clearNextLaunchStageTimer();
+      if (launchTransientRetryTimerRef.current !== null) {
+        clearTimeout(launchTransientRetryTimerRef.current);
+        launchTransientRetryTimerRef.current = null;
+      }
     };
   }, [clearDeferredSafetyRevealTimer, clearNextLaunchStageTimer, clearReloadTimeout, clearSilentPrefetchRevealTimer]);
 

@@ -17,6 +17,10 @@ const source = readFileSync(
   resolve(process.cwd(), 'src/features/chart/ChartScreen.native.tsx'),
   'utf8',
 );
+const renderIsolationSource = readFileSync(
+  resolve(process.cwd(), 'src/features/chart/chartRenderIsolation.ts'),
+  'utf8',
+);
 
 // The history comes from deals (single executed buys or sells), with closed positions as a
 // fallback and kept open positions for trades whose deals have not arrived yet.
@@ -60,7 +64,11 @@ test('native overlay signature and bridge payload include exact connector geomet
 
   assert.match(
     source,
-    /overlayTradeHistoryGeometrySignature[\s\S]*fromTime: segment\.fromTime[\s\S]*fromPrice: segment\.fromPrice[\s\S]*toTime: segment\.toTime[\s\S]*toPrice: segment\.toPrice/,
+    /overlayTradeHistoryGeometrySignature[\s\S]*buildChartOverlayTradeHistoryGeometrySignature\(tradeHistoryOverlay\.tradeHistorySegments\)/,
+  );
+  assert.match(
+    renderIsolationSource,
+    /buildChartOverlayTradeHistoryGeometrySignature[\s\S]*hasher\.mixField\(segment\.fromTime\)[\s\S]*hasher\.mixField\(segment\.fromPrice\)[\s\S]*hasher\.mixField\(segment\.toTime\)[\s\S]*hasher\.mixField\(segment\.toPrice\)/,
   );
 
   assert.match(

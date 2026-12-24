@@ -97,6 +97,11 @@ const EMPTY_POSITIONS: PositionItem[] = [];
 // positions from all mounting and subscribing to live quotes before the user scrolls.
 const TRADE_INITIAL_POSITION_RENDER_COUNT = 5;
 const TRADE_POSITION_RENDER_BATCH_SIZE = 5;
+// While the retained Trade tab is hidden offscreen behind Chart/Quotes, cap the
+// offscreen FlatList dataset to one full viewport of rows (12 rows ~= 732px+) so
+// tapping Trade paints Frame 0 with zero blank gap while taking 100 trades on Chart
+// never mounts 25-45 hidden Reanimated/RNGH TradePositionRow subtrees in native RAM.
+const TRADE_OFFSCREEN_VISIBLE_ROW_CAP = 12;
 const TRADE_POSITION_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 10 };
 const TRADE_BULK_ACTION_ICON_LIGHT = '#4F535C';
 const TRADE_BULK_ACTION_ICON_DARK = '#EEF1F5';
@@ -596,9 +601,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
         cache.clear();
         return EMPTY_TRADE_LIST_ENTRIES;
       }
+      const entryCount = isScreenFocused
+        ? renderablePositions.length
+        : Math.min(renderablePositions.length, TRADE_OFFSCREEN_VISIBLE_ROW_CAP);
       const nextCache = new Map<string, TradeListEntry>();
-      const entries = new Array<TradeListEntry>(renderablePositions.length);
-      for (let i = 0; i < renderablePositions.length; i += 1) {
+      const entries = new Array<TradeListEntry>(entryCount);
+      for (let i = 0; i < entryCount; i += 1) {
         const position = renderablePositions[i];
         const key = `pos:${position.id}`;
         const prev = cache.get(key);
@@ -618,9 +626,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       return EMPTY_TRADE_LIST_ENTRIES;
     }
 
+    const pendingCount = isScreenFocused
+      ? pendingOrders.length
+      : Math.min(pendingOrders.length, TRADE_OFFSCREEN_VISIBLE_ROW_CAP);
     const nextCache = new Map<string, TradeListEntry>();
-    const entries = new Array<TradeListEntry>(pendingOrders.length);
-    for (let i = 0; i < pendingOrders.length; i += 1) {
+    const entries = new Array<TradeListEntry>(pendingCount);
+    for (let i = 0; i < pendingCount; i += 1) {
       const order = pendingOrders[i];
       const key = `pending:${activeSessionNamespace}:${order.ticket}`;
       const prev = cache.get(key);
@@ -633,7 +644,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     }
     listEntryCacheRef.current = nextCache;
     return entries;
-  }, [activeSection, activeSessionNamespace, pendingOrders, pendingOrdersError, renderablePositions]);
+  }, [activeSection, activeSessionNamespace, isScreenFocused, pendingOrders, pendingOrdersError, renderablePositions]);
 
   /**
    * Callback to update which position rows are currently visible on screen, typically used for performance optimization in long lists.

@@ -41,7 +41,7 @@ import { FastPressable, FastPressable as Pressable } from '../FastPressable';
 import { memo, type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 // Core React Native UI primitives and platform detection.
-import { Alert, AppState, type LayoutChangeEvent, StyleSheet, Text, View, Platform, useWindowDimensions } from 'react-native';
+import { Alert, AppState, Dimensions, type LayoutChangeEvent, StyleSheet, Text, View, Platform } from 'react-native';
 
 // Ionicons icon set used for the `->` price progression arrow (`arrow-forward-outline`).
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -434,9 +434,10 @@ function TradePositionRowComponent({
   plain?: boolean;
 }) {
   // Read the current theme color palette (`T`) and measure actual swipe-drawer width via `onLayout`
-  // (falling back smoothly to clamped container width before first layout).
+  // (falling back smoothly to clamped initial window width without subscribing every row to
+  // `useWindowDimensions` resize listeners).
   const T = useTheme();
-  const rawDims = typeof useWindowDimensions === 'function' ? useWindowDimensions() : undefined;
+  const rawDims = typeof Dimensions?.get === 'function' ? Dimensions.get('window') : undefined;
   const fallbackActionsWidth =
     typeof rawDims?.width === 'number' && Number.isFinite(rawDims.width) && rawDims.width > 0
       ? Math.min(TRADE_ROW_ACTIONS_WIDTH, Math.max(160, Math.round(rawDims.width - (plain ? 0 : 32))))

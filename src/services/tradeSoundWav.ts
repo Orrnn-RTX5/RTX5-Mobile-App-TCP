@@ -381,6 +381,13 @@ export const TRADE_SOUND_WEBVIEW_HTML = `<!DOCTYPE html>
       gain.gain.value = 0.95;
       src.connect(gain);
       gain.connect(audioCtx.destination);
+      src.onended = function() {
+        try {
+          src.onended = null;
+          src.disconnect();
+          gain.disconnect();
+        } catch (_e) {}
+      };
       src.start(0);
       return true;
     } catch (e) {
@@ -418,6 +425,18 @@ export const TRADE_SOUND_WEBVIEW_HTML = `<!DOCTYPE html>
     var ctx = ensureAudioContext();
     if (ctx && ctx.state !== 'running' && typeof ctx.resume === 'function') {
       try { ctx.resume().catch(function(){}); } catch (e) {}
+    }
+  };
+
+  window.__rtx5SuspendAudio = function() {
+    try {
+      var els = document.querySelectorAll('audio');
+      for (var i = 0; i < els.length; i++) {
+        try { els[i].pause(); els[i].currentTime = 0; } catch (_e) {}
+      }
+    } catch (_e) {}
+    if (audioCtx && audioCtx.state === 'running' && typeof audioCtx.suspend === 'function') {
+      try { audioCtx.suspend().catch(function(){}); } catch (_e) {}
     }
   };
 

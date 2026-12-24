@@ -62,7 +62,7 @@ test('shows retry immediately when offline', () => {
 });
 
 // A real request failure offers Retry straight away, even while still bootstrapping.
-test('shows retry immediately on catalog error', () => {
+test('shows retry immediately on catalog error (unless aborted by iOS inactive/background lifecycle)', () => {
   assert.equal(
     shouldShowQuotesCatalogRetry({
       ...settledState,
@@ -70,6 +70,16 @@ test('shows retry immediately on catalog error', () => {
       catalogIsError: true,
     }),
     true,
+  );
+  assert.equal(
+    shouldShowQuotesCatalogRetry({
+      ...settledState,
+      hasActiveMarketSource: false,
+      catalogIsError: true,
+      catalogErrorIsLifecycleAbort: true,
+    }),
+    false,
+    'iOS inactive/background lifecycle aborts recover automatically and must never flash timeout copy',
   );
 });
 

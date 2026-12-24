@@ -428,6 +428,10 @@ import {
 } from '../history/derivedClosedPositions';
 import {
   buildChartMarkerCandleTimeSignature,
+  buildChartOverlayLabelSignature,
+  buildChartOverlayMarkerGeometrySignature,
+  buildChartOverlayPriceLineGeometrySignature,
+  buildChartOverlayTradeHistoryGeometrySignature,
   buildChartPositionStructuralSignature,
 } from './chartRenderIsolation';
 
@@ -14821,7 +14825,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
 
     const unsubscribeMemoryPressure = registerMemoryPressureListener((reason) => {
-      if (reason === 'manual' || reason === 'memoryWarning' || reason === 'background' || (reason as string) === 'tradeClose') {
+      if (
+        reason === 'manual' ||
+        reason === 'memoryWarning' ||
+        reason === 'background' ||
+        (reason as string) === 'tradeClose' ||
+        (reason as string) === 'tradeBurst'
+      ) {
         pruneChartTradeOpenings(chartTradeOpeningRetentionRef.current, usePositionsState.getState().positions, reason === 'memoryWarning' || reason === 'manual' ? 20 : 40);
         if (!isScreenFocusedRef.current) {
           const latestPosState = usePositionsState.getState();
@@ -14846,7 +14856,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           return;
         }
         trimWebViewMemoryInternal(
-          (reason as string) === 'tradeClose'
+          (reason as string) === 'tradeClose' || (reason as string) === 'tradeBurst'
             ? false
             : reason !== 'background'
               ? true
@@ -19563,84 +19573,35 @@ const overlayPayload = useMemo(() => ({
   tradeHistorySegments: tradeHistoryOverlay.tradeHistorySegments,
 }), [overlayMarkers, overlayPriceLines, tradeHistoryOverlay.tradeHistorySegments]);
 
-// A short text of the line labels only. Open-position lines leave out their value text, because
-// their live profit/loss changes all the time and is patched separately.
+// Compact (<48 char) streaming FNV-1a fingerprints replacing multi-hundred-KB
+// JSON.stringify comparison blobs that previously churned megabytes of Hermes strings
+// across 100+ open positions and 600+ history markers.
 const overlayLabelSignature = useMemo(
-  () => JSON.stringify(overlayPriceLines.map((line) => (
-    line.id.startsWith('open-')
-      ? {
-        id: line.id,
-        labelSideText: line.labelSideText,
-        labelSideColor: line.labelSideColor,
-        dragPnlFactor: line.dragPnlFactor,
-        dragCurrency: line.dragCurrency,
-        dragSelfConverted: line.dragSelfConverted,
-      }
-      : {
-        id: line.id,
-        title: line.title,
-        labelSideText: line.labelSideText,
-        labelValueText: line.labelValueText,
-        labelSideColor: line.labelSideColor,
-        labelValueColor: line.labelValueColor,
-        dragPnlFactor: line.dragPnlFactor,
-        dragCurrency: line.dragCurrency,
-        dragSelfConverted: line.dragSelfConverted,
-      }
-  ))),
+  () => buildChartOverlayLabelSignature(overlayPriceLines),
   [overlayPriceLines],
 );
 
-// Text that changes only when a line's place or look changes, not its live label values.
 // Geometry-only signature (no live P/L text). Injecting the full overlay on
 // every bid/ask tick forced DOM label wipe/rebuild and made the horizontal
 // trade lines blink after place-order.
 const overlayPriceLineGeometrySignature = useMemo(
-  () => JSON.stringify(overlayPriceLines.map((line) => ({
-    id: line.id,
-    price: line.price,
-    color: line.id.startsWith('open-') ? '' : line.color,
-    lineWidth: line.lineWidth,
-    lineStyle: line.lineStyle,
-    labelPlacement: line.labelPlacement,
-    labelMinTop: line.labelMinTop,
-    dragKey: line.dragKey,
-    positionControl: line.positionControl,
-    pendingOrderControl: line.pendingOrderControl,
-  }))),
+  () => buildChartOverlayPriceLineGeometrySignature(overlayPriceLines),
   [overlayPriceLines],
 );
 
-// Same idea for the markers.
+// Same compact hash for the markers.
 const overlayMarkerGeometrySignature = useMemo(
-  () => JSON.stringify(overlayMarkers.map((marker) => ({
-    id: marker.id,
-    time: marker.time,
-    position: marker.position,
-    price: marker.price,
-    color: marker.color,
-    shape: marker.shape,
-    text: marker.text,
-    size: marker.size,
-  }))),
+  () => buildChartOverlayMarkerGeometrySignature(overlayMarkers),
   [overlayMarkers],
 );
 
-// Same idea for the trade history lines.
+// Same compact hash for the trade history lines.
 const overlayTradeHistoryGeometrySignature = useMemo(
-  () => JSON.stringify(tradeHistoryOverlay.tradeHistorySegments.map((segment) => ({
-    id: segment.id,
-    fromTime: segment.fromTime,
-    fromPrice: segment.fromPrice,
-    toTime: segment.toTime,
-    toPrice: segment.toPrice,
-    color: segment.color,
-    lineWidth: segment.lineWidth,
-  }))),
+  () => buildChartOverlayTradeHistoryGeometrySignature(tradeHistoryOverlay.tradeHistorySegments),
   [tradeHistoryOverlay.tradeHistorySegments],
 );
 
-// All three together: when this text changes, the overlay must be sent again in full.
+// All three together: when this compact key changes, the overlay must be sent again in full.
 const overlayGeometrySignature = useMemo(
   () => `${overlayPriceLineGeometrySignature}|${overlayMarkerGeometrySignature}|${overlayTradeHistoryGeometrySignature}`,
   [
@@ -19685,9 +19646,42 @@ const applyLiveChartTradeOverlayQuote = useCallback((quote: ChartTradeOverlayLiv
     return;
   }
 
-  // Apply the texts to the kept overlay; stop when nothing changed.
+  // Diff against the current overlay payload so we ONLY clone/serialize/bridge the
+  // subset of trade labels whose text or color actually changed on this tick.
   const currentPayload = overlayPayloadRef.current;
-  const nextPayload = applyChartOpenPositionLabelPatches(currentPayload, patches);
+  const currentLines = currentPayload.priceLines;
+  let changedPatches: typeof patches = patches;
+  if (currentLines.length > 0) {
+    const lineById = new Map<string, ChartOverlayPriceLine>();
+    for (let i = 0; i < currentLines.length; i += 1) {
+      const line = currentLines[i];
+      if (line.id.startsWith('open-')) {
+        lineById.set(line.id, line);
+      }
+    }
+    const delta: typeof patches = [];
+    for (let i = 0; i < patches.length; i += 1) {
+      const patch = patches[i];
+      const existing = lineById.get(patch.id);
+      if (
+        !existing ||
+        existing.title !== patch.title ||
+        existing.color !== (patch.color ?? existing.color) ||
+        existing.labelSideColor !== (patch.labelSideColor ?? existing.labelSideColor) ||
+        existing.labelValueText !== patch.labelValueText ||
+        existing.labelValueColor !== patch.labelValueColor
+      ) {
+        delta.push(patch);
+      }
+    }
+    if (delta.length === 0) {
+      return;
+    }
+    changedPatches = delta;
+  }
+
+  // Apply only changed patches to the kept overlay; stop when nothing changed.
+  const nextPayload = applyChartOpenPositionLabelPatches(currentPayload, changedPatches);
   if (nextPayload === currentPayload) {
     return;
   }
@@ -19699,11 +19693,11 @@ const applyLiveChartTradeOverlayQuote = useCallback((quote: ChartTradeOverlayLiv
     return;
   }
 
-  // Send only the new label texts to the WebView.
+  // Send only the changed label texts to the WebView.
   injectChartScript(`
       if (typeof updateOverlayTradeLabelValues === 'function') {
         updateOverlayTradeLabelValues(
-          ${JSON.stringify(patches)},
+          ${JSON.stringify(changedPatches)},
           ${JSON.stringify(chartDataContextSig)}
         );
       }
@@ -20094,22 +20088,41 @@ useEffect(() => {
     };
   }
   const nowMs = Date.now();
+  const prevOpenLineCount = lastInjectedOpenPositionLineCountRef.current;
   const nextOpenLineCount = countOpenPositionLines(latestPayload);
   const nextSlTpLineSig = buildSlTpLineSig(latestPayload);
   const nextTradeHistoryCount = countTradeHistoryItems(latestPayload);
-  const openLinesChanged = nextOpenLineCount !== lastInjectedOpenPositionLineCountRef.current;
+  // Closing a position (count decreased) or opening the very first position (0 -> 1)
+  // always injects at 0ms for instant visual feedback. Rapid consecutive opens during
+  // a multi-trade burst (e.g. 10-100 quick taps) coalesce into a single 90-120ms push
+  // to avoid O(N^2) full-payload JSON serialization across Hermes and WebView bridges.
+  const openLinesDecreased = nextOpenLineCount < prevOpenLineCount;
+  const firstOpenLineAppeared = prevOpenLineCount === 0 && nextOpenLineCount > 0;
+  const rapidConsecutiveOpenBurst =
+    nextOpenLineCount > prevOpenLineCount &&
+    prevOpenLineCount > 0 &&
+    (isMarketOrderBurstActive() || nowMs - lastChartOverlayInjectAtRef.current < 120);
   const slTpLinesChanged = nextSlTpLineSig !== lastInjectedSlTpLineSigRef.current;
   const tradeHistoryChanged = nextTradeHistoryCount !== lastInjectedTradeHistoryCountRef.current;
   const shouldCoalesceOverlay =
-    !openLinesChanged &&
+    !openLinesDecreased &&
+    !firstOpenLineAppeared &&
     !slTpLinesChanged &&
-    !tradeHistoryChanged &&
-    (isMarketOrderBurstActive() || nowMs - lastChartOverlayInjectAtRef.current < 120);
+    (
+      rapidConsecutiveOpenBurst ||
+      (
+        nextOpenLineCount === prevOpenLineCount &&
+        !tradeHistoryChanged &&
+        (isMarketOrderBurstActive() || nowMs - lastChartOverlayInjectAtRef.current < 120)
+      )
+    );
 
   if (shouldCoalesceOverlay) {
-    const delayMs = isMarketOrderBurstActive()
-      ? 120
-      : Math.max(16, 120 - (nowMs - lastChartOverlayInjectAtRef.current));
+    const delayMs = rapidConsecutiveOpenBurst
+      ? 90
+      : isMarketOrderBurstActive()
+        ? 120
+        : Math.max(16, 120 - (nowMs - lastChartOverlayInjectAtRef.current));
 
     const timerHandle = setTimeout(() => {
       if (resyncEffectDisposed || AppState.currentState === 'background') return;

@@ -1725,7 +1725,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
    * under OS memory warnings or app backgrounding so constrained devices stay well under
    * Jetsam / Android LMK limits without clearing the active visible viewport.
    */
-  public trimMemoryForPressure(reason: 'background' | 'memoryWarning' | 'manual' | 'tradeClose'): void {
+  public trimMemoryForPressure(reason: 'background' | 'memoryWarning' | 'manual' | 'tradeClose' | 'tradeBurst'): void {
     const scale = getMemoryBudgetScale();
     const maxRetainedBars =
       reason === 'memoryWarning' || reason === 'manual'

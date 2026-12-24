@@ -27,11 +27,36 @@ import {
   isAndroidKeyboardGlidePaused,
 } from '../../../ui/components/androidKeyboardGlideState';
 import { normalizeChartOverlaySymbol } from '../chartOverlays/symbolUtils';
+import { buildChartOverlayLiveSymbolPnlSignature } from '../chartRenderIsolation';
+import { isMarketOrderBurstActive } from '../../../api/orders/marketOrderInFlight';
 
-// Smooth live P/L push cadence: caps WebView injectJavaScript frequency (~15Hz) so high-rate
-// quote bursts never flood iOS WKWebView's bridge during active chart scrolling/momentum while
-// remaining crisp and real-time at rest.
+// Smooth live P/L push cadence: caps WebView injectJavaScript frequency (~15Hz for <=15 trades,
+// stepping down smoothly to 120ms for 16-40 trades and 200ms for 41+ trades) so large multi-trade
+// stacks (e.g. 100 open positions) never flood Hermes or the native WebView bridge with
+// megabytes/min of temporary JSON patch strings while staying fluid and real-time.
 const CHART_TRADE_OVERLAY_QUOTE_THROTTLE_MS = 66;
+const CHART_TRADE_OVERLAY_MEDIUM_STACK_THRESHOLD = 15;
+const CHART_TRADE_OVERLAY_MEDIUM_STACK_THROTTLE_MS = 120;
+const CHART_TRADE_OVERLAY_LARGE_STACK_THRESHOLD = 40;
+const CHART_TRADE_OVERLAY_LARGE_STACK_THROTTLE_MS = 200;
+
+export function resolveChartTradeOverlayQuoteThrottleMs(openCountOnSymbol: number): number {
+  if (openCountOnSymbol > CHART_TRADE_OVERLAY_LARGE_STACK_THRESHOLD) {
+    return CHART_TRADE_OVERLAY_LARGE_STACK_THROTTLE_MS;
+  }
+  if (openCountOnSymbol > CHART_TRADE_OVERLAY_MEDIUM_STACK_THRESHOLD) {
+    return CHART_TRADE_OVERLAY_MEDIUM_STACK_THROTTLE_MS;
+  }
+  return CHART_TRADE_OVERLAY_QUOTE_THROTTLE_MS;
+}
+
+function parseOverlaySignaturePositionCount(signature: string): number {
+  if (!signature) return 0;
+  const colonIdx = signature.indexOf(':');
+  if (colonIdx <= 0) return 0;
+  const parsed = Number.parseInt(signature.slice(0, colonIdx), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
 
 /**
  * The price data passed to the chart screen. Any field may be missing.
@@ -64,24 +89,15 @@ export const ChartTradeOverlayLiveBridge = React.memo(
     // (66ms) while deferring pushes during iOS scroll pauses.
     const liveQuote = useLiveSymbolQuote(symbol, active, 0);
 
-    // Build a short signature from every open position on this symbol (matching broker suffixes
-    // and slashes via `normalizeChartOverlaySymbol`) so backend snapshot P/L, currentPrice, volume,
-    // swap, or commission updates immediately re-calibrate the chart trade line label.
+    // Pre-normalize the target symbol once per symbol change and compute a compact
+    // dual-FNV-1a signature (<32 chars) from every matching open position so backend
+    // snapshot P/L, currentPrice, volume, swap, or commission updates re-calibrate the
+    // chart trade line label with zero O(N^2) string concatenation across 100+ trades.
+    const normalizedSymbol = normalizeChartOverlaySymbol(symbol);
     const backendPnlSignature = usePositionsState((state) => {
       // While switched off, return a fixed empty text so no change wakes the component.
       if (!active) return '';
-
-      const target = normalizeChartOverlaySymbol(symbol);
-      let sig = '';
-
-      for (let i = 0; i < state.positions.length; i += 1) {
-        const pos = state.positions[i];
-        if (normalizeChartOverlaySymbol(pos.symbol) === target) {
-          sig += `${pos.id}:${pos.pnl}:${pos.currentPrice}:${pos.volume}:${pos.swap ?? 0}:${pos.commission ?? 0};`;
-        }
-      }
-
-      return sig;
+      return buildChartOverlayLiveSymbolPnlSignature(state.positions, normalizedSymbol);
     });
 
     const lastDeliveredAtRef = useRef(0);
@@ -229,8 +245,15 @@ export const ChartTradeOverlayLiveBridge = React.memo(
     // useLayoutEffect = like useEffect, but runs right after the screen update, before it is
     // shown. It sends the newest price or P/L to the chart using a rAF + throttled cadence.
     useLayoutEffect(() => {
-      const signatureChanged = lastBackendPnlSignatureRef.current !== backendPnlSignature;
+      const prevSignature = lastBackendPnlSignatureRef.current;
+      const signatureChanged = prevSignature !== backendPnlSignature;
       lastBackendPnlSignatureRef.current = backendPnlSignature;
+      const prevCountOnSymbol = parseOverlaySignaturePositionCount(prevSignature);
+      const openCountOnSymbol = parseOverlaySignaturePositionCount(backendPnlSignature);
+      const effectiveThrottleMs = resolveChartTradeOverlayQuoteThrottleMs(openCountOnSymbol);
+      const transitionedZeroBoundary =
+        (prevCountOnSymbol === 0 && openCountOnSymbol > 0) ||
+        (prevCountOnSymbol > 0 && openCountOnSymbol === 0);
 
       // A price is usable only when it is a real number above zero. Bid is the sell price, ask is
       // the buy price.
@@ -294,9 +317,17 @@ export const ChartTradeOverlayLiveBridge = React.memo(
 
       const now = Date.now();
       const elapsed = now - lastDeliveredAtRef.current;
+      const burstActive = isMarketOrderBurstActive();
 
-      // Deliver immediately on backend P/L transitions or once the throttle window has elapsed.
-      if (signatureChanged || elapsed >= CHART_TRADE_OVERLAY_QUOTE_THROTTLE_MS) {
+      // Deliver immediately on 0<->N position transitions, single-position P/L updates outside bursts,
+      // or once the adaptive throttle window has elapsed. During rapid multi-trade bursts or large
+      // 100-trade stacks, keep backend P/L updates throttled so we never flood the WebView bridge.
+      const allowImmediateBackendDelivery =
+        signatureChanged &&
+        !burstActive &&
+        (transitionedZeroBoundary || openCountOnSymbol <= CHART_TRADE_OVERLAY_MEDIUM_STACK_THRESHOLD);
+
+      if (allowImmediateBackendDelivery || (!burstActive && elapsed >= effectiveThrottleMs)) {
         pendingQuoteRef.current = null;
         if (pendingTimerRef.current !== null) {
           clearTimeout(pendingTimerRef.current);
@@ -316,7 +347,9 @@ export const ChartTradeOverlayLiveBridge = React.memo(
       if (pendingTimerRef.current !== null || pendingRafRef.current !== null) {
         return;
       }
-      const remainingMs = Math.max(16, CHART_TRADE_OVERLAY_QUOTE_THROTTLE_MS - elapsed);
+      const remainingMs = burstActive
+        ? Math.max(80, effectiveThrottleMs)
+        : Math.max(16, effectiveThrottleMs - elapsed);
       pendingTimerRef.current = setTimeout(() => {
         pendingTimerRef.current = null;
         const flushQueuedQuote = () => {

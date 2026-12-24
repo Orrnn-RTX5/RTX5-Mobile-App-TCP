@@ -1297,7 +1297,7 @@ test('overlay bridge: right-axis trade price boxes keep close entries visible', 
   // Pending drafts are drawn above other boxes.
   assertSourceContains(
     refreshBody,
-    /boxEl\.style\.left = \(positionBoxMetrics \? positionBoxMetrics\.axisLeft[\s\S]*boxEl\.style\.width = \(positionBoxMetrics \? positionBoxMetrics\.axisWidth[\s\S]*boxEl\.style\.background = lastChartBackgroundColor \|\| '#FFFFFF'[\s\S]*boxEl\.style\.color = box\.color[\s\S]*boxEl\.style\.border = '1px solid ' \+ box\.color[\s\S]*boxEl\.style\.padding = '0 4px'[\s\S]*boxEl\.style\.textAlign = 'right'[\s\S]*boxEl\.style\.zIndex = box\.pendingDraft \? '20' : '16'/,
+    /boxEl\.style\.padding = '0 4px'[\s\S]*boxEl\.style\.textAlign = 'right'[\s\S]*var nextBoxLeft = \(positionBoxMetrics \? positionBoxMetrics\.axisLeft[\s\S]*boxEl\.style\.left = nextBoxLeft[\s\S]*var nextBoxWidth = \(positionBoxMetrics \? positionBoxMetrics\.axisWidth[\s\S]*boxEl\.style\.width = nextBoxWidth[\s\S]*lastChartBackgroundColor \|\| '#FFFFFF'[\s\S]*box\.color[\s\S]*box\.pendingDraft \? '20' : '16'[\s\S]*boxEl\.style\.background = nextBoxBg[\s\S]*boxEl\.style\.color = nextBoxFg[\s\S]*boxEl\.style\.border = '1px solid ' \+ box\.color[\s\S]*boxEl\.style\.zIndex = nextBoxZ/,
     'right-axis trade boxes must stay pinned to the measured scale, using the chart background',
   );
 

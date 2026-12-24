@@ -97,7 +97,7 @@ test('chart overlay geometry stays isolated while open-trade labels follow every
 
   assert.match(
     native,
-    /updateOverlayTradeLabelValues\([\s\S]*\$\{JSON\.stringify\(patches\)\},[\s\S]*\$\{JSON\.stringify\(chartDataContextSig\)\}[\s\S]*\)/,
+    /updateOverlayTradeLabelValues\([\s\S]*\$\{JSON\.stringify\((?:changedPatches|patches)\)\},[\s\S]*\$\{JSON\.stringify\(chartDataContextSig\)\}[\s\S]*\)/,
   );
 
   assert.match(

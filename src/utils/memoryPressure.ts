@@ -13,19 +13,21 @@
 // under OS memory pressure or backgrounding.
 // =============================================================================
 
-export type MemoryPressureReason = 'background' | 'memoryWarning' | 'manual' | 'tradeClose';
+export type MemoryPressureReason = 'background' | 'memoryWarning' | 'manual' | 'tradeClose' | 'tradeBurst';
 
 export type MemoryPressureListener = (reason: MemoryPressureReason) => void;
 
 const listeners = new Set<MemoryPressureListener>();
 let lastBackgroundTrimAtMs = 0;
 let lastTradeCloseTrimAtMs = 0;
+let lastTradeBurstTrimAtMs = 0;
 let lastMemoryWarningTrimAtMs = 0;
 let trimCount = 0;
 let lastTrimReason: MemoryPressureReason | null = null;
 let lastTrimAtMs = 0;
 const BACKGROUND_TRIM_COOLDOWN_MS = 500;
 const TRADE_CLOSE_TRIM_COOLDOWN_MS = 1500;
+const TRADE_BURST_TRIM_COOLDOWN_MS = 3000;
 // The OS can fire repeated low-memory warnings during one pressure episode.
 // Running every registered trim listener synchronously on each repeat stacks
 // dozens of cache/WebView teardowns into one JS turn, which can hang the app
@@ -73,6 +75,12 @@ export function dispatchMemoryPressureTrim(
       return;
     }
     lastTradeCloseTrimAtMs = now;
+  } else if (reason === 'tradeBurst') {
+    const now = Date.now();
+    if (now - lastTradeBurstTrimAtMs < TRADE_BURST_TRIM_COOLDOWN_MS) {
+      return;
+    }
+    lastTradeBurstTrimAtMs = now;
   } else if (reason === 'memoryWarning' && !options?.force) {
     const now = Date.now();
     if (now - lastMemoryWarningTrimAtMs < MEMORY_WARNING_TRIM_COOLDOWN_MS) {
@@ -122,6 +130,7 @@ export function getMemoryPressureDiagnostics(): MemoryPressureDiagnostics {
 export function __resetMemoryPressureForTests(): void {
   lastBackgroundTrimAtMs = 0;
   lastTradeCloseTrimAtMs = 0;
+  lastTradeBurstTrimAtMs = 0;
   lastMemoryWarningTrimAtMs = 0;
   trimCount = 0;
   lastTrimReason = null;
@@ -136,6 +145,7 @@ export function __resetMemoryPressureForTests(): void {
 export function resetMemoryPressureCooldownForTest(): void {
   lastBackgroundTrimAtMs = 0;
   lastTradeCloseTrimAtMs = 0;
+  lastTradeBurstTrimAtMs = 0;
   lastMemoryWarningTrimAtMs = 0;
 }
 

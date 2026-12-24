@@ -650,9 +650,18 @@ export function AppProviders({ children }: PropsWithChildren) {
     // Sync initial background network gate immediately on mount. A cold launch
     // can begin in iOS 'inactive' (transient overlays) or in 'background', and
     // both must gate new reads until the app is truly active again.
+    let iosColdInactiveReconcileTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearIosColdInactiveReconcileTimer = () => {
+      if (iosColdInactiveReconcileTimer !== null) {
+        clearTimeout(iosColdInactiveReconcileTimer);
+        iosColdInactiveReconcileTimer = null;
+      }
+    };
+    let iosStartedSuspended = false;
     if (Platform.OS !== 'web') {
       const initialState = AppState.currentState;
       const initiallySuspended = initialState === 'background' || (Platform.OS === 'ios' && initialState === 'inactive');
+      iosStartedSuspended = initiallySuspended;
       setTimedFetchBackgroundSuspended(initiallySuspended);
       // Mirror the bind-time AppState sync explicitly so the shared interaction
       // lifecycle never stays at its foreground default after a cold launch in
@@ -672,6 +681,7 @@ export function AppProviders({ children }: PropsWithChildren) {
     // true background so dirty RAM drops immediately instead of triggering OS background kills.
     const backgroundTrimSubscription = Platform.OS !== 'web'
       ? AppState.addEventListener('change', (state) => {
+        clearIosColdInactiveReconcileTimer();
         if (Platform.OS === 'ios' && state === 'inactive') {
           clearIosResumeRecoverTimer();
           // When logged in, `app/_layout.tsx` owns the authoritative `inactive` abort pass
@@ -727,6 +737,20 @@ export function AppProviders({ children }: PropsWithChildren) {
         }
       })
       : null;
+
+    // On iOS, if cold launch mounted while `AppState.currentState === 'inactive'` and
+    // UIKit finished transitioning to `'active'` before the change listener attached,
+    // reconcile the suspended fetch gate and recover any aborted cold-start queries.
+    if (Platform.OS === 'ios' && iosStartedSuspended) {
+      iosColdInactiveReconcileTimer = setTimeout(() => {
+        iosColdInactiveReconcileTimer = null;
+        if (AppState.currentState === 'active' && isTimedFetchBackgroundSuspended()) {
+          setTimedFetchBackgroundSuspended(false);
+          (interactionLifecycle as { setActive?: (active: boolean, suspendGestures?: boolean) => void } | undefined)?.setActive?.(true);
+          scheduleIosResumeRecovery();
+        }
+      }, 250);
+    }
 
     // Periodic foreground idle sweep: every 60s while active, prune inactive stale heavy queries
     // (>60s old, zero active observers) and trim excess symbol candle caches so long 1-2h sessions
@@ -805,12 +829,18 @@ export function AppProviders({ children }: PropsWithChildren) {
       })
       : null;
 
-    // Debounced post-trade-close memory reclamation watcher: after positions are closed,
-    // reclaim bulky historical caches and excess candle RAM once the trade burst settles.
+    // Debounced post-trade-close and post-open-burst memory reclamation watcher:
+    // - After positions are closed, reclaim bulky historical caches and excess candle RAM once settled.
+    // - While opening many trades in a session (e.g. 10, 20, ..., 100 trades), periodically reclaim
+    //   inactive bulky query caches, excess offscreen caches, and nudge Hermes GC once each burst
+    //   settles so RAM stays flat instead of ratcheting upward across 100 opens.
     let prevOpenCount = usePositionsState.getState().positions.length;
     let peakOpenCountSinceTrim = prevOpenCount;
+    let openedCountSinceBurstTrim = 0;
     let postCloseTrimTimer: ReturnType<typeof setTimeout> | null = null;
+    let postOpenBurstTrimTimer: ReturnType<typeof setTimeout> | null = null;
     let postCloseTrimRetried = false;
+    let postOpenBurstTrimRetried = false;
     let postClosePositionsUnsubscribe: (() => void) | null = null;
 
     const clearPostCloseTrimTimer = () => {
@@ -820,19 +850,14 @@ export function AppProviders({ children }: PropsWithChildren) {
       }
     };
 
-    const runPostCloseTrim = () => {
-      postCloseTrimTimer = null;
-      if (AppState.currentState !== 'active') {
-        return;
+    const clearPostOpenBurstTrimTimer = () => {
+      if (postOpenBurstTrimTimer !== null) {
+        clearTimeout(postOpenBurstTrimTimer);
+        postOpenBurstTrimTimer = null;
       }
-      if (isMarketOrderBurstActive() || hasProtectedPositionsMutation()) {
-        if (!postCloseTrimRetried) {
-          postCloseTrimRetried = true;
-          postCloseTrimTimer = setTimeout(runPostCloseTrim, 1200);
-        }
-        return;
-      }
-      postCloseTrimRetried = false;
+    };
+
+    const reclaimTradeSessionCaches = () => {
       try {
         appQueryClient.removeQueries({ type: 'inactive', predicate: (query) => isBulkyHistoricalQueryHead(query.queryKey[0]) });
       } catch {
@@ -854,7 +879,9 @@ export function AppProviders({ children }: PropsWithChildren) {
       } catch {
         // Best-effort memory trimming must never throw.
       }
-      dispatchMemoryPressureTrim('tradeClose');
+    };
+
+    const triggerOptionalTradeRuntimeGc = () => {
       try {
         if (typeof (globalThis as any).gc === 'function') {
           (globalThis as any).gc?.();
@@ -864,13 +891,58 @@ export function AppProviders({ children }: PropsWithChildren) {
       } catch {
         // Best-effort GC trigger must never throw.
       }
+    };
+
+    const runPostCloseTrim = () => {
+      postCloseTrimTimer = null;
+      if (AppState.currentState !== 'active') {
+        return;
+      }
+      if (isMarketOrderBurstActive() || hasProtectedPositionsMutation()) {
+        if (!postCloseTrimRetried) {
+          postCloseTrimRetried = true;
+          postCloseTrimTimer = setTimeout(runPostCloseTrim, 1200);
+        }
+        return;
+      }
+      postCloseTrimRetried = false;
+      clearPostOpenBurstTrimTimer();
+      openedCountSinceBurstTrim = 0;
+      reclaimTradeSessionCaches();
+      dispatchMemoryPressureTrim('tradeClose');
+      triggerOptionalTradeRuntimeGc();
       peakOpenCountSinceTrim = usePositionsState.getState().positions.length;
+    };
+
+    const runPostOpenBurstTrim = () => {
+      postOpenBurstTrimTimer = null;
+      if (AppState.currentState !== 'active') {
+        return;
+      }
+      if (isMarketOrderBurstActive() || hasProtectedPositionsMutation()) {
+        if (!postOpenBurstTrimRetried) {
+          postOpenBurstTrimRetried = true;
+          postOpenBurstTrimTimer = setTimeout(runPostOpenBurstTrim, 1500);
+        }
+        return;
+      }
+      postOpenBurstTrimRetried = false;
+      openedCountSinceBurstTrim = 0;
+      reclaimTradeSessionCaches();
+      dispatchMemoryPressureTrim('tradeBurst');
+      triggerOptionalTradeRuntimeGc();
     };
 
     const schedulePostCloseTrim = () => {
       clearPostCloseTrimTimer();
       postCloseTrimRetried = false;
       postCloseTrimTimer = setTimeout(runPostCloseTrim, 1800);
+    };
+
+    const schedulePostOpenBurstTrim = () => {
+      clearPostOpenBurstTrimTimer();
+      postOpenBurstTrimRetried = false;
+      postOpenBurstTrimTimer = setTimeout(runPostOpenBurstTrim, 2200);
     };
 
     const startPostCloseWatcher = () => {
@@ -881,6 +953,10 @@ export function AppProviders({ children }: PropsWithChildren) {
         const nextCount = state.positions.length;
         if (nextCount > prevOpenCount) {
           peakOpenCountSinceTrim = Math.max(peakOpenCountSinceTrim, nextCount);
+          openedCountSinceBurstTrim += nextCount - prevOpenCount;
+          if (openedCountSinceBurstTrim >= 10) {
+            schedulePostOpenBurstTrim();
+          }
         }
         if (
           nextCount < prevOpenCount &&
@@ -894,7 +970,10 @@ export function AppProviders({ children }: PropsWithChildren) {
 
     const stopPostCloseWatcher = () => {
       clearPostCloseTrimTimer();
+      clearPostOpenBurstTrimTimer();
       postCloseTrimRetried = false;
+      postOpenBurstTrimRetried = false;
+      openedCountSinceBurstTrim = 0;
       if (postClosePositionsUnsubscribe !== null) {
         postClosePositionsUnsubscribe();
         postClosePositionsUnsubscribe = null;
@@ -922,6 +1001,7 @@ export function AppProviders({ children }: PropsWithChildren) {
       unsubscribeMemoryConservation?.();
       clearAndroidBackgroundTrimTimer();
       clearIosResumeRecoverTimer();
+      clearIosColdInactiveReconcileTimer();
       backgroundTrimSubscription?.remove();
       idleSweepStateSubscription?.remove();
       stopForegroundIdleSweep();
@@ -969,7 +1049,7 @@ export function runAppMemoryOptimization(
       const head = query.queryKey[0];
       const shouldRemove =
         aggressive ||
-        (reason === 'tradeClose' && isBulkyHistoricalQueryHead(head)) ||
+        ((reason === 'tradeClose' || reason === 'tradeBurst') && isBulkyHistoricalQueryHead(head)) ||
         (conserveMemory && isHeavyMemoryQueryHead(head)) ||
         (isBulkyHistoricalQueryHead(head) &&
           (query.state.dataUpdatedAt === 0 || query.state.dataUpdatedAt < staleCutoffMs));

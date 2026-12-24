@@ -192,6 +192,7 @@ import {
   QUOTES_CATALOG_BOOTSTRAP_GRACE_MS,
   shouldShowQuotesCatalogRetry,
 } from './quoteCatalogEmptyState';
+import { isAbortOrLifecycleSuspensionError } from '../../utils/apiLatency';
 import { buildAddSymbolCatalog } from './addSymbolCatalog';
 import { mergeUniqueFeedSymbols } from './quoteCryptoFallback';
 import { useQuoteCryptoFallback } from './useQuoteCryptoFallback';
@@ -3687,8 +3688,10 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     isLoading: catalogIsLoading,
     isFetching: catalogIsFetching,
     isError: catalogIsError,
+    error: catalogError,
     refetch: refetchSymbols,
   } = useMarketSymbols(quoteCatalogActive);
+  const catalogErrorIsLifecycleAbort = isAbortOrLifecycleSuspensionError(catalogError);
 
   // The broker symbol list used to match saved names to the broker's exact names.
   const feedAwareSymbols = apiSymbols;
@@ -3719,6 +3722,13 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   // catalog a grace window before the empty state may claim quotes timed out.
   const [bootstrapGraceElapsed, setBootstrapGraceElapsed] = useState(false);
   const [retryAttemptNonce, setRetryAttemptNonce] = useState(0);
+  const autoColdStartCatalogRetryRef = useRef(0);
+
+  useEffect(() => {
+    if (feedAwareSymbols.length > 0) {
+      autoColdStartCatalogRetryRef.current = 0;
+    }
+  }, [feedAwareSymbols.length]);
 
   useEffect(() => {
     if (!quoteCatalogActive || hasActiveMarketSource || feedAwareSymbols.length > 0) {
@@ -3749,6 +3759,49 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     }
     retryActiveFeed();
   }, [isLoggedIn, quoteWatchlistActive, refetchSymbols, refetchWatchlist, retryActiveFeed]);
+
+  // If cold-start 4G/5G bridge startup settled just after the initial catalog attempt
+  // (e.g. iOS loopback tunnel connect or transient directory race), perform ONE quiet
+  // automatic recovery pass while online and focused so quotes load without requiring
+  // a manual Retry tap.
+  useEffect(() => {
+    if (
+      !quoteCatalogActive ||
+      !appForeground ||
+      isNetworkOffline ||
+      feedAwareSymbols.length > 0 ||
+      catalogIsLoading ||
+      catalogIsFetching ||
+      catalogErrorIsLifecycleAbort ||
+      autoColdStartCatalogRetryRef.current >= 1
+    ) {
+      return;
+    }
+    const needsAutoRecovery =
+      catalogIsError ||
+      (!hasActiveMarketSource && bootstrapGraceElapsed);
+    if (!needsAutoRecovery) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (autoColdStartCatalogRetryRef.current >= 1) return;
+      autoColdStartCatalogRetryRef.current += 1;
+      handleRetryQuotesCatalog();
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [
+    appForeground,
+    bootstrapGraceElapsed,
+    catalogErrorIsLifecycleAbort,
+    catalogIsError,
+    catalogIsFetching,
+    catalogIsLoading,
+    feedAwareSymbols.length,
+    handleRetryQuotesCatalog,
+    hasActiveMarketSource,
+    isNetworkOffline,
+    quoteCatalogActive,
+  ]);
 
   // Show grey loading rows only during the very first load, when there is no row to show yet.
   const showInitialQuotesSkeleton = shouldShowInitialQuotesSkeleton({
@@ -5293,6 +5346,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     catalogIsLoading,
     catalogIsFetching,
     catalogIsError,
+    catalogErrorIsLifecycleAbort,
     hasActiveMarketSource,
     isNetworkOffline,
     bootstrapGraceElapsed,

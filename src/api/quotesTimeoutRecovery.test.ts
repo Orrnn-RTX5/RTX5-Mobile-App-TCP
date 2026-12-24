@@ -382,3 +382,86 @@ test('releaseOtaReloadQuiesce releases the flag and schedules socket and query r
   assert.match(source, /orrnnDemoPublicMarketSocket\.rescan\(\)/);
   assert.match(source, /recoverLifecycleAbortedActiveQueries\(appQueryClient\)/);
 });
+
+// TEST 5: iOS cold-launch lifecycle abort preserves AbortError so
+// recoverLifecycleAbortedActiveQueries refetches /broker/servers on 'active',
+// and loopback 503 during 5G bridge startup retries cleanly for both directory & catalog.
+test('iOS lifecycle abort stays recognizable for auto-recovery and loopback 503 retries cleanly on directory & guest catalog', async () => {
+  const { getBrokerDirectory, __clearBrokerDirectoryReadCacheForTests } = await import('./broker');
+  const {
+    isAbortOrLifecycleSuspensionError,
+    setTimedFetchBackgroundSuspended,
+  } = await import('../utils/apiLatency');
+  const publicContext = await import('../state/publicBrokerContext');
+  const {
+    getOrrnnDemoPublicMarketCatalog,
+    resetOrrnnDemoPublicMarketCatalogCache,
+  } = await import('./orrnnDemoPublicMarket');
+
+  // 5A: When timedFetch is suspended (iOS cold-launch `'inactive'` frame), getBrokerDirectory
+  // MUST throw an AbortError recognized by `isAbortOrLifecycleSuspensionError` instead of
+  // wrapping it into a plain BrokerConfigError that hides it from query recovery.
+  __clearBrokerDirectoryReadCacheForTests();
+  try {
+    setTimedFetchBackgroundSuspended(true);
+    let caught: unknown = null;
+    try {
+      await getBrokerDirectory();
+    } catch (err) {
+      caught = err;
+    }
+    assert.ok(caught, 'suspended getBrokerDirectory must reject');
+    assert.equal(
+      isAbortOrLifecycleSuspensionError(caught),
+      true,
+      'getBrokerDirectory must preserve lifecycle-suspension abort so recoverLifecycleAbortedActiveQueries recovers it on active',
+    );
+  } finally {
+    setTimedFetchBackgroundSuspended(false);
+  }
+
+  // 5B: Loopback `/broker/servers` transient HTTP 503 retries once after bridge readiness.
+  __clearBrokerDirectoryReadCacheForTests();
+  let serverCalls = 0;
+  globalThis.fetch = (async (input) => {
+    const url = String(input);
+    if (url === PRIMARY_URL) {
+      serverCalls += 1;
+      if (serverCalls === 1) return jsonResponse({ detail: 'bridge connecting' }, 503);
+      return jsonResponse([SAMPLE_SERVER]);
+    }
+    if (url === BRIDGE_STATUS_URL) return jsonResponse({ connected: true });
+    if (url === ADDITIONAL_URL) return jsonResponse({ detail: 'unauthorized' }, 401);
+    return jsonResponse([]);
+  }) as typeof fetch;
+
+  const dir = await getBrokerDirectory();
+  assert.equal(dir.selectableServers[0]?.broker_id, 'Orrnn');
+  assert.equal(serverCalls, 2, 'loopback HTTP 503 on /broker/servers must retry once after bridge readiness');
+
+  // 5C: Loopback guest `/instruments` transient HTTP 503 retries once after bridge readiness.
+  publicContext.setPublicBrokerContext(null);
+  resetOrrnnDemoPublicMarketCatalogCache();
+  try {
+    publicContext.setPublicBrokerContext(dir.selectableServers[0]);
+    let instrumentCalls = 0;
+    globalThis.fetch = (async (input) => {
+      const url = String(input);
+      if (url === BRIDGE_STATUS_URL) return jsonResponse({ connected: true });
+      if (url.endsWith('/instruments')) {
+        instrumentCalls += 1;
+        if (instrumentCalls === 1) return jsonResponse({ detail: 'tunnel warming' }, 503);
+        return jsonResponse([{ symbol: 'EURUSD', enabled: true }]);
+      }
+      if (url.endsWith('/quotes')) return jsonResponse([]);
+      return jsonResponse([]);
+    }) as typeof fetch;
+
+    const catalog = await getOrrnnDemoPublicMarketCatalog();
+    assert.deepEqual(catalog.symbols, ['EURUSD']);
+    assert.equal(instrumentCalls, 2, 'loopback guest /instruments HTTP 503 must retry once after bridge readiness');
+  } finally {
+    publicContext.setPublicBrokerContext(null);
+    resetOrrnnDemoPublicMarketCatalogCache();
+  }
+});

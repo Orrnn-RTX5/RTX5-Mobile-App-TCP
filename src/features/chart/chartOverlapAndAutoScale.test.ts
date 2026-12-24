@@ -550,8 +550,10 @@ test('hold on open trade activates auto-scale (stops vertical movement), resolve
 
   // Verify ChartScreen.native.tsx synthesizes new SL/TP drag preview lines for positions without prior SL/TP.
   const nativeChartSource = readSource('src/features/chart/ChartScreen.native.tsx');
+  const isolationSource = readSource('src/features/chart/chartRenderIsolation.ts');
   assert.match(nativeChartSource, /const synthesizedStopPreviewLines(?::\s*ChartOverlayPriceLine\[\])?\s*=\s*previewDragKeys\.flatMap/);
-  assert.match(nativeChartSource, /color: line\.id\.startsWith\('open-'\) \? '' : line\.color/);
+  assert.match(nativeChartSource, /buildChartOverlayPriceLineGeometrySignature\(overlayPriceLines\)/);
+  assert.match(isolationSource, /hasher\.mixField\(isOpen \? '' : line\.color\)/);
 });
 
 test('SELL hold-to-drag resolves live Ask even when Ask line is hidden, allowing SL both above and below entry price', () => {

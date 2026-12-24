@@ -502,7 +502,7 @@ test('ota update downloads stay superfast via background prefetch and trimmed na
 // - All modal & reload safety machinery stays intact for crash recovery / anti-brick safety.
 test('ota update enforces silent next-launch policy with zero in-session popup and full safety guards', () => {
   assert.match(otaSource, /export const OTA_SILENT_BACKGROUND_AUTO_APPLY = true;/);
-  assert.match(otaSource, /export const OTA_CONSERVED_SILENT_STAGE_DELAY_MS = 20_000;/);
+  assert.match(otaSource, /export const OTA_CONSERVED_SILENT_STAGE_DELAY_MS = 4_000;/);
   assert.match(otaSource, /runSharedOtaFetch/);
   assert.match(otaSource, /export const OTA_FETCH_TIMEOUT_MS = 60_000;/);
   assert.match(otaSource, /shouldDeferOtaPrompt/);
@@ -1291,5 +1291,225 @@ test('ota update jumps directly to newest manifest over stale staged updates and
     await runDirectJumpScenario('stale-pending');
     await runDirectJumpScenario('cellular-rtt-recovery');
     await runDirectJumpScenario('cellular-background-exit');
+  }
+
+  // Confirmed 5G/4G cellular with transient startup RTT/timeouts stages automatically in foreground
+  // after the calm 4s idle settle (instead of waiting forever for a background download iOS kills),
+  // AND a transient cold-start launch check failure auto-retries once while online.
+  for (const platformOs of ['android', 'ios'] as const) {
+    const states: unknown[] = [];
+    const refs: Array<{ current: unknown }> = [];
+    const callbacks: Array<{ fn: unknown; deps?: unknown[] }> = [];
+    const effectDeps: Array<unknown[] | undefined> = [];
+    const effectCleanups: Array<(() => void) | undefined> = [];
+    let stateIdx = 0;
+    let refIdx = 0;
+    let cbIdx = 0;
+    let effectIdx = 0;
+    let pendingEffects: Array<{ idx: number; fn: () => void | (() => void) }> = [];
+
+    let nextTimerId = 1;
+    const timers = new Map<number, { fn: () => void; ms: number }>();
+    const fakeSetTimeout = (fn: () => void, ms = 0) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    };
+    const fakeClearTimeout = (id: number) => {
+      timers.delete(id);
+    };
+    const flushAllTimers = async (rounds = 4) => {
+      await flushMicrotasks();
+      for (let r = 0; r < rounds; r += 1) {
+        const queued = Array.from(timers.entries());
+        timers.clear();
+        for (const [, entry] of queued) entry.fn();
+        await flushMicrotasks();
+      }
+    };
+
+    let checkCalls = 0;
+    let fetchCalls = 0;
+    let reloadCalls = 0;
+    const updatesStub = {
+      channel: 'yoforex-rtx5',
+      isEnabled: true,
+      runtimeVersion: 'test-rv',
+      latestContext: { isUpdatePending: false },
+      useUpdates: () => ({
+        isUpdateAvailable: false,
+        isUpdatePending: updatesStub.latestContext.isUpdatePending,
+        downloadProgress: 0,
+      }),
+      checkForUpdateAsync: async () => {
+        checkCalls += 1;
+        // Simulate 1st cold-start 5G check failing transiently, then succeeding on bounded auto-retry.
+        if (checkCalls === 1) {
+          throw new Error('Transient cold-start 5G TLS error');
+        }
+        return {
+          isAvailable: true,
+          isRollBackToEmbedded: false,
+          manifest: { id: 'm-1652', extra: { expoClient: { version: '1.65.2' } } },
+        };
+      },
+      fetchUpdateAsync: async () => {
+        fetchCalls += 1;
+        updatesStub.latestContext.isUpdatePending = true;
+        return {
+          isNew: true,
+          isRollBackToEmbedded: false,
+          manifest: { id: 'm-1652', extra: { expoClient: { version: '1.65.2' } } },
+        };
+      },
+      reloadAsync: async () => {
+        reloadCalls += 1;
+      },
+    };
+
+    const transpiled = ts.transpileModule(otaSource, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+
+    const moduleExports: Record<string, unknown> = {};
+    const moduleObj = { exports: moduleExports };
+    const stubRequire = (specifier: string) => {
+      switch (specifier) {
+        case 'react':
+          return {
+            useCallback: (fn: unknown, deps?: unknown[]) => {
+              const i = cbIdx++;
+              const prev = callbacks[i];
+              const changed =
+                !prev || !prev.deps || !deps || prev.deps.length !== deps.length || deps.some((d, k) => !Object.is(d, prev.deps![k]));
+              if (changed) callbacks[i] = { fn, deps };
+              return callbacks[i].fn;
+            },
+            useRef: (initial: unknown) => {
+              const i = refIdx++;
+              if (!(i in refs)) refs[i] = { current: initial };
+              return refs[i];
+            },
+            useState: (initial: unknown) => {
+              const i = stateIdx++;
+              if (!(i in states)) states[i] = initial;
+              const setter = (next: unknown) => {
+                states[i] = typeof next === 'function' ? (next as (prev: unknown) => unknown)(states[i]) : next;
+              };
+              return [states[i], setter];
+            },
+            useEffect: (fn: () => void | (() => void), deps?: unknown[]) => {
+              const i = effectIdx++;
+              const prev = effectDeps[i];
+              const changed =
+                !prev || !deps || prev.length !== deps.length || deps.some((d, k) => !Object.is(d, prev[k]));
+              if (changed) {
+                effectDeps[i] = deps;
+                pendingEffects.push({ idx: i, fn });
+              }
+            },
+          };
+        case 'react-native':
+          return {
+            AppState: { currentState: 'active', addEventListener: () => ({ remove: () => undefined }) },
+            Platform: { OS: platformOs },
+          };
+        case '@react-native-community/netinfo':
+          return { __esModule: true, default: { addEventListener: () => () => undefined } };
+        case 'expo-constants':
+          return {
+            __esModule: true,
+            default: { expoConfig: { updates: { requestHeaders: { 'expo-channel-name': 'yoforex-rtx5' } } } },
+          };
+        case 'expo-updates':
+          return updatesStub;
+        case './otaReload':
+          return {
+            createOtaReloadCoordinator: (fn: unknown) => fn,
+            runSharedOtaCheck: (fn: () => Promise<unknown>) => fn(),
+            runSharedOtaFetch: (fn: () => Promise<unknown>) => fn(),
+            runSharedOtaReload: (fn: () => Promise<unknown>) => fn(),
+            waitForForegroundBeforeOtaReload: async () => undefined,
+          };
+        case './otaSessionQuiesce':
+          return { prepareForOtaReload: async () => undefined, releaseOtaReloadQuiesce: () => undefined };
+        case './otaSafetyGate':
+          return {
+            shouldDeferOtaPrompt: () => false,
+            hasInFlightTradingOrAuthWork: () => false,
+            subscribeOtaSafetyGate: () => () => undefined,
+          };
+        case '../config/appDisplayVersion':
+          return { APP_DISPLAY_VERSION: '1.65.1' };
+        case './startupDiagnostics':
+          return { logStartupDiagnostic: () => undefined, serializeStartupError: (e: unknown) => String(e) };
+        case './networkQuality':
+          return {
+            isOfflineNetwork: () => false,
+            isLowBandwidthNetwork: () => true,
+            is2gCellularNetwork: () => false,
+            getNetworkQualitySnapshot: () => ({
+              isOnline: true,
+              connectionType: 'cellular',
+              cellularGeneration: '5g',
+              lowBandwidth: true,
+            }),
+            subscribeNetworkQuality: () => () => undefined,
+          };
+        case './devicePerformanceTier':
+          return {
+            shouldConserveDeviceMemory: () => false,
+            hasConfirmedHighRamDevice: () => false, // Simulate unprobed iOS Build #43 / 4 GB iPhone
+            getObservedTotalDeviceRamBytes: () => null,
+            subscribeDeviceMemoryConservation: () => () => undefined,
+          };
+        case 'expo-file-system/legacy':
+          return { getFreeDiskStorageAsync: async () => 1024 * 1024 * 1024 };
+        case 'expo-file-system':
+          return { Paths: { availableDiskSpace: 1024 * 1024 * 1024 } };
+        default:
+          throw new Error(`Unexpected require in 5G silent OTA test: ${specifier}`);
+      }
+    };
+
+    runInNewContext(transpiled, {
+      exports: moduleExports,
+      module: moduleObj,
+      require: stubRequire,
+      process: { env: { EXPO_PUBLIC_APP_ENV: 'production', EXPO_PUBLIC_DISABLE_OTA_UPDATES: 'false' } },
+      setTimeout: fakeSetTimeout,
+      clearTimeout: fakeClearTimeout,
+    });
+
+    const useOtaUpdateOnLaunch = moduleObj.exports.useOtaUpdateOnLaunch as () => {
+      visible: boolean;
+      targetVersion: string;
+      isStagedForNextLaunch?: boolean;
+    };
+
+    const render = () => {
+      stateIdx = 0;
+      refIdx = 0;
+      cbIdx = 0;
+      effectIdx = 0;
+      pendingEffects = [];
+      const ctrl = useOtaUpdateOnLaunch();
+      for (const eff of pendingEffects) {
+        effectCleanups[eff.idx]?.();
+        const cleanup = eff.fn();
+        effectCleanups[eff.idx] = typeof cleanup === 'function' ? cleanup : undefined;
+      }
+      return ctrl;
+    };
+
+    render();
+    await flushAllTimers(4);
+    const ctrl = render();
+    assert.equal(ctrl.visible, false, `${platformOs}/5G transient: popup must never appear`);
+    assert.equal(checkCalls >= 2, true, `${platformOs}/5G transient: failed launch check must auto-retry once while online`);
+    assert.equal(fetchCalls, 1, `${platformOs}/5G transient: confirmed 5G link must stage silently in foreground on Launch #1`);
+    assert.equal(ctrl.isStagedForNextLaunch, true);
+    assert.equal(reloadCalls, 0, `${platformOs}/5G transient: never reload mid-session`);
+    effectCleanups.forEach((fn) => fn?.());
   }
 });

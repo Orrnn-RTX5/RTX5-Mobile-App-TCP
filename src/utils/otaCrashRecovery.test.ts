@@ -239,6 +239,9 @@ test('shouldTriggerBootRecovery accurately separates normal launches from crash 
   const now = 1_700_000_000_000;
   const key = 'ota-1:1.4.46';
 
+  assert.equal(mod.OTA_BOOT_HEALTHY_SETTLE_MS, 1500);
+  assert.equal(mod.OTA_INCOMPLETE_BOOT_THRESHOLD, 3);
+  assert.equal(mod.OTA_INCOMPLETE_BOOT_WINDOW_MS, 90_000);
   assert.equal(mod.shouldTriggerBootRecovery(null, key, now), false);
   assert.equal(
     mod.shouldTriggerBootRecovery(
@@ -255,8 +258,32 @@ test('shouldTriggerBootRecovery accurately separates normal launches from crash 
       key,
       now,
     ),
+    false,
+    '2 quick open/close cycles with 0 explicit crashes must not false-trigger recovery (e.g. closing & reopening to pick up silent OTA)',
+  );
+  assert.equal(
+    mod.shouldTriggerBootRecovery(
+      { updateKey: key, incompleteBoots: 3, explicitCrashes: 0, lastAttemptAt: now - 5000, lastCrashSummary: null },
+      key,
+      now,
+    ),
     true,
-    '2 consecutive prior incomplete boots (3rd launch) within 5 min must trigger Safe Recovery',
+    '3 consecutive prior incomplete boots (4th launch) within 90s must trigger Safe Recovery',
+  );
+  assert.equal(
+    mod.shouldTriggerBootRecovery(
+      {
+        updateKey: key,
+        incompleteBoots: 3,
+        explicitCrashes: 0,
+        lastAttemptAt: now - mod.OTA_INCOMPLETE_BOOT_WINDOW_MS - 1,
+        lastCrashSummary: null,
+      },
+      key,
+      now,
+    ),
+    false,
+    'Silent incomplete boots older than the 90s incomplete-boot window must expire cleanly without false-triggering',
   );
   assert.equal(
     mod.shouldTriggerBootRecovery(
@@ -287,7 +314,7 @@ test('shouldTriggerBootRecovery accurately separates normal launches from crash 
   );
 });
 
-test('boot watchdog recovers automatically on 3rd launch after 2 hard crashes and installs fixed OTA', async () => {
+test('boot watchdog recovers automatically on 4th launch after 3 hard crashes within 90s and installs fixed OTA', async () => {
   let now = 1_700_000_000_000;
   const sharedStorage: Record<string, string> = {};
 
@@ -304,9 +331,16 @@ test('boot watchdog recovers automatically on 3rd launch after 2 hard crashes an
   await new Promise((r) => setTimeout(r, 10));
   Object.assign(sharedStorage, Object.fromEntries(launch2.store.entries()));
 
-  // Launch 3: pre-load watchdog triggers Safe Recovery BEFORE app loads and installs fixed OTA v1.4.47.
+  // Launch 3: proceeds and persists incompleteBoots = 3 (simulates 3rd hard native crash).
   now += 15_000;
-  const launch3 = loadOtaCrashRecoveryModule({
+  const launch3 = loadOtaCrashRecoveryModule({ initialStorage: sharedStorage, nowMs: () => now });
+  assert.equal(await launch3.mod.beginOtaBootWatch(), 'proceed');
+  await new Promise((r) => setTimeout(r, 10));
+  Object.assign(sharedStorage, Object.fromEntries(launch3.store.entries()));
+
+  // Launch 4: pre-load watchdog triggers Safe Recovery BEFORE app loads and installs fixed OTA v1.4.47.
+  now += 15_000;
+  const launch4 = loadOtaCrashRecoveryModule({
     initialStorage: sharedStorage,
     nowMs: () => now,
     checkResult: {
@@ -315,21 +349,21 @@ test('boot watchdog recovers automatically on 3rd launch after 2 hard crashes an
     },
     fetchResult: { isNew: true },
   });
-  assert.equal(await launch3.mod.beginOtaBootWatch(), 'recover');
-  await launch3.mod.runOtaRecoveryUpdate();
+  assert.equal(await launch4.mod.beginOtaBootWatch(), 'recover');
+  await launch4.mod.runOtaRecoveryUpdate();
 
-  const counts = launch3.getCounts();
+  const counts = launch4.getCounts();
   assert.equal(counts.checkCalls, 1);
   assert.equal(counts.fetchCalls, 1);
   assert.equal(counts.quiesceCalls, 1);
   assert.equal(counts.reloadCalls, 1);
   assert.equal(counts.splashDismissCalls >= 1, true);
-  assert.equal(launch3.mod.getOtaRecoverySnapshot().active, true);
-  assert.equal(launch3.mod.getOtaRecoverySnapshot().targetVersion, '1.4.47');
-  assert.equal(launch3.store.has(launch3.mod.OTA_BOOT_WATCHDOG_STORAGE_KEY), false);
+  assert.equal(launch4.mod.getOtaRecoverySnapshot().active, true);
+  assert.equal(launch4.mod.getOtaRecoverySnapshot().targetVersion, '1.4.47');
+  assert.equal(launch4.store.has(launch4.mod.OTA_BOOT_WATCHDOG_STORAGE_KEY), false);
 });
 
-test('healthy boot and clean post-mount backgrounding reset incomplete boot counters', async () => {
+test('healthy boot, iOS inactive app-switcher swipe, and stale persist cancellation prevent false-positive boot recovery', async () => {
   const ctx = loadOtaCrashRecoveryModule();
   assert.equal(await ctx.mod.beginOtaBootWatch(), 'proceed');
   await new Promise((r) => setTimeout(r, 10));
@@ -347,6 +381,57 @@ test('healthy boot and clean post-mount backgrounding reset incomplete boot coun
   for (const listener of ctx2.appStateListeners) listener('background');
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(ctx2.store.has(ctx2.mod.OTA_BOOT_WATCHDOG_STORAGE_KEY), false);
+
+  // iOS App Switcher swipe (`inactive` after InnerLayout mounted) clears incompleteBoots
+  // BEFORE the deferred persistBootRecord timer can resurrect it.
+  const ctx3 = loadOtaCrashRecoveryModule({ platformOs: 'ios' });
+  assert.equal(await ctx3.mod.beginOtaBootWatch(), 'proceed');
+  ctx3.mod.markOtaInnerLayoutMounted();
+  for (const listener of ctx3.appStateListeners) listener('inactive');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(ctx3.store.has(ctx3.mod.OTA_BOOT_WATCHDOG_STORAGE_KEY), false);
+});
+
+test('dismissing Safe Recovery via Try Opening App during download cancels reloadAsync cleanly', async () => {
+  const deferredFetch: { resolve: ((value: { isNew: boolean }) => void) | null } = { resolve: null };
+  const ctx = loadOtaCrashRecoveryModule({
+    checkResult: {
+      isAvailable: true,
+      manifest: { id: 'fix-cancel', extra: { expoClient: { version: '1.65.2' } } },
+    },
+  });
+  ctx.updatesMock.fetchUpdateAsync = async () =>
+    await new Promise<{ isNew: boolean }>((resolve) => {
+      deferredFetch.resolve = resolve;
+    });
+
+  ctx.mod.activateOtaSafeRecovery('boot-crash-loop');
+  const recoveryPromise = ctx.mod.runOtaRecoveryUpdate();
+
+  // Wait for check -> downloading phase.
+  for (let i = 0; i < 20 && ctx.mod.getOtaRecoverySnapshot().phase !== 'downloading'; i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.equal(ctx.mod.getOtaRecoverySnapshot().phase, 'downloading');
+
+  // User taps "Try Opening App" mid-download.
+  ctx.mod.dismissOtaSafeRecoveryAndContinue();
+  assert.equal(ctx.mod.getOtaRecoverySnapshot().active, false);
+
+  // Download completes in background; reloadAsync must NOT fire mid-session!
+  deferredFetch.resolve?.({ isNew: true });
+  await recoveryPromise;
+  assert.equal(ctx.getCounts().reloadCalls, 0);
+  assert.equal(ctx.mod.getOtaRecoverySnapshot().active, false);
+
+  // Verify OtaSafeRecoveryScreen keeps "Try Opening App" enabled during checking/downloading
+  // and disables it only while restarting.
+  const recoveryScreen = readSource('src/ui/components/OtaSafeRecoveryScreen.tsx');
+  assert.match(recoveryScreen, /const isRestarting = recovery\.phase === 'restarting';/);
+  assert.match(
+    recoveryScreen,
+    /disabled=\{isRestarting\}[\s\S]{0,260}onPress=\{dismissOtaSafeRecoveryAndContinue\}/,
+  );
 });
 
 test('live fatal JS error interceptor lets Sentry flush first, then recovers via OTA without native SIGABRT', async () => {

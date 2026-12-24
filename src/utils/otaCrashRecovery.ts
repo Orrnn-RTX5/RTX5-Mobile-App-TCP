@@ -57,14 +57,25 @@ import {
 export const OTA_BOOT_WATCHDOG_STORAGE_KEY = 'rtx5.ota.boot_watchdog.v1';
 
 // Time the real app UI (`InnerLayout`) must survive cleanly before boot counters reset.
-export const OTA_BOOT_HEALTHY_SETTLE_MS = 6000;
+// 1.5s after `InnerLayout` has hydrated preferences, restored session, loaded fonts, and
+// painted is long enough to catch real Frame-0/mount crash loops while short enough that
+// normal quick open -> close -> reopen checks (e.g. testing a silent OTA update) never
+// falsely accumulate `incompleteBoots`.
+export const OTA_BOOT_HEALTHY_SETTLE_MS = 1500;
 
-// Window during which repeated crashes/incomplete boots count as a crash loop.
+// Window during which repeated explicit crashes count as a crash loop (5 min).
 export const OTA_CRASH_LOOP_WINDOW_MS = 5 * 60 * 1000;
 
-// Number of prior consecutive incomplete boots required to trigger pre-load Safe Recovery
-// (2 prior failed launches => 3rd launch enters Safe Recovery before loading app code).
-export const OTA_INCOMPLETE_BOOT_THRESHOLD = 2;
+// Tighter window for silent incomplete boots (with 0 explicit JS crashes). Real pre-UI
+// native crash loops happen back-to-back within 90s; normal quick app checks spaced a
+// couple of minutes apart must never false-trigger Safe Recovery Mode.
+export const OTA_INCOMPLETE_BOOT_WINDOW_MS = 90 * 1000;
+
+// Number of prior consecutive silent incomplete boots (0 explicit crashes) required to
+// trigger pre-load Safe Recovery (3 prior failed launches within 90s => 4th launch
+// enters Safe Recovery before loading app code). Explicit JS crashes (`explicitCrashes >= 1`)
+// still trigger immediately on the very next launch.
+export const OTA_INCOMPLETE_BOOT_THRESHOLD = 3;
 
 // Cap initial AsyncStorage read so slow/corrupted storage never stalls healthy launches.
 export const OTA_BOOT_WATCH_READ_TIMEOUT_MS = 100;
@@ -236,9 +247,18 @@ let recoveryHostMounted = false;
 let bootHealthy = false;
 let innerLayoutMounted = false;
 let bootCrashRecordedThisSession = false;
+let bootRecordClearedThisSession = false;
+let pendingBootPersistTimer: ReturnType<typeof setTimeout> | null = null;
 let bootWatchPromise: Promise<'proceed' | 'recover'> | null = null;
 let inFlightRecoveryPromise: Promise<void> | null = null;
 let backgroundResetCleanup: (() => void) | null = null;
+
+const cancelPendingBootPersistTimer = () => {
+  if (pendingBootPersistTimer !== null) {
+    clearTimeout(pendingBootPersistTimer);
+    pendingBootPersistTimer = null;
+  }
+};
 
 const emitSnapshot = () => {
   for (const listener of listeners) {
@@ -378,8 +398,11 @@ export function shouldTriggerBootRecovery(
   if (elapsedMs < 0 || elapsedMs > OTA_CRASH_LOOP_WINDOW_MS) {
     return false;
   }
+  if (record.explicitCrashes >= 1) {
+    return true;
+  }
   return (
-    record.explicitCrashes >= 1 ||
+    elapsedMs <= OTA_INCOMPLETE_BOOT_WINDOW_MS &&
     record.incompleteBoots >= OTA_INCOMPLETE_BOOT_THRESHOLD
   );
 }
@@ -393,6 +416,8 @@ const persistBootRecord = async (record: BootWatchdogRecord): Promise<void> => {
 };
 
 const clearBootRecord = async (): Promise<void> => {
+  bootRecordClearedThisSession = true;
+  cancelPendingBootPersistTimer();
   try {
     await deps.storage.removeItem(OTA_BOOT_WATCHDOG_STORAGE_KEY);
   } catch {
@@ -468,6 +493,8 @@ export function recordOtaBootCrash(
     return Promise.resolve();
   }
   bootCrashRecordedThisSession = true;
+  bootRecordClearedThisSession = false;
+  cancelPendingBootPersistTimer();
   const updateKey = getOtaBootUpdateKey();
   const nowMs = deps.now();
   const summary = sanitizeCrashSummary(error) ?? reason;
@@ -504,7 +531,7 @@ export function markOtaBootHealthy(): void {
   void clearBootRecord();
 }
 
-const ANDROID_BACKGROUND_CLEAR_BOOT_RECORD_DEFER_MS = 250;
+const ANDROID_BACKGROUND_CLEAR_BOOT_RECORD_DEFER_MS = 100;
 
 /**
  * Marks that `InnerLayout` has mounted. If the user cleanly backgrounds the app
@@ -530,6 +557,20 @@ export function markOtaInnerLayoutMounted(): void {
       isBackgrounded = nextState === 'background';
       if (nextState === 'active') {
         clearPendingAndroidBackgroundClear();
+        return;
+      }
+      // On iOS, swiping directly into the App Switcher to force-close fires `'inactive'`
+      // before (or without completing) `'background'`. Because `InnerLayout` has already
+      // mounted with 0 crashes, clearing `incompleteBoots` on `'inactive'` prevents
+      // quick iOS swipe-kill false positives while `bootHealthy` stays false until settle
+      // so any real explicit JS crash still records `explicitCrashes: 1`.
+      if (
+        nextState === 'inactive' &&
+        deps.platformOs() === 'ios' &&
+        !bootCrashRecordedThisSession &&
+        !bootHealthy
+      ) {
+        void clearBootRecord();
         return;
       }
       if (nextState === 'background' && !bootCrashRecordedThisSession && !bootHealthy) {
@@ -590,19 +631,24 @@ export function beginOtaBootWatch(): Promise<'proceed' | 'recover'> {
       record.updateKey === updateKey &&
       nowMs - record.lastAttemptAt >= 0 &&
       nowMs - record.lastAttemptAt <= OTA_CRASH_LOOP_WINDOW_MS;
+    const sameIncompleteWindow =
+      sameActiveWindow &&
+      nowMs - record.lastAttemptAt <= OTA_INCOMPLETE_BOOT_WINDOW_MS;
 
     // Defer persisting this boot attempt by one macrotask so the read-only
     // `rtx5-user-preferences` query enters Android's serial SQLite queue AHEAD
     // of this disk write transaction while still landing well before app settle.
     const nextRecord: BootWatchdogRecord = {
       updateKey,
-      incompleteBoots: (sameActiveWindow ? record.incompleteBoots : 0) + 1,
+      incompleteBoots: (sameIncompleteWindow ? record.incompleteBoots : 0) + 1,
       explicitCrashes: sameActiveWindow ? record.explicitCrashes : 0,
       lastAttemptAt: nowMs,
       lastCrashSummary: sameActiveWindow ? record.lastCrashSummary : null,
     };
-    setTimeout(() => {
-      if (!bootHealthy && !bootCrashRecordedThisSession) {
+    cancelPendingBootPersistTimer();
+    pendingBootPersistTimer = setTimeout(() => {
+      pendingBootPersistTimer = null;
+      if (!bootHealthy && !bootCrashRecordedThisSession && !bootRecordClearedThisSession) {
         void persistBootRecord(nextRecord);
       }
     }, 0);
@@ -713,8 +759,10 @@ export function runOtaRecoveryUpdate(): Promise<void> {
       Boolean(deps.updates.latestContext?.isUpdatePending);
 
     try {
-      // If a fixed update is already downloaded & pending natively, restart immediately.
+      // If a fixed update is already downloaded & pending natively, restart immediately
+      // (unless the user already dismissed Safe Recovery to open the app).
       if (isNativeUpdatePending()) {
+        if (!snapshot.active) return;
         await reloadIntoUpdate();
         return;
       }
@@ -732,6 +780,10 @@ export function runOtaRecoveryUpdate(): Promise<void> {
             await delayMs(OTA_RECOVERY_RETRY_DELAY_MS * attempt);
           }
         }
+      }
+
+      if (!snapshot.active) {
+        return;
       }
 
       if (lastCheckError || !checkResult) {
@@ -766,6 +818,12 @@ export function runOtaRecoveryUpdate(): Promise<void> {
           }
         }
 
+        // If the user tapped "Try Opening App" while downloading, let the newly staged
+        // bundle sit quietly on disk for next launch and NEVER force a mid-session reload.
+        if (!snapshot.active) {
+          return;
+        }
+
         if (lastFetchError || !fetchResult) {
           throw lastFetchError ?? new Error('Failed to download the update fix.');
         }
@@ -775,9 +833,14 @@ export function runOtaRecoveryUpdate(): Promise<void> {
           fetchResult.isRollBackToEmbedded ||
           isNativeUpdatePending()
         ) {
+          if (!snapshot.active) return;
           await reloadIntoUpdate();
           return;
         }
+      }
+
+      if (!snapshot.active) {
+        return;
       }
 
       updateSnapshot({
@@ -786,6 +849,9 @@ export function runOtaRecoveryUpdate(): Promise<void> {
           'No newer update is available yet. We reported this issue automatically — tap Check Again once a fix is published, or try opening the app.',
       });
     } catch (error) {
+      if (!snapshot.active) {
+        return;
+      }
       const summary = sanitizeCrashSummary(error);
       updateSnapshot({
         phase: 'error',
@@ -954,6 +1020,8 @@ export function __resetOtaCrashRecoveryForTests(
   bootHealthy = false;
   innerLayoutMounted = false;
   bootCrashRecordedThisSession = false;
+  bootRecordClearedThisSession = false;
+  cancelPendingBootPersistTimer();
   bootWatchPromise = null;
   inFlightRecoveryPromise = null;
   try {

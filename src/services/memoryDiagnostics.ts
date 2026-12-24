@@ -1935,7 +1935,7 @@ async function probeNativeOsMemory(
   return parsed;
 }
 
-const MAX_DEVICE_TOTAL_RAM_PROBE_ATTEMPTS = 3;
+const MAX_DEVICE_TOTAL_RAM_PROBE_ATTEMPTS = 5;
 const DEVICE_TOTAL_RAM_PROBE_RETRY_COOLDOWN_MS = 1_000;
 let deviceTotalRamProbeCompleted = false;
 let deviceTotalRamProbeAttempts = 0;

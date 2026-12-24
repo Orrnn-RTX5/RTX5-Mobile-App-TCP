@@ -172,7 +172,7 @@ export class ReplayController {
    * Trims replay buffers under OS memory pressure or backgrounding when replay is not actively
    * playing, capping both raw base bars and aggregated rendered candles.
    */
-  trimMemory(reason: 'background' | 'memoryWarning' | 'manual' | 'tradeClose'): void {
+  trimMemory(reason: 'background' | 'memoryWarning' | 'manual' | 'tradeClose' | 'tradeBurst'): void {
     if (this.disposed || this.status === 'playing') return;
     if (reason === 'background' || reason === 'memoryWarning') {
       this.buffer?.cancelBackgroundPrefetch();

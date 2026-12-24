@@ -774,7 +774,7 @@ export const makeBugReportStyles = (dark: boolean) => {
     },
     loginModalTitle: {
       color: c.text,
-      fontSize: 17,
+      fontSize: FONT_SIZE.titleSm,
       lineHeight: 22,
       fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: -0.2,

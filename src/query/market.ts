@@ -34,6 +34,7 @@ import {
   getSessionQueryCacheNamespace,
   useActiveBrokerQuerySession,
 } from './authenticatedQueryScope';
+import { createBoundedQueryRetry } from './retryPolicy';
 
 // Import user preferences store to check login state and selected broker ID.
 import { useUserPreferences } from '../state/userPreferences';
@@ -109,6 +110,11 @@ export function useMarketSymbols(enabled = true) {
       });
     },
     enabled: isEnabled,
+
+    // Retry transient cold-start bridge / 4G/5G handshake errors up to 3 times
+    // (still skipping 4xx, stale-session, and lifecycle-abort errors cleanly).
+    retry: createBoundedQueryRetry(3),
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 6000),
 
     // Cache the symbol catalog for 5 minutes.
     staleTime: 1000 * 60 * 5,

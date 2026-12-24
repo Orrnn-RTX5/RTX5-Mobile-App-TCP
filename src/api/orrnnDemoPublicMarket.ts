@@ -28,6 +28,7 @@ import { requirePublicBrokerContext, getPublicBrokerContext, publicBrokerFetch, 
 
 // Import the bounded loopback bridge readiness wait for guest market reads.
 import { isLoopbackBridgeUrl, waitForLoopbackBridgeReady } from '../utils/loopbackBridgeReady';
+import { isAbortOrLifecycleSuspensionError } from '../utils/apiLatency';
 
 // Import public market status setter to notify the UI when a broker has no instruments.
 import { setPublicMarketStatus } from '../state/publicMarketStatus';
@@ -192,19 +193,41 @@ export async function getOrrnnDemoPublicMarketCatalog(signal?: AbortSignal): Pro
   // the authoritative live snapshot immediately upon connect, so a transient
   // `/quotes` HTTP error must never block the instrument catalog or live feed.
   const promise = (async () => {
+    const isLoopback = isLoopbackBridgeUrl(context.apiBase);
     // A loopback guest broker first waits briefly for the local bridge to
-    // accept connections, so the catalog reads never race bridge startup.
-    if (isLoopbackBridgeUrl(context.apiBase)) {
-      await waitForLoopbackBridgeReady(context.apiBase, { shouldContinue: () => isPublicBrokerContextCurrent(context) });
+    // accept connections AND finish its upstream TCP handshake, so the catalog
+    // reads never race cold-start 4G/5G bridge startup.
+    if (isLoopback) {
+      await waitForLoopbackBridgeReady(context.apiBase, {
+        maxWaitMs: 2500,
+        shouldContinue: () => isPublicBrokerContextCurrent(context),
+      });
       if (!isPublicBrokerContextCurrent(context)) throw new Error('Broker selection changed.');
     }
 
-    const [instrumentPayload, quotePayload] = await Promise.all([
-      publicBrokerFetch('/instruments').then(response => json(response, 'Instrument catalog')),
-      publicBrokerFetch('/quotes')
-        .then(response => json(response, 'Quote snapshots'))
-        .catch(() => []),
-    ]);
+    const fetchCatalogPair = () =>
+      Promise.all([
+        publicBrokerFetch('/instruments').then(response => json(response, 'Instrument catalog')),
+        publicBrokerFetch('/quotes')
+          .then(response => json(response, 'Quote snapshots'))
+          .catch(() => []),
+      ]);
+
+    let instrumentPayload: unknown;
+    let quotePayload: unknown;
+    try {
+      [instrumentPayload, quotePayload] = await fetchCatalogPair();
+    } catch (firstError) {
+      if (!isLoopback || isAbortOrLifecycleSuspensionError(firstError) || !isPublicBrokerContextCurrent(context)) {
+        throw firstError;
+      }
+      await waitForLoopbackBridgeReady(context.apiBase, {
+        maxWaitMs: 2500,
+        shouldContinue: () => isPublicBrokerContextCurrent(context),
+      });
+      if (!isPublicBrokerContextCurrent(context)) throw new Error('Broker selection changed.');
+      [instrumentPayload, quotePayload] = await fetchCatalogPair();
+    }
 
     // Keep only instruments with a non-empty symbol that are not explicitly disabled.
     const instruments = publicRows(instrumentPayload, 'instruments').filter(row => typeof row.symbol === 'string' && row.symbol.length > 0 && row.enabled !== false);

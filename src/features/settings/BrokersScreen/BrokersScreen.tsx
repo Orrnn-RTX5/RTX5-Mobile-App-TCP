@@ -378,21 +378,27 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
   const isSearching = trimmedQuery.length > 0;
 
   const visibleBrokers = useMemo(() => {
-    if (!isSearching) {
-      // Show the full directory by default. Pinned brokers (e.g. MetaQuotes
-      // Ltd.) bubble to the top when present so the screen mirrors MT5's
-      // landing state, but we never hide the rest of the list.
-      return sortBrokerDirectoryRows(brokerRecords);
-    }
-
-    return brokerRecords.filter((broker) => {
-      return (
+    const candidates = !isSearching
+      ? sortBrokerDirectoryRows(brokerRecords)
+      : brokerRecords.filter((broker) => (
         broker.name.toLowerCase().includes(trimmedQuery) ||
         broker.brokerId.toLowerCase().includes(trimmedQuery) ||
         broker.server.toLowerCase().includes(trimmedQuery) ||
         (broker.region ?? '').toLowerCase().includes(trimmedQuery)
-      );
-    });
+      ));
+
+    // Deduplicate by `brokerKeyExtractor` so FlatList can never receive
+    // colliding React keys and desync Android Fabric `addViewAt` (`RTX5-MOBILE-Y`).
+    const seenKeys = new Set<string>();
+    const unique: BrokerDirectoryRow[] = [];
+    for (let i = 0; i < candidates.length; i += 1) {
+      const row = candidates[i];
+      const key = brokerKeyExtractor(row);
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      unique.push(row);
+    }
+    return unique;
   }, [brokerRecords, isSearching, trimmedQuery]);
 
   // Silently warm `/health` cache and broker-login StyleSheet after the Brokers

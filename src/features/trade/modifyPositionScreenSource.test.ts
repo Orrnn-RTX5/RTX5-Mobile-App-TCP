@@ -320,9 +320,10 @@ test('open-position SL and TP uses its own broker gate and shared coordinator', 
   assert.doesNotMatch(source, /isNewMarketOrderProtectionBackendLocked|isPendingOrderProtectionBackendLocked/);
   assert.match(source, /const handleStepSl = useCallback/);
   assert.match(source, /const handleStepTp = useCallback/);
+  // Sends only the changed SL/TP field(s) so editing TP alone never sends a stale `price_sl: 0`.
   assert.match(
     source,
-    /submitModifyPosition\(\{[\s\S]*ticket: position\.id,[\s\S]*price_sl: requestedSl,[\s\S]*price_tp: requestedTp/,
+    /submitModifyPosition\(\{[\s\S]*ticket: position\.id,[\s\S]*\.\.\.\(slChanged \? \{ price_sl: requestedSl \} : \{\}\),[\s\S]*\.\.\.\(tpChanged \? \{ price_tp: requestedTp \} : \{\}\)/,
   );
 
   assert.match(source, /useModifyPositionTicketState\(position\?\.id\)/);

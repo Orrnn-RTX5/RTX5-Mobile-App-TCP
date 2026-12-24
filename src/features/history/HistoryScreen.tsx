@@ -103,7 +103,7 @@ import { useTheme } from '../../ui/theme/useTheme';
 import { GDark, GLight, ThemeColors } from '../../ui/theme/glass';
 import { fmt } from '../../utils/format';
 import { formatBackendPrice } from '../../utils/backendPrice';
-import { formatBrokerTime } from '../../utils/brokerTime';
+import { formatBrokerTime, getActiveBrokerTimezoneOffsetSeconds } from '../../utils/brokerTime';
 import { useTranslation } from '../../i18n/useTranslation';
 import { useShallow } from 'zustand/shallow';
 import { runImmediateAction } from '../../utils/actionLatency';
@@ -285,10 +285,11 @@ const SUMMARY_DETAILS_OVERSCROLL_BLEED = 96;
 // Refined immediately by `onLayout`.
 const HISTORY_IOS_STICKY_HERO_DEFAULT_HEIGHT = 31;
 
-// A small memory of times already turned into text, so long lists do not format the same time
-// again and again. It is emptied when it reaches this size so it cannot grow forever.
-const MAX_FORMATTED_TIME_CACHE_ENTRIES = 500;
-const formattedBrokerTimeCache = new Map<number | string, string>();
+// A bounded memory of times already turned into text, keyed by active broker timezone offset
+// so switching brokers with different timezones never serves stale formatted times and scrolling
+// 1,000-5,000 rows stays cache-hit hot (still cleared on Android blur and memory pressure).
+const MAX_FORMATTED_TIME_CACHE_ENTRIES = 2500;
+const formattedBrokerTimeCache = new Map<string, string>();
 
 registerMemoryPressureListener((reason) => {
   if (reason === 'memoryWarning' || reason === 'manual' || reason === 'background' || (reason as string) === 'tradeClose') {
@@ -305,16 +306,21 @@ function safeTimeStr(timestamp?: number | string | Date): string {
   // A broken number (for example "not a number").
   if (typeof timestamp === 'number' && !Number.isFinite(timestamp)) return '--';
 
+  const cacheKey =
+    typeof timestamp === 'number' || typeof timestamp === 'string'
+      ? `${getActiveBrokerTimezoneOffsetSeconds()}:${timestamp}`
+      : null;
+
   // Already formatted before: reuse the saved text.
-  if (typeof timestamp === 'number' || typeof timestamp === 'string') {
-    const cached = formattedBrokerTimeCache.get(timestamp);
+  if (cacheKey !== null) {
+    const cached = formattedBrokerTimeCache.get(cacheKey);
     if (cached !== undefined) return cached;
   }
 
   try {
     // Format it, then save the result for next time using FIFO eviction at cap so active rows stay warm.
     const formatted = formatBrokerTime(timestamp);
-    if (typeof timestamp === 'number' || typeof timestamp === 'string') {
+    if (cacheKey !== null) {
       if (formattedBrokerTimeCache.size >= MAX_FORMATTED_TIME_CACHE_ENTRIES) {
         const oldestKey = formattedBrokerTimeCache.keys().next().value;
         if (oldestKey !== undefined) {
@@ -322,7 +328,7 @@ function safeTimeStr(timestamp?: number | string | Date): string {
         }
       }
 
-      formattedBrokerTimeCache.set(timestamp, formatted);
+      formattedBrokerTimeCache.set(cacheKey, formatted);
     }
 
     return formatted;
@@ -696,7 +702,20 @@ function mapClosedPositionToRow(position: ClosedPosition): HistoryRow {
   // Optional comment, and net profit including swap, commission and fee.
   const note = pickTrimmedString(source, CLOSED_NOTE_KEYS);
   const netProfit = resolveClosedPositionNetProfit(position);
-  const identity = buildHistoryRowIdentity('hp', source, [symbol, side, displayTime, volume]);
+  const baseIdentity = buildHistoryRowIdentity('hp', source, [symbol, side, displayTime, volume]);
+  // Multiple partial closes of the same position share the same position ticket; qualify row `id`
+  // with close deal / close time / closed volume so distinct partial closes are never dropped while
+  // keeping `ticketLabel` clean (`#ticket`) and deduplicating true duplicate rows.
+  const closeDealPart = normalizeHistoryIdPart(
+    source.deal_ticket ?? source.close_deal ?? source.closeDeal ?? source.deal,
+  );
+  const closeTimePart = normalizeHistoryIdPart(displayTime);
+  const closeVolPart = Number.isFinite(volume) ? volume.toFixed(4) : '';
+  const partialCloseQualifier = [closeDealPart, closeTimePart, closeVolPart].filter(Boolean).join(':');
+  const identity =
+    partialCloseQualifier && baseIdentity.id === `hp-${baseIdentity.ticketLabel}`
+      ? { id: `${baseIdentity.id}:${partialCloseQualifier}`, ticketLabel: baseIdentity.ticketLabel }
+      : baseIdentity;
   const displayTimeStr = safeTimeStr(displayTime);
 
   // Build the row. Besides the display text, the raw values are kept for the closed-position card.
@@ -1091,14 +1110,21 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // right after closing a trade never flashes a stale pre-close REST balance.
   // Gate background updates on focus so hidden History never re-renders while scrolling other tabs.
   const retainedLiveAccountRef = useRef<{
+    login: number;
     hasMetrics: boolean;
     balance: number;
     metricsStatus?: 'ok' | 'unavailable';
     stale?: boolean;
   } | null>(null);
+  const lastLiveAccountLoginRef = useRef<number | undefined>(accountLogin);
+  if (lastLiveAccountLoginRef.current !== accountLogin) {
+    lastLiveAccountLoginRef.current = accountLogin;
+    retainedLiveAccountRef.current = null;
+  }
   if (retainedLiveAccountRef.current === null) {
     const initialLiveAccount = useLiveAccountState.getState();
     retainedLiveAccountRef.current = {
+      login: initialLiveAccount.login,
       hasMetrics: initialLiveAccount.hasMetrics,
       balance: initialLiveAccount.balance,
       metricsStatus: initialLiveAccount.metricsStatus,
@@ -1109,12 +1135,14 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     useShallow((s) => (
       isScreenFocused
         ? {
+          login: s.login,
           hasMetrics: s.hasMetrics,
           balance: s.balance,
           metricsStatus: s.metricsStatus,
           stale: s.stale,
         }
         : retainedLiveAccountRef.current as {
+          login: number;
           hasMetrics: boolean;
           balance: number;
           metricsStatus?: 'ok' | 'unavailable';
@@ -1125,8 +1153,12 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   if (isScreenFocused) {
     retainedLiveAccountRef.current = liveAccountSnapshot;
   }
-  const hasLiveMetrics = liveAccountSnapshot.hasMetrics;
-  const liveBalance = liveAccountSnapshot.balance;
+  const liveLoginMatchesActive =
+    accountLogin === undefined ||
+    liveAccountSnapshot.login === 0 ||
+    liveAccountSnapshot.login === accountLogin;
+  const hasLiveMetrics = liveLoginMatchesActive && liveAccountSnapshot.hasMetrics;
+  const liveBalance = liveLoginMatchesActive ? liveAccountSnapshot.balance : 0;
   const liveAccountMetricsHealthy =
     hasLiveMetrics &&
     liveAccountSnapshot.metricsStatus !== 'unavailable' &&
@@ -1343,9 +1375,13 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   );
 
   const { closedCommission, totalClosedPnl } = closedMoneyTotals;
+  const hasActiveDateRangeFilter =
+    effectiveHistoryFromMs != null || effectiveHistoryToMs != null;
   const deposit = depositFromDeals !== null
     ? depositFromDeals
-    : (Number.isFinite(balance) ? balance : 0) - totalClosedPnl;
+    : hasActiveDateRangeFilter
+      ? 0
+      : (Number.isFinite(balance) ? balance : 0) - totalClosedPnl;
 
   const isScreenFocusedRef = useRef(isScreenFocused);
   isScreenFocusedRef.current = isScreenFocused;
@@ -1363,6 +1399,18 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   const mappedCacheRef = useRef<{ byTab: Map<Tab, TabMappedCacheEntry> }>({
     byTab: new Map(),
   });
+
+  // Reset retained per-account row caches when switching accounts so rows from account A
+  // can never flash briefly when opening History on account B.
+  const lastMappedCacheAccountLoginRef = useRef<number | undefined>(accountLogin);
+  if (lastMappedCacheAccountLoginRef.current !== accountLogin) {
+    lastMappedCacheAccountLoginRef.current = accountLogin;
+    mappedCacheRef.current = { byTab: new Map() };
+    retainedRecentlyClosedRef.current = {
+      recentlyClosedPositions: EMPTY_CLOSED_POSITIONS,
+      recentlyClosedDeals: EMPTY_DEALS,
+    };
+  }
 
   // On Android, eagerly release mapped row caches and formatted broker times on tab blur
   // to stay within tight low-RAM budgets. On iOS, keep the active tab's mapped rows intact
@@ -1475,13 +1523,16 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // Enable O(1) deterministic `getItemLayout` whenever all rendered rows have uniform height
   // (plain mobile layout at standard font scale with no visible note lines) so fast flings and
   // scroll-to-index never stall waiting on async native cell measurement.
-  const useUniformHistoryRowLayout = useMemo(
-    () =>
-      HISTORY_IOS_PLAIN &&
-      windowFontScale <= 1.05 &&
-      !visibleData.some((row) => shouldShowHistoryNote(row.note)),
-    [visibleData, windowFontScale],
+  // Compute note presence once on the full `data` list (not `visibleData`) so `getItemLayout`
+  // never flips mid-scroll when a row containing a comment enters the lazy viewport slice.
+  const hasAnyHistoryNote = useMemo(
+    () => data.some((row) => shouldShowHistoryNote(row.note)),
+    [data],
   );
+  const useUniformHistoryRowLayout =
+    HISTORY_IOS_PLAIN &&
+    windowFontScale <= 1.05 &&
+    !hasAnyHistoryNote;
   const historyGetItemLayout = useUniformHistoryRowLayout ? getPlainHistoryItemLayout : undefined;
   const hasMoreRows = shouldAdvanceLazyBatch(visibleData.length, data.length);
 

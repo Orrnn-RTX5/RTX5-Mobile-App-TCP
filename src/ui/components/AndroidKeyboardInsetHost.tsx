@@ -31,7 +31,18 @@ import {
   useRef,
   useState,
 } from 'react';
-import { AppState, Dimensions, Keyboard, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
+import {
+  Animated as RNAnimated,
+  AppState,
+  Dimensions,
+  Easing as RNEasing,
+  Keyboard,
+  Platform,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -172,6 +183,35 @@ export type AndroidChartFooterLotKeyboardSync = {
 
 const AndroidKeyboardAnimationContext =
   createContext<AndroidChartFooterLotKeyboardSync | null>(null);
+
+const ANDROID_LEGACY_LAST_KBD_HEIGHT_STORAGE_KEY = '@rtx5:android_legacy_last_kbd_height_dp';
+let cachedLegacyAndroidKeyboardHeightDp = 0;
+
+export type AndroidLegacyChartFooterLotKeyboardSync = {
+  /** Native-driver RN Animated.Value translating bottom dock & tab bar (`0` at rest, `-lift` open). */
+  translateYAnim: RNAnimated.Value;
+  /** Native-driver opacity (`0` at rest, `1` while Chart lot GPU-translate mode is active). */
+  skirtOpacityAnim: RNAnimated.Value;
+  /** Begins a smooth 120fps native-driver GPU glide upward in lockstep with Gboard (zero root relayout). */
+  beginChartLotOpen: () => void;
+  /** Begins a smooth 120fps native-driver GPU glide downward on Done/Chart-tap ('explicit') or Back/chevron ('keyboardDidHide'). */
+  beginChartLotClose: (source: 'explicit' | 'keyboardDidHide') => void;
+  /** Immediately resets GPU translation to 0 (used on tab blur / trade sheet open / picker open). */
+  resetChartLotImmediate: () => void;
+  /** Returns true while legacy Chart lot GPU-translate mode currently owns keyboard avoidance. */
+  isChartLotGpuActive: () => boolean;
+};
+
+const AndroidLegacyChartLotKeyboardContext =
+  createContext<AndroidLegacyChartFooterLotKeyboardSync | null>(null);
+
+/**
+ * Returns the worklet-free native-driver RN Animated keyboard sync on legacy
+ * Android builds (< 103), or `null` on iOS / web / Reanimated-safe builds.
+ */
+export function useAndroidLegacyChartFooterLotKeyboardSync(): AndroidLegacyChartFooterLotKeyboardSync | null {
+  return useContext(AndroidLegacyChartLotKeyboardContext);
+}
 
 /**
  * Pure helper computing the Chart GPU-translate lift needed to keep bottom
@@ -433,39 +473,296 @@ function AndroidKeyboardInsetHostNative({ children }: PropsWithChildren) {
 
 // Plain legacy Android host for older shipped binaries whose native
 // worklet teardown path is unsafe. This branch uses only standard React
-// state and the standard keyboard events, so it never allocates animated
-// shared objects. It deliberately renders without the animation sync
-// context because every consumer already handles a missing context value.
+// state, standard keyboard events, and RN core NativeAnimated (zero
+// Reanimated worklets / shared objects). It deliberately renders without
+// the Reanimated animation sync context while providing a dedicated
+// worklet-free RN Animated GPU translateY driver for Chart footer lot editing
+// so SELL/lot/BUY + the bottom Tab Bar glide smoothly at 60/120fps with zero
+// full-app root paddingBottom relayouts and zero keyboard overlap.
 function AndroidKeyboardInsetHostLegacyAndroid({ children }: PropsWithChildren) {
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const bottomInsetRef = useRef(insets.bottom);
+  bottomInsetRef.current = Number.isFinite(insets.bottom) && insets.bottom > 0 ? insets.bottom : 0;
+  const windowHeightRef = useRef(windowHeight);
+  windowHeightRef.current = windowHeight;
+
+  const translateYAnim = useRef(new RNAnimated.Value(0)).current;
+  const skirtOpacityAnim = useRef(new RNAnimated.Value(0)).current;
+  const legacyChartLotGpuActiveRef = useRef(false);
+  const editorOpenRef = useRef(false);
+  const openAnimatingRef = useRef(false);
+  const pendingOpenSettleRef = useRef(false);
+  const closingExplicitRef = useRef(false);
+  const activeTargetLiftRef = useRef(0);
+  const openFailsafeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Warm the last measured IME height once asynchronously so even cold-start
+  // open #1 predicts the exact device keyboard height to the pixel.
+  useEffect(() => {
+    if (cachedLegacyAndroidKeyboardHeightDp > 0) {
+      return;
+    }
+    let cancelled = false;
+    AsyncStorage.getItem(ANDROID_LEGACY_LAST_KBD_HEIGHT_STORAGE_KEY)
+      .then((raw) => {
+        if (cancelled || !raw) return;
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed >= 180 && parsed <= 520) {
+          cachedLegacyAndroidKeyboardHeightDp = Math.round(parsed);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const clearOpenFailsafe = useCallback(() => {
+    if (openFailsafeTimerRef.current !== null) {
+      clearTimeout(openFailsafeTimerRef.current);
+      openFailsafeTimerRef.current = null;
+    }
+  }, []);
+
+  const finalizeChartLotClose = useCallback(() => {
+    clearOpenFailsafe();
+    if (editorOpenRef.current) {
+      return;
+    }
+    openAnimatingRef.current = false;
+    pendingOpenSettleRef.current = false;
+    closingExplicitRef.current = false;
+    legacyChartLotGpuActiveRef.current = false;
+    activeTargetLiftRef.current = 0;
+    translateYAnim.stopAnimation();
+    translateYAnim.setValue(0);
+    skirtOpacityAnim.setValue(0);
+    notifyAndroidChartFooterLotKeyboardSettled('closed');
+  }, [clearOpenFailsafe, skirtOpacityAnim, translateYAnim]);
+
+  const beginChartLotClose = useCallback(
+    (source: 'explicit' | 'keyboardDidHide') => {
+      clearOpenFailsafe();
+      if (!legacyChartLotGpuActiveRef.current) {
+        return;
+      }
+      if (source === 'keyboardDidHide' && closingExplicitRef.current) {
+        return;
+      }
+      editorOpenRef.current = false;
+      openAnimatingRef.current = false;
+      pendingOpenSettleRef.current = false;
+      closingExplicitRef.current = true;
+      activeTargetLiftRef.current = 0;
+      pauseAndroidKeyboardGlideLiveWork(source === 'explicit' ? 300 : 210);
+
+      translateYAnim.stopAnimation();
+      RNAnimated.timing(translateYAnim, {
+        toValue: 0,
+        // Match Android 14 IME dismiss physics measured at 24fps:
+        // - Explicit dismiss (Done / Chart tap): wait ~44ms for InputMethodManager
+        //   IPC to start sliding Gboard down, then glide with a gentle S-curve so
+        //   SELL/lot/BUY + Tab Bar never dip behind Gboard keys 1-2-3 / 4-5-6.
+        // - Back / hide chevron (keyboardDidHide): Gboard is already ~50ms into
+        //   descent, so glide down over 140ms flush above Gboard's top edge.
+        delay: source === 'explicit' ? 44 : 0,
+        duration: source === 'explicit' ? 170 : 140,
+        easing:
+          source === 'explicit'
+            ? RNEasing.bezier(0.32, 0.12, 0.25, 1)
+            : RNEasing.bezier(0.2, 0.72, 0.28, 1),
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished && !editorOpenRef.current) {
+          finalizeChartLotClose();
+        }
+      });
+    },
+    [clearOpenFailsafe, finalizeChartLotClose, translateYAnim],
+  );
+
+  const beginChartLotOpen = useCallback(() => {
+    clearOpenFailsafe();
+    const alreadyOpen = editorOpenRef.current && legacyChartLotGpuActiveRef.current;
+    editorOpenRef.current = true;
+    closingExplicitRef.current = false;
+    legacyChartLotGpuActiveRef.current = true;
+    skirtOpacityAnim.setValue(1);
+    pauseAndroidKeyboardGlideLiveWork(340);
+
+    // Ensure root paddingBottom stays 0 while GPU translate mode owns Chart lot avoidance.
+    setKeyboardHeight((prev) => (prev === 0 ? prev : 0));
+
+    const fallbackKbdHeight =
+      cachedLegacyAndroidKeyboardHeightDp > 0
+        ? cachedLegacyAndroidKeyboardHeightDp
+        : Math.round(
+            Math.min(
+              340,
+              Math.max(250, (Number.isFinite(windowHeightRef.current) ? windowHeightRef.current : 840) * 0.32),
+            ),
+          );
+    const predictedLift = resolveAndroidKeyboardPaddingBottom(
+      fallbackKbdHeight,
+      bottomInsetRef.current,
+    );
+
+    if (!alreadyOpen || Math.abs(activeTargetLiftRef.current - predictedLift) >= 1) {
+      activeTargetLiftRef.current = predictedLift;
+      openAnimatingRef.current = true;
+      pendingOpenSettleRef.current = false;
+      translateYAnim.stopAnimation();
+      RNAnimated.timing(translateYAnim, {
+        toValue: -predictedLift,
+        // 56ms matches Android 14 Gboard entry latency after native EditText focus so
+        // the bar lifts in lockstep with Gboard's rising top edge (zero early gap).
+        delay: alreadyOpen ? 0 : 56,
+        duration: alreadyOpen ? 75 : 175,
+        easing: RNEasing.bezier(0.18, 0.86, 0.26, 1),
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished && editorOpenRef.current) {
+          openAnimatingRef.current = false;
+          if (pendingOpenSettleRef.current) {
+            pendingOpenSettleRef.current = false;
+            notifyAndroidChartFooterLotKeyboardSettled('open');
+          } else {
+            resumeAndroidKeyboardGlideLiveWork();
+          }
+        }
+      });
+    }
+
+    // Failsafe: if focus succeeded but the OS suppressed the soft keyboard (e.g. hardware keyboard),
+    // avoid holding an empty lift indefinitely.
+    openFailsafeTimerRef.current = setTimeout(() => {
+      openFailsafeTimerRef.current = null;
+      openAnimatingRef.current = false;
+      resumeAndroidKeyboardGlideLiveWork();
+    }, 650);
+  }, [clearOpenFailsafe, skirtOpacityAnim, translateYAnim]);
+
+  const resetChartLotImmediate = useCallback(() => {
+    clearOpenFailsafe();
+    editorOpenRef.current = false;
+    openAnimatingRef.current = false;
+    pendingOpenSettleRef.current = false;
+    closingExplicitRef.current = false;
+    legacyChartLotGpuActiveRef.current = false;
+    activeTargetLiftRef.current = 0;
+    translateYAnim.stopAnimation();
+    translateYAnim.setValue(0);
+    skirtOpacityAnim.setValue(0);
+    resumeAndroidKeyboardGlideLiveWork();
+  }, [clearOpenFailsafe, skirtOpacityAnim, translateYAnim]);
+
+  const isChartLotGpuActive = useCallback(() => legacyChartLotGpuActiveRef.current, []);
 
   useEffect(() => {
     activeAndroidLegacyKeyboardInsetHosts += 1;
     const handleShow = (event: { endCoordinates?: { height?: number } }) => {
       const nextHeight = Math.max(0, Math.round(event.endCoordinates?.height ?? 0));
+      if (nextHeight >= 180 && nextHeight <= 520) {
+        if (Math.abs(cachedLegacyAndroidKeyboardHeightDp - nextHeight) >= 2) {
+          cachedLegacyAndroidKeyboardHeightDp = nextHeight;
+          AsyncStorage.setItem(ANDROID_LEGACY_LAST_KBD_HEIGHT_STORAGE_KEY, String(nextHeight)).catch(
+            () => {},
+          );
+        } else if (cachedLegacyAndroidKeyboardHeightDp === 0) {
+          cachedLegacyAndroidKeyboardHeightDp = nextHeight;
+        }
+      }
+
+      if (legacyChartLotGpuActiveRef.current && editorOpenRef.current) {
+        clearOpenFailsafe();
+        const exactLift = resolveAndroidKeyboardPaddingBottom(nextHeight, bottomInsetRef.current);
+        if (Math.abs(activeTargetLiftRef.current - exactLift) >= 1) {
+          activeTargetLiftRef.current = exactLift;
+          openAnimatingRef.current = true;
+          pendingOpenSettleRef.current = false;
+          translateYAnim.stopAnimation();
+          RNAnimated.timing(translateYAnim, {
+            toValue: -exactLift,
+            duration: 75,
+            easing: RNEasing.out(RNEasing.cubic),
+            useNativeDriver: true,
+          }).start(({ finished }) => {
+            if (finished && editorOpenRef.current) {
+              openAnimatingRef.current = false;
+              notifyAndroidChartFooterLotKeyboardSettled('open');
+            }
+          });
+        } else if (openAnimatingRef.current) {
+          // Keep live ticks paused until the in-flight native-driver open glide lands;
+          // unpausing mid-rise injects React quote commits while the bar is still moving.
+          pendingOpenSettleRef.current = true;
+        } else {
+          notifyAndroidChartFooterLotKeyboardSettled('open');
+        }
+        return;
+      }
+
+      // Non-Chart screen opened the keyboard: make sure any stale Chart GPU transform is cleared
+      // and apply standard root paddingBottom avoidance.
+      if (legacyChartLotGpuActiveRef.current) {
+        resetChartLotImmediate();
+      }
       pauseAndroidKeyboardGlideLiveWork(260);
       setKeyboardHeight((prev) => (prev === nextHeight ? prev : nextHeight));
     };
+
     const handleHide = () => {
+      if (legacyChartLotGpuActiveRef.current) {
+        beginChartLotClose('keyboardDidHide');
+        return;
+      }
       pauseAndroidKeyboardGlideLiveWork(220);
       setKeyboardHeight((prev) => (prev === 0 ? prev : 0));
     };
+
     const showSub = Keyboard.addListener('keyboardDidShow', handleShow);
     const hideSub = Keyboard.addListener('keyboardDidHide', handleHide);
     return () => {
+      clearOpenFailsafe();
       activeAndroidLegacyKeyboardInsetHosts = Math.max(
         0,
         activeAndroidLegacyKeyboardInsetHosts - 1,
       );
       showSub.remove();
       hideSub.remove();
+      translateYAnim.stopAnimation();
       resumeAndroidKeyboardGlideLiveWork();
     };
-  }, []);
+  }, [beginChartLotClose, clearOpenFailsafe, resetChartLotImmediate, translateYAnim]);
+
+  const legacyContextValue = useMemo<AndroidLegacyChartFooterLotKeyboardSync>(
+    () => ({
+      translateYAnim,
+      skirtOpacityAnim,
+      beginChartLotOpen,
+      beginChartLotClose,
+      resetChartLotImmediate,
+      isChartLotGpuActive,
+    }),
+    [
+      beginChartLotClose,
+      beginChartLotOpen,
+      isChartLotGpuActive,
+      resetChartLotImmediate,
+      skirtOpacityAnim,
+      translateYAnim,
+    ],
+  );
 
   const paddingBottom = resolveAndroidRootKeyboardPaddingBottom(keyboardHeight);
 
-  return <View style={[styles.host, { paddingBottom }]}>{children}</View>;
+  return (
+    <AndroidLegacyChartLotKeyboardContext.Provider value={legacyContextValue}>
+      <View style={[styles.host, { paddingBottom }]}>{children}</View>
+    </AndroidLegacyChartLotKeyboardContext.Provider>
+  );
 }
 
 // Matches Apple's native iOS keyboard spring curve (UIViewAnimationCurve(7),
@@ -792,28 +1089,77 @@ const AndroidAnimatedTabBarLiftInner = memo(function AndroidAnimatedTabBarLiftIn
   );
 });
 
+const AndroidLegacyAnimatedTabBarLiftInner = memo(function AndroidLegacyAnimatedTabBarLiftInner({
+  legacyKeyboardSync,
+  children,
+}: PropsWithChildren<{ legacyKeyboardSync: AndroidLegacyChartFooterLotKeyboardSync }>) {
+  const themeMode = useThemeMode();
+  const { height: windowHeight } = useWindowDimensions();
+  const skirtBackgroundColor = themeMode === 'dark' ? GDark.bg : '#ffffff';
+  const skirtHeight = Math.min(
+    Math.max(Number.isFinite(windowHeight) ? windowHeight : 480, 480),
+    600,
+  );
+
+  return (
+    <RNAnimated.View
+      style={[
+        styles.androidTabBarLiftHost,
+        { transform: [{ translateY: legacyKeyboardSync.translateYAnim }] },
+      ]}
+    >
+      {children}
+      <RNAnimated.View
+        pointerEvents="none"
+        style={[
+          styles.androidTabBarKeyboardSkirt,
+          {
+            backgroundColor: skirtBackgroundColor,
+            height: skirtHeight,
+            opacity: legacyKeyboardSync.skirtOpacityAnim,
+          },
+        ]}
+      />
+    </RNAnimated.View>
+  );
+});
+
 /**
  * Pure GPU-compositor lift wrapper for the bottom tab bar on Android while the
  * Chart footer lot editor is active. Translating only the tab bar (instead of
  * animating root `paddingBottom`) avoids 5-tab Fabric shadow-tree re-layouts.
- * Only `transform` lives inside `useAnimatedStyle`, and an opaque theme-matched
- * skirt below the tab bar prevents chart content from ever peeking through a
- * sub-frame gap above Gboard (matching MT5's solid lower backdrop).
+ * Uses Reanimated UI-thread worklets on safe builds (>= 103) and RN core
+ * NativeAnimated (`useNativeDriver: true`, zero worklets) on legacy builds (< 103).
+ * An opaque theme-matched skirt below the tab bar prevents chart content from
+ * ever peeking through a sub-frame gap above Gboard (matching MT5's solid lower backdrop).
  */
 export const AndroidAnimatedTabBarLift = memo(function AndroidAnimatedTabBarLift({
   children,
 }: PropsWithChildren) {
   const keyboardSync = useAndroidChartFooterLotKeyboardSync();
+  const legacyKeyboardSync = useAndroidLegacyChartFooterLotKeyboardSync();
 
-  if (Platform.OS !== 'android' || !keyboardSync) {
+  if (Platform.OS !== 'android') {
     return <>{children}</>;
   }
 
-  return (
-    <AndroidAnimatedTabBarLiftInner keyboardSync={keyboardSync}>
-      {children}
-    </AndroidAnimatedTabBarLiftInner>
-  );
+  if (keyboardSync) {
+    return (
+      <AndroidAnimatedTabBarLiftInner keyboardSync={keyboardSync}>
+        {children}
+      </AndroidAnimatedTabBarLiftInner>
+    );
+  }
+
+  if (legacyKeyboardSync) {
+    return (
+      <AndroidLegacyAnimatedTabBarLiftInner legacyKeyboardSync={legacyKeyboardSync}>
+        {children}
+      </AndroidLegacyAnimatedTabBarLiftInner>
+    );
+  }
+
+  return <>{children}</>;
 });
 
 const styles = StyleSheet.create({

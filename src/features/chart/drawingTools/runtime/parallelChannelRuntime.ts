@@ -331,7 +331,7 @@ export const parallelChannelEnhancedDrawingToolRuntime: EnhancedDrawingToolRunti
         p1: { x: resolveCoordinateFromTime(this._source.chart, series, this._source._p1.time), y: series.priceToCoordinate(this._source._p1.price) },
         p2: { x: resolveCoordinateFromTime(this._source.chart, series, this._source._p2.time), y: series.priceToCoordinate(this._source._p2.price) },
         p3: { x: resolveCoordinateFromTime(this._source.chart, series, this._source._p3.time), y: series.priceToCoordinate(this._source._p3.price) },
-        channel: this._source._geometry ? this._source._geometry.channel : null
+        channel: null
       };
       this._source._geometry = this._geometry;
     };
@@ -521,6 +521,9 @@ export const parallelChannelEnhancedDrawingToolRuntime: EnhancedDrawingToolRunti
    */
   ParallelChannelTool.prototype.stopDrawing = function () {
     BaseTool.prototype.stopDrawing.call(this);
+    this._points = [];
+  };
+  ParallelChannelTool.prototype._resetDrawingSession = function () {
     this._points = [];
   };
   /**

@@ -720,6 +720,9 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
         });
         priceLinesArr = [];
         priceLineEntries = [];
+        if (typeof setPreviewAskPriceBadge === 'function') {
+          setPreviewAskPriceBadge(null, null);
+        }
       }
 
       function ensurePreviewDrawingManager() {
@@ -849,7 +852,7 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           var showVolumes = window.RTX5VolumeUtils && typeof window.RTX5VolumeUtils.shouldShowChartVolume === 'function'
             ? window.RTX5VolumeUtils.shouldShowChartVolume(previewVolConfig, chartType)
             : chartType !== 'area' && chartType !== 'renko' && !!(previewVolConfig.showTickVolumes || previewVolConfig.showRealVolumes);
-          var hasCustomQuoteLine = !!(window._displaySettings && (window._displaySettings.showBidPriceLine || window._displaySettings.showAskPriceLine));
+          var hasCustomQuoteLine = !!(window._displaySettings && (window._displaySettings.showLivePriceLine || window._displaySettings.showBidPriceLine));
           var showLastValueLabel = !hasCustomQuoteLine;
           var cUp = window._customColors.candlesUptrend || '#2962FF';
           var cDown = window._customColors.candlesDowntrend || '#EF5350';
@@ -1361,6 +1364,20 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
             try {
               series.applyOptions({ lastValueVisible: nextLastValueVisible });
             } catch (_error) {}
+          }
+          var activePreviewAskLine = null;
+          for (var askIdx = 0; askIdx < nativeLines.length; askIdx += 1) {
+            if (nativeLines[askIdx] && nativeLines[askIdx].id === 'live-ask') {
+              activePreviewAskLine = nativeLines[askIdx];
+              break;
+            }
+          }
+          if (typeof setPreviewAskPriceBadge === 'function') {
+            if (activePreviewAskLine && typeof activePreviewAskLine.price === 'number' && isFinite(activePreviewAskLine.price) && activePreviewAskLine.price > 0) {
+              setPreviewAskPriceBadge(activePreviewAskLine.price, activePreviewAskLine.color || '#EF5350');
+            } else {
+              setPreviewAskPriceBadge(null, null);
+            }
           }
           renderPreviewLivePriceBadge();
         } catch (_error) {}
@@ -2796,12 +2813,20 @@ function LiveChartPreviewNativeImpl({
       // Start with the caller's trade lines.
       const lines: PreviewOverlayPriceLine[] = [...overlayPriceLines];
 
-      // Show a live price line when any of the live / bid / ask line settings is on. Its price is
-      // the bid or the ask, as the user chose.
+      // Show the live price line when live/bid line display is on. Its price follows the selected
+      // price source (bid or ask).
       const shouldShowSelectedPriceLine =
-        display.showLivePriceLine || display.showBidPriceLine || display.showAskPriceLine;
+        display.showLivePriceLine || display.showBidPriceLine;
       const selectedPrice = priceSource === 'bid' ? liveQuote?.bid : liveQuote?.ask;
       const hasSelectedPrice = typeof selectedPrice === 'number' && selectedPrice > 0;
+      const liveAskPrice =
+        typeof liveQuote?.ask === 'number' && Number.isFinite(liveQuote.ask) && liveQuote.ask > 0
+          ? liveQuote.ask
+          : null;
+      const shouldShowSeparateAskLine =
+        display.showAskPriceLine &&
+        liveAskPrice !== null &&
+        !(shouldShowSelectedPriceLine && priceSource === 'ask');
 
       // Remember whether the price went up or down since the last one (for the line color).
       if (shouldShowSelectedPriceLine && hasSelectedPrice) {
@@ -2831,6 +2856,19 @@ function LiveChartPreviewNativeImpl({
           axisLabelVisible: true,
           title: '',
           role: 'live',
+        });
+      }
+
+      // Add an independent MT5-style solid 1px red Ask price line when "Show Ask line" is on.
+      if (shouldShowSeparateAskLine) {
+        lines.push({
+          id: 'live-ask',
+          price: liveAskPrice,
+          color: colors.candlesDowntrend || '#EF5350',
+          lineWidth: 1,
+          lineStyle: 0,
+          axisLabelVisible: false,
+          title: '',
         });
       }
 

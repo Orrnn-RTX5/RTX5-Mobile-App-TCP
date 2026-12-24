@@ -374,7 +374,7 @@ export const HELP_FAQ_ITEMS: HelpFaqItem[] = [
     category: 'Safety',
     question: 'How do automatic app updates and Safe Recovery work?',
     answer:
-      'RTX5 checks for new updates automatically and asks if you want to Install latest version or update Later. If the app ever fails to start after an update, RTX5 Safe Recovery opens automatically to download a fix—your open trades and money always stay completely safe on your broker server.',
+      'RTX5 downloads new updates quietly in the background without interrupting your trading and applies them automatically the next time you close and reopen the app. If the app ever fails to start after an update, RTX5 Safe Recovery opens automatically to download a fix—your open trades and money always stay completely safe on your broker server.',
     icon: 'cloud-download-outline',
   },
   {

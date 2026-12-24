@@ -72,9 +72,10 @@ const BROKERS_LAUNCH_VISIBLE_STYLE = {
 
 // Immediately updates native opacity, stacking order, touch handling, and
 // screen-reader hiding on the cover layer without waiting for React to re-render.
+// Omit iOS-only `accessibilityElementsHidden` on Android (`RTX5-MOBILE-2P`).
 function writeBrokersLaunchVisibilityNow(layer: View | null, visible: boolean) {
   layer?.setNativeProps({
-    accessibilityElementsHidden: !visible,
+    ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
     importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
     pointerEvents: visible ? 'auto' : 'none',
     style: visible ? BROKERS_LAUNCH_VISIBLE_STYLE : BROKERS_LAUNCH_HIDDEN_STYLE,

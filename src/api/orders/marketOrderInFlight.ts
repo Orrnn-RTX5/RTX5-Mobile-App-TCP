@@ -37,6 +37,13 @@ type OrderRequestRegistryCallbacks = {
   onEmpty?: () => void;
 };
 
+let activeOrderRegistryCount = 0;
+
+/** True while any market or pending order request across all order registries is still in flight. */
+export function hasAnyInFlightOrderRequest(): boolean {
+  return activeOrderRegistryCount > 0;
+}
+
 export function createOrderRequestRegistry<T>(callbacks?: OrderRequestRegistryCallbacks) {
   // Map: key -> the promise of the request that is still running.
   const pending = new Map<string, Promise<T>>();
@@ -107,12 +114,17 @@ export function createOrderRequestRegistry<T>(callbacks?: OrderRequestRegistryCa
       // will then find it.
       // Reserve before transport starts, including reentrant native callbacks.
       pending.set(key, request);
+      activeOrderRegistryCount += 1;
       callbacks?.onStart?.();
 
       // Remove the finished key synchronously so in-flight checks see completion immediately,
       // and defer subscriber UI notifications past settlement microtasks so receipts commit first.
+      let finished = false;
       const finish = () => {
+        if (finished) return;
+        finished = true;
         pending.delete(key);
+        activeOrderRegistryCount = Math.max(0, activeOrderRegistryCount - 1);
         if (pending.size === 0) {
           callbacks?.onEmpty?.();
         }

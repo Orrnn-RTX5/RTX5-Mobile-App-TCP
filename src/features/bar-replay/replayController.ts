@@ -785,7 +785,9 @@ export class ReplayController {
       }
 
       this.lastRandomCursorSec = selectedTimeSec;
-      return this.startAtTime(selectedTimeSec, REPLAY_DEFAULT_WARMUP_BARS, sortedTail);
+      const earliestTailTime = sortedTail.length > 0 ? sortedTail[0].time : Infinity;
+      const relevantSeedTail = selectedTimeSec >= earliestTailTime ? sortedTail : undefined;
+      return this.startAtTime(selectedTimeSec, REPLAY_DEFAULT_WARMUP_BARS, relevantSeedTail);
     } catch (error) {
       probeBuffer.dispose();
       if (this.disposed || epoch !== this.sessionEpoch || isAbortError(error)) {

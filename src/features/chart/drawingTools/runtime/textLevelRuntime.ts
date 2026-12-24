@@ -472,7 +472,7 @@ export const textLevelEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
           y: this._source.series.priceToCoordinate(price)
         }
       };
-      this._source._geometry = Object.assign({}, this._source._geometry || {}, this._geometry);
+      this._source._geometry = Object.assign({}, this._geometry, { labelBox: null, lineRange: null });
     };
 
   /**

@@ -137,6 +137,7 @@ import {
   type BrokerSessionCommitAuthorization,
 } from '../../services/brokerSessionCoordinator';
 import { refreshActiveAccountEnvironment } from '../../services/accountEnvironmentSession';
+import { resolveSettingsAccountEnvironment } from './SettingsScreen/accountEnvironmentBadge';
 import {
   isSameBrokerId,
   readLoginAccountLogin,
@@ -481,6 +482,7 @@ function BrokerDetailInteractiveContent({
 
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
   const activeAccountType = useUserPreferences((s) => s.accountType);
+  const activeAccountEnvironmentSource = useUserPreferences((s) => s.accountEnvironmentSource);
   const upsertSavedAccount = useSavedAccounts((s) => s.upsertAccount);
   const savedAccountsHydrated = useSavedAccounts((s) => s.hasHydrated);
   const queryClient = useQueryClient();
@@ -489,10 +491,14 @@ function BrokerDetailInteractiveContent({
   const hideBrokerDetailActionSheet = useUIState((s) => s.hideBrokerDetailActionSheet);
   const { data: brokerServers } = useBrokerServers(isScreenFocused);
 
-  // Real-account option is disabled while the active session is a real
-  // account, matching MT5: it shows as muted so the user knows they already
-  // have a live connection.
-  const hasActiveRealAccount = isLoggedIn && activeAccountType === 'real';
+  // Real-account option is disabled only when verified backend evidence proves
+  // the active session is a real account (never on weak initial-fallback guesses).
+  const hasActiveRealAccount =
+    isLoggedIn &&
+    resolveSettingsAccountEnvironment(undefined, {
+      accountType: activeAccountType,
+      source: activeAccountEnvironmentSource,
+    }) === 'real';
 
   // Extract initial broker display values from navigation params.
   const brokerName = params.brokerName ? String(params.brokerName) : t('Broker');

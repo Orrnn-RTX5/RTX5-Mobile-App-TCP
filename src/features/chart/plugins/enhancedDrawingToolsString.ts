@@ -2455,6 +2455,8 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     // follows can roll back anything that first finger started/committed.
     this._gestureToolActed = false;
     this._gestureDrawingBaseline = 0;
+    this._gestureUndoDepthBaseline = 0;
+    this._gestureRedoDepthBaseline = 0;
     this._crosshairRaf = 0;
     this._crosshairConfig = {
       symbol: '',
@@ -2659,6 +2661,20 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         removed = true;
       }
       if (removed) {
+        if (
+          typeof this._gestureUndoDepthBaseline === 'number' &&
+          Array.isArray(this._undoSnapshots) &&
+          this._undoSnapshots.length > this._gestureUndoDepthBaseline
+        ) {
+          this._undoSnapshots.length = this._gestureUndoDepthBaseline;
+        }
+        if (
+          typeof this._gestureRedoDepthBaseline === 'number' &&
+          Array.isArray(this._redoSnapshots) &&
+          this._redoSnapshots.length > this._gestureRedoDepthBaseline
+        ) {
+          this._redoSnapshots.length = this._gestureRedoDepthBaseline;
+        }
         this._emitDrawingsChanged();
       }
     }
@@ -4580,6 +4596,20 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     return !!this._hitTestEditableDrawingAtPoint(point);
   };
 
+  var FILLED_SHAPE_DRAWING_KINDS = {
+    ellipse: true,
+    rectangle: true,
+    highlight: true,
+    fibZone: true,
+    fibExtension: true,
+    regressionChannel: true,
+  };
+
+  AdvancedDrawingToolsManager.prototype._isFilledShapeBodyHit = function (hit) {
+    if (!hit || !hit.record) return false;
+    return !!(FILLED_SHAPE_DRAWING_KINDS[hit.record.kind] && hit.part === 'body');
+  };
+
   AdvancedDrawingToolsManager.prototype.shouldClaimPointerDownAtClientPoint = function (clientX, clientY) {
     if (this._isDrawingToolActive() || this._activeTool === 'crosshair' || !!this._lineEditState) {
       return true;
@@ -4595,7 +4625,11 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     if (!point) {
       return false;
     }
-    return !!this._hitTestRecordAtPoint(selectedRecord, point, this.shouldUseDirectTouchInput());
+    var hit = this._hitTestRecordAtPoint(selectedRecord, point, this.shouldUseDirectTouchInput());
+    if (!hit || this._isFilledShapeBodyHit(hit)) {
+      return false;
+    }
+    return true;
   };
 
   AdvancedDrawingToolsManager.prototype._capturePointerIfDrawing = function (event) {
@@ -5509,12 +5543,15 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
             this._consumeTouchEvent(event);
             return;
           }
-          // Touch-down on a handle or body of the currently selected unlocked
-          // drawing immediately enters live drag-edit and locks chart panning.
+          // Touch-down on a handle (or non-filled-shape body) of the currently selected unlocked
+          // drawing immediately enters live drag-edit and locks chart panning. Panning over the
+          // interior of an ellipse/rectangle/channel leaves chart scrolling unblocked so ordinary
+          // pans never accidentally drag the shape.
           if (
             browseHit.record.id === this._selectedRecordId &&
             !browseHit.record.locked &&
             !this._locked &&
+            !this._isFilledShapeBodyHit(browseHit) &&
             this._beginLineEdit(browseParam, browseHit)
           ) {
             this._touchGestureMode = this._lineEditState ? 'line-edit' : 'idle';
@@ -5572,6 +5609,8 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     // Snapshot before the tool acts so a pinch that follows this first finger can
     // roll back whatever it started/committed (e.g. a single-tap Level).
     this._gestureDrawingBaseline = this._records.length;
+    this._gestureUndoDepthBaseline = Array.isArray(this._undoSnapshots) ? this._undoSnapshots.length : 0;
+    this._gestureRedoDepthBaseline = Array.isArray(this._redoSnapshots) ? this._redoSnapshots.length : 0;
     this._gestureToolActed = true;
     var param = this._buildSyntheticPointerParam(touch);
     this._touchDidMove = false;
@@ -6247,7 +6286,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   AdvancedDrawingToolsManager.prototype._hitTestEditableDrawingAtPoint = function (point) {
-    if (!point || this._locked) return null;
+    if (!point) return null;
     var isTouch = this.shouldUseDirectTouchInput();
     if (this._selectedRecordId) {
       var selectedRecord = this._findRecordById(this._selectedRecordId);
@@ -6752,12 +6791,16 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       }, this);
       this._records = [];
 
+      this._hidden = nextRecords.length > 0 && nextRecords.every(function (record) {
+        return !!record.hidden;
+      });
+
       nextRecords.forEach(function (record) {
         var primitive = this._createPrimitiveForRecord(record);
         if (!primitive) return;
         record.primitive = primitive;
         this._applyObjectDescriptionVisibility(record);
-        record.hidden = this._hidden ? true : !!record.hidden;
+        record.hidden = !!record.hidden;
         record.visible = !record.hidden;
         if (record.selected && this._isRecordPresentationVisible(record)) {
           this._selectedRecordId = record.id;
@@ -7473,6 +7516,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       this._selectRecord(null);
       this.setActiveTool('none');
     }
+    this._refreshRecordPresentationVisibility();
   };
 
   AdvancedDrawingToolsManager.prototype.setStayInDrawingMode = function (sticky) {

@@ -41,11 +41,20 @@ import { switchTcpBroker } from './broker';
 
 // Import phone format validator so demo registration enforces required phone numbers before submitting
 import { isValidPhoneNumber } from '../utils/contactValidation';
+import {
+  readRawAccountGroup,
+  resolveAccountEnvironment,
+  type AccountEnvironment,
+  type AccountEnvironmentSource,
+} from '../domain/accountType';
 
 // Normalized session credentials and metadata returned after guest login or demo registration
 export type GuestSession = Readonly<{
   accessToken: string; refreshToken: string; expiresAt: string; accountLogin: string;
   brokerId: string; investor: boolean; metadata: Record<string, unknown>;
+  accountType?: AccountEnvironment;
+  accountEnvironmentSource?: AccountEnvironmentSource;
+  rawGroup?: string;
 }>;
 
 // Structured error thrown when guest login or demo registration fails
@@ -76,12 +85,53 @@ export function normalizeGuestSession(payload: any, brokerId: string, operation:
 
   if (!Number.isFinite(expires) && Number(payload.expires_in) > 0) expires = now + Number(payload.expires_in) * 1000;
 
+  const metadata = Object.fromEntries(
+    [
+      'name',
+      'broker_name',
+      'group',
+      'Group',
+      'account_group',
+      'accountGroup',
+      'server',
+      'leverage',
+      'currency',
+      'balance',
+      'is_demo',
+      'isDemo',
+      'demo',
+      'account_type',
+      'accountType',
+      'account_mode',
+      'accountMode',
+      'account_kind',
+      'accountKind',
+      'environment',
+      'env',
+      'type',
+      'mode',
+      'kind',
+      'is_contest',
+      'isContest',
+      'contest',
+    ]
+      .filter((key) => payload[key] !== undefined)
+      .map((key) => [key, payload[key]]),
+  );
+  const envEvidence = resolveAccountEnvironment(metadata, true);
+  const rawGroup = readRawAccountGroup(metadata);
+
   return Object.freeze({ accessToken: accessToken.trim(), refreshToken: typeof payload.refresh_token === 'string' ? payload.refresh_token : '',
     expiresAt: Number.isFinite(expires) && expires > 0 ? new Date(expires).toISOString() : '',
     accountLogin, brokerId, investor: payload.login_type === 'investor' || payload.role === 'investor' || payload.investor === true,
 
-    // API keys are deliberately excluded from the session and metadata.
-    metadata: Object.fromEntries(['name', 'broker_name', 'group', 'server', 'leverage', 'currency', 'balance'].filter(key => payload[key] !== undefined).map(key => [key, payload[key]])) });
+    // API keys are deliberately excluded from the session and metadata, while
+    // explicit backend environment/group fields are preserved for accurate Demo/Real badges.
+    metadata,
+    accountType: envEvidence.accountType,
+    accountEnvironmentSource: envEvidence.source,
+    ...(rawGroup ? { rawGroup } : {}),
+  });
 }
 
 // Form fields entered by the user on the Demo Account Registration screen.

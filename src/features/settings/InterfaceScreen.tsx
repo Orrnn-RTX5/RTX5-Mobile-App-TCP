@@ -236,6 +236,7 @@ export const InterfaceScreenInner = memo(function InterfaceScreenInner({
 
           <ScrollView
             ref={languageListRef}
+            removeClippedSubviews={false}
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={Platform.OS === 'ios'}
             contentContainerStyle={styles.listContent}

@@ -25,12 +25,17 @@
  */
 import { normalizeSymbol } from '../../../domain/symbols.ts';
 
-// Index and commodity symbols whose base name is not 6 letters.
-// Known base symbols that are NOT 6 characters (the standard XXXYYY forex
-// format). Everything else is assumed to be 6-char forex (EURUSD, GBPUSD…).
+// Index, metal, and commodity symbols whose base name is not a standard 6-char forex pair.
 const KNOWN_BASE_SYMBOLS = new Set([
-  'US30', 'SPX500', 'NAS100', 'GER40', 'UK100', 'FRA40', 'JP225',
-  'USOIL', 'UKOIL', 'NGAS',
+  'US30', 'US100', 'US500', 'USTEC', 'US2000',
+  'SPX500', 'SP500', 'NAS100', 'NDX100', 'DJ30',
+  'GER40', 'GER30', 'DE40', 'DE30', 'DAX40',
+  'UK100', 'FTSE100', 'FRA40', 'CAC40', 'EU50', 'STOXX50', 'ESP35',
+  'JP225', 'JPN225', 'NIKKEI225', 'HK50', 'HSI50', 'AUS200', 'AU200',
+  'CHINA50', 'CN50',
+  'USOIL', 'UKOIL', 'WTI', 'BRENT', 'NGAS',
+  'XTIUSD', 'XBRUSD', 'XNGUSD', 'XPTUSD', 'XPDUSD',
+  'DXY', 'USDX', 'VIX',
 ]);
 
 // The same names, longest first, so a longer name wins when two could match.
@@ -38,12 +43,20 @@ const KNOWN_BASE_SYMBOLS_BY_LENGTH = [...KNOWN_BASE_SYMBOLS]
   .sort((left, right) => right.length - left.length);
 
 // Finds a broker ending at the end of a name.
-// Common MT5 broker suffixes that get concatenated without a separator.
-// e.g. GBPUSDpro, EURUSDecn, XAUUSDmicro, BTCUSDstd
-const BROKER_SUFFIXES_RE = /(?:PRO|ECN|STD|STP|RAW|ZERO|CENT|MICRO|MINI|NANO|FIX|VAR|SWAP|NDD|PRIME|CLASSIC|STANDARD|M|C|E|X|S|R|B|F|K)$/;
+// Common MT5/RTX5 broker suffixes that get concatenated without a separator.
+// e.g. GBPUSDpro, EURUSDecn, XAUUSDmicro, BTCUSDstd, US30Cash
+const BROKER_SUFFIXES_RE = /(?:CASH|SPOT|PERP|FUT|PRO|ECN|STD|STP|RAW|ZERO|CENT|MICRO|MINI|NANO|FIX|VAR|SWAP|NDD|PRIME|CLASSIC|STANDARD|VIP|I|M|C|E|X|S|R|B|F|K)$/;
 
 // True only when the whole text is one broker ending and nothing else.
-const BROKER_SUFFIX_ONLY_RE = /^(?:PRO|ECN|STD|STP|RAW|ZERO|CENT|MICRO|MINI|NANO|FIX|VAR|SWAP|NDD|PRIME|CLASSIC|STANDARD|M|C|E|X|S|R|B|F|K)$/;
+const BROKER_SUFFIX_ONLY_RE = /^(?:CASH|SPOT|PERP|FUT|PRO|ECN|STD|STP|RAW|ZERO|CENT|MICRO|MINI|NANO|FIX|VAR|SWAP|NDD|PRIME|CLASSIC|STANDARD|VIP|I|M|C|E|X|S|R|B|F|K)$/;
+
+// Stablecoin-quoted crypto pairs (e.g. BTCUSDT, ETHUSDC, DOGEUSDT, SHIBUSDT) with optional broker suffix.
+// Checked BEFORE generic 6-char slicing so BTCUSDT never collides with BTCUSD and BTCUSDC never loses its trailing C.
+const STABLECOIN_CRYPTO_PAIR_RE = /^([A-Z0-9]{2,8}(?:USDT|USDC|BUSD))(?:CASH|SPOT|PERP|FUT|PRO|ECN|STD|STP|RAW|ZERO|CENT|MICRO|MINI|NANO|FIX|VAR|SWAP|NDD|PRIME|CLASSIC|STANDARD|VIP|I|M|C|E|X|S|R|B|F|K)?$/;
+
+// Longer crypto/token fiat-quoted pairs (4-6 char base + 3-char quote, e.g. DOGEUSD, AVAXUSD, LINKUSD, MATICUSD)
+// with optional broker suffix, so 7+ char pairs are never truncated to 6 chars (DOGEUS/AVAXUS).
+const EXTENDED_QUOTE_PAIR_RE = /^([A-Z0-9]{4,6}(?:USD|EUR|GBP|JPY|BTC|ETH))(?:CASH|SPOT|PERP|FUT|PRO|ECN|STD|STP|RAW|ZERO|CENT|MICRO|MINI|NANO|FIX|VAR|SWAP|NDD|PRIME|CLASSIC|STANDARD|VIP|I|M|C|E|X|S|R|B|F|K)?$/;
 
 /**
  * Cleans a broker symbol to its base name in capitals, for example "GBPUSDpro" becomes "GBPUSD"
@@ -81,17 +94,28 @@ export const normalizeChartOverlaySymbol = (symbol: string): string => {
   // Step 3: for 6-char symbols (standard forex pair), return as-is
   if (upper.length === 6) return upper;
 
+  // Step 3b: preserve stablecoin crypto pairs (BTCUSDT, ETHUSDC, DOGEUSDT, SHIBUSDT...)
+  // and strip only trailing broker suffixes, preventing BTCUSDT <-> BTCUSD collisions.
+  const stablecoinMatch = STABLECOIN_CRYPTO_PAIR_RE.exec(upper);
+  if (stablecoinMatch) return stablecoinMatch[1];
+
+  // Step 3c: preserve 7+ char extended base+quote pairs (DOGEUSD, AVAXUSD, LINKUSD, MATICUSD...)
+  // with optional broker suffixes instead of truncating to 6 chars.
+  const extendedQuoteMatch = EXTENDED_QUOTE_PAIR_RE.exec(upper);
+  if (extendedQuoteMatch) return extendedQuoteMatch[1];
+
   // Step 4: for longer symbols, strip known broker suffixes
-  // e.g. GBPUSDPRO → GBPUSD, XAUUSDMICRO → XAUUSD, BTCUSDM → BTCUSD
+  // e.g. GBPUSDPRO -> GBPUSD, XAUUSDMICRO -> XAUUSD, BTCUSDM -> BTCUSD
   if (upper.length > 6) {
     // Longer than 6 letters: try to cut one broker ending off the end.
     const stripped = upper.replace(BROKER_SUFFIXES_RE, '');
 
-    // Only accept the stripping if we end up with a reasonable base (≥5 chars)
-    if (stripped.length >= 5 && stripped.length <= 6) return stripped;
+    // Only accept the stripping if we end up with a reasonable base (>=5 chars)
+    if (stripped !== upper && stripped.length >= 5) return stripped;
 
-    // Fallback: take the first 6 characters (covers GBPUSDPRO → GBPUSD etc.)
-    return upper.slice(0, 6);
+    // Preserve unknown longer equity/crypto/futures symbols without blindly colliding them
+    // to 6 characters (e.g. NETFLIX, ALPHABET, CUSTOMINDEX).
+    return upper;
   }
 
   // Step 5: shorter symbols (US30, NGAS, etc.) — return as-is
@@ -105,19 +129,46 @@ export const normalizeChartOverlaySymbol = (symbol: string): string => {
 export const resolveDisplayPrecision = (symbol: string): number => {
   const normalized = normalizeChartOverlaySymbol(symbol);
   if (normalized.includes('JPY')) return 3;
-  if (normalized.includes('XAU') || normalized.includes('XAG')) return 2;
+  if (normalized.includes('XAU') || normalized.includes('XAG') || normalized.includes('XPT') || normalized.includes('XPD')) return 2;
   if (normalized.includes('BTC') || normalized.includes('ETH')) return 2;
   if (
     normalized.includes('US30') ||
+    normalized.includes('US100') ||
+    normalized.includes('US500') ||
+    normalized.includes('USTEC') ||
+    normalized.includes('US2000') ||
     normalized.includes('SPX') ||
+    normalized.includes('SP500') ||
     normalized.includes('NAS') ||
+    normalized.includes('NDX') ||
+    normalized.includes('DJ30') ||
     normalized.includes('GER') ||
+    normalized.includes('DE40') ||
+    normalized.includes('DE30') ||
+    normalized.includes('DAX') ||
     normalized.includes('UK100') ||
+    normalized.includes('FTSE') ||
     normalized.includes('FRA') ||
+    normalized.includes('CAC') ||
+    normalized.includes('EU50') ||
+    normalized.includes('STOXX') ||
+    normalized.includes('ESP35') ||
     normalized.includes('JP225') ||
+    normalized.includes('JPN225') ||
+    normalized.includes('NIKKEI') ||
+    normalized.includes('HK50') ||
+    normalized.includes('HSI50') ||
+    normalized.includes('AUS200') ||
+    normalized.includes('AU200') ||
+    normalized.includes('CHINA50') ||
     normalized.includes('USOIL') ||
     normalized.includes('UKOIL') ||
-    normalized.includes('NGAS')
+    normalized.includes('WTI') ||
+    normalized.includes('BRENT') ||
+    normalized.includes('XTI') ||
+    normalized.includes('XBR') ||
+    normalized.includes('NGAS') ||
+    normalized.includes('XNG')
   ) {
     return 2;
   }
@@ -132,20 +183,48 @@ export const resolveDisplayPrecision = (symbol: string): number => {
  */
 export const inferContractSize = (symbol: string): number => {
   const normalized = normalizeChartOverlaySymbol(symbol);
-  if (normalized.includes('XAU') || normalized.includes('XAG')) return 100;
+  if (normalized.includes('XAU') || normalized.includes('XAG') || normalized.includes('XPT') || normalized.includes('XPD')) return 100;
   if (normalized.includes('BTC') || normalized.includes('ETH')) return 1;
 
   // Stock indices and energy commodities (Dow, S&P, Nasdaq, DAX, UK, Oil).
   if (
     normalized.includes('US30') ||
+    normalized.includes('US100') ||
+    normalized.includes('US500') ||
+    normalized.includes('USTEC') ||
+    normalized.includes('US2000') ||
     normalized.includes('SPX') ||
+    normalized.includes('SP500') ||
     normalized.includes('NAS') ||
+    normalized.includes('NDX') ||
+    normalized.includes('DJ30') ||
     normalized.includes('GER') ||
+    normalized.includes('DE40') ||
+    normalized.includes('DE30') ||
+    normalized.includes('DAX') ||
     normalized.includes('UK') ||
+    normalized.includes('FTSE') ||
     normalized.includes('FRA') ||
+    normalized.includes('CAC') ||
+    normalized.includes('EU50') ||
+    normalized.includes('STOXX') ||
+    normalized.includes('ESP35') ||
     normalized.includes('JP225') ||
+    normalized.includes('JPN225') ||
+    normalized.includes('NIKKEI') ||
+    normalized.includes('HK50') ||
+    normalized.includes('HSI50') ||
+    normalized.includes('AUS200') ||
+    normalized.includes('AU200') ||
+    normalized.includes('CHINA50') ||
     normalized.includes('USOIL') ||
-    normalized.includes('NGAS')
+    normalized.includes('UKOIL') ||
+    normalized.includes('WTI') ||
+    normalized.includes('BRENT') ||
+    normalized.includes('XTI') ||
+    normalized.includes('XBR') ||
+    normalized.includes('NGAS') ||
+    normalized.includes('XNG')
   ) {
     return 10;
   }

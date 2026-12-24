@@ -90,6 +90,7 @@ import { useTheme } from '../../theme/useTheme';
 import { GDark, GLight } from '../../theme/glass';
 import {
   hasConfirmedHighRamDevice,
+  shouldConserveDeviceMemory,
   subscribeDeviceMemoryConservation,
 } from '../../../utils/devicePerformanceTier';
 
@@ -154,6 +155,9 @@ type ActionSheetAction = FilterableActionSheetAction & {
 
   // When true, marks this option as the currently active choice (styled as selected/disabled so it cannot be re-picked).
   selected?: boolean;
+
+  // When defined, renders an MT5-style trailing checkbox showing the current boolean on/off state.
+  checked?: boolean;
 
   // When true, styles the row text with disabled/muted gray color while keeping the row tappable.
   muted?: boolean;
@@ -402,6 +406,19 @@ const startMt5ActionSheetEntryWorklet = (
   // Keep one native frame fully parked after React swaps the retained rows.
   // Without this compositor barrier Android can paint the new subtree once
   // at the previous sheet's completed translate before animated props flush.
+  if (primeDelayMs <= 0) {
+    hostValue.value = 1;
+    overlayValue.value = withTiming(1, {
+      duration: overlayDurationMs,
+      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+    });
+    sheetValue.value = withTiming(0, {
+      duration: sheetDurationMs,
+      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+    });
+    return;
+  }
+
   hostValue.value = withDelay(
     primeDelayMs,
     withTiming(1, { duration: 0 }),
@@ -474,14 +491,30 @@ const startActionSheetEntryAnimation = ({
 
   // Primary MT5 path: run the entire slide-up and backdrop fade on the Reanimated native UI thread
   // without waking up the inactive React Native Animated driver.
+  // On iOS fast-profile sheets (e.g. Trade Positions 3-dot bulk & position menus), skip the Android
+  // 18ms compositor barrier so the first slide frame paints synchronously on Frame 0.
   if (isMt5Slide && mt5HostOpacity && mt5OverlayOpacity && mt5SheetTranslateY) {
+    const skipIosFastPrimeDelay = Platform.OS === 'ios' && useFastMt5Slide;
     if (Platform.OS === 'web' || typeof runOnUI !== 'function') {
       startMt5ActionSheetEntryWorklet(
         mt5HostOpacity,
         mt5OverlayOpacity,
         mt5SheetTranslateY,
         mt5TranslateY,
-        ACTION_SHEET_MT5_OPEN_PRIME_DELAY_MS,
+        skipIosFastPrimeDelay ? 0 : ACTION_SHEET_MT5_OPEN_PRIME_DELAY_MS,
+        mt5OverlayDurationMs,
+        mt5SheetDurationMs,
+      );
+      return;
+    }
+
+    if (skipIosFastPrimeDelay) {
+      runOnUI(startMt5ActionSheetEntryWorklet)(
+        mt5HostOpacity,
+        mt5OverlayOpacity,
+        mt5SheetTranslateY,
+        mt5TranslateY,
+        0,
         mt5OverlayDurationMs,
         mt5SheetDurationMs,
       );
@@ -650,8 +683,14 @@ const actionSheetHostStyles = StyleSheet.create({
 // mounting the 100-hook ActionSheetInner tree until first open, while hosts armed
 // with a retained `visualKey` (or already opened once) keep full instant-open semantics.
 export function ActionSheet(props: ActionSheetProps) {
-  const hasEverOpenedRef = useRef(props.visible || Boolean(props.visualKey));
-  if (props.visible || props.visualKey) {
+  const shouldPrewarmFastHost =
+    props.mt5SlideMotionProfile === 'fast' &&
+    props.actions.length > 0 &&
+    !shouldConserveDeviceMemory();
+  const hasEverOpenedRef = useRef(
+    props.visible || Boolean(props.visualKey) || shouldPrewarmFastHost,
+  );
+  if (props.visible || props.visualKey || shouldPrewarmFastHost) {
     hasEverOpenedRef.current = true;
   }
 
@@ -977,7 +1016,7 @@ function ActionSheetInner({
     activeActions.length <= 10 &&
     activeActions.every((action) => {
       const rendersCustomIcon = Boolean(action.icon) && (!activeIsMt5Plain || activeShowActionIcons);
-      return !rendersCustomIcon && !action.subtitle;
+      return !rendersCustomIcon && !action.subtitle && typeof action.checked !== 'boolean';
     });
   const useNativeIosActionSheet = visible && canUseNativeIosActionSheet;
   const nativeIosPresentedKeyRef = useRef<string | null>(null);
@@ -1095,6 +1134,9 @@ function ActionSheetInner({
   // clears `closeAnimationRunningRef` and native `pointerEvents` even if iOS drops
   // or cancels the UIKit completion callback.
   const standardExitFailsafeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Monotonic exit generation invalidating late/synchronous `finalizeStandardExit`
+  // callbacks whenever a sheet reopens, swaps config, or runs a retained reveal.
+  const standardExitGenerationRef = useRef(0);
 
   // Bounded failsafe watchdog ensuring an imperatively revealed retained host
   // that React never adopts cannot remain invisibly blocking touches.
@@ -1168,6 +1210,7 @@ function ActionSheetInner({
     // Unlike shared animated props, this React-owned opacity participates in
     // the same native commit as the replacement subtree, guaranteeing that the
     // new rows cannot borrow the outgoing sheet's final compositor snapshot.
+    standardExitGenerationRef.current += 1;
     mt5ConfigSwapHostParkedRef.current = true;
     refreshMt5ConfigSwapGuard((revision) => revision + 1);
 
@@ -1216,9 +1259,20 @@ function ActionSheetInner({
   );
 
   useLayoutEffect(() => {
+    if (useNativeIosActionSheet) {
+      prevVisibleRef.current = visible;
+      prevOpenRevisionRef.current = openRevision;
+      return;
+    }
+
     const shouldRestoreHiddenOpen = visible && hostHiddenImperativelyRef.current;
+    const isFastIosMt5Open =
+      typeof Platform !== 'undefined' &&
+      Platform.OS === 'ios' &&
+      activeEntryMotion === 'mt5Slide' &&
+      activeMt5SlideMotionProfile === 'fast';
     const shouldPrepareParkedMt5Open =
-      shouldRestoreHiddenOpen && activeEntryMotion === 'mt5Slide';
+      shouldRestoreHiddenOpen && activeEntryMotion === 'mt5Slide' && !isFastIosMt5Open;
     const shouldReleaseParkedMt5Open =
       visible &&
       activeEntryMotion === 'mt5Slide' &&
@@ -1244,6 +1298,7 @@ function ActionSheetInner({
     mt5DismissCompletedRef.current = false;
     closeAnimationRunningRef.current = !visible && !mt5DismissAlreadyCompleted;
     if (visible) {
+      standardExitGenerationRef.current += 1;
       clearStandardExitFailsafeTimer();
       clearRetainedAdoptionWatchdog();
       if (activeEntryMotion !== 'mt5Slide') {
@@ -1283,6 +1338,12 @@ function ActionSheetInner({
         // replay Android's cached outgoing sheet before Reanimated catches up.
         mt5ConfigSwapHostParkedRef.current = true;
         mt5ConfigSwapAnimationPendingRef.current = true;
+      } else if (isFastIosMt5Open && !retainedMt5RevealInFlight) {
+        // On iOS fast-profile MT5 sheets, the outgoing close already parked
+        // Reanimated shared values on the UI thread (`mt5HostOpacity = 0`), so
+        // release immediately on Frame 0 with zero two-frame Android park lag.
+        mt5ConfigSwapHostParkedRef.current = false;
+        mt5ConfigSwapAnimationPendingRef.current = false;
       }
 
       // A visible effect can rerun while the same sheet is open when its
@@ -1492,10 +1553,11 @@ function ActionSheetInner({
       // the next symbol press through the slower React fallback.
       refreshHiddenConfig((revision) => revision + 1);
     } else {
-      // Standard (non-MT5) close: clear any stale MT5 config-swap park flags/timers
-      // and release native touch interception immediately so underlying screens stay
-      // interactive during exit fade/slide. Keep `hostHiddenImperativelyRef` false
-      // until `finalizeStandardExit` finishes so the exit animation is not clipped on frame 1.
+      // Standard (non-MT5) close: clear any stale MT5 config-swap park flags/timers,
+      // blur any open search input so the keyboard never stays stranded, and release
+      // native touch interception immediately so underlying screens stay interactive.
+      searchInputRef.current?.blur();
+      Keyboard.dismiss();
       if (mt5ConfigSwapRevealCancelRef.current !== null) {
         mt5ConfigSwapRevealCancelRef.current();
         mt5ConfigSwapRevealCancelRef.current = null;
@@ -1539,6 +1601,7 @@ function ActionSheetInner({
     mt5OverlayOpacity,
     mt5SheetTranslateY,
     openRevision,
+    useNativeIosActionSheet,
     visibilityChanged,
     visible,
   ]);
@@ -1650,6 +1713,9 @@ function ActionSheetInner({
     // in this tap turn, while the 60 ms backdrop guard protects the originating
     // release from being mistaken for a dismissal.
     const interactive = retainedSnapshot.mode === 'committed';
+    if (wantsVisible) {
+      standardExitGenerationRef.current += 1;
+    }
     if (wantsVisible && activeEntryMotion === 'mt5Slide') {
       // Park the retained sheet before the parent host is exposed. The host
       // guard stays transparent until the entry worklet starts below.
@@ -2892,6 +2958,7 @@ function ActionSheetInner({
 
       // Non-MT5 sheets keep their existing compact close animation. Quotes and
       // other MT5-style sheets returned through the direct-hide branch above.
+      const exitGeneration = ++standardExitGenerationRef.current;
       let finalized = false;
       const finalizeStandardExit = () => {
         if (finalized) {
@@ -2899,7 +2966,11 @@ function ActionSheetInner({
         }
         finalized = true;
         clearStandardExitFailsafeTimer();
-        if (prevVisibleRef.current || reactVisibleRef.current) {
+        if (
+          standardExitGenerationRef.current !== exitGeneration ||
+          prevVisibleRef.current ||
+          reactVisibleRef.current
+        ) {
           return;
         }
         closeAnimationRunningRef.current = false;
@@ -3444,26 +3515,42 @@ function ActionSheetInner({
           <View style={ACTION_SHEET_EMPTY_TITLE_SPACER_STYLE} />
         )}
 
-        {/* Optional live search bar rendered when `searchable={true}`. */}
+        {/* Optional live search bar rendered when `searchable={true}`. On Android, avoid keeping a
+            dormant native ReactEditText mounted inside hidden/opacity-0 retained sheet hosts (such
+            as ChartSymbolPickerSheetHost alongside the live Chart WebView) so HWUI never tries to
+            allocate an offscreen ReactEditText hardware layer with context 0 (`RTX5-MOBILE-2M`). */}
         {activeSearchable ? (
           <View style={[styles.searchContainer, { height: Math.max(40, Math.ceil(22 * fontScale + 16)) }]}>
             <Ionicons name="search" size={16} color={T.textSub} style={ACTION_SHEET_SEARCH_ICON_STYLE} />
-            <TextInput
-              ref={searchInputRef}
-              style={[styles.searchInput, activeCompactText && styles.searchInputCompact, ACTION_SHEET_SEARCH_INPUT_WEB_STYLE]}
-              placeholder={t(activeSearchPlaceholder ?? 'Search symbol...')}
-              placeholderTextColor={T.textMuted}
-              value={query}
-              onChangeText={handleSearchQueryChange}
-              onFocus={() => {
-                searchInputFocusedRef.current = true;
-              }}
-              onBlur={() => {
-                searchInputFocusedRef.current = false;
-              }}
-              autoCorrect={false}
-              autoCapitalize="none"
-            />
+            {Platform.OS === 'android' && !visible ? (
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.searchInput,
+                  activeCompactText && styles.searchInputCompact,
+                  { color: T.textMuted, textAlignVertical: 'center' },
+                ]}
+              >
+                {t(activeSearchPlaceholder ?? 'Search symbol...')}
+              </Text>
+            ) : (
+              <TextInput
+                ref={searchInputRef}
+                style={[styles.searchInput, activeCompactText && styles.searchInputCompact, ACTION_SHEET_SEARCH_INPUT_WEB_STYLE]}
+                placeholder={t(activeSearchPlaceholder ?? 'Search symbol...')}
+                placeholderTextColor={T.textMuted}
+                value={query}
+                onChangeText={handleSearchQueryChange}
+                onFocus={() => {
+                  searchInputFocusedRef.current = true;
+                }}
+                onBlur={() => {
+                  searchInputFocusedRef.current = false;
+                }}
+                autoCorrect={false}
+                autoCapitalize="none"
+              />
+            )}
           </View>
         ) : null}
       </View>
@@ -3498,6 +3585,7 @@ function ActionSheetInner({
       <View
         ref={sheetBodyRef}
         collapsable={false}
+        needsOffscreenAlphaCompositing={false}
         onLayout={handleSheetBodyLayout}
         pointerEvents={visible ? 'auto' : 'none'}
         style={styles.sheetContainer}
@@ -3724,6 +3812,7 @@ function ActionSheetInner({
   ) : useAnimatedSheetTranslateY ? (
     <Animated.View
       key={isMt5StylePresentation ? 'animated-sheet-mt5' : 'animated-sheet-default'}
+      needsOffscreenAlphaCompositing={false}
       style={[
         styles.sheetContainer,
         isMt5StylePresentation
@@ -3738,6 +3827,7 @@ function ActionSheetInner({
   ) : (
     <Animated.View
       key="animated-sheet-default-instant"
+      needsOffscreenAlphaCompositing={false}
       style={[styles.sheetContainer, { opacity: overlayOpacity }]}
     >
       {sheetBody}
@@ -3757,11 +3847,17 @@ function ActionSheetInner({
     !useNativeIosActionSheet &&
     (nativeIosPresentedKeyRef.current !== null || mt5DismissCompletedRef.current);
 
+  const isFastIosMt5RenderOpen =
+    Platform.OS === 'ios' &&
+    visible &&
+    activeEntryMotion === 'mt5Slide' &&
+    activeMt5SlideMotionProfile === 'fast';
+
   // Compute whether the outermost master visibility barrier View should be open (`opacity: 1`) or closed (`opacity: 0`).
   const visibilityBarrierOpen = resolveActionSheetVisibilityBarrierOpen({
     visible,
-    hiddenImperatively: hostHiddenImperativelyRef.current,
-    configSwapParked: mt5ConfigSwapHostParkedRef.current,
+    hiddenImperatively: isFastIosMt5RenderOpen ? false : hostHiddenImperativelyRef.current,
+    configSwapParked: isFastIosMt5RenderOpen ? false : mt5ConfigSwapHostParkedRef.current,
     startingClose: isStartingClose && !isNativeIosSheetDismissing,
     retainedCommitOwnsHost,
   });
@@ -3773,7 +3869,9 @@ function ActionSheetInner({
   const overlayLayerOpen = isMt5StylePresentation
     ? (
       activeEntryMotion === 'mt5Slide'
-        ? !(mt5ConfigSwapHostParkedRef.current || hostHiddenImperativelyRef.current)
+        ? (isFastIosMt5RenderOpen
+          ? true
+          : !(mt5ConfigSwapHostParkedRef.current || hostHiddenImperativelyRef.current))
         : (visible || retainedCommitOwnsHost)
     )
     : (visible || (isStartingClose && !isNativeIosSheetDismissing) || closeAnimationRunningRef.current || retainedCommitOwnsHost);
@@ -3788,6 +3886,7 @@ function ActionSheetInner({
     <View
       ref={visibilityBarrierRef}
       collapsable={false}
+      needsOffscreenAlphaCompositing={false}
       pointerEvents={visible && !mt5ConfigSwapHostParkedRef.current ? 'box-none' : 'none'}
       accessibilityElementsHidden={!visible || mt5ConfigSwapHostParkedRef.current}
       importantForAccessibility={visible && !mt5ConfigSwapHostParkedRef.current ? 'auto' : 'no-hide-descendants'}
@@ -3801,6 +3900,7 @@ function ActionSheetInner({
       <View
         ref={overlayLayerRef}
         collapsable={false}
+        needsOffscreenAlphaCompositing={false}
         pointerEvents={visible && !mt5ConfigSwapHostParkedRef.current ? 'auto' : 'none'}
         accessibilityElementsHidden={!visible || mt5ConfigSwapHostParkedRef.current}
         importantForAccessibility={visible && !mt5ConfigSwapHostParkedRef.current ? 'auto' : 'no-hide-descendants'}
@@ -4059,6 +4159,20 @@ const ActionSheetListRow = React.memo(function ActionSheetListRow({
           ) : null}
         </View>
       </View>
+
+      {/* Optional trailing MT5-style checkbox for boolean toggle rows (e.g., Chart settings). */}
+      {typeof action.checked === 'boolean' ? (
+        <View
+          style={[
+            styles.actionCheckbox,
+            action.checked ? styles.actionCheckboxChecked : styles.actionCheckboxUnchecked,
+          ]}
+        >
+          {action.checked ? (
+            <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+          ) : null}
+        </View>
+      ) : null}
     </FastPressable>
   );
 });

@@ -785,6 +785,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       detent: 'auto',
       instantOpen: true,
       entryMotion: 'mt5Slide',
+      mt5SlideMotionProfile: 'fast',
       runActionAfterClose: false,
       actions,
     };
@@ -847,6 +848,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       detent: 'auto',
       instantOpen: true,
       entryMotion: 'mt5Slide',
+      mt5SlideMotionProfile: 'fast',
       runActionAfterClose: false,
       actions: PENDING_BULK_OPTIONS.map((option) => {
         const optionDisabled = selectPendingOrdersForBulk(pendingOrders, option.mode, owner.accountLogin).length === 0;
@@ -923,6 +925,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
           detent: 'auto',
           instantOpen: true,
           entryMotion: 'mt5Slide',
+          mt5SlideMotionProfile: 'fast',
           immediateHostHideOnClose: true,
           runActionAfterClose: false,
           actions: [

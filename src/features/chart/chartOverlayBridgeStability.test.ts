@@ -345,18 +345,19 @@ test('overlay bridge: dragged open-position SL/TP commits through the shared exa
   );
 
   // Release hands both levels to the shared commit, and the dragged line stays until the server
-  // confirms the change.
+  // confirms the change without reverting a newer drag that started before the earlier one settled.
   assertSourceContains(
     commitSource,
-    /commitChartPositionStopLevels\(\s*position\.id,\s*requestedSl,\s*requestedTp,\s*\(\) => \{\s*clearChartPositionStopDragPreview\(dragKey, nextPrice\);\s*revertChartPositionStopOverlayInWebView\(dragKey\);\s*\},?\s*\)/,
+    /commitChartPositionStopLevels\(\s*position\.id,\s*requestedSl,\s*requestedTp,\s*\(\) => \{[\s\S]*clearChartPositionStopDragPreview\(dragKey, nextPrice\);[\s\S]*revertChartPositionStopOverlayInWebView\(dragKey\);[\s\S]*\},?\s*\)/,
     'drag release must hand the requested SL/TP values to the shared committer and retain the live draft until reconciliation settles',
   );
 
-  // The request carries the exact ticket, symbol and account, plus the new SL and TP.
+  // The request carries the exact ticket, symbol and account, plus ONLY the changed SL/TP field(s)
+  // so dragging TP never sends stale `price_sl: 0` (BIN_FLAG_CLEAR_SL) and wipes SL.
   assertSourceContains(
     sharedCommitSource,
-    /submitModifyPosition\(\{\s*ticket: position\.id,\s*symbol: position\.symbol,\s*accountLogin: sessionCapture\.session\.accountLogin,\s*request: \{\s*price_sl: requestedSl,\s*price_tp: requestedTp,\s*\},\s*\}\)/,
-    'shared stop commit must submit the exact position through the session coordinator',
+    /submitModifyPosition\(\{\s*ticket: position\.id,\s*symbol: position\.symbol,\s*accountLogin: sessionCapture\.session\.accountLogin,\s*request: \{\s*\.\.\.\(slChanged \? \{ price_sl: requestedSl \} : \{\}\),\s*\.\.\.\(tpChanged \? \{ price_tp: requestedTp \} : \{\}\),\s*\},\s*\}\)/,
+    'shared stop commit must submit the exact position and only changed SL/TP fields through the session coordinator',
   );
 
   // The chart must not call the positions API directly, and must not paint the new SL/TP as if it

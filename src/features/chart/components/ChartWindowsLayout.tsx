@@ -362,6 +362,7 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
       // In split view the box gets a thin see-through border, so both panes line up.
       style={[
         styles.pane,
+        rendersAuxiliaryPane && styles.paneOverflowHidden,
         rendersAuxiliaryPane && styles.splitPane,
         rendersAuxiliaryPane && styles.transparentSplitFrame,
 
@@ -414,6 +415,13 @@ export const ChartWindowsLayout = memo(function ChartWindowsLayout({
     />
   ) : null;
 
+  // Single-pane chart (the common case): skip the redundant outer wrapper
+  // ViewGroup so Android's HWUI/ViewGroup display-list chain stays shallower
+  // above the live Chart WebView (`RTX5-MOBILE-E` / `RTX5-MOBILE-2G`).
+  if (!rendersAuxiliaryPane && !auxiliaryPaneTouchesToolbar) {
+    return activeChart;
+  }
+
   return (
     // Outer box. In split view its direction puts the panes side by side or stacked, in the right
     // order.
@@ -452,11 +460,14 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
 
-  // Each pane takes an equal share and clips its chart.
+  // Each pane takes an equal share; split panes clip their chart via `paneOverflowHidden`.
   pane: {
     flex: 1,
     minWidth: 0,
     minHeight: 0,
+  },
+
+  paneOverflowHidden: {
     overflow: 'hidden',
   },
 

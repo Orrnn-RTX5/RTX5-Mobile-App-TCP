@@ -38,6 +38,7 @@ import { buildChartPositionStopDragKey } from '../../chart/chartOverlays/positio
 import { LIVE_CHART_PNL_COLORS, resolveOpenPositionTradeColors } from '../../chart/chartOverlays/livePnlColors';
 import { triggerReplayHapticImpact } from '../haptics';
 import { getReplayPalette } from '../replayTheme';
+import { isCurrencyEquivalent, parseSymbolBaseQuote } from '../symbolMath';
 import { useReplayStore } from '../useReplayStore';
 import type {
   ReplayCandle,
@@ -356,9 +357,17 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
     const dir = position.side === 'BUY' ? 1 : -1;
     const contractSize = symbolSnapshot?.contractSize ?? position.contractSize;
     const lotDivisor = symbolSnapshot?.lotDivisor ?? 1;
-    const rate = symbolSnapshot?.quoteToAccountRate ?? 1;
-    const est = ((num - position.openPrice) * dir * position.volume * contractSize * rate) / lotDivisor;
     const cur = symbolSnapshot?.accountCurrency ?? 'USD';
+    const rawDelta = ((num - position.openPrice) * dir * position.volume * contractSize) / lotDivisor;
+    const parsed = parseSymbolBaseQuote(symbolSnapshot?.symbol ?? position.symbol);
+    let est = rawDelta;
+    if (parsed && isCurrencyEquivalent(parsed.quote, cur)) {
+      est = rawDelta;
+    } else if (parsed && isCurrencyEquivalent(parsed.base, cur)) {
+      est = num > 0 ? rawDelta / num : 0;
+    } else {
+      est = rawDelta * (symbolSnapshot?.quoteToAccountRate ?? 1);
+    }
     return formatSignedMoney(est, cur);
   };
 

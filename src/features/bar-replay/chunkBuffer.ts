@@ -515,7 +515,19 @@ export class ReplayChunkBuffer {
     }
 
     if (options?.seedBars && options.seedBars.length > 0) {
-      this.ingestBars(options.seedBars, actualCursorSec);
+      // Only merge seed bars that are at/before the historical cut cursor OR contiguous with
+      // the already-loaded historical window. Ingesting a disjoint present-day tail after
+      // fetching a past date creates a time gap that teleports Step 1 into live future candles.
+      const contiguousMaxSec =
+        this.loadedToSec !== null
+          ? Math.max(actualCursorSec, this.loadedToSec + this.windowSeconds)
+          : actualCursorSec;
+      const safeSeedBars = options.seedBars.filter(
+        (bar) => Number.isFinite(bar.time) && bar.time <= contiguousMaxSec,
+      );
+      if (safeSeedBars.length > 0) {
+        this.ingestBars(safeSeedBars, actualCursorSec);
+      }
     }
 
     this.reachedDataEnd = false;

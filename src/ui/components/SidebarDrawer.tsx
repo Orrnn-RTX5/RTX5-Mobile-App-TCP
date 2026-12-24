@@ -96,8 +96,15 @@ import type { ThemeMode } from '../../state/userPreferences/types';
 import { AppLogo } from './AppLogo';
 import {
   hasConfirmedHighRamDevice,
+  shouldConserveDeviceMemory,
   subscribeDeviceMemoryConservation,
 } from '../../utils/devicePerformanceTier';
+import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
+import { preloadDeferredRouteModule } from './DeferredRouteMount';
+import {
+  ACCOUNTS_ROUTE_MODULE_CACHE_KEY,
+  loadAccountsScreenRoute,
+} from '../../features/settings/accountsScreenPreload';
 import {
   safeRouterDismissTo,
   safeRouterNavigate,
@@ -206,14 +213,14 @@ const DRAWER_WIDTH = 310;
 // Offscreen rest X translation (`-312px`) when the drawer is closed (includes 2px extra margin to hide the right border).
 const DRAWER_CLOSED_TRANSLATE_X = -DRAWER_WIDTH - 2;
 
-// Duration (300ms) of the MT5-matched Material deceleration slide-in animation when opening the drawer.
-const DRAWER_OPEN_ANIMATION_MS = 300;
+// Duration (240ms) of the snappy MT5-matched Material deceleration slide-in animation (smooth at 60/120/144Hz).
+const DRAWER_OPEN_ANIMATION_MS = 240;
 
-// Duration (260ms) of the smooth deceleration slide-out animation when closing the drawer via backdrop/back/swipe.
-const DRAWER_CLOSE_ANIMATION_MS = 260;
+// Duration (220ms) of the smooth deceleration slide-out animation when closing the drawer via backdrop/back/swipe.
+const DRAWER_CLOSE_ANIMATION_MS = 220;
 
-// Crisp UI-thread slide-out duration (200ms) when a mobile sidebar item navigates to a tab or native Stack screen.
-const IOS_DRAWER_NAV_CLOSE_ANIMATION_MS = 200;
+// Crisp UI-thread slide-out duration (175ms) when a mobile sidebar item navigates to a tab or native Stack screen.
+const IOS_DRAWER_NAV_CLOSE_ANIMATION_MS = 175;
 
 // Smooth Material deceleration curve (`0.95% RMS` fit to native Android DrawerLayout / MT5 measured frames).
 const DRAWER_MOTION_EASING = ReanimatedEasing.bezier(0.05, 0.0, 0.15, 1.0);
@@ -310,14 +317,53 @@ function normalizeSidebarPath(path: string) {
 }
 
 /**
- * Feeds the current pathname into a ref without re-rendering the drawer.
- * usePathname re-renders its subscriber on EVERY route change; the drawer only
- * needs the path at press time, so subscribing here (a null-rendering child)
- * keeps route changes off the drawer's (and its menu rows') render path.
+ * Feeds the current pathname into a ref without re-rendering the drawer during
+ * open/close animations. While the drawer is completely closed offscreen, also
+ * settles the highlighted menu row after route transitions (e.g. hardware Back
+ * or bottom-tab switches) so Frame 0 of the next open glide already shows the
+ * exact active row with zero mid-slide or post-slide blue-highlight jump.
  */
-function SidebarPathnameSync({ pathnameRef }: { pathnameRef: MutableRefObject<string> }) {
+function SidebarPathnameSync({
+  pathnameRef,
+  animatedVisibleRef,
+  isClosingRef,
+  pendingActiveRoutePathRef,
+  onPathnameCommitted,
+  onClosedPathnameSettled,
+}: {
+  pathnameRef: MutableRefObject<string>;
+  animatedVisibleRef: MutableRefObject<boolean>;
+  isClosingRef: MutableRefObject<boolean>;
+  pendingActiveRoutePathRef: MutableRefObject<string | null>;
+  onPathnameCommitted: (normalizedPath: string) => void;
+  onClosedPathnameSettled: (normalizedPath: string) => void;
+}) {
   const pathname = usePathname();
   pathnameRef.current = pathname;
+
+  useEffect(() => {
+    const normalized = normalizeSidebarPath(pathname);
+    onPathnameCommitted(normalized);
+    if (
+      pendingActiveRoutePathRef.current !== null &&
+      pendingActiveRoutePathRef.current !== normalized
+    ) {
+      pendingActiveRoutePathRef.current = null;
+    }
+
+    if (animatedVisibleRef.current || isClosingRef.current) {
+      return undefined;
+    }
+
+    const timerId = setTimeout(() => {
+      if (!animatedVisibleRef.current && !isClosingRef.current) {
+        onClosedPathnameSettled(normalized);
+      }
+    }, 140);
+
+    return () => clearTimeout(timerId);
+  }, [animatedVisibleRef, isClosingRef, onClosedPathnameSettled, onPathnameCommitted, pathname, pendingActiveRoutePathRef]);
+
   return null;
 }
 
@@ -717,12 +763,17 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   // Records the tapped route path synchronously without triggering a Frame-0 React commit on the sliding drawer.
   const pendingActiveRoutePathRef = useRef<string | null>(null);
 
+  // Syncs the highlighted menu row offscreen while the drawer is closed (bailing out when unchanged).
+  const handleClosedPathnameSettled = useCallback((normalizedPath: string) => {
+    setActiveRoutePath((prev) => (prev === normalizedPath ? prev : normalizedPath));
+  }, []);
+
   // Refresh the highlighted row at the moment the drawer becomes usable.
   useEffect(() => {
     if (interactive) {
       const nextActivePath = pendingActiveRoutePathRef.current ?? normalizeSidebarPath(pathnameRef.current);
       pendingActiveRoutePathRef.current = null;
-      setActiveRoutePath(nextActivePath);
+      setActiveRoutePath((prev) => (prev === nextActivePath ? prev : nextActivePath));
     }
   }, [interactive]);
 
@@ -759,6 +810,9 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   const closedTranslateXShared = useSharedValue(closedTranslateX);
   const drawerWidthShared = useSharedValue(drawerWidth);
   const isDrawerOpenShared = useSharedValue(initialSidebarOpenRef.current);
+  // Dedicated container visibility flag flipped ONLY on open start and close end (never driven
+  // by per-frame `translateX` reads so 120Hz/144Hz slides skip outer-container worklet churn).
+  const isContainerVisibleShared = useSharedValue(initialSidebarOpenRef.current);
   const isSwipeDraggingShared = useSharedValue(false);
   const drawerAnimGenShared = useSharedValue(0);
 
@@ -803,6 +857,27 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   // Cleanup callback for any pending after-open visual commit scheduled via `scheduleAfterSidebarOpenVisual`.
   const cancelOpenCommitRef = useRef<(() => void) | null>(null);
 
+  // Pathname-synchronized pre-slide route-paint handoff so both 60Hz and 120Hz/144Hz displays
+  // let the opaque `animation: 'none'` native Stack screen commit & paint uncontested before
+  // starting the UI-thread closing glide.
+  const pendingNavSlideRef = useRef<{
+    targetPath: string;
+    generation: number;
+    postCommitFrames: number;
+    fallbackTimer: ReturnType<typeof setTimeout> | null;
+    cancelFrame: (() => void) | null;
+  } | null>(null);
+
+  const clearPendingNavSlide = useCallback(() => {
+    const pending = pendingNavSlideRef.current;
+    if (!pending) return;
+    pendingNavSlideRef.current = null;
+    if (pending.fallbackTimer !== null) {
+      clearTimeout(pending.fallbackTimer);
+    }
+    pending.cancelFrame?.();
+  }, []);
+
   // Single-flight lock flag preventing double-navigation on rapid menu taps.
   const navigationLockedRef = useRef(false);
 
@@ -828,30 +903,54 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   // Cancel any pending open-commit callback, fallback timers, and invalidate pending theme commits on unmount.
   useEffect(() => () => {
     cancelOpenCommitRef.current?.();
+    clearPendingNavSlide();
     clearOpenFallbackTimer();
     clearCloseFallbackTimer();
     pendingAfterCloseRef.current = null;
     pendingInterruptedTabCommitRef.current = null;
     pendingActiveRoutePathRef.current = null;
     themeCommitGenerationRef.current += 1;
-  }, [clearCloseFallbackTimer, clearOpenFallbackTimer]);
+  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, clearPendingNavSlide]);
 
   // On Android, tabs mount lazily at cold start to save startup RAM. Once the user
-  // opens the sidebar and its 220ms open animation finishes, silently pre-mount the
-  // hidden Trade scene offscreen (`isScreenFocused: false` -> zero live quotes/fetches)
-  // so even the very first tap on "Trade" flips cached native pixels on Frame 0.
+  // opens the sidebar and its 300ms open animation finishes, silently pre-mount the
+  // hidden Trade & Settings tabs offscreen (`isScreenFocused: false` -> zero live quotes/fetches)
+  // and warm the Accounts module reference so even the very first tap flips cached native pixels
+  // on Frame 0 with zero 2-step pop.
   useEffect(() => {
     if (Platform.OS !== 'android' || !interactive || !hasFastTabVisualAppliers()) {
       return undefined;
     }
 
-    const timerId = setTimeout(() => {
+    const tradeTimerId = setTimeout(() => {
       if (animatedVisibleRef.current && !isClosingRef.current) {
         preloadMountedSidebarTab('/trade');
       }
     }, ANDROID_SIDEBAR_TRADE_PRELOAD_DELAY_MS);
 
-    return () => clearTimeout(timerId);
+    let settingsTimerId: ReturnType<typeof setTimeout> | null = null;
+    let accountsTimerId: ReturnType<typeof setTimeout> | null = null;
+    if (!shouldConserveDeviceMemory()) {
+      settingsTimerId = setTimeout(() => {
+        if (animatedVisibleRef.current && !isClosingRef.current) {
+          preloadMountedSidebarTab('/settings');
+        }
+      }, ANDROID_SIDEBAR_TRADE_PRELOAD_DELAY_MS + 100);
+      accountsTimerId = setTimeout(() => {
+        if (animatedVisibleRef.current && !isClosingRef.current) {
+          void preloadDeferredRouteModule(
+            ACCOUNTS_ROUTE_MODULE_CACHE_KEY,
+            loadAccountsScreenRoute,
+          ).catch(() => undefined);
+        }
+      }, ANDROID_SIDEBAR_TRADE_PRELOAD_DELAY_MS + 160);
+    }
+
+    return () => {
+      clearTimeout(tradeTimerId);
+      if (settingsTimerId !== null) clearTimeout(settingsTimerId);
+      if (accountsTimerId !== null) clearTimeout(accountsTimerId);
+    };
   }, [interactive]);
 
   const hideInteractiveNow = useCallback(() => {
@@ -918,23 +1017,22 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     }
 
     isDrawerOpenShared.value = false;
+    isContainerVisibleShared.value = false;
     cancelAnimation(translateX);
     translateX.value = closedTranslateXRef.current;
     onClose();
     hideInteractiveNow();
     isClosingRef.current = false;
-    const pendingActiveRoutePath = pendingActiveRoutePathRef.current;
-    if (pendingActiveRoutePath !== null) {
-      pendingActiveRoutePathRef.current = null;
-      setActiveRoutePath(pendingActiveRoutePath);
-    }
+    const settledActiveRoutePath = pendingActiveRoutePathRef.current ?? normalizeSidebarPath(pathnameRef.current);
+    pendingActiveRoutePathRef.current = null;
+    setActiveRoutePath((prev) => (prev === settledActiveRoutePath ? prev : settledActiveRoutePath));
     afterClose?.();
     scheduleNextFrame(() => {
       if (drawerAnimationGenerationRef.current === animationGeneration) {
         clearAndroidKeyboardGlidePaused();
       }
     });
-  }, [clearCloseFallbackTimer, hideInteractiveNow, isDrawerOpenShared, onClose, translateX]);
+  }, [clearCloseFallbackTimer, hideInteractiveNow, isContainerVisibleShared, isDrawerOpenShared, onClose, translateX]);
 
   // Handle taps on the Light/Dark theme segmented control inside the drawer.
   const handleThemeModePress = useCallback((nextMode: ThemeMode) => {
@@ -1000,7 +1098,9 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     }
     clearOpenFallbackTimer();
     clearCloseFallbackTimer();
+    clearPendingNavSlide();
     const interruptedAfterClose = pendingAfterCloseRef.current;
+    pendingAfterCloseRef.current = null;
     if (interruptedAfterClose && hasFastTabVisualAppliers() && fastTabVisualController.getSnapshot().routeName !== null) {
       pendingInterruptedTabCommitRef.current = interruptedAfterClose;
     } else {
@@ -1013,6 +1113,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     animatedVisibleRef.current = true;
     isClosingRef.current = false;
     isDrawerOpenShared.value = true;
+    isContainerVisibleShared.value = true;
     markAndroidKeyboardGlidePaused(DRAWER_OPEN_ANIMATION_MS + 40);
     cancelAnimation(translateX);
     translateX.value = closedTranslateXRef.current;
@@ -1028,7 +1129,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
       },
     );
     quotesWsService.deferReconnectForInteraction?.(SIDEBAR_RECONNECT_DEFER_MS);
-  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, drawerAnimGenShared, finalizeDrawerOpen, isDrawerOpenShared, translateX]);
+  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, clearPendingNavSlide, drawerAnimGenShared, finalizeDrawerOpen, isContainerVisibleShared, isDrawerOpenShared, translateX]);
 
   const showInteractiveAfterVisualFrame = useCallback(() => {
     const generation = interactiveGenerationRef.current + 1;
@@ -1097,6 +1198,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     invalidateSidebarOpenVisualWork();
     clearOpenFallbackTimer();
     clearCloseFallbackTimer();
+    clearPendingNavSlide();
     const animationGeneration = drawerAnimationGenerationRef.current + 1;
     drawerAnimationGenerationRef.current = animationGeneration;
     drawerAnimGenShared.value = animationGeneration;
@@ -1131,16 +1233,20 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
         runOnJS(finalizeDrawerClose)(animationGeneration);
       },
     );
-  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, drawerAnimGenShared, finalizeDrawerClose, isDrawerOpenShared, translateX]);
+  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, clearPendingNavSlide, drawerAnimGenShared, finalizeDrawerClose, isDrawerOpenShared, translateX]);
 
   // Synchronizes JS refs + fallback timer after a swipe-left release already launched `withTiming` directly on the UI thread.
   const markGestureCloseStarted = useCallback((animationGeneration: number, durationMs: number) => {
-    if (animationGeneration < drawerAnimationGenerationRef.current) {
+    if (animationGeneration !== drawerAnimationGenerationRef.current && animationGeneration < drawerAnimationGenerationRef.current) {
+      return;
+    }
+    if (isClosingRef.current && animationGeneration <= drawerAnimationGenerationRef.current) {
       return;
     }
     invalidateSidebarOpenVisualWork();
     clearOpenFallbackTimer();
     clearCloseFallbackTimer();
+    clearPendingNavSlide();
     drawerAnimationGenerationRef.current = animationGeneration;
     pendingAfterCloseRef.current = null;
     animatedVisibleRef.current = false;
@@ -1157,7 +1263,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
         finalizeDrawerClose(animationGeneration);
       }
     }, durationMs + DRAWER_NAV_CLOSE_FALLBACK_BUFFER_MS);
-  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, finalizeDrawerClose]);
+  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, clearPendingNavSlide, finalizeDrawerClose]);
 
   useEffect(() => {
     const unsubscribe = useUIState.subscribe((state, previousState) => {
@@ -1202,6 +1308,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     invalidateSidebarOpenVisualWork();
     clearOpenFallbackTimer();
     clearCloseFallbackTimer();
+    clearPendingNavSlide();
     const animationGeneration = drawerAnimationGenerationRef.current + 1;
     drawerAnimationGenerationRef.current = animationGeneration;
     drawerAnimGenShared.value = animationGeneration;
@@ -1234,7 +1341,78 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
         runOnJS(finalizeDrawerClose)(animationGeneration);
       },
     );
-  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, drawerAnimGenShared, finalizeDrawerClose, isDrawerOpenShared, translateX]);
+  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, clearPendingNavSlide, drawerAnimGenShared, finalizeDrawerClose, isDrawerOpenShared, translateX]);
+
+  // Decouples native Stack push/replace/dismiss commits from Reanimated's UI-thread
+  // `withTiming` close glide across 60Hz, 120Hz, and 144Hz displays: waits until
+  // `SidebarPathnameSync` observes the target route commit (plus 1 post-commit visual
+  // paint frame, bounded by `fallbackMs`) while the drawer is stationary with zero
+  // Reanimated commit-hook contention, then glides the drawer out at locked 120fps.
+  const triggerPendingNavSlide = useCallback((expectedGeneration: number, postCommitFrames: number) => {
+    const pending = pendingNavSlideRef.current;
+    if (!pending || pending.generation !== expectedGeneration || pending.cancelFrame) {
+      return;
+    }
+    if (pending.fallbackTimer !== null) {
+      clearTimeout(pending.fallbackTimer);
+      pending.fallbackTimer = null;
+    }
+    pending.cancelFrame = scheduleAfterVisualFrames(() => {
+      if (pendingNavSlideRef.current?.generation !== expectedGeneration) {
+        return;
+      }
+      pendingNavSlideRef.current = null;
+      if (
+        drawerAnimationGenerationRef.current !== expectedGeneration
+        || !animatedVisibleRef.current
+      ) {
+        return;
+      }
+      slideOutForIosNavigation();
+    }, postCommitFrames, 36);
+  }, [slideOutForIosNavigation]);
+
+  const handlePathnameCommitted = useCallback((normalizedPath: string) => {
+    const pending = pendingNavSlideRef.current;
+    if (!pending || pending.targetPath !== normalizedPath) {
+      return;
+    }
+    triggerPendingNavSlide(pending.generation, pending.postCommitFrames);
+  }, [triggerPendingNavSlide]);
+
+  const scheduleSlideOutAfterRoutePaint = useCallback((
+    targetPath: string,
+    postCommitFrames: number,
+    fallbackMs: number,
+  ) => {
+    clearPendingNavSlide();
+    const expectedGeneration = drawerAnimationGenerationRef.current;
+    containerRef.current?.setNativeProps({ pointerEvents: 'none' });
+    const entry = {
+      targetPath,
+      generation: expectedGeneration,
+      postCommitFrames,
+      fallbackTimer: null as ReturnType<typeof setTimeout> | null,
+      cancelFrame: null as (() => void) | null,
+    };
+    entry.fallbackTimer = setTimeout(() => {
+      if (pendingNavSlideRef.current?.generation !== expectedGeneration) {
+        return;
+      }
+      pendingNavSlideRef.current = null;
+      if (
+        drawerAnimationGenerationRef.current !== expectedGeneration
+        || !animatedVisibleRef.current
+      ) {
+        return;
+      }
+      slideOutForIosNavigation();
+    }, fallbackMs);
+    pendingNavSlideRef.current = entry;
+    if (normalizeSidebarPath(pathnameRef.current) === targetPath) {
+      triggerPendingNavSlide(expectedGeneration, postCommitFrames);
+    }
+  }, [clearPendingNavSlide, slideOutForIosNavigation, triggerPendingNavSlide]);
 
   const pauseLiveCommitsForDrawerTouch = useCallback(() => {
     markAndroidKeyboardGlidePaused(450);
@@ -1362,9 +1540,11 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     invalidateSidebarOpenVisualWork();
     clearOpenFallbackTimer();
     clearCloseFallbackTimer();
+    clearPendingNavSlide();
     clearAndroidKeyboardGlidePaused();
     isClosingRef.current = false;
     isDrawerOpenShared.value = false;
+    isContainerVisibleShared.value = false;
     const nextGen = drawerAnimationGenerationRef.current + 1;
     drawerAnimationGenerationRef.current = nextGen;
     drawerAnimGenShared.value = nextGen;
@@ -1375,7 +1555,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     interactiveGenerationRef.current += 1;
     cancelOpenCommitRef.current?.();
     cancelOpenCommitRef.current = null;
-  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, drawerAnimGenShared, isDrawerOpenShared, translateX]);
+  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, clearPendingNavSlide, drawerAnimGenShared, isContainerVisibleShared, isDrawerOpenShared, translateX]);
 
   const closeForNavigation = useCallback(() => {
     snapClosedForNavigation();
@@ -1470,23 +1650,29 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
 
     if (destination) {
       const nativeStackRoute = SIDEBAR_NATIVE_STACK_ROUTES[destination];
-      const pushTarget = destination === 'news'
-        ? ({ pathname: '/news', params: { source: 'sidebar' } } as const)
-        : nativeStackRoute;
+      const pushTarget = { pathname: nativeStackRoute, params: { source: 'sidebar' } } as const;
+      pendingActiveRoutePathRef.current = nativeStackRoute;
 
       hideSidebarDestination();
-      slideOutForIosNavigation();
-      unlockSidebarNavigation();
 
       if (currentPath === nativeStackRoute) {
+        slideOutForIosNavigation();
+        unlockSidebarNavigation();
         return;
       }
 
+      // MT5-matched single-motion reveal: pause live ticks, swap the zero-animation
+      // (`source: 'sidebar'` -> `animation: 'none'`) opaque destination screen underneath
+      // first while the drawer is stationary over the viewport (zero Reanimated Fabric
+      // commit contention), then glide the drawer smoothly out left at locked 60fps.
+      markAndroidKeyboardGlidePaused(IOS_DRAWER_NAV_CLOSE_ANIMATION_MS + 180);
       if (isIosPushedStackPath(currentPath)) {
         safeRouterReplace(router, pushTarget as any);
       } else {
         safeRouterPush(router, pushTarget as any);
       }
+      scheduleSlideOutAfterRoutePaint(nativeStackRoute, 1, 110);
+      unlockSidebarNavigation();
       return;
     }
 
@@ -1498,19 +1684,16 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
       }
 
       if (isIosPushedStackPath(currentPath)) {
-        const navEpoch = getSidebarTabNavigationEpoch();
         hideSidebarDestination();
-        // Show the target tab underneath first on Android, so popping the
-        // pushed detail screen never flashes the wrong tab for a frame.
+        markAndroidKeyboardGlidePaused(IOS_DRAWER_NAV_CLOSE_ANIMATION_MS + 140);
+        // Show the target tab underneath first on Android FastTabs, then immediately dismiss
+        // the zero-animation sidebar detail screen and wait 1 uncontested visual frame before
+        // gliding the drawer out so Trade/Settings is already painted on Frame 0 (matching MT5).
         if (Platform.OS === 'android' && hasFastTabVisualAppliers()) {
           showFastTabVisualForSidebar(route);
         }
-        slideOutForIosNavigation(() => {
-          if (getSidebarTabNavigationEpoch() !== navEpoch) {
-            return;
-          }
-          safeRouterDismissTo(router, route as any);
-        });
+        safeRouterDismissTo(router, route as any);
+        scheduleSlideOutAfterRoutePaint(targetPath, 1, 90);
         unlockSidebarNavigation();
         return;
       }
@@ -1560,7 +1743,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     slideOutForIosNavigation();
     unlockSidebarNavigation();
     runSidebarNavigation(route);
-  }, [router, runSidebarNavigation, slideOutForIosNavigation, unlockSidebarNavigation]);
+  }, [router, runSidebarNavigation, scheduleSlideOutAfterRoutePaint, slideOutForIosNavigation, unlockSidebarNavigation]);
 
   const navigateSidebarRoute = useCallback((route: string) => {
     if (navigationLockedRef.current) {
@@ -1748,13 +1931,9 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     pointerEvents: isDrawerOpenShared.value ? ('auto' as const) : ('none' as const),
   }));
 
-  const containerAnimatedStyle = useAnimatedStyle(() => {
-    const closedX = closedTranslateXShared.value;
-    const visible = isDrawerOpenShared.value || translateX.value > closedX + 0.5;
-    return {
-      opacity: visible ? 1 : 0,
-    };
-  });
+  const containerAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: isContainerVisibleShared.value ? 1 : 0,
+  }));
 
   // UI-thread Reanimated styles for the translucent backdrop and sliding drawer panel.
   const overlayAnimatedStyle = useAnimatedStyle(() => {
@@ -1780,8 +1959,15 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
       accessibilityElementsHidden={!interactive}
       style={[ds.container, containerAnimatedStyle]}
     >
-      {/* Null-rendering child that keeps `pathnameRef.current` synced with Expo Router without re-rendering the drawer */}
-      <SidebarPathnameSync pathnameRef={pathnameRef} />
+      {/* Null-rendering child that keeps `pathnameRef.current` synced with Expo Router and settles the closed-drawer active row offscreen */}
+      <SidebarPathnameSync
+        pathnameRef={pathnameRef}
+        animatedVisibleRef={animatedVisibleRef}
+        isClosingRef={isClosingRef}
+        pendingActiveRoutePathRef={pendingActiveRoutePathRef}
+        onPathnameCommitted={handlePathnameCommitted}
+        onClosedPathnameSettled={handleClosedPathnameSettled}
+      />
 
       {/* Overlay: avoid renderToHardwareTextureAndroid and offscreen alpha compositing on an
             empty full-screen single-color backdrop so Android HWUI does not allocate a 10-18 MB offscreen FBO. */}

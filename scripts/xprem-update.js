@@ -102,6 +102,11 @@ const LIVE_APP_STORE_IOS_RUNTIME_VERSION = 'd2f49cde3b49221dae8d65aa4c2b29b64e3c
 const MIN_VALID_BUNDLE_BYTES = 10 * 1024;
 
 const branch = getFlagValue(['--branch']) || env.XPREM_BRANCH || EXPECTED_PRODUCTION_BRANCH;
+const channelArg = getFlagValue(['--channel']);
+if (channelArg) {
+  env.RELEASE_CHANNEL = channelArg;
+}
+const dryRun = hasFlag('--dry-run');
 const platformArg = (getFlagValue(['--platform']) || 'all').toLowerCase();
 const outputDir = getFlagValue(['--outputDir', '--output-dir']) || 'dist';
 const customRuntimeVersion = getFlagValue(['--runtime-version', '--runtimeVersion']);
@@ -320,7 +325,7 @@ const prewarmManifestAndBundle = async (
         'Expo-Updates-Environment': 'BARE',
         'expo-channel-name': env.RELEASE_CHANNEL,
         'expo-app-id': appId,
-        'xprem-branch': '',
+        'xprem-branch': branch === EXPECTED_PRODUCTION_BRANCH ? '' : branch,
       },
     });
     if (res.status !== 200) {
@@ -630,6 +635,11 @@ const main = async () => {
   }
   console.log('[XPrem OTA] Target runtime versions:', runtimeListByPlatform);
 
+  if (dryRun) {
+    console.log('[XPrem OTA] --dry-run enabled: preflight & runtime resolution succeeded; skipping export, upload, and live publish.');
+    return;
+  }
+
   if (
     requestedPlatforms.includes('ios') &&
     !runtimeListByPlatform.ios.includes(LIVE_APP_STORE_IOS_RUNTIME_VERSION)
@@ -642,7 +652,11 @@ const main = async () => {
   // Step 4: Export JS bundles and assets once into `dist/` and generate a shared UUID grouping all platform deploys.
   const metadata = exportBundle();
   const distAbs = path.join(projectRoot, outputDir);
-  uploadSentrySourceMaps(distAbs, requestedPlatforms);
+  if (branch === EXPECTED_PRODUCTION_BRANCH) {
+    uploadSentrySourceMaps(distAbs, requestedPlatforms);
+  } else {
+    console.log(`[XPrem OTA] Skipping production Sentry source map upload for non-production branch "${branch}".`);
+  }
   const publishGroupId = crypto.randomUUID();
   const deployedSummary = [];
 
@@ -789,12 +803,15 @@ const main = async () => {
   }
 
   // Archive this verified release snapshot locally so `npm run rollback:xprem` can restore it in seconds without re-bundling.
+  // Non-production test branches are namespaced cleanly so QA/test runs never overwrite production rollback snapshots.
   try {
     const { saveReleaseSnapshot } = require('./xprem-rollback.js');
+    const snapshotVersionKey =
+      branch === EXPECTED_PRODUCTION_BRANCH ? expectedVersion : `${branch}__${expectedVersion}`;
     const saved = saveReleaseSnapshot({
       rootDir: projectRoot,
       distDir: distAbs,
-      version: expectedVersion,
+      version: snapshotVersionKey,
       commitHash,
       platforms: requestedPlatforms,
       publishGroupId,

@@ -120,13 +120,13 @@ test('modify position screen submits exact ticket and only SL/TP through the sha
   // End of `assert.match`.
   );
 
-  // ... and calls it with exactly these fields, in this order.
+  // ... and calls it with exact ticket, symbol, account, and ONLY the changed SL/TP fields.
   assert.match(
     // Check `ModifyPositionScreen.tsx` source text.
     screenSource,
 
-    // Match the `submitModifyPosition({ ticket, symbol, accountLogin, request: { price_sl, price_tp } })` call.
-    /submission = submitModifyPosition\(\{\s*ticket: position\.id,\s*symbol: position\.symbol,\s*accountLogin: resolvedLogin,\s*request: \{\s*price_sl: requestedSl,\s*price_tp: requestedTp,\s*\},\s*\}\);/,
+    // Match the partial-field `submitModifyPosition({ ticket, symbol, accountLogin, request: { ...slChanged, ...tpChanged } })` call.
+    /submission = submitModifyPosition\(\{\s*ticket: position\.id,\s*symbol: position\.symbol,\s*accountLogin: resolvedLogin,\s*request: \{\s*\.\.\.\(slChanged \? \{ price_sl: requestedSl \} : \{\}\),\s*\.\.\.\(tpChanged \? \{ price_tp: requestedTp \} : \{\}\),\s*\},\s*\}\);/,
 
   // End of `assert.match`.
   );

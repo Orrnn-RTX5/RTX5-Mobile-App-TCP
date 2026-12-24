@@ -28,6 +28,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from '../../i18n/useTranslation';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useUserPreferences } from '../../state/userPreferences';
+import { resolveSettingsAccountEnvironment } from './SettingsScreen/accountEnvironmentBadge';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { useTheme, type ThemeColors } from '../../ui/theme/useTheme';
 import type { BrokerDetailLaunchSelection } from './brokerDetailLaunchController';
@@ -84,7 +85,12 @@ export const BrokerDetailLaunchShell = memo(function BrokerDetailLaunchShell({
   const insets = useSafeAreaInsets();
   const isDark = useIsDarkTheme();
   const hasActiveRealAccount = useUserPreferences(
-    (state) => state.isLoggedIn && state.accountType === 'real',
+    (state) =>
+      state.isLoggedIn &&
+      resolveSettingsAccountEnvironment(undefined, {
+        accountType: state.accountType,
+        source: state.accountEnvironmentSource,
+      }) === 'real',
   );
 
   // Build theme-aware styles matching BrokerDetailScreen so the swap is invisible to the eye.

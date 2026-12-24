@@ -355,7 +355,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
           mountedSidebarDestinations.add(destination);
           const visible = controller.getSnapshot().activeDestination === destination;
           layer.setNativeProps({
-            accessibilityElementsHidden: !visible,
+            ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
             importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
             pointerEvents: visible ? 'auto' : 'none',
             style: visible ? styles.destinationVisible : styles.destinationHidden,
@@ -372,7 +372,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     for (const destination of SIDEBAR_HOST_DESTINATIONS) {
       const visible = destination === visualDestination;
       layerRefs.current[destination]?.setNativeProps({
-        accessibilityElementsHidden: !visible,
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
         importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
         pointerEvents: visible ? 'auto' : 'none',
         style: visible ? styles.destinationVisible : styles.destinationHidden,
@@ -394,7 +394,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     // header never flashes the underlying tab's hamburger during the swap.
     if (visualDestination) {
       layerRefs.current[visualDestination]?.setNativeProps({
-        accessibilityElementsHidden: false,
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: false } : null),
         importantForAccessibility: 'auto',
         pointerEvents: 'auto',
         style: [styles.destination, styles.destinationVisible],
@@ -403,7 +403,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
 
     if (previousDestination && previousDestination !== visualDestination) {
       layerRefs.current[previousDestination]?.setNativeProps({
-        accessibilityElementsHidden: true,
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
         importantForAccessibility: 'no-hide-descendants',
         pointerEvents: 'none',
         style: [styles.destination, styles.destinationHidden],

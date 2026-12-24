@@ -439,33 +439,43 @@ const SceneContent = memo(function SceneContent({
   } = descriptor.options;
 
   // Render the tab screen content wrapped in `BottomTabBarHeightContext.Provider` (and `<Screen>` when a header is shown).
+  // Omit the redundant intermediate `<View style={styles.sceneLayer}>` when `headerShown === false` and no custom
+  // `sceneStyle` is set because `SceneLayer` already owns that exact full-screen native ViewGroup (`RTX5-MOBILE-E` / `2G`).
+  const content = (
+    <BottomTabBarHeightContext.Provider
+      value={tabBarPosition === 'bottom' ? tabBarHeight : 0}
+    >
+      {headerShown === false ? (
+        descriptor.render()
+      ) : (
+        <Screen
+          focused={navigationFocused}
+          route={descriptor.route}
+          navigation={descriptor.navigation}
+          headerShown={headerShown}
+          headerStatusBarHeight={headerStatusBarHeight}
+          headerTransparent={headerTransparent}
+          header={header({
+            layout,
+            route: descriptor.route,
+            navigation:
+              descriptor.navigation as BottomTabNavigationProp<ParamListBase>,
+            options: descriptor.options,
+          })}
+        >
+          {descriptor.render()}
+        </Screen>
+      )}
+    </BottomTabBarHeightContext.Provider>
+  );
+
+  if (headerShown === false && !sceneStyle) {
+    return content;
+  }
+
   return (
     <View style={[styles.sceneLayer, sceneStyle as StyleProp<ViewStyle>]}>
-      <BottomTabBarHeightContext.Provider
-        value={tabBarPosition === 'bottom' ? tabBarHeight : 0}
-      >
-        {headerShown === false ? (
-          descriptor.render()
-        ) : (
-          <Screen
-            focused={navigationFocused}
-            route={descriptor.route}
-            navigation={descriptor.navigation}
-            headerShown={headerShown}
-            headerStatusBarHeight={headerStatusBarHeight}
-            headerTransparent={headerTransparent}
-            header={header({
-              layout,
-              route: descriptor.route,
-              navigation:
-                descriptor.navigation as BottomTabNavigationProp<ParamListBase>,
-              options: descriptor.options,
-            })}
-          >
-            {descriptor.render()}
-          </Screen>
-        )}
-      </BottomTabBarHeightContext.Provider>
+      {content}
     </View>
   );
 });
@@ -486,7 +496,7 @@ const SceneLayer = memo(function SceneLayer({
     <View
       ref={layerRef}
       collapsable={false}
-      accessibilityElementsHidden={!visualFocused}
+      accessibilityElementsHidden={Platform.OS === 'ios' ? !visualFocused : undefined}
       importantForAccessibility={visualFocused ? 'auto' : 'no-hide-descendants'}
       style={[
         styles.sceneLayer,
@@ -681,9 +691,12 @@ export function FastTabView({
     // hide-first order exposed the navigator background for one frame during
     // a rapid Chart -> Trade switch. The temporary higher z-index guarantees
     // the destination wins regardless of sibling order until React commits.
+    // Omit iOS-only `accessibilityElementsHidden` from Android imperative writes
+    // to avoid concurrent Fabric `AccessibilityProps` mutation crashes (`RTX5-MOBILE-2P`).
+    const isIos = Platform.OS === 'ios';
     nextLayer.setNativeProps({
       pointerEvents: 'auto',
-      accessibilityElementsHidden: false,
+      ...(isIos ? { accessibilityElementsHidden: false } : null),
       importantForAccessibility: 'auto',
       style: [
         styles.sceneLayer,
@@ -695,7 +708,7 @@ export function FastTabView({
     if (!force && previousRouteName !== routeName) {
       layerRefs.current[previousRouteName]?.setNativeProps({
         pointerEvents: 'none',
-        accessibilityElementsHidden: true,
+        ...(isIos ? { accessibilityElementsHidden: true } : null),
         importantForAccessibility: 'no-hide-descendants',
         style: [styles.sceneLayer, styles.sceneLayerHidden],
       });
@@ -707,7 +720,7 @@ export function FastTabView({
         if (otherRouteName === routeName) continue;
         layerRefs.current[otherRouteName]?.setNativeProps({
           pointerEvents: 'none',
-          accessibilityElementsHidden: true,
+          ...(isIos ? { accessibilityElementsHidden: true } : null),
           importantForAccessibility: 'no-hide-descendants',
           style: [styles.sceneLayer, styles.sceneLayerHidden],
         });
@@ -1122,11 +1135,14 @@ const styles = StyleSheet.create({
     opacity: 0,
   },
 
+  // Keep elevation at 0 on Android (the bar sits inside AndroidAnimatedTabBarLift
+  // with zIndex 30 and a hairline top border); elevation 8 forced Skia to re-draw
+  // a full-width drop shadow over the live Chromium Chart WebView every glide frame.
   fastBottomTabBar: {
     left: 0,
     right: 0,
     bottom: 0,
-    elevation: Platform.OS === 'android' ? 8 : 0,
+    elevation: 0,
   },
 
   fastBottomTabBarBackground: {

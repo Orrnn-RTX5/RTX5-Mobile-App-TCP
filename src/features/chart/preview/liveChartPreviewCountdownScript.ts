@@ -96,6 +96,16 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
       var previewLivePriceBadgeNode = null;
       var previewLivePriceRowNode = null;
       var previewLiveCountdownRowNode = null;
+      var previewAskPriceBadgeNode = null;
+      var previewAskPriceRowNode = null;
+      var previewAskPriceValue = null;
+      var previewAskPriceColor = '#EF5350';
+      var previewBidSeparatedLineNode = null;
+      var previewAskSeparatedLineNode = null;
+      var previewLiveBadgeVisible = false;
+      var previewLiveBadgeTop = 0;
+      var previewLiveBadgeCoordinate = null;
+      var previewAskNativeLineHidden = false;
 
       function normalizePreviewCandleCountdownTimeframe(timeframe) {
         var raw = String(timeframe == null ? '' : timeframe).trim();
@@ -260,7 +270,106 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
         return padPreviewCountdownUnit(totalMinutes) + ':' + padPreviewCountdownUnit(seconds);
       }
 
+      function clearPreviewSeparatedSpreadLines() {
+        if (previewBidSeparatedLineNode && previewBidSeparatedLineNode.parentNode) {
+          previewBidSeparatedLineNode.parentNode.removeChild(previewBidSeparatedLineNode);
+        }
+        if (previewAskSeparatedLineNode && previewAskSeparatedLineNode.parentNode) {
+          previewAskSeparatedLineNode.parentNode.removeChild(previewAskSeparatedLineNode);
+        }
+        previewBidSeparatedLineNode = null;
+        previewAskSeparatedLineNode = null;
+      }
+
+      function hidePreviewSeparatedSpreadLines() {
+        if (previewBidSeparatedLineNode && previewBidSeparatedLineNode._rtx5Vis !== 'hidden') {
+          previewBidSeparatedLineNode._rtx5Vis = 'hidden';
+          previewBidSeparatedLineNode.style.visibility = 'hidden';
+        }
+        if (previewAskSeparatedLineNode && previewAskSeparatedLineNode._rtx5Vis !== 'hidden') {
+          previewAskSeparatedLineNode._rtx5Vis = 'hidden';
+          previewAskSeparatedLineNode.style.visibility = 'hidden';
+        }
+      }
+
+      function isPreviewAskLineAtMaxMinimization() {
+        if (
+          typeof previewPriceScaleManualRange !== 'object' ||
+          !previewPriceScaleManualRange ||
+          typeof previewPriceScaleReferenceSpan !== 'number' ||
+          !isFinite(previewPriceScaleReferenceSpan) ||
+          previewPriceScaleReferenceSpan <= 0
+        ) {
+          return false;
+        }
+        var from = Number(previewPriceScaleManualRange.from);
+        var to = Number(previewPriceScaleManualRange.to);
+        if (!isFinite(from) || !isFinite(to)) return false;
+        var currentSpan = Math.abs(to - from);
+        if (!(currentSpan > 0)) return false;
+        var boundOctaves =
+          typeof PREVIEW_PRICE_SCALE_BOUND_OCTAVES === 'number' && isFinite(PREVIEW_PRICE_SCALE_BOUND_OCTAVES)
+            ? PREVIEW_PRICE_SCALE_BOUND_OCTAVES
+            : 4;
+        var maxSpan = previewPriceScaleReferenceSpan * Math.pow(2, boundOctaves);
+        if (!(maxSpan > 0) || currentSpan < maxSpan * 0.99) {
+          return false;
+        }
+        if (
+          series &&
+          typeof series.priceToCoordinate === 'function' &&
+          typeof previewCountdownLivePrice === 'number' &&
+          isFinite(previewCountdownLivePrice) &&
+          previewCountdownLivePrice > 0 &&
+          typeof previewAskPriceValue === 'number' &&
+          isFinite(previewAskPriceValue) &&
+          previewAskPriceValue > 0
+        ) {
+          var bidYCheck = series.priceToCoordinate(previewCountdownLivePrice);
+          var askYCheck = series.priceToCoordinate(previewAskPriceValue);
+          if (
+            typeof bidYCheck === 'number' &&
+            isFinite(bidYCheck) &&
+            typeof askYCheck === 'number' &&
+            isFinite(askYCheck) &&
+            Math.abs(bidYCheck - askYCheck) >= 2
+          ) {
+            return false;
+          }
+        }
+        return true;
+      }
+
+      function syncPreviewAskNativeLineVisibility(hidden) {
+        var nextHidden = hidden === true;
+        if (typeof priceLineEntries === 'undefined' || !Array.isArray(priceLineEntries)) {
+          previewAskNativeLineHidden = false;
+          return;
+        }
+        var askEntry = null;
+        for (var idx = 0; idx < priceLineEntries.length; idx += 1) {
+          if (priceLineEntries[idx] && priceLineEntries[idx].key === 'live-ask') {
+            askEntry = priceLineEntries[idx];
+            break;
+          }
+        }
+        if (!askEntry || !askEntry.api || typeof askEntry.api.applyOptions !== 'function') {
+          previewAskNativeLineHidden = false;
+          return;
+        }
+        if (previewAskNativeLineHidden === nextHidden && askEntry._rtx5LineHidden === nextHidden) {
+          return;
+        }
+        previewAskNativeLineHidden = nextHidden;
+        askEntry._rtx5LineHidden = nextHidden;
+        try {
+          askEntry.api.applyOptions({ lineVisible: !nextHidden });
+        } catch (_error) {}
+      }
+
       function clearPreviewLivePriceBadge() {
+        previewLiveBadgeVisible = false;
+        previewLiveBadgeCoordinate = null;
         var badge = previewLivePriceBadgeNode;
         previewLivePriceBadgeNode = null;
         previewLivePriceRowNode = null;
@@ -269,6 +378,197 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
           badge = chartHost.querySelector('.rtx5-preview-live-price-badge');
         }
         if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
+      }
+
+      function clearPreviewAskPriceBadge() {
+        syncPreviewAskNativeLineVisibility(false);
+        clearPreviewSeparatedSpreadLines();
+        var askBadge = previewAskPriceBadgeNode;
+        previewAskPriceBadgeNode = null;
+        previewAskPriceRowNode = null;
+        if (!askBadge && chartHost && typeof chartHost.querySelector === 'function') {
+          askBadge = chartHost.querySelector('.rtx5-preview-ask-price-badge');
+        }
+        if (askBadge && askBadge.parentNode) askBadge.parentNode.removeChild(askBadge);
+      }
+
+      function setPreviewAskPriceBadge(price, color) {
+        var numericAsk = typeof price === 'number' && isFinite(price) && price > 0 ? price : null;
+        previewAskPriceValue = numericAsk;
+        if (typeof color === 'string' && color.length > 0) {
+          previewAskPriceColor = color;
+        }
+        renderPreviewAskPriceBadge();
+      }
+
+      function renderPreviewAskPriceBadge() {
+        if (
+          !series ||
+          !chartHost ||
+          typeof series.priceToCoordinate !== 'function' ||
+          typeof previewAskPriceValue !== 'number' ||
+          !isFinite(previewAskPriceValue) ||
+          previewAskPriceValue <= 0
+        ) {
+          clearPreviewAskPriceBadge();
+          return;
+        }
+        var askSuppressed = isPreviewAskLineAtMaxMinimization();
+        syncPreviewAskNativeLineVisibility(askSuppressed);
+        var askCoordinate = series.priceToCoordinate(previewAskPriceValue);
+        if (typeof askCoordinate !== 'number' || !isFinite(askCoordinate)) {
+          hidePreviewSeparatedSpreadLines();
+          clearPreviewAskPriceBadge();
+          return;
+        }
+        var axisMetrics = resolvePreviewRightPriceScaleAxisMetrics();
+        if (!axisMetrics) {
+          hidePreviewSeparatedSpreadLines();
+          clearPreviewAskPriceBadge();
+          return;
+        }
+        var hostHeight = typeof axisMetrics.hostHeight === 'number' && isFinite(axisMetrics.hostHeight) && axisMetrics.hostHeight > 0
+          ? axisMetrics.hostHeight
+          : Math.max(0, Math.floor(chartHost.clientHeight || 0));
+        if (askSuppressed || (hostHeight > 0 && (askCoordinate < -2 || askCoordinate > hostHeight + 2))) {
+          hidePreviewSeparatedSpreadLines();
+          if (previewAskPriceBadgeNode && previewAskPriceBadgeNode._rtx5Vis !== 'hidden') {
+            previewAskPriceBadgeNode.style.visibility = 'hidden';
+            previewAskPriceBadgeNode._rtx5Vis = 'hidden';
+          }
+          return;
+        }
+        var askBadge = previewAskPriceBadgeNode && previewAskPriceBadgeNode.parentNode === chartHost
+          ? previewAskPriceBadgeNode
+          : null;
+        var askRow = askBadge ? previewAskPriceRowNode : null;
+        if (!askBadge || !askRow) {
+          if (askBadge && askBadge.parentNode) askBadge.parentNode.removeChild(askBadge);
+          askBadge = document.createElement('div');
+          askBadge.className = 'rtx5-preview-ask-price-badge';
+          askBadge.setAttribute('data-rtx5-role', 'market-price-scale-ask');
+          askRow = document.createElement('span');
+          askRow.className = 'rtx5-preview-ask-price-badge-price';
+          askBadge.appendChild(askRow);
+          chartHost.appendChild(askBadge);
+          previewAskPriceBadgeNode = askBadge;
+          previewAskPriceRowNode = askRow;
+        }
+        var nextAskText = formatValueBasedPrice(previewAskPriceValue);
+        if (askRow._rtx5Text !== nextAskText) {
+          askRow._rtx5Text = nextAskText;
+          askRow.textContent = nextAskText;
+        }
+        if (!askBadge._rtx5StaticStyled) {
+          askBadge._rtx5StaticStyled = true;
+          askBadge.style.position = 'absolute';
+          askBadge.style.right = 'auto';
+          askBadge.style.height = PREVIEW_PRICE_BADGE_PRICE_ROW_HEIGHT + 'px';
+          askBadge.style.boxSizing = 'border-box';
+          askBadge.style.padding = '0 4px';
+          askBadge.style.color = '#FFFFFF';
+          askBadge.style.borderRadius = '2px';
+          askBadge.style.fontFamily = PREVIEW_PRICE_BADGE_FONT_FAMILY;
+          askBadge.style.fontSize = PREVIEW_PRICE_BADGE_FONT_SIZE + 'px';
+          askBadge.style.fontWeight = PREVIEW_PRICE_BADGE_FONT_WEIGHT;
+          askBadge.style.letterSpacing = '0px';
+          askBadge.style.fontVariantNumeric = 'tabular-nums';
+          askBadge.style.fontFeatureSettings = '"tnum" 1, "lnum" 1';
+          askBadge.style.webkitTextSizeAdjust = '100%';
+          askBadge.style.textSizeAdjust = '100%';
+          askBadge.style.textAlign = 'center';
+          askBadge.style.whiteSpace = 'nowrap';
+          askBadge.style.overflow = 'hidden';
+          askBadge.style.pointerEvents = 'none';
+          askBadge.style.zIndex = '19';
+          askBadge.style.display = 'flex';
+          askBadge.style.flexDirection = 'column';
+          askBadge.style.alignItems = 'stretch';
+          askRow.style.display = 'block';
+          askRow.style.height = PREVIEW_PRICE_BADGE_PRICE_ROW_HEIGHT + 'px';
+          askRow.style.lineHeight = PREVIEW_PRICE_BADGE_PRICE_ROW_HEIGHT + 'px';
+          askRow.style.fontFamily = PREVIEW_PRICE_BADGE_FONT_FAMILY;
+          askRow.style.fontSize = PREVIEW_PRICE_BADGE_FONT_SIZE + 'px';
+          askRow.style.fontWeight = PREVIEW_PRICE_BADGE_FONT_WEIGHT;
+          askRow.style.letterSpacing = '0px';
+          askRow.style.textAlign = 'center';
+        }
+        var askDesiredTop = Math.round(askCoordinate - PREVIEW_PRICE_BADGE_PRICE_ROW_HEIGHT / 2);
+        var askStackedTop = askDesiredTop;
+        if (previewLiveBadgeVisible && typeof previewLiveBadgeCoordinate === 'number' && isFinite(previewLiveBadgeCoordinate)) {
+          if (askCoordinate <= previewLiveBadgeCoordinate) {
+            askStackedTop = Math.min(askDesiredTop, previewLiveBadgeTop - PREVIEW_PRICE_BADGE_PRICE_ROW_HEIGHT - 1);
+          } else {
+            askStackedTop = Math.max(askDesiredTop, previewLiveBadgeTop + PREVIEW_PRICE_BADGE_HEIGHT + 1);
+          }
+        }
+        if (hostHeight > 0) {
+          var maxAskTop = Math.max(0, hostHeight - PREVIEW_PRICE_BADGE_PRICE_ROW_HEIGHT);
+          askStackedTop = Math.max(0, Math.min(maxAskTop, askStackedTop));
+        }
+        var nextAskLeft = axisMetrics.axisLeft + 'px';
+        var nextAskTop = askStackedTop + 'px';
+        var nextAskWidth = axisMetrics.axisWidth + 'px';
+        var nextAskBg = previewAskPriceColor || '#EF5350';
+        if (askBadge._rtx5Left !== nextAskLeft) { askBadge._rtx5Left = nextAskLeft; askBadge.style.left = nextAskLeft; }
+        if (askBadge._rtx5Top !== nextAskTop) { askBadge._rtx5Top = nextAskTop; askBadge.style.top = nextAskTop; }
+        if (askBadge._rtx5Width !== nextAskWidth) { askBadge._rtx5Width = nextAskWidth; askBadge.style.width = nextAskWidth; }
+        if (askBadge._rtx5Bg !== nextAskBg) { askBadge._rtx5Bg = nextAskBg; askBadge.style.background = nextAskBg; }
+        if (askBadge._rtx5Vis !== 'visible') { askBadge._rtx5Vis = 'visible'; askBadge.style.visibility = 'visible'; }
+
+        var bidCoord =
+          previewLiveBadgeVisible && typeof previewLiveBadgeCoordinate === 'number' && isFinite(previewLiveBadgeCoordinate)
+            ? previewLiveBadgeCoordinate
+            : (typeof previewCountdownLivePrice === 'number' && isFinite(previewCountdownLivePrice) && previewCountdownLivePrice > 0
+              ? series.priceToCoordinate(previewCountdownLivePrice)
+              : null);
+        if (
+          typeof bidCoord === 'number' &&
+          isFinite(bidCoord) &&
+          (hostHeight <= 0 || (bidCoord >= 0 && bidCoord <= hostHeight)) &&
+          Math.abs(bidCoord - askCoordinate) < 3 &&
+          axisMetrics.axisLeft > 0
+        ) {
+          var baseBidY = Math.round(bidCoord);
+          var sepAskY = askCoordinate <= bidCoord ? baseBidY - 2 : baseBidY + 2;
+          var previewGapBg = (typeof window !== 'undefined' && window._previewBackgroundColor) || '#000000';
+          var previewAskGapShadow = (askCoordinate <= bidCoord ? '0 1px 0 ' : '0 -1px 0 ') + previewGapBg;
+          var plotWidthPx = axisMetrics.axisLeft + 'px';
+          if (!previewBidSeparatedLineNode || previewBidSeparatedLineNode.parentNode !== chartHost) {
+            previewBidSeparatedLineNode = document.createElement('div');
+            previewBidSeparatedLineNode.className = 'rtx5-preview-bid-separated-line';
+            previewBidSeparatedLineNode.style.position = 'absolute';
+            previewBidSeparatedLineNode.style.left = '0px';
+            previewBidSeparatedLineNode.style.height = '1px';
+            previewBidSeparatedLineNode.style.pointerEvents = 'none';
+            previewBidSeparatedLineNode.style.zIndex = '6';
+            chartHost.appendChild(previewBidSeparatedLineNode);
+          }
+          if (!previewAskSeparatedLineNode || previewAskSeparatedLineNode.parentNode !== chartHost) {
+            previewAskSeparatedLineNode = document.createElement('div');
+            previewAskSeparatedLineNode.className = 'rtx5-preview-ask-separated-line';
+            previewAskSeparatedLineNode.style.position = 'absolute';
+            previewAskSeparatedLineNode.style.left = '0px';
+            previewAskSeparatedLineNode.style.height = '1px';
+            previewAskSeparatedLineNode.style.pointerEvents = 'none';
+            previewAskSeparatedLineNode.style.zIndex = '6';
+            chartHost.appendChild(previewAskSeparatedLineNode);
+          }
+          var bidLineBg = previewCountdownLiveColor || '#2962FF';
+          var bidLineTop = baseBidY + 'px';
+          var askLineTop = sepAskY + 'px';
+          if (previewBidSeparatedLineNode._rtx5Width !== plotWidthPx) { previewBidSeparatedLineNode._rtx5Width = plotWidthPx; previewBidSeparatedLineNode.style.width = plotWidthPx; }
+          if (previewBidSeparatedLineNode._rtx5Top !== bidLineTop) { previewBidSeparatedLineNode._rtx5Top = bidLineTop; previewBidSeparatedLineNode.style.top = bidLineTop; }
+          if (previewBidSeparatedLineNode._rtx5Bg !== bidLineBg) { previewBidSeparatedLineNode._rtx5Bg = bidLineBg; previewBidSeparatedLineNode.style.background = bidLineBg; }
+          if (previewBidSeparatedLineNode._rtx5Vis !== 'visible') { previewBidSeparatedLineNode._rtx5Vis = 'visible'; previewBidSeparatedLineNode.style.visibility = 'visible'; }
+          if (previewAskSeparatedLineNode._rtx5Width !== plotWidthPx) { previewAskSeparatedLineNode._rtx5Width = plotWidthPx; previewAskSeparatedLineNode.style.width = plotWidthPx; }
+          if (previewAskSeparatedLineNode._rtx5Top !== askLineTop) { previewAskSeparatedLineNode._rtx5Top = askLineTop; previewAskSeparatedLineNode.style.top = askLineTop; }
+          if (previewAskSeparatedLineNode._rtx5Bg !== nextAskBg) { previewAskSeparatedLineNode._rtx5Bg = nextAskBg; previewAskSeparatedLineNode.style.background = nextAskBg; }
+          if (previewAskSeparatedLineNode._rtx5Shadow !== previewAskGapShadow) { previewAskSeparatedLineNode._rtx5Shadow = previewAskGapShadow; previewAskSeparatedLineNode.style.boxShadow = previewAskGapShadow; }
+          if (previewAskSeparatedLineNode._rtx5Vis !== 'visible') { previewAskSeparatedLineNode._rtx5Vis = 'visible'; previewAskSeparatedLineNode.style.visibility = 'visible'; }
+        } else {
+          hidePreviewSeparatedSpreadLines();
+        }
       }
 
       var previewCountdownAxisMetricsCache = null;
@@ -342,11 +642,13 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
           previewCountdownLivePrice <= 0
         ) {
           clearPreviewLivePriceBadge();
+          renderPreviewAskPriceBadge();
           return;
         }
         var coordinate = series.priceToCoordinate(previewCountdownLivePrice);
         if (typeof coordinate !== 'number' || !isFinite(coordinate)) {
           clearPreviewLivePriceBadge();
+          renderPreviewAskPriceBadge();
           return;
         }
 
@@ -375,6 +677,7 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
         var axisMetrics = resolvePreviewRightPriceScaleAxisMetrics();
         if (!axisMetrics) {
           clearPreviewLivePriceBadge();
+          renderPreviewAskPriceBadge();
           return;
         }
         var hostHeight = typeof axisMetrics.hostHeight === 'number' && isFinite(axisMetrics.hostHeight) && axisMetrics.hostHeight > 0
@@ -385,6 +688,9 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
           0,
           Math.min(maxTop, Math.round(coordinate - PREVIEW_PRICE_BADGE_PRICE_ROW_HEIGHT / 2))
         );
+        previewLiveBadgeVisible = true;
+        previewLiveBadgeTop = top;
+        previewLiveBadgeCoordinate = coordinate;
         var decimals = Math.max(0, Math.min(10, Math.floor(previewCountdownDisplayDecimals || 0)));
 
         var nextPriceText = formatValueBasedPrice(previewCountdownLivePrice);
@@ -445,6 +751,8 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
         var nextTop = top + 'px';
         var nextWidth = axisMetrics.axisWidth + 'px';
         var nextBg = previewCountdownLiveColor || '#2962FF';
+        var nextBadgeShadow =
+          '0 -1px 0 ' + ((typeof window !== 'undefined' && window._previewBackgroundColor) || '#000000');
         var nextCountdownFontSize = countdownLabel.length > 11 ? '8px' : '10px';
         if (badge._rtx5Top !== nextTop) {
           badge._rtx5Top = nextTop;
@@ -458,10 +766,15 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
           badge._rtx5Bg = nextBg;
           badge.style.background = nextBg;
         }
+        if (badge._rtx5BoxShadow !== nextBadgeShadow) {
+          badge._rtx5BoxShadow = nextBadgeShadow;
+          badge.style.boxShadow = nextBadgeShadow;
+        }
         if (countdownRow._rtx5FontSize !== nextCountdownFontSize) {
           countdownRow._rtx5FontSize = nextCountdownFontSize;
           countdownRow.style.fontSize = nextCountdownFontSize;
         }
+        renderPreviewAskPriceBadge();
       }
 
       function detachPreviewCountdownVisibilityListener() {

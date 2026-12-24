@@ -77,8 +77,11 @@ function createSheet(entryMotion: 'instant' | 'mt5Slide') {
   let barrier = true;
   const environment = {
     visible: true,
+    useNativeIosActionSheet: false,
     openRevision: 1,
     prevOpenRevisionRef: ref(1),
+    standardExitGenerationRef: ref(0),
+    Keyboard: { dismiss() {} },
     visibilityChanged: false,
     activeEntryMotion: entryMotion as 'instant' | 'mt5Slide',
     activeMt5SlideMotionProfile: 'default',

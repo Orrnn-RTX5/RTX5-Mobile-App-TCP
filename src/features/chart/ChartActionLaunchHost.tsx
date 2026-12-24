@@ -37,7 +37,7 @@ import {
   useSyncExternalStore,
   type RefCallback,
 } from 'react';
-import { BackHandler, StyleSheet, View } from 'react-native';
+import { BackHandler, Platform, StyleSheet, View } from 'react-native';
 import {
   chartActionLaunchController,
   type ChartActionLaunchDestination,
@@ -126,7 +126,7 @@ export function ChartActionLaunchHost() {
         // readers; hidden layers are see-through, ignore touches and are hidden from screen
         // readers.
         layer.setNativeProps({
-          accessibilityElementsHidden: !visible,
+          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
           importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
           pointerEvents: visible ? 'auto' : 'none',
           style: [styles.layer, visible ? styles.layerVisible : styles.layerHidden],
@@ -144,7 +144,7 @@ export function ChartActionLaunchHost() {
     for (const destination of CHART_ACTION_LAUNCH_DESTINATIONS) {
       const visible = destination === visualDestination;
       layerRefs.current[destination]?.setNativeProps({
-        accessibilityElementsHidden: !visible,
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
         importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
         pointerEvents: visible ? 'auto' : 'none',
         style: [styles.layer, visible ? styles.layerVisible : styles.layerHidden],
@@ -164,7 +164,7 @@ export function ChartActionLaunchHost() {
     // Another layer was visible: hide it.
     if (previousDestination && previousDestination !== visualDestination) {
       layerRefs.current[previousDestination]?.setNativeProps({
-        accessibilityElementsHidden: true,
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
         importantForAccessibility: 'no-hide-descendants',
         pointerEvents: 'none',
         style: [styles.layer, styles.layerHidden],
@@ -174,7 +174,7 @@ export function ChartActionLaunchHost() {
     // A layer should be shown: make it visible and touchable.
     if (visualDestination) {
       layerRefs.current[visualDestination]?.setNativeProps({
-        accessibilityElementsHidden: false,
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: false } : null),
         importantForAccessibility: 'auto',
         pointerEvents: 'auto',
         style: [styles.layer, styles.layerVisible],

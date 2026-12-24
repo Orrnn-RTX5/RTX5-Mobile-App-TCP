@@ -314,14 +314,18 @@ export const highlightBoxEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime 
         var ratioY = scope.verticalPixelRatio || 1;
         var paneWidth = ((scope.bitmapSize && scope.bitmapSize.width) || Math.max(geometry.p1.x, geometry.p2.x, 1)) / ratioX;
         var paneHeight = ((scope.bitmapSize && scope.bitmapSize.height) || Math.max(geometry.p1.y, geometry.p2.y, 1)) / ratioY;
+        source._lastPaneWidth = paneWidth;
         var box = resolveHighlightRenderBox(geometry.p1, geometry.p2, source._options.extendMode, paneWidth);
         source._geometry = Object.assign({}, geometry, { box: box });
 
         var style = source._options.style;
-        var left = Math.max(0, box.left) * ratioX;
-        var top = Math.max(0, box.top) * ratioY;
-        var width = Math.max(1, (Math.min(paneWidth, box.right) - Math.max(0, box.left)) * ratioX);
-        var height = Math.max(1, (Math.min(paneHeight, box.bottom) - Math.max(0, box.top)) * ratioY);
+        if (box.right < -2 || box.left > paneWidth + 2 || box.bottom < -2 || box.top > paneHeight + 2) {
+          return;
+        }
+        var left = box.left * ratioX;
+        var top = box.top * ratioY;
+        var width = Math.max(1, (box.right - box.left) * ratioX);
+        var height = Math.max(1, (box.bottom - box.top) * ratioY);
         var borderColor = source._options.selected
           ? style.selectedBorderColor
           : (source._options.hovered ? style.hoverBorderColor : style.borderColor);
@@ -400,7 +404,17 @@ export const highlightBoxEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime 
         x: resolveCoordinateFromTime(this._source.chart, series, this._source._p2.time),
         y: series.priceToCoordinate(this._source._p2.price)
       };
-      this._geometry = { p1: p1, p2: p2, box: this._source._geometry ? this._source._geometry.box : null };
+      var nextBox = (
+        isFiniteNumber(p1.x) &&
+        isFiniteNumber(p1.y) &&
+        isFiniteNumber(p2.x) &&
+        isFiniteNumber(p2.y) &&
+        isFiniteNumber(this._source._lastPaneWidth) &&
+        this._source._lastPaneWidth > 0
+      )
+        ? resolveHighlightRenderBox(p1, p2, this._source._options.extendMode, this._source._lastPaneWidth)
+        : null;
+      this._geometry = { p1: p1, p2: p2, box: nextBox };
       this._source._geometry = this._geometry;
     };
 

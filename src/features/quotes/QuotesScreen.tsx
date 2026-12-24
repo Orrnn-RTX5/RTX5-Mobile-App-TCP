@@ -2636,14 +2636,28 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
     [groupedSymbols],
   );
 
-  // The symbols inside the folder that is open now.
+  // The symbols inside the folder that is open now (deduplicated so FlatList's
+  // `addSymbolListKeyExtractor` never emits colliding keys on Android Fabric).
   const currentScopeSymbols = useMemo(() => {
-    if (folder === 'root') return allSymbols;
-    if (folder === 'forex') return groupedSymbols.forexMarket;
-    if (folder === 'metals') return groupedSymbols.metalsMtt;
-    if (folder === 'quotes') return quoteBranchSymbols;
-
-    return groupedSymbols[folder];
+    const raw =
+      folder === 'root'
+        ? allSymbols
+        : folder === 'forex'
+          ? groupedSymbols.forexMarket
+          : folder === 'metals'
+            ? groupedSymbols.metalsMtt
+            : folder === 'quotes'
+              ? quoteBranchSymbols
+              : groupedSymbols[folder];
+    const seen = new Set<string>();
+    const unique: string[] = [];
+    for (let i = 0; i < raw.length; i += 1) {
+      const sym = raw[i];
+      if (!sym || seen.has(sym)) continue;
+      seen.add(sym);
+      unique.push(sym);
+    }
+    return unique;
   }, [allSymbols, folder, groupedSymbols, quoteBranchSymbols]);
 
   // Precompute lowercase search haystacks once per folder/catalog change so typing
@@ -2820,6 +2834,7 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
   const content = (
     // Full-screen container with safe-area padding. In Modal mode it slides and fades in.
     <Animated.View
+      needsOffscreenAlphaCompositing={false}
       style={[
         addSymbolStyles.root,
         {
@@ -2894,24 +2909,41 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
           color={searchFocused || query.length > 0 ? addPalette.searchIconActive : addPalette.mutedText}
         />
 
-        {/* Search field. It types capital letters and does not auto-correct. */}
-        <TextInput
-          ref={searchInputRef}
-          value={query}
-          onChangeText={setQuery}
-          onFocus={() => setSearchFocused(true)}
-          onBlur={() => setSearchFocused(false)}
-          placeholder={isLoading && allSymbols.length === 0 ? t('Loading assets...') : t('Find symbols')}
-          placeholderTextColor={isDark ? QUOTES_DARK_PLACEHOLDER_TEXT : '#B8B8B8'}
-          selectionColor={isDark ? '#60A5FA' : '#2563EB'}
-          style={[addSymbolStyles.searchInput, { color: T.text }, { outlineStyle: 'none' } as any]}
-          autoCapitalize="characters"
-          autoCorrect={false}
-          returnKeyType="search"
-          keyboardAppearance={isDark ? 'dark' : 'light'}
-          underlineColorAndroid="transparent"
-          maxFontSizeMultiplier={1.4}
-        />
+        {/* Search field. On Android, avoid mounting a dormant ReactEditText inside a hidden
+            prewarmed host layer (`opacity: 0`) so HWUI never tries to allocate an offscreen layer
+            for ReactEditText when GPU context is absent (`RTX5-MOBILE-2M`). */}
+        {Platform.OS === 'android' && !visible ? (
+          <Text
+            numberOfLines={1}
+            style={[
+              addSymbolStyles.searchInput,
+              {
+                color: isDark ? QUOTES_DARK_PLACEHOLDER_TEXT : '#B8B8B8',
+                textAlignVertical: 'center',
+              },
+            ]}
+          >
+            {isLoading && allSymbols.length === 0 ? t('Loading assets...') : t('Find symbols')}
+          </Text>
+        ) : (
+          <TextInput
+            ref={searchInputRef}
+            value={query}
+            onChangeText={setQuery}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
+            placeholder={isLoading && allSymbols.length === 0 ? t('Loading assets...') : t('Find symbols')}
+            placeholderTextColor={isDark ? QUOTES_DARK_PLACEHOLDER_TEXT : '#B8B8B8'}
+            selectionColor={isDark ? '#60A5FA' : '#2563EB'}
+            style={[addSymbolStyles.searchInput, { color: T.text }, { outlineStyle: 'none' } as any]}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            returnKeyType="search"
+            keyboardAppearance={isDark ? 'dark' : 'light'}
+            underlineColorAndroid="transparent"
+            maxFontSizeMultiplier={1.4}
+          />
+        )}
 
         {/* Compact live match counter while actively filtering symbols. */}
         {query.trim().length > 0 ? (
@@ -2974,6 +3006,7 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
 
       {/* Holds the list and gives it the sideways slide when the folder changes. */}
       <Animated.View
+        needsOffscreenAlphaCompositing={false}
         style={{
           flex: 1,
           opacity: hosted ? 1 : folderOpacity,
@@ -3247,9 +3280,10 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
 
   // Shows or hides the layer by changing the native view directly, without waiting for React. It
   // also hides the layer from screen readers and from touches while hidden.
+  // Omit iOS-only `accessibilityElementsHidden` on Android (`RTX5-MOBILE-2P`).
   const writeVisibilityNow = useCallback((visible: boolean) => {
     layerRef.current?.setNativeProps({
-      accessibilityElementsHidden: !visible,
+      ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
       importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
       pointerEvents: visible ? 'auto' : 'none',
       style: visible ? quotesAddSymbolHostStyles.layerVisible : quotesAddSymbolHostStyles.layerHidden,

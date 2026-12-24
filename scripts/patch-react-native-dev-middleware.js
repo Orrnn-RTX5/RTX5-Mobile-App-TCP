@@ -1396,6 +1396,8 @@ function installRtx5DevBridgeProxy() {
 
     let proxyHttpOrigin = null;
     let proxyWsOrigin = null;
+    let loopbackHttpOrigin = null;
+    let loopbackWsOrigin = null;
     for (const raw of candidates) {
       try {
         const u = new URL(raw);
@@ -1407,6 +1409,17 @@ function installRtx5DevBridgeProxy() {
           proxyHttpOrigin = \`\${httpProto}//\${u.host}\`;
           proxyWsOrigin = \`\${wsProto}//\${u.host}\`;
           break;
+        }
+        if (
+          !loopbackHttpOrigin &&
+          (host === '127.0.0.1' || host === 'localhost') &&
+          u.port &&
+          u.port !== '18404' &&
+          u.port !== '18414'
+        ) {
+          const wsProto = u.protocol === 'https:' ? 'wss:' : 'ws:';
+          loopbackHttpOrigin = \`\${u.protocol}//\${u.host}\`;
+          loopbackWsOrigin = \`\${wsProto}//\${u.host}\`;
         }
       } catch {
         const m = String(raw).match(/^(https?):\\/\\/([^\\/?#]+)/i);
@@ -1422,8 +1435,29 @@ function installRtx5DevBridgeProxy() {
             proxyWsOrigin = \`\${wsProto}//\${hostPort}\`;
             break;
           }
+          const portMatch = hostPort.match(/:(\\d+)$/);
+          if (
+            !loopbackHttpOrigin &&
+            (hostOnly === '127.0.0.1' || hostOnly === 'localhost') &&
+            portMatch &&
+            portMatch[1] !== '18404' &&
+            portMatch[1] !== '18414'
+          ) {
+            const wsProto = proto === 'https:' ? 'wss:' : 'ws:';
+            loopbackHttpOrigin = \`\${proto}//\${hostPort}\`;
+            loopbackWsOrigin = \`\${wsProto}//\${hostPort}\`;
+          }
         }
       }
+    }
+
+    // In Expo Go --localhost (Android USB via adb reverse & iOS Simulator), route
+    // 127.0.0.1:18404/18414 traffic through Metro's built-in host TCP bridge proxy
+    // (127.0.0.1:<metroPort>) so quotes and account calls work reliably even if no
+    // standalone on-device bridge process is running.
+    if (!proxyHttpOrigin && loopbackHttpOrigin && loopbackWsOrigin) {
+      proxyHttpOrigin = loopbackHttpOrigin;
+      proxyWsOrigin = loopbackWsOrigin;
     }
 
     if (!proxyHttpOrigin || !proxyWsOrigin) return;

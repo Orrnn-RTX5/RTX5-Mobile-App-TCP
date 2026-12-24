@@ -23,8 +23,32 @@
 // Time reader for quote times, the candle type, time slot helpers and the type of one exact quote.
 import { normalizeQuoteTickTimestampToMs } from '../../api/ws/quoteTimestamp';
 import type { Candle } from '../../domain/candles/core/candleTypes';
-import { getBucketStart, normalizeTimeframe } from '../../domain/candles/core/timeframeUtils';
+import {
+  getBucketStart,
+  getExpectedNextCandleTime,
+  getTimeframeSeconds,
+  normalizeTimeframe,
+} from '../../domain/candles/core/timeframeUtils';
 import type { ExactChartQuoteSnapshot } from './exactChartQuote';
+
+// Maximum broker server timezone offset from UTC (covers UTC-12..UTC+14).
+const MAX_BROKER_CLOCK_OFFSET_SECONDS = 14 * 60 * 60;
+
+// Computes the exclusive end timestamp (Unix seconds) of a broker-aligned active candle.
+// Handles broker-server-offset candles (e.g. Sunday-open W1, UTC+2/UTC+3 D1/H4/MN).
+const resolveAlignedCandleEndTime = (candleTimeSec: number, timeframe: string): number => {
+  const normalizedTf = normalizeTimeframe(timeframe);
+  if (normalizedTf === 'MN') {
+    const nextUtcMonth = getExpectedNextCandleTime(candleTimeSec, 'MN');
+    // If a broker opens its monthly candle in UTC+2/+3 (e.g. 21:00 UTC on the last day of the
+    // prior UTC month), the candle actually spans the upcoming calendar month, not 3 hours.
+    if (nextUtcMonth - candleTimeSec <= MAX_BROKER_CLOCK_OFFSET_SECONDS) {
+      return getExpectedNextCandleTime(nextUtcMonth, 'MN');
+    }
+    return nextUtcMonth;
+  }
+  return candleTimeSec + getTimeframeSeconds(normalizedTf);
+};
 
 // The server's tick time is trusted when it is at most 5 seconds older than the time the phone
 // received the quote, and at most 60 seconds ahead of it. Otherwise the phone's receive time is
@@ -202,7 +226,7 @@ export const accumulateChartBidTick = (
   let bucketTime = quoteTimeMs === null ? null : getBucketStart(quoteTimeMs, timeframe);
 
   // The quote has no usable time: keep the old accumulator if it is for this context.
-  if (bucketTime === null) {
+  if (quoteTimeMs === null || bucketTime === null) {
     return previous?.contextKey === contextKey ? previous : null;
   }
 
@@ -275,6 +299,8 @@ export const accumulateChartBidTick = (
   }
 
   // Slot of the receive time, slot of the server tick time, and slot of the stored newest candle.
+  const quoteTimeSec = Math.floor(quoteTimeMs / 1000);
+  const timeframeSeconds = getTimeframeSeconds(timeframe);
   const receiptBucketTime = getBucketStart(input.quote.receivedAt, timeframe);
   const feedBucketTime =
     input.quote.feedTickAt !== null && input.quote.feedTickAt !== undefined
@@ -285,14 +311,23 @@ export const accumulateChartBidTick = (
     ? getBucketStart(input.canonicalTail.time, timeframe)
     : null;
 
-  // The stored newest candle is in the same slot: use its exact time.
-  if (
-    input.canonicalTail &&
-    canonicalTailBucketTime !== null &&
-    canonicalTailBucketTime === bucketTime &&
-    input.canonicalTail.time >= bucketTime
-  ) {
-    bucketTime = input.canonicalTail.time;
+  // The stored newest candle is in the same slot, OR is an unclosed broker-aligned bar
+  // (e.g. Sunday-open W1, UTC+2/UTC+3 D1/H4/MN) whose active span contains this tick:
+  // keep updating that exact bar instead of spawning a bogus synthetic UTC bar.
+  if (input.canonicalTail) {
+    if (
+      canonicalTailBucketTime !== null &&
+      canonicalTailBucketTime === bucketTime &&
+      input.canonicalTail.time >= bucketTime
+    ) {
+      bucketTime = input.canonicalTail.time;
+    } else if (
+      input.canonicalTail.closed !== true &&
+      quoteTimeSec >= input.canonicalTail.time &&
+      quoteTimeSec < resolveAlignedCandleEndTime(input.canonicalTail.time, timeframe)
+    ) {
+      bucketTime = input.canonicalTail.time;
+    }
   }
 
   // The newest slot already known: from the stored candles, or from the accumulator.
@@ -300,19 +335,29 @@ export const accumulateChartBidTick = (
     input.canonicalTail?.time ??
     (previous?.contextKey === contextKey ? previous.candle.time : null);
 
+  // Maximum clock/timezone lead allowed when a broker's active higher-timeframe bar
+  // (M5..MN) opens ahead of strict UTC (e.g. UTC+2/UTC+3 midnight on D1/H4/W1/MN).
+  const maxAheadAllowanceSeconds = Math.max(
+    60,
+    Math.min(timeframeSeconds, MAX_BROKER_CLOCK_OFFSET_SECONDS),
+  );
+
   // The known slot is newer than the quote's slot, but the quote clearly belongs to it (one of its
-  // times is in that slot, or it is at most 60 seconds behind): put the quote in the known slot.
+  // times is in that slot, it is at most 60 seconds behind, or the unclosed canonical bar is ahead
+  // within the broker timezone/timeframe window): put the quote in the known slot.
   if (
     currentKnownBucket !== null &&
     currentKnownBucket > bucketTime &&
     (receiptBucketTime === currentKnownBucket ||
       feedBucketTime === currentKnownBucket ||
-      currentKnownBucket - bucketTime <= 60)
+      currentKnownBucket - bucketTime <= 60 ||
+      (input.canonicalTail?.closed !== true &&
+        currentKnownBucket - quoteTimeSec <= maxAheadAllowanceSeconds))
   ) {
-    // Near rollover (or when device wall-clock trails the broker server clock
+    // Near rollover (or when device wall-clock / UTC trails the broker server clock
     // that opened the canonical bucket), keep accepting newer Bids into the
     // already-open current bucket instead of freezing the live price marker
-    // and OHLC header until the trailing clock crosses the minute boundary.
+    // and OHLC header until the trailing clock crosses the boundary.
     bucketTime = currentKnownBucket;
   }
 

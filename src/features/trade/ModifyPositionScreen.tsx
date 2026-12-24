@@ -1439,13 +1439,17 @@ export function ModifyPositionScreen({
       // The session-scoped coordinator starts the PUT synchronously, owns it
       // beyond this component's lifetime, and serializes this exact ticket with
       // chart-originated intents.
+      // Send ONLY changed field(s) so modifying one side never emits BIN_FLAG_CLEAR_*
+      // for an untouched level or clobbers a concurrent update on the other side.
+      const slChanged = requestedSl !== previousSl;
+      const tpChanged = requestedTp !== previousTp;
       submission = submitModifyPosition({
         ticket: position.id,
         symbol: position.symbol,
         accountLogin: resolvedLogin,
         request: {
-          price_sl: requestedSl,
-          price_tp: requestedTp,
+          ...(slChanged ? { price_sl: requestedSl } : {}),
+          ...(tpChanged ? { price_tp: requestedTp } : {}),
         },
       });
     } catch (error) {

@@ -63,6 +63,12 @@ const TERMINAL_POSITION_STATES = new Set([
 const TERMINAL_CLOSE_REASONS = new Set([
   'SL',
   'TP',
+  'STOP LOSS',
+  'TAKE PROFIT',
+  'SL HIT',
+  'TP HIT',
+  'SL TRIGGERED',
+  'TP TRIGGERED',
   'STOP OUT',
   'NETTING CLOSE',
   'NETTING REVERSE',
@@ -232,6 +238,10 @@ type BuildMergedPositionsOptions = {
 
   // When `true` (incremental WS batches), keeps existing positions that are absent from `dtos`.
   preserveMissingExisting?: boolean;
+
+  // Optional ticket IDs whose 60s optimistic `clientCreatedAt` retention must be bypassed
+  // on an authoritative REST snapshot (e.g. a newly opened trade that hit a tight SL/TP).
+  bypassOptimisticPreserveIds?: ReadonlySet<string>;
 };
 
 // Deduplicates `positions` by trimmed `id`, keeping the first occurrence of each ID.
@@ -529,8 +539,14 @@ export function buildMergedPositions(
       && !terminalPositionIds.has(String(position.id)),
   );
 
-  // Retain unconfirmed optimistic positions within `preserveOptimisticMs` even on full snapshots.
+  // Retain unconfirmed optimistic positions within `preserveOptimisticMs` even on full snapshots,
+  // unless the ticket was explicitly confirmed crossed by live SL/TP and absent from authoritative REST.
+  const bypassOptimisticPreserveIds = options.bypassOptimisticPreserveIds;
   const optimisticPositions = missingCurrentPositions.filter((position) => {
+    if (bypassOptimisticPreserveIds?.has(String(position.id))) {
+      return false;
+    }
+
     const clientCreatedAt = position.clientCreatedAt ?? 0;
     if (!clientCreatedAt || preserveOptimisticMs <= 0) return false;
 

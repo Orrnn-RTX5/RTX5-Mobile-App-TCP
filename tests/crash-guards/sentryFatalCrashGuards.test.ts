@@ -3248,7 +3248,7 @@ test('RTX5-MOBILE-C (#7901561802) & RTX5-MOBILE-3 (#7881172415): AppHang pauses 
 });
 
 test('Production wave guard: zero newly touched files hardcode device models, chipsets, or OS build numbers', () => {
-  const devicePattern = /23076RA4BC|moto g\(9\)|moto\s*g54|itel C671L|TB336FU|21091116I|2312DRA50I|Redmi Y3|CPH2387|CPH2527|CPH2185|TECNO BG7|TECNO BG6i|STK-L21|RMX3171|Infinix X6525D|MT6855|PowerVR|iPhone 14 Plus|iPhone12,1|iPhone15,4|iPhone18,3|D83AP|D431AP|N841AP|D211AP|26\.2\.1|26\.5\.2|26\.6\.2|27\.2\.1/i;
+  const devicePattern = /23076RA4BC|moto g\(9\)|moto\s*g54|itel C671L|itel A6610L|TB336FU|21091116I|2312DRA50I|Redmi Y3|Redmi Note 8|CPH2387|CPH2527|CPH2185|CPH2681|TECNO BG7|TECNO BG6i|STK-L21|RMX3171|RMX2151|RMX3690|Infinix X6525D|Infinix X6840|Infinix X6517|Infinix X6531B|vivo V2120|Neon Smarta|MT6855|MT6769|SC9863T|PowerVR|iPhone 14 Plus|iPhone12,1|iPhone15,4|iPhone18,3|D83AP|D431AP|N841AP|D211AP|26\.2\.1|26\.5\.2|26\.6\.2|27\.2\.1/i;
   for (const relPath of [
     'src/features/settings/shakeToReport/ShakeToReportBugHost.tsx',
     'scripts/patch-reanimated-android-teardown.js',
@@ -3265,10 +3265,23 @@ test('Production wave guard: zero newly touched files hardcode device models, ch
     'src/utils/apiLatency.ts',
     'src/state/connectionLatency.ts',
     'src/features/quotes/QuotesScreen.tsx',
+    'src/features/quotes/QuotesHeaderSearch.tsx',
+    'src/ui/components/ActionSheet/ActionSheet.tsx',
+    'src/features/chart/rendering/ChartWebViewHtml.ts',
     'src/features/chart/preview/LiveChartPreview.native.tsx',
+    'src/features/chart/components/ChartWindowsLayout.tsx',
+    'src/features/chart/ChartAnalyticsScreen.tsx',
+    'src/features/chart/ChartActionLaunchHost.tsx',
+    'src/features/auth/LoginAccountScreen.tsx',
+    'src/features/settings/BrokersScreen/BrokersScreen.tsx',
+    'src/features/settings/BrokersLaunchHost.tsx',
+    'src/features/settings/HelpScreen.tsx',
+    'src/features/settings/InterfaceScreen.tsx',
     'src/features/settings/ChartPropertiesScreen.tsx',
     'src/features/settings/JournalScreen/serverJournal/ServerJournalPanel.tsx',
     'src/features/trade/ModifyPositionIosLayout.tsx',
+    'src/ui/navigation/FastTabNavigator.tsx',
+    'src/ui/components/SidebarDestinationHost.tsx',
     'src/api/depth.ts',
     'withRtx5BinaryTcpBridge.js',
     'scripts/ota/check-eas-env.js',
@@ -3279,4 +3292,118 @@ test('Production wave guard: zero newly touched files hardcode device models, ch
       `${relPath} must apply universally and never hardcode a device model, chipset, or OS build number`,
     );
   }
+});
+
+// =============================================================================
+// 31. Sentry Production Wave 4 (RTX5-MOBILE-2M / 2G / 2S / E / Y / 2P / 2R)
+// =============================================================================
+
+test('RTX5-MOBILE-2M (#7914731782): Android ReactEditText avoids offscreen alpha layers and hidden retained-host mounts alongside Chromium WebView', () => {
+  const quotesSearch = readSource('src/features/quotes/QuotesHeaderSearch.tsx');
+  assert.match(quotesSearch, /needsOffscreenAlphaCompositing=\{false\}/);
+  assert.match(
+    quotesSearch,
+    /style=\{Platform\.OS === 'android' \? styles\.field : \[styles\.field, fieldAnimatedStyle\]\}/,
+    'QuotesHeaderSearch must not animate opacity 0..1 around ReactEditText on Android',
+  );
+  assert.match(
+    quotesSearch,
+    /\{Platform\.OS === 'android' && !open \? \(/,
+    'QuotesHeaderSearch must unmount ReactEditText during closing shrink on Android',
+  );
+  assert.match(quotesSearch, /cancelAnimation\(progress\);/);
+  assert.match(quotesSearch, /cancelAnimation\(collapsedLeftShared\);/);
+
+  const actionSheet = readSource('src/ui/components/ActionSheet/ActionSheet.tsx');
+  assert.match(
+    actionSheet,
+    /\{Platform\.OS === 'android' && !visible \? \(/,
+    'ActionSheet must not keep a dormant ReactEditText mounted inside hidden opacity-0 retained hosts on Android',
+  );
+  assert.ok(
+    (actionSheet.match(/needsOffscreenAlphaCompositing=\{false\}/g) ?? []).length >= 4,
+    'ActionSheet visibility barrier, overlay, and animated sheet wrappers must set needsOffscreenAlphaCompositing={false}',
+  );
+
+  const quotesScreen = readSource('src/features/quotes/QuotesScreen.tsx');
+  assert.match(
+    quotesScreen,
+    /\{Platform\.OS === 'android' && !visible \? \(/,
+    'QuotesAddSymbolModal must not keep a dormant ReactEditText mounted while prewarmed hidden on Android',
+  );
+  assert.ok(
+    (quotesScreen.match(/needsOffscreenAlphaCompositing=\{false\}/g) ?? []).length >= 2,
+    'QuotesAddSymbolModal Animated.View wrappers must disable offscreen alpha compositing',
+  );
+});
+
+test('RTX5-MOBILE-2G (#7914322197), 2S (#7915816247) & E (#7902292591): ChartWebViewHtml cancels pending rAFs, deduplicates background trims & geometry IPC, uses constant touch-state JSON, and FastTabNavigator/ChartWindowsLayout flatten ViewGroup nesting above WebView', () => {
+  const chartHtml = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
+  assert.equal(/[^\x00-\x7F]/.test(chartHtml), false, 'ChartWebViewHtml.ts must stay 100% pure ASCII');
+  assert.match(chartHtml, /var CHART_TOUCH_STATE_ACTIVE_JSON = '\{"type":"CHART_TOUCH_STATE","active":true\}';/);
+  assert.match(chartHtml, /var CHART_TOUCH_STATE_IDLE_JSON = '\{"type":"CHART_TOUCH_STATE","active":false\}';/);
+  assert.match(chartHtml, /var lastPostedChartGeometrySig = '';/);
+  assert.match(chartHtml, /var _backgroundHiddenTrimDone = false;/);
+  assert.match(chartHtml, /function cancelPendingChartAnimationFrames\(\) \{/);
+  assert.match(chartHtml, /if \(!chartRuntimeActive \|\| document\.hidden\) \{\s*cancelPendingChartAnimationFrames\(\);/);
+
+  // collapseHiddenAndroidChartCanvases must run BEFORE series.setData inside trimChartMemoryForBackground
+  // so Android background trims never rasterize a full-screen canvas after MainActivity.onStop.
+  const trimStart = chartHtml.indexOf('function trimChartMemoryForBackground(aggressive)');
+  const trimSlice = chartHtml.slice(trimStart, trimStart + 7000);
+  const collapsePos = trimSlice.indexOf('collapseHiddenAndroidChartCanvases();');
+  const setDataPos = trimSlice.indexOf('series.setData(trimmedMapped);');
+  assert.ok(collapsePos > 0 && setDataPos > 0 && collapsePos < setDataPos, 'trimChartMemoryForBackground must collapse hidden canvas to 1x1 before series.setData');
+
+  // visibilitychange and pagehide must deduplicate background trims via _backgroundHiddenTrimDone.
+  const visIdx = chartHtml.indexOf("document.addEventListener('visibilitychange'");
+  assert.ok(visIdx > 0);
+  const visSlice = chartHtml.slice(visIdx, visIdx + 900);
+  assert.match(visSlice, /if \(!_backgroundHiddenTrimDone\) \{\s*_backgroundHiddenTrimDone = true;/);
+  assert.match(visSlice, /_backgroundHiddenTrimDone = false;/);
+
+  // FastTabNavigator SceneContent skips redundant ViewGroup when headerShown === false && !sceneStyle.
+  const fastTab = readSource('src/ui/navigation/FastTabNavigator.tsx');
+  assert.match(fastTab, /if \(headerShown === false && !sceneStyle\) \{\s*return content;\s*\}/);
+
+  // ChartWindowsLayout skips outer ViewGroup & overflow clipping when single-pane.
+  const windowsLayout = readSource('src/features/chart/components/ChartWindowsLayout.tsx');
+  assert.match(windowsLayout, /if \(!rendersAuxiliaryPane && !auxiliaryPaneTouchesToolbar\) \{\s*return activeChart;\s*\}/);
+  assert.match(windowsLayout, /rendersAuxiliaryPane && styles\.paneOverflowHidden/);
+});
+
+test('RTX5-MOBILE-Y (#7905619392), 2P (#7914914831) & 2R (#7915379320): FlatList data deduplicates keys, dynamic ScrollViews disable clipping, LayoutAnimation is iOS-only, _layout disables freezeOnBlur on Android routes, and imperative setNativeProps omits iOS-only accessibilityElementsHidden on Android', () => {
+  const brokers = readSource('src/features/settings/BrokersScreen/BrokersScreen.tsx');
+  assert.match(brokers, /const seenKeys = new Set<string>\(\);[\s\S]{0,250}brokerKeyExtractor\(row\)/);
+
+  const quotes = readSource('src/features/quotes/QuotesScreen.tsx');
+  assert.match(quotes, /const currentScopeSymbols = useMemo\(\(\) => \{[\s\S]{0,600}const seen = new Set<string>\(\);/);
+
+  const analytics = readSource('src/features/chart/ChartAnalyticsScreen.tsx');
+  assert.match(analytics, /if \(Platform\.OS === 'ios'\) \{\s*LayoutAnimation\.configureNext\(LayoutAnimation\.Presets\.easeInEaseOut\);/);
+
+  const login = readSource('src/features/auth/LoginAccountScreen.tsx');
+  assert.match(login, /if \(Platform\.OS === 'ios' && animate && typeof LayoutAnimation\?\.configureNext === 'function'\)/);
+
+  const help = readSource('src/features/settings/HelpScreen.tsx');
+  assert.match(help, /<ScrollView[\s\S]{0,120}removeClippedSubviews=\{false\}/);
+
+  const iface = readSource('src/features/settings/InterfaceScreen.tsx');
+  assert.match(iface, /<ScrollView[\s\S]{0,120}removeClippedSubviews=\{false\}/);
+
+  const fastTab = readSource('src/ui/navigation/FastTabNavigator.tsx');
+  assert.match(fastTab, /\.\.\.\(isIos \? \{ accessibilityElementsHidden: false \} : null\)/);
+  assert.match(fastTab, /accessibilityElementsHidden=\{Platform\.OS === 'ios' \? !visualFocused : undefined\}/);
+
+  const brokersHost = readSource('src/features/settings/BrokersLaunchHost.tsx');
+  assert.match(brokersHost, /\.\.\.\(Platform\.OS === 'ios' \? \{ accessibilityElementsHidden: !visible \} : null\)/);
+
+  const sidebarHost = readSource('src/ui/components/SidebarDestinationHost.tsx');
+  assert.match(sidebarHost, /\.\.\.\(Platform\.OS === 'ios' \? \{ accessibilityElementsHidden: !visible \} : null\)/);
+
+  const chartHost = readSource('src/features/chart/ChartActionLaunchHost.tsx');
+  assert.match(chartHost, /\.\.\.\(Platform\.OS === 'ios' \? \{ accessibilityElementsHidden: !visible \} : null\)/);
+
+  const rootLayout = readSource('app/_layout.tsx');
+  assert.match(rootLayout, /NO_HEADER_NONE_ANIM_SCREEN_OPTIONS =[\s\S]{0,500}presentation: 'containedTransparentModal',\s*freezeOnBlur: false,/);
 });

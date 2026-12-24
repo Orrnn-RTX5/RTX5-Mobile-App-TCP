@@ -139,7 +139,13 @@ function loadClosePositionFlowHelpersInNode() {
     '../bar-replay/liveOrderGuard': { assertLiveOrdersAllowed: () => undefined, isLiveTradingBlockedByReplay: () => false, REPLAY_TRADING_DISABLED_TOOLTIP: '' },
     './tradeAuthPrompt': { requestOrrnnDemoTradeAuth: () => false },
     '../../state/positionsMutationBarrier': positionsMutationBarrier,
-    './bulkClose': { resolveBulkCloseFeedback: () => null, runBulkClose },
+    './bulkClose': {
+      claimCloseTickets: (tickets: readonly string[]) => tickets,
+      releaseCloseTickets: () => undefined,
+      isPendingCloseError: () => false,
+      resolveBulkCloseFeedback: () => null,
+      runBulkClose,
+    },
     './livePositionMetrics': livePositionMetrics,
     './tradeFlow': { bulkModeLabel: () => '', filterPositionsForBulk: () => [] },
   };
@@ -540,7 +546,13 @@ test('closePositionImmediately uses freshest store position and excludes already
     '../bar-replay/liveOrderGuard': { assertLiveOrdersAllowed: () => undefined, isLiveTradingBlockedByReplay: () => false, REPLAY_TRADING_DISABLED_TOOLTIP: '' },
     './tradeAuthPrompt': { requestOrrnnDemoTradeAuth: () => false },
     '../../state/positionsMutationBarrier': positionsMutationBarrier,
-    './bulkClose': { resolveBulkCloseFeedback: () => null, runBulkClose },
+    './bulkClose': {
+      claimCloseTickets: (tickets: readonly string[]) => tickets,
+      releaseCloseTickets: () => undefined,
+      isPendingCloseError: () => false,
+      resolveBulkCloseFeedback: () => null,
+      runBulkClose,
+    },
     './livePositionMetrics': livePositionMetrics,
     './tradeFlow': { bulkModeLabel: () => '', filterPositionsForBulk: () => [] },
   };
@@ -655,7 +667,13 @@ test('closePositionFlow never hardcodes leverage/USD/2-decimals and applies auth
     '../bar-replay/liveOrderGuard': { assertLiveOrdersAllowed: () => undefined, isLiveTradingBlockedByReplay: () => false, REPLAY_TRADING_DISABLED_TOOLTIP: '' },
     './tradeAuthPrompt': { requestOrrnnDemoTradeAuth: () => false },
     '../../state/positionsMutationBarrier': positionsMutationBarrier,
-    './bulkClose': { resolveBulkCloseFeedback: () => null, runBulkClose },
+    './bulkClose': {
+      claimCloseTickets: (tickets: readonly string[]) => tickets,
+      releaseCloseTickets: () => undefined,
+      isPendingCloseError: () => false,
+      resolveBulkCloseFeedback: () => null,
+      runBulkClose,
+    },
     './livePositionMetrics': livePositionMetrics,
     './tradeFlow': { bulkModeLabel: () => '', filterPositionsForBulk: () => [] },
   };

@@ -37,6 +37,7 @@ test('an interrupted drawer close releases locks/overlays, and late completion c
   const callbacks: Array<(finished?: boolean) => void> = [];
   const translateX = { value: 0 };
   const isDrawerOpenShared = { value: true };
+  const isContainerVisibleShared = { value: true };
   const drawerAnimGenShared = { value: 0 };
   const closeFallbackTimerRef = ref<ReturnType<typeof setTimeout> | null>(null);
   const clearCloseFallbackTimer = () => {
@@ -59,7 +60,7 @@ test('an interrupted drawer close releases locks/overlays, and late completion c
   }).outputText, {
     useCallback: (callback: unknown) => callback, setTimeout, clearTimeout,
     drawerAnimationGenerationRef: generation, drawerAnimGenShared, animatedVisibleRef: visible, isClosingRef: closing,
-    translateX, isDrawerOpenShared, closedTranslateXRef, pendingAfterCloseRef: pendingAfterClose,
+    translateX, isDrawerOpenShared, isContainerVisibleShared, closedTranslateXRef, pendingAfterCloseRef: pendingAfterClose,
     cancelAnimation: () => { cancelAnimCalls++; },
     withTiming: (toValue: number, _cfg: unknown, callback?: (finished?: boolean) => void) => {
       if (callback) {
@@ -73,7 +74,11 @@ test('an interrupted drawer close releases locks/overlays, and late completion c
     runOnJS: (fn: (...args: unknown[]) => void) => (...args: unknown[]) => fn(...args),
     ReanimatedEasing: { out: (value: unknown) => value, cubic: 0 },
     DRAWER_MOTION_EASING: 0,
-    cancelOpenCommitRef: ref(() => { cancellations++; }), interactiveGenerationRef: ref(0),
+    cancelOpenCommitRef: ref(() => { cancellations++; }),
+    clearPendingNavSlide() {},
+    interactiveGenerationRef: ref(0),
+    pathnameRef: ref('/quotes'),
+    normalizeSidebarPath: (path: string) => path.replace(/\/\([^)]*\)/g, '') || '/',
     containerRef: ref({ setNativeProps: (props: object) => Object.assign(native, props) }),
     setInteractive: (value: boolean) => { interactive = value; },
     setSidebarOpen: (value: boolean) => { globalOpen = value; },

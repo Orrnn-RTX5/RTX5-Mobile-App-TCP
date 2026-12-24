@@ -28,6 +28,8 @@ import type { Candle, LiveCandle, MutableCandle } from '../core/candleTypes';
 import {
   getBucketStart,
   getExpectedNextCandleTime,
+  getTimeframeSeconds,
+  normalizeTimeframe,
   normalizeTimestampToSeconds,
 } from '../core/timeframeUtils';
 import { validateCandle } from '../core/candleValidator';
@@ -363,12 +365,55 @@ export const applyQuoteTickExtensionToCandleMap = (
     ? Math.min(tick.price, tick.low as number)
     : tick.price;
 
-  const bucketStart = getBucketStart(tickTime, timeframe);
+  let bucketStart = getBucketStart(tickTime, timeframe);
   if (bucketStart === null) {
     return { candle: null, changed: false, ignored: true, reason: 'invalid_bucket' };
   }
 
   const historyCutoff = options.historyCutoffTime;
+  const maxBrokerClockOffsetSeconds = 14 * 60 * 60;
+  const timeframeSeconds = getTimeframeSeconds(timeframe);
+  const maxAheadAllowanceSeconds = Math.max(
+    60,
+    Math.min(timeframeSeconds, maxBrokerClockOffsetSeconds),
+  );
+  const resolveAlignedEnd = (candleTimeSec: number): number => {
+    if (normalizeTimeframe(timeframe) === 'MN') {
+      const nextUtcMonth = getExpectedNextCandleTime(candleTimeSec, 'MN');
+      if (nextUtcMonth - candleTimeSec <= maxBrokerClockOffsetSeconds) {
+        return getExpectedNextCandleTime(nextUtcMonth, 'MN');
+      }
+      return nextUtcMonth;
+    }
+    return candleTimeSec + timeframeSeconds;
+  };
+
+  // Preserve broker-aligned forming bars (e.g. Sunday-open W1, UTC+2/UTC+3 D1/H4/MN)
+  // so live ticks extend the active broker bar instead of being dropped or spawning
+  // a bogus synthetic Monday/midnight candle.
+  const liveTailForAlign = getMapTailTime(candleMap);
+  const liveTailCandle = liveTailForAlign !== null ? candleMap.get(liveTailForAlign) : undefined;
+  const restTailForAlign = options.latestHistoryCandle ?? null;
+  const alignCandidate =
+    liveTailCandle && liveTailCandle.closed !== true
+      ? liveTailCandle
+      : restTailForAlign &&
+          restTailForAlign.closed !== true &&
+          (typeof historyCutoff !== 'number' || restTailForAlign.time > historyCutoff)
+        ? restTailForAlign
+        : null;
+
+  if (alignCandidate) {
+    const insideActiveBrokerBar =
+      tickTime >= alignCandidate.time && tickTime < resolveAlignedEnd(alignCandidate.time);
+    const brokerAheadWithinOffset =
+      alignCandidate.time > bucketStart &&
+      alignCandidate.time - tickTime <= maxAheadAllowanceSeconds;
+    if (insideActiveBrokerBar || brokerAheadWithinOffset) {
+      bucketStart = alignCandidate.time;
+    }
+  }
+
   if (typeof historyCutoff === 'number' && bucketStart <= historyCutoff) {
     return { candle: null, changed: false, ignored: true, reason: 'older_than_history_cutoff' };
   }
@@ -423,7 +468,7 @@ export const applyQuoteTickExtensionToCandleMap = (
       };
     }
 
-    if (restTail && restTailBucket === bucketStart) {
+    if (restTail && (restTail.time === bucketStart || restTailBucket === bucketStart)) {
       if (!isPriceCoherentWithCandle(restTail, tick.price)) {
         existing = seedFromTick(bucketStart, tick.price);
       } else {

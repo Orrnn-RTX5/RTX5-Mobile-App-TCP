@@ -633,11 +633,11 @@ export default function LiveChartPreviewWeb({
 
     priceLinesRef.current = [];
 
-    // Use the price source the user chose (bid or ask).
-    const shouldShowSelectedPriceLine = display.showBidPriceLine || display.showAskPriceLine;
+    // Draw the live price line when enabled (following bid/ask price source) and an independent
+    // MT5-style solid red Ask line whenever "Show Ask line" is enabled.
+    const shouldShowSelectedPriceLine = display.showLivePriceLine || display.showBidPriceLine;
     const selectedPrice = priceSource === 'bid' ? liveQuote?.bid : liveQuote?.ask;
 
-    // Only with a real price: a thin blue "Bid" line or red "Ask" line, without an axis label.
     if (shouldShowSelectedPriceLine && typeof selectedPrice === 'number' && selectedPrice > 0) {
       try {
         const selectedLine = seriesRef.current.createPriceLine({
@@ -646,13 +646,39 @@ export default function LiveChartPreviewWeb({
           lineWidth: 1,
           lineStyle: LineStyle.Solid,
           axisLabelVisible: false,
-          title: priceSource === 'bid' ? 'Bid' : 'Ask',
+          title: '',
         });
 
         priceLinesRef.current.push(selectedLine);
       } catch (_error) {}
     }
-  }, [display.showBidPriceLine, display.showAskPriceLine, liveQuote?.bid, liveQuote?.ask, priceSource]);
+
+    const liveAskPrice =
+      typeof liveQuote?.ask === 'number' && Number.isFinite(liveQuote.ask) && liveQuote.ask > 0
+        ? liveQuote.ask
+        : null;
+    if (
+      display.showAskPriceLine &&
+      liveAskPrice !== null &&
+      !(shouldShowSelectedPriceLine && priceSource === 'ask')
+    ) {
+      try {
+        const askLineColor = colors.candlesDowntrend || '#EF5350';
+        const askLine = seriesRef.current.createPriceLine({
+          price: liveAskPrice,
+          color: askLineColor,
+          lineWidth: 1,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          axisLabelColor: askLineColor,
+          axisLabelTextColor: '#FFFFFF',
+          title: '',
+        });
+
+        priceLinesRef.current.push(askLine);
+      } catch (_error) {}
+    }
+  }, [colors.candlesDowntrend, display.showLivePriceLine, display.showBidPriceLine, display.showAskPriceLine, liveQuote?.bid, liveQuote?.ask, priceSource]);
 
   // When new candles arrive (or the type, colors or symbol change), refill the series from the
   // latest candles.

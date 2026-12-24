@@ -288,10 +288,12 @@ export function validatePositionLevelIntent(raw: Record<string, unknown>, scope:
   // Run the same checks as for a button tap, with "tp" or "sl" as the action.
   const intent = validatePositionIntent({ ...raw, type:'CHART_POSITION_ACTION', action:raw.levelRole }, scope, positions);
 
-  // The drag key must point to the same position and the same line, and the price must be above 0.
+  // The drag key must point to the same position and the same line. Non-cancel phases
+  // require a strictly positive finite price; a cancel message may arrive with price 0.
   const target = parseChartPositionStopDragKey(raw.dragKey);
+  const isCancelPhase = raw.phase === 'cancel';
   if (!intent || !target || target.positionId !== intent.positionId || target.kind !== intent.action
-    || typeof raw.price !== 'number' || !Number.isFinite(raw.price) || raw.price <= 0) return null;
+    || (!isCancelPhase && (typeof raw.price !== 'number' || !Number.isFinite(raw.price) || raw.price <= 0))) return null;
 
   return raw as ChartPositionLevelIntent;
 }

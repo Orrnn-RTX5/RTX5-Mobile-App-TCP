@@ -89,7 +89,7 @@ import {
   resolveLivePositionPrice,
   sumLivePositionEquityPnl,
 } from './livePositionMetrics';
-import { resolveBulkCloseFeedback, runBulkClose } from './bulkClose';
+import { claimCloseTickets, releaseCloseTickets, resolveBulkCloseFeedback, runBulkClose } from './bulkClose';
 import {
   isLiveTradingBlockedByReplay,
   REPLAY_TRADING_DISABLED_TOOLTIP,
@@ -442,6 +442,19 @@ export function BulkOperationScreen() {
 
     safeRouterBack(router, '/(tabs)/trade');
 
+    // Claim cross-screen per-ticket locks before starting so navigating back and reopening
+    // BulkOperationScreen cannot submit duplicate closes for still-in-flight tickets.
+    const bulkLockScope = actionProvenance.cacheNamespace;
+    const claimedIds = claimCloseTickets(
+      bulkLockScope,
+      snapshots.map((snapshot) => snapshot.id),
+    );
+    if (claimedIds.length === 0) {
+      runningRef.current = false;
+      setIsRunning(false);
+      return;
+    }
+
     // Step 2: Hold the mutation barrier while closing so background polls/WS history storms
     // coalesce instead of competing with the Chart screen during tab switch.
     const releaseMutationBarrier = beginProtectedPositionsMutation();
@@ -460,6 +473,7 @@ export function BulkOperationScreen() {
       );
     } finally {
       releaseMutationBarrier();
+      releaseCloseTickets(bulkLockScope, claimedIds);
     }
 
     // Abort local store updates if the user switched trading accounts while requests were in flight.

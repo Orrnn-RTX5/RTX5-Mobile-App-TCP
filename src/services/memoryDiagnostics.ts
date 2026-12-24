@@ -2045,7 +2045,7 @@ function ensureSessionTeardownCleanupBound(): void {
       subscribeActiveBrokerSession?: (listener: (event: { type?: string }) => void) => () => void;
     };
     sessionMod?.subscribeActiveBrokerSession?.((event) => {
-      if (event?.type === 'transitioning' || event?.type === 'cleared') {
+      if (event?.type === 'transition' || event?.type === 'transitioning' || event?.type === 'cleared') {
         lastCollectedDiagnosticsSnapshot = null;
       }
     });
@@ -2129,6 +2129,108 @@ export function formatLiveClockTime(timestampMs: number | null | undefined): str
   const mm = String(d.getMinutes()).padStart(2, '0');
   const ss = String(d.getSeconds()).padStart(2, '0');
   return `${hh}:${mm}:${ss}`;
+}
+
+/** Lightweight static native hardware model/brand identity (OTA-safe on Play Store #102 & App Store #43). */
+export type NativeDeviceIdentity = Readonly<{
+  deviceModel: string | null;
+  deviceBrand: string | null;
+}>;
+
+/**
+ * Synchronously returns cached native hardware model/brand metadata (if already
+ * observed by startup RAM probing or Memory Diagnostics) with zero native IPC.
+ */
+export function getCachedNativeDeviceIdentity(): NativeDeviceIdentity {
+  const deviceModel =
+    cachedStaticNativeMeta?.deviceModel ??
+    lastCollectedDiagnosticsSnapshot?.native.deviceModel ??
+    null;
+  const deviceBrand =
+    cachedStaticNativeMeta?.deviceBrand ??
+    lastCollectedDiagnosticsSnapshot?.native.deviceBrand ??
+    null;
+  return { deviceModel, deviceBrand };
+}
+
+/**
+ * Safely probes static native device model/brand via single-flight
+ * `RNSentry.fetchNativeDeviceContexts()` when not yet cached (primarily iOS
+ * cold starts before startup RAM probing finishes). Never walks disk storage,
+ * never runs Android procfs probes, and always respects the bounded timeout.
+ */
+export async function probeNativeDeviceIdentityOnce(options?: {
+  timeoutMs?: number;
+}): Promise<NativeDeviceIdentity> {
+  const existing = getCachedNativeDeviceIdentity();
+  if (existing.deviceModel) {
+    return existing;
+  }
+
+  try {
+    const rn = loadReactNative();
+    const platformOs = rn?.Platform?.OS ?? 'unknown';
+    const rnSentry = getRNSentryNativeModule(rn);
+    if (!rnSentry) {
+      return existing;
+    }
+
+    const baseProbe = fetchNativeDeviceContextsSingleFlight(rnSentry);
+    const boundedTimeout =
+      typeof options?.timeoutMs === 'number' &&
+      Number.isFinite(options.timeoutMs) &&
+      options.timeoutMs > 0
+        ? Math.min(options.timeoutMs, NATIVE_PROBE_TIMEOUT_MS)
+        : NATIVE_PROBE_TIMEOUT_MS;
+    const contextsPayload =
+      boundedTimeout < NATIVE_PROBE_TIMEOUT_MS
+        ? await withTimeout(baseProbe, boundedTimeout, null)
+        : await baseProbe;
+
+    if (!contextsPayload) {
+      return getCachedNativeDeviceIdentity();
+    }
+
+    const parsed = parseNativeDeviceContextsToMemorySnapshot(
+      contextsPayload,
+      null,
+      platformOs,
+    );
+
+    if (
+      parsed.deviceModel !== null ||
+      parsed.deviceBrand !== null ||
+      parsed.deviceTotalRamBytes !== null ||
+      parsed.osVersion !== null
+    ) {
+      cachedStaticNativeMeta = {
+        deviceTotalRamBytes:
+          parsed.deviceTotalRamBytes ?? cachedStaticNativeMeta?.deviceTotalRamBytes ?? null,
+        lowMemory: parsed.lowMemory ?? cachedStaticNativeMeta?.lowMemory ?? null,
+        deviceModel: parsed.deviceModel ?? cachedStaticNativeMeta?.deviceModel ?? null,
+        deviceBrand: parsed.deviceBrand ?? cachedStaticNativeMeta?.deviceBrand ?? null,
+        arch: parsed.arch ?? cachedStaticNativeMeta?.arch ?? null,
+        cpuCores: parsed.cpuCores ?? cachedStaticNativeMeta?.cpuCores ?? null,
+        osName: parsed.osName ?? cachedStaticNativeMeta?.osName ?? null,
+        osVersion: parsed.osVersion ?? cachedStaticNativeMeta?.osVersion ?? null,
+        source:
+          cachedStaticNativeMeta?.source && cachedStaticNativeMeta.source !== 'unavailable'
+            ? cachedStaticNativeMeta.source
+            : parsed.source,
+      };
+      if (
+        parsed.deviceTotalRamBytes !== null &&
+        parsed.deviceTotalRamBytes > 0 &&
+        getObservedTotalDeviceRamBytes() === null
+      ) {
+        reportObservedTotalDeviceRamBytes(parsed.deviceTotalRamBytes);
+      }
+    }
+
+    return getCachedNativeDeviceIdentity();
+  } catch {
+    return getCachedNativeDeviceIdentity();
+  }
 }
 
 /** Returns the last collected diagnostics snapshot (if any) without triggering a native probe. */

@@ -859,7 +859,7 @@ test('chart properties show controls moved to the chart settings action sheet', 
   assert.match(chartSource, /const CHART_SCALE_DISPLAY_ITEMS:[\s\S]*key: 'showTicker'[\s\S]*label: 'Show ticker'[\s\S]*key: 'showTradeLevels'[\s\S]*label: 'Show trade levels'/);
   assert.match(chartSource, /title: t\('Chart settings'\)[\s\S]*titleAlign: 'center'/);
   assert.match(chartSource, /label: t\(item\.label\)/);
-  assert.match(chartSource, /label: t\(item\.label\)[\s\S]*muted: enabled[\s\S]*onPress: \(\) => handleToggleChartDisplayAction\(item\.key\)/);
+  assert.match(chartSource, /label: t\(item\.label\)[\s\S]*checked: enabled[\s\S]*onPress: \(\) => handleToggleChartDisplayAction\(item\.key\)/);
   assert.doesNotMatch(chartSource, /label: t\([^)]*Disable/);
   assert.doesNotMatch(chartSource, /subtitle: t\(.*(?:On|Off)/);
   assert.doesNotMatch(chartPropertiesSource, /showPeriodSeparators|Show period separators/);

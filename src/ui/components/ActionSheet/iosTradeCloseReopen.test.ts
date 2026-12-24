@@ -111,8 +111,11 @@ function createIosTradeSheetHarness() {
 
   const environment = {
     visible: false,
+    useNativeIosActionSheet: false,
     openRevision: 0,
     prevOpenRevisionRef: ref(0),
+    standardExitGenerationRef: ref(0),
+    Keyboard: { dismiss() {} },
     visibilityChanged: false,
     activeEntryMotion: 'mt5Slide' as 'instant' | 'mt5Slide' | 'standard',
     activeMt5SlideMotionProfile: 'default',
@@ -402,4 +405,64 @@ test('iOS Trade: rapid close and fresh reopen cancels stale queued frame handles
   assert.equal(sheet.barrier, true);
   assert.equal((sheet.overlay.style as { opacity?: number }).opacity, 1);
   assert.equal(sheet.overlay.pointerEvents, 'auto');
+});
+
+test('iOS Trade fast profile: tapping "..." (Bulk Close) after a close opens synchronously on Frame 0 with zero frame-hop delay', () => {
+  const sheet = createIosTradeSheetHarness();
+  sheet.environment.activeMt5SlideMotionProfile = 'fast';
+
+  // Close a preceding Trade sheet so hostHiddenImperativelyRef is armed.
+  sheet.environment.visible = true;
+  sheet.environment.openRevision = 1;
+  sheet.renderVisibility();
+  assert.equal(sheet.entryAnimationCalls, 1, 'Initial fast iOS open starts immediately on Frame 0');
+  assert.equal(sheet.flushNextFrame(), false, 'Fast iOS open must not queue extra Android park frames');
+  assert.equal(sheet.barrier, true);
+  assert.equal((sheet.overlay.style as { opacity?: number }).opacity, 1);
+  assert.equal(sheet.overlay.pointerEvents, 'auto');
+
+  assert.equal(sheet.hide(), true);
+  sheet.environment.visible = false;
+  sheet.renderVisibility();
+  assert.equal(sheet.environment.hostHiddenImperativelyRef.current, true);
+
+  // Tap "..." (Bulk Close): must reveal and animate immediately on Frame 0 without 2-frame parking.
+  sheet.resetCounters();
+  sheet.environment.visible = true;
+  sheet.environment.openRevision = 2;
+  sheet.renderVisibility();
+  assert.equal(sheet.flushNextFrame(), false, 'Reopen on iOS fast profile must not wait on 2-frame Android park');
+  assert.equal(sheet.entryAnimationCalls, 1, 'Fast iOS reopen must start entry animation immediately on Frame 0');
+  assert.equal(sheet.environment.mt5HostOpacity.value, 1);
+  assert.equal(sheet.environment.mt5OverlayOpacity.value, 1);
+  assert.equal(sheet.environment.mt5SheetTranslateY.value, 0);
+  assert.equal(sheet.barrier, true);
+  assert.equal((sheet.overlay.style as { opacity?: number }).opacity, 1);
+  assert.equal(sheet.overlay.pointerEvents, 'auto');
+  assert.equal(sheet.body.pointerEvents, 'auto');
+});
+
+test('iOS Trade Positions 3-dot launcher uses press-in activation, enlarged hit area, and fast MT5 slide profile', () => {
+  const tradeIosRaw = readFileSync(
+    resolve(process.cwd(), 'src/features/trade/TradeScreen/TradeIosLayout.tsx'),
+    'utf8',
+  );
+  const tabsLayoutRaw = readFileSync(
+    resolve(process.cwd(), 'app/(tabs)/_layout.tsx'),
+    'utf8',
+  );
+
+  assert.match(
+    tradeIosRaw,
+    /latencyLabel="trade\.bulk\.open"[\s\S]*?onPress=\{onBulkPress\}[\s\S]*?activateOnPressIn[\s\S]*?activateOnTouchStart=\{false\}[\s\S]*?hitSlop=\{BAND_MENU_HIT_SLOP\}[\s\S]*?pressRetentionOffset=\{BAND_MENU_PRESS_RETENTION\}/,
+  );
+  assert.match(tradeIosRaw, /bandMenuButton:\s*\{[\s\S]*?minWidth:\s*44,[\s\S]*?minHeight:\s*34,/);
+  assert.match(tabsLayoutRaw, /mt5SlideMotionProfile=\{activeConfig\?\.mt5SlideMotionProfile\}/);
+  assert.match(tradeScreenRaw, /buildBulkActionSheetConfig[\s\S]*?mt5SlideMotionProfile:\s*'fast'/);
+  assert.match(tradeScreenRaw, /showPendingBulkSheet[\s\S]*?mt5SlideMotionProfile:\s*'fast'/);
+  assert.match(tradeScreenRaw, /showPositionSheet[\s\S]*?mt5SlideMotionProfile:\s*'fast'/);
+  assert.match(
+    actionSheetRaw,
+    /const skipIosFastPrimeDelay = Platform\.OS === 'ios' && useFastMt5Slide;[\s\S]*?if \(skipIosFastPrimeDelay\) \{\s*runOnUI\(startMt5ActionSheetEntryWorklet\)\(\s*mt5HostOpacity,\s*mt5OverlayOpacity,\s*mt5SheetTranslateY,\s*mt5TranslateY,\s*0,/,
+  );
 });

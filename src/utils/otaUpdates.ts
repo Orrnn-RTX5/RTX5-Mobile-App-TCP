@@ -44,6 +44,7 @@ import * as Updates from 'expo-updates';
 import {
   createOtaReloadCoordinator,
   runSharedOtaCheck,
+  runSharedOtaFetch,
   runSharedOtaReload,
   waitForForegroundBeforeOtaReload,
 } from './otaReload';
@@ -51,17 +52,55 @@ import {
 // Import pre-reload session quiesce helper so active logins and rotated refresh tokens are flushed before restart.
 import { prepareForOtaReload, releaseOtaReloadQuiesce } from './otaSessionQuiesce';
 
+// Import OTA trading/gesture/form safety gate helpers lazily so isolated tests without RN still work.
+type OtaSafetyGateModule = {
+  hasInFlightTradingOrAuthWork?: () => boolean;
+  shouldDeferOtaPrompt?: () => boolean;
+  subscribeOtaSafetyGate?: (listener: () => void) => () => void;
+};
+
+let cachedOtaSafetyGate: OtaSafetyGateModule | null = null;
+let attemptedOtaSafetyGateLoad = false;
+const readOtaSafetyGate = (): OtaSafetyGateModule | null => {
+  if (attemptedOtaSafetyGateLoad) return cachedOtaSafetyGate;
+  attemptedOtaSafetyGateLoad = true;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedOtaSafetyGate = require('./otaSafetyGate') as OtaSafetyGateModule;
+    return cachedOtaSafetyGate;
+  } catch {
+    return null;
+  }
+};
+
 // Import the human-readable app display version string shown in diagnostics and UI.
 import { APP_DISPLAY_VERSION } from '../config/appDisplayVersion';
 
 // Import startup diagnostic logger and error serializer.
 import { logStartupDiagnostic, serializeStartupError } from './startupDiagnostics';
 
-// Silent background OTA policy: never interrupt the running session with an update popup
-// modal or mid-session reload. Available updates download quietly in the background via
-// `Updates.fetchUpdateAsync()` and automatically activate on the next cold app launch
-// when the user closes and reopens the app (Android & iOS).
-const OTA_SILENT_BACKGROUND_AUTO_APPLY = true;
+// Silent next-launch OTA policy: never show an in-session "Install latest version"
+// popup or restart the app while the user is running it. Compatible updates are
+// silently downloaded and staged on disk via `Updates.fetchUpdateAsync()` so native
+// `expo-updates` automatically launches the latest version the next time the user
+// closes and reopens the app (Android & iOS).
+export const OTA_SILENT_BACKGROUND_AUTO_APPLY = true;
+
+// Calm idle settle delay before silently staging an already-discovered OTA bundle
+// on conserved (<=4.25 GiB) devices so startup/resume bursts never trigger ANRs
+// (`RTX5-MOBILE-2C`/`25`/`2A`) while every device still receives silent next-launch updates.
+export const OTA_CONSERVED_SILENT_STAGE_DELAY_MS = 20_000;
+
+// Bounded watchdog for `Updates.fetchUpdateAsync()` so a hung bundle download can never
+// wedge `isInstallingRef` or leave the modal stuck indefinitely.
+export const OTA_FETCH_TIMEOUT_MS = 60_000;
+
+// Short settle window after a gesture/form/trade clears before revealing a deferred popup.
+const OTA_DEFERRED_PROMPT_SETTLE_MS = 450;
+
+// Poll interval while waiting for in-flight trading/auth work to finish before reloading.
+const OTA_TRADE_WAIT_POLL_MS = 250;
+const OTA_TRADE_WAIT_MAX_MS = 30_000;
 
 // Wait 1.5s after launch before running the initial OTA update check so startup stays out of the critical path
 // while still starting background pre-download early enough for silent staging.
@@ -72,7 +111,10 @@ const OTA_CHECK_DELAY_MS = 1500;
 // "Install latest version" skips waiting and restarts immediately; on slower links the modal reveals
 // cleanly while the exact same single-flight download keeps streaming in the background.
 const OTA_SILENT_PREFETCH_REVEAL_MS = 4500;
-const OTA_CONSERVED_LAUNCH_CHECK_DELAY_MS = 12_000;
+// Wait past the 0-4s cold-start burst before running the lightweight (~1 KB) manifest
+// probe on conserved / unprobed devices so available updates are discovered on Launch #1
+// without waiting 12s while still keeping the startup UI completely smooth.
+const OTA_CONSERVED_LAUNCH_CHECK_DELAY_MS = 4_500;
 // Short non-intrusive delay after tapping Cancel before silently staging the update in the
 // background so the modal dismissal and active trading screens remain completely smooth,
 // while still finishing before the user closes the app.
@@ -83,6 +125,13 @@ type OtaNetworkQualityModule = {
   isOfflineNetwork?: () => boolean;
   isLowBandwidthNetwork?: () => boolean;
   is2gCellularNetwork?: () => boolean;
+  subscribeNetworkQuality?: (
+    listener: (snapshot: {
+      isOnline?: boolean;
+      lowBandwidth?: boolean;
+      cellularGeneration?: string | null;
+    }) => void,
+  ) => () => void;
 };
 
 let cachedOtaNetworkQuality: OtaNetworkQualityModule | null = null;
@@ -185,8 +234,17 @@ const OTA_RELOAD_FOREGROUND_POLL_MS = 250;
 // proceed while truly backgrounded (`RTX5-MOBILE-B`).
 const OTA_RELOAD_FOREGROUND_WAIT_MS = 2000;
 
-// Allowlisted EAS update channels where OTA updates are enabled.
-const EAS_UPDATE_CHANNELS = new Set(['preview', 'staging', 'production', 'yoforex-rtx5']);
+// Allowlisted EAS/XPrem update channels where OTA updates are enabled (including isolated QA/test channels).
+const EAS_UPDATE_CHANNELS = new Set([
+  'preview',
+  'staging',
+  'production',
+  'yoforex-rtx5',
+  'qa',
+  'test',
+  'rtx5-qa',
+  'rtx5-test',
+]);
 
 // Environment flag to explicitly disable OTA update checks.
 const DISABLE_OTA_UPDATES = process.env.EXPO_PUBLIC_DISABLE_OTA_UPDATES === 'true';
@@ -219,6 +277,26 @@ const raceWithTimeout = async <T>(promise: Promise<T>, timeoutMs: number): Promi
 // loop and `isCheckingRef` can never wedge behind a hung native manifest call.
 export const withOtaCheckWatchdog = async <T>(promise: Promise<T>): Promise<T> =>
   raceWithTimeout(promise, OTA_CHECK_TIMEOUT_MS);
+
+// Watchdog-wrapped `Updates.fetchUpdateAsync()`: prevents hung downloads from locking install state forever.
+export const withOtaFetchWatchdog = async <T>(promise: Promise<T>): Promise<T> =>
+  raceWithTimeout(promise, OTA_FETCH_TIMEOUT_MS);
+
+// Detects permanent HTTP 4xx / incompatible-runtime manifest rejections so we do not mark them as transient offline failures.
+const isPermanentIncompatibleOtaError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as { status?: unknown; statusCode?: unknown; code?: unknown; message?: unknown };
+  const status = typeof record.status === 'number'
+    ? record.status
+    : typeof record.statusCode === 'number'
+      ? record.statusCode
+      : undefined;
+  if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+    return true;
+  }
+  const msg = typeof record.message === 'string' ? record.message : '';
+  return /incompatible|runtime\s*version|\b40[034]\b|\b406\b|\b422\b/i.test(msg);
+};
 
 // Resolves how many native manifest-check attempts an automatic/manual check gets.
 // Low bandwidth always caps at 1 attempt; Android automatic checks (launch,
@@ -459,6 +537,36 @@ const hasPendingNativeUpdate = (updateStatePending: boolean): boolean =>
     (Updates as { latestContext?: { isUpdatePending?: boolean } }).latestContext?.isUpdatePending,
   );
 
+// Extracts a non-empty manifest ID string from an arbitrary expo-updates manifest object.
+const extractManifestId = (manifest: unknown): string | null => {
+  if (!manifest || typeof manifest !== 'object') return null;
+  const id = (manifest as { id?: unknown }).id;
+  if (typeof id !== 'string') return null;
+  const trimmed = id.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+// Returns true ONLY when the latest advertised target manifest is already staged on disk.
+// When the OTA server advertises a newer manifest ID than what was previously staged
+// (e.g. a device jumping directly from an older release like v1.35.1 -> v1.60.2 while
+// an older bundle sat pending in SQLite), returns false so the client downloads the
+// newest version directly instead of booting into a stale staged bundle.
+export const isTargetOtaManifestAlreadyStaged = (options: {
+  targetManifestId: string | null;
+  stagedManifestId: string | null;
+  prefetchedReady: boolean;
+  nativePending: boolean;
+}): boolean => {
+  const { targetManifestId, stagedManifestId, prefetchedReady, nativePending } = options;
+  if (!prefetchedReady && !nativePending) {
+    return false;
+  }
+  if (targetManifestId && targetManifestId !== stagedManifestId) {
+    return false;
+  }
+  return true;
+};
+
 // Extracts the remote release version from an OTA manifest (`extra.expoClient.version`), returning null when absent.
 const extractManifestDisplayVersion = (manifest: unknown): string | null => {
   if (!manifest || typeof manifest !== 'object') return null;
@@ -491,6 +599,9 @@ export type OtaUpdatePromptController = {
   status: OtaUpdateStatus;
   progressPercent: number;
   errorMessage: string | null;
+  isStagedForNextLaunch?: boolean;
+  isRollback?: boolean;
+  waitingForTrade?: boolean;
   onInstall: () => void;
   onRetry: () => void;
   onDismiss: () => void;
@@ -506,10 +617,26 @@ const getUpdateManifestId = (
   return result.manifest?.id ?? null;
 };
 
-// Formats an unknown caught error into a user-friendly message for the OTA modal.
+// Formats an unknown caught error into a safe, user-friendly message without leaking URLs or tokens.
 const getErrorMessage = (error: unknown) => {
   if (error instanceof Error && error.message.trim()) {
-    return error.message;
+    const raw = error.message.trim();
+    if (/storage|disk|enospc|space/i.test(raw)) {
+      return 'Not enough free storage space to download this update. Free some space and try again.';
+    }
+    if (/timed?\s*out/i.test(raw)) {
+      return 'The update download timed out. Please check your connection and try again.';
+    }
+    if (/offline|network|internet|econn|enotfound|unreachable/i.test(raw)) {
+      return 'Please check your internet connection and try again.';
+    }
+    if (/not in the foreground/i.test(raw)) {
+      return raw;
+    }
+    if (/https?:\/\/|bearer\s|token|authorization|stack|at\s+\S+\(/i.test(raw) || raw.length > 180) {
+      return 'Unable to install the update right now. Please try again.';
+    }
+    return raw;
   }
 
   return 'Please check your internet connection and try again.';
@@ -532,6 +659,10 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   // Tracks whether the component is still mounted so async callbacks don't update unmounted state.
   const isMountedRef = useRef(true);
 
+  // Wall-clock mount timestamp so confirming high RAM shortly after boot launches the
+  // initial manifest check after only the remaining balance of `OTA_CHECK_DELAY_MS`.
+  const mountedAtRef = useRef(Date.now());
+
   // Tracks whether the user dismissed/cancelled the prompt during this app session.
   const deferredRef = useRef(false);
 
@@ -544,10 +675,11 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   // silently in the background for next launch without triggering an in-session reload.
   const cancelledDuringInstallRef = useRef(false);
 
-  // Tracks whether a cancelled update still needs silent background staging (`fetchUpdateAsync`)
+  // Tracks whether an update still needs silent background staging (`fetchUpdateAsync`)
   // so closing and reopening the app applies the new OTA automatically.
   const needsNextLaunchStageRef = useRef(false);
   const nextLaunchStageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const conservedSilentStageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Mirrors current modal status for synchronous guards inside Cancel callbacks.
   const statusRef = useRef<OtaUpdateStatus>('idle');
@@ -579,12 +711,19 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   // Single-flight background prefetch promise + readiness flag so tapping Install joins or skips downloading.
   const inFlightPrefetchRef = useRef<Promise<Awaited<ReturnType<typeof Updates.fetchUpdateAsync>> | null> | null>(null);
   const prefetchedReadyRef = useRef(false);
+  // Track both the newest manifest ID advertised by XPrem and the manifest ID actually staged on disk
+  // so discovering a newer release always supersedes any stale pending update directly.
+  const latestAvailableManifestIdRef = useRef<string | null>(null);
+  const stagedManifestIdRef = useRef<string | null>(
+    extractManifestId(updateState.downloadedUpdate?.manifest),
+  );
   const silentPrefetchPendingRef = useRef(false);
   const silentPrefetchRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Set when an available-update reveal was requested while the app was not
-  // active; flushed cleanly on the next foreground return instead of
-  // presenting the modal while backgrounded/stopped.
+  // active or while trading/gestures/forms deferred it; flushed cleanly once clear.
   const pendingRevealRef = useRef(false);
+  const deferredSafetyRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const installAttemptIdRef = useRef(0);
 
   // Lazily create the reload coordinator wrapping the shared single-flight reload
   // so this hook, the error boundary, and crash recovery all share one native reload.
@@ -602,6 +741,15 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   // Remote version advertised by the manifest (or `APP_DISPLAY_VERSION` fallback).
   const [targetVersion, setTargetVersion] = useState<string>(APP_DISPLAY_VERSION);
 
+  // Whether the update bundle is already downloaded and staged on disk for next launch.
+  const [isStagedForNextLaunch, setIsStagedForNextLaunch] = useState(false);
+
+  // Whether the pending update is a rollback to the embedded release.
+  const [isRollback, setIsRollback] = useState(false);
+
+  // True while Install is paused waiting for an in-flight trade/auth operation to finish.
+  const [waitingForTrade, setWaitingForTrade] = useState(false);
+
   // User-facing error string when a download fails, or null when healthy.
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -610,6 +758,18 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
 
   visibleRef.current = visible;
   statusRef.current = status;
+
+  const setStatusSafe = useCallback((next: OtaUpdateStatus) => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
+
+  const clearDeferredSafetyRevealTimer = useCallback(() => {
+    if (deferredSafetyRevealTimerRef.current) {
+      clearTimeout(deferredSafetyRevealTimerRef.current);
+      deferredSafetyRevealTimerRef.current = null;
+    }
+  }, []);
 
   const clearReloadTimeout = useCallback(() => {
     if (reloadTimeoutRef.current) {
@@ -623,6 +783,10 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       clearTimeout(nextLaunchStageTimerRef.current);
       nextLaunchStageTimerRef.current = null;
     }
+    if (conservedSilentStageTimerRef.current) {
+      clearTimeout(conservedSilentStageTimerRef.current);
+      conservedSilentStageTimerRef.current = null;
+    }
   }, []);
 
   const clearSilentPrefetchRevealTimer = useCallback(() => {
@@ -635,6 +799,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
 
   const revealAvailableModal = useCallback(() => {
     clearSilentPrefetchRevealTimer();
+    clearDeferredSafetyRevealTimer();
     if (!isMountedRef.current || deferredRef.current || cancelledForSessionRef.current || isInstallingRef.current) {
       return;
     }
@@ -644,20 +809,34 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       pendingRevealRef.current = true;
       return;
     }
-    pendingRevealRef.current = false;
     // Silent background mode: never display an in-session popup UI; stage quietly for next cold launch.
     if (OTA_SILENT_BACKGROUND_AUTO_APPLY) {
+      pendingRevealRef.current = false;
       needsNextLaunchStageRef.current = true;
       return;
     }
+    // Never interrupt active trades, auth flows, sensitive forms, or live chart/scroll gestures.
+    const safetyGate = readOtaSafetyGate();
+    if (safetyGate?.shouldDeferOtaPrompt?.()) {
+      pendingRevealRef.current = true;
+      deferredSafetyRevealTimerRef.current = setTimeout(() => {
+        deferredSafetyRevealTimerRef.current = null;
+        if (pendingRevealRef.current && isMountedRef.current) {
+          revealAvailableModal();
+        }
+      }, OTA_DEFERRED_PROMPT_SETTLE_MS);
+      return;
+    }
+    pendingRevealRef.current = false;
     if (!visibleRef.current) {
       modalShownRef.current = false;
     }
     setErrorMessage(null);
-    setStatus('available');
+    setWaitingForTrade(false);
+    setStatusSafe('available');
     visibleRef.current = true;
     setVisible(true);
-  }, [clearSilentPrefetchRevealTimer]);
+  }, [clearDeferredSafetyRevealTimer, clearSilentPrefetchRevealTimer, setStatusSafe]);
 
   const syncTargetVersionFromManifest = useCallback((manifest: unknown): string => {
     const resolved = extractManifestDisplayVersion(manifest) ?? APP_DISPLAY_VERSION;
@@ -666,10 +845,21 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     return resolved;
   }, []);
 
+  const isCurrentTargetStaged = useCallback(
+    () =>
+      isTargetOtaManifestAlreadyStaged({
+        targetManifestId: latestAvailableManifestIdRef.current,
+        stagedManifestId: stagedManifestIdRef.current,
+        prefetchedReady: prefetchedReadyRef.current,
+        nativePending: hasPendingNativeUpdate(updateState.isUpdatePending),
+      }),
+    [updateState.isUpdatePending],
+  );
+
   // Starts a single-flight silent background download of the newly discovered OTA bundle so tapping
   // "Install latest version" either restarts immediately (~250ms) or joins the already-streaming download.
   const startBackgroundPrefetch = useCallback((): Promise<Awaited<ReturnType<typeof Updates.fetchUpdateAsync>> | null> => {
-    if (prefetchedReadyRef.current || hasPendingNativeUpdate(updateState.isUpdatePending)) {
+    if (isCurrentTargetStaged()) {
       prefetchedReadyRef.current = true;
       return Promise.resolve(null);
     }
@@ -682,18 +872,35 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       targetVersion: targetVersionRef.current,
     });
 
-    const prefetchPromise = Updates.fetchUpdateAsync()
+    const prefetchPromise = withOtaFetchWatchdog(
+      runSharedOtaFetch(() => Updates.fetchUpdateAsync()),
+    )
       .then((fetchResult) => {
+        const fetchedManifestId = extractManifestId(fetchResult.manifest);
+        if (fetchedManifestId) {
+          stagedManifestIdRef.current = fetchedManifestId;
+        }
         if (fetchResult.isNew && fetchResult.manifest) {
           syncTargetVersionFromManifest(fetchResult.manifest);
+        }
+        if (fetchResult.isRollBackToEmbedded) {
+          setIsRollback(true);
         }
         if (
           fetchResult.isNew ||
           fetchResult.isRollBackToEmbedded ||
-          hasPendingNativeUpdate(false)
+          isTargetOtaManifestAlreadyStaged({
+            targetManifestId: latestAvailableManifestIdRef.current,
+            stagedManifestId: stagedManifestIdRef.current,
+            prefetchedReady: false,
+            nativePending: hasPendingNativeUpdate(false),
+          })
         ) {
           prefetchedReadyRef.current = true;
           needsNextLaunchStageRef.current = false;
+          if (isMountedRef.current) {
+            setIsStagedForNextLaunch(true);
+          }
         }
         logStartupDiagnostic('updates.prefetch.finished', {
           isNew: fetchResult.isNew,
@@ -721,7 +928,55 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
 
     inFlightPrefetchRef.current = prefetchPromise;
     return prefetchPromise;
-  }, [syncTargetVersionFromManifest, updateState.isUpdatePending]);
+  }, [isCurrentTargetStaged, syncTargetVersionFromManifest]);
+
+  // Schedules an idle-settled background download on conserved (<=4.25 GiB) devices
+  // when silent next-launch mode is active (no manual Install popup exists). Waits
+  // past the fragile startup/resume window (`OTA_CONSERVED_SILENT_STAGE_DELAY_MS`)
+  // and still enforces bandwidth, memory-warning, free-disk, and active-trade/gesture
+  // safety gates before staging the bundle on disk for the next cold launch.
+  const scheduleConservedIdleSilentStage = useCallback(() => {
+    if (
+      !OTA_SILENT_BACKGROUND_AUTO_APPLY ||
+      !canCheckForUpdates ||
+      isCurrentTargetStaged() ||
+      inFlightPrefetchRef.current ||
+      conservedSilentStageTimerRef.current
+    ) {
+      return;
+    }
+    conservedSilentStageTimerRef.current = setTimeout(() => {
+      conservedSilentStageTimerRef.current = null;
+      if (
+        !isMountedRef.current ||
+        AppState.currentState !== 'active' ||
+        isCurrentTargetStaged() ||
+        inFlightPrefetchRef.current
+      ) {
+        return;
+      }
+      const safetyGate = readOtaSafetyGate();
+      if (safetyGate?.shouldDeferOtaPrompt?.() || safetyGate?.hasInFlightTradingOrAuthWork?.()) {
+        // Re-defer quietly until active trades/gestures/forms settle.
+        conservedSilentStageTimerRef.current = setTimeout(() => {
+          conservedSilentStageTimerRef.current = null;
+          scheduleConservedIdleSilentStage();
+        }, OTA_DEFERRED_PROMPT_SETTLE_MS * 4);
+        return;
+      }
+      void (async () => {
+        const secondaryDecision = await evaluateSilentOtaPrefetchGate({ conserving: false });
+        if (!isMountedRef.current || AppState.currentState !== 'active') {
+          return;
+        }
+        if (!secondaryDecision.allowed) {
+          logOtaPrefetchDecisionBreadcrumb(secondaryDecision);
+          return;
+        }
+        await startBackgroundPrefetch();
+      })();
+    }, OTA_CONSERVED_SILENT_STAGE_DELAY_MS);
+  }, [canCheckForUpdates, isCurrentTargetStaged, startBackgroundPrefetch]);
 
   // Single entry point for every SILENT background download (launch check,
   // Cancel staging, foreground/NetInfo recovery): evaluates
@@ -729,7 +984,9 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   // low-bandwidth links, memory-warning sessions, and near-full disks never
   // download 15 MB in the foreground. A blocked decision leaves
   // `needsNextLaunchStageRef` set so recovery paths retry once conditions
-  // clear. Manual "Update Now" taps bypass this gate via `installLatestUpdate`.
+  // clear. In silent-only mode (`OTA_SILENT_BACKGROUND_AUTO_APPLY = true`),
+  // a `conserving`-only deferral schedules one calm idle-settled download past
+  // startup so <=4.25 GiB devices still receive updates on the next cold launch.
   const tryStartSilentBackgroundPrefetch = useCallback(async () => {
     const decision = await evaluateSilentOtaPrefetchGate();
     logOtaPrefetchDecisionBreadcrumb(decision);
@@ -739,20 +996,19 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       conserving: decision.conserving,
     });
     if (!decision.allowed) {
+      if (OTA_SILENT_BACKGROUND_AUTO_APPLY && decision.reason === 'conserving') {
+        scheduleConservedIdleSilentStage();
+      }
       return null;
     }
     return startBackgroundPrefetch();
-  }, [startBackgroundPrefetch]);
+  }, [scheduleConservedIdleSilentStage, startBackgroundPrefetch]);
 
   // Silently stages an available OTA bundle on disk in the background after the user taps
   // Cancel so closing and reopening the app automatically boots into the new OTA update
   // without ever showing the modal again or interrupting active trades.
   const scheduleSilentStageForNextLaunch = useCallback(() => {
-    if (
-      !canCheckForUpdates ||
-      prefetchedReadyRef.current ||
-      hasPendingNativeUpdate(updateState.isUpdatePending)
-    ) {
+    if (!canCheckForUpdates || isCurrentTargetStaged()) {
       prefetchedReadyRef.current = true;
       needsNextLaunchStageRef.current = false;
       return;
@@ -769,10 +1025,9 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       if (
         !isMountedRef.current ||
         AppState.currentState !== 'active' ||
-        prefetchedReadyRef.current ||
-        hasPendingNativeUpdate(updateState.isUpdatePending)
+        isCurrentTargetStaged()
       ) {
-        if (prefetchedReadyRef.current || hasPendingNativeUpdate(updateState.isUpdatePending)) {
+        if (isCurrentTargetStaged()) {
           needsNextLaunchStageRef.current = false;
         }
         return;
@@ -791,13 +1046,73 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   }, [
     canCheckForUpdates,
     clearNextLaunchStageTimer,
+    isCurrentTargetStaged,
     tryStartSilentBackgroundPrefetch,
-    updateState.isUpdatePending,
   ]);
 
   // Arms a stall-recovery timeout before invoking native reload so the UI never freezes in 'restarting'.
-  const triggerNativeReload = useCallback(async () => {
-    setStatus('restarting');
+  // Never calls `prepareForOtaReload()` or `Updates.reloadAsync()` while a trade, modification, close,
+  // reconciliation, or broker session transition is in flight, or after the user tapped Cancel.
+  const triggerNativeReload = useCallback(async (attemptId: number) => {
+    // Silent background auto-apply mode: never reload the running app mid-session or
+    // display a popup. Native expo-updates applies the staged bundle on next cold launch.
+    if (OTA_SILENT_BACKGROUND_AUTO_APPLY) {
+      isInstallingRef.current = false;
+      return;
+    }
+
+    const isCancelledAttempt = () =>
+      !isMountedRef.current ||
+      cancelledDuringInstallRef.current ||
+      installAttemptIdRef.current !== attemptId;
+
+    if (isCancelledAttempt()) {
+      return;
+    }
+
+    // If the app was backgrounded during download, leave the update staged cleanly
+    // for next cold launch or foreground retry instead of throwing an error mid-background.
+    if (AppState.currentState !== 'active') {
+      isInstallingRef.current = false;
+      setWaitingForTrade(false);
+      setStatusSafe('available');
+      pendingRevealRef.current = true;
+      return;
+    }
+
+    // Hard reload safety gate: wait cleanly while any order/modify/close/auth work is in flight.
+    const safetyGate = readOtaSafetyGate();
+    if (safetyGate?.hasInFlightTradingOrAuthWork?.()) {
+      setWaitingForTrade(true);
+      setStatusSafe('downloading');
+      let waitedMs = 0;
+      while (safetyGate.hasInFlightTradingOrAuthWork?.() && waitedMs < OTA_TRADE_WAIT_MAX_MS) {
+        if (isCancelledAttempt()) {
+          setWaitingForTrade(false);
+          return;
+        }
+        await delayMs(OTA_TRADE_WAIT_POLL_MS);
+        waitedMs += OTA_TRADE_WAIT_POLL_MS;
+      }
+      if (isCancelledAttempt()) {
+        setWaitingForTrade(false);
+        return;
+      }
+      if (safetyGate.hasInFlightTradingOrAuthWork?.()) {
+        setWaitingForTrade(false);
+        isInstallingRef.current = false;
+        setStatusSafe('available');
+        setErrorMessage(null);
+        return;
+      }
+      setWaitingForTrade(false);
+    }
+
+    if (isCancelledAttempt()) {
+      return;
+    }
+
+    setStatusSafe('restarting');
     clearReloadTimeout();
     reloadTimeoutRef.current = setTimeout(() => {
       reloadTimeoutRef.current = null;
@@ -810,7 +1125,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       isInstallingRef.current = false;
       visibleRef.current = true;
       setVisible(true);
-      setStatus('error');
+      setStatusSafe('error');
       setErrorMessage('Restart did not complete automatically. Please try again or reopen the app.');
     }, OTA_RELOAD_TIMEOUT_MS);
 
@@ -818,6 +1133,21 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       // Flush in-flight token refreshes, SecureStore writes, and preferences before restarting the JS runtime
       // so logged-in users remain signed in seamlessly after installing an OTA update.
       await prepareForOtaReload();
+      if (isCancelledAttempt()) {
+        clearReloadTimeout();
+        releaseOtaReloadQuiesce();
+        return;
+      }
+      // Re-assert fail-closed right before native reload in case a trade started during quiesce.
+      if (safetyGate?.hasInFlightTradingOrAuthWork?.()) {
+        clearReloadTimeout();
+        releaseOtaReloadQuiesce();
+        isInstallingRef.current = false;
+        visibleRef.current = true;
+        setVisible(true);
+        setStatusSafe('available');
+        return;
+      }
       // Dismiss the native modal cleanly before `Updates.reloadAsync()` so Fabric/UIKit never tears down
       // an actively presented `RCTFabricModalHostViewController` mid-relaunch while `ReloadScreenManager`
       // creates its reload `UIWindow`.
@@ -825,6 +1155,11 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       visibleRef.current = false;
       setVisible(false);
       await delayMs(OTA_MODAL_DISMISS_SETTLE_MS);
+      if (isCancelledAttempt()) {
+        clearReloadTimeout();
+        releaseOtaReloadQuiesce();
+        return;
+      }
       // RTX5-MOBILE-B: the user may have backgrounded the app during the download
       // or session quiesce above. Never call `Updates.reloadAsync()` (via the reload
       // coordinator) while not 'active': background native teardown then races
@@ -834,17 +1169,22 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         pollMs: OTA_RELOAD_FOREGROUND_POLL_MS,
         maxWaitMs: OTA_RELOAD_FOREGROUND_WAIT_MS,
       });
+      if (isCancelledAttempt()) {
+        clearReloadTimeout();
+        releaseOtaReloadQuiesce();
+        return;
+      }
       await reloadRef.current!();
     } catch (error) {
       clearReloadTimeout();
       releaseOtaReloadQuiesce();
-      if (isMountedRef.current) {
+      if (isMountedRef.current && !isCancelledAttempt()) {
         visibleRef.current = true;
         setVisible(true);
       }
       throw error;
     }
-  }, [clearReloadTimeout]);
+  }, [clearReloadTimeout, setStatusSafe]);
 
   // Convert the 0..1 native download progress into a 0..100 percentage for the UI progress bar.
   const nativeProgress = updateState.downloadProgress ?? 0;
@@ -934,9 +1274,23 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
           // `expo-updates` automatically launches the staged bundle the next time the user closes
           // and reopens the app (Android & iOS).
           if (checkResult.isAvailable || checkResult.isRollBackToEmbedded) {
-            if (prefetchedReadyRef.current || hasPendingNativeUpdate(updateState.isUpdatePending)) {
+            if (checkResult.isRollBackToEmbedded) {
+              setIsRollback(true);
+            }
+            if (manifestId) {
+              latestAvailableManifestIdRef.current = manifestId;
+              // If XPrem advertised a newer manifest than what was previously staged
+              // on disk, invalidate the stale ready flag so we download the latest
+              // version directly (e.g. jumping straight from v1.35.1 -> v1.60.2).
+              if (stagedManifestIdRef.current !== manifestId) {
+                prefetchedReadyRef.current = false;
+                setIsStagedForNextLaunch(false);
+              }
+            }
+            if (isCurrentTargetStaged()) {
               prefetchedReadyRef.current = true;
               needsNextLaunchStageRef.current = false;
+              setIsStagedForNextLaunch(true);
               if (!OTA_SILENT_BACKGROUND_AUTO_APPLY) {
                 revealAvailableModal();
               }
@@ -955,7 +1309,9 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
               !isLowBandwidth &&
               !shouldDeferSilentOtaPrefetch()
             ) {
-              const prefetchPromise = startBackgroundPrefetch();
+              // Always funnel background pre-download through `tryStartSilentBackgroundPrefetch()`
+              // so memory-warning and free-disk gates are never bypassed before revealing the popup.
+              const prefetchPromise = tryStartSilentBackgroundPrefetch();
               clearSilentPrefetchRevealTimer();
               silentPrefetchPendingRef.current = true;
               silentPrefetchRevealTimerRef.current = setTimeout(() => {
@@ -975,6 +1331,11 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         } catch (error) {
           lastError = error;
 
+          // Do not retry permanent HTTP 4xx / incompatible-runtime responses.
+          if (isPermanentIncompatibleOtaError(error)) {
+            break;
+          }
+
           // Wait with linear backoff before retrying if attempts remain.
           if (attempt < retryLimit && isMountedRef.current) {
             await delayMs(OTA_NETWORK_RETRY_DELAY_MS * attempt);
@@ -986,7 +1347,9 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         throw lastError;
       }
     } catch (error) {
-      lastCheckFailedOfflineRef.current = true;
+      if (!isPermanentIncompatibleOtaError(error)) {
+        lastCheckFailedOfflineRef.current = true;
+      }
       // Expected when offline: informational, not a console.error.
       logStartupDiagnostic('updates.check.failed', { reason, error: serializeStartupError(error) });
     } finally {
@@ -995,28 +1358,36 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   }, [
     canCheckForUpdates,
     clearSilentPrefetchRevealTimer,
+    isCurrentTargetStaged,
     revealAvailableModal,
     startBackgroundPrefetch,
     syncTargetVersionFromManifest,
     tryStartSilentBackgroundPrefetch,
-    updateState.isUpdatePending,
   ]);
 
   // Downloads and applies the latest OTA update when the user taps Install or Retry in the modal.
   const installLatestUpdate = useCallback(async () => {
+    if (OTA_SILENT_BACKGROUND_AUTO_APPLY) {
+      scheduleSilentStageForNextLaunch();
+      return;
+    }
     if (!canCheckForUpdates || isInstallingRef.current) {
       return;
     }
 
     isInstallingRef.current = true;
     cancelledDuringInstallRef.current = false;
+    const attemptId = ++installAttemptIdRef.current;
     clearSilentPrefetchRevealTimer();
+    clearDeferredSafetyRevealTimer();
     clearNextLaunchStageTimer();
     visibleRef.current = true;
     setVisible(true);
-    const alreadyDownloaded =
-      prefetchedReadyRef.current || hasPendingNativeUpdate(updateState.isUpdatePending);
-    setStatus(alreadyDownloaded ? 'restarting' : 'downloading');
+    const alreadyDownloaded = isCurrentTargetStaged();
+    if (alreadyDownloaded) {
+      setIsStagedForNextLaunch(true);
+    }
+    setStatusSafe(alreadyDownloaded ? 'restarting' : 'downloading');
     setErrorMessage(null);
     logStartupDiagnostic('updates.fetch.started', {
       targetVersion: targetVersionRef.current,
@@ -1025,13 +1396,13 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     });
 
     try {
-      // If the update was already downloaded in the background, reload immediately with zero download wait.
+      // If the update was already downloaded in the background, reload immediately (after trade safety check).
       if (alreadyDownloaded) {
         logStartupDiagnostic('updates.reload.pending', {
           targetVersion: targetVersionRef.current,
         });
 
-        await triggerNativeReload();
+        await triggerNativeReload(attemptId);
         return;
       }
 
@@ -1039,32 +1410,41 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       if (inFlightPrefetchRef.current) {
         const joinedResult = await inFlightPrefetchRef.current;
         if (!isMountedRef.current) return;
+        const joinedManifestId = extractManifestId(joinedResult?.manifest);
+        if (joinedManifestId) {
+          stagedManifestIdRef.current = joinedManifestId;
+        }
         if (
-          prefetchedReadyRef.current ||
-          hasPendingNativeUpdate(updateState.isUpdatePending) ||
+          isCurrentTargetStaged() ||
           joinedResult?.isNew ||
           joinedResult?.isRollBackToEmbedded
         ) {
           prefetchedReadyRef.current = true;
           needsNextLaunchStageRef.current = false;
-          if (cancelledDuringInstallRef.current) {
+          setIsStagedForNextLaunch(true);
+          if (joinedResult?.isRollBackToEmbedded) {
+            setIsRollback(true);
+          }
+          if (cancelledDuringInstallRef.current || installAttemptIdRef.current !== attemptId) {
             return;
           }
-          await triggerNativeReload();
+          await triggerNativeReload(attemptId);
           return;
         }
-        if (cancelledDuringInstallRef.current) {
+        if (cancelledDuringInstallRef.current || installAttemptIdRef.current !== attemptId) {
           return;
         }
       }
 
-      // Otherwise fetch the update bundle with up to `OTA_NETWORK_RETRY_LIMIT` attempts.
+      // Otherwise fetch the update bundle through the shared single-flight fetch coordinator with timeout watchdog.
       let fetchResult: Awaited<ReturnType<typeof Updates.fetchUpdateAsync>> | null = null;
       let lastFetchError: unknown = null;
       for (let attempt = 1; attempt <= OTA_NETWORK_RETRY_LIMIT; attempt += 1) {
         let trackedFetch: Promise<Awaited<ReturnType<typeof Updates.fetchUpdateAsync>> | null> | null = null;
         try {
-          const attemptPromise = Updates.fetchUpdateAsync();
+          const attemptPromise = withOtaFetchWatchdog(
+            runSharedOtaFetch(() => Updates.fetchUpdateAsync()),
+          );
           // Register the active fetch in `inFlightPrefetchRef` so tapping Cancel mid-download
           // lets this exact single-flight native download finish staging for next launch
           // instead of starting a second concurrent `Updates.fetchUpdateAsync()` call.
@@ -1075,11 +1455,14 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
           break;
         } catch (error) {
           lastFetchError = error;
-          if (cancelledDuringInstallRef.current) {
+          if (cancelledDuringInstallRef.current || installAttemptIdRef.current !== attemptId) {
             break;
           }
           if (attempt < OTA_NETWORK_RETRY_LIMIT && isMountedRef.current) {
             await delayMs(OTA_NETWORK_RETRY_DELAY_MS * attempt);
+            if (cancelledDuringInstallRef.current || installAttemptIdRef.current !== attemptId) {
+              break;
+            }
           }
         } finally {
           if (trackedFetch && inFlightPrefetchRef.current === trackedFetch) {
@@ -1089,7 +1472,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       }
 
       if (lastFetchError || !fetchResult) {
-        if (cancelledDuringInstallRef.current) {
+        if (cancelledDuringInstallRef.current || installAttemptIdRef.current !== attemptId) {
           needsNextLaunchStageRef.current = true;
           return;
         }
@@ -1098,6 +1481,9 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
 
       if (fetchResult.isNew && fetchResult.manifest) {
         syncTargetVersionFromManifest(fetchResult.manifest);
+      }
+      if (fetchResult.isRollBackToEmbedded) {
+        setIsRollback(true);
       }
 
       logStartupDiagnostic('updates.fetch.finished', {
@@ -1109,29 +1495,35 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
 
       if (!isMountedRef.current) return;
 
+      const fetchedManifestId = extractManifestId(fetchResult.manifest);
+      if (fetchedManifestId) {
+        stagedManifestIdRef.current = fetchedManifestId;
+      }
+
       // If a new bundle or rollback was downloaded, mark it staged; only reload immediately
       // if the user did not tap Cancel while downloading.
       if (
         fetchResult.isNew ||
         fetchResult.isRollBackToEmbedded ||
-        hasPendingNativeUpdate(updateState.isUpdatePending)
+        isCurrentTargetStaged()
       ) {
         prefetchedReadyRef.current = true;
         needsNextLaunchStageRef.current = false;
-        if (cancelledDuringInstallRef.current) {
+        setIsStagedForNextLaunch(true);
+        if (cancelledDuringInstallRef.current || installAttemptIdRef.current !== attemptId) {
           return;
         }
-        await triggerNativeReload();
+        await triggerNativeReload(attemptId);
         return;
       }
 
-      if (cancelledDuringInstallRef.current) {
+      if (cancelledDuringInstallRef.current || installAttemptIdRef.current !== attemptId) {
         return;
       }
 
       // If `fetchUpdateAsync` resolved without a new bundle, show a retryable error in the modal.
       isInstallingRef.current = false;
-      setStatus('error');
+      setStatusSafe('error');
       setErrorMessage('The update was not downloaded. Please try again.');
     } catch (error) {
       clearReloadTimeout();
@@ -1139,11 +1531,12 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       logStartupDiagnostic('updates.fetch.failed', { error: serializeStartupError(error) });
       if (!isMountedRef.current) return;
       isInstallingRef.current = false;
-      if (cancelledDuringInstallRef.current) {
+      setWaitingForTrade(false);
+      if (cancelledDuringInstallRef.current || installAttemptIdRef.current !== attemptId) {
         needsNextLaunchStageRef.current = true;
         return;
       }
-      setStatus('error');
+      setStatusSafe('error');
       setErrorMessage(getErrorMessage(error));
     }
   }, [
@@ -1151,9 +1544,10 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     clearNextLaunchStageTimer,
     clearReloadTimeout,
     clearSilentPrefetchRevealTimer,
+    isCurrentTargetStaged,
+    scheduleSilentStageForNextLaunch,
     syncTargetVersionFromManifest,
     triggerNativeReload,
-    updateState.isUpdatePending,
   ]);
 
   // Log the initial OTA configuration once on mount.
@@ -1215,7 +1609,11 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
           if (timeout) {
             clearTimeout(timeout);
           }
-          timeout = setTimeout(runLaunchCheck, OTA_CHECK_DELAY_MS);
+          const remainingDelayMs = Math.max(
+            0,
+            OTA_CHECK_DELAY_MS - (Date.now() - mountedAtRef.current),
+          );
+          timeout = setTimeout(runLaunchCheck, remainingDelayMs);
         });
       }
     }
@@ -1228,6 +1626,35 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       }
     };
   }, [canCheckForUpdates, checkForAvailableUpdate]);
+
+  // If the launch manifest check already discovered an update while physical RAM was still
+  // unprobed (common on Play Store #102 / App Store #43 before async RAM probe resolves) and
+  // high RAM is confirmed right after, promote immediately from the 20s conserved timer to
+  // silent background staging so the very first close -> reopen boots into the new version.
+  useEffect(() => {
+    if (!canCheckForUpdates || !OTA_SILENT_BACKGROUND_AUTO_APPLY) return;
+    const tier = readOtaDeviceTier();
+    if (typeof tier?.subscribeDeviceMemoryConservation !== 'function') return;
+    return tier.subscribeDeviceMemoryConservation(() => {
+      if (
+        !isMountedRef.current ||
+        AppState.currentState !== 'active' ||
+        shouldDeferSilentOtaPrefetch() ||
+        !needsNextLaunchStageRef.current ||
+        isCurrentTargetStaged() ||
+        inFlightPrefetchRef.current
+      ) {
+        return;
+      }
+      clearNextLaunchStageTimer();
+      void tryStartSilentBackgroundPrefetch();
+    });
+  }, [
+    canCheckForUpdates,
+    clearNextLaunchStageTimer,
+    isCurrentTargetStaged,
+    tryStartSilentBackgroundPrefetch,
+  ]);
 
   // Coordinate pending launch checks, modal recovery, and genuine background -> active foreground re-checks.
   useEffect(() => {
@@ -1258,6 +1685,48 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         if (silentPrefetchRevealTimerRef.current) {
           clearTimeout(silentPrefetchRevealTimerRef.current);
           silentPrefetchRevealTimerRef.current = null;
+        }
+        // In silent next-launch mode, if a compatible update was already discovered during
+        // this session and was waiting on the conserved foreground settle timer, kick off
+        // the native `Updates.fetchUpdateAsync()` download right as the user leaves the app
+        // (NEVER calling `reloadAsync()`). Because the user is no longer interacting with
+        // foreground UI, there is zero foreground ANR risk and the bundle commits silently
+        // to SQLite so the very next open applies the update on the 1st close -> reopen.
+        if (
+          OTA_SILENT_BACKGROUND_AUTO_APPLY &&
+          needsNextLaunchStageRef.current &&
+          !isCurrentTargetStaged() &&
+          !inFlightPrefetchRef.current
+        ) {
+          const safetyGate = readOtaSafetyGate();
+          const networkQuality = readOtaNetworkQuality();
+          const isOffline = Boolean(networkQuality?.isOfflineNetwork?.());
+          const is2g = Boolean(networkQuality?.is2gCellularNetwork?.());
+          if (!safetyGate?.hasInFlightTradingOrAuthWork?.() && !isOffline && !is2g) {
+            void (async () => {
+              // Background exit has no foreground UI to contend with, so allow
+              // 3G/4G/5G cellular connections with elevated RTT to stage cleanly
+              // while still enforcing offline/2G, trade safety, memory-warning,
+              // and >= 150 MiB free-disk guards.
+              const bgDecision = await evaluateSilentOtaPrefetchGate({
+                conserving: false,
+                isLowBandwidth: false,
+              });
+              logOtaPrefetchDecisionBreadcrumb(bgDecision);
+              if (
+                !bgDecision.allowed ||
+                !isMountedRef.current ||
+                isCurrentTargetStaged() ||
+                inFlightPrefetchRef.current
+              ) {
+                return;
+              }
+              logStartupDiagnostic('updates.prefetch.backgroundStage', {
+                targetVersion: targetVersionRef.current,
+              });
+              await startBackgroundPrefetch();
+            })();
+          }
         }
         return;
       }
@@ -1304,7 +1773,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       // If an earlier silent background download was interrupted (e.g. offline/2G or backgrounded),
       // resume staging quietly on foreground return without showing any popup UI.
       if (returnedFromBackground && OTA_SILENT_BACKGROUND_AUTO_APPLY) {
-        if (needsNextLaunchStageRef.current && !prefetchedReadyRef.current) {
+        if (needsNextLaunchStageRef.current && !isCurrentTargetStaged()) {
           scheduleSilentStageForNextLaunch();
           return;
         }
@@ -1313,7 +1782,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       // If the user cancelled the prompt for this session, stay completely out of their way
       // and finish staging the update silently in the background if it has not been downloaded yet.
       if (returnedFromBackground && cancelledForSessionRef.current) {
-        if (needsNextLaunchStageRef.current && !prefetchedReadyRef.current) {
+        if (needsNextLaunchStageRef.current && !isCurrentTargetStaged()) {
           scheduleSilentStageForNextLaunch();
         }
         return;
@@ -1350,8 +1819,10 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     canCheckForUpdates,
     checkForAvailableUpdate,
     clearNextLaunchStageTimer,
+    isCurrentTargetStaged,
     revealAvailableModal,
     scheduleSilentStageForNextLaunch,
+    startBackgroundPrefetch,
   ]);
 
   // Retry once automatically when network connectivity recovers after an offline OTA check failure.
@@ -1378,7 +1849,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       const needsSilentStageRetry =
         (OTA_SILENT_BACKGROUND_AUTO_APPLY || cancelledForSessionRef.current) &&
         needsNextLaunchStageRef.current &&
-        !prefetchedReadyRef.current;
+        !isCurrentTargetStaged();
 
       if (!isOnline || is2gTransition || (!needsOfflineCheckRetry && !needsSilentStageRetry)) {
         return;
@@ -1402,7 +1873,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
           }
           return;
         }
-        if (needsSilentStageRetry && !prefetchedReadyRef.current) {
+        if (needsSilentStageRetry && !isCurrentTargetStaged()) {
           void tryStartSilentBackgroundPrefetch();
           return;
         }
@@ -1414,13 +1885,50 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       clearForegroundCheckTimer();
       unsubscribe();
     };
-  }, [canCheckForUpdates, checkForAvailableUpdate, tryStartSilentBackgroundPrefetch]);
+  }, [canCheckForUpdates, checkForAvailableUpdate, isCurrentTargetStaged, tryStartSilentBackgroundPrefetch]);
+
+  // Resume silent background staging automatically when transient cellular RTT/low-bandwidth clears
+  // (NetInfo does not emit an event when observed RTT drops back below threshold).
+  useEffect(() => {
+    if (!canCheckForUpdates || !OTA_SILENT_BACKGROUND_AUTO_APPLY) return;
+    const networkQuality = readOtaNetworkQuality();
+    if (typeof networkQuality?.subscribeNetworkQuality !== 'function') return;
+    return networkQuality.subscribeNetworkQuality((snapshot) => {
+      if (
+        !isMountedRef.current ||
+        AppState.currentState !== 'active' ||
+        !snapshot.isOnline ||
+        snapshot.lowBandwidth ||
+        snapshot.cellularGeneration === '2g' ||
+        !needsNextLaunchStageRef.current ||
+        isCurrentTargetStaged() ||
+        inFlightPrefetchRef.current
+      ) {
+        return;
+      }
+      void tryStartSilentBackgroundPrefetch();
+    });
+  }, [canCheckForUpdates, isCurrentTargetStaged, tryStartSilentBackgroundPrefetch]);
 
   // React to native `expo-updates` availability: in silent background mode, stage quietly on
   // disk without ever surfacing a popup modal; otherwise reveal the prompt.
   useEffect(() => {
     const pending = hasPendingNativeUpdate(updateState.isUpdatePending);
-    if (pending) {
+    const downloadedManifestId = extractManifestId(updateState.downloadedUpdate?.manifest);
+    if (pending && downloadedManifestId) {
+      stagedManifestIdRef.current = downloadedManifestId;
+    }
+    const availableManifestId = extractManifestId(updateState.availableUpdate?.manifest);
+    if (availableManifestId && latestAvailableManifestIdRef.current === null) {
+      latestAvailableManifestIdRef.current = availableManifestId;
+    }
+    const latestAlreadyStaged = isTargetOtaManifestAlreadyStaged({
+      targetManifestId: latestAvailableManifestIdRef.current,
+      stagedManifestId: stagedManifestIdRef.current,
+      prefetchedReady: prefetchedReadyRef.current,
+      nativePending: pending,
+    });
+    if (latestAlreadyStaged) {
       prefetchedReadyRef.current = true;
       needsNextLaunchStageRef.current = false;
     }
@@ -1436,14 +1944,14 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         syncTargetVersionFromManifest(nativeManifest);
       }
       if (OTA_SILENT_BACKGROUND_AUTO_APPLY) {
-        if (!pending && updateState.isUpdateAvailable) {
+        if (!latestAlreadyStaged && updateState.isUpdateAvailable) {
           scheduleSilentStageForNextLaunch();
         }
         return;
       }
       // If the update is still silently pre-downloading within the brief background window,
       // wait for prefetch completion (or timer expiry) instead of showing an un-downloaded prompt early.
-      if (!pending && silentPrefetchPendingRef.current) {
+      if (!latestAlreadyStaged && silentPrefetchPendingRef.current) {
         return;
       }
       revealAvailableModal();
@@ -1458,6 +1966,32 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     updateState.isUpdatePending,
   ]);
 
+  // Subscribe to safety-gate transitions (trade finishes, gesture ends, leaving sensitive form/auth route)
+  // so a deferred OTA prompt reveals smoothly after a short settle window.
+  useEffect(() => {
+    if (!canCheckForUpdates) return;
+    const safetyGate = readOtaSafetyGate();
+    if (typeof safetyGate?.subscribeOtaSafetyGate !== 'function') return;
+    return safetyGate.subscribeOtaSafetyGate(() => {
+      if (
+        pendingRevealRef.current &&
+        !cancelledForSessionRef.current &&
+        !deferredRef.current &&
+        !isInstallingRef.current &&
+        AppState.currentState === 'active' &&
+        !safetyGate.shouldDeferOtaPrompt?.()
+      ) {
+        clearDeferredSafetyRevealTimer();
+        deferredSafetyRevealTimerRef.current = setTimeout(() => {
+          deferredSafetyRevealTimerRef.current = null;
+          if (pendingRevealRef.current && isMountedRef.current) {
+            revealAvailableModal();
+          }
+        }, OTA_DEFERRED_PROMPT_SETTLE_MS);
+      }
+    });
+  }, [canCheckForUpdates, clearDeferredSafetyRevealTimer, revealAvailableModal]);
+
   // Track mounted lifecycle and clean up reload/prefetch timers so async callbacks bail out cleanly on unmount.
   useEffect(() => {
     isMountedRef.current = true;
@@ -1465,9 +1999,10 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       isMountedRef.current = false;
       clearReloadTimeout();
       clearSilentPrefetchRevealTimer();
+      clearDeferredSafetyRevealTimer();
       clearNextLaunchStageTimer();
     };
-  }, [clearNextLaunchStageTimer, clearReloadTimeout, clearSilentPrefetchRevealTimer]);
+  }, [clearDeferredSafetyRevealTimer, clearNextLaunchStageTimer, clearReloadTimeout, clearSilentPrefetchRevealTimer]);
 
   // Records that `<OtaUpdateModal />` actually presented on screen (`onShow` fired).
   const onModalShown = useCallback(() => {
@@ -1485,13 +2020,16 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     deferredRef.current = true;
     cancelledForSessionRef.current = true;
     cancelledDuringInstallRef.current = true;
+    installAttemptIdRef.current += 1;
     isInstallingRef.current = false;
+    setWaitingForTrade(false);
     clearSilentPrefetchRevealTimer();
+    clearDeferredSafetyRevealTimer();
     pendingRevealRef.current = false;
     modalShownRef.current = false;
     visibleRef.current = false;
     setVisible(false);
-    setStatus('idle');
+    setStatusSafe('idle');
     setErrorMessage(null);
     logStartupDiagnostic('updates.prompt.cancelled', {
       targetVersion: targetVersionRef.current,
@@ -1499,18 +2037,23 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     });
     scheduleSilentStageForNextLaunch();
   }, [
+    clearDeferredSafetyRevealTimer,
     clearSilentPrefetchRevealTimer,
     scheduleSilentStageForNextLaunch,
+    setStatusSafe,
     updateState.isUpdatePending,
   ]);
 
   // Return the UI state and action callbacks for `<OtaUpdateModal />`.
   return {
-    visible,
+    visible: OTA_SILENT_BACKGROUND_AUTO_APPLY ? false : visible,
     targetVersion,
     status,
     progressPercent,
     errorMessage,
+    isStagedForNextLaunch,
+    isRollback,
+    waitingForTrade,
     onInstall: installLatestUpdate,
     onRetry: installLatestUpdate,
     onDismiss: dismissUpdate,

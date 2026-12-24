@@ -281,6 +281,14 @@ const resolveRowTicket = (row: Record<string, unknown>): number | null => {
   return null;
 };
 
+// Compares two normalized SL/TP prices (0 = cleared; non-zero compared within float rounding epsilon).
+const sameProtectionPrice = (actual: number, requested: number): boolean => {
+  if (actual === 0 || requested === 0) {
+    return actual === requested;
+  }
+  return Math.abs(actual - requested) <= 1e-9;
+};
+
 // Compares the Stop Loss and Take Profit returned by the broker against the exact levels the user requested.
 const sameIntent = (
   row: Record<string, unknown>,
@@ -288,13 +296,17 @@ const sameIntent = (
 ): boolean => (
   (
     !Object.prototype.hasOwnProperty.call(request, 'price_sl') ||
-    normalizeReconciledProtectionValue(row.price_sl) ===
-      normalizeReconciledProtectionValue(request.price_sl)
+    sameProtectionPrice(
+      normalizeReconciledProtectionValue(row.price_sl),
+      normalizeReconciledProtectionValue(request.price_sl),
+    )
   ) &&
   (
     !Object.prototype.hasOwnProperty.call(request, 'price_tp') ||
-    normalizeReconciledProtectionValue(row.price_tp) ===
-      normalizeReconciledProtectionValue(request.price_tp)
+    sameProtectionPrice(
+      normalizeReconciledProtectionValue(row.price_tp),
+      normalizeReconciledProtectionValue(request.price_tp),
+    )
   )
 );
 

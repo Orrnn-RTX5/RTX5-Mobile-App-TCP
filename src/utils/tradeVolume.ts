@@ -175,10 +175,12 @@ export function formatTradeVolume(value: unknown, bounds?: TradeVolumeBounds) {
   return normalizeTradeVolume(value, bounds).toFixed(decimals);
 }
 
-// Sanitizes live user keystrokes in the UI volume `<TextInput>` by stripping non-digits and collapsing extra dots.
+// Sanitizes live user keystrokes in the UI volume `<TextInput>` by normalizing
+// locale decimal commas (`,`) to `.`, stripping non-digits, and collapsing extra dots.
 export function sanitizeTradeVolumeDraft(input: string) {
-  // Remove any character that is not an ASCII digit (`0-9`) or decimal point (`.`).
-  const stripped = input.replace(/[^0-9.]/g, '');
+  // Normalize decimal commas from international numeric keypads (e.g. `0,5` -> `0.5`)
+  // before stripping any character that is not an ASCII digit (`0-9`) or decimal point (`.`).
+  const stripped = input.replace(/,/g, '.').replace(/[^0-9.]/g, '');
 
   // Split around decimal points so at most one `.` is preserved.
   const [head = '', ...tail] = stripped.split('.');

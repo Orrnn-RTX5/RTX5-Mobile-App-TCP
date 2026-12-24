@@ -85,6 +85,9 @@ export const patternPathEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime =
     BaseTool.prototype.stopDrawing.call(this);
     this._points = [];
   };
+  PatternTool.prototype._resetDrawingSession = function () {
+    this._points = [];
+  };
   /**
    * Handles click events on the chart to process point placement for the drawing tool.
    */

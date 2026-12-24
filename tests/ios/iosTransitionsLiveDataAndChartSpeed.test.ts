@@ -237,7 +237,7 @@ test('iOS and Android Sidebar, Settings, Order Ticket, and Quote Info routes use
   assert.match(sidebarDrawer, /if \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\) \{\s*navigateIosSidebarRoute\(route\);/);
   assert.match(
     sidebarDrawer,
-    /const destination = resolveSidebarHostDestination\(route\);\s*if \(destination\) \{[\s\S]*?const nativeStackRoute = SIDEBAR_NATIVE_STACK_ROUTES\[destination\];[\s\S]*?hideSidebarDestination\(\);\s*slideOutForIosNavigation\(\);[\s\S]*?(?:safeRouterReplace\(router,\s*|router\.replace\()pushTarget as any\);[\s\S]*?(?:safeRouterPush\(router,\s*|router\.push\()pushTarget as any\);/,
+    /const destination = resolveSidebarHostDestination\(route\);\s*if \(destination\) \{[\s\S]*?const nativeStackRoute = SIDEBAR_NATIVE_STACK_ROUTES\[destination\];[\s\S]*?const pushTarget = \{ pathname: nativeStackRoute, params: \{ source: 'sidebar' \} \} as const;[\s\S]*?hideSidebarDestination\(\);[\s\S]*?(?:safeRouterReplace\(router,\s*|router\.replace\()pushTarget as any\);[\s\S]*?(?:safeRouterPush\(router,\s*|router\.push\()pushTarget as any\);[\s\S]*?slideOutForIosNavigation\(\);/,
   );
   assert.match(sidebarDrawer, /const slideOutForIosNavigation = useCallback/);
   assert.match(

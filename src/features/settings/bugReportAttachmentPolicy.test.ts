@@ -10,6 +10,8 @@
 // ============================================================================
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test from 'node:test';
 import { inspectBugReportFile, isPlainTextBytes, scrubBugReportLog } from './bugReportAttachmentPolicy';
 
@@ -43,4 +45,27 @@ test('reviewed log copy strips secrets, authorization, cookies, keys, storage an
 // Verify entire multi-line local storage JSON dumps are replaced with a single redaction placeholder
 test('multiline storage dumps are excluded in full, including unlabeled secrets on following lines', () => {
   assert.equal(scrubBugReportLog('AsyncStorage dump\n{\n"unlabeled": "sensitive-storage-value"\n}'), '[REDACTED STORAGE DUMP]');
+});
+
+// Verify signed-out bug-report attachment & submit taps show the compact Light/Dark Phone/Tablet Login popup
+test('BugReportScreen shows a compact light/dark responsive Login popup on signed-out media/file upload or submit', () => {
+  const screenSource = readFileSync(resolve(process.cwd(), 'src/features/settings/BugReportScreen.tsx'), 'utf8');
+  const stylesSource = readFileSync(resolve(process.cwd(), 'src/features/settings/BugReportScreen.styles.ts'), 'utf8');
+
+  // Signed-out users keep media/file rows tappable and trigger the compact Login Required popup.
+  assert.match(screenSource, /const isSignedOut = sessionScope === 'signed-out' \|\| optionsFailure\?\.kind === 'unauthorized';/);
+  assert.match(screenSource, /const attachDisabled =\s*!isSignedOut/);
+  assert.match(screenSource, /const chooseMedia = async \(\) => \{\s*if \(sessionScope === 'signed-out' \|\| optionsFailure\?\.kind === 'unauthorized'\) \{\s*openLoginPrompt\(\);\s*return;\s*\}/);
+  assert.match(screenSource, /const chooseFiles = async \(\) => \{\s*if \(sessionScope === 'signed-out' \|\| optionsFailure\?\.kind === 'unauthorized'\) \{\s*openLoginPrompt\(\);\s*return;\s*\}/);
+  assert.match(screenSource, /testID="bug-report-login-popup"/);
+  assert.match(screenSource, /Please log in to attach screenshots or videos and send a bug report\./);
+
+  // iOS nested-Modal safety (`inModal ? <View> : <Modal>`) and Android Back dismiss support.
+  assert.match(screenSource, /if \(loginPromptOpenRef\.current\) \{\s*setLoginPromptVisible\(false\);\s*return true;\s*\}/);
+  assert.match(screenSource, /\{\!\!loginPromptCard && active \? \(\s*inModal \?/);
+
+  // Responsive card maxWidth + Light & Dark surface palettes + safe-area insets for phones & tablets.
+  assert.match(stylesSource, /loginModalCard:\s*\{[\s\S]*maxWidth:\s*340/);
+  assert.match(stylesSource, /backgroundColor:\s*dark \? '#1C1E24' : '#FFFFFF'/);
+  assert.match(stylesSource, /backgroundColor:\s*dark \? 'rgba\(0, 0, 0, 0\.56\)' : 'rgba\(15, 23, 42, 0\.40\)'/);
 });

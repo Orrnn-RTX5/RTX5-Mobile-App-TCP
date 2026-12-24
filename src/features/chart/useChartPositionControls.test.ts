@@ -92,7 +92,11 @@ function harness() {
     '../trade/closePositionFlow':{closePositionConfirmed:async(row:any)=>{closed.push(row.id); await closeWork();}},
     '../trade/tradePositionActionHostController':{showTradePositionAction:(...args:unknown[])=>{modified.push(args);return 1;},hideTradePositionActionHost:()=>{}},
     '../trade/tradeBackendCapabilities':{getActiveSltpUnavailableMessage:()=> 'This broker has not enabled position modifications.',isExistingPositionModifyBackendLocked:()=>locked},
-    '../../market/quoteIntegrity':{resolveSessionQuoteActionAvailability:(quote:any)=>({allowed:!quote.stale,bid:quote.bid,ask:quote.ask}),quoteActionBlockMessage:()=> 'Fresh quotes required'},
+    '../../market/quoteIntegrity':{
+      resolveSessionQuoteActionAvailability:(quote:any)=>({allowed:!quote.stale,bid:quote.bid,ask:quote.ask}),
+      resolveClosePositionQuoteAvailability:(quote:any)=>({allowed:Boolean(quote && Number.isFinite(quote.bid) && Number.isFinite(quote.ask)),bid:quote?.bid,ask:quote?.ask}),
+      quoteActionBlockMessage:()=> 'Fresh quotes required',
+    },
     './chartTradeActions':{buildChartMarketOrderPayload}, './chartPositionControls':controls,
     '../trade/livePositionMetrics':{formatLivePositionPnl},
     '../trade/modifyPositionCoordinator':{getModifyPositionTicketState:()=>({mutationInFlight:false,phase:'idle'}),subscribeModifyPositionTicket:()=>()=>{}},

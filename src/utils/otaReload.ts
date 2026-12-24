@@ -44,6 +44,9 @@ let sharedReloadPending: Promise<void> | null = null;
 // The one in-flight shared native update-check promise, or null when idle.
 let sharedCheckPending: Promise<unknown> | null = null;
 
+// The one in-flight shared native update-fetch promise, or null when idle.
+let sharedFetchPending: Promise<unknown> | null = null;
+
 /**
  * Runs a native OTA reload through the shared single-flight lock. Concurrent
  * callers from any OTA subsystem (launch hook, error boundary, crash
@@ -75,15 +78,35 @@ export function runSharedOtaCheck<T>(check: () => Promise<T>): Promise<T> {
   return sharedCheckPending as Promise<T>;
 }
 
+/**
+ * Runs a native OTA bundle fetch through the shared single-flight lock so the
+ * launch update controller, error boundary, and crash recovery never fire
+ * duplicate concurrent `Updates.fetchUpdateAsync()` downloads.
+ */
+export function runSharedOtaFetch<T>(fetchFn: () => Promise<T>): Promise<T> {
+  if (!sharedFetchPending) {
+    sharedFetchPending = Promise.resolve().then(fetchFn).finally(() => {
+      sharedFetchPending = null;
+    });
+  }
+  return sharedFetchPending as Promise<T>;
+}
+
+/** Returns true while a shared native OTA fetch is in flight. */
+export function isSharedOtaFetchInFlight(): boolean {
+  return sharedFetchPending !== null;
+}
+
 /** Returns true while a shared native OTA reload is in flight. */
 export function isSharedOtaReloadInFlight(): boolean {
   return sharedReloadPending !== null;
 }
 
-/** Clears both shared coordinators. Test-only helper for deterministic unit tests. */
+/** Clears all shared coordinators. Test-only helper for deterministic unit tests. */
 export function __resetSharedOtaCoordinatorsForTests(): void {
   sharedReloadPending = null;
   sharedCheckPending = null;
+  sharedFetchPending = null;
 }
 
 // ----------------------------------------------------------------------------

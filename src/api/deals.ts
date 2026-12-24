@@ -272,6 +272,12 @@ export const fetchAccountDealHistory = async (
       ? Math.max(1, Math.min(ACCOUNT_DEALS_PAGE_SIZE, Math.floor(options.initialPageSize)))
       : ACCOUNT_DEALS_PAGE_SIZE;
   const useTicketDedup = firstPageLimit < ACCOUNT_DEALS_PAGE_SIZE;
+  // When page 0 is a small fast-paint primer (e.g. 60 rows), do not let that primer consume
+  // one of the full 1,000-row page slots (which would otherwise truncate 10,000-deal / 5,000-trade
+  // accounts at 9,060 deals).
+  const effectiveMaxPages = useTicketDedup && options.maxPages === undefined
+    ? maxPages + 1
+    : maxPages;
   const deals: Deal[] = [];
   const seenSignatures = new Set<string>();
   const seenTickets = useTicketDedup ? new Set<number>() : null;
@@ -287,8 +293,8 @@ export const fetchAccountDealHistory = async (
     fullFetchedAt: Date.now(),
   });
 
-  // Walk pages sequentially up to `maxPages`
-  for (let page = 0; page < maxPages; page += 1) {
+  // Walk pages sequentially up to `effectiveMaxPages`
+  for (let page = 0; page < effectiveMaxPages; page += 1) {
     // Halt immediately before launching another loopback page during iOS
     // inactive/background suspension or OTA reload quiesce (`RTX5-MOBILE-3`).
     if (isTimedFetchOtaReloadQuiesced()) {

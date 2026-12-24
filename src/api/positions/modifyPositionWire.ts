@@ -505,16 +505,16 @@ const parseEcho = (
     (currentPresent && (
       typeof current !== 'number' ||
       !Number.isFinite(current) ||
-      current !== submitted
+      Math.abs(current - submitted) > 1e-9
     )) ||
-    // 2) Canonical name is present, but is not a finite number equal to `submitted`;
+    // 2) Canonical name is present, but is not a finite number matching `submitted`;
     (canonicalPresent && (
       typeof canonical !== 'number' ||
       !Number.isFinite(canonical) ||
-      canonical !== submitted
+      Math.abs(canonical - submitted) > 1e-9
     )) ||
     // 3) Both names are present, but hold different values from each other.
-    (currentPresent && canonicalPresent && current !== canonical)
+    (currentPresent && canonicalPresent && typeof current === 'number' && typeof canonical === 'number' && Math.abs(current - canonical) > 1e-9)
   ) {
     // Throw an ambiguous-outcome error when the echoed price does not match `submitted`.
     throw new AmbiguousModifyPositionOutcomeError(

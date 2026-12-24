@@ -272,6 +272,18 @@ export function ChartSettingsScreen({
     [setChartDisplaySetting, setChartShowOnChartItem],
   );
 
+  const handleToggleChartAutoScale = useCallback(
+    (enabled: boolean) => {
+      setChartAutoScaleEnabled(enabled);
+      // Turning Auto-scale ON symmetrically locks manual vertical panning so both switches
+      // never stay ON together and re-enabling Vertical movement takes a single tap.
+      if (enabled && !chartVerticalScrollingLocked) {
+        setChartVerticalScrollingLocked(true);
+      }
+    },
+    [chartVerticalScrollingLocked, setChartAutoScaleEnabled, setChartVerticalScrollingLocked],
+  );
+
   /**
    * Toggles whether the user can scroll the chart freely along the vertical price axis.
    */
@@ -429,7 +441,7 @@ export function ChartSettingsScreen({
               iconName="resize-outline"
               enabled={chartAutoScaleEnabled}
               isDark={isDark}
-              onValueChange={setChartAutoScaleEnabled}
+              onValueChange={handleToggleChartAutoScale}
               styles={styles}
               latencyLabel="chartSettings.autoScale"
             />

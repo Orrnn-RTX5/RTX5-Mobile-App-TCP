@@ -249,7 +249,7 @@ export const gannFanEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
       this._geometry = {
         p1: { x: resolveCoordinateFromTime(this._source.chart, series, this._source._p1.time), y: series.priceToCoordinate(this._source._p1.price) },
         p2: { x: resolveCoordinateFromTime(this._source.chart, series, this._source._p2.time), y: series.priceToCoordinate(this._source._p2.price) },
-        rays: this._source._geometry ? this._source._geometry.rays : null
+        rays: null
       };
       this._source._geometry = this._geometry;
     };

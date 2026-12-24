@@ -30,6 +30,26 @@ let generation = 0;
 // Count of currently active protected position mutations.
 let activeProtectedMutations = 0;
 
+// Listeners notified whenever protected mutations start or finish (used by OTA safety gate).
+const protectedMutationListeners = new Set<() => void>();
+const notifyProtectedMutationListeners = (): void => {
+  protectedMutationListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // Listener errors must never disrupt trade mutation barrier release.
+    }
+  });
+};
+
+/** Subscribes to transitions in active protected position mutations. */
+export const subscribeProtectedPositionsMutation = (listener: () => void): (() => void) => {
+  protectedMutationListeners.add(listener);
+  return () => {
+    protectedMutationListeners.delete(listener);
+  };
+};
+
 /** A confirmed structural socket update supersedes earlier in-flight REST reads. */
 export const invalidatePendingPositionsReads = (): void => { generation += 1; };
 
@@ -41,6 +61,7 @@ export const beginProtectedPositionsMutation = (): (() => void) => {
   // Bump generation on start so reads started before this mutation cannot commit.
   generation += 1;
   activeProtectedMutations += 1;
+  notifyProtectedMutationListeners();
   let released = false;
 
   // Return an idempotent release function that closes this mutation scope and bumps generation again.
@@ -49,6 +70,7 @@ export const beginProtectedPositionsMutation = (): (() => void) => {
     released = true;
     activeProtectedMutations = Math.max(0, activeProtectedMutations - 1);
     generation += 1;
+    notifyProtectedMutationListeners();
   };
 };
 

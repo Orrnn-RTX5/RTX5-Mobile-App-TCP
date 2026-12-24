@@ -102,14 +102,17 @@ function ensureAdbReverse({ stdio = 'ignore', timeout = 3000 } = {}) {
 }
 
 // Step 3: Set up USB port forwarding and start the on-phone native TCP bridge when a USB phone is in use.
+let deviceBridgeActive = false;
 if (adbAvailable && (usbDeviceAvailable || connection.hostType === 'localhost' || reuseOnly)) {
   // USB can need a moment to reconnect. Do not switch to an unreachable LAN
   // address just because the first forwarding command timed out.
   reverseSucceeded = ensureAdbReverse({ stdio: 'inherit', timeout: 10000 });
-  if (usbDeviceAvailable) ensureDeviceTcpBridge({ adbCommand, projectRoot, state, env });
+  if (usbDeviceAvailable) deviceBridgeActive = ensureDeviceTcpBridge({ adbCommand, projectRoot, state, env });
   if (!reverseSucceeded) {
     reverseSucceeded = ensureAdbReverse({ stdio: 'inherit', timeout: 10000 });
-    if (usbDeviceAvailable) ensureDeviceTcpBridge({ adbCommand, projectRoot, state, env });
+    if (usbDeviceAvailable && !deviceBridgeActive) {
+      deviceBridgeActive = ensureDeviceTcpBridge({ adbCommand, projectRoot, state, env });
+    }
   }
 
   if (!reverseSucceeded) {
@@ -119,8 +122,16 @@ if (adbAvailable && (usbDeviceAvailable || connection.hostType === 'localhost' |
   }
 }
 
-// Step 4: Ensure the laptop-side TCP bridge is up so iPhones and Wi-Fi/Tunnel phones can proxy broker TCP traffic.
-ensureHostTcpBridge({ projectRoot, env, adbCommand, usbDeviceAvailable });
+// Step 4: Ensure the laptop-side TCP bridge is up so iPhones and Wi-Fi/Tunnel/USB Expo Go phones can proxy broker TCP traffic.
+const hostBridgeActive = ensureHostTcpBridge({ projectRoot, env, adbCommand, usbDeviceAvailable });
+
+// If the on-phone bridge failed to start (e.g. Android 14 SELinux / missing d8) while the
+// laptop host bridge is healthy, reverse ports 18404 & 18414 over USB so direct loopback
+// requests from Expo Go reach the host bridge without "Unable to load market quotes".
+if (adbAvailable && usbDeviceAvailable && !deviceBridgeActive && hostBridgeActive) {
+  spawnSync(adbCommand, ['reverse', 'tcp:18404', 'tcp:18404'], { cwd: projectRoot, env, stdio: 'ignore', timeout: 4000 });
+  spawnSync(adbCommand, ['reverse', 'tcp:18414', 'tcp:18414'], { cwd: projectRoot, env, stdio: 'ignore', timeout: 4000 });
+}
 
 // Step 5: Assemble the final argument list to pass to Expo's CLI.
 const hostArg = connection.hostArg;

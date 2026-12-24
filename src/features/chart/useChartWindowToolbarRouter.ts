@@ -20,6 +20,7 @@ export const CHART_WINDOW_TOOLBAR_ACTIONS = [
   'crosshair',
   'timeframe',
   'replay',
+  'pending',
   'sltp',
   'oneClick',
   'drawings',

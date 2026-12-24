@@ -304,6 +304,9 @@ const TradeIosMetricRow = memo(function TradeIosMetricRow({
   );
 });
 
+const BAND_MENU_HIT_SLOP = { top: 14, bottom: 14, left: 16, right: 16 } as const;
+const BAND_MENU_PRESS_RETENTION = { top: 28, bottom: 28, left: 28, right: 28 } as const;
+
 // Memoized Positions/Orders section band so live Equity/Free Margin ticks never re-render the
 // switcher tabs or bulk action button.
 const TradeIosPositionsBand = memo(function TradeIosPositionsBand({
@@ -370,8 +373,8 @@ const TradeIosPositionsBand = memo(function TradeIosPositionsBand({
         <Text style={[styles.bandTitle, { color: T.text }]}>{t('Positions')}</Text>
       )}
 
-      {/* "..." opens the bulk menu (close all, close losing, ...). It fires on release, so
-          starting a scroll on the band still scrolls the list. */}
+      {/* "..." opens the bulk menu (close all, close losing, ...). Fires on press-in with a generous
+          hitSlop/retention area so iOS FlatList touch-cancelling on small finger wobble never drops taps. */}
       <FastPressable
         latencyLabel="trade.bulk.open"
         accessibilityRole="button"
@@ -379,9 +382,11 @@ const TradeIosPositionsBand = memo(function TradeIosPositionsBand({
         disabled={bulkDisabled}
         accessibilityState={{ disabled: bulkDisabled }}
         onPress={onBulkPress}
+        activateOnPressIn
         activateOnTouchStart={false}
         unstable_pressDelay={0}
-        hitSlop={10}
+        hitSlop={BAND_MENU_HIT_SLOP}
+        pressRetentionOffset={BAND_MENU_PRESS_RETENTION}
         style={[styles.bandMenuButton, bulkDisabled && styles.bandMenuButtonDisabled]}
       >
         <Ionicons name="ellipsis-horizontal" size={20} color={T.textMuted} />
@@ -550,10 +555,10 @@ const styles = StyleSheet.create({
   },
 
   bandMenuButton: {
-    minWidth: 36,
-    minHeight: 30,
+    minWidth: 44,
+    minHeight: 34,
     paddingVertical: 4,
-    paddingHorizontal: 6,
+    paddingHorizontal: 8,
     borderRadius: 8,
     overflow: 'hidden',
     alignItems: 'center',

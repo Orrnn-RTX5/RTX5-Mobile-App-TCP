@@ -128,25 +128,10 @@ const CLOSE_SCREEN_ALL_INVALIDATION_KEYS = [
   ...CLOSE_SCREEN_FAST_INVALIDATION_KEYS,
   ...CLOSE_SCREEN_HISTORY_INVALIDATION_KEYS,
 ] as const;
-const CLOSE_TIMEOUT_BROKER_VERIFY_MS = 4_000;
+import { isPendingCloseError } from './bulkClose';
 
-const isAmbiguousCloseTimeoutError = (error: unknown): boolean => {
-  if (!error || typeof error !== 'object') return false;
-  const record = error as {
-    name?: unknown;
-    isTimeout?: unknown;
-    status?: unknown;
-    statusCode?: unknown;
-    message?: unknown;
-    response?: { status?: unknown };
-  };
-  if (record.isTimeout === true || record.name === 'TimeoutError') return true;
-  if (record.status === 504 || record.statusCode === 504 || record.response?.status === 504) {
-    return true;
-  }
-  const message = typeof record.message === 'string' ? record.message : '';
-  return /timed out|timeout|gateway timeout|\b504\b/i.test(message);
-};
+const CLOSE_TIMEOUT_BROKER_VERIFY_MS = 4_000;
+const isAmbiguousCloseTimeoutError = (error: unknown): boolean => isPendingCloseError(error);
 
 async function verifyCloseTicketAlreadyClosedOnBroker(
   accountLogin: string | null | undefined,

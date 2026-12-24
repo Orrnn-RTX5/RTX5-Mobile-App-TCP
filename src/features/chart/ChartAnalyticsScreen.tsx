@@ -497,9 +497,13 @@ export function ChartAnalyticsScreen() {
     };
   }, [currentSymbol, isScreenFocused]);
 
-  // Opens or closes a card with a smooth size animation.
+  // Opens or closes a card with a smooth size animation on iOS; skip global
+  // LayoutAnimation on Android Fabric to avoid SurfaceMountingManager child-index
+  // desyncs (`RTX5-MOBILE-Y` / `RTX5-MOBILE-2R`).
   const toggleSection = useCallback((setter: React.Dispatch<React.SetStateAction<boolean>>) => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    if (Platform.OS === 'ios') {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    }
     setter(prev => !prev);
   }, []);
 

@@ -18,7 +18,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 // Import the lot-size validation helper under test.
-import { isValidTradeVolume } from './tradeVolume';
+import { isValidTradeVolume, sanitizeTradeVolumeDraft } from './tradeVolume';
 
 // Standard MT5-style symbol volume constraints (min 0.01 lot, max 100 lots, step 0.01 lot).
 const BOUNDS = { minVolume: 0.01, maxVolume: 100, stepVolume: 0.01 };
@@ -81,4 +81,14 @@ test('isValidTradeVolume tolerates floating-point step math', () => {
 
   // `(0.29 - 0.01) / 0.01 = 28.000000000000004` in IEEE-754 float math must still read as valid.
   assert.equal(isValidTradeVolume(0.29, BOUNDS), true);
+});
+
+// Verify live numeric keypad sanitization normalizes locale commas without creating 10x lot typos.
+test('sanitizeTradeVolumeDraft normalizes decimal commas and collapses duplicate dots', () => {
+  assert.equal(sanitizeTradeVolumeDraft('0,5'), '0.5');
+  assert.equal(sanitizeTradeVolumeDraft('1,25'), '1.25');
+  assert.equal(sanitizeTradeVolumeDraft('0,5.2'), '0.52');
+  assert.equal(sanitizeTradeVolumeDraft('0.30'), '0.30');
+  assert.equal(sanitizeTradeVolumeDraft('abc1.50xyz'), '1.50');
+  assert.equal(sanitizeTradeVolumeDraft('.'), '.');
 });

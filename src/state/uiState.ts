@@ -41,6 +41,9 @@ type ActionSheetAction = {
   /** UI: If true, styles the current choice with the active brand color */
   selected?: boolean;
 
+  /** UI: When defined, renders an MT5-style trailing checkbox showing boolean on/off state */
+  checked?: boolean;
+
   /** UI: If true, renders text like a disabled row while keeping the action tappable */
   muted?: boolean;
 
@@ -112,6 +115,9 @@ export type ActionSheetConfig = {
 
   /** UI: Optional entry motion; MT5 slide keeps first-pixel response immediate while animating native values. */
   entryMotion?: 'instant' | 'mt5Slide' | 'standard';
+
+  /** UI: Optional MT5 slide timing profile (`'fast'` uses Frame-0 reveal on iOS and tighter glide durations). */
+  mt5SlideMotionProfile?: 'default' | 'fast';
 
   /** UI: Hide the retained host synchronously on close without changing the entry animation. */
   immediateHostHideOnClose?: boolean;

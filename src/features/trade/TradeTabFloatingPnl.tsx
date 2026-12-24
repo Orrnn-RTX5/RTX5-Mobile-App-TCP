@@ -177,7 +177,6 @@ export const TradeTabFloatingPnl = React.memo(({
   const floating = useContext(TradeTabFloatingPnlContext);
   const displayedFloatingRef = useRef<number | null>(floating);
   if (
-    Platform.OS !== 'ios' ||
     !hiddenLayer ||
     floating === null ||
     displayedFloatingRef.current === null
@@ -194,7 +193,7 @@ export const TradeTabFloatingPnl = React.memo(({
         maxFontSizeMultiplier={BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER}
         numberOfLines={1}
         ellipsizeMode="tail"
-        adjustsFontSizeToFit={Platform.OS !== 'ios' || fallbackLabel.length > 9}
+        adjustsFontSizeToFit={fallbackLabel.length > 9}
         minimumFontScale={0.72}
         style={[labelStyle, { color: fallbackColor }]}
       >
@@ -206,14 +205,14 @@ export const TradeTabFloatingPnl = React.memo(({
   const pnlText = fmt.pnlPrecise(effectiveFloating);
 
   // Otherwise render the live P/L formatted with tabular digits so numbers do not jitter horizontally.
-  // On iOS, skip `adjustsFontSizeToFit` for normal-length values to avoid CoreText
-  // binary-search layout passes on every tick inside the floating Liquid Glass tab bar.
+  // Skip `adjustsFontSizeToFit` for normal-length values on both iOS and Android to avoid
+  // CoreText / Android StaticLayout binary-search passes on every tick inside the bottom tab bar.
   return (
     <Text
       maxFontSizeMultiplier={BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER}
       numberOfLines={1}
       ellipsizeMode="tail"
-      adjustsFontSizeToFit={Platform.OS !== 'ios' || pnlText.length > 9}
+      adjustsFontSizeToFit={pnlText.length > 9}
       minimumFontScale={0.72}
       style={[
         labelStyle,

@@ -69,21 +69,28 @@ test('native drawing sync restores serialized drawings after chart ready epoch c
   );
 });
 
-// Checks that DRAWINGS_CHANGED messages sanitize records, guard against accidental empty wipes, and persist changed signatures
+// Checks that DRAWINGS_CHANGED messages sanitize records, guard against accidental empty wipes,
+// preserve drawings saved on other timeframes of the same symbol, and persist changed signatures.
 test('DRAWINGS_CHANGED sanitizes payload and persists only when signature changes', () => {
   assertSourceContains(
     source,
-    /msg\.type === 'DRAWINGS_CHANGED'[\s\S]*sanitizePersistedChartDrawings\(msg\.drawings\)[\s\S]*unexpectedEmptyWebViewPayload[\s\S]*return;[\s\S]*nextSignature !== nativeDrawingSignature[\s\S]*setChartDrawingRecordsForSymbol\(chartSymbol, nextDrawings\)/,
-    'drawing changes must be sanitized and persisted for the active chart symbol',
+    /msg\.type === 'DRAWINGS_CHANGED'[\s\S]*sanitizePersistedChartDrawings\(msg\.drawings\)[\s\S]*unexpectedEmptyWebViewPayload[\s\S]*return;[\s\S]*nextSignature !== nativeDrawingSignature[\s\S]*setChartDrawingRecordsForSymbol\(\s*chartSymbol,\s*\[\.\.\.preservedOtherTimeframes, \.\.\.nextDrawings\],/,
+    'drawing changes must be sanitized, preserve other timeframes, and persist for the active chart symbol',
   );
 });
 
-// Checks that lock-all, hide-all, and stay-in-drawing flags bridge only once WebView and canvas are ready
+// Checks that lock-all, hide-all, and stay-in-drawing flags bridge only once WebView and canvas are ready,
+// with hide-all isolated behind `lastBridgedChartHideAllRef` so unrelated toggles never wipe individual hidden drawings.
 test('drawing lock hide and sticky state are pushed after WebView chart is ready', () => {
   assertSourceContains(
     source,
-    /if \(!webViewReady \|\| !chartCanvasReady\) return[\s\S]*setDrawingsLocked\(\$\{chartLockAll\}\)[\s\S]*setDrawingsHidden\(\$\{chartHideAll\}\)[\s\S]*setStayInDrawingMode\(\$\{stickyDrawingMode\}\)/,
-    'drawing interaction flags must be bridged only after the chart exists',
+    /if \(!webViewReady \|\| !chartCanvasReady\) return;[\s\S]*setDrawingsLocked\(\$\{chartLockAll\}\)[\s\S]*setStayInDrawingMode\(\$\{stickyDrawingMode\}\)/,
+    'drawing lock and sticky interaction flags must be bridged only after the chart exists',
+  );
+  assertSourceContains(
+    source,
+    /if \(!webViewReady \|\| !chartCanvasReady\) return;[\s\S]*lastBridgedChartHideAllRef\.current[\s\S]*setDrawingsHidden\(\$\{chartHideAll\}\)/,
+    'drawing hide-all flag must be bridged cleanly on its own change edge after the chart exists',
   );
 });
 

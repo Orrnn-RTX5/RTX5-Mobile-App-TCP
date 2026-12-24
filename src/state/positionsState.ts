@@ -116,6 +116,22 @@ import {
 } from './storeBurstCoalescer';
 import { registerMemoryPressureListener } from '../utils/memoryPressure';
 
+// Lazy loader preserves isolated VM-sandbox memory tests that stub only core store deps.
+type SlTpMonitorModule = typeof import('../market/slTpTriggerReconcileMonitor');
+let cachedSlTpMonitorModule: SlTpMonitorModule | null = null;
+let attemptedSlTpMonitorLoad = false;
+const readSlTpMonitorModule = (): SlTpMonitorModule | null => {
+  if (attemptedSlTpMonitorLoad) return cachedSlTpMonitorModule;
+  attemptedSlTpMonitorLoad = true;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedSlTpMonitorModule = require('../market/slTpTriggerReconcileMonitor') as SlTpMonitorModule;
+    return cachedSlTpMonitorModule;
+  } catch {
+    return null;
+  }
+};
+
 // Optional execution details supplied when recording a newly closed position locally.
 export type ClosedPositionRecordDetails = Readonly<{
   // Final execution close price if reported by the close response.
@@ -414,6 +430,31 @@ const pendingPositionsRefreshLogins = new Set<string>();
 
 // Map of currently running `refreshPositions` promises keyed by normalized account login.
 const positionsRefreshInFlightByLogin = new Map<string, Promise<void>>();
+
+// Per-login set of SL/TP-crossed ticket IDs whose 60s `clientCreatedAt` retention
+// must be bypassed on the next authoritative `GET /positions/{login}` merge.
+const pendingBypassOptimisticPreserveIdsByLogin = new Map<string, Set<string>>();
+
+const queueSlTpCrossedOptimisticPreserveBypass = (
+  accountLogin: string,
+  ticketIds: readonly string[],
+): void => {
+  const normalizedLogin = String(accountLogin ?? '').trim();
+  if (!normalizedLogin || ticketIds.length === 0) return;
+  let bucket = pendingBypassOptimisticPreserveIdsByLogin.get(normalizedLogin);
+  if (!bucket) {
+    bucket = new Set<string>();
+    pendingBypassOptimisticPreserveIdsByLogin.set(normalizedLogin, bucket);
+  }
+  for (const rawId of ticketIds) {
+    const id = String(rawId ?? '').trim();
+    if (id) bucket.add(id);
+  }
+};
+
+// Tracks single-pass retry after a mutation-barrier race so an overlapped poll never
+// drops silently for 30s while still preventing unbounded retry loops.
+const barrierRetryQueuedByLogin = new Set<string>();
 
 // Helper that logs informational messages only when `EXPO_PUBLIC_DEBUG_POSITIONS_STATE` is enabled.
 const logPositionsStateDiagnostic = (...args: Parameters<typeof console.log>) => {
@@ -1078,6 +1119,20 @@ const installCoalescedPositionsSubscribe = (api: {
   subscribe: (listener: (state: PositionsState, prevState: PositionsState) => void) => () => void;
 }) => {
   getPositionsStateRef = api.getState;
+
+  // Keep the live-tick SL/TP monitor synchronized synchronously (before burst coalescing)
+  // whenever open positions or active login change.
+  let lastSyncedPositionsRef: PositionItem[] | null = null;
+  let lastSyncedLogin: string | null = null;
+  api.subscribe((state) => {
+    const login = state.lastFetchLogin ?? state.hydratedLogin ?? null;
+    if (state.positions !== lastSyncedPositionsRef || login !== lastSyncedLogin) {
+      lastSyncedPositionsRef = state.positions;
+      lastSyncedLogin = login;
+      readSlTpMonitorModule()?.syncSlTpMonitorWatchedPositions(state.positions, login);
+    }
+  });
+
   positionsBurstCoalescer = installBurstCoalescedSubscribe(api, {
     fallbackMs: 750,
     isDeferred: () => deferPositionsUiNotificationsDepth > 0,
@@ -1656,7 +1711,8 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
     }),
 
   // UI: Reconciles a single ticket's state (e.g. after Modify Position SL/TP PUT) without disturbing other open positions.
-  applyPositionReconciliation: (positionId, dto, accountLogin) =>
+  applyPositionReconciliation: (positionId, dto, accountLogin) => {
+    let removedTerminalPosition = false;
     set((state) => {
       const targetId = String(positionId).trim();
       if (!targetId) {
@@ -1683,6 +1739,9 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         resolveTradingLoginString();
 
       if (!dto || isTerminalPositionUpdate(dto)) {
+        // Tombstone confirmed-closed tickets so stale WS/REST batches cannot resurrect them.
+        markPositionOptimisticallyClosing(targetId);
+
         const hasPrimedSnapshot = Object.prototype.hasOwnProperty.call(
           state.positionSnapshots,
           targetId,
@@ -1701,6 +1760,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         );
 
         if (existingIndex >= 0) {
+          removedTerminalPosition = true;
           scheduleOpenPositionsCacheWrite(nextLogin, nextPositions);
           void invalidateCurrentSessionQueryRoots(appQueryClient, [
             'positionHistory',
@@ -1771,7 +1831,12 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         hydratedLogin: accountLogin ?? state.hydratedLogin,
         lastError: null,
       };
-    }),
+    });
+
+    if (removedTerminalPosition) {
+      flushPositionsSubscribersNow();
+    }
+  },
 
   // UI: Incrementally inserts, updates, or closes a single position from a live WebSocket event or optimistic trade.
   upsertPosition: (dto: any) => {
@@ -2061,7 +2126,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
     const existingInFlight = positionsRefreshInFlightByLogin.get(normalizedLogin);
     if (existingInFlight) {
       // Another refresh is already talking to the broker for this login. Wait for
-      // it, then run one more pass so post-trade / Trade-tab callers still sync
+      // it, then run one more pass so post-trade / SL-TP crossing callers still sync
       // after that in-flight response (which may have raced the broker commit).
       pendingPositionsRefreshLogins.add(normalizedLogin);
       await existingInFlight;
@@ -2227,10 +2292,16 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           // The shared Modify Position coordinator owns the authoritative read
           // while its PUT/reconciliation job is active. A poll that overlapped
           // that job must never commit later and roll the eligible snapshot
-          // backward.
+          // backward. Queue one follow-up pass once no protected mutation is in
+          // flight so an SL/TP hit right after modifying SL/TP is not stuck for 30s.
           set({ isLoading: false });
+          if (!hasProtectedPositionsMutation() && !barrierRetryQueuedByLogin.has(normalizedLogin)) {
+            barrierRetryQueuedByLogin.add(normalizedLogin);
+            pendingPositionsRefreshLogins.add(normalizedLogin);
+          }
           return;
         }
+        barrierRetryQueuedByLogin.delete(normalizedLogin);
 
         let positionsArray: Position[];
         if (Array.isArray(data)) {
@@ -2272,6 +2343,14 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           login,
         );
 
+        const bypassOptimisticPreserveIds =
+          pendingBypassOptimisticPreserveIdsByLogin.get(normalizedLogin);
+        if (bypassOptimisticPreserveIds) {
+          pendingBypassOptimisticPreserveIdsByLogin.delete(normalizedLogin);
+        }
+
+        let disappearedCount = 0;
+
         set((latestState) => {
           if (!isPositionsCacheScopeCurrent(cacheScope)) {
             return {};
@@ -2283,10 +2362,44 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
             ),
           );
 
-          const nextPositionIds = new Set(nextPositions.map((position) => String(position.id)));
+          const effectiveNextPositions =
+            bypassOptimisticPreserveIds && bypassOptimisticPreserveIds.size > 0
+              ? (() => {
+                  const serverLiveIds = new Set(
+                    positionsArray
+                      .filter((dto) => !isTerminalPositionUpdate(dto))
+                      .map(resolvePositionId)
+                      .filter((id): id is string => Boolean(id)),
+                  );
+                  return nextPositions.filter((position) => {
+                    const id = String(position.id);
+                    return !(bypassOptimisticPreserveIds.has(id) && !serverLiveIds.has(id));
+                  });
+                })()
+              : nextPositions;
+
+          const nextPositionIds = new Set(effectiveNextPositions.map((position) => String(position.id)));
           const disappearedOpenPositions = latestState.positions.filter(
             (position) => !nextPositionIds.has(String(position.id)),
           );
+          disappearedCount = disappearedOpenPositions.length;
+
+          if (disappearedOpenPositions.length > 0) {
+            if (bypassOptimisticPreserveIds && bypassOptimisticPreserveIds.size > 0) {
+              for (const position of disappearedOpenPositions) {
+                const posId = String(position.id);
+                if (bypassOptimisticPreserveIds.has(posId)) {
+                  markPositionOptimisticallyClosing(posId);
+                }
+              }
+            }
+            void invalidateCurrentSessionQueryRoots(appQueryClient, [
+              'positionHistory',
+              'accountDeals',
+              'deals',
+              'accountSummary',
+            ]);
+          }
 
           const synthesizedClosed = disappearedOpenPositions
             .map((position) => buildSynthesizedClosedPosition(position, normalizedLogin))
@@ -2295,11 +2408,11 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
             .map((closed) => buildSynthesizedClosedDeal(closed))
             .filter((item): item is Deal => item !== null);
 
-          scheduleOpenPositionsCacheWrite(normalizedLogin, nextPositions);
+          scheduleOpenPositionsCacheWrite(normalizedLogin, effectiveNextPositions);
 
           return {
-            positions: nextPositions,
-            knownOpenPositions: mergeKnownOpenPositions(removeIdsFromKnownOpenPositions(latestState.knownOpenPositions, new Set(disappearedOpenPositions.map((position) => String(position.id)))), nextPositions),
+            positions: effectiveNextPositions,
+            knownOpenPositions: mergeKnownOpenPositions(removeIdsFromKnownOpenPositions(latestState.knownOpenPositions, new Set(disappearedOpenPositions.map((position) => String(position.id)))), effectiveNextPositions),
             recentlyClosedPositions: upsertRecentlyClosedPositions(
               latestState.recentlyClosedPositions,
               synthesizedClosed,
@@ -2313,6 +2426,10 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
             lastError: null,
           };
         });
+
+        if (disappearedCount > 0) {
+          flushPositionsSubscribersNow();
+        }
       } catch (e) {
         if (!isPositionsCacheScopeCurrent(cacheScope)) {
           return;
@@ -2381,9 +2498,12 @@ export const resetPositionsSessionState = (): void => {
   latestOpenPositionsCacheSignatureByNamespace.clear();
   pendingPositionsRefreshLogins.clear();
   positionsRefreshInFlightByLogin.clear();
+  pendingBypassOptimisticPreserveIdsByLogin.clear();
+  barrierRetryQueuedByLogin.clear();
   positionsRateLimitUntilByNamespace.clear();
   optimisticCloseUntilByPositionId.clear();
   partialCloseVolumeGuardByPositionId.clear();
+  readSlTpMonitorModule()?.resetSlTpTriggerReconcileMonitor();
 
   // Reset the Zustand store back to its empty initial state.
   usePositionsState.setState({
@@ -2404,6 +2524,18 @@ subscribeActiveBrokerSession((event) => {
   if (event.type === 'transition') {
     resetPositionsSessionState();
   }
+});
+
+// Wire the live-tick SL/TP pinpoint crossing monitor to authoritative REST refresh.
+readSlTpMonitorModule()?.registerSlTpReconcileRuntime({
+  getAccountLogin: () => {
+    const state = usePositionsState.getState();
+    return state.lastFetchLogin ?? state.hydratedLogin ?? resolveTradingLoginString() ?? null;
+  },
+  refreshPositionsForCrossedTickets: (accountLogin, crossedTicketIds) => {
+    queueSlTpCrossedOptimisticPreserveBypass(accountLogin, crossedTicketIds);
+    return usePositionsState.getState().refreshPositions(accountLogin);
+  },
 });
 
 // Trim historical snapshots and locally synthesized closed-trade caches under OS memory pressure

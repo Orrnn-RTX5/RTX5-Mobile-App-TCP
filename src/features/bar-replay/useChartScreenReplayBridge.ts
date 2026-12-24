@@ -54,6 +54,8 @@ export interface UseChartScreenReplayBridgeParams {
   injectJavaScript: (script: string) => void;
   onSyncTimeframeAfterReplay: (timeframe: ReplayTimeframe) => void;
   onRefreshLiveHistory: () => void;
+  onReplayExited?: () => void;
+  availablePaneIds?: readonly string[];
   onUpdateReplayOhlc?: (candle: ReplayCandle | null) => void;
   hasActiveIndicators?: () => boolean;
   onSyncIndicatorOhlc?: (candles: readonly ReplayCandle[]) => void;
@@ -63,6 +65,7 @@ function buildOverlayGeometrySig(state: ReplayStoreState): string {
   return [
     state.simPositions.map((p) => `${p.id}:${p.volume}:${p.sl ?? ''}:${p.tp ?? ''}`).join('|'),
     state.simPendingOrders.map((o) => `${o.id}:${o.price}:${o.sl ?? ''}:${o.tp ?? ''}`).join('|'),
+    String(state.simClosedTrades.length),
   ].join('::');
 }
 
@@ -84,6 +87,8 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
     injectJavaScript,
     onSyncTimeframeAfterReplay,
     onRefreshLiveHistory,
+    onReplayExited,
+    availablePaneIds,
     onUpdateReplayOhlc,
     hasActiveIndicators,
     onSyncIndicatorOhlc,
@@ -123,6 +128,8 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
   chartCanvasReadyRef.current = chartCanvasReady;
   const onUpdateReplayOhlcRef = useRef(onUpdateReplayOhlc);
   onUpdateReplayOhlcRef.current = onUpdateReplayOhlc;
+  const onReplayExitedRef = useRef(onReplayExited);
+  onReplayExitedRef.current = onReplayExited;
 
   const panelIdRef = useRef(panelId);
   panelIdRef.current = panelId;
@@ -451,6 +458,7 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
         } else {
           onRefreshLiveHistory();
         }
+        onReplayExitedRef.current?.();
         return;
       }
 
@@ -584,6 +592,17 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
     }
   }, [isAuthenticated, panelId]);
 
+  // Split-pane safety: if the pane that owned an active Replay session is closed/removed,
+  // tear down Replay immediately so liveOrderGuard is never stranded active on an orphan pane.
+  useEffect(() => {
+    if (!availablePaneIds || availablePaneIds.length === 0) return;
+    const cur = useReplayStore.getState();
+    if (cur.status !== 'idle' && cur.activePanelId && !availablePaneIds.includes(cur.activePanelId)) {
+      cur.teardownForSessionChange();
+      useUIState.getState().setChartBarReplayActive(false);
+    }
+  }, [availablePaneIds]);
+
   // Unmount safety: always disengage Tier-1 live order kill-switch if ChartScreen unmounts
   // (decoupled from panelId switches via ref so split-screen switching preserves active sessions).
   useEffect(() => {
@@ -669,17 +688,13 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
       if (!isReplayActiveRef.current) return false;
       const normTf = normalizeReplayTimeframe(nextTimeframe);
       if (!normTf) return true;
-      void useReplayStore
-        .getState()
-        .switchTimeframe(normTf)
-        .then((ok) => {
-          if (ok) {
-            onSyncTimeframeAfterReplay(normTf);
-          }
-        });
+      // Keep mid-replay timeframe changes inside Bar Replay without mutating the live chart's
+      // dataContextSig mid-session (which would mismatch WebView lastInitDataContextSig and blank
+      // the chart on iOS). Exit cleanly restores the original live chart snapshot.
+      void useReplayStore.getState().switchTimeframe(normTf);
       return true;
     },
-    [onSyncTimeframeAfterReplay],
+    [],
   );
 
   /**

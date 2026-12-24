@@ -420,11 +420,14 @@ export class SimulatedReplayBroker {
 
     const spread = this.getSpreadPrice();
     const bid = this.roundPrice(bar.close);
+    const bidHigh = this.roundPrice(bar.high);
+    const bidLow = this.roundPrice(bar.low);
     const ask = this.roundPrice(bar.close + spread);
     const askOpen = this.roundPrice(bar.open + spread);
     const askHigh = this.roundPrice(bar.high + spread);
     const askLow = this.roundPrice(bar.low + spread);
     const timeSec = Math.floor(bar.time);
+    const pinpointEps = Math.max(this.getPointSize() * 1e-4, 1e-12);
 
     this.quote = {
       bid,
@@ -443,11 +446,11 @@ export class SimulatedReplayBroker {
       let tpHit = false;
 
       if (pos.side === 'BUY') {
-        slHit = pos.sl !== null && bar.low <= pos.sl;
-        tpHit = pos.tp !== null && bar.high >= pos.tp;
+        slHit = pos.sl !== null && bidLow <= pos.sl + pinpointEps;
+        tpHit = pos.tp !== null && bidHigh >= pos.tp - pinpointEps;
       } else {
-        slHit = pos.sl !== null && askHigh >= pos.sl;
-        tpHit = pos.tp !== null && askLow <= pos.tp;
+        slHit = pos.sl !== null && askHigh >= pos.sl - pinpointEps;
+        tpHit = pos.tp !== null && askLow <= pos.tp + pinpointEps;
       }
 
       // Conservative tie-break: SL ALWAYS wins if both hit in the same bar.
@@ -772,6 +775,21 @@ export class SimulatedReplayBroker {
     const nextPrice = params.price !== undefined ? this.roundPrice(params.price) : order.price;
     if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
       throw new Error('Pending order price must be positive');
+    }
+
+    if (params.price !== undefined && this.quote) {
+      if (order.type === 'BUY_LIMIT' && nextPrice >= this.quote.ask) {
+        throw new Error('BUY LIMIT price must be below current Ask');
+      }
+      if (order.type === 'SELL_LIMIT' && nextPrice <= this.quote.bid) {
+        throw new Error('SELL LIMIT price must be above current Bid');
+      }
+      if (order.type === 'BUY_STOP' && nextPrice <= this.quote.ask) {
+        throw new Error('BUY STOP price must be above current Ask');
+      }
+      if (order.type === 'SELL_STOP' && nextPrice >= this.quote.bid) {
+        throw new Error('SELL STOP price must be below current Bid');
+      }
     }
 
     const nextSl = params.sl !== undefined ? params.sl : order.sl;

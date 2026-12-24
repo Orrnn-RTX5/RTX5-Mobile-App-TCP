@@ -384,6 +384,7 @@ const NO_HEADER_NONE_ANIM_SCREEN_OPTIONS =
       headerShown: false,
       animation: 'default',
       presentation: 'containedTransparentModal',
+      freezeOnBlur: false,
     } as const);
 
 /**
@@ -462,6 +463,7 @@ function ThemedNavigatorShell() {
     // Allow native left-edge swipe-back on iOS; Android uses system Back gesture / hardware Back natively.
     gestureEnabled: isIosNativeStack,
     fullScreenGestureEnabled: false,
+    freezeOnBlur: false,
 
     // Paint the route background using the current theme background color.
     contentStyle: { backgroundColor: T.bg },
@@ -526,57 +528,61 @@ function ThemedNavigatorShell() {
     contentStyle: { backgroundColor: T.bg },
   } as const), [T.bg, isIosNativeStack]);
 
-  // Memoized screen options for sidebar detail routes that render their own full custom headers.
-  const memoizedSidebarDetailScreenOptions = useMemo(() => {
-    const sidebarDetailScreenOptions = {
-      // Hide the Stack's default header bar.
-      headerShown: false,
-      ...(isIosNativeStack
-        ? {
-          animation: 'ios_from_right' as const,
+  // Route-aware screen options for sidebar detail routes that render their own full custom headers.
+  // - Opened from Sidebar (`params.source === 'sidebar'`): MT5-matched instant underlying swap
+  //   (`animation: 'none'`) with an opaque theme surface on both Android and iOS so ONLY the
+  //   drawer glides out left (eliminating Android's translucent cross-fade double-exposure
+  //   ghosting and iOS's competing right-to-left push slide).
+  // - Opened from Settings (`source !== 'sidebar'`): platform-native transitions (`ios_from_right`
+  //   on iOS, `default` ScreenStackFragment on Android) keeping `(tabs)` and Chart WebView warm.
+  const sidebarDetailScreenOptions = useCallback(
+    ({ route }: { route?: { params?: Readonly<object> } }) => {
+      const fromSidebar = (route?.params as { source?: string } | undefined)?.source === 'sidebar';
+      if (isIosNativeStack) {
+        return {
+          headerShown: false,
+          animation: fromSidebar ? ('none' as const) : ('ios_from_right' as const),
           presentation: 'card' as const,
           gestureEnabled: true,
           fullScreenGestureEnabled: false,
-        }
-        : {
-          // Match History Filter (`historyFilterSheetOptions`) on Android: native ScreenStackFragment
-          // `default` open/close transition with `containedTransparentModal` and an opaque theme surface
-          // so Settings & Sidebar detail screens glide smoothly while `(tabs)` and the warm Chart WebView
-          // stay attached underneath.
-          animation: 'default' as const,
-          presentation: 'containedTransparentModal' as const,
-          gestureEnabled: false,
           contentStyle: { backgroundColor: T.bg },
-        }),
-    } as const;
-    return sidebarDetailScreenOptions;
-  }, [T.bg, isIosNativeStack]);
-  const sidebarDetailScreenOptions = memoizedSidebarDetailScreenOptions;
+        } as const;
+      }
+      return {
+        headerShown: false,
+        animation: fromSidebar ? ('none' as const) : ('default' as const),
+        presentation: 'containedTransparentModal' as const,
+        gestureEnabled: false,
+        contentStyle: { backgroundColor: T.bg },
+      } as const;
+    },
+    [T.bg, isIosNativeStack],
+  );
 
-  // Memoized screen options for sidebar routes (like Accounts) that DO use the Stack's built-in header bar.
-  const memoizedSidebarHeaderScreenOptions = useMemo(() => {
-    const sidebarHeaderScreenOptions = {
-      ...(isIosNativeStack
-        ? {
-          animation: 'ios_from_right' as const,
+  // Route-aware screen options for sidebar routes (like Accounts) that can open from Sidebar
+  // (`source: 'sidebar'` -> MT5-matched `animation: 'none'` underneath the closing drawer) or
+  // from Settings (`ios_from_right` on iOS / `default` on Android).
+  const sidebarHeaderScreenOptions = useCallback(
+    ({ route }: { route?: { params?: Readonly<object> } }) => {
+      const fromSidebar = (route?.params as { source?: string } | undefined)?.source === 'sidebar';
+      if (isIosNativeStack) {
+        return {
+          animation: fromSidebar ? ('none' as const) : ('ios_from_right' as const),
           presentation: 'card' as const,
           gestureEnabled: true,
           fullScreenGestureEnabled: false,
-        }
-        : {
-          // Match History Filter (`historyFilterSheetOptions`) on Android: native ScreenStackFragment
-          // `default` open/close transition with `containedTransparentModal` and an opaque theme surface
-          // so opening Accounts (`>`) glides smoothly while `(tabs)` and the warm Chart WebView stay
-          // attached underneath.
-          animation: 'default' as const,
-          presentation: 'containedTransparentModal' as const,
-          gestureEnabled: false,
           contentStyle: { backgroundColor: T.bg },
-        }),
-    } as const;
-    return sidebarHeaderScreenOptions;
-  }, [T.bg, isIosNativeStack]);
-  const sidebarHeaderScreenOptions = memoizedSidebarHeaderScreenOptions;
+        } as const;
+      }
+      return {
+        animation: fromSidebar ? ('none' as const) : ('default' as const),
+        presentation: 'containedTransparentModal' as const,
+        gestureEnabled: false,
+        contentStyle: { backgroundColor: T.bg },
+      } as const;
+    },
+    [T.bg, isIosNativeStack],
+  );
 
   // Store the current theme background color used by broker and login/registration flows.
   const brokerFlowBackground = T.bg;
@@ -634,10 +640,14 @@ function ThemedNavigatorShell() {
   // Memoized title option for the Chart Colors customization screen.
   const colorsScreenOptions = useMemo(() => ({ title: t('Colors') }), [t]);
 
-  // Memoized options for the Accounts management screen (headerShown: false upfront so native
+  // Route-aware options for the Accounts management screen (headerShown: false upfront so native
   // Stack never creates-then-destroys a duplicate header before AccountsScreen's custom bar mounts).
-  const accountsScreenOptions = useMemo(
-    () => ({ title: t('Accounts'), headerShown: false, ...sidebarHeaderScreenOptions }),
+  const accountsScreenOptions = useCallback(
+    (props: { route?: { params?: Readonly<object> } }) => ({
+      title: t('Accounts'),
+      headerShown: false,
+      ...sidebarHeaderScreenOptions(props),
+    }),
     [sidebarHeaderScreenOptions, t],
   );
 
@@ -919,6 +929,12 @@ function StartupFirstScreenReveal() {
   const pathname = usePathname();
   const firstScreenCommitted = pathname !== '/';
 
+  // Keep the OTA safety gate aware of the active route so order tickets, auth screens, and
+  // sensitive forms are never interrupted by an update popup.
+  useEffect(() => {
+    setOtaActiveRoutePathname(pathname);
+  }, [pathname]);
+
   // Ref ensuring we only trigger the boot-logo reveal once per app launch.
   const revealedRef = useRef(false);
 
@@ -1185,6 +1201,7 @@ import { flushTerminalJournalStorage } from '../src/state/terminalJournalState';
 
 // Import hook that checks for over-the-air (OTA) app updates on launch and prepares update modal props.
 import { useOtaUpdateOnLaunch } from '../src/utils/otaUpdates';
+import { setOtaActiveRoutePathname } from '../src/utils/otaSafetyGate';
 
 // Import helper that loads saved candlestick chart history from disk into memory so the first Chart tab open is fast.
 import { hydratePersistedCandleCache } from '../src/domain/candles/state/persistedCandleCache';

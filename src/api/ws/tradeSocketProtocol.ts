@@ -449,6 +449,8 @@ const POSITION_EVENT_KINDS: Readonly<Record<string, PositionEventKind>> = Object
   'close': 'closed',
   'sl.hit': 'closed',
   'tp.hit': 'closed',
+  'sl.triggered': 'closed',
+  'tp.triggered': 'closed',
   'stop.out': 'closed',
 
   // Multiple positions closed in one bulk operation (Close All / Profit / Loss / Symbol).
@@ -478,6 +480,8 @@ const HISTORY_CHANGING_EVENTS = new Set([
   'close',
   'sl.hit',
   'tp.hit',
+  'sl.triggered',
+  'tp.triggered',
   'stop.out',
   'positions.bulk.closed',
   'bulk.closed',

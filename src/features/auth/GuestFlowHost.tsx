@@ -711,6 +711,19 @@ export function GuestFlowHost() {
       let didNavigate = false;
 
       // 2) Commit the authenticated broker session into app state and kick off hydration.
+      const sessionRawGroup = session.rawGroup;
+      const committedAccountType =
+        session.accountType && session.accountType !== 'unknown'
+          ? session.accountType
+          : operation.state.form === 'demo'
+            ? 'demo'
+            : 'unknown';
+      const committedAccountEnvironmentSource =
+        session.accountType && session.accountType !== 'unknown'
+          ? (session.accountEnvironmentSource ?? 'unknown')
+          : operation.state.form === 'demo'
+            ? 'demo-registration'
+            : 'unknown';
       const capture = await commitBrokerSession({
         verifiedContext: selected,
         session: { ...selected.endpoints, accountLogin: session.accountLogin, investor: session.investor },
@@ -718,8 +731,8 @@ export function GuestFlowHost() {
         account: {
           name: String(session.metadata.name || name.trim() || 'Trader'),
           serverName: String(session.metadata.server || selected.name),
-          accountType: operation.state.form === 'demo' ? 'demo' : 'unknown',
-          accountEnvironmentSource: operation.state.form === 'demo' ? 'demo-registration' : 'unknown',
+          accountType: committedAccountType,
+          accountEnvironmentSource: committedAccountEnvironmentSource,
         },
         isCurrent: () => isAuthAttemptCurrent(attempt),
         onActivated: active => {
@@ -743,8 +756,9 @@ export function GuestFlowHost() {
               server: String(session.metadata.server || selected.name || selected.brokerId),
               serverUrl: savedServerUrl,
               logoUrl: savedPresentation.logoUrl,
-              accountType: operation.state.form === 'demo' ? 'demo' : 'unknown',
-              accountEnvironmentSource: operation.state.form === 'demo' ? 'demo-registration' : 'unknown',
+              accountType: committedAccountType,
+              accountEnvironmentSource: committedAccountEnvironmentSource,
+              ...(sessionRawGroup ? { rawGroup: sessionRawGroup } : {}),
               lastUsedAt: Date.now(),
               hasCredentials: shouldSavePassword,
             });

@@ -97,8 +97,9 @@ export const fibZoneEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
   /**
    * Helper function: calculateFibPrice.
    */
-  function calculateFibPrice(anchorA, anchorB, levelValue) {
-    return anchorA.price + ((anchorB.price - anchorA.price) * levelValue);
+  function calculateFibPrice(anchorA, anchorB, levelValue, reverse) {
+    var effectiveLevel = reverse ? (1 - levelValue) : levelValue;
+    return anchorA.price + ((anchorB.price - anchorA.price) * effectiveLevel);
   }
 
   /**
@@ -334,8 +335,8 @@ export const fibZoneEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
    */
     FibZonePaneRenderer.prototype._drawSpecialZone = function (ctx, scope, config, labelText, p1, p2, range, style) {
       if (!config || !config.enabled) return;
-      var fromPrice = calculateFibPrice(p1, p2, config.from);
-      var toPrice = calculateFibPrice(p1, p2, config.to);
+      var fromPrice = calculateFibPrice(p1, p2, config.from, this._source._options.reverse);
+      var toPrice = calculateFibPrice(p1, p2, config.to, this._source._options.reverse);
       var fromY = this._source.series.priceToCoordinate(fromPrice);
       var toY = this._source.series.priceToCoordinate(toPrice);
       if (!isFiniteNumber(fromY) || !isFiniteNumber(toY)) return;
@@ -527,13 +528,13 @@ export const fibZoneEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
         y: series.priceToCoordinate(this._source._p2.price)
       };
       var levels = this._source._options.levels.map(function (level) {
-        var price = calculateFibPrice(this._source._p1, this._source._p2, level.value);
+        var price = calculateFibPrice(this._source._p1, this._source._p2, level.value, this._source._options.reverse);
         return Object.assign({}, level, {
           price: price,
           y: series.priceToCoordinate(price)
         });
       }, this);
-      this._geometry = { p1: p1, p2: p2, levels: levels, range: this._source._geometry ? this._source._geometry.range : null };
+      this._geometry = { p1: p1, p2: p2, levels: levels, range: null };
       this._source._geometry = this._geometry;
     };
 
@@ -612,7 +613,7 @@ export const fibZoneEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
         return {
           id: level.id,
           value: level.value,
-          price: calculateFibPrice(this._p1, this._p2, level.value)
+          price: calculateFibPrice(this._p1, this._p2, level.value, this._options.reverse)
         };
       }, this);
     };

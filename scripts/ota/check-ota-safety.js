@@ -109,8 +109,10 @@ git(['status', '--porcelain', '--', '.'])
 const nativeImpactPatterns = [
   /^ios\//,
   /^android\//,
+  /^native\//,
   /^app\.json$/,
   /^app\.config\.(js|ts|mjs|cjs)$/,
+  /^fingerprint\.config\.(js|ts|mjs|cjs)$/,
   /^eas\.json$/,
   /^package\.json$/,
   /^package-lock\.json$/,
@@ -125,6 +127,7 @@ const nativeImpactPatterns = [
   /^google-services\.json$/,
   /^GoogleService-Info\.plist$/,
   /^with[A-Z].*\.js$/,
+  /^patch-.*\.js$/,
   /^plugins?\//,
   /^assets\/(adaptive-icon|android-icon|android-adaptive-foreground|icon|splash)/,
   /^\.easignore$/,

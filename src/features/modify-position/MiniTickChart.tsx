@@ -19,6 +19,7 @@ import Svg, {
   Text as SvgText,
 } from 'react-native-svg';
 
+import { useAppForeground } from '../../hooks/useAppForeground';
 import {
   getCurrentLiveQuoteSnapshot,
   subscribeLiveQuoteSnapshots,
@@ -102,8 +103,11 @@ export const MiniTickChart = memo(function MiniTickChart({
   slPrice,
   tpPrice,
 }: MiniTickChartProps) {
-  // Start the live feed for this symbol while the chart is active.
-  useLiveQuoteSubscription(symbol, active);
+  const appForeground = useAppForeground();
+  const isLiveActive = active && appForeground;
+
+  // Start the live feed for this symbol only while the chart is active and app is in foreground.
+  useLiveQuoteSubscription(symbol, isLiveActive);
 
   // The measured pixel width of the chart container.
   const [width, setWidth] = useState(300);
@@ -130,7 +134,7 @@ export const MiniTickChart = memo(function MiniTickChart({
       setSamples(seed.initial);
     }
 
-    if (!active) {
+    if (!isLiveActive) {
       return undefined;
     }
 
@@ -176,7 +180,7 @@ export const MiniTickChart = memo(function MiniTickChart({
       unsubscribe();
       clearInterval(interval);
     };
-  }, [active, dialogKey, openPrice, symbol]);
+  }, [dialogKey, isLiveActive, openPrice, symbol]);
 
   // Unique gradient and clip identifiers for this chart instance.
   const rawId = useId().replace(/[^a-zA-Z0-9_-]/g, '');

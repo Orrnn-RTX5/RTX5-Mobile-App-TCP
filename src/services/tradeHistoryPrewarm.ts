@@ -573,8 +573,12 @@ export function hydrateAndPrewarmTradeHistory(
         anyNetworkPrewarmSucceeded = true;
 
         // Commit final deal history into `appQueryClient` only if it does not downgrade a richer live cache.
+        // Stamp incomplete/capped prewarm results with `updatedAt: 0` so opening History paints cached
+        // rows immediately and still triggers a full background refresh instead of treating a capped
+        // 200-deal slice as fresh.
+        const dealsCacheOptions = result.complete ? undefined : { updatedAt: PERSISTED_POSITIONS_UPDATED_AT };
         if (shouldCommitPrewarmDeals(chartDealsKey, result)) {
-          appQueryClient.setQueryData(chartDealsKey, result);
+          appQueryClient.setQueryData(chartDealsKey, result, dealsCacheOptions);
         }
         const rangedResult: DealHistoryResult =
           dealsFrom === undefined && dealsToExclusive === undefined
@@ -584,7 +588,7 @@ export function hydrateAndPrewarmTradeHistory(
               deals: filterDealsByTimeRange(result.deals, dealsFrom, dealsToExclusive),
             };
         if (shouldCommitPrewarmDeals(historyDealsKey, rangedResult)) {
-          appQueryClient.setQueryData(historyDealsKey, rangedResult);
+          appQueryClient.setQueryData(historyDealsKey, rangedResult, dealsCacheOptions);
         }
 
         void persistTradeHistorySnapshot(brokerId, accountLogin, provenance, {
@@ -668,9 +672,11 @@ export function hydrateAndPrewarmTradeHistory(
         if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
         anyNetworkPrewarmSucceeded = true;
         const normalized = orders.map((row) => normalizeOrderHistoryRow(row));
+        const ordersPrewarmCapped = orders.length >= 1000 || (posFrom === undefined && posTo === undefined);
         appQueryClient.setQueryData(
           [...getOrdersByLoginQueryKey(cacheNamespace, loginNum), posFrom, posTo],
           normalized,
+          ordersPrewarmCapped ? { updatedAt: PERSISTED_POSITIONS_UPDATED_AT } : undefined,
         );
 
         if (posFrom === undefined && posTo === undefined) {

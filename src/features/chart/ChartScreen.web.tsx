@@ -121,7 +121,6 @@ import { hasLiveQuoteFeedData, useMarketData } from '../../query/websocket';
 import { useExecutableQuote } from '../quotes/useExecutableQuote';
 import {
   formatChartMarketClosedReason,
-  hasOpenSellPositionForSymbol,
   resolveChartTradeMarketClosed,
   resolveChartTradeQuoteAvailability,
 } from './components/ChartTradeButtonsFeature/tradeAvailability';
@@ -2240,12 +2239,9 @@ export function ChartScreen() {
   const positions = usePositionsState((s) => s.positions);
   const positionLinesRef = useRef<any[]>([]);
 
-  // A SELL position closes at the Ask price, so holding a SELL on this
-  // symbol always shows the Ask line even when the saved preference is off.
-  // The stored default stays `false`.
-  const hasOpenSellPositionOnChartSymbol = hasOpenSellPositionForSymbol(positions, chartSymbol);
-  const showAskPriceLineEffective =
-    chartDisplay.showAskPriceLine || hasOpenSellPositionOnChartSymbol;
+  // Strictly obey the user's "Show Ask line" preference (MT5 parity). Turning Ask
+  // price line OFF always hides it even when holding open SELL positions.
+  const showAskPriceLineEffective = chartDisplay.showAskPriceLine;
 
   // Bid and ask for the overlay: live prices when there is a live feed, otherwise the last close
   // price.
@@ -2311,12 +2307,17 @@ export function ChartScreen() {
         activeTool,
       });
 
-      // Optional dashed Ask line (the buy price), when the user turned it on and a live ask
-      // exists.
+      // Optional MT5-style solid 1px Ask line (the buy price), when the user turned it on and a
+      // live ask exists (no floating "ASK @" text over the candles).
       if (showAskPriceLineEffective && hasLiveChartQuote && overlayLiveAsk !== null && overlayLiveAsk > 0) {
         nextPayload.priceLines = [...nextPayload.priceLines, {
-          id: 'live-ask', price: overlayLiveAsk, color: RED,
-          lineWidth: 1, lineStyle: 2, axisLabelVisible: false, labelPlacement: 'line', title: `ASK @ ${overlayLiveAsk}`
+          id: 'live-ask',
+          price: overlayLiveAsk,
+          color: resolvedChartColors.candlesDowntrend || '#EF5350',
+          lineWidth: 1,
+          lineStyle: 0,
+          axisLabelVisible: false,
+          title: '',
         }];
       }
 
@@ -2934,6 +2935,9 @@ export function ChartScreen() {
                   boundary, so no truthful time countdown exists below price. */}
               <ChartCandleCountdownBadge
                 active={isScreenFocused && chartType !== 'renko'}
+                askColor={resolvedChartColors.candlesDowntrend || '#EF5350'}
+                askPrice={showAskPriceLineEffective && hasLiveChartQuote && overlayLiveAsk !== null && overlayLiveAsk > 0 ? overlayLiveAsk : null}
+                backgroundColor={resolvedChartColors.background || (isDark ? '#0D1117' : '#FFFFFF')}
                 candle={sanitizedCandles.length > 0 ? sanitizedCandles[sanitizedCandles.length - 1] : null}
                 chartContainerRef={chartContainerRef}
                 chartRef={chartRef}

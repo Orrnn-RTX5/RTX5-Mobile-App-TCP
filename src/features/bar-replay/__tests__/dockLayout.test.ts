@@ -157,7 +157,7 @@ test('Bar Replay is completely hidden and blocked when the user is not logged in
   );
 
   assert.match(chartSource, /const isBarReplayAllowed = isBarReplayEnabled\(\) && isLoggedIn;/);
-  assert.match(chartSource, /const COMPACT_HEADER_TOOLBAR_SLOT_COUNT = isBarReplayAllowed \? 8 : 7;/);
+  assert.match(chartSource, /const COMPACT_HEADER_TOOLBAR_SLOT_COUNT = isBarReplayAllowed \? 9 : 8;/);
   assert.match(chartSource, /isAuthenticated:\s*isLoggedIn,/);
   // Ensure no bare `isBarReplayEnabled()` bypass remains in JSX/menus of ChartScreen.native.tsx
   const bareMatches = chartSource.match(/isBarReplayEnabled\(\)/g) ?? [];

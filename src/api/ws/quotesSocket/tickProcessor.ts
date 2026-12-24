@@ -124,6 +124,9 @@ import { applyAccountSpreadMarkup, getAccountSpreadMarkup } from '../../../marke
 // Recomputes integer spread in points when per-group spread shaping widens bid/ask.
 import { calculateQuoteSpreadPoints } from '../../../utils/quoteSpread';
 
+// Lightweight live-tick SL/TP pinpoint crossing monitor (O(1) when flat).
+import { notifyLiveTickForSlTpMonitor } from '../../../market/slTpTriggerReconcileMonitor';
+
 // Turns one raw price message into one clean price record (or a reason why not).
 import { normalizeQuoteTickPayload } from '../quoteTickNormalizer';
 
@@ -1026,6 +1029,14 @@ export const processTick = (
   // The server's spelling of the symbol is used when there is one; the
   // socket also finds the listeners of the other spellings by itself.
   bridge.emitSymbolTick(quoteSymbolForMarkup, shapedTickEvent);
+
+  // Pinpoint SL/TP crossing check across all symbols & all 9 timeframes:
+  // when live Bid (BUY) or Ask (SELL) hits or crosses an open position's SL/TP,
+  // immediately trigger an authoritative REST reconciliation instead of waiting
+  // up to 30s if a position_closed WS frame was delayed or dropped.
+  if (normalizedUpdate.stale !== true) {
+    notifyLiveTickForSlTpMonitor(shapedTickEvent);
+  }
 
   // STEP E: move the current chart candle with this price.
   // Quote-driven active candle: RTX5 renders one Bid price line on raw feed Bid

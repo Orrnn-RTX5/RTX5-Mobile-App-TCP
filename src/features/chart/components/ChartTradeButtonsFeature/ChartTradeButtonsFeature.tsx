@@ -99,9 +99,10 @@ type ChartTradeButtonsProps = {
   protectionDraftId?: string;
   pointSize?: number;
 
-  // Lot box callbacks: edit by tapping the value, open the picker, typing in place (draft text,
-  // end of typing, submit), and the step down / up buttons.
+  // Lot box callbacks: edit by tapping the value, touch-down pre-focus prime, open the picker,
+  // typing in place (draft text, end of typing, submit), and the step down / up buttons.
   onEditLot?: () => void;
+  onPrepareLotEdit?: () => void;
   onOpenLotEditor?: (mode?: FooterLotPickerMode) => void;
   isLotEditing?: boolean;
   lotDraft?: string;
@@ -220,6 +221,8 @@ type ChartTradeLotSlotContentProps = {
   lotInputRef?: React.RefObject<TextInput | null>;
   pendingLotDraftRef?: React.MutableRefObject<string | null>;
   onEditLot?: () => void;
+  onPrepareLotEdit?: () => void;
+  onLiveInvalidChange?: (invalid: boolean) => void;
   handleLotCenterPress?: () => void;
   handleLotCenterLongPress?: () => void;
   onLotDraftChange?: (text: string) => void;
@@ -242,6 +245,8 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
   lotInputRef,
   pendingLotDraftRef,
   onEditLot,
+  onPrepareLotEdit,
+  onLiveInvalidChange,
   handleLotCenterPress,
   handleLotCenterLongPress,
   onLotDraftChange,
@@ -256,10 +261,10 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
 
   // Keep native typing draft and focused chrome local to this memoized cell (<0.5ms)
   // on both Android and iOS so opening, typing digits, and closing never trigger 40ms
-  // re-renders of 23k-line ChartScreen mid-glide, and the tap overlay re-arms at frame 0
-  // on blur/submit so rapid consecutive re-taps always trigger clean selectTextOnFocus.
+  // re-renders of 23k-line ChartScreen mid-glide.
   const [localAndroidDraft, setLocalAndroidDraft] = React.useState<string | null>(null);
   const [localInputFocused, setLocalInputFocused] = React.useState(false);
+  const localFocusStartedAtRef = React.useRef(0);
   const prevIsLotEditingRef = React.useRef(isLotEditing);
   const prevLotDisplayTextRef = React.useRef(lotDisplayText);
   const effectiveIsLotEditing = isLotEditing || localInputFocused;
@@ -272,6 +277,30 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
       setLocalAndroidDraft(nextDraft);
     },
     [pendingLotDraftRef],
+  );
+
+  // Clear local typing draft when it commits to the same displayed value (e.g. "0.3" -> "0.30",
+  // empty "", or bare ".") so the formatted committed lot shows cleanly even when `lotDisplayText`
+  // did not change externally.
+  const clearRedundantLocalDraftOnCommit = React.useCallback(
+    (submittedDraft?: string) => {
+      const activeDraft =
+        typeof submittedDraft === 'string' ? submittedDraft : pendingLotDraftRef?.current;
+      if (activeDraft === null || activeDraft === undefined) {
+        return;
+      }
+      const trimmed = activeDraft.trim();
+      if (
+        !trimmed ||
+        !/\d/.test(trimmed) ||
+        trimmed === lotDisplayText ||
+        (isValidTradeVolume(trimmed, volumeBounds) &&
+          formatTradeVolume(normalizeTradeVolume(trimmed, volumeBounds), volumeBounds) === lotDisplayText)
+      ) {
+        setSyncedLocalDraft(null);
+      }
+    },
+    [lotDisplayText, pendingLotDraftRef, setSyncedLocalDraft, volumeBounds],
   );
 
   React.useEffect(() => {
@@ -292,21 +321,34 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
     }
   }, [isLotEditing, lotDisplayText, setSyncedLocalDraft]);
 
-  // Android safety guard: if the user drops the keyboard via hardware Back or hide chevron
-  // without editing (or Android omits onBlur), re-arm the tap overlay immediately on
-  // keyboardDidHide so the next tap on the lot value always focuses cleanly.
+  // Android safety guard: when the user drops the keyboard via hardware Back or Gboard's
+  // hide chevron (with or without editing), Android can keep `EditText.isFocused() === true`
+  // with an orphan blinking cursor. Blur cleanly on `keyboardDidHide` so the draft commits,
+  // the cursor disappears, and the very next tap on the lot value reopens Gboard immediately.
   React.useEffect(() => {
     if (Platform.OS !== 'android' || !localInputFocused) {
       return undefined;
     }
     const sub = Keyboard.addListener('keyboardDidHide', () => {
-      const input = lotInputRef?.current as (TextInput & { isFocused?: () => boolean }) | null | undefined;
-      if (!input || typeof input.isFocused !== 'function' || !input.isFocused()) {
-        setLocalInputFocused(false);
+      if (Date.now() - localFocusStartedAtRef.current < 120) {
+        return;
       }
+      const input = lotInputRef?.current as (TextInput & { isFocused?: () => boolean }) | null | undefined;
+      if (input && typeof input.isFocused === 'function' && input.isFocused()) {
+        input.blur();
+      }
+      setLocalInputFocused(false);
+      clearRedundantLocalDraftOnCommit();
     });
     return () => sub.remove();
-  }, [localInputFocused, lotInputRef]);
+  }, [clearRedundantLocalDraftOnCommit, localInputFocused, lotInputRef]);
+
+  const handleLotCenterTouchStart = React.useCallback(() => {
+    if (tradeControlsDisabled) {
+      return;
+    }
+    onPrepareLotEdit?.();
+  }, [onPrepareLotEdit, tradeControlsDisabled]);
 
   const handleAndroidDraftChange = React.useCallback(
     (text: string) => {
@@ -318,33 +360,24 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
   );
 
   const handleAndroidInputFocus = React.useCallback(() => {
+    localFocusStartedAtRef.current = Date.now();
     setLocalInputFocused(true);
     onEditLot?.();
   }, [onEditLot]);
 
   const handleAndroidInputBlur = React.useCallback(() => {
     setLocalInputFocused(false);
-    const activeDraft = pendingLotDraftRef?.current;
-    if (activeDraft !== null && activeDraft !== undefined) {
-      const trimmed = activeDraft.trim();
-      if (
-        !trimmed ||
-        trimmed === lotDisplayText ||
-        (isValidTradeVolume(trimmed, volumeBounds) &&
-          formatTradeVolume(normalizeTradeVolume(trimmed, volumeBounds), volumeBounds) === lotDisplayText)
-      ) {
-        setSyncedLocalDraft(null);
-      }
-    }
+    clearRedundantLocalDraftOnCommit();
     onLotDraftBlur?.();
-  }, [lotDisplayText, onLotDraftBlur, pendingLotDraftRef, setSyncedLocalDraft, volumeBounds]);
+  }, [clearRedundantLocalDraftOnCommit, onLotDraftBlur]);
 
   const handleAndroidInputSubmit = React.useCallback(
     (event?: any) => {
       setLocalInputFocused(false);
+      clearRedundantLocalDraftOnCommit(event?.nativeEvent?.text);
       onLotDraftSubmit?.(event);
     },
-    [onLotDraftSubmit],
+    [clearRedundantLocalDraftOnCommit, onLotDraftSubmit],
   );
 
   const androidInputValue =
@@ -354,45 +387,73 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
         ? (lotDraft ?? lotDisplayText)
         : lotDisplayText;
 
+  // MT5 live validation: immediately highlight invalid lots (out-of-range, off-step,
+  // zero, etc.) in red on every keystroke while typing — not only after blur.
+  // Keep an empty cleared field neutral while the user is about to type digits.
+  const liveLotInvalid = React.useMemo(() => {
+    if (effectiveIsLotEditing) {
+      const trimmed = androidInputValue.trim();
+      if (!trimmed) {
+        return false;
+      }
+      return !isValidTradeVolume(trimmed, volumeBounds);
+    }
+    return lotInvalid;
+  }, [androidInputValue, effectiveIsLotEditing, lotInvalid, volumeBounds]);
+
+  React.useEffect(() => {
+    onLiveInvalidChange?.(liveLotInvalid);
+  }, [liveLotInvalid, onLiveInvalidChange]);
+
   const inputStyle = React.useMemo(
-    () => [textBaseStyles.actionLotInput, themeStyles.actionLotInput],
-    [themeStyles.actionLotInput],
+    () => [
+      textBaseStyles.actionLotInput,
+      themeStyles.actionLotInput,
+      liveLotInvalid && { color: INVALID_LOT_COLOR },
+    ],
+    [liveLotInvalid, themeStyles.actionLotInput],
   );
 
   const androidInputStyle = React.useMemo(
     () => [
       textBaseStyles.actionLotInput,
       themeStyles.actionLotInput,
-      lotInvalid && !effectiveIsLotEditing && { color: INVALID_LOT_COLOR },
+      liveLotInvalid && { color: INVALID_LOT_COLOR },
     ],
-    [effectiveIsLotEditing, lotInvalid, themeStyles.actionLotInput],
+    [liveLotInvalid, themeStyles.actionLotInput],
   );
 
   return (
     <>
-      {/* Box with a border; blue bottom line while typing; picker border color when a picker exists. */}
+      {/* Box with a border; blue (or red when invalid) bottom line while typing; picker border color when a picker exists. */}
       <View
         style={[
           baseStyles.actionLotControl,
           themeStyles.actionLotControl,
-          effectiveIsLotEditing && baseStyles.actionLotControlEditing,
+          effectiveIsLotEditing &&
+            (liveLotInvalid
+              ? baseStyles.actionLotControlEditingInvalid
+              : baseStyles.actionLotControlEditing),
           hasLotPicker && themeStyles.actionLotControlPicker,
         ]}
       >
         {/* Center lot value / inline numeric editor. On Android and iOS, keep the
-            decimal-pad TextInput persistently mounted and ALWAYS visible
-            (opacity 1, caretHidden=false) under a transparent tap/long-press
-            overlay so tapping focuses synchronously on frame 0 with ZERO React
-            setState, ZERO Fabric ShadowTree commits mid-glide, ZERO duplicate
-            showSoftInput(), and ZERO IME detachment on close (no QWERTY flash). */}
+            decimal-pad TextInput persistently mounted and directly tappable (no
+            blocking overlay, no clunky selectTextOnFocus highlight box) so every
+            tap lands on the native input at 0ms with MT5-style cursor placement,
+            live red validation, and zero IME detachment on close. */}
         {keepPersistentAndroidInput ? (
-          <View style={baseStyles.actionLotCenterSlot}>
+          <View
+            style={baseStyles.actionLotCenterSlot}
+            onTouchStart={handleLotCenterTouchStart}
+          >
             <View style={baseStyles.actionLotInputWrap}>
               <TextInput
                 ref={lotInputRef}
                 style={androidInputStyle}
                 maxFontSizeMultiplier={1.25}
                 value={androidInputValue}
+                editable={!tradeControlsDisabled}
                 onFocus={handleAndroidInputFocus}
                 onChangeText={handleAndroidDraftChange}
                 onBlur={handleAndroidInputBlur}
@@ -402,9 +463,12 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
                 returnKeyType="done"
                 blurOnSubmit={false}
                 autoFocus={Platform.OS === 'ios' && isLotEditing}
-                selectTextOnFocus
+                selectTextOnFocus={false}
                 showSoftInputOnFocus
                 caretHidden={false}
+                cursorColor={Platform.OS === 'android' ? (isDark ? '#60A5FA' : '#2563EB') : undefined}
+                selectionHandleColor={Platform.OS === 'android' ? 'transparent' : undefined}
+                maxLength={12}
                 underlineColorAndroid="transparent"
                 importantForAutofill="no"
                 autoComplete="off"
@@ -412,6 +476,8 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
                 spellCheck={false}
                 onSubmitEditing={handleAndroidInputSubmit}
                 inputAccessoryViewID={Platform.OS === 'ios' ? IOS_LOT_INPUT_ACCESSORY_ID : undefined}
+                accessibilityLabel="Edit lot"
+                testID="chart-trade-lot-input"
                 placeholder=""
               />
             </View>
@@ -432,23 +498,6 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
                 </View>
               </InputAccessoryView>
             ) : null}
-
-            <View
-              pointerEvents={effectiveIsLotEditing ? 'none' : 'auto'}
-              style={baseStyles.actionLotPillOverlay}
-            >
-              <Pressable
-                style={baseStyles.actionLotPill}
-                onPress={handleLotCenterPress}
-                onLongPress={handleLotCenterLongPress}
-                disabled={tradeControlsDisabled || effectiveIsLotEditing}
-                accessibilityState={{ disabled: tradeControlsDisabled || effectiveIsLotEditing }}
-                accessibilityLabel="Edit lot"
-                testID="chart-trade-lot-value-button"
-                hitSlop={LOT_VALUE_HIT_SLOP}
-                activateOnPressIn
-              />
-            </View>
           </View>
         ) : isLotEditing ? (
           <>
@@ -596,6 +645,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   protectionDraftId,
   pointSize,
   onEditLot,
+  onPrepareLotEdit,
   onOpenLotEditor,
   isLotEditing = false,
   lotDraft,
@@ -882,6 +932,15 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   // Lot chrome only cares about identity + invalid draft — not quote integrity.
   const tradeControlsDisabled = !isCurrentChartSymbol;
 
+  // Track live invalid state from the isolated lot cell (only flips on valid <-> invalid
+  // transitions, zero re-renders during normal valid typing) so BUY/SELL reflect MT5
+  // invalid-lot dimming in real time while typing.
+  const [liveDraftLotInvalid, setLiveDraftLotInvalid] = React.useState(lotInvalid);
+  const handleLiveLotInvalidChange = React.useCallback((nextInvalid: boolean) => {
+    setLiveDraftLotInvalid((current) => (current === nextInvalid ? current : nextInvalid));
+  }, []);
+  const effectiveLotInvalid = lotInvalid || liveDraftLotInvalid;
+
   // Buy / Sell are blocked when the handler says so (wrong symbol, no tradable price) or the lot
   // size is invalid.
   // The helper includes both selected-symbol identity and executable quote
@@ -895,7 +954,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   // typeof guard keeps this expression safe when a retained press callback
   // is evaluated without the market-closed value in scope.
   const tradeButtonDisabled = investorReadOnly ? !isCurrentChartSymbol : tradeBlocked && !(typeof effectiveMarketClosed !== 'undefined' && effectiveMarketClosed) || !isCurrentChartSymbol;
-  const tradeButtonVisuallyDisabled = tradeButtonDisabled || effectiveMarketClosed;
+  const tradeButtonVisuallyDisabled = tradeButtonDisabled || effectiveMarketClosed || liveDraftLotInvalid;
 
   // Light or dark colors, and the labels / test ids for each side.
   const themeStyles = isDark ? darkStyles : lightStyles;
@@ -952,10 +1011,10 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
         shadowRadius: 8,
         elevation: 0,
       },
-      lotInvalid && baseStyles.actionBtnLotInvalid,
+      effectiveLotInvalid && baseStyles.actionBtnLotInvalid,
       tradeButtonVisuallyDisabled && baseStyles.chartTradeActionButtonDisabled,
     ],
-    [isDark, lotInvalid, sellBusy, sellTileColor, tradeButtonVisuallyDisabled],
+    [effectiveLotInvalid, isDark, sellBusy, sellTileColor, tradeButtonVisuallyDisabled],
   );
   const buyActionBtnStyle = React.useMemo(
     () => [
@@ -970,10 +1029,10 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
         shadowRadius: 8,
         elevation: 0,
       },
-      lotInvalid && baseStyles.actionBtnLotInvalid,
+      effectiveLotInvalid && baseStyles.actionBtnLotInvalid,
       tradeButtonVisuallyDisabled && baseStyles.chartTradeActionButtonDisabled,
     ],
-    [buyBusy, buyTileColor, isDark, lotInvalid, tradeButtonVisuallyDisabled],
+    [buyBusy, buyTileColor, effectiveLotInvalid, isDark, tradeButtonVisuallyDisabled],
   );
 
   // The "mt5-market" style: two big buttons side by side, each with the side name and "lots ·
@@ -1098,6 +1157,8 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
           lotInputRef={lotInputRef}
           pendingLotDraftRef={pendingLotDraftRef}
           onEditLot={onEditLot}
+          onPrepareLotEdit={onPrepareLotEdit}
+          onLiveInvalidChange={handleLiveLotInvalidChange}
           handleLotCenterPress={memoizedLotCenterPress}
           handleLotCenterLongPress={handleLotCenterLongPress}
           onLotDraftChange={onLotDraftChange}

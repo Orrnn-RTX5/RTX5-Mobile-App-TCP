@@ -90,8 +90,9 @@ export const baseStyles = StyleSheet.create({
     borderRadius: 0, borderWidth: 1, overflow: 'hidden',
   },
 
-  // Blue bottom line while the user types a lot size.
+  // Blue bottom line while the user types a valid lot size; red when live draft is invalid.
   actionLotControlEditing: { borderBottomWidth: 1, borderBottomColor: '#2563EB' },
+  actionLotControlEditingInvalid: { borderBottomWidth: 1, borderBottomColor: '#EF4444' },
 
   // The lot value button in the middle of the box.
   actionLotPill: {
@@ -145,9 +146,10 @@ export const baseStyles = StyleSheet.create({
   },
 
   // Box around the lot text field while typing.
+  // Keep elevation at 0 so Android HWUI does not allocate a shadow pass inside the animating footer.
   actionLotInputWrap: {
     flex: 1, height: '100%', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4,
-    position: 'relative', zIndex: 3, elevation: 3,
+    position: 'relative', zIndex: 3,
   },
 
   // Center slot between the down/up chevrons when Android keeps the numeric
@@ -289,9 +291,10 @@ export const textBaseStyles = StyleSheet.create({
     elevation: 4,
   },
 
-  // Lot text field text.
+  // Lot text field text: fills full center slot height so tapping anywhere in the
+  // lot box directly focuses the native input with exact MT5 cursor placement.
   actionLotInput: {
-    width: '100%', fontSize: FONT_SIZE.lg, lineHeight: LINE_HEIGHT.base, fontWeight: FONT_WEIGHT.semibold,
+    width: '100%', height: '100%', fontSize: FONT_SIZE.lg, lineHeight: LINE_HEIGHT.base, fontWeight: FONT_WEIGHT.semibold,
     fontVariant: TABULAR_NUMS, textAlign: 'center', textAlignVertical: 'center',
     paddingVertical: 0, paddingHorizontal: 0,
     includeFontPadding: false,

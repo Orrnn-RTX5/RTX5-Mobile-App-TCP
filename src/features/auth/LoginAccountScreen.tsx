@@ -683,7 +683,7 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
           rounded,
           variantRef.current === 'broker' ? brokerScreenBottomInsetRef.current : 0,
         );
-        if (animate && typeof LayoutAnimation?.configureNext === 'function') {
+        if (Platform.OS === 'ios' && animate && typeof LayoutAnimation?.configureNext === 'function') {
           const duration = typeof event?.duration === 'number' && Number.isFinite(event.duration) && event.duration > 10
             ? event.duration
             : 0;

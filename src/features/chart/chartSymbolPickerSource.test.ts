@@ -634,13 +634,13 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
   assert.match(source, /const handleToggleOneClickPanelAtBottom = \(\) => \{[\s\S]*setChartOneClickPanelAtBottom\(!chartOneClickPanelAtBottom\)/);
   assert.match(source, /const handleToggleChartDisplayAction = useCallback\([\s\S]*setChartDisplaySetting\(key, next\)[\s\S]*setChartShowOnChartItem\(linkedShowOnChartKey, next\)/);
 
-  // The chart settings sheet lists its actions in order; switch rows show on/off by a muted style,
-  // not by changing their label.
+  // The chart settings sheet lists its actions in order; switch rows show on/off with explicit
+  // MT5-style trailing checkboxes instead of dimmed/disabled text or label swapping.
   assert.match(source, /const chartScaleActions = useMemo\([\s\S]*label: t\('Scroll to last bar'\)[\s\S]*label: t\('Reset vertical scale'\)[\s\S]*label: t\('Auto-scale'\)[\s\S]*label: t\('Vertical movement'\)[\s\S]*label: t\('One Click panel at the bottom'\)[\s\S]*CHART_SCALE_DISPLAY_ITEMS\.map/);
-  assert.match(source, /label: t\('Auto-scale'\)[\s\S]*muted: isChartAutoScaleEnabled[\s\S]*onPress: handleToggleChartAutoScale/);
-  assert.match(source, /label: t\('Vertical movement'\)[\s\S]*muted: !isVerticalScrollingLocked[\s\S]*onPress: handleToggleVerticalScrollingLock/);
-  assert.match(source, /label: t\('One Click panel at the bottom'\)[\s\S]*muted: chartOneClickPanelAtBottom[\s\S]*onPress: handleToggleOneClickPanelAtBottom/);
-  assert.match(source, /label: t\(item\.label\)[\s\S]*muted: enabled[\s\S]*onPress: \(\) => handleToggleChartDisplayAction\(item\.key\)/);
+  assert.match(source, /label: t\('Auto-scale'\)[\s\S]*checked: isChartAutoScaleEnabled[\s\S]*onPress: handleToggleChartAutoScale/);
+  assert.match(source, /label: t\('Vertical movement'\)[\s\S]*checked: !isVerticalScrollingLocked[\s\S]*onPress: handleToggleVerticalScrollingLock/);
+  assert.match(source, /label: t\('One Click panel at the bottom'\)[\s\S]*checked: chartOneClickPanelAtBottom[\s\S]*onPress: handleToggleOneClickPanelAtBottom/);
+  assert.match(source, /label: t\(item\.label\)[\s\S]*checked: enabled[\s\S]*onPress: \(\) => handleToggleChartDisplayAction\(item\.key\)/);
 
   // No "Disable" labels and no On/Off subtitles; no old label-swapping toggles.
   assert.doesNotMatch(source, /label: t\([^)]*Disable/);

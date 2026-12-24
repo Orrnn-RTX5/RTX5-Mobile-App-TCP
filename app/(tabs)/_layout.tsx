@@ -873,6 +873,7 @@ const GlobalActionSheetHost = memo(function GlobalActionSheetHost() {
       minimumTopInset={activeConfig?.minimumTopInset}
       instantOpen={activeConfig?.instantOpen}
       entryMotion={activeConfig?.entryMotion}
+      mt5SlideMotionProfile={activeConfig?.mt5SlideMotionProfile}
       immediateHostHideOnClose={activeConfig?.immediateHostHideOnClose}
       visualKey={activeConfig?.visualKey}
       runActionAfterClose={activeConfig?.runActionAfterClose}

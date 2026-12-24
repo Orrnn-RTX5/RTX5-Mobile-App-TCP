@@ -31,7 +31,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { useTheme } from '../../../ui/theme/useTheme';
 import {
-  type LayoutChangeEvent, Platform, ScrollView, Text, TextInput, View
+  Animated as RNAnimated, type LayoutChangeEvent, Platform, ScrollView, Text, TextInput, View
 } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
@@ -3134,6 +3134,7 @@ type ChartTradeInlineFooterProps = {
   LiveTradeButtons: React.ComponentType<any>;
   styles: any;
   animatedStyle: any;
+  legacyTranslateYAnim?: RNAnimated.Value;
   containerRef?: React.RefObject<View | null>;
   isDark: boolean;
   buyColor: string;
@@ -3155,8 +3156,9 @@ type ChartTradeInlineFooterProps = {
   protectionDraftId?: string;
   pointSize?: number;
 
-  // Lot field: open the editor, current text, the input box, typing callbacks, and minus / plus.
+  // Lot field: open the editor, touch-down prime, current text, the input box, typing callbacks, and minus / plus.
   onEditLot: () => void;
+  onPrepareLotEdit?: () => void;
   onOpenLotEditor: (mode?: 'absolute' | 'increase') => void;
   isLotEditing: boolean;
   lotDraft: string;
@@ -3194,6 +3196,7 @@ export const ChartTradeInlineFooter = React.memo(function ChartTradeInlineFooter
   LiveTradeButtons,
   styles,
   animatedStyle,
+  legacyTranslateYAnim,
   containerRef,
   isDark,
   buyColor,
@@ -3213,6 +3216,7 @@ export const ChartTradeInlineFooter = React.memo(function ChartTradeInlineFooter
   protectionDraftId,
   pointSize,
   onEditLot,
+  onPrepareLotEdit,
   onOpenLotEditor,
   isLotEditing,
   lotDraft,
@@ -3238,6 +3242,67 @@ export const ChartTradeInlineFooter = React.memo(function ChartTradeInlineFooter
   // Keep the row's space while the floating copy is shown.
   const shouldPreserveInlineFooterSpace = showFloatingFooterTradeRow && !hideInlineTradeRow;
 
+  const footerBody = inlineFooterReceivesTouches ? (
+    <LiveTradeButtons
+
+      // A new key per symbol gives fresh buttons when the symbol changes.
+      key={`chart-trade-inline-footer-${chartSymbol}`}
+      executionDisabled={executionDisabled}
+      symbol={chartSymbol}
+      chartWindowPaneId={chartWindowPaneId}
+      displayDecimals={displayDecimals}
+      lotSize={tradeVolume}
+      volumeBounds={tradeVolumeBounds}
+      onTradeResult={onTradeResult}
+      onTradeQueueEvent={onTradeQueueEvent}
+      comment={comment}
+      stopLossPrice={stopLossPrice}
+      takeProfitPrice={takeProfitPrice}
+      protectionDraftId={protectionDraftId}
+      pointSize={pointSize}
+      onEditLot={onEditLot}
+      onPrepareLotEdit={onPrepareLotEdit}
+      onOpenLotEditor={onOpenLotEditor}
+      isLotEditing={isLotEditing}
+      lotDraft={lotDraft}
+      lotInputRef={lotInputRef}
+      onLotDraftChange={onLotDraftChange}
+      onLotDraftBlur={onLotDraftBlur}
+      onLotDraftEndEditing={onLotDraftEndEditing}
+      onLotDraftSubmit={onLotDraftSubmit}
+      onDecreaseLot={onDecreaseLot}
+      onIncreaseLot={onIncreaseLot}
+      lotInvalid={lotInvalid}
+      invalidLotDisplay={invalidLotDisplay}
+      active={active}
+      fallbackBid={fallbackBid}
+      fallbackAsk={fallbackAsk}
+      isDark={isDark}
+      buyColor={buyColor}
+      sellColor={sellColor}
+      compactPane={compactPane}
+    />
+
+    // Empty box of the same height while the floating copy is shown.
+  ) : shouldPreserveInlineFooterSpace ? (
+    <View pointerEvents="none" style={INLINE_FOOTER_TRADE_ROW_RESERVE_STYLE} />
+  ) : null;
+
+  // On legacy Android (< 103), use RN core NativeAnimated.View driven by the exact
+  // same `translateYAnim` as the bottom Tab Bar (zero Reanimated worklets, 0px seam).
+  if (legacyTranslateYAnim) {
+    return (
+      <RNAnimated.View
+        ref={containerRef}
+        pointerEvents={inlineFooterReceivesTouches ? 'auto' : 'none'}
+        onLayout={onLayout}
+        style={[styles.bottomArea, { transform: [{ translateY: legacyTranslateYAnim }] }]}
+      >
+        {footerBody}
+      </RNAnimated.View>
+    );
+  }
+
   return (
     // Animated box at the bottom of the chart. The parent's animation can move or fade it.
     <Animated.View
@@ -3246,51 +3311,7 @@ export const ChartTradeInlineFooter = React.memo(function ChartTradeInlineFooter
       onLayout={onLayout}
       style={[styles.bottomArea, animatedStyle]}
     >
-      {/* The live row with Sell, the lot field and Buy. */}
-      {inlineFooterReceivesTouches ? (
-        <LiveTradeButtons
-
-          // A new key per symbol gives fresh buttons when the symbol changes.
-          key={`chart-trade-inline-footer-${chartSymbol}`}
-          executionDisabled={executionDisabled}
-          symbol={chartSymbol}
-          chartWindowPaneId={chartWindowPaneId}
-          displayDecimals={displayDecimals}
-          lotSize={tradeVolume}
-          volumeBounds={tradeVolumeBounds}
-          onTradeResult={onTradeResult}
-          onTradeQueueEvent={onTradeQueueEvent}
-          comment={comment}
-          stopLossPrice={stopLossPrice}
-          takeProfitPrice={takeProfitPrice}
-          protectionDraftId={protectionDraftId}
-          pointSize={pointSize}
-          onEditLot={onEditLot}
-          onOpenLotEditor={onOpenLotEditor}
-          isLotEditing={isLotEditing}
-          lotDraft={lotDraft}
-          lotInputRef={lotInputRef}
-          onLotDraftChange={onLotDraftChange}
-          onLotDraftBlur={onLotDraftBlur}
-          onLotDraftEndEditing={onLotDraftEndEditing}
-          onLotDraftSubmit={onLotDraftSubmit}
-          onDecreaseLot={onDecreaseLot}
-          onIncreaseLot={onIncreaseLot}
-          lotInvalid={lotInvalid}
-          invalidLotDisplay={invalidLotDisplay}
-          active={active}
-          fallbackBid={fallbackBid}
-          fallbackAsk={fallbackAsk}
-          isDark={isDark}
-          buyColor={buyColor}
-          sellColor={sellColor}
-          compactPane={compactPane}
-        />
-
-        // Empty box of the same height while the floating copy is shown.
-      ) : shouldPreserveInlineFooterSpace ? (
-        <View pointerEvents="none" style={INLINE_FOOTER_TRADE_ROW_RESERVE_STYLE} />
-      ) : null}
+      {footerBody}
     </Animated.View>
   );
 });

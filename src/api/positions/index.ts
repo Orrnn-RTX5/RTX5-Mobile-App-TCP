@@ -406,7 +406,10 @@ const submitClosePositionRequest = async (
 
         const binResp = await executeBinaryOrderFast(
           binaryCloseInput,
-          { timeoutMs: CLOSE_POSITION_HTTP_TIMEOUT_MS },
+          {
+            timeoutMs: CLOSE_POSITION_HTTP_TIMEOUT_MS,
+            allowAmbiguousFallback: false,
+          },
         );
 
         if (binResp) {
@@ -1021,6 +1024,9 @@ export const positionsApi = {
 
             // How long to wait.
             timeoutMs: requestOptions.timeoutMs,
+
+            // Never blindly resubmit a dispatched non-idempotent PUT across fallback transports.
+            allowAmbiguousFallback: false,
 
             // What we sent, so that the fast lane can build its answer in the
             // same shape as the normal server answer.

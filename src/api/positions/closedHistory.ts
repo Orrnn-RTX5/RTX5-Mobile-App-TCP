@@ -839,12 +839,19 @@ async function walkPositionHistory(
    *   depth : how many times this window was already split (0 = not yet).
    */
   // Recursively fetches `[from, to]`, splitting the time range in half whenever a page may be truncated.
-  const collect = async (from: number, to: number, depth: number): Promise<ClosedPosition[]> => {
+  // A per-window `branchBudget` tracks leaf rows already collected within the current top-level window
+  // (never shared across sequential outer windows, preventing double-counting with `records.length`).
+  const collect = async (
+    from: number,
+    to: number,
+    depth: number,
+    branchBudget: { leafCount: number } = { leafCount: 0 },
+  ): Promise<ClosedPosition[]> => {
     // Do not send a request for a load that was already replaced or aborted.
     stopIfSuperseded();
 
     // Stop fetching further splits once the in-memory record cap or wall-clock budget is reached.
-    if (records.length >= effectiveMaxRecords || hasExceededWallClockBudget()) return [];
+    if (records.length + branchBudget.leafCount >= effectiveMaxRecords || hasExceededWallClockBudget()) return [];
 
     // Load the window from the server (or test fake).
     const rows = windowRequestOptions
@@ -862,6 +869,7 @@ async function walkPositionHistory(
       // 4) Wall-clock budget has been exhausted.
       hasExceededWallClockBudget()
     ) {
+      branchBudget.leafCount += rows.length;
       // Return the rows directly without splitting further.
       return rows;
 
@@ -884,17 +892,30 @@ async function walkPositionHistory(
     // The page may be cut short: find the middle timestamp of `[from, to]` ...
     const mid = from + Math.floor((to - from) / 2);
 
-    // Launch both disjoint split halves concurrently (newer half initiated first so
-    // synchronous supersession checks short-circuit before scheduling the older half).
-    const newerPromise = collect(mid + 1, to, depth + 1);
-    const olderPromise = serverIgnoresRange
-      ? Promise.resolve<ClosedPosition[]>([])
-      : collect(from, mid, depth + 1);
-    // Prevent unhandled rejection noise when one sibling throws while the other settles.
-    newerPromise.catch(() => undefined);
-    olderPromise.catch(() => undefined);
-
-    const [newer, older] = await Promise.all([newerPromise, olderPromise]);
+    // Run newer half first at deeper recursion levels (depth >= 2) to bound fan-out and let
+    // `branchBudget.leafCount` short-circuit the older half immediately without spawning up to
+    // 2^8 concurrent requests. Keep depth 0-1 concurrent for fast initial fill.
+    let newer: ClosedPosition[];
+    let older: ClosedPosition[];
+    if (depth >= 2) {
+      newer = await collect(mid + 1, to, depth + 1, branchBudget);
+      older =
+        serverIgnoresRange ||
+        records.length + branchBudget.leafCount >= effectiveMaxRecords ||
+        hasExceededWallClockBudget()
+          ? []
+          : await collect(from, mid, depth + 1, branchBudget);
+    } else {
+      const newerPromise = collect(mid + 1, to, depth + 1, branchBudget);
+      const olderPromise =
+        serverIgnoresRange ||
+        records.length + branchBudget.leafCount >= effectiveMaxRecords
+          ? Promise.resolve<ClosedPosition[]>([])
+          : collect(from, mid, depth + 1, branchBudget);
+      newerPromise.catch(() => undefined);
+      olderPromise.catch(() => undefined);
+      [newer, older] = await Promise.all([newerPromise, olderPromise]);
+    }
 
     // While loading those halves we found out that the server ignores from/to:
     // splitting cannot help, so keep the rows we already have.

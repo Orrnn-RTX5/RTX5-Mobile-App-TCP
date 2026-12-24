@@ -957,6 +957,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     }
 
     let cancelled = false;
+    let cancelWarmup: (() => void) | null = null;
     let timerId: ReturnType<typeof setTimeout> | null = null;
     let frameId: number | null = null;
 
@@ -976,7 +977,8 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
 
         const prefetch = (router as PrefetchRouter).prefetch;
         if (typeof prefetch === 'function') {
-          warmSettingsRouteModules();
+          const maybeCancel = warmSettingsRouteModules();
+          cancelWarmup = typeof maybeCancel === 'function' ? maybeCancel : null;
         }
       }, SETTINGS_ROUTE_PREFETCH_DELAY_MS);
     };
@@ -992,6 +994,8 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
 
     return () => {
       cancelled = true;
+      cancelWarmup?.();
+      cancelWarmup = null;
       if (timerId) {
         clearTimeout(timerId);
       }

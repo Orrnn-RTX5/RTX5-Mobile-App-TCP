@@ -90,13 +90,19 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
   const categoryCounts = useMemo(() => getHelpCategoryCounts(), []);
 
   // Recompute the matching FAQ rows whenever the user changes topic or types a query.
+  const matchedFaqItems = useMemo(
+    () => selectHelpFaqItems({ category: selectedCategory, query: faqQuery }),
+    [faqQuery, selectedCategory],
+  );
+
+  // Fill the full visible viewport on Frame 0 (first 10 rows) while appending below-the-fold
+  // items on Frame 1 invisibly, keeping the badge at the true total count (zero 3->40 pop-in).
   const visibleFaqItems = useMemo(() => {
-    const matched = selectHelpFaqItems({ category: selectedCategory, query: faqQuery });
     if (!allFaqsReady && selectedCategory === 'All' && !faqQuery.trim()) {
-      return matched.slice(0, 3);
+      return matchedFaqItems.slice(0, 10);
     }
-    return matched;
-  }, [allFaqsReady, faqQuery, selectedCategory]);
+    return matchedFaqItems;
+  }, [allFaqsReady, faqQuery, matchedFaqItems, selectedCategory]);
 
   // The FAQ rows stay mounted in the hidden retained layer, so a Settings/sidebar
   // tap reveals the finished page instead of building the list after the tap.
@@ -242,6 +248,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
       {/* Main scrollable FAQ body (rendered once the retained route layer is ready) */}
       {routeBodyReady ? <ScrollView
         ref={faqScrollRef}
+        removeClippedSubviews={false}
         keyboardShouldPersistTaps="always"
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         canCancelContentTouches={Platform.OS === 'ios'}
@@ -307,7 +314,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
           </Text>
           <View style={styles.resultPill}>
             <Text style={styles.resultPillText} maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.tabular}>
-              {visibleFaqItems.length}
+              {matchedFaqItems.length}
             </Text>
           </View>
         </View>

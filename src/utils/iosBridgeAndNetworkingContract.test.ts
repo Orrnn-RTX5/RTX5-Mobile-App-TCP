@@ -97,6 +97,7 @@ test('Expo Go dev bridge proxy initializes expo winter runtime before wrapping f
   assert.match(patchScript, /Origin: http:\/\/127\.0\.0\.1:18404/);
   assert.match(patchScript, /"http:\/\/127\.0\.0\.1:18404"/);
   assert.match(patchScript, /globalThis\.__rtx5RewriteBridgeHttpUrl = rewriteHttp;/);
+  assert.match(patchScript, /if \(!proxyHttpOrigin && loopbackHttpOrigin && loopbackWsOrigin\)/);
 
   if (existsSync(entryClassicPath)) {
     const entryClassic = readFileSync(entryClassicPath, 'utf8');

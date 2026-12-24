@@ -105,9 +105,9 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   const fastTabVisualSource = readSource('src/ui/navigation/fastTabVisualController.ts');
   const liveSymbolSource = readSource('src/query/websocket.ts');
 
-  assert.match(source, /const DRAWER_OPEN_ANIMATION_MS = 300/);
-  assert.match(source, /const DRAWER_CLOSE_ANIMATION_MS = 260/);
-  assert.match(source, /const IOS_DRAWER_NAV_CLOSE_ANIMATION_MS = 200/);
+  assert.match(source, /const DRAWER_OPEN_ANIMATION_MS = 240/);
+  assert.match(source, /const DRAWER_CLOSE_ANIMATION_MS = 220/);
+  assert.match(source, /const IOS_DRAWER_NAV_CLOSE_ANIMATION_MS = 175/);
   assert.match(source, /const DRAWER_MOTION_EASING = ReanimatedEasing\.bezier\(0\.05, 0\.0, 0\.15, 1\.0\)/);
   assert.match(source, /const DRAWER_CLOSED_TRANSLATE_X = -DRAWER_WIDTH - 2/);
   assert.match(source, /const SIDEBAR_NAVIGATION_LOCK_MS = 50/);
@@ -224,26 +224,29 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   const navigateMobileSource = source.slice(navigateMobileStart, navigateStart);
 
   // Mobile (iOS & Android) routes sidebar detail destinations via native Expo Router <Stack.Screen> push/replace
-  // and glides the drawer closed on the UI thread without touching SidebarDestinationHost.
+  // with `source: 'sidebar'` (`animation: 'none'`) swapped underneath the UI-thread closing drawer (MT5 single-motion).
   assert.match(source, /const SIDEBAR_NATIVE_STACK_ROUTES: Readonly<Record<SidebarHostDestination, string>> = \{/);
   assert.match(navigateMobileSource, /pendingActiveRoutePathRef\.current = targetPath;/);
   assert.doesNotMatch(navigateMobileSource, /setActiveRoutePath\(targetPath\);/);
   assert.match(navigateMobileSource, /const destination = resolveSidebarHostDestination\(route\);/);
   assert.match(navigateMobileSource, /const nativeStackRoute = SIDEBAR_NATIVE_STACK_ROUTES\[destination\];/);
-  assert.match(navigateMobileSource, /hideSidebarDestination\(\);\s*slideOutForIosNavigation\(\);\s*unlockSidebarNavigation\(\);/);
-  assert.match(navigateMobileSource, /if \(isIosPushedStackPath\(currentPath\)\) \{\s*safeRouterReplace\(router, pushTarget as any\);\s*\} else \{\s*safeRouterPush\(router, pushTarget as any\);\s*\}/);
+  assert.match(navigateMobileSource, /const pushTarget = \{ pathname: nativeStackRoute, params: \{ source: 'sidebar' \} \} as const;/);
+  assert.match(navigateMobileSource, /pendingActiveRoutePathRef\.current = nativeStackRoute;/);
+  assert.match(navigateMobileSource, /hideSidebarDestination\(\);/);
+  assert.match(navigateMobileSource, /if \(isIosPushedStackPath\(currentPath\)\) \{\s*safeRouterReplace\(router, pushTarget as any\);\s*\} else \{\s*safeRouterPush\(router, pushTarget as any\);\s*\}\s*scheduleSlideOutAfterRoutePaint\(nativeStackRoute, 1, 110\);\s*unlockSidebarNavigation\(\);/);
   assert.match(
     navigateMobileSource,
-    /if \(Platform\.OS === 'android' && hasFastTabVisualAppliers\(\)\) \{\s*showFastTabVisualForSidebar\(route\);\s*\}\s*slideOutForIosNavigation\(\(\) => \{[\s\S]*safeRouterDismissTo\(router, route as any\);/,
+    /if \(Platform\.OS === 'android' && hasFastTabVisualAppliers\(\)\) \{\s*showFastTabVisualForSidebar\(route\);\s*\}\s*safeRouterDismissTo\(router, route as any\);\s*scheduleSlideOutAfterRoutePaint\(targetPath, 1, 90\);/,
   );
   assert.match(navigateMobileSource, /safeRouterDismissTo\(router, route as any\);/);
 
   // Pathname is read from a ref (fed by the null-rendering SidebarPathnameSync
-  // child) so route changes do NOT re-render the drawer — usePathname directly
-  // in the drawer body put two drawer re-renders on every navigation commit.
+  // child) so route changes do NOT re-render the drawer during open/close animations;
+  // when completely closed offscreen, it settles the active row highlight so the next open
+  // already highlights the exact active screen on Frame 0.
   assert.match(runNavigationSource, /const currentPath = normalizeSidebarPath\(pathnameRef\.current\)/);
   assert.match(source, /function SidebarPathnameSync\(/);
-  assert.match(source, /<SidebarPathnameSync pathnameRef=\{pathnameRef\} \/>/);
+  assert.match(source, /<SidebarPathnameSync[\s\S]*pathnameRef=\{pathnameRef\}[\s\S]*onClosedPathnameSettled=\{handleClosedPathnameSettled\}/);
   assert.match(source, /export const SidebarDrawer = memo\(function SidebarDrawer\(\)/);
   const drawerComponentSource = source.slice(source.indexOf('export const SidebarDrawer = memo'));
   assert.doesNotMatch(drawerComponentSource, /const pathname = usePathname\(\)/);
@@ -315,7 +318,7 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   );
   assert.match(
     source,
-    /const finalizeDrawerClose = useCallback\(\(animationGeneration: number\) => \{[\s\S]*animationGeneration !== drawerAnimationGenerationRef\.current[\s\S]*\|\| animatedVisibleRef\.current[\s\S]*afterClose\?\.\(\);[\s\S]*return;[\s\S]*isDrawerOpenShared\.value = false;\s*cancelAnimation\(translateX\);\s*translateX\.value = closedTranslateXRef\.current;\s*onClose\(\);\s*hideInteractiveNow\(\);\s*isClosingRef\.current = false;/,
+    /const finalizeDrawerClose = useCallback\(\(animationGeneration: number\) => \{[\s\S]*animationGeneration !== drawerAnimationGenerationRef\.current[\s\S]*\|\| animatedVisibleRef\.current[\s\S]*afterClose\?\.\(\);[\s\S]*return;[\s\S]*isDrawerOpenShared\.value = false;\s*isContainerVisibleShared\.value = false;\s*cancelAnimation\(translateX\);\s*translateX\.value = closedTranslateXRef\.current;\s*onClose\(\);\s*hideInteractiveNow\(\);\s*isClosingRef\.current = false;/,
   );
   assert.match(source, /DRAWER_MOTION_EASING = ReanimatedEasing\.bezier\(0\.05, 0\.0, 0\.15, 1\.0\)/);
   assert.doesNotMatch(source, /const \[keepDrawerMounted, setKeepDrawerMounted\]/);
@@ -326,7 +329,7 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.match(source, /importantForAccessibility=\{interactive \? 'auto' : 'no-hide-descendants'\}/);
   assert.match(source, /accessibilityElementsHidden=\{!interactive\}/);
   assert.doesNotMatch(source, /containerHidden:/);
-  assert.match(source, /const containerAnimatedStyle = useAnimatedStyle\(\(\) => \{[\s\S]*const visible = isDrawerOpenShared\.value \|\| translateX\.value > closedX \+ 0\.5;[\s\S]*opacity: visible \? 1 : 0/);
+  assert.match(source, /const containerAnimatedStyle = useAnimatedStyle\(\(\) => \(\{\s*opacity: isContainerVisibleShared\.value \? 1 : 0,\s*\}\)\);/);
   assert.match(source, /style=\{\[ds\.container, containerAnimatedStyle\]\}/);
   assert.doesNotMatch(source, /if \(!shouldRenderDrawer\) \{\s*return null;\s*\}/);
   assert.match(source, /BackHandler\.addEventListener\('hardwareBackPress'/);
@@ -655,12 +658,12 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
   assert.doesNotMatch(source, /MQL5 Algo Trading|\/settings\/mql5-algo-trading|Traders Community|\/settings\/traders-community/);
   assert.match(source, /'\/settings\/accounts'/);
   assert.match(source, /'\/login'/);
-  // iOS keeps the native UIKit card slide-in; Android matches History Filter
-  // (`historyFilterSheetOptions`) with native `default` ScreenStackFragment transition,
-  // `containedTransparentModal`, `gestureEnabled: false`, and an opaque theme background.
+  // Route-aware sidebar detail options: `source: 'sidebar'` uses MT5-matched `animation: 'none'`
+  // on both Android and iOS (eliminating translucent ghosting and colliding opposite-direction slides),
+  // while Settings pushes keep `ios_from_right` on iOS and `default` on Android.
   assert.match(
     rootLayoutSource,
-    /const sidebarDetailScreenOptions = \{[\s\S]*headerShown: false,[\s\S]*animation: 'ios_from_right' as const,[\s\S]*presentation: 'card' as const,[\s\S]*gestureEnabled: true,[\s\S]*animation: 'default' as const,[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*gestureEnabled: false,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
+    /const sidebarDetailScreenOptions = useCallback\([\s\S]*const fromSidebar = \(route\?\.params as \{ source\?: string \} \| undefined\)\?\.source === 'sidebar';[\s\S]*headerShown: false,[\s\S]*animation: fromSidebar \? \('none' as const\) : \('ios_from_right' as const\),[\s\S]*presentation: 'card' as const,[\s\S]*gestureEnabled: true,[\s\S]*animation: fromSidebar \? \('none' as const\) : \('default' as const\),[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*gestureEnabled: false,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
   );
   assert.doesNotMatch(rootLayoutSource, /name='settings\/news'|name='settings\/mailbox'/);
   assert.match(rootLayoutSource, /name='settings\/journal' options=\{sidebarDetailScreenOptions\}/);
@@ -971,16 +974,15 @@ test('android sidebar switches cleanly without ghosting, profile height jump, or
   const journalPanelSource = readSource('src/features/settings/JournalScreen/serverJournal/ServerJournalPanel.tsx');
   const newsFeedSource = readSource('src/features/news/useNewsFeed.ts');
 
-  // Both sidebar Stack option objects keep the iOS card slide-in, while
-  // Android matches History Filter (`historyFilterSheetOptions`) using native
-  // `default` ScreenStackFragment animation with an opaque theme background.
+  // Both sidebar Stack option resolvers switch to MT5-matched `animation: 'none'` when opened
+  // from Sidebar (`source: 'sidebar'`), while keeping Settings pushes on `ios_from_right` / `default`.
   assert.match(
     layoutSource,
-    /const sidebarDetailScreenOptions = \{[\s\S]*animation: 'ios_from_right' as const,[\s\S]*presentation: 'card' as const,[\s\S]*animation: 'default' as const,[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*gestureEnabled: false,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
+    /const sidebarDetailScreenOptions = useCallback\([\s\S]*const fromSidebar = \(route\?\.params as \{ source\?: string \} \| undefined\)\?\.source === 'sidebar';[\s\S]*animation: fromSidebar \? \('none' as const\) : \('ios_from_right' as const\),[\s\S]*presentation: 'card' as const,[\s\S]*animation: fromSidebar \? \('none' as const\) : \('default' as const\),[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*gestureEnabled: false,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
   );
   assert.match(
     layoutSource,
-    /const sidebarHeaderScreenOptions = \{[\s\S]*animation: 'ios_from_right' as const,[\s\S]*presentation: 'card' as const,[\s\S]*animation: 'default' as const,[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*gestureEnabled: false,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
+    /const sidebarHeaderScreenOptions = useCallback\([\s\S]*const fromSidebar = \(route\?\.params as \{ source\?: string \} \| undefined\)\?\.source === 'sidebar';[\s\S]*animation: fromSidebar \? \('none' as const\) : \('ios_from_right' as const\),[\s\S]*presentation: 'card' as const,[\s\S]*animation: fromSidebar \? \('none' as const\) : \('default' as const\),[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*gestureEnabled: false,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
   );
 
   // The tapped row records its target path at tap time without forcing a Frame-0
@@ -989,7 +991,8 @@ test('android sidebar switches cleanly without ghosting, profile height jump, or
   assert.match(drawerSource, /function isSidebarMenuItemActive\(item: MenuItem, activePath: string\): boolean \{/);
   assert.match(drawerSource, /const \[activeRoutePath, setActiveRoutePath\] = useState<string>\(\(\) => normalizeSidebarPath\(pathnameRef\.current\)\);/);
   assert.match(drawerSource, /pendingActiveRoutePathRef\.current = targetPath;/);
-  assert.match(drawerSource, /setActiveRoutePath\(pendingActiveRoutePath\);/);
+  assert.match(drawerSource, /const settledActiveRoutePath = pendingActiveRoutePathRef\.current \?\? normalizeSidebarPath\(pathnameRef\.current\);/);
+  assert.match(drawerSource, /setActiveRoutePath\(\(prev\) => \(prev === settledActiveRoutePath \? prev : settledActiveRoutePath\)\);/);
   assert.match(drawerSource, /isActive=\{isSidebarMenuItemActive\(item, activeRoutePath\)\}/);
   assert.match(drawerSource, /isActive && ds\.menuItemActive,/);
   assert.match(drawerSource, /ANDROID_SIDEBAR_ROW_RIPPLE_BY_MODE/);
@@ -1003,12 +1006,12 @@ test('android sidebar switches cleanly without ghosting, profile height jump, or
   assert.match(drawerSource, /<Text style=\{ds\.accountDetails\} numberOfLines=\{1\}>\{accountDetails\.id\}\{accountServerLabel \? ` — \$\{accountServerLabel\}` : ''\}<\/Text>/);
   assert.doesNotMatch(drawerSource, /<Text[^>]*>\{brokerConfig\?\.broker_name\}<\/Text>/);
 
-  // On Android the target tab is shown under the pushed detail screen
-  // before the drawer glides closed and dismisses it, so the pop never
-  // flashes the wrong tab or competes with the slide-out animation.
+  // On Android the target tab is shown under the pushed sidebar detail screen,
+  // and the zero-animation detail screen is dismissed first so it paints cleanly
+  // uncontested before the closing drawer glides out (MT5 parity).
   assert.match(
     drawerSource,
-    /if \(Platform\.OS === 'android' && hasFastTabVisualAppliers\(\)\) \{\s*showFastTabVisualForSidebar\(route\);\s*\}\s*slideOutForIosNavigation\(\(\) => \{[\s\S]*safeRouterDismissTo\(router, route as any\);/,
+    /if \(Platform\.OS === 'android' && hasFastTabVisualAppliers\(\)\) \{\s*showFastTabVisualForSidebar\(route\);\s*\}\s*safeRouterDismissTo\(router, route as any\);\s*scheduleSlideOutAfterRoutePaint\(targetPath, 1, 90\);/,
   );
   assert.match(drawerSource, /\.activeOffsetX\(Platform\.OS === 'android' \? -16 : -10\)/);
 

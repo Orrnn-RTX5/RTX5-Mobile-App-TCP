@@ -2240,19 +2240,67 @@ class BrokerRealtimeService {
       }
     }
 
-    // Settle local account metrics immediately when an SL/TP close removes an open position,
-    // and mark confirmed so the companion post-close WS `metrics_update` lands immediately.
+    // Settle local account metrics and record closed position/deal immediately when an SL/TP
+    // close removes an open position, and mark confirmed so the companion post-close WS
+    // `metrics_update` lands immediately.
     const positionsState = usePositionsState.getState();
     const openPositions = Array.isArray(positionsState.positions) ? positionsState.positions : [];
     const existingPosition = openPositions.find((pos) => String(pos.id) === String(terminalEvent.ticket));
     if (existingPosition) {
-      const remainingPositions = openPositions.filter((pos) => String(pos.id) !== String(terminalEvent.ticket));
+      const row = terminalEvent.row;
+      const readNum = (value: unknown): number | undefined => {
+        const parsed =
+          typeof value === 'number'
+            ? value
+            : typeof value === 'string' && value.trim()
+              ? Number(value)
+              : NaN;
+        return Number.isFinite(parsed) ? parsed : undefined;
+      };
+      const closePrice =
+        readNum(row.price_close) ??
+        readNum(row.close_price) ??
+        readNum(row.price) ??
+        readNum(row.price_current);
+      const rowProfit = readNum(row.profit);
+      const existingSwap = Number.isFinite(existingPosition.swap) ? existingPosition.swap : 0;
+      const resolvedSwap = readNum(row.swap) ?? existingSwap;
+      const exitCommission = readNum(row.commission) ?? 0;
+      const resolvedCommission =
+        readNum(row.commission) ??
+        (Number.isFinite(existingPosition.commission) ? (existingPosition.commission ?? 0) : 0);
+      const resolvedFee = readNum(row.fee) ?? 0;
+      const closeTimeSeconds = readNum(row.time_close) ?? readNum(row.time);
       const existingEntryCommission = Number.isFinite(existingPosition.commission)
         ? (existingPosition.commission ?? 0)
         : 0;
-      const estimatedBalanceDelta = Number.isFinite(existingPosition.pnl)
-        ? existingPosition.pnl - existingEntryCommission
-        : 0;
+      const grossProfit =
+        rowProfit !== undefined
+          ? rowProfit
+          : Number.isFinite(existingPosition.pnl)
+            ? existingPosition.pnl - existingSwap - existingEntryCommission
+            : 0;
+      const realizedBalanceDelta =
+        rowProfit !== undefined
+          ? rowProfit + resolvedSwap + exitCommission + resolvedFee
+          : Number.isFinite(existingPosition.pnl)
+            ? grossProfit + resolvedSwap + exitCommission + resolvedFee
+            : 0;
+
+      positionsState.recordClosedPosition?.(existingPosition, {
+        closePrice: closePrice !== undefined && closePrice > 0 ? closePrice : undefined,
+        profit: grossProfit,
+        swap: resolvedSwap,
+        commission: resolvedCommission,
+        fee: resolvedFee,
+        dealTicket: (row.deal_ticket ?? row.dealTicket) as number | string | undefined,
+        orderTicket: (row.order_ticket ?? row.orderTicket) as number | string | undefined,
+        closeTimeSeconds:
+          closeTimeSeconds !== undefined && closeTimeSeconds > 0 ? closeTimeSeconds : undefined,
+        accountLogin: identity.accountLogin,
+      });
+
+      const remainingPositions = openPositions.filter((pos) => String(pos.id) !== String(terminalEvent.ticket));
       const remainingEquityFloating = remainingPositions.reduce(
         (sum, pos) =>
           sum +
@@ -2266,10 +2314,14 @@ class BrokerRealtimeService {
       );
       const remainingFloating = remainingEquityFloating;
       const existingMargin =
-        typeof existingPosition.margin === 'number' && Number.isFinite(existingPosition.margin) && existingPosition.margin > 0
+        readNum(row.margin) ??
+        readNum(row.used_margin) ??
+        (typeof existingPosition.margin === 'number' &&
+        Number.isFinite(existingPosition.margin) &&
+        existingPosition.margin > 0
           ? existingPosition.margin
-          : undefined;
-      useLiveAccountState.getState().applyOptimisticCloseBalanceDelta?.(estimatedBalanceDelta, {
+          : undefined);
+      useLiveAccountState.getState().applyOptimisticCloseBalanceDelta?.(realizedBalanceDelta, {
         remainingOpenPositions: remainingPositions.length,
         freedMargin: existingMargin,
         remainingFloating,
@@ -2297,8 +2349,8 @@ class BrokerRealtimeService {
       identity.accountLogin,
     );
 
-    // Plan a REST reload of the positions to get the true list.
-    this.schedulePositionsReconciliation(identity);
+    // Plan an urgent REST reload (200ms) of the positions to confirm authoritative state.
+    this.scheduleUrgentPositionsReconciliation(identity);
 
     // Mark the account summary, order and history lists as old.
     this.invalidateLifecycleQueryRoots(identity);
@@ -2438,8 +2490,8 @@ class BrokerRealtimeService {
       // then plan an urgent REST reload and a reload of all history.
       if (isTerminalPositionUpdate(acceptedRows[0])) {
         const closeReason = readPositionCloseReason(acceptedRows[0]);
+        const terminalTicket = extractPositionCloseTicket(acceptedRows[0]);
         if (closeReason !== 'netting_close' && closeReason !== 'netting_reverse') {
-          const terminalTicket = extractPositionCloseTicket(acceptedRows[0]);
           if (terminalTicket) {
             positionsState.finishOptimisticClose(terminalTicket);
           }
@@ -2447,6 +2499,20 @@ class BrokerRealtimeService {
 
         this.scheduleUrgentPositionsReconciliation(identity);
         this.scheduleHistoryQueryInvalidation(identity);
+
+        // Terminal closed rows must not fall through to upsertPosition (especially
+        // netting_close/netting_reverse where a stale non-zero volume would re-insert
+        // the closed position until urgent REST reconciliation returns).
+        if (
+          closeReason === 'netting_close' ||
+          closeReason === 'netting_reverse' ||
+          !(Number(acceptedRows[0]?.volume) > 0)
+        ) {
+          if (terminalTicket && (closeReason === 'netting_close' || closeReason === 'netting_reverse')) {
+            positionsState.finishOptimisticClose(terminalTicket);
+          }
+          return;
+        }
       } else {
         if (
           positionEventKind === 'upsert' ||

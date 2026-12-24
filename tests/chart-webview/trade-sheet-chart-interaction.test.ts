@@ -1444,12 +1444,14 @@ test('chart SL/TP toolbar icon renders the split red/green stop-loss and take-pr
     'ChartToolbarIcons must render the refined SL/TP order-levels vector icon and the One-Click Trading toolbar icon',
   );
 
-  const toolbarIconsIdx = source.indexOf('<TvTradeClock');
-  assert.notEqual(toolbarIconsIdx, -1, 'ChartScreen compact header toolbar must render TvTradeClock');
-  const toolbarIconsSnippet = source.slice(toolbarIconsIdx, toolbarIconsIdx + 1200);
+  const toolbarStart = source.indexOf('const renderCompactHeaderToolbar = () => (');
+  const toolbarEnd = source.indexOf('const renderChartTradeSheetTopHeader = () => (', toolbarStart);
+  assert.notEqual(toolbarStart, -1, 'ChartScreen compact header toolbar must exist');
+  assert.notEqual(toolbarEnd, -1, 'ChartScreen compact header toolbar end must exist');
+  const toolbarIconsSnippet = source.slice(toolbarStart, toolbarEnd);
   assertSourceContains(
     toolbarIconsSnippet,
-    /<TvTradeClock[\s\S]*?size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*?active=\{showChartTradeSheet\}[\s\S]*?onPress=\{\(\) => routeChartWindowToolbarAction\('oneClick'\)\}[\s\S]*?<TvOneClick[\s\S]*?size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*?color=\{oneClickAccepted \? BLUE : HEADER_CONTROL_COLOR\}[\s\S]*?active=\{oneClickAccepted\}/,
-    'ChartScreen must render the SL/TP and One-Click Trading icons in the compact header toolbar',
+    /onPress=\{\(\) => routeChartWindowToolbarAction\('pending'\)\}[\s\S]*?onPress=\{\(\) => routeChartWindowToolbarAction\('oneClick'\)\}[\s\S]*?<TvOneClick[\s\S]*?size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*?color=\{oneClickAccepted \? BLUE : HEADER_CONTROL_COLOR\}[\s\S]*?active=\{oneClickAccepted\}[\s\S]*?onPress=\{\(\) => routeChartWindowToolbarAction\('sltp'\)\}[\s\S]*?<TvTradeClock[\s\S]*?size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*?active=\{showChartTradeSheet\}/,
+    'ChartScreen must render Pending Order, One-Click Trading, and SL/TP icons in the compact header toolbar',
   );
 });

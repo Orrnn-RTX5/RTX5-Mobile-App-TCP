@@ -145,7 +145,7 @@ test('AndroidKeyboardInsetHost uses Reanimated translucent Android IME animation
 
   assert.match(
     hostSource,
-    /if \(Platform\.OS !== 'android' \|\| !keyboardSync\)/,
+    /if \(Platform\.OS !== 'android'\) \{\s*return <>\{children\}<\/>;\s*\}/,
     'AndroidAnimatedTabBarLift must stay strictly Android-only so the iOS UITabBar remains anchored behind the keyboard',
   );
 
@@ -568,4 +568,20 @@ test('legacy Android (#102) lot editing prevents double-lift TabBar collision an
   );
   assert.match(chartWebViewHtmlSource, /if \(!isChartMotionActive && appendedNewBar\) \{\s*schedulePeriodSeparatorsUpdate\(\);\s*\}/);
   assert.match(chartWebViewHtmlSource, /if \(marketLiveColor === liveColor\) return;/);
+
+  // MT5-grade lot editing: direct native TextInput tap (no clunky selectTextOnFocus box,
+  // full-height hit target, maxLength cap), live red invalid-lot feedback while typing,
+  // clean Android keyboardDidHide blur, bare "." recovery, and worklet-free RN NativeAnimated
+  // GPU translateY (`useNativeDriver: true`) on legacy Android (#102) so SELL/lot/BUY + TabBar
+  // glide smoothly at 60/120fps with zero root relayout and zero keyboard collision.
+  assert.match(tradeButtonsSource, /selectTextOnFocus=\{false\}/);
+  assert.match(tradeButtonsSource, /maxLength=\{12\}/);
+  assert.match(tradeButtonsSource, /const liveLotInvalid = React\.useMemo/);
+  assert.match(tradeButtonsSource, /liveLotInvalid && \{ color: INVALID_LOT_COLOR \}/);
+  assert.match(tradeButtonsSource, /input\.blur\(\);/);
+  assert.match(tradeButtonsSource, /onTouchStart=\{handleLotCenterTouchStart\}/);
+  assert.match(tradeButtonsStylesSource, /actionLotInput:\s*\{\s*width:\s*'100%',\s*height:\s*'100%'/);
+  assert.match(chartScreenSource, /if \(!nextDraft\.trim\(\) \|\| !\/\\d\/\.test\(nextDraft\)\)/);
+  assert.match(hostSource, /RNAnimated\.timing\(translateYAnim,[\s\S]*useNativeDriver:\s*true/);
+  assert.match(hostSource, /AndroidLegacyAnimatedTabBarLiftInner/);
 });

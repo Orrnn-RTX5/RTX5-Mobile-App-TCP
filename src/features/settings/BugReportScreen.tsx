@@ -77,6 +77,7 @@ import {
 import {
   bugReportDraftScope,
   clearBugReportDraft,
+  enrichBugReportContextWithDeviceModel,
   readBugReportDraft,
   registerBugReportCloseGuard,
   saveBugReportDraft,
@@ -173,6 +174,7 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
   const [receipt, setReceipt] = useState<BugReportSubmission>();
   const [failedNames, setFailedNames] = useState<string[]>([]);
   const [preview, setPreview] = useState<number>();
+  const [loginPromptVisible, setLoginPromptVisible] = useState(false);
   const [focusedField, setFocusedField] = useState<'title' | 'description' | null>(null);
   const [copiedId, setCopiedId] = useState(false);
   const investor = useInvestorReadOnlySession();
@@ -190,6 +192,8 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
   latestDraftRef.current = draft;
   const previewOpenRef = useRef(false);
   previewOpenRef.current = preview !== undefined && Boolean((draft.attachments ?? [])[preview]);
+  const loginPromptOpenRef = useRef(false);
+  loginPromptOpenRef.current = loginPromptVisible;
 
   const blocked =
     submitting
@@ -203,7 +207,9 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
 
   const hasValidTitle = [...(draft.title ?? '').trim()].length >= 3;
   const hasValidDescription = [...(draft.description ?? '').trim()].length >= 3;
+  const isSignedOut = sessionScope === 'signed-out' || optionsFailure?.kind === 'unauthorized';
   const canSubmit = !blocked && hasValidTitle && hasValidDescription;
+  const canPressSubmit = canSubmit || (isSignedOut && !submitting && !picking && hasValidTitle && hasValidDescription);
 
   const updateDraft = useCallback((patch: Partial<BugReportDraft>) => {
     setDraft((current) => {
@@ -246,6 +252,7 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
       setFailedNames([]);
       setServerReadOnly(false);
       setPreview(undefined);
+      setLoginPromptVisible(false);
       setCopiedId(false);
       return;
     }
@@ -260,8 +267,41 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
     setFailedNames([]);
     setServerReadOnly(false);
     setPreview(undefined);
+    setLoginPromptVisible(false);
     setCopiedId(false);
   }, [sessionScope, pathname]);
+
+  // Upgrade diagnostic context with resolved hardware device model / OTA version
+  // when active (0ms no-op on Android and warmed iOS; resolves iOS cold-start race).
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    void enrichBugReportContextWithDeviceModel(latestDraftRef.current.context)
+      .then((enriched) => {
+        if (cancelled || !mountedRef.current || !enriched) return;
+        setDraft((current) => {
+          const prev = current.context;
+          if (
+            prev?.os === enriched.os &&
+            prev?.app_version === enriched.app_version
+          ) {
+            return current;
+          }
+          const next = visibleDraft({
+            ...current,
+            context: { ...prev, ...enriched },
+          });
+          if (hasContent(next)) {
+            saveBugReportDraft(scopeRef.current, next);
+          }
+          return next;
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [active, sessionScope]);
 
   // Fetch broker-specific categories, default severity, and attachment limits.
   // Defer initial mount fetches past the native push transition on iOS/Android
@@ -383,6 +423,10 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
   useEffect(() => {
     if (!active) return;
     const handleCloseRequest = () => {
+      if (loginPromptOpenRef.current) {
+        setLoginPromptVisible(false);
+        return;
+      }
       if (previewOpenRef.current) {
         setPreview(undefined);
         return;
@@ -391,6 +435,10 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
     };
     const unregister = registerBugReportCloseGuard(handleCloseRequest);
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (loginPromptOpenRef.current) {
+        setLoginPromptVisible(false);
+        return true;
+      }
       if (previewOpenRef.current) {
         setPreview(undefined);
         return true;
@@ -423,11 +471,21 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
     [navigation],
   );
 
-  const signIn = () => {
+  const signIn = useCallback(() => {
+    setLoginPromptVisible(false);
     saveBugReportDraft(scopeRef.current, latestDraftRef.current);
     leavingRef.current = true;
     router.push('/login');
-  };
+  }, [router]);
+
+  const openLoginPrompt = useCallback(() => {
+    Keyboard.dismiss();
+    setLoginPromptVisible(true);
+  }, []);
+
+  const closeLoginPrompt = useCallback(() => {
+    setLoginPromptVisible(false);
+  }, []);
 
   // Safe client fallback limits so screenshot attachment is immediately usable while
   // `/bug-reports/options` resolves, while still honoring an explicit broker `enabled: false`.
@@ -496,13 +554,16 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
   }, [active, addAssets, options?.enabled, sessionScope]);
 
   const chooseMedia = async () => {
+    if (sessionScope === 'signed-out' || optionsFailure?.kind === 'unauthorized') {
+      openLoginPrompt();
+      return;
+    }
     if (
       pickingRef.current
       || busyRef.current.isBusy()
       || options?.enabled === false
       || investor
       || serverReadOnly
-      || sessionScope === 'signed-out'
     ) {
       return;
     }
@@ -534,13 +595,16 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
   };
 
   const chooseFiles = async () => {
+    if (sessionScope === 'signed-out' || optionsFailure?.kind === 'unauthorized') {
+      openLoginPrompt();
+      return;
+    }
     if (
       pickingRef.current
       || busyRef.current.isBusy()
       || options?.enabled === false
       || investor
       || serverReadOnly
-      || sessionScope === 'signed-out'
     ) {
       return;
     }
@@ -607,7 +671,15 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
         if (requestScope !== bugReportDraftScope()) {
           throw new BugReportError('unauthorized', 'The active session changed. Your draft is saved.');
         }
-        const result = await submitBugReport(snapshot, {
+        const enrichedContext = await enrichBugReportContextWithDeviceModel(snapshot.context, {
+          timeoutMs: 600,
+        }).catch(() => snapshot.context);
+        if (controller.signal.aborted) return;
+        const submissionDraft =
+          enrichedContext && enrichedContext !== snapshot.context
+            ? { ...snapshot, context: enrichedContext }
+            : snapshot;
+        const result = await submitBugReport(submissionDraft, {
           formOptions: options,
           signal: controller.signal,
           onUploadProgress: setProgress,
@@ -640,6 +712,10 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
   };
 
   const confirmSubmit = () => {
+    if (isSignedOut && !submitting && !picking && hasValidTitle && hasValidDescription) {
+      openLoginPrompt();
+      return;
+    }
     if (busyRef.current.isBusy() || !canSubmit || confirmationRef.current) return;
     if (failure?.kind !== 'uncertain') {
       void submit();
@@ -763,16 +839,93 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
   const previewFile = preview === undefined ? undefined : files[preview];
   const canClearDraft = !receipt && !submitting && !picking && hasContent(draft);
   const attachDisabled =
-    options?.enabled === false
-    || investor
-    || serverReadOnly
-    || sessionScope === 'signed-out'
-    || submitting
-    || picking
-    || files.length >= maxAttachments;
+    !isSignedOut
+    && (
+      options?.enabled === false
+      || investor
+      || serverReadOnly
+      || submitting
+      || picking
+      || files.length >= maxAttachments
+    );
   const keyboardAvoidEnabled = inModal || Platform.OS === 'ios';
   const previewTopPadding = Math.max(insetsTop, safeInsets.top, 0) + 6;
   const previewBottomPadding = Math.max(insetsBottom, safeInsets.bottom, 14);
+  const loginPromptCard = loginPromptVisible ? (
+    <View
+      style={[
+        styles.loginModalBackdrop,
+        {
+          paddingLeft: Math.max(20, safeInsets.left + 16),
+          paddingRight: Math.max(20, safeInsets.right + 16),
+          paddingTop: Math.max(20, safeInsets.top + 12),
+          paddingBottom: Math.max(20, safeInsets.bottom + 12),
+        },
+      ]}
+    >
+      <FastPressable
+        style={StyleSheet.absoluteFillObject}
+        onPress={closeLoginPrompt}
+        accessibilityRole="button"
+        accessibilityLabel={t('Close')}
+      />
+      <View
+        testID="bug-report-login-popup"
+        accessibilityViewIsModal
+        style={styles.loginModalCard}
+      >
+        <View style={styles.loginModalIconBadge}>
+          <Ionicons name="lock-closed-outline" size={21} color={styles.accentGlyph.color} />
+        </View>
+        <Text
+          style={styles.loginModalTitle}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+        >
+          {t('Login required')}
+        </Text>
+        <Text
+          style={styles.loginModalMessage}
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.body}
+        >
+          {t('Please log in to attach screenshots or videos and send a bug report.')}
+        </Text>
+        <View style={styles.loginModalActions}>
+          <FastPressable
+            onPress={closeLoginPrompt}
+            style={({ pressed }) => [
+              styles.loginModalSecondaryBtn,
+              pressed && styles.loginModalSecondaryBtnPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={t('Not now')}
+          >
+            <Text
+              style={styles.loginModalSecondaryText}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}
+            >
+              {t('Not now')}
+            </Text>
+          </FastPressable>
+          <FastPressable
+            onPress={signIn}
+            style={({ pressed }) => [
+              styles.loginModalPrimaryBtn,
+              pressed && styles.sendPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={t('Log In')}
+          >
+            <Text
+              style={styles.loginModalPrimaryText}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}
+            >
+              {t('Log In')}
+            </Text>
+          </FastPressable>
+        </View>
+      </View>
+    </View>
+  ) : null;
   const previewBody = previewFile ? (
     <>
       <View style={styles.header}>
@@ -1029,23 +1182,6 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
               </View>
             ) : null}
 
-            {sessionScope === 'signed-out' ? (
-              <View style={styles.errorPanel} accessibilityLiveRegion="polite">
-                <View style={styles.errorHeaderRow}>
-                  <Ionicons name="person-circle-outline" size={18} color={styles.warning.color} />
-                  <Text style={[styles.noticeBannerText, styles.flex]}>
-                    {t('Sign in to a trading account to attach screenshots and submit a bug report.')}
-                  </Text>
-                </View>
-                <View style={styles.errorPanelActions}>
-                  <FastPressable onPress={signIn} style={styles.errorActionBtn} accessibilityRole="button">
-                    <Ionicons name="log-in-outline" size={15} color={styles.accentGlyph.color} />
-                    <Text style={styles.errorActionText}>{t('Sign in')}</Text>
-                  </FastPressable>
-                </View>
-              </View>
-            ) : null}
-
             {options && !options.enabled ? (
               <View style={styles.noticeBanner} accessibilityLiveRegion="polite">
                 <Ionicons name="information-circle-outline" size={18} color={styles.warning.color} />
@@ -1261,21 +1397,21 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
               ) : null}
 
               <FastPressable
-                disabled={!canSubmit}
+                disabled={!canPressSubmit}
                 onPress={confirmSubmit}
                 style={({ pressed }) => [
                   styles.send,
-                  canSubmit ? styles.sendEnabled : styles.sendDisabled,
-                  canSubmit && pressed && styles.sendPressed,
+                  canPressSubmit ? styles.sendEnabled : styles.sendDisabled,
+                  canPressSubmit && pressed && styles.sendPressed,
                 ]}
                 accessibilityRole="button"
-                accessibilityState={{ disabled: !canSubmit, busy: submitting }}
+                accessibilityState={{ disabled: !canPressSubmit, busy: submitting }}
               >
                 {submitting ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : null}
                 <Text
-                  style={[styles.sendText, !canSubmit && styles.sendTextDisabled]}
+                  style={[styles.sendText, !canPressSubmit && styles.sendTextDisabled]}
                   maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.button}
                 >
                   {t(submitting ? 'Sending report...' : failure?.kind === 'uncertain' ? 'Retry report' : 'Submit report')}
@@ -1285,6 +1421,31 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
           </ScrollView>
         </KeyboardAvoidingView>
       )}
+
+      {/* Concise login-required popup when signed-out users tap screenshot/video or file upload.
+          Uses inline absolute-fill overlay when inside ShakeToReportBugHost modal to prevent
+          iOS nested-Modal presentation freezes, and a crisp Modal on standalone routes/tablets. */}
+      {!!loginPromptCard && active ? (
+        inModal ? (
+          <View
+            accessibilityViewIsModal
+            style={[StyleSheet.absoluteFillObject, { zIndex: 1100, elevation: 28 }]}
+          >
+            {loginPromptCard}
+          </View>
+        ) : (
+          <Modal
+            {...OVERLAY_MODAL_PROPS}
+            visible
+            transparent
+            presentationStyle="overFullScreen"
+            onRequestClose={closeLoginPrompt}
+            animationType="fade"
+          >
+            {loginPromptCard}
+          </Modal>
+        )
+      ) : null}
 
       {/* Full-screen attachment review popup. When already hosted inside a native Modal
           (ShakeToReportBugHost), render as an inline absolute-fill overlay to prevent iOS

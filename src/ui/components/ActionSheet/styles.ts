@@ -497,6 +497,29 @@ function createActionSheetStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
     },
 
+    // Trailing MT5-style checkbox indicator rendered on boolean toggle rows (`typeof action.checked === 'boolean'`).
+    actionCheckbox: {
+      width: 20,
+      height: 20,
+      borderRadius: 4,
+      marginLeft: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1.5,
+    },
+
+    // Active filled blue checkbox state (`action.checked === true`).
+    actionCheckboxChecked: {
+      backgroundColor: isDark ? '#3B82F6' : '#2563EB',
+      borderColor: isDark ? '#3B82F6' : '#2563EB',
+    },
+
+    // Inactive outline checkbox state (`action.checked === false`).
+    actionCheckboxUnchecked: {
+      backgroundColor: 'transparent',
+      borderColor: isDark ? '#64748B' : '#94A3B8',
+    },
+
     // Subtle red background tint applied to destructive rows (`action.danger === true`) in `default` presentation.
     actionDanger: {
       // 5% translucent red background highlight in dark and light modes.

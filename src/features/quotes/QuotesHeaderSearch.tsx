@@ -28,14 +28,17 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  AppState,
   BackHandler,
   Platform,
   StyleSheet,
+  Text,
   TextInput,
   View,
   type LayoutChangeEvent,
 } from 'react-native';
 import Animated, {
+  cancelAnimation,
   Easing,
   Extrapolation,
   interpolate,
@@ -177,6 +180,26 @@ export function QuotesHeaderSearch({
     return () => clearTimeout(timer);
   }, [open, progress]);
 
+  // Cancel Reanimated shared values on unmount and Android backgrounding so no
+  // active worklet mapper outlives teardown (`RTX5-MOBILE-B` / `RTX5-MOBILE-2K`).
+  useEffect(() => {
+    const stopAnimations = () => {
+      cancelAnimation(progress);
+      cancelAnimation(collapsedLeftShared);
+    };
+    const appStateSub = Platform.OS === 'android'
+      ? AppState.addEventListener('change', (state) => {
+        if (state === 'background') {
+          stopAnimations();
+        }
+      })
+      : null;
+    return () => {
+      appStateSub?.remove();
+      stopAnimations();
+    };
+  }, [collapsedLeftShared, progress]);
+
   // Opening gives the keyboard to the text field; closing takes it away again.
   useEffect(() => {
     if (!open) {
@@ -230,7 +253,11 @@ export function QuotesHeaderSearch({
     // The top bar and, on top of it, the search layer.
     <View onLayout={handleHostLayout}>
       {/* The normal top bar. While the search is open it is hidden and takes no touches. */}
-      <Animated.View pointerEvents={open ? 'none' : 'auto'} style={headerAnimatedStyle}>
+      <Animated.View
+        pointerEvents={open ? 'none' : 'auto'}
+        needsOffscreenAlphaCompositing={false}
+        style={headerAnimatedStyle}
+      >
         {children}
       </Animated.View>
 
@@ -271,14 +298,14 @@ export function QuotesHeaderSearch({
                 accessibilityLabel={closeLabel}
                 style={styles.closePressable}
               >
-                <Animated.View style={closeIconAnimatedStyle}>
+                <Animated.View needsOffscreenAlphaCompositing={false} style={closeIconAnimatedStyle}>
                   <Ionicons name="close" size={19} color={textColor} />
                 </Animated.View>
               </FastPressable>
             </View>
 
             {/* The search field. */}
-            <Animated.View style={[styles.bar, barAnimatedStyle]}>
+            <Animated.View needsOffscreenAlphaCompositing={false} style={[styles.bar, barAnimatedStyle]}>
               <IosGlassSurface
                 active={active}
                 isDark={isDark}
@@ -298,25 +325,44 @@ export function QuotesHeaderSearch({
                   />
                 </View>
 
-                <Animated.View style={[styles.field, fieldAnimatedStyle]}>
+                {/* On Android, avoid animating opacity (0..1) directly around ReactEditText and unmount
+                    TextInput during the closing shrink so HWUI never allocates a hardware layer for
+                    ReactEditText while Chromium WebView EGL context may be resetting (`RTX5-MOBILE-2M`). */}
+                <Animated.View
+                  needsOffscreenAlphaCompositing={false}
+                  style={Platform.OS === 'android' ? styles.field : [styles.field, fieldAnimatedStyle]}
+                >
                   {/* Search field. It types capital letters and does not auto-correct. */}
-                  <TextInput
-                    ref={inputRef}
-                    value={value}
-                    onChangeText={onChangeText}
-                    style={[styles.input, { color: textColor }, { outlineStyle: 'none' } as any]}
-                    placeholder={placeholder}
-                    placeholderTextColor={placeholderColor}
-                    selectionColor={isDark ? '#60A5FA' : '#2563EB'}
-                    autoCapitalize="characters"
-                    autoCorrect={false}
-                    autoFocus
-                    // Large system text sizes stop growing here, so the text stays inside the field.
-                    maxFontSizeMultiplier={1.4}
-                    returnKeyType="search"
-                    keyboardAppearance={isDark ? 'dark' : 'light'}
-                    underlineColorAndroid="transparent"
-                  />
+                  {Platform.OS === 'android' && !open ? (
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.input,
+                        styles.inputPlaceholderFallback,
+                        { color: value.length > 0 ? textColor : placeholderColor },
+                      ]}
+                    >
+                      {value.length > 0 ? value : placeholder}
+                    </Text>
+                  ) : (
+                    <TextInput
+                      ref={inputRef}
+                      value={value}
+                      onChangeText={onChangeText}
+                      style={[styles.input, { color: textColor }, { outlineStyle: 'none' } as any]}
+                      placeholder={placeholder}
+                      placeholderTextColor={placeholderColor}
+                      selectionColor={isDark ? '#60A5FA' : '#2563EB'}
+                      autoCapitalize="characters"
+                      autoCorrect={false}
+                      autoFocus
+                      // Large system text sizes stop growing here, so the text stays inside the field.
+                      maxFontSizeMultiplier={1.4}
+                      returnKeyType="search"
+                      keyboardAppearance={isDark ? 'dark' : 'light'}
+                      underlineColorAndroid="transparent"
+                    />
+                  )}
 
                   {/* Tactile circular Clear (x) button. It is hidden and disabled while empty. */}
                   <FastPressable
@@ -402,6 +448,11 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZE.base,
     fontWeight: FONT_WEIGHT.medium,
     letterSpacing: -0.1,
+  },
+
+  inputPlaceholderFallback: {
+    textAlignVertical: 'center',
+    lineHeight: SEARCH_BAR_HEIGHT,
   },
 
   clearButton: {

@@ -77,7 +77,13 @@ import {
 } from '../bar-replay/liveOrderGuard';
 import { requestOrrnnDemoTradeAuth } from './tradeAuthPrompt';
 import { beginProtectedPositionsMutation } from '../../state/positionsMutationBarrier';
-import { resolveBulkCloseFeedback, runBulkClose } from './bulkClose';
+import {
+  claimCloseTickets,
+  isPendingCloseError,
+  releaseCloseTickets,
+  resolveBulkCloseFeedback,
+  runBulkClose,
+} from './bulkClose';
 import {
   resolveLivePositionEquityPnl,
   resolveLivePositionMargin,
@@ -237,28 +243,7 @@ const isLowBandwidthNetworkSafe = (): boolean => {
   }
 };
 
-const isAmbiguousCloseTimeoutError = (error: unknown): boolean => {
-  if (!error || typeof error !== 'object') return false;
-  const record = error as {
-    name?: unknown;
-    isTimeout?: unknown;
-    status?: unknown;
-    statusCode?: unknown;
-    message?: unknown;
-    response?: { status?: unknown };
-  };
-  if (record.isTimeout === true || record.name === 'TimeoutError') return true;
-  const status =
-    typeof record.status === 'number'
-      ? record.status
-      : typeof record.statusCode === 'number'
-        ? record.statusCode
-        : typeof record.response?.status === 'number'
-          ? record.response.status
-          : undefined;
-  if (status === 504) return true;
-  return typeof record.message === 'string' && /timed out|timeout|\b504\b/i.test(record.message);
-};
+const isAmbiguousCloseTimeoutError = (error: unknown): boolean => isPendingCloseError(error);
 
 async function verifyTicketAlreadyClosedOnBroker(
   accountLogin: string | null | undefined,
@@ -971,13 +956,18 @@ export function closePositionImmediately(
   }
 
   const actionProvenance = getActiveBrokerSessionProvenance(sessionCapture.session);
+  const ticketLockScope = actionProvenance.cacheNamespace;
+  if (claimCloseTickets(ticketLockScope, [ticketId]).length === 0) {
+    return;
+  }
 
   // Remove the row instantly; restore it if the broker rejects the close.
   const closeSnapshot = { ...freshPosition };
   const livePnlQuote = toLivePnlQuote(effectiveQuote);
+  const accountCurrency = useLiveAccountState.getState().currency || undefined;
   const fallbackClosePrice = resolveExecutableClosePrice(closeSnapshot, effectiveQuote);
-  const estimatedLiveNetPnl = resolveLivePositionPnl(closeSnapshot, livePnlQuote);
-  const estimatedBalanceDelta = resolveLivePositionEquityPnl(closeSnapshot, livePnlQuote);
+  const estimatedLiveNetPnl = resolveLivePositionPnl(closeSnapshot, livePnlQuote, Date.now(), accountCurrency);
+  const estimatedBalanceDelta = resolveLivePositionEquityPnl(closeSnapshot, livePnlQuote, Date.now(), accountCurrency);
   const safeEstimatedPnl = Number.isFinite(estimatedBalanceDelta) ? estimatedBalanceDelta : 0;
   const { grossProfit: estimatedGrossProfit, swap: safeSwap, commission: safeCommission } =
     splitGrossTradeProfit(closeSnapshot, estimatedLiveNetPnl);
@@ -1184,6 +1174,9 @@ export function closePositionImmediately(
         ticketIds: [ticketId],
       });
       Alert.alert(feedback.title, feedback.message);
+    })
+    .finally(() => {
+      releaseCloseTickets(ticketLockScope, [ticketId]);
     });
 }
 
@@ -1274,12 +1267,29 @@ export function closeBulkPositionsImmediately(
     return;
   }
 
+  // Step 1: Claim cross-screen per-ticket locks so rapid taps or BulkOperationScreen
+  // re-entry cannot double-close any ticket already in flight.
+  const bulkLockScope = actionProvenance.cacheNamespace;
+  const claimedTicketSet = new Set(
+    claimCloseTickets(
+      bulkLockScope,
+      affectedPositions.map((position) => position.id),
+    ).map((id) => String(id)),
+  );
+  const unlockedPositions = affectedPositions.filter((position) =>
+    claimedTicketSet.has(String(position.id)),
+  );
+  if (unlockedPositions.length === 0) {
+    return;
+  }
+
   directBulkCloseInFlight = true;
 
-  // Step 1: Optimistically remove every matched position and settle exact metrics in one batched frame
+  // Step 1b: Optimistically remove every matched position and settle exact metrics in one batched frame
   // so the Trade tab, History, and Chart WebView update simultaneously at 0ms.
-  const snapshots = affectedPositions.map((position) => ({ ...position }));
+  const snapshots = unlockedPositions.map((position) => ({ ...position }));
   const loginString = options.resolvedLogin ?? actionProvenance.identity.accountLogin;
+  const bulkAccountCurrency = useLiveAccountState.getState().currency || undefined;
   const leverage = resolveCurrentAccountLeverage(actionProvenance.cacheNamespace, loginString);
   const estimatedPnlByTicket = new Map<string, number>();
   const estimatedMarginByTicket = new Map<string, number>();
@@ -1291,8 +1301,8 @@ export function closeBulkPositionsImmediately(
   const batchEntries = snapshots.map((position) => {
     const symbolQuote = liveQuotes[position.symbol];
     const liveClosePrice = resolveLivePositionPrice(position, symbolQuote);
-    const liveClosePnl = resolveLivePositionPnl(position, symbolQuote);
-    const liveBalanceDelta = resolveLivePositionEquityPnl(position, symbolQuote);
+    const liveClosePnl = resolveLivePositionPnl(position, symbolQuote, now, bulkAccountCurrency);
+    const liveBalanceDelta = resolveLivePositionEquityPnl(position, symbolQuote, now, bulkAccountCurrency);
     const safePnl = Number.isFinite(liveBalanceDelta) ? liveBalanceDelta : 0;
     const { grossProfit, swap, commission } = splitGrossTradeProfit(position, liveClosePnl);
     const positionMargin = resolveLivePositionMargin(position, symbolQuote, leverage);
@@ -1508,6 +1518,10 @@ export function closeBulkPositionsImmediately(
     })
     .finally(() => {
       releaseBulkBarrierOnce();
+      releaseCloseTickets(
+        bulkLockScope,
+        snapshots.map((snapshot) => snapshot.id),
+      );
       directBulkCloseInFlight = false;
       estimatedPnlByTicket.clear();
       estimatedMarginByTicket.clear();

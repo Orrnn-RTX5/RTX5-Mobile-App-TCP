@@ -37,7 +37,11 @@ import { assertLiveOrdersAllowed } from '../bar-replay/liveOrderGuard';
 import { closePositionConfirmed } from '../trade/closePositionFlow';
 import { showTradePositionAction, hideTradePositionActionHost } from '../trade/tradePositionActionHostController';
 import { getActiveSltpUnavailableMessage, isExistingPositionModifyBackendLocked } from '../trade/tradeBackendCapabilities';
-import { resolveSessionQuoteActionAvailability, quoteActionBlockMessage } from '../../market/quoteIntegrity';
+import {
+  resolveClosePositionQuoteAvailability,
+  resolveSessionQuoteActionAvailability,
+  quoteActionBlockMessage,
+} from '../../market/quoteIntegrity';
 import { buildChartMarketOrderPayload } from './chartTradeActions';
 import {
   createPositionActionGate, formatPositionLots, positionProfitDisplay, reverseConfirmedPosition,
@@ -328,8 +332,7 @@ export function useChartPositionControls(inputs: Inputs) {
       latest.current.feedback(result.title, result.message);
     };
 
-    // Returns the latest price, or throws when the price may not be used for trading (for example
-    // it is too old or the market is closed).
+    // Returns the latest price for opening/modifying, or throws when not executable.
     const quote = () => {
       const value = latest.current.quote;
       const availability = resolveSessionQuoteActionAvailability(value);
@@ -338,15 +341,31 @@ export function useChartPositionControls(inputs: Inputs) {
       return value;
     };
 
+    // Risk-reducing close allows stale local quotes so traders are never trapped on Chart.
+    const closeQuote = () => {
+      const value = latest.current.quote;
+      const availability = resolveClosePositionQuoteAvailability(value);
+      if (!availability.allowed) throw new Error(quoteActionBlockMessage(availability));
+
+      return value;
+    };
+
     // Throws when trading is not allowed now: the chart or account changed, the account is
     // read-only (investor login), an SL/TP edit for this position is still running, or no usable
     // price.
-    const assertTrading = () => {
+    const assertTrading = (forClose = false) => {
       assertLiveOrdersAllowed('chart-position-controls');
       if (!current()) throw new Error('The chart or account changed.');
       if (isActiveSessionInvestorReadOnly()) throw new Error(INVESTOR_READ_ONLY_MESSAGE);
-      if (getModifyPositionTicketState(selectedId).mutationInFlight) throw new Error('Wait for this position’s pending SL/TP modification.');
-      quote();
+      const ticketState = getModifyPositionTicketState(selectedId);
+      if (ticketState.mutationInFlight || ticketState.phase === 'pending' || ticketState.phase === 'reconciling') {
+        throw new Error('Wait for this position’s pending SL/TP modification.');
+      }
+      if (forClose) {
+        closeQuote();
+      } else {
+        quote();
+      }
     };
 
     // Why SL/TP cannot be changed, or nothing when it can: the server does not allow it right now,
@@ -419,8 +438,8 @@ export function useChartPositionControls(inputs: Inputs) {
           return;
         }
 
-        // All other actions need trading to be allowed.
-        assertTrading();
+        // All other actions need trading to be allowed (risk-reducing close uses closeQuote).
+        assertTrading(action === 'close');
 
         // Take profit / stop loss: open the SL/TP edit screen, unless SL/TP changes are not
         // possible now.
@@ -432,8 +451,8 @@ export function useChartPositionControls(inputs: Inputs) {
           return;
         }
 
-        // Close: close the position at the current price.
-        if (action === 'close') await closePositionConfirmed(position, { quote: quote() });
+        // Close: close the position (never blocked by stale local quote blips).
+        if (action === 'close') await closePositionConfirmed(position, { quote: closeQuote() });
 
         // Add: open another trade with the same side and volume.
         if (action === 'add') await order(position, position.side);
@@ -474,10 +493,14 @@ export function useChartPositionControls(inputs: Inputs) {
         const position = resolve();
 
         // Work out why buttons must be disabled: read-only account, no usable price, SL/TP not
-        // possible, or a volume the broker would not accept.
+        // possible, or a volume the broker would not accept. Risk-reducing Close uses
+        // resolveClosePositionQuoteAvailability so stale quotes never trap users.
         const availability = resolveSessionQuoteActionAvailability(owner.quote);
+        const closeAvailability = resolveClosePositionQuoteAvailability(owner.quote);
         const tradingReason = isActiveSessionInvestorReadOnly() ? INVESTOR_READ_ONLY_MESSAGE
           : !availability.allowed ? quoteActionBlockMessage(availability) : undefined;
+        const closeReason = isActiveSessionInvestorReadOnly() ? INVESTOR_READ_ONLY_MESSAGE
+          : !closeAvailability.allowed ? quoteActionBlockMessage(closeAvailability) : undefined;
         const modifyDisabled = tradingReason || modifyReason();
         const addDisabled = tradingReason || volumeError(position.volume, owner.volumeBounds);
 
@@ -500,7 +523,7 @@ export function useChartPositionControls(inputs: Inputs) {
           detent: 'adaptive', runActionAfterClose: true,
           actions: [row('tp', 'Take profit', modifyDisabled, position.tp ? position.tp.toFixed(2) : 'Add take profit'),
           row('sl', 'Stop loss', modifyDisabled, position.sl ? position.sl.toFixed(2) : 'Add stop loss'),
-          row('close', 'Close position', tradingReason), row('share', 'Share position'),
+          row('close', 'Close position', closeReason), row('share', 'Share position'),
           row('add', 'Add same volume', addDisabled, 'Submit one additional market order'),
           row('reverse', 'Reverse position', addDisabled, 'Confirmed close, then opposite market order')],
         });
@@ -552,11 +575,13 @@ export function useChartPositionControls(inputs: Inputs) {
     // Not allowed when the chart is hidden or another account is logged in.
     if (!state.active || captureActiveBrokerSession()?.session.cacheNamespace !== state.scope.sessionScope) return false;
 
-    // Check the drag request; refuse it when SL/TP changes are not possible now, an edit or action
-    // is already running for this position, the account is read-only, or the ticket is too big.
+    // Check the drag request; refuse it when SL/TP changes are not possible now, an edit or
+    // reconciliation is already running for this position, the account is read-only, or the ticket is too big.
     const intent = validatePositionLevelIntent(raw, state.scope, usePositionsState.getState().positions);
+    const ticketState = intent ? getModifyPositionTicketState(intent.positionId) : null;
     if (!intent || isExistingPositionModifyBackendLocked()
-      || getModifyPositionTicketState(intent.positionId).mutationInFlight || gate.isBusy(intent.positionKey)
+      || ticketState?.mutationInFlight || ticketState?.phase === 'pending' || ticketState?.phase === 'reconciling'
+      || gate.isBusy(intent.positionKey)
       || isActiveSessionInvestorReadOnly() || !Number.isSafeInteger(Number(intent.positionId))) return false;
 
     // When the finger lifts, the drop counts as a new request and must pass the gate once. Moves

@@ -40,8 +40,11 @@ import {
 // Import safe-area provider, insets hook, and synchronous boot metrics so frame 1 inside the Modal window never flashes or jumps insets.
 import { SafeAreaProvider, initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-// Import the controller state/callbacks contract from the OTA update manager.
-import type { OtaUpdatePromptController } from '../../utils/otaUpdates';
+// Import the controller state/callbacks contract and silent-mode flag from the OTA update manager.
+import {
+  OTA_SILENT_BACKGROUND_AUTO_APPLY,
+  type OtaUpdatePromptController,
+} from '../../utils/otaUpdates';
 import { OVERLAY_MODAL_PROPS } from '../overlayModalProps';
 import { FONT_SIZE, FONT_WEIGHT } from '../theme/typography';
 
@@ -83,12 +86,22 @@ export function OtaUpdateModal(props: OtaUpdateModalProps) {
     return null;
   }
 
+  // Silent background OTA policy: never render an in-session update popup modal
+  // (even with Cancel). Updates download quietly in the background and install
+  // automatically on the next app launch across all Android and iOS devices.
+  if (OTA_SILENT_BACKGROUND_AUTO_APPLY) {
+    return null;
+  }
+
   return <OtaUpdateModalContent {...props} />;
 }
 
 function OtaUpdateModalContent({
   // Whether the OTA update prompt modal should be displayed on screen.
   visible,
+
+  // Remote version advertised by the manifest (or embedded display version fallback).
+  targetVersion,
 
   // Current stage of the OTA update lifecycle (`'available' | 'downloading' | 'restarting' | 'error'`).
   status,
@@ -98,6 +111,15 @@ function OtaUpdateModalContent({
 
   // Optional error message string when `status === 'error'`.
   errorMessage,
+
+  // True when the update bundle is already downloaded on disk for next launch.
+  isStagedForNextLaunch = false,
+
+  // True when applying a rollback to the embedded release.
+  isRollback = false,
+
+  // True while reload is paused waiting for an active trade/auth operation to complete.
+  waitingForTrade = false,
 
   // Callback to start downloading and installing the OTA update.
   onInstall,
@@ -249,9 +271,13 @@ function OtaUpdateModalContent({
         <OtaUpdateModalBody
           T={T}
           styles={styles}
+          targetVersion={targetVersion}
           status={status}
           progressPercent={progressPercent}
           errorMessage={errorMessage}
+          isStagedForNextLaunch={isStagedForNextLaunch}
+          isRollback={isRollback}
+          waitingForTrade={waitingForTrade}
           isInstalling={isInstalling}
           canCancel={canCancel}
           showProgress={showProgress}
@@ -268,9 +294,13 @@ function OtaUpdateModalContent({
 type OtaUpdateModalBodyProps = {
   T: ThemeColors;
   styles: ReturnType<typeof makeStyles>;
+  targetVersion: string;
   status: OtaUpdateModalProps['status'];
   progressPercent: number;
   errorMessage?: string | null;
+  isStagedForNextLaunch: boolean;
+  isRollback: boolean;
+  waitingForTrade: boolean;
   isInstalling: boolean;
   canCancel: boolean;
   showProgress: boolean;
@@ -283,9 +313,13 @@ type OtaUpdateModalBodyProps = {
 function OtaUpdateModalBody({
   T,
   styles,
+  targetVersion,
   status,
   progressPercent,
   errorMessage,
+  isStagedForNextLaunch,
+  isRollback,
+  waitingForTrade,
   isInstalling,
   canCancel,
   showProgress,
@@ -323,17 +357,30 @@ function OtaUpdateModalBody({
             {t(status === 'error' ? 'Update failed' : 'Update available')}
           </Text>
 
+          {/* Version pill showing the exact remote version (or rollback notice) */}
+          {status !== 'error' && (targetVersion || isRollback) ? (
+            <Text style={styles.versionBadge}>
+              {isRollback ? t('Rollback update ready') : `v${targetVersion}`}
+            </Text>
+          ) : null}
+
           {/* Descriptive body copy or specific error explanation */}
           <Text style={styles.message}>
             {status === 'error'
               ? t(errorMessage ?? 'Please check your internet connection and try again.')
-              : t('Install the latest version to get the newest app update.')}
+              : waitingForTrade
+                ? t('Waiting for your active trade to finish before restarting.')
+                : isRollback
+                  ? t('Install this recovery release to restore the stable app version.')
+                  : t('Install the latest version to get the newest app update.')}
           </Text>
 
-          {/* Reassuring next-launch note so traders know cancelling will not interrupt active positions */}
+          {/* Honest, state-dependent next-launch note so traders know what Cancel/Later does */}
           {status !== 'error' ? (
             <Text style={styles.nextLaunchHint}>
-              {t('If you cancel, the update will apply automatically next time you reopen the app.')}
+              {isStagedForNextLaunch
+                ? t('If you cancel, this downloaded update will apply automatically next time you reopen the app.')
+                : t('If you cancel, the update will download in the background when conditions allow and apply on a later app launch.')}
             </Text>
           ) : null}
 
@@ -343,7 +390,13 @@ function OtaUpdateModalBody({
               {/* Row showing current phase label on the left and numeric percentage on the right */}
               <View style={styles.progressHeader}>
                 <Text style={styles.progressLabel}>
-                  {t(status === 'restarting' ? 'Finishing update' : 'Installing update')}
+                  {t(
+                    waitingForTrade
+                      ? 'Waiting for active trade'
+                      : status === 'restarting'
+                        ? 'Finishing update'
+                        : 'Installing update',
+                  )}
                 </Text>
                 <Text style={styles.progressValue}>{progressPercent}%</Text>
               </View>
@@ -441,6 +494,14 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
   title: {
     color: T.text,
     fontSize: FONT_SIZE.heading,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+  },
+
+  // Compact version readout shown beneath the headline.
+  versionBadge: {
+    marginTop: 4,
+    color: T.accent,
+    fontSize: FONT_SIZE.sm,
     fontWeight: FONT_WEIGHT.uiSemibold,
   },
 

@@ -41,9 +41,13 @@ type CountdownCandle = Readonly<{
 }>;
 
 // Props of the badge: on / off switches, the newest candle, the refs above, number of digits, the
-// up / down colors and the timeframe (M1, H1, ...).
+// up / down colors and the timeframe (M1, H1, ...), plus optional Ask price line badge on the
+// right price scale (MT5 parity).
 type Props = Readonly<{
   active?: boolean;
+  askColor?: string;
+  askPrice?: number | null;
+  backgroundColor?: string;
   candle: CountdownCandle | null;
   chartContainerRef: ContainerRef;
   chartRef: ChartRef;
@@ -74,6 +78,9 @@ const BADGE_MIN_WIDTH = 56;
  */
 export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdownBadge({
   active = true,
+  askColor = '#EF5350',
+  askPrice = null,
+  backgroundColor = '#0D1117',
   candle,
   chartContainerRef,
   chartRef,
@@ -89,6 +96,10 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
   const badgeRef = useRef<HTMLDivElement | null>(null);
   const priceRef = useRef<HTMLSpanElement | null>(null);
   const countdownRef = useRef<HTMLSpanElement | null>(null);
+  const askBadgeRef = useRef<HTMLDivElement | null>(null);
+  const askPriceRef = useRef<HTMLSpanElement | null>(null);
+  const bidSeparatedLineRef = useRef<HTMLDivElement | null>(null);
+  const askSeparatedLineRef = useRef<HTMLDivElement | null>(null);
 
   // Holds the refresh function made inside the effect below, so the second effect can call it.
   const refreshRef = useRef<(() => void) | null>(null);
@@ -97,6 +108,9 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
   // need to restart when a prop changes.
   const livePropsRef = useRef<LiveProps>({
     active,
+    askColor,
+    askPrice,
+    backgroundColor,
     candle,
     displayDecimals,
     downColor,
@@ -107,6 +121,9 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
 
   livePropsRef.current = {
     active,
+    askColor,
+    askPrice,
+    backgroundColor,
     candle,
     displayDecimals,
     downColor,
@@ -177,64 +194,29 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
       const badge = badgeRef.current;
       const priceNode = priceRef.current;
       const countdownNode = countdownRef.current;
+      const askBadge = askBadgeRef.current;
+      const askPriceNode = askPriceRef.current;
+      const bidSepLine = bidSeparatedLineRef.current;
+      const askSepLine = askSeparatedLineRef.current;
       const container = chartContainerRef.current;
       const series = seriesRef.current;
       const chart = chartRef.current;
       const current = livePropsRef.current;
       const currentCandle = current.candle;
 
-      // Hide the badge when anything is missing: the chart is not ready, the badge is turned off,
-      // there is no candle yet, the price is not a real positive number, or the series cannot
-      // place prices.
-      if (
-        !badge ||
-        !priceNode ||
-        !countdownNode ||
-        !container ||
-        !series ||
-        !chart ||
-        !current.active ||
-        !current.visible ||
-        !currentCandle ||
-        !Number.isFinite(currentCandle.close) ||
-        currentCandle.close <= 0 ||
-        typeof series.priceToCoordinate !== 'function'
-      ) {
+      if (!container || !series || !chart || !current.active || typeof series.priceToCoordinate !== 'function') {
         if (badge) badge.style.display = 'none';
+        if (askBadge) askBadge.style.display = 'none';
+        if (bidSepLine) bidSepLine.style.display = 'none';
+        if (askSepLine) askSepLine.style.display = 'none';
         return;
       }
-
-      // Screen height (in pixels) of the last price on the chart.
-      const coordinate = series.priceToCoordinate(currentCandle.close);
-
-      // The price is outside what the chart can place (for example scrolled far away): hide the
-      // badge.
-      if (typeof coordinate !== 'number' || !Number.isFinite(coordinate)) {
-        badge.style.display = 'none';
-        return;
-      }
-
-      // Seconds left until the current candle closes, then the same as display text (for example
-      // 04:12). There is no text for timeframes that have no countdown.
-      const remainingSeconds = getChartCandleCountdownSeconds({
-        candleOpenTime: currentCandle.time,
-        timeframe: current.timeframe,
-      });
-
-      const countdownLabel = formatChartCandleCountdown(remainingSeconds, current.timeframe);
-
-      // With a countdown the badge has two rows (price + time), without it one taller row.
-      const hasCountdown = countdownLabel !== null;
-      const priceRowHeight = hasCountdown ? PRICE_ROW_HEIGHT : SINGLE_ROW_HEIGHT;
-      const badgeHeight = hasCountdown
-        ? PRICE_ROW_HEIGHT + COUNTDOWN_ROW_HEIGHT
-        : SINGLE_ROW_HEIGHT;
 
       // Work out how far the chart's right edge is from the right edge of the badge's parent box,
       // so the badge sits exactly on the price scale.
       const chartRoot = container.firstElementChild as HTMLElement | null;
       const renderedChartWidth = chartRoot?.clientWidth || container.clientWidth;
-      const offsetParent = badge.offsetParent as HTMLElement | null;
+      const offsetParent = (badge?.offsetParent || askBadge?.offsetParent) as HTMLElement | null;
       const parentWidth = offsetParent?.clientWidth || container.clientWidth;
       const rightInset = Math.max(
         0,
@@ -245,31 +227,150 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
       // width).
       const scale = chart.priceScale('right') as unknown as { width?: () => number };
       const scaleWidth = typeof scale.width === 'function' ? scale.width() : BADGE_MIN_WIDTH;
-
-      // Green when the candle is up (close at or above open), red when it is down.
-      const color = currentCandle.close >= currentCandle.open ? current.upColor : current.downColor;
-
-      // Keep the number of digits between 0 and 10.
+      const badgeWidthNum = Math.max(BADGE_MIN_WIDTH, Math.round(scaleWidth || 0));
+      const badgeWidthPx = `${badgeWidthNum}px`;
       const safeDecimals = Math.max(0, Math.min(10, Math.floor(current.displayDecimals)));
+      const containerHeight = container.clientHeight || chartRoot?.clientHeight || 0;
 
-      // Show the badge and set its place, size and color. The price row is centered on the price
-      // line.
-      badge.style.display = 'flex';
-      badge.style.right = `${rightInset}px`;
-      badge.style.top = `${Math.round(container.offsetTop + coordinate - priceRowHeight / 2)}px`;
-      badge.style.width = `${Math.max(BADGE_MIN_WIDTH, Math.round(scaleWidth || 0))}px`;
-      badge.style.height = `${badgeHeight}px`;
-      badge.style.background = color;
+      // Render the Bid badge first so the Ask badge can stack cleanly above Bid without ever
+      // hiding behind it when the right price scale is compressed.
+      let bidVisible = false;
+      let bidCoordinate: number | null = null;
+      let bidTop = 0;
+      let bidBadgeHeight = SINGLE_ROW_HEIGHT;
+      let bidColor = current.upColor;
 
-      // Write the price text with the instrument's exact broker decimals.
-      priceNode.style.height = `${priceRowHeight}px`;
-      priceNode.style.lineHeight = `${priceRowHeight}px`;
-      priceNode.textContent = currentCandle.close.toFixed(safeDecimals);
+      if (
+        badge &&
+        priceNode &&
+        countdownNode &&
+        current.visible &&
+        currentCandle &&
+        Number.isFinite(currentCandle.close) &&
+        currentCandle.close > 0
+      ) {
+        const coordinate = series.priceToCoordinate(currentCandle.close);
+        if (
+          typeof coordinate === 'number' &&
+          Number.isFinite(coordinate) &&
+          (containerHeight <= 0 || (coordinate >= 0 && coordinate <= containerHeight))
+        ) {
+          const remainingSeconds = getChartCandleCountdownSeconds({
+            candleOpenTime: currentCandle.time,
+            timeframe: current.timeframe,
+          });
+          const countdownLabel = formatChartCandleCountdown(remainingSeconds, current.timeframe);
+          const hasCountdown = countdownLabel !== null;
+          const priceRowHeight = hasCountdown ? PRICE_ROW_HEIGHT : SINGLE_ROW_HEIGHT;
+          bidBadgeHeight = hasCountdown
+            ? PRICE_ROW_HEIGHT + COUNTDOWN_ROW_HEIGHT
+            : SINGLE_ROW_HEIGHT;
+          bidColor = currentCandle.close >= currentCandle.open ? current.upColor : current.downColor;
+          bidCoordinate = coordinate;
+          bidTop = Math.round(container.offsetTop + coordinate - priceRowHeight / 2);
+          bidVisible = true;
 
-      // Write the time left, or hide that row. Long labels (with days) use a smaller font.
-      countdownNode.style.display = hasCountdown ? 'block' : 'none';
-      countdownNode.textContent = countdownLabel ?? '';
-      countdownNode.style.fontSize = countdownLabel && countdownLabel.length > 11 ? '8px' : '10px';
+          badge.style.display = 'flex';
+          badge.style.right = `${rightInset}px`;
+          badge.style.top = `${bidTop}px`;
+          badge.style.width = badgeWidthPx;
+          badge.style.height = `${bidBadgeHeight}px`;
+          badge.style.background = bidColor;
+          badge.style.boxShadow = `0 -1px 0 ${current.backgroundColor || '#0D1117'}`;
+
+          priceNode.style.height = `${priceRowHeight}px`;
+          priceNode.style.lineHeight = `${priceRowHeight}px`;
+          priceNode.textContent = currentCandle.close.toFixed(safeDecimals);
+
+          countdownNode.style.display = hasCountdown ? 'block' : 'none';
+          countdownNode.textContent = countdownLabel ?? '';
+          countdownNode.style.fontSize = countdownLabel && countdownLabel.length > 11 ? '8px' : '10px';
+        } else {
+          badge.style.display = 'none';
+        }
+      } else if (badge) {
+        badge.style.display = 'none';
+      }
+
+      // Render the MT5-style solid Ask price badge on the right price scale. When the scale is
+      // compressed so Ask would overlap Bid, stack Ask directly above Bid (1px gap) so Ask never
+      // goes behind Bid.
+      const nextAskPrice = current.askPrice;
+      const resolvedAskColor = current.askColor || '#EF5350';
+      let askVisible = false;
+      let askCoordinate: number | null = null;
+      if (askBadge && askPriceNode && typeof nextAskPrice === 'number' && Number.isFinite(nextAskPrice) && nextAskPrice > 0) {
+        const nextAskCoord = series.priceToCoordinate(nextAskPrice);
+        if (
+          typeof nextAskCoord === 'number' &&
+          Number.isFinite(nextAskCoord) &&
+          (containerHeight <= 0 || (nextAskCoord >= -2 && nextAskCoord <= containerHeight + 2))
+        ) {
+          askVisible = true;
+          askCoordinate = nextAskCoord;
+          const askDesiredTop = Math.round(container.offsetTop + nextAskCoord - PRICE_ROW_HEIGHT / 2);
+          const rawAskTop =
+            bidVisible && bidCoordinate !== null
+              ? (nextAskCoord <= bidCoordinate
+                ? Math.min(askDesiredTop, bidTop - PRICE_ROW_HEIGHT - 1)
+                : Math.max(askDesiredTop, bidTop + bidBadgeHeight + 1))
+              : askDesiredTop;
+          const minAskTop = Math.round(container.offsetTop);
+          const maxAskTop = containerHeight > 0
+            ? Math.max(minAskTop, Math.round(container.offsetTop + containerHeight - PRICE_ROW_HEIGHT))
+            : Infinity;
+          const askTop = Math.max(minAskTop, Math.min(maxAskTop, rawAskTop));
+          askBadge.style.display = 'flex';
+          askBadge.style.right = `${rightInset}px`;
+          askBadge.style.top = `${askTop}px`;
+          askBadge.style.width = badgeWidthPx;
+          askBadge.style.height = `${PRICE_ROW_HEIGHT}px`;
+          askBadge.style.background = resolvedAskColor;
+          askPriceNode.style.height = `${PRICE_ROW_HEIGHT}px`;
+          askPriceNode.style.lineHeight = `${PRICE_ROW_HEIGHT}px`;
+          askPriceNode.textContent = nextAskPrice.toFixed(safeDecimals);
+        } else {
+          askBadge.style.display = 'none';
+        }
+      } else if (askBadge) {
+        askBadge.style.display = 'none';
+      }
+
+      // When tight spread or price-scale compression brings Bid and Ask horizontal lines within
+      // 3px of each other, paint crisp 1px separated lines with a 1px background gap across the plot.
+      if (
+        bidSepLine &&
+        askSepLine &&
+        bidVisible &&
+        askVisible &&
+        bidCoordinate !== null &&
+        askCoordinate !== null &&
+        Math.abs(bidCoordinate - askCoordinate) < 3
+      ) {
+        const plotWidth = Math.max(0, renderedChartWidth - badgeWidthNum);
+        const baseBidY = Math.round(container.offsetTop + bidCoordinate);
+        const sepAskY = askCoordinate <= bidCoordinate ? baseBidY - 2 : baseBidY + 2;
+        const gapBg = current.backgroundColor || '#0D1117';
+        if (plotWidth > 0) {
+          bidSepLine.style.display = 'block';
+          bidSepLine.style.left = `${container.offsetLeft}px`;
+          bidSepLine.style.width = `${plotWidth}px`;
+          bidSepLine.style.top = `${baseBidY}px`;
+          bidSepLine.style.background = bidColor;
+          askSepLine.style.display = 'block';
+          askSepLine.style.left = `${container.offsetLeft}px`;
+          askSepLine.style.width = `${plotWidth}px`;
+          askSepLine.style.top = `${sepAskY}px`;
+          askSepLine.style.background = resolvedAskColor;
+          askSepLine.style.boxShadow = `${askCoordinate <= bidCoordinate ? '0 1px 0' : '0 -1px 0'} ${gapBg}`;
+        } else {
+          bidSepLine.style.display = 'none';
+          askSepLine.style.display = 'none';
+        }
+      } else {
+        if (bidSepLine) bidSepLine.style.display = 'none';
+        if (askSepLine) askSepLine.style.display = 'none';
+      }
     };
 
     // Timer that fires just after each full second of the clock, so the countdown ticks in step
@@ -330,50 +431,119 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
     };
   }, [chartContainerRef, chartRef, seriesRef]);
 
-  // When the candle, colors, digits, timeframe or on / off props change, refresh right away
-  // instead of waiting for the next second.
+  // When the candle, Ask price, colors, digits, timeframe or on / off props change, refresh right
+  // away instead of waiting for the next second.
   useEffect(() => {
     refreshRef.current?.();
-  }, [active, candle?.close, candle?.open, candle?.time, displayDecimals, downColor, timeframe, upColor, visible]);
+  }, [
+    active,
+    askColor,
+    askPrice,
+    backgroundColor,
+    candle?.close,
+    candle?.open,
+    candle?.time,
+    displayDecimals,
+    downColor,
+    timeframe,
+    upColor,
+    visible,
+  ]);
 
-  // The badge HTML: a box placed absolutely over the chart, hidden until the first refresh. It
-  // ignores touches so the chart below still gets them. Digits use equal widths so the price does
-  // not jump.
+  // The badge HTML: live Bid (top layer) + optional Ask (directly behind Bid) placed absolutely
+  // over the right price scale, hidden until the first refresh. Both ignore touches so the chart
+  // below still gets them. Digits use equal widths so prices do not jump.
   return (
-    <div
-      ref={badgeRef}
-      data-rtx5-role="market-price-scale-live"
-      style={{
-        alignItems: 'stretch',
-        borderRadius: 2,
-        boxSizing: 'border-box',
-        color: '#FFFFFF',
-        display: 'none',
-        flexDirection: 'column',
-        fontFamily: "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif",
-        fontFeatureSettings: '"tnum" 1, "lnum" 1',
-        fontSize: 12,
-        fontVariantNumeric: 'tabular-nums',
-        fontWeight: 500,
-        letterSpacing: 0,
-        overflow: 'hidden',
-        padding: '0 4px',
-        pointerEvents: 'none',
-        position: 'absolute',
-        textAlign: 'right',
-        whiteSpace: 'nowrap',
-        zIndex: 14,
-      }}
-    >
-      {/* First row: the price text. */}
-      <span ref={priceRef} style={{ display: 'block', fontSize: 12 }} />
-
-      {/* Second row: the countdown text. */}
-      <span
-        ref={countdownRef}
-        data-rtx5-role="candle-countdown"
-        style={{ display: 'block', height: COUNTDOWN_ROW_HEIGHT, lineHeight: `${COUNTDOWN_ROW_HEIGHT}px` }}
+    <>
+      <div
+        ref={bidSeparatedLineRef}
+        data-rtx5-role="market-bid-separated-line"
+        style={{
+          display: 'none',
+          height: 1,
+          pointerEvents: 'none',
+          position: 'absolute',
+          zIndex: 6,
+        }}
       />
-    </div>
+      <div
+        ref={askSeparatedLineRef}
+        data-rtx5-role="market-ask-separated-line"
+        style={{
+          display: 'none',
+          height: 1,
+          pointerEvents: 'none',
+          position: 'absolute',
+          zIndex: 6,
+        }}
+      />
+      <div
+        ref={askBadgeRef}
+        data-rtx5-role="market-price-scale-ask"
+        style={{
+          alignItems: 'stretch',
+          borderRadius: 2,
+          boxSizing: 'border-box',
+          color: '#FFFFFF',
+          display: 'none',
+          flexDirection: 'column',
+          fontFamily: "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif",
+          fontFeatureSettings: '"tnum" 1, "lnum" 1',
+          fontSize: 12,
+          fontVariantNumeric: 'tabular-nums',
+          fontWeight: 500,
+          letterSpacing: 0,
+          overflow: 'hidden',
+          padding: '0 4px',
+          pointerEvents: 'none',
+          position: 'absolute',
+          textAlign: 'center',
+          whiteSpace: 'nowrap',
+          zIndex: 17,
+        }}
+      >
+        <span ref={askPriceRef} style={{ display: 'block', fontSize: 12, textAlign: 'center' }} />
+      </div>
+      <div
+        ref={badgeRef}
+        data-rtx5-role="market-price-scale-live"
+        style={{
+          alignItems: 'stretch',
+          borderRadius: 2,
+          boxSizing: 'border-box',
+          color: '#FFFFFF',
+          display: 'none',
+          flexDirection: 'column',
+          fontFamily: "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif",
+          fontFeatureSettings: '"tnum" 1, "lnum" 1',
+          fontSize: 12,
+          fontVariantNumeric: 'tabular-nums',
+          fontWeight: 500,
+          letterSpacing: 0,
+          overflow: 'hidden',
+          padding: '0 4px',
+          pointerEvents: 'none',
+          position: 'absolute',
+          textAlign: 'center',
+          whiteSpace: 'nowrap',
+          zIndex: 18,
+        }}
+      >
+        {/* First row: the price text. */}
+        <span ref={priceRef} style={{ display: 'block', fontSize: 12, textAlign: 'center' }} />
+
+        {/* Second row: the countdown text. */}
+        <span
+          ref={countdownRef}
+          data-rtx5-role="candle-countdown"
+          style={{
+            display: 'block',
+            height: COUNTDOWN_ROW_HEIGHT,
+            lineHeight: `${COUNTDOWN_ROW_HEIGHT}px`,
+            textAlign: 'center',
+          }}
+        />
+      </div>
+    </>
   );
 });

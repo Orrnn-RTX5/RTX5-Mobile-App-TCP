@@ -183,7 +183,7 @@ const ChartTradeButtonPriceText = React.memo(function ChartTradeButtonPriceText(
       ]}
       numberOfLines={1}
       adjustsFontSizeToFit={Platform.OS === 'ios' || compact || text.length > 9}
-      minimumFontScale={0.68}
+      minimumFontScale={0.55}
       maxFontSizeMultiplier={1.25}
       testID={testID}
     >
@@ -1061,7 +1061,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
         >
           {/* Side name, then "lot size Lots · bid price". */}
           <Text style={baseStyles.chartTradeMarketActionTitle} maxFontSizeMultiplier={1.25}>{sellAction.marketLabel}</Text>
-          <Text style={baseStyles.chartTradeMarketActionMeta} maxFontSizeMultiplier={1.25} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+          <Text style={baseStyles.chartTradeMarketActionMeta} maxFontSizeMultiplier={1.25} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.62}>
             {lotDisplayText} Lots · {formattedBid}
           </Text>
         </Pressable>
@@ -1087,7 +1087,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
         >
           {/* Side name, then "lot size Lots · ask price". */}
           <Text style={baseStyles.chartTradeMarketActionTitle} maxFontSizeMultiplier={1.25}>{buyAction.marketLabel}</Text>
-          <Text style={baseStyles.chartTradeMarketActionMeta} maxFontSizeMultiplier={1.25} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+          <Text style={baseStyles.chartTradeMarketActionMeta} maxFontSizeMultiplier={1.25} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.62}>
             {lotDisplayText} Lots · {formattedAsk}
           </Text>
         </Pressable>

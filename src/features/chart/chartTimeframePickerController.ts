@@ -175,13 +175,6 @@ export function hideChartTimeframePicker(revision?: number) {
 }
 
 /**
- * Registers a native "show / hide now" function with the shared controller.
- */
-export function registerChartTimeframePickerApplier(applier: ChartTimeframePickerApplier) {
-  return chartTimeframePickerController.registerApplier(applier);
-}
-
-/**
  * React hook: true while the timeframe picker is open; the component redraws when it changes. Uses
  * the shared controller unless another one is passed in.
  */

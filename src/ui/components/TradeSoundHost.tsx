@@ -19,7 +19,7 @@
 //     so Android Fabric never encounters an unsupported prop cast.
 // =============================================================================
 
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, DeviceEventEmitter, NativeModules, Platform, StyleSheet, View } from 'react-native';
 import WebView, { type WebViewMessageEvent, type WebViewProps } from 'react-native-webview';
 
@@ -67,6 +67,8 @@ const IOS_ONLY_AUDIO_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
         textInteractionEnabled: false,
         dataDetectorTypes: ['none'],
         incognito: true,
+        hideKeyboardAccessoryView: true,
+        keyboardDisplayRequiresUserAction: true,
       }
     : undefined;
 
@@ -232,6 +234,7 @@ function WebViewTradeSoundHost({
   // race RenderThread texture deletion. Instead audio is silenced in-page and
   // the same instance is reloaded when a later trade sound needs it again.
   const androidAudioStaleRef = useRef(false);
+  const androidInitialAudioWebViewMountedRef = useRef(false);
   const androidRemountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // iOS only: delayed foreground-resume teardown (idle unmount / process
   // recovery) so WKWebView finalization never coincides with resume layout.
@@ -277,6 +280,13 @@ function WebViewTradeSoundHost({
   // destroying the WebView, freeing active native audio mixer buffers while keeping
   // the Chromium instance safely mounted (#7905666263).
   const silenceAndroidAudioWebView = useCallback(() => {
+    // Never inject JS into Android Chromium WebView while backgrounded/paused:
+    // Chromium's main-looper evaluateJavascript IPC can block on ART GC under
+    // LOW_MEMORY and trigger a Background ANR (`RTX5-MOBILE-3A`).
+    if (AppState.currentState !== 'active') {
+      androidAudioStaleRef.current = true;
+      return;
+    }
     try {
       webViewRef.current?.injectJavaScript(
         'try{if(typeof window.__rtx5SuspendAudio==="function"){window.__rtx5SuspendAudio();}else{document.querySelectorAll("audio").forEach(function(el){try{el.pause();el.currentTime=0;}catch(_e){}});}}catch(_e){}true;',
@@ -303,7 +313,9 @@ function WebViewTradeSoundHost({
   }, []);
 
   // Android genuine renderer loss: unmount, let the render thread flush for at
-  // least 100 ms, then remount with a new generation in a later commit.
+  // least 100 ms, then remount with a new generation in a later commit. Never
+  // instantiate a brand-new Android RNCWebView while backgrounded (AwContents
+  // AutofillManager Binder sync can stall >5s -> Background ANR, RTX5-MOBILE-3S).
   const scheduleAndroidStaggeredRemount = useCallback(() => {
     if (androidRemountTimerRef.current !== null) return;
     androidAudioStaleRef.current = false;
@@ -312,6 +324,10 @@ function WebViewTradeSoundHost({
     setMounted(false);
     androidRemountTimerRef.current = setTimeout(() => {
       androidRemountTimerRef.current = null;
+      if (AppState.currentState !== 'active') {
+        pendingProcessRecoveryRef.current = true;
+        return;
+      }
       setGeneration((current) => current + 1);
       setMounted(true);
     }, 120);
@@ -514,6 +530,12 @@ function WebViewTradeSoundHost({
       if (nextState !== 'active') {
         clearIosResumeTeardownTimer();
         clearAndroidResumeReloadTimer();
+        if (Platform.OS === 'android') {
+          // Stop pending idle-silence timers on ALL Android devices (including
+          // standard-RAM phones) before entering background so no timer fires
+          // WebView evaluateJavascript IPC while backgrounded (`RTX5-MOBILE-3A`).
+          cancelIdleUnmountTimerOnly();
+        }
       }
       if (nextState === 'background' && shouldConserveDeviceMemory()) {
         cancelIdleUnmountTimerOnly();
@@ -612,6 +634,9 @@ function WebViewTradeSoundHost({
         return;
       }
       if (readyRef.current) {
+        if (Platform.OS === 'android') {
+          scheduleIdleUnmount();
+        }
         try {
           webViewRef.current?.injectJavaScript(
             'if(typeof window.__rtx5ResumeAudio==="function"){window.__rtx5ResumeAudio();}true;',
@@ -622,7 +647,7 @@ function WebViewTradeSoundHost({
       }
     });
     return () => sub.remove();
-  }, [cancelIdleUnmountTimerOnly, clearAndroidResumeReloadTimer, clearIosResumeTeardownTimer, mounted, reloadAndroidAudioWebView, scheduleAndroidStaggeredRemount, stopAudioWebViewBeforeUnmount]);
+  }, [cancelIdleUnmountTimerOnly, clearAndroidResumeReloadTimer, clearIosResumeTeardownTimer, mounted, reloadAndroidAudioWebView, scheduleAndroidStaggeredRemount, scheduleIdleUnmount, stopAudioWebViewBeforeUnmount]);
 
   const playSound = useCallback((kind: TradeSoundKind) => {
     if (
@@ -705,15 +730,27 @@ function WebViewTradeSoundHost({
   }, [scheduleAndroidStaggeredRemount, stopAudioWebViewBeforeUnmount]);
 
   if (!mounted) {
+    androidInitialAudioWebViewMountedRef.current = false;
     return null;
+  }
+  if (
+    Platform.OS === 'android' &&
+    !androidInitialAudioWebViewMountedRef.current &&
+    AppState.currentState !== 'active'
+  ) {
+    return null;
+  }
+  if (Platform.OS === 'android') {
+    androidInitialAudioWebViewMountedRef.current = true;
   }
 
   return (
     <View
       pointerEvents="none"
       accessible={false}
-      accessibilityElementsHidden={true}
+      accessibilityElementsHidden={Platform.OS === 'ios' ? true : undefined}
       importantForAccessibility="no-hide-descendants"
+      needsOffscreenAlphaCompositing={false}
       style={styles.hiddenHost}
     >
       <WebView

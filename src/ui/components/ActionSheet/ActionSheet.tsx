@@ -85,8 +85,7 @@ import Reanimated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
-// Import theme hook and Dark/Light glass color palettes (`GDark`, `GLight`).
-import { useTheme } from '../../theme/useTheme';
+// Import Dark/Light glass color palettes (`GDark`, `GLight`).
 import { GDark, GLight } from '../../theme/glass';
 import {
   hasConfirmedHighRamDevice,
@@ -95,7 +94,7 @@ import {
 } from '../../../utils/devicePerformanceTier';
 
 // Import theme mode hooks so visible sheets react immediately to theme toggles while hidden preloaded sheets defer theme work by 140ms.
-import { useDeferredThemeMode, useThemeMode, useThemeModeState } from '../../../state/themeMode';
+import { useDeferredThemeMode, useThemeModeState } from '../../../state/themeMode';
 
 // Import low-latency pressable wrapper used for the backdrop and every action button/row in the sheet.
 import { FastPressable } from '../FastPressable';
@@ -107,6 +106,7 @@ import { scheduleAfterVisualFrame } from '../../../utils/afterVisualFrame';
 import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
 import { useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
 import { registerMemoryPressureListener } from '../../../utils/memoryPressure';
+import { isAndroidWorkletsTeardownSafe } from '../../../utils/workletsTeardownSafety';
 
 // Import translation hook `t(...)` to localize sheet titles, search placeholders, and action row labels.
 import { useTranslation } from '../../../i18n/useTranslation';
@@ -443,12 +443,15 @@ const startMt5ActionSheetEntryWorklet = (
 
 // Parks the Reanimated MT5 shared values (`hostOpacity = 0`, `overlayOpacity`, `sheetTranslateY`) on the native UI thread.
 const writeMt5ActionSheetValuesOnUI = (
-  hostValue: SharedValue<number>,
-  overlayValue: SharedValue<number>,
-  sheetValue: SharedValue<number>,
+  hostValue: SharedValue<number> | undefined,
+  overlayValue: SharedValue<number> | undefined,
+  sheetValue: SharedValue<number> | undefined,
   opacity: number,
   translateY: number,
 ) => {
+  if (!hostValue || !overlayValue || !sheetValue) {
+    return;
+  }
   if (Platform.OS === 'web' || typeof runOnUI !== 'function') {
     writeMt5ActionSheetValuesWorklet(hostValue, overlayValue, sheetValue, opacity, translateY);
     return;
@@ -679,6 +682,49 @@ const actionSheetHostStyles = StyleSheet.create({
   },
 });
 
+type Mt5ReanimatedBinding = Readonly<{
+  mt5OverlayOpacity: SharedValue<number>;
+  mt5HostOpacity: SharedValue<number>;
+  mt5SheetTranslateY: SharedValue<number>;
+  mt5BackdropAnimatedStyle: ReturnType<typeof useAnimatedStyle>;
+  mt5SheetBodyAnimatedStyle: ReturnType<typeof useAnimatedStyle>;
+}>;
+
+function ActionSheetWithReanimatedMt5(props: ActionSheetProps) {
+  // The MT5 host always mounts visually parked. Its first visible frame is
+  // released by the UI worklet only after the real capped entry pose is set.
+  const mt5OverlayOpacity = useSharedValue(0);
+  const mt5HostOpacity = useSharedValue(0);
+  const mt5SheetTranslateY = useSharedValue(28);
+
+  // Reanimated UI-thread style for the MT5 dimmed backdrop (`opacity = hostOpacity * overlayOpacity`).
+  const mt5BackdropAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: mt5HostOpacity.value * mt5OverlayOpacity.value,
+  }));
+
+  // Reanimated UI-thread style for the MT5 sheet card (`opacity = hostOpacity` and vertical `translateY` slide).
+  const mt5SheetBodyAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: mt5HostOpacity.value,
+    transform: [{ translateY: mt5SheetTranslateY.value }],
+  }));
+
+  const mt5Reanimated = useMemo<Mt5ReanimatedBinding>(() => ({
+    mt5OverlayOpacity,
+    mt5HostOpacity,
+    mt5SheetTranslateY,
+    mt5BackdropAnimatedStyle,
+    mt5SheetBodyAnimatedStyle,
+  }), [
+    mt5BackdropAnimatedStyle,
+    mt5HostOpacity,
+    mt5OverlayOpacity,
+    mt5SheetBodyAnimatedStyle,
+    mt5SheetTranslateY,
+  ]);
+
+  return <ActionSheetInner {...props} mt5Reanimated={mt5Reanimated} />;
+}
+
 // Outer lazy gate for ActionSheet: non-retained hosts that have never opened skip
 // mounting the 100-hook ActionSheetInner tree until first open, while hosts armed
 // with a retained `visualKey` (or already opened once) keep full instant-open semantics.
@@ -698,7 +744,15 @@ export function ActionSheet(props: ActionSheetProps) {
     return null;
   }
 
-  return <ActionSheetInner {...props} />;
+  // Legacy Android builds (`< 103`) run `react-native-worklets@0.13.0`, whose
+  // `RetainingSerializableStore::~RetainingSerializableStore` can SIGSEGV/SIGBUS
+  // during ART GC / teardown (`RTX5-MOBILE-B` / `RTX5-MOBILE-35`). Skip
+  // Reanimated worklets and drive `mt5Slide` via native-driver RN `Animated`.
+  if (Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe()) {
+    return <ActionSheetInner {...props} mt5Reanimated={null} />;
+  }
+
+  return <ActionSheetWithReanimatedMt5 {...props} />;
 }
 
 // Tracks active ActionSheet dismiss handlers in open order so native Android modal
@@ -743,7 +797,8 @@ function ActionSheetInner({
   keepFullHeightOnKeyboard = false,
   customContent,
   keepCustomSheet = false,
-}: ActionSheetProps) {
+  mt5Reanimated,
+}: ActionSheetProps & { mt5Reanimated: Mt5ReanimatedBinding | null }) {
   // Read device safe-area insets so the sheet avoids the status bar/notch at the top and home indicator at the bottom.
   const insets = useSafeAreaInsets();
 
@@ -825,39 +880,39 @@ function ActionSheetInner({
     instantOpen ? 'instant' : 'standard'
   );
 
+  // Cold-mounted `mt5Slide` sheets on legacy Android (RN Animated fallback) must
+  // start parked offscreen instead of at 28px, and iOS `instant` opens promote to
+  // a spring glide — never paint Frame 0 at full opacity before animating in.
+  const initialIsInstantVisible =
+    visible && initialEntryMotion === 'instant' && Platform.OS !== 'ios';
+  const initialSheetTranslateY = initialIsInstantVisible
+    ? 0
+    : initialEntryMotion === 'mt5Slide'
+      ? Math.max(160, initialMeasuredHeight)
+      : Platform.OS === 'ios'
+        ? 140
+        : 28;
+
   // Lazy single-init React Native `Animated.Value` refs so re-renders never allocate throwaway Animated.Value objects.
   const overlayOpacityRef = useRef<Animated.Value | null>(null);
   if (overlayOpacityRef.current === null) {
     overlayOpacityRef.current = new Animated.Value(
-      visible && initialEntryMotion === 'instant' ? 1 : 0,
+      initialIsInstantVisible ? 1 : 0,
     );
   }
   const overlayOpacity = overlayOpacityRef.current;
 
   const sheetTranslateYRef = useRef<Animated.Value | null>(null);
   if (sheetTranslateYRef.current === null) {
-    sheetTranslateYRef.current = new Animated.Value(
-      visible && initialEntryMotion === 'instant' ? 0 : 28,
-    );
+    sheetTranslateYRef.current = new Animated.Value(initialSheetTranslateY);
   }
   const sheetTranslateY = sheetTranslateYRef.current;
 
-  // The MT5 host always mounts visually parked. Its first visible frame is
-  // released by the UI worklet only after the real capped entry pose is set.
-  const mt5OverlayOpacity = useSharedValue(0);
-  const mt5HostOpacity = useSharedValue(0);
-  const mt5SheetTranslateY = useSharedValue(28);
-
-  // Reanimated UI-thread style for the MT5 dimmed backdrop (`opacity = hostOpacity * overlayOpacity`).
-  const mt5BackdropAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: mt5HostOpacity.value * mt5OverlayOpacity.value,
-  }));
-
-  // Reanimated UI-thread style for the MT5 sheet card (`opacity = hostOpacity` and vertical `translateY` slide).
-  const mt5SheetBodyAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: mt5HostOpacity.value,
-    transform: [{ translateY: mt5SheetTranslateY.value }],
-  }));
+  const mt5OverlayOpacity = mt5Reanimated?.mt5OverlayOpacity;
+  const mt5HostOpacity = mt5Reanimated?.mt5HostOpacity;
+  const mt5SheetTranslateY = mt5Reanimated?.mt5SheetTranslateY;
+  const mt5BackdropAnimatedStyle = mt5Reanimated?.mt5BackdropAnimatedStyle;
+  const mt5SheetBodyAnimatedStyle = mt5Reanimated?.mt5SheetBodyAnimatedStyle;
 
   // Timestamp (`Date.now()`) of when the sheet was most recently opened, used by the 60ms backdrop tap guard.
   const openedAtRef = useRef(visible ? Date.now() : 0);
@@ -1171,13 +1226,18 @@ function ActionSheetInner({
   );
 
   // Synchronously toggles the outermost native visibility barrier View's opacity, accessibility visibility, and touch hit-testing.
+  // Omit iOS-only `accessibilityElementsHidden` on Android (`RTX5-MOBILE-2P` / `3X`).
   const setVisibilityBarrierNow = useCallback((nextVisible: boolean) => {
-    visibilityBarrierRef.current?.setNativeProps({
-      style: { opacity: nextVisible ? 1 : 0 },
-      accessibilityElementsHidden: !nextVisible,
-      importantForAccessibility: nextVisible ? 'auto' : 'no-hide-descendants',
-      pointerEvents: nextVisible ? 'box-none' : 'none',
-    });
+    try {
+      visibilityBarrierRef.current?.setNativeProps({
+        style: { opacity: nextVisible ? 1 : 0 },
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !nextVisible } : null),
+        importantForAccessibility: nextVisible ? 'auto' : 'no-hide-descendants',
+        pointerEvents: nextVisible ? 'box-none' : 'none',
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
   }, []);
 
   const parkRetainedHostForConfigSwap = useCallback((expectedVisualKey: string) => {
@@ -1233,7 +1293,7 @@ function ActionSheetInner({
 
     overlayLayerRef.current?.setNativeProps({
       style: { opacity: 0 },
-      accessibilityElementsHidden: true,
+      ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
       importantForAccessibility: 'no-hide-descendants',
       pointerEvents: 'none',
     });
@@ -1357,13 +1417,20 @@ function ActionSheetInner({
         // host. Restoring first can expose the previous open's final translate
         // for one Android frame, making the sheet flash open, drop, then rise.
         if (activeEntryMotion === 'mt5Slide') {
-          writeMt5ActionSheetValuesOnUI(
-            mt5HostOpacity,
-            mt5OverlayOpacity,
-            mt5SheetTranslateY,
-            0,
-            resolveMt5EntryTranslateY(),
-          );
+          if (mt5Reanimated) {
+            writeMt5ActionSheetValuesOnUI(
+              mt5HostOpacity,
+              mt5OverlayOpacity,
+              mt5SheetTranslateY,
+              0,
+              resolveMt5EntryTranslateY(),
+            );
+          } else {
+            overlayOpacity.stopAnimation();
+            sheetTranslateY.stopAnimation();
+            overlayOpacity.setValue(0);
+            sheetTranslateY.setValue(resolveMt5EntryTranslateY());
+          }
         } else {
           overlayOpacity.stopAnimation();
           sheetTranslateY.stopAnimation();
@@ -1393,7 +1460,7 @@ function ActionSheetInner({
           ...(isIosPlatform
             ? { style: { opacity: 1 } }
             : (activeEntryMotion === 'mt5Slide' ? {} : { style: { opacity: 1 } })),
-          accessibilityElementsHidden: false,
+          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: false } : null),
           importantForAccessibility: 'auto',
           pointerEvents: 'auto',
         });
@@ -1410,7 +1477,7 @@ function ActionSheetInner({
         const isParkedMt5Reveal = activeEntryMotion === 'mt5Slide' && mt5ConfigSwapHostParkedRef.current;
         overlayLayerRef.current?.setNativeProps({
           style: { opacity: 1 },
-          accessibilityElementsHidden: false,
+          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: false } : null),
           importantForAccessibility: 'auto',
           pointerEvents: isParkedMt5Reveal ? 'none' : 'auto',
         });
@@ -1526,7 +1593,7 @@ function ActionSheetInner({
       // one-frame full-sheet ghost after the sheet already disappeared.
       overlayLayerRef.current?.setNativeProps({
         style: { opacity: 0 },
-        accessibilityElementsHidden: true,
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
         importantForAccessibility: 'no-hide-descendants',
         pointerEvents: 'none',
       });
@@ -1575,7 +1642,7 @@ function ActionSheetInner({
       }
 
       overlayLayerRef.current?.setNativeProps({
-        accessibilityElementsHidden: true,
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
         importantForAccessibility: 'no-hide-descendants',
         pointerEvents: 'none',
       });
@@ -1656,7 +1723,7 @@ function ActionSheetInner({
 
       overlayLayerRef.current?.setNativeProps({
         style: { opacity: 0 },
-        accessibilityElementsHidden: true,
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
         importantForAccessibility: 'no-hide-descendants',
         pointerEvents: 'none',
       });
@@ -1765,7 +1832,7 @@ function ActionSheetInner({
 
     overlayLayerRef.current?.setNativeProps({
       style: { opacity: interactive ? 1 : 0 },
-      accessibilityElementsHidden: !interactive,
+      ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !interactive } : null),
       importantForAccessibility: interactive ? 'auto' : 'no-hide-descendants',
       pointerEvents: interactive ? 'auto' : 'none',
     });
@@ -1807,7 +1874,7 @@ function ActionSheetInner({
           );
           overlayLayerRef.current?.setNativeProps({
             style: { opacity: 0 },
-            accessibilityElementsHidden: true,
+            ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
             importantForAccessibility: 'no-hide-descendants',
             pointerEvents: 'none',
           });
@@ -1864,7 +1931,7 @@ function ActionSheetInner({
         // must not make this already-open sheet non-interactive.
         overlayLayerRef.current?.setNativeProps({
           style: { opacity: 1 },
-          accessibilityElementsHidden: false,
+          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: false } : null),
           importantForAccessibility: 'auto',
           pointerEvents: 'auto',
         });
@@ -2391,7 +2458,7 @@ function ActionSheetInner({
     // values first was both slower and allowed a stale full-sheet ghost.
     overlayLayerRef.current?.setNativeProps({
       style: { opacity: 0 },
-      accessibilityElementsHidden: true,
+      ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
       importantForAccessibility: 'no-hide-descendants',
       pointerEvents: 'none',
     });
@@ -2444,7 +2511,12 @@ function ActionSheetInner({
     sheetTranslateY.setValue(resolveMt5EntryTranslateY());
     // Cancel any in-flight MT5 entry/exit animations on hide so no worklet
     // outlives the parked host; the UI write below then snaps to rest pose.
-    if (typeof cancelReanimatedAnimation === 'function') {
+    if (
+      mt5HostOpacity &&
+      mt5OverlayOpacity &&
+      mt5SheetTranslateY &&
+      typeof cancelReanimatedAnimation === 'function'
+    ) {
       cancelReanimatedAnimation(mt5HostOpacity);
       cancelReanimatedAnimation(mt5OverlayOpacity);
       cancelReanimatedAnimation(mt5SheetTranslateY);
@@ -2531,7 +2603,8 @@ function ActionSheetInner({
       }
       overlayLayerRef.current?.setNativeProps({
         style: { opacity: 0 }, pointerEvents: 'none',
-        accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants',
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
+        importantForAccessibility: 'no-hide-descendants',
       });
 
       setVisibilityBarrierNow(false);
@@ -2571,7 +2644,7 @@ function ActionSheetInner({
     ) {
       overlayLayerRef.current?.setNativeProps({
         style: { opacity: 0 },
-        accessibilityElementsHidden: true,
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
         importantForAccessibility: 'no-hide-descendants',
         pointerEvents: 'none',
       });
@@ -2605,7 +2678,12 @@ function ActionSheetInner({
       ) {
         return;
       }
-      if (typeof cancelReanimatedAnimation === 'function') {
+      if (
+        mt5HostOpacity &&
+        mt5OverlayOpacity &&
+        mt5SheetTranslateY &&
+        typeof cancelReanimatedAnimation === 'function'
+      ) {
         cancelReanimatedAnimation(mt5HostOpacity);
         cancelReanimatedAnimation(mt5OverlayOpacity);
         cancelReanimatedAnimation(mt5SheetTranslateY);
@@ -2782,6 +2860,8 @@ function ActionSheetInner({
       return;
     }
 
+    let lastKeyboardHeight = 0;
+
     const syncOverlayHeightFromWindow = () => {
       const nextWindowHeight = Dimensions.get('window').height;
       if (nextWindowHeight > 0) {
@@ -2814,6 +2894,13 @@ function ActionSheetInner({
         nextKeyboardHeight = Math.max(0, event.endCoordinates?.height ?? 0);
       }
 
+      // Deduplicate consecutive identical (< 1px) keyboard show/changeFrame
+      // notifications emitted milliseconds apart on iOS (`RTX5-MOBILE-3C`).
+      if (lastKeyboardHeight > 0 && Math.abs(lastKeyboardHeight - nextKeyboardHeight) < 1) {
+        return;
+      }
+      lastKeyboardHeight = nextKeyboardHeight;
+
       // Keep the resize-based lift in the same render as the keyboard event.
       // Expo Go can report keyboardDidShow before useWindowDimensions/onLayout
       // publishes the shorter window height; without this seed, the sheet adds
@@ -2823,6 +2910,7 @@ function ActionSheetInner({
     };
 
     const handleKeyboardHide = () => {
+      lastKeyboardHeight = 0;
       syncOverlayHeightFromWindow();
       const restoredWindowHeight = Dimensions.get('window').height || windowHeight;
       if (restoredWindowHeight > 0) {
@@ -2942,7 +3030,7 @@ function ActionSheetInner({
         sheetTranslateY.setValue(80);
         overlayLayerRef.current?.setNativeProps({
           style: { opacity: 0 },
-          accessibilityElementsHidden: true,
+          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
           importantForAccessibility: 'no-hide-descendants',
           pointerEvents: 'none',
         });
@@ -2993,7 +3081,7 @@ function ActionSheetInner({
         sheetTranslateY.setValue(80);
         overlayLayerRef.current?.setNativeProps({
           style: { opacity: 0 },
-          accessibilityElementsHidden: true,
+          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
           importantForAccessibility: 'no-hide-descendants',
           pointerEvents: 'none',
         });
@@ -3624,6 +3712,9 @@ function ActionSheetInner({
               ]}
               keyboardShouldPersistTaps="always"
               canCancelContentTouches={Platform.OS === 'ios'}
+              contentInsetAdjustmentBehavior="never"
+              automaticallyAdjustContentInsets={false}
+              removeClippedSubviews={false}
               nestedScrollEnabled
               {...timeframeGridScrollPauseHandlers}
             >
@@ -3640,6 +3731,9 @@ function ActionSheetInner({
               ]}
               keyboardShouldPersistTaps="always"
               canCancelContentTouches={Platform.OS === 'ios'}
+              contentInsetAdjustmentBehavior="never"
+              automaticallyAdjustContentInsets={false}
+              removeClippedSubviews={false}
               nestedScrollEnabled
               {...timeframeGridScrollPauseHandlers}
             >
@@ -3696,6 +3790,8 @@ function ActionSheetInner({
               scrollEnabled
               keyboardShouldPersistTaps="always"
               canCancelContentTouches={Platform.OS === 'ios'}
+              contentInsetAdjustmentBehavior="never"
+              automaticallyAdjustContentInsets={false}
               keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
               nestedScrollEnabled
               {...actionListScrollPauseHandlers}
@@ -3806,9 +3902,19 @@ function ActionSheetInner({
   // Wrap `sheetBody` in the motion-specific animated layer so no single native
   // `<Animated.View>` ever mixes `Animated.Value` props with static numbers.
   const renderedSheetBody = activeEntryMotion === 'mt5Slide' ? (
-    <Reanimated.View style={[styles.sheetContainer, mt5SheetBodyAnimatedStyle]}>
-      {sheetBody}
-    </Reanimated.View>
+    mt5Reanimated ? (
+      <Reanimated.View style={[styles.sheetContainer, mt5SheetBodyAnimatedStyle]}>
+        {sheetBody}
+      </Reanimated.View>
+    ) : (
+      <Animated.View
+        key="animated-sheet-mt5-legacy-android"
+        needsOffscreenAlphaCompositing={false}
+        style={[styles.sheetContainer, { transform: [{ translateY: sheetTranslateY }] }]}
+      >
+        {sheetBody}
+      </Animated.View>
+    )
   ) : useAnimatedSheetTranslateY ? (
     <Animated.View
       key={isMt5StylePresentation ? 'animated-sheet-mt5' : 'animated-sheet-default'}
@@ -3913,14 +4019,26 @@ function ActionSheetInner({
       >
         {/* Dedicated animated dimmed backdrop scrim layer (Reanimated for `mt5Slide`, isolated `Animated.View` otherwise). */}
         {activeEntryMotion === 'mt5Slide' ? (
-          <Reanimated.View
-            pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFillObject,
-              backdropTintStyle,
-              mt5BackdropAnimatedStyle,
-            ]}
-          />
+          mt5Reanimated ? (
+            <Reanimated.View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFillObject,
+                backdropTintStyle,
+                mt5BackdropAnimatedStyle,
+              ]}
+            />
+          ) : (
+            <Animated.View
+              key="animated-backdrop-mt5-legacy-android"
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFillObject,
+                backdropTintStyle,
+                { opacity: overlayOpacity },
+              ]}
+            />
+          )
         ) : (
           <Animated.View
             key={isMt5StylePresentation ? 'animated-backdrop-mt5' : 'animated-backdrop-default'}

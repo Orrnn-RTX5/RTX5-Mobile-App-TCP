@@ -72,10 +72,6 @@ import { Screen } from '../../ui/components/Screen';
 // FastPressable = the app's fast button (also imported above with the name "Pressable").
 import { FastPressable } from '../../ui/components/FastPressable';
 
-
-// useTheme = theme colours hook. NOTE: it is imported but not used in this file.
-import { useTheme } from '../../ui/theme/useTheme';
-
 // GDark / GLight = the dark and the light colour sets. ThemeColors = their type.
 import { GDark, GLight, ThemeColors } from '../../ui/theme/glass';
 
@@ -86,8 +82,7 @@ import { useMemo } from 'react';
 import { useShallow } from 'zustand/shallow';
 
 // useActiveOrDeferredThemeMode = tells if the theme is dark or light.
-// (useIsDarkTheme is imported but not used in this file.)
-import { useActiveOrDeferredThemeMode, useIsDarkTheme } from '../../state/themeMode';
+import { useActiveOrDeferredThemeMode } from '../../state/themeMode';
 
 // useUserPreferences = the store with the login state, the active account and the broker.
 import { useUserPreferences } from '../../state/userPreferences';
@@ -125,6 +120,7 @@ import { signInWithCredentials } from '../../api/authSession';
 
 // Closes the login / registration popup if it is open.
 import { dismissAuthFlow } from '../trade/authFlowState';
+import { InvestorReadOnlyLoginModal, useInvestorReadOnlyLoginConfirm } from '../auth/InvestorReadOnlyLoginModal';
 
 // After a login, fills in the account name and server name in the background.
 import { enrichSignedInAccountProfile } from '../../api/authSessionProfile';
@@ -979,6 +975,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
 
   // Becomes true after the first frame was drawn. Data loading waits for it.
   const [firstPaintReady, setFirstPaintReady] = React.useState(false);
+  const investorLoginConfirm = useInvestorReadOnlyLoginConfirm();
 
   // hostBodyReady = true when the hidden screen may build its body in the background.
   // Match the mounted Trade tab: prepare the complete native body before the
@@ -2104,6 +2101,30 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         throw new Error(ACCOUNT_SWITCH_ACCOUNT_MISSING_MESSAGE);
       }
 
+      if (result.investor) {
+        const decision = await investorLoginConfirm.confirm(
+          {
+            accountLogin: result.accountLogin,
+            brokerName: resolvedRoute.broker.broker_name?.trim() || row.server || result.brokerId,
+          },
+          loginAbortController.signal,
+        );
+        if (
+          loginAbortController.signal.aborted ||
+          activeAccountSwitchAttemptRef.current?.authorization !== commitAuthorization
+        ) {
+          return;
+        }
+        if (decision !== 'confirm') {
+          cancelBrokerSessionCommitAuthorization(commitAuthorization);
+          if (decision === 'use-master') {
+            hideSidebarDestination();
+            router.push('/login');
+          }
+          return;
+        }
+      }
+
       // The key "broker:login" of the new account.
       const switchedAccountKey = buildAccountEnvironmentKey(
         endpoints.brokerId,
@@ -2832,6 +2853,8 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
 
           // on iOS a scroll may cancel a touch,
           canCancelContentTouches={Platform.OS === 'ios'}
+          contentInsetAdjustmentBehavior="never"
+          automaticallyAdjustContentInsets={false}
 
           // the list style,
           style={styles.content}
@@ -3066,6 +3089,15 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
 
       {/* The bottom menu (action sheet) of this screen, only while visible. */}
       {isScreenFocused ? <AccountsActionSheetHost /> : null}
+
+      <InvestorReadOnlyLoginModal
+        visible={isScreenFocused && investorLoginConfirm.isOpen}
+        accountLogin={investorLoginConfirm.prompt?.accountLogin ?? ''}
+        brokerName={investorLoginConfirm.prompt?.brokerName ?? ''}
+        onUseMasterPassword={investorLoginConfirm.handleUseMasterPassword}
+        onConfirmReadOnly={investorLoginConfirm.handleConfirmReadOnly}
+        onDismiss={investorLoginConfirm.handleDismiss}
+      />
     </Screen>
   );
 });
@@ -3409,7 +3441,6 @@ const SecondaryAccountCardRow = React.memo(function SecondaryAccountCardRow({
   isSwitching,
   connectingKey,
   logoFailed,
-  isGatewayHealthy,
   T,
   styles,
   t,

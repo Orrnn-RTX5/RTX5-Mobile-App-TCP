@@ -26,18 +26,3 @@ export type BrokerRecord = {
   popular: boolean;
   regulated: boolean;
 };
-
-// Translates a broker's geographic region label using the active translation function.
-export function translateBrokerRegion(region: string, t: (key: string) => string) {
-  return t(region);
-}
-
-// Localizes spread strings like "from 0.1 pips" while preserving the numeric value in the middle.
-export function translateBrokerSpread(spread: string, t: (key: string) => string) {
-  const spreadMatch = spread.match(/^from\s+(.+)\s+pips$/i);
-  if (spreadMatch) {
-    return `${t('from')} ${spreadMatch[1]} ${t('pips')}`;
-  }
-
-  return t(spread);
-}

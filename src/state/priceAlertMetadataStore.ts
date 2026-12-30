@@ -293,12 +293,6 @@ function flushAllPendingBucketWritesNow(): void {
   }
 }
 
-export function flushPendingAlertMetadataWrites(): Promise<void> {
-  flushAllPendingBucketWritesNow();
-  const inFlight = Array.from(bucketWriteChains.values());
-  return inFlight.length > 0 ? Promise.all(inFlight).then(() => undefined) : Promise.resolve();
-}
-
 function persistBucket(cacheNamespace: string, bucket: ScopedAlertParityBucket): void {
   if (!cacheNamespace) return;
   pendingBucketWrites.set(cacheNamespace, bucket);

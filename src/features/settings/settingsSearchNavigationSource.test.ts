@@ -182,3 +182,25 @@ test('settings top account header renders high-contrast broker emblem, comma-for
     /const sidebarDetailScreenOptions = \{[\s\S]*animation: 'default' as const,[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*gestureEnabled: false,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
   );
 });
+
+test('Settings header uses QuotesHeaderSearch expanding animation with lowercase input and matching search button', () => {
+  const source = readSettingsScreenSource();
+  const stylesSource = readFileSync(
+    resolve(process.cwd(), 'src/features/settings/SettingsScreen/styles.ts'),
+    'utf8',
+  );
+  const quotesSearchSource = readFileSync(
+    resolve(process.cwd(), 'src/features/quotes/QuotesHeaderSearch.tsx'),
+    'utf8',
+  );
+
+  assert.match(source, /import \{ QuotesHeaderSearch \} from '\.\.\/\.\.\/quotes\/QuotesHeaderSearch'/);
+  assert.match(
+    source,
+    /<QuotesHeaderSearch[\s\S]*open=\{isSearching\}[\s\S]*active=\{isScreenFocused\}[\s\S]*value=\{searchQuery\}[\s\S]*onChangeText=\{setSearchQuery\}[\s\S]*onRequestClose=\{disableSearch\}[\s\S]*autoCapitalize="none"[\s\S]*inputRef=\{searchInputRef\}[\s\S]*<AppHeader/,
+  );
+  assert.doesNotMatch(source, /styles\.searchBarWrap/);
+  assert.match(stylesSource, /headerSearchButton:\s*\{[\s\S]*width:\s*32,[\s\S]*height:\s*32,[\s\S]*borderRadius:\s*10,/);
+  assert.match(quotesSearchSource, /autoCapitalize = 'characters'/);
+  assert.match(quotesSearchSource, /inputRef: externalInputRef/);
+});

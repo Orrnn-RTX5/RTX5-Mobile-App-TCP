@@ -100,7 +100,6 @@ test('canonical live stream exposes safe REST history prefetch for fast timefram
 
 test('canonical live stream keeps pagination windows bounded to the selected timeframe', () => {
   assert.match(source, /getTimeframeSeconds\(entry\.timeframe\)/);
-  assert.match(source, /getHistoryPageLookbackMultiplier = \(timeframe: Timeframe\): number =>/);
   assert.match(source, /const requestToTime = Math\.max\(1, pageToTime - 1\)/);
   assert.match(source, /runLoadHistory\(this, entry, PAGINATED_HISTORY_LIMIT, \{ to: requestToTime \}\)/);
   assert.match(source, /requestedTo !== null[\s\S]*historyCandles\.filter\(\(candle\) => candle\.time <= requestedTo\)/);

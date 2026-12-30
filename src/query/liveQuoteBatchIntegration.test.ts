@@ -122,7 +122,7 @@ function mountQuoteHook(symbols: string[], single = false) {
     useOrrnnDemoPublicLiveSymbolQuote: () => undefined, resolveContextBoundLiveSymbolQuote,
     latestMergedLiveQuotesBySymbol: new Map(), MAX_MERGED_LIVE_QUOTES_CACHE: 256, LiveSymbolQuoteCommitIntervalContext: null,
     isMarketOrderBurstActive: () => false, getMarketOrderBurstRemainingMs: () => 0,
-    deferUntilAndroidKeyboardGlideSettled: () => false, getIosScrollPauseModule: () => null,
+    deferUntilAndroidKeyboardGlideSettled: () => false, isAndroidKeyboardGlidePaused: () => false, getIosScrollPauseModule: () => null,
   });
 
   // Invoke the hook and run all mounted `useEffect` callbacks.

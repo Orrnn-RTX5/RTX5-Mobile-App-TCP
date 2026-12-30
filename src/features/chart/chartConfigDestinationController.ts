@@ -250,10 +250,3 @@ export function showChartConfigDestination(destination: ChartConfigDestination) 
 export function hideChartConfigDestination(revision?: number) {
   return chartConfigDestinationController.hide(revision);
 }
-
-/**
- * True while a settings page is open.
- */
-export function isChartConfigDestinationVisible() {
-  return chartConfigDestinationController.isVisible();
-}

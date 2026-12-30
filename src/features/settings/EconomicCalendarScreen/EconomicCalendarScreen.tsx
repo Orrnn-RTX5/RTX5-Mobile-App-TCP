@@ -187,15 +187,9 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   const [fetchErrorKind, setFetchErrorKind] = useState<'unavailable' | 'failed' | null>(null);
   const [loading, setLoading] = useState(initialEvents.length === 0);
   const [cachedAt, setCachedAt] = useState(getEconomicCalendarCacheTime);
-  const dataEventsCountRef = useRef(initialEvents.length);
   const prewarmCompletedRef = useRef(false);
   const loadRequestSeqRef = useRef(0);
   const refreshRef = useRef<(forceRefresh?: boolean) => void>(() => { });
-
-  // Keep the latest event count accessible to refs without recreating fetch callbacks.
-  useEffect(() => {
-    dataEventsCountRef.current = dataEvents.length;
-  }, [dataEvents.length]);
 
   // Perform a one-time idle background fetch shortly after boot so the first visit opens with live rows.
   useEffect(() => {
@@ -213,7 +207,6 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
         if (disposed || loadRequestSeqRef.current !== prewarmSeq) return;
         prewarmCompletedRef.current = true;
         {
-          dataEventsCountRef.current = data.length;
           setDataEvents(data);
           setFetchError(false);
           setFetchErrorKind(null);
@@ -242,7 +235,6 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     fetchEconomicCalendarData(forceRefresh ? { forceRefresh: true } : undefined).then((data) => {
       if (!isLatest()) return;
       if (data.length > 0) prewarmCompletedRef.current = true;
-      dataEventsCountRef.current = data.length;
       setDataEvents(data);
       setFetchError(false);
       setFetchErrorKind(null);
@@ -294,10 +286,32 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     };
   }, [appForeground, isScreenFocused, loadData]);
 
-  // Imperatively opens the retained Event Filters bottom sheet without re-rendering the event list.
+  // Defer mounting the hidden Event Filters bottom sheet until after the push transition
+  // settles (or immediately if the user taps the filter button mid-slide).
+  const [filterSheetRequested, setFilterSheetRequested] = useState(false);
+  const pendingOpenFiltersRef = useRef(false);
+  const mountEventFiltersSheet = isScreenFocused || filterSheetRequested;
+
+  useEffect(() => {
+    if (!mountEventFiltersSheet || !pendingOpenFiltersRef.current) {
+      return undefined;
+    }
+    pendingOpenFiltersRef.current = false;
+    const rafId = requestAnimationFrame(() => {
+      eventFiltersSheetRef.current?.open();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [mountEventFiltersSheet]);
+
+  // Imperatively opens the Event Filters bottom sheet without re-rendering the event list.
   const openEventFilters = useCallback(() => {
     runImmediateAction('economicCalendar.filters.open', () => {
-      eventFiltersSheetRef.current?.open();
+      if (eventFiltersSheetRef.current) {
+        eventFiltersSheetRef.current.open();
+        return;
+      }
+      pendingOpenFiltersRef.current = true;
+      setFilterSheetRequested(true);
     });
   }, []);
 
@@ -339,7 +353,6 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
       loadRequestSeqRef.current += 1;
       const nextInitial = getInitialEconomicCalendarData();
       userSelectedTabRef.current = false;
-      dataEventsCountRef.current = nextInitial.length;
       setDataEvents(nextInitial);
       setCachedAt(getEconomicCalendarCacheTime());
       setFetchError(false);
@@ -946,6 +959,8 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
           ref={eventListRef}
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
+          contentInsetAdjustmentBehavior="never"
+          automaticallyAdjustContentInsets={false}
           style={styles.scroll}
           contentContainerStyle={listContentContainerStyle}
           showsVerticalScrollIndicator={false}
@@ -955,7 +970,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
           stickyHeaderIndices={dayHeaderIndices}
           ListEmptyComponent={listEmptyComponent}
           refreshControl={listRefreshControl}
-          initialNumToRender={isScreenFocused ? 12 : 8}
+          initialNumToRender={isScreenFocused ? 12 : 6}
           maxToRenderPerBatch={10}
           updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
           windowSize={isScreenFocused ? 4 : 2}
@@ -966,12 +981,14 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
           {...iosScrollPauseHandlers}
         />
 
-        {/* Retained slide-up Event Filters bottom sheet */}
-        <EconomicEventFiltersSheet
-          ref={eventFiltersSheetRef}
-          selectedImpacts={selectedImpacts}
-          onApply={applyEventFilters}
-        />
+        {/* Slide-up Event Filters bottom sheet (mounted once transition settles or on tap) */}
+        {mountEventFiltersSheet ? (
+          <EconomicEventFiltersSheet
+            ref={eventFiltersSheetRef}
+            selectedImpacts={selectedImpacts}
+            onApply={applyEventFilters}
+          />
+        ) : null}
       </> : <View style={styles.scroll} />}
     </Screen>
   );

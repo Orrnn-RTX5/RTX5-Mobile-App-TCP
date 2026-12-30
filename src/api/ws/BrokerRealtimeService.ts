@@ -226,6 +226,7 @@ import {
   buildTradeSocketSubscriptionMessages,
   classifyPositionEvent,
   extractBulkClosedEvent,
+  extractChartDrawingRealtimeEvent,
   extractPositionCloseTicket,
   isAccountChangingPositionEvent,
   isEntryOnlyPositionEvent,
@@ -236,6 +237,7 @@ import {
   shouldCycleTradeSocketForSessionEvent,
   type ExtractedBulkClosedEvent,
 } from './tradeSocketProtocol';
+import { chartDrawingsSync } from '../../features/chart/chartDrawingsSync';
 
 // Low-latency Binary TCP 0x3A trade event subscriber against the embedded local
 // Go bridge (127.0.0.1:18404) so WebTerminal closes reach mobile in <5ms.
@@ -316,24 +318,14 @@ const HEARTBEAT_PONG_TIMEOUT_LOW_BANDWIDTH_MS = 25_000;
 
 // Cooldown window (ms) to deduplicate socket onopen invalidation against a recent foreground bootstrap.
 const FOREGROUND_BOOTSTRAP_DEDUPE_MS = 2_500;
-let lastForegroundBootstrapAt = 0;
-
-/** Records a foreground recovery bootstrap timestamp so imminent socket open skips duplicate invalidations. */
-export function noteBrokerRealtimeForegroundBootstrap(timestampMs = Date.now()): void {
-  if (Number.isFinite(timestampMs) && timestampMs > lastForegroundBootstrapAt) {
-    lastForegroundBootstrapAt = timestampMs;
-  }
-}
 
 const hasRecentForegroundBootstrap = (now = Date.now()): boolean => {
   const globalStamp =
     typeof globalThis !== 'undefined'
       ? (globalThis as { __rtx5LastForegroundBootstrapAt?: unknown }).__rtx5LastForegroundBootstrapAt
       : undefined;
-  const latestBootstrapAt = Math.max(
-    lastForegroundBootstrapAt,
-    typeof globalStamp === 'number' && Number.isFinite(globalStamp) ? globalStamp : 0,
-  );
+  const latestBootstrapAt =
+    typeof globalStamp === 'number' && Number.isFinite(globalStamp) ? globalStamp : 0;
   return latestBootstrapAt > 0 && now - latestBootstrapAt < FOREGROUND_BOOTSTRAP_DEDUPE_MS;
 };
 
@@ -563,15 +555,35 @@ const isAuthSessionUnavailable = (error: unknown): boolean => {
   return AUTH_SESSION_UNAVAILABLE_PATTERN.test(message);
 };
 
-// Makes a safe copy of a position row from the socket. It removes the
-// stop loss / take profit fields and the status fields. The socket row has
-// no version number, so we cannot trust it for these fields. Only a REST
-// reload may set them. The other fields (price, profit, volume, ...) stay.
+// Makes a safe copy of a position row from the socket.
+// - Always strips status/lifecycle fields (`status`, `state`, `position_state`,
+//   `positionStatus`, `action`, `event`) so terminal transitions are handled
+//   explicitly by close handlers rather than silently mutating open rows.
+// - Preserves `type` because backend position rows carry direction (`buy`/`sell`
+//   or MT5 numeric `0`/`1`) in `type` when `side` is omitted.
+// - Preserves `price_sl`, `price_tp`, `sl`, `tp` when the row carries a server
+//   `state_version` / `stateVersion` (authoritative versioned protection update);
+//   strips them on unversioned hint rows so only versioned or REST snapshots set SL/TP.
 export const stripUnversionedPositionProtection = (
   row: Record<string, unknown>,
 ): Record<string, unknown> => {
-  // Take the unsafe fields out of the row and keep the rest in a new object.
-  // The names with a leading underscore are thrown away on purpose.
+  const hasStateVersion =
+    (row.state_version !== undefined && row.state_version !== null && String(row.state_version).trim() !== '') ||
+    (row.stateVersion !== undefined && row.stateVersion !== null && String(row.stateVersion).trim() !== '');
+
+  if (hasStateVersion) {
+    const {
+      status: _status,
+      state: _state,
+      position_state: _positionState,
+      positionStatus: _positionStatus,
+      action: _action,
+      event: _event,
+      ...safeVersioned
+    } = row;
+    return safeVersioned;
+  }
+
   const {
     // Stop loss and take profit prices (two spellings each).
     price_sl: _priceSl,
@@ -585,18 +597,20 @@ export const stripUnversionedPositionProtection = (
     position_state: _positionState,
     positionStatus: _positionStatus,
 
-    // Fields that name the event or the kind of row.
+    // Lifecycle event fields (keep `type` so position side `'buy'`/`'sell'`/`0`/`1` survives).
     action: _action,
     event: _event,
-    type: _type,
 
     // Everything else is safe to use.
     ...safe
   } = row;
 
-  // Give back only the safe fields.
   return safe;
 };
+
+// Returns true when a socket position row is a display-only live PnL tick (`update_kind: "pnl"`).
+const isPnlDisplayOnlyRow = (row: Record<string, unknown>): boolean =>
+  String(row.update_kind ?? row.updateKind ?? '').trim().toLowerCase() === 'pnl';
 
 // Finds the position tickets that the "modify position" helper must hear
 // about: tickets whose stop loss / take profit seem to have changed, and
@@ -882,7 +896,24 @@ class BrokerRealtimeService {
           return;
         }
         if (withinCooldown && this.ws?.readyState === WebSocket.OPEN) {
-          return;
+          // Never return while leaving `activeOwnerStamp` pointing at the expired
+          // credential generation (which causes `socket.onmessage` to silently drop
+          // 100% of WS frames for ~20s). Advance `activeOwnerStamp` in place and
+          // re-authenticate the open `/ws/v2` socket in-band with the rotated JWT.
+          const currentCapture = captureActiveBrokerSession();
+          if (
+            currentCapture &&
+            this.activeIdentity &&
+            sameIdentity(this.activeIdentity, getActiveBrokerSessionIdentity(currentCapture.session))
+          ) {
+            this.activeOwnerStamp = ownerStamp;
+            const rotatedToken = currentCapture.credentials.accessToken?.trim();
+            if (rotatedToken) {
+              this.send({ action: 'auth', token: rotatedToken });
+            }
+            this.syncBinaryTradeEvents(this.activeIdentity, ownerStamp);
+            return;
+          }
         }
         this.lastCredentialCycleStampKey = stampKey;
         this.lastCredentialCycleAt = now;
@@ -1315,6 +1346,10 @@ class BrokerRealtimeService {
         // Trigger an immediate ping so fallback WebSocket RTT populates right away.
         this.send({ action: 'ping' });
 
+        // Reconcile the active chart symbol's server drawings after reconnect so
+        // edits made on WebTerminal while disconnected sync immediately.
+        chartDrawingsSync.refreshActiveSymbolOnReconnect();
+
         // News may have been missed while the socket was shut, so plan a
         // REST reload of positions and invalidate cached lists — unless a
         // foreground recovery bootstrap just ran within the deduplication window.
@@ -1351,12 +1386,15 @@ class BrokerRealtimeService {
 
       // ---- EVENT: a message arrived ---------------------------------------
       socket.onmessage = (event) => {
+        // Read the latest in-place rotated `activeOwnerStamp` when the socket
+        // re-authenticated in-band during a credential-rotation cooldown.
+        const effectiveOwnerStamp = this.activeOwnerStamp ?? ownerStamp;
         // Ignore a message from an old socket, for an old session, or from
         // before a token renewal.
         if (
           this.ws !== socket ||
           !isActiveBrokerSessionCurrent(identity) ||
-          !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
+          !isActiveBrokerSessionOwnerStampCurrent(effectiveOwnerStamp)
         ) return;
 
         try {
@@ -1501,10 +1539,13 @@ class BrokerRealtimeService {
       this.send({ action: 'subscribe', channel });
     });
 
-    // Also subscribe to account state invalidations (`state.<login>`) and live
-    // broker instrument catalogue updates (`catalogue`) exposed by `/ws/v2`.
+    // Also subscribe to account updates (`account.<login>`), deal updates (`deals.<login>`),
+    // account state invalidations (`state.<login>`), and live broker instrument catalogue
+    // updates (`catalogue`) exposed by `/ws/v2`.
     const login = String(identity.accountLogin ?? '').trim();
     if (login) {
+      this.send({ action: 'subscribe', channel: `account.${login}` });
+      this.send({ action: 'subscribe', channel: `deals.${login}` });
       this.send({ action: 'subscribe', channel: `state.${login}` });
     }
     this.send({ action: 'subscribe', channel: 'catalogue' });
@@ -1641,6 +1682,23 @@ class BrokerRealtimeService {
           'accountSummary',
           'accounts',
         ]);
+      }
+      return true;
+    }
+
+    // ---- CROSS-DEVICE CHART DRAWINGS (`drawings.<account_login>`) ----
+    if (
+      channel.startsWith('drawings.') ||
+      eventName === 'drawing.updated' ||
+      eventName === 'drawings.updated' ||
+      eventName === 'drawings.cleared' ||
+      eventName === 'drawing.cleared'
+    ) {
+      const owner = this.resolveEventOwnerStamp(identity);
+      if (!owner) return false;
+      const drawingEvent = extractChartDrawingRealtimeEvent(frame);
+      if (drawingEvent) {
+        void chartDrawingsSync.handleRealtimeEvent(drawingEvent, identity);
       }
       return true;
     }
@@ -2393,14 +2451,20 @@ class BrokerRealtimeService {
     // Does any accepted row say "this position is finished"?
     const hasTerminalPosition = acceptedRows.some(isTerminalPositionUpdate);
 
-    // Some rows were rejected, or a position was opened/modified remotely or
-    // carries changed SL/TP protection hints: plan a coalesced REST reload
+    // Backend v1.35.63 streams live `update_kind: "pnl"` ticks over `/ws/v2`
+    // (`position_updated`). Treat pure PnL batches as display-only so they update
+    // Trade PnL immediately without triggering a 5s REST reconciliation storm.
+    const isPnlDisplayOnlyBatch =
+      acceptedRows.length > 0 && acceptedRows.every(isPnlDisplayOnlyRow);
+
+    // Some rows were rejected, or a non-PnL position was opened/modified remotely
+    // or carries changed SL/TP protection hints: plan a coalesced REST reload
     // (skip when a terminal row below already schedules an urgent reconcile).
     if (
       !hasTerminalPosition &&
       (rejectedRows > 0 ||
-        positionEventKind === 'upsert' ||
-        hintTickets.length > 0)
+        (!isPnlDisplayOnlyBatch && positionEventKind === 'upsert') ||
+        (!isPnlDisplayOnlyBatch && hintTickets.length > 0))
     ) {
       this.schedulePositionsReconciliation(identity);
     }
@@ -2421,7 +2485,7 @@ class BrokerRealtimeService {
 
       this.scheduleUrgentPositionsReconciliation(identity);
       this.scheduleHistoryQueryInvalidation(identity);
-    } else if (rowsReduceKnownPositions(acceptedRows, positionsState.positions)) {
+    } else if (!isPnlDisplayOnlyBatch && rowsReduceKnownPositions(acceptedRows, positionsState.positions)) {
       // No finished row, but some row shows that volume left a known
       // position (it got smaller, or its side flipped).
       // A partial close or netting reduction: closed history gained a record.
@@ -2429,25 +2493,30 @@ class BrokerRealtimeService {
       this.scheduleHistoryQueryInvalidation(identity);
     }
 
-    // Current positions websocket messages are unversioned hints. They may
-    // update live non-protection fields, but cannot confirm SL/TP or delete a
-    // ticket by array absence. Only an eligible REST reconciliation may do so.
-    // Write the rows into the store, without their SL/TP and status fields.
+    // Authoritative `positions_snapshot` frames represent the full open ledger
+    // for the account, so absent tickets are closed and removed immediately
+    // (clearing 60s `clientCreatedAt` ghosts). Incremental batches keep absent rows.
+    const isAuthoritativeSnapshot = positionEventKind === 'snapshot';
     positionsState.applyPositionsSnapshot(
       acceptedRows.map(stripUnversionedPositionProtection),
       identity.accountLogin,
-      {
-        // Keep the positions that are not in this list.
-        preserveMissingExisting: true,
-      },
+      isAuthoritativeSnapshot
+        ? {
+            preserveMissingExisting: false,
+            clearClientCreatedAtOnAbsence: true,
+          }
+        : {
+            preserveMissingExisting: true,
+          },
     );
 
-    // Mark the related cached lists as old when the event needs it. When the
-    // event name is empty, try to read it from the outer object instead.
-    this.invalidateLifecycleQueries(
-      eventName || normalizeEventName(envelope?.event ?? envelope?.type ?? envelope?.action),
-      identity,
-    );
+    // Skip lifecycle REST query invalidation on display-only PnL tick batches.
+    if (!isPnlDisplayOnlyBatch || hasTerminalPosition || isAuthoritativeSnapshot) {
+      this.invalidateLifecycleQueries(
+        eventName || normalizeEventName(envelope?.event ?? envelope?.type ?? envelope?.action),
+        identity,
+      );
+    }
   }
 
   // Applies one position row from the socket. Same rules as the list: the
@@ -2513,12 +2582,12 @@ class BrokerRealtimeService {
           }
           return;
         }
-      } else {
+      } else if (!isPnlDisplayOnlyRow(acceptedRows[0])) {
         if (
           positionEventKind === 'upsert' ||
           hintTickets.length > 0
         ) {
-          // Unversioned socket rows strip SL/TP; reconcile authoritative protection/fields from REST.
+          // Non-PnL position update or SL/TP hint: reconcile authoritative protection/fields from REST.
           this.schedulePositionsReconciliation(identity);
         }
 
@@ -2784,10 +2853,12 @@ class BrokerRealtimeService {
       this.lastPositionsReconcileAt = refreshedAt;
       this.lastReconnectPositionsReconcileAt = refreshedAt;
 
-      // An SL/TP edit is running right now. Its helper owns the reload, so we
-      // only give it a hint and let it decide when to read the list.
+      // A local SL/TP edit is running right now: notify the modify coordinator AND
+      // defer a retry instead of permanently dropping an unrelated remote WS reconcile.
       if (hasProtectedPositionsMutation()) {
         notifyModifyPositionSocketHint(undefined, identity.accountLogin);
+        this.lastPositionsReconcileAt = Math.max(0, refreshedAt - POSITIONS_RECONCILE_COOLDOWN_MS + 500);
+        this.schedulePositionsReconciliation(identity);
         return;
       }
 
@@ -2883,6 +2954,8 @@ class BrokerRealtimeService {
       this.lastReconnectPositionsReconcileAt = refreshedAt;
       if (hasProtectedPositionsMutation()) {
         notifyModifyPositionSocketHint(undefined, identity.accountLogin);
+        this.lastPositionsReconcileAt = Math.max(0, refreshedAt - POSITIONS_RECONCILE_COOLDOWN_MS + 500);
+        this.schedulePositionsReconciliation(identity);
         return;
       }
 

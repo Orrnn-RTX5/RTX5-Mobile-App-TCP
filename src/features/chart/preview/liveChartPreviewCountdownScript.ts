@@ -107,6 +107,51 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
       var previewLiveBadgeCoordinate = null;
       var previewAskNativeLineHidden = false;
 
+      function computePreviewBadgeLuminance(color) {
+        if (typeof color !== 'string') return null;
+        var s = color.trim().toLowerCase();
+        if (s === 'white') return 1;
+        if (s === 'black') return 0;
+        var hex = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+        if (hex) {
+          var v = hex[1];
+          var r = v.length === 3 ? parseInt(v[0] + v[0], 16) : parseInt(v.slice(0, 2), 16);
+          var g = v.length === 3 ? parseInt(v[1] + v[1], 16) : parseInt(v.slice(2, 4), 16);
+          var b = v.length === 3 ? parseInt(v[2] + v[2], 16) : parseInt(v.slice(4, 6), 16);
+          var a = v.length === 8 ? parseInt(v.slice(6, 8), 16) / 255 : 1;
+          return a <= 0 ? null : (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        }
+        var rgb = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/);
+        if (rgb) {
+          var alpha = rgb[4] !== undefined ? Number(rgb[4]) : 1;
+          return alpha <= 0 ? null : (0.299 * Number(rgb[1]) + 0.587 * Number(rgb[2]) + 0.114 * Number(rgb[3])) / 255;
+        }
+        return null;
+      }
+
+      function resolvePreviewPriceBadgeTextColor(bgColor) {
+        var lum = computePreviewBadgeLuminance(bgColor);
+        if (lum === null) return '#FFFFFF';
+        return lum > 0.62 ? '#0F172A' : '#FFFFFF';
+      }
+
+      function resolvePreviewPriceBadgeBoxShadow(role, badgeColor, chartBgColor) {
+        var parts = [];
+        if (role === 'live') {
+          parts.push('0 -1px 0 ' + (chartBgColor || '#000000'));
+        }
+        var cLum = computePreviewBadgeLuminance(badgeColor);
+        var bLum = computePreviewBadgeLuminance(chartBgColor);
+        if (cLum !== null && bLum !== null && Math.abs(cLum - bLum) < 0.14) {
+          parts.push(
+            bLum < 0.5
+              ? 'inset 0 0 0 1px rgba(148,163,184,0.48)'
+              : 'inset 0 0 0 1px rgba(15,23,42,0.28)'
+          );
+        }
+        return parts.length > 0 ? parts.join(', ') : 'none';
+      }
+
       function normalizePreviewCandleCountdownTimeframe(timeframe) {
         var raw = String(timeframe == null ? '' : timeframe).trim();
         if (!raw) return null;
@@ -466,7 +511,6 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
           askBadge.style.height = PREVIEW_PRICE_BADGE_PRICE_ROW_HEIGHT + 'px';
           askBadge.style.boxSizing = 'border-box';
           askBadge.style.padding = '0 4px';
-          askBadge.style.color = '#FFFFFF';
           askBadge.style.borderRadius = '2px';
           askBadge.style.fontFamily = PREVIEW_PRICE_BADGE_FONT_FAMILY;
           askBadge.style.fontSize = PREVIEW_PRICE_BADGE_FONT_SIZE + 'px';
@@ -510,10 +554,15 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
         var nextAskTop = askStackedTop + 'px';
         var nextAskWidth = axisMetrics.axisWidth + 'px';
         var nextAskBg = previewAskPriceColor || '#EF5350';
+        var nextAskFg = resolvePreviewPriceBadgeTextColor(nextAskBg);
+        var nextAskChartBg = (typeof window !== 'undefined' && window._previewBackgroundColor) || '#000000';
+        var nextAskShadow = resolvePreviewPriceBadgeBoxShadow('ask', nextAskBg, nextAskChartBg);
         if (askBadge._rtx5Left !== nextAskLeft) { askBadge._rtx5Left = nextAskLeft; askBadge.style.left = nextAskLeft; }
         if (askBadge._rtx5Top !== nextAskTop) { askBadge._rtx5Top = nextAskTop; askBadge.style.top = nextAskTop; }
         if (askBadge._rtx5Width !== nextAskWidth) { askBadge._rtx5Width = nextAskWidth; askBadge.style.width = nextAskWidth; }
         if (askBadge._rtx5Bg !== nextAskBg) { askBadge._rtx5Bg = nextAskBg; askBadge.style.background = nextAskBg; }
+        if (askBadge._rtx5Color !== nextAskFg) { askBadge._rtx5Color = nextAskFg; askBadge.style.color = nextAskFg; }
+        if (askBadge._rtx5BoxShadow !== nextAskShadow) { askBadge._rtx5BoxShadow = nextAskShadow; askBadge.style.boxShadow = nextAskShadow; }
         if (askBadge._rtx5Vis !== 'visible') { askBadge._rtx5Vis = 'visible'; askBadge.style.visibility = 'visible'; }
 
         var bidCoord =
@@ -714,7 +763,6 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
           badge.style.height = PREVIEW_PRICE_BADGE_HEIGHT + 'px';
           badge.style.boxSizing = 'border-box';
           badge.style.padding = '0 4px';
-          badge.style.color = '#FFFFFF';
           badge.style.borderRadius = '2px';
           badge.style.fontFamily = PREVIEW_PRICE_BADGE_FONT_FAMILY;
           badge.style.fontSize = PREVIEW_PRICE_BADGE_FONT_SIZE + 'px';
@@ -751,8 +799,9 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
         var nextTop = top + 'px';
         var nextWidth = axisMetrics.axisWidth + 'px';
         var nextBg = previewCountdownLiveColor || '#2962FF';
-        var nextBadgeShadow =
-          '0 -1px 0 ' + ((typeof window !== 'undefined' && window._previewBackgroundColor) || '#000000');
+        var nextFg = resolvePreviewPriceBadgeTextColor(nextBg);
+        var nextChartBg = (typeof window !== 'undefined' && window._previewBackgroundColor) || '#000000';
+        var nextBadgeShadow = resolvePreviewPriceBadgeBoxShadow('live', nextBg, nextChartBg);
         var nextCountdownFontSize = countdownLabel.length > 11 ? '8px' : '10px';
         if (badge._rtx5Top !== nextTop) {
           badge._rtx5Top = nextTop;
@@ -765,6 +814,10 @@ export const LIVE_CHART_PREVIEW_COUNTDOWN_SCRIPT = String.raw`
         if (badge._rtx5Bg !== nextBg) {
           badge._rtx5Bg = nextBg;
           badge.style.background = nextBg;
+        }
+        if (badge._rtx5Color !== nextFg) {
+          badge._rtx5Color = nextFg;
+          badge.style.color = nextFg;
         }
         if (badge._rtx5BoxShadow !== nextBadgeShadow) {
           badge._rtx5BoxShadow = nextBadgeShadow;

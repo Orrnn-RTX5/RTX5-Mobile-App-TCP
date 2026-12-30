@@ -286,10 +286,6 @@ export function hideRegisterLaunch(revision?: number) {
   return registerLaunchController.hide(revision);
 }
 
-export function markRegisterLaunchRouteMounted(revision: number) {
-  return registerLaunchController.markRouteMounted(revision);
-}
-
 export function requestRegisterLaunchBack(revision: number) {
   return registerLaunchController.requestBack(revision);
 }

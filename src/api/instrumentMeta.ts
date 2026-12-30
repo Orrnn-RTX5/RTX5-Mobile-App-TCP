@@ -38,6 +38,7 @@ import {
   isAccountSpreadMarkupOwner,
   setAccountSpreadMarkups,
 } from '../market/accountSpreadMarkup';
+import { registerInstrumentMetaReader } from '../utils/currencyConversion';
 
 /**
  * Normalized symbol execution mode (`request`, `instant`, `market`, `exchange`, or `unsupported`).
@@ -153,6 +154,9 @@ export interface InstrumentMetaDTO {
 // Bounded LRU map storing normalized InstrumentMetaDTO objects keyed by `<sessionScope>:<CANONICAL_SYMBOL>`.
 const MAX_INSTRUMENT_META_CACHE_ENTRIES = 600;
 const instrumentMetaCache = new Map<string, InstrumentMetaDTO>();
+let activeInstrumentMetaScope: string | undefined;
+let cachedScopeSymbolsVersion = 0;
+let cachedScopeSymbolsCache: { scope: string | undefined; version: number; symbols: string[] } | null = null;
 
 const getEffectiveMaxInstrumentMetaEntries = (): number => {
   const scale = getMemoryBudgetScale();
@@ -194,6 +198,9 @@ let catalogSpreadMarkupMaps = new WeakMap<object, SpreadMarkupMap>();
 export const resetInstrumentMetaCache = (): void => {
   // Clear all session-scoped symbol metadata entries.
   instrumentMetaCache.clear();
+  activeInstrumentMetaScope = undefined;
+  cachedScopeSymbolsVersion += 1;
+  cachedScopeSymbolsCache = null;
 
   // Reset the WeakMap of pre-normalized catalog response objects.
   normalizedCatalogs = new WeakMap();
@@ -670,6 +677,10 @@ export const cacheInstrumentMeta = (meta: InstrumentMetaDTO, scope?: string) => 
   const canonicalKey = normalizeSymbol(meta.symbol);
   if (canonicalKey) {
     setBoundedInstrumentMeta(getScopedCacheKey(scope, canonicalKey), meta);
+    cachedScopeSymbolsVersion += 1;
+    if (scope && isAccountSpreadMarkupOwner(scope)) {
+      activeInstrumentMetaScope = scope;
+    }
   }
 };
 
@@ -684,6 +695,48 @@ export const getCachedInstrumentMeta = (symbol: string, scope?: string): Instrum
   }
   return instrumentMetaCache.get(getScopedCacheKey(scope, canonicalKey));
 };
+
+/**
+ * Returns cached broker catalog symbol names for the active (or specified) session scope.
+ * Memoized by cache mutation version so Trade/Chart conversion-pair lookup does zero work per tick.
+ */
+export const getCachedInstrumentSymbols = (scope?: string): readonly string[] => {
+  const effectiveScope = scope ?? activeInstrumentMetaScope;
+  if (!effectiveScope) {
+    return [];
+  }
+  if (
+    cachedScopeSymbolsCache &&
+    cachedScopeSymbolsCache.scope === effectiveScope &&
+    cachedScopeSymbolsCache.version === cachedScopeSymbolsVersion
+  ) {
+    return cachedScopeSymbolsCache.symbols;
+  }
+  const prefix = `${effectiveScope}:`;
+  const symbols: string[] = [];
+  for (const [key, meta] of instrumentMetaCache.entries()) {
+    if (key.startsWith(prefix) && meta.symbol) {
+      symbols.push(meta.symbol);
+    }
+  }
+  cachedScopeSymbolsCache = {
+    scope: effectiveScope,
+    version: cachedScopeSymbolsVersion,
+    symbols,
+  };
+  return symbols;
+};
+
+registerInstrumentMetaReader((symbol) => {
+  if (!activeInstrumentMetaScope) {
+    return undefined;
+  }
+  if (!isAccountSpreadMarkupOwner(activeInstrumentMetaScope)) {
+    activeInstrumentMetaScope = undefined;
+    return undefined;
+  }
+  return getCachedInstrumentMeta(symbol, activeInstrumentMetaScope);
+});
 
 /**
  * Normalizes a raw backend instrument object into a clean `InstrumentMetaDTO`.
@@ -1025,6 +1078,7 @@ export const primeInstrumentMetaCacheFromCatalogPayload = (payload: unknown, sco
   // Publish authenticated per-group spread shaping terms whenever `scope` owns
   // the current active broker session (guest / stale scopes are ignored).
   if (scope && isAccountSpreadMarkupOwner(scope)) {
+    activeInstrumentMetaScope = scope;
     let spreadMap = payload && typeof payload === 'object'
       ? catalogSpreadMarkupMaps.get(payload)
       : undefined;

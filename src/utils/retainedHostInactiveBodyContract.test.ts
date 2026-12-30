@@ -77,14 +77,20 @@ test('inactive retained hosts keep native layers but unmount full interactive sc
   }
 
   assert.match(historyHost, /\{active \? \(\s*<IosRetainedSlideLayer[\s\S]*<HistoryFilterScreen[\s\S]*hostedActive/);
-  assert.match(chartSettingsHost, /\{active \? \(\s*<IosRetainedSlideLayer[\s\S]*<ChartSettingsScreen[\s\S]*hostedActive/);
+  assert.match(
+    chartSettingsHost,
+    /const shouldRenderContent = active \|\| mounted;[\s\S]*\{shouldRenderContent \? \(\s*<Animated\.View[\s\S]*<IosRetainedSlideLayer[\s\S]*<ChartSettingsScreen[\s\S]*hostedActive/,
+  );
 
   assert.match(
     chartConfigHost,
     /const mounted = snapshot\.visible && snapshot\.destination === destination/,
   );
 
-  assert.match(chartConfigHost, /\{mounted \? \(\s*<View[\s\S]*onLayout=/);
+  assert.match(
+    chartConfigHost,
+    /const rendered = mounted \|\| exiting;[\s\S]*\{rendered \? \(\s*<View[\s\S]*onLayout=/,
+  );
   assert.match(chartConfigHost, /hostedActive=\{active\}/);
   for (const destination of ['schema-colors', 'price-source', 'open-order-mode', 'alerts']) {
     assert.match(chartConfigHost, new RegExp(`\\{destination === '${destination}' \\? \\(`));

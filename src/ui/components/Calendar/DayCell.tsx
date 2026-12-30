@@ -7,7 +7,7 @@
 // selected cell (2 cells out of 42 instead of the entire month grid).
 // =============================================================================
 
-import React, { memo, useCallback } from 'react';
+import { memo, useCallback } from 'react';
 import { Text, View } from 'react-native';
 import { FastPressable } from '../FastPressable';
 import { MAX_FONT_SIZE_MULTIPLIER } from '../../theme/typography';

@@ -41,11 +41,6 @@ import {
   consumeBrokersReturnToHostedAccounts,
 } from './brokersLaunchController';
 import { BrokersLaunchShell } from './BrokersLaunchShell';
-import {
-  scheduleBrokerDetailLaunchNavigation,
-  showBrokerDetailLaunch,
-  toBrokerDetailLaunchSelection,
-} from './brokerDetailLaunchController';
 import type { BrokerDirectoryRow } from './BrokersScreen/brokerDirectoryRows';
 import {
   SELECTED_BROKER_UNAVAILABLE_MESSAGE,
@@ -74,12 +69,16 @@ const BROKERS_LAUNCH_VISIBLE_STYLE = {
 // screen-reader hiding on the cover layer without waiting for React to re-render.
 // Omit iOS-only `accessibilityElementsHidden` on Android (`RTX5-MOBILE-2P`).
 function writeBrokersLaunchVisibilityNow(layer: View | null, visible: boolean) {
-  layer?.setNativeProps({
-    ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
-    importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
-    pointerEvents: visible ? 'auto' : 'none',
-    style: visible ? BROKERS_LAUNCH_VISIBLE_STYLE : BROKERS_LAUNCH_HIDDEN_STYLE,
-  });
+  try {
+    layer?.setNativeProps({
+      ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
+      importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
+      pointerEvents: visible ? 'auto' : 'none',
+      style: visible ? BROKERS_LAUNCH_VISIBLE_STYLE : BROKERS_LAUNCH_HIDDEN_STYLE,
+    });
+  } catch {
+    // Ignore transient detached Fabric ShadowNode writes.
+  }
 }
 
 /** Shows the lightweight Brokers handoff above Accounts when requested. */
@@ -226,9 +225,16 @@ export function BrokersLaunchHost() {
   useEffect(() => {
     // Register our native visibility applier and pre-warm the Demo Account module after the cover paints.
     let cancelFormWarmup: (() => void) | null = null;
+    let appliedNativeVisible: boolean | null = null;
     const unregister = brokersLaunchController.registerVisualApplier(
       (visible) => {
-        writeBrokersLaunchVisibilityNow(hostLayerRef.current, visible);
+        if (!visible && appliedNativeVisible === null) {
+          return;
+        }
+        if (appliedNativeVisible !== visible || Platform.OS !== 'android') {
+          appliedNativeVisible = visible;
+          writeBrokersLaunchVisibilityNow(hostLayerRef.current, visible);
+        }
         cancelFormWarmup?.();
         cancelFormWarmup = null;
         if (visible) {
@@ -287,6 +293,7 @@ export function BrokersLaunchHost() {
         accessibilityElementsHidden={!renderVisible}
         importantForAccessibility={renderVisible ? 'auto' : 'no-hide-descendants'}
         collapsable={false}
+        needsOffscreenAlphaCompositing={false}
         style={[
           styles.hostLayer,
           renderVisible ? styles.hostLayerVisible : styles.hostLayerHidden,

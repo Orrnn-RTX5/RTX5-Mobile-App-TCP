@@ -115,6 +115,7 @@ const ACCOUNT_SCOPED_CHANNELS = new Set([
   'metrics',
   'positions',
   'orders',
+  'drawings',
   'deals',
   'history',
   'state',

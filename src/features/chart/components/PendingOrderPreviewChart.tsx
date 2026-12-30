@@ -22,17 +22,6 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import Svg, { Circle, G, Line, Polyline, Rect, Text as SvgText } from 'react-native-svg';
 
-// Type imports that are not used in this file.
-import {
-  type TradeVolumeBounds,
-} from '../../../utils/tradeVolume';
-import {
-  type ChartTimeRange,
-} from '../timeRangePresets';
-import {
-  type FooterLotPickerMode,
-} from '../chartTradeInteractionUtils';
-
 import { CHART_TRADE_MINI_PREVIEW_AXIS_WIDTH, CHART_TRADE_MINI_PREVIEW_LEFT_PAD, CHART_TRADE_MINI_PREVIEW_HEIGHT, CHART_TRADE_MINI_PREVIEW_TOP_PAD, CHART_TRADE_MINI_PREVIEW_BOTTOM_PAD, CHART_TRADE_MINI_PREVIEW_TAG_WIDTH, CHART_TRADE_MINI_PREVIEW_TAG_HEIGHT, clampValue } from "../ChartScreen.constants";
 
 

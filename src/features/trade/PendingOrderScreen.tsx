@@ -243,10 +243,7 @@ export function PendingOrderScreen() {
   const [sliderDragging, setSliderDragging] = useState(false);
   const [sliderDragRatio, setSliderDragRatio] = useState<number | null>(null);
   const [sliderTrackWidth, setSliderTrackWidth] = useState(0);
-  const sliderWidthRef = useRef(0);
   const sliderRafRef = useRef<number | null>(null);
-  const pendingRatioRef = useRef<number | null>(null);
-  const lastSteppedVolRef = useRef<number>(0.01);
 
   const resetSliderDrag = useCallback(() => {
     if (sliderRafRef.current !== null) {
@@ -254,7 +251,6 @@ export function PendingOrderScreen() {
       sliderRafRef.current = null;
     }
 
-    pendingRatioRef.current = null;
     setSliderDragging(false);
     setSliderDragRatio(null);
   }, []);
@@ -601,8 +597,6 @@ export function PendingOrderScreen() {
     volumeDisplayMode,
     sliderDragRatio,
   ]);
-  const sliderMinVolume = 0.01;
-  const sliderMaxVolume = 1.0;
 
   // Stops any active long-press auto-repeat timer on the volume - / + buttons.
   const stopVolumeHold = useCallback(() => {
@@ -640,69 +634,6 @@ export function PendingOrderScreen() {
     }
   }, [focused, stopVolumeHold]);
 
-  // Adjusts the displayed lot volume up or down by one step, clamped safely between 0.01 and 100 lots.
-  const stepVolumeBy = useCallback((direction: -1 | 1, stepAmount = 0.01) => {
-    setTradeVolume(prev => {
-      const base = prev > 0 ? prev : 0.01;
-      const next = Math.max(0.01, Math.min(100, Math.round((base + direction * stepAmount) * 100) / 100));
-      lastSteppedVolRef.current = next;
-
-      return next;
-    });
-  }, []);
-
-  // Steps volume once immediately on press, then accelerates the step size smoothly while the button stays held down.
-  const startVolumeHold = useCallback((direction: -1 | 1) => {
-    stopVolumeHold();
-    stepVolumeBy(direction, 0.01);
-    let ticks = 0;
-    holdTimerRef.current = setTimeout(() => {
-      holdIntervalRef.current = setInterval(() => {
-        ticks += 1;
-        const stepSize = ticks > 18 ? 0.05 : ticks > 8 ? 0.02 : 0.01;
-        stepVolumeBy(direction, stepSize);
-      }, 45);
-    }, 220);
-  }, [stepVolumeBy, stopVolumeHold]);
-
-  // Converts horizontal finger touch position along the slider track into a rounded lot volume (throttled to screen refresh frames).
-  const updateVolumeFromSliderX = useCallback((locationX: number, immediate = false) => {
-    const width = sliderWidthRef.current;
-    if (width <= 0) return;
-    const usable = Math.max(1, width - 24);
-    const ratio = Math.min(1, Math.max(0, (locationX - 12) / usable));
-    pendingRatioRef.current = ratio;
-    const raw = sliderMinVolume + ratio * (sliderMaxVolume - sliderMinVolume);
-    const stepped = Math.max(0.01, Math.round(raw * 100) / 100);
-
-    if (immediate) {
-      if (sliderRafRef.current !== null) {
-        cancelAnimationFrame(sliderRafRef.current);
-        sliderRafRef.current = null;
-      }
-
-      setSliderDragRatio(ratio);
-      lastSteppedVolRef.current = stepped;
-      setTradeVolume(stepped);
-
-      return;
-    }
-
-    if (Math.abs(stepped - lastSteppedVolRef.current) >= 0.005) {
-      lastSteppedVolRef.current = stepped;
-      setTradeVolume(stepped);
-    }
-
-    if (sliderRafRef.current === null) {
-      sliderRafRef.current = requestAnimationFrame(() => {
-        sliderRafRef.current = null;
-        if (pendingRatioRef.current !== null) {
-          setSliderDragRatio(pendingRatioRef.current);
-        }
-      });
-    }
-  }, []);
-
   return <Screen noBottomInset>
     <Stack.Screen options={{ headerShown: false }} />
 
@@ -735,6 +666,8 @@ export function PendingOrderScreen() {
       scrollEnabled={!sliderDragging}
       keyboardShouldPersistTaps="always"
       canCancelContentTouches={Platform.OS === 'ios'}
+      contentInsetAdjustmentBehavior="never"
+      automaticallyAdjustContentInsets={false}
       onScrollBeginDrag={iosScrollPauseHandlers.onScrollBeginDrag}
       onScrollEndDrag={iosScrollPauseHandlers.onScrollEndDrag}
       onMomentumScrollBegin={iosScrollPauseHandlers.onMomentumScrollBegin}
@@ -937,9 +870,7 @@ export function PendingOrderScreen() {
               opacity: 0.5,
             }}
             onLayout={event => {
-              const nextWidth = event.nativeEvent.layout.width;
-              sliderWidthRef.current = nextWidth;
-              setSliderTrackWidth(nextWidth);
+              setSliderTrackWidth(event.nativeEvent.layout.width);
             }}
             onStartShouldSetResponder={() => false}
             onMoveShouldSetResponder={() => false}

@@ -27,9 +27,6 @@
 // Pinned cloud fallback origins are disabled in Binary TCP builds so that
 // directory entries resolved via the local 127.0.0.1:18404 bridge are never
 // rewritten to *.orrnn.com.
-// The table of pinned addresses (broker id -> address). It is EMPTY on purpose.
-// Object.freeze(...) locks it, so no code can add entries while the app runs.
-export const PINNED_BROKER_SERVICE_ROOTS: Readonly<Record<string, string>> = Object.freeze({});
 
 // Would give the pinned address of a broker. In this build it always gives
 // null, which means "no pinned address".

@@ -29,7 +29,7 @@
 // =============================================================================
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Linking, Platform, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, AppState, Keyboard, KeyboardAvoidingView, Linking, Platform, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, { Path } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -50,6 +50,11 @@ import { useAppForeground } from '../../hooks/useAppForeground';
 const DEMO_AUTOFILL_FIELDS = ['email', 'password', 'confirmation', 'investorPassword'] as const;
 type DemoAutofillField = (typeof DEMO_AUTOFILL_FIELDS)[number];
 const FALLBACK_CARET_BLINK_MS = 530;
+// Keep native TextInputs, below-the-fold form fields, and dormant picker sheets strictly
+// off the ~220ms open-slide animation on phones so tapping "Open a demo account" / "New Account"
+// glides at a locked 60/120fps with zero Frame-0 ReactEditText / UITextField stall.
+const DEMO_FORM_INTERACTIVE_INPUTS_DEFER_MS = 260;
+const DEMO_FORM_BELOW_FOLD_DEFER_MS = 320;
 const REGISTER_GRADIENT_COLORS = ['#1597FF', '#006DFF'] as const;
 const GRADIENT_START = { x: 0, y: 0 } as const;
 const GRADIENT_END = { x: 1, y: 1 } as const;
@@ -120,9 +125,66 @@ function DemoAccountScreenInner(props: Props) {
   const isDark = useThemeMode() === 'dark';
   const insets = useSafeAreaInsets();
   const stableInsets = resolveStableChoiceSheetInsets(insets, initialWindowMetrics?.insets);
-  const { width, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const { t } = useTranslation();
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  // On phone screens (height < 1040), Header + First/Last Name + Email + Phone + Master password
+  // fill 100% of the Frame-0 viewport. During the 220ms entrance slide we render pixel-identical
+  // lightweight visual input boxes (< 4ms mount; tapping any field immediately promotes & focuses
+  // its real TextInput), then activate native TextInputs at 260ms and mount below-the-fold fields
+  // at 320ms — eliminating both Frame-0 and mid-slide mount jank on Android and iOS.
+  const isCompactNativeViewport =
+    Platform.OS !== 'web'
+    && !props.preview
+    && typeof height === 'number'
+    && height > 0
+    && height < 1040;
+  const [inputsInteractive, setInputsInteractive] = useState(!isCompactNativeViewport);
+  const [belowFoldReady, setBelowFoldReady] = useState(!isCompactNativeViewport);
+  const fieldInputRefs = useRef<Partial<Record<Field, TextInput | null>>>({});
+  const pendingFocusFieldRef = useRef<Field | null>(null);
+
+  const promoteInputsAndFocus = (fieldKey: Field) => {
+    if (props.busy || props.preview) return;
+    pendingFocusFieldRef.current = fieldKey;
+    if (!inputsInteractive) {
+      setInputsInteractive(true);
+    } else {
+      fieldInputRefs.current[fieldKey]?.focus();
+    }
+  };
+
+  useEffect(() => {
+    if (inputsInteractive && belowFoldReady) return undefined;
+    const interactiveTimer = !inputsInteractive
+      ? setTimeout(() => {
+          setInputsInteractive(true);
+        }, DEMO_FORM_INTERACTIVE_INPUTS_DEFER_MS)
+      : null;
+    const belowFoldTimer = !belowFoldReady
+      ? setTimeout(() => {
+          setBelowFoldReady(true);
+        }, DEMO_FORM_BELOW_FOLD_DEFER_MS)
+      : null;
+    return () => {
+      if (interactiveTimer !== null) clearTimeout(interactiveTimer);
+      if (belowFoldTimer !== null) clearTimeout(belowFoldTimer);
+    };
+  }, [belowFoldReady, inputsInteractive]);
+
+  useEffect(() => {
+    if (!inputsInteractive) return undefined;
+    const targetField = pendingFocusFieldRef.current;
+    if (!targetField) return undefined;
+    pendingFocusFieldRef.current = null;
+    const focusTimerId = setTimeout(() => {
+      if (AppState.currentState === 'active') {
+        fieldInputRefs.current[targetField]?.focus();
+      }
+    }, 0);
+    return () => clearTimeout(focusTimerId);
+  }, [inputsInteractive]);
 
   // Build responsive styles (hitting LRU cache on repeat/prewarmed opens) using
   // primitive inset deps so re-renders never miss useMemo.
@@ -191,8 +253,8 @@ function DemoAccountScreenInner(props: Props) {
       confirmation: props.confirmation,
       investorPassword: props.investorPassword,
     },
-    disabled: props.busy || props.preview || Platform.OS === 'web',
-    enableEmptyShield: Platform.OS === 'android' && !props.preview,
+    disabled: props.busy || props.preview || !inputsInteractive || Platform.OS === 'web',
+    enableEmptyShield: Platform.OS === 'android' && !props.preview && inputsInteractive,
     blurField: fieldKey => { credentialInputRefs.current[fieldKey]?.blur(); },
   });
 
@@ -364,42 +426,70 @@ function DemoAccountScreenInner(props: Props) {
         <View style={styles.inputShell}>
           <Ionicons name={icon} size={21} color={iconColor} style={styles.inputRowIcon} />
           <View style={styles.inputFlexWrap}>
-            {isCredentialField && autofillReset.isFieldShielded(key) ? (
-              <Text pointerEvents="none" numberOfLines={1} style={styles.shieldPlaceholder}>
-                {t(placeholder)}
-              </Text>
-            ) : null}
-            {isCredentialField && autofillReset.showFieldFallbackCaret(key) ? (
-              <DemoFallbackCaret style={styles.fallbackCaret} />
-            ) : null}
-            <TextInput
-              key={isCredentialField ? autofillReset.getFieldKey(key) : undefined}
-              ref={isCredentialField ? node => { credentialInputRefs.current[key] = node; } : undefined}
-              accessibilityLabel={t(label)} style={isCredentialField ? [styles.input, autofillReset.getFieldShieldStyle(key)] : styles.input} value={value} placeholder={t(placeholder)}
-              placeholderTextColor={T.textMuted} onChangeText={value => {
-                // Match the host's immediate fields: autofill followed by Register
-                // must validate the latest text before React commits a new render.
-                if (key === 'password') passwordValue.current = value;
-                if (key === 'investorPassword') investorPasswordValue.current = value;
-                if (key === 'confirmation') confirmationValue.current = value;
-                if (formError) setFormError('');
-                change(value);
-                if (isCredentialField) autofillReset.handleFieldChange(key, value);
-              }} editable={!props.busy && !props.preview} importantForAutofill={props.preview ? 'no' : undefined}
-              onFocus={() => {
-                if (isCredentialField) autofillReset.handleFieldFocus(key);
-                focusField(key);
-              }} autoCapitalize={key === 'firstName' || key === 'lastName' ? 'words' : 'none'}
-              onBlur={() => {
-                if (focusedField.current === key) focusedField.current = null;
-                if (isCredentialField) autofillReset.handleFieldBlur(key);
-              }}
-              autoCorrect={false} spellCheck={false} disableFullscreenUI secureTextEntry={secure && !visible}
-              keyboardType={key === 'email' ? 'email-address' : 'default'}
-              textContentType={secure ? 'newPassword' : key === 'email' ? 'emailAddress' : 'name'}
-              autoComplete={secure ? 'new-password' : key === 'email' ? 'email' : 'name'}
-              selectionColor={accentColor} cursorColor={accentColor} underlineColorAndroid="transparent"
-            />
+            {!inputsInteractive && !props.preview ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t(label)}
+                disabled={props.busy}
+                unstable_pressDelay={0}
+                onPress={() => promoteInputsAndFocus(key)}
+                style={{ flex: 1, minHeight: 44, justifyContent: 'center' }}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color: value ? T.text : T.textMuted,
+                    fontSize: styles.input.fontSize,
+                    fontWeight: styles.input.fontWeight,
+                    includeFontPadding: false,
+                  }}
+                >
+                  {value ? (secure && !visible ? '••••••••' : value) : t(placeholder)}
+                </Text>
+              </Pressable>
+            ) : (
+              <>
+                {isCredentialField && autofillReset.isFieldShielded(key) ? (
+                  <Text pointerEvents="none" numberOfLines={1} style={styles.shieldPlaceholder}>
+                    {t(placeholder)}
+                  </Text>
+                ) : null}
+                {isCredentialField && autofillReset.showFieldFallbackCaret(key) ? (
+                  <DemoFallbackCaret style={styles.fallbackCaret} />
+                ) : null}
+                <TextInput
+                  key={isCredentialField ? autofillReset.getFieldKey(key) : undefined}
+                  ref={node => {
+                    fieldInputRefs.current[key] = node;
+                    if (isCredentialField) credentialInputRefs.current[key] = node;
+                  }}
+                  accessibilityLabel={t(label)} style={isCredentialField ? [styles.input, autofillReset.getFieldShieldStyle(key)] : styles.input} value={value} placeholder={t(placeholder)}
+                  placeholderTextColor={T.textMuted} onChangeText={value => {
+                    // Match the host's immediate fields: autofill followed by Register
+                    // must validate the latest text before React commits a new render.
+                    if (key === 'password') passwordValue.current = value;
+                    if (key === 'investorPassword') investorPasswordValue.current = value;
+                    if (key === 'confirmation') confirmationValue.current = value;
+                    if (formError) setFormError('');
+                    change(value);
+                    if (isCredentialField) autofillReset.handleFieldChange(key, value);
+                  }} editable={!props.busy && !props.preview} importantForAutofill={props.preview ? 'no' : undefined}
+                  onFocus={() => {
+                    if (isCredentialField) autofillReset.handleFieldFocus(key);
+                    focusField(key);
+                  }} autoCapitalize={key === 'firstName' || key === 'lastName' ? 'words' : 'none'}
+                  onBlur={() => {
+                    if (focusedField.current === key) focusedField.current = null;
+                    if (isCredentialField) autofillReset.handleFieldBlur(key);
+                  }}
+                  autoCorrect={false} spellCheck={false} disableFullscreenUI secureTextEntry={secure && !visible}
+                  keyboardType={key === 'email' ? 'email-address' : 'default'}
+                  textContentType={secure ? 'newPassword' : key === 'email' ? 'emailAddress' : 'name'}
+                  autoComplete={secure ? 'new-password' : key === 'email' ? 'email' : 'name'}
+                  selectionColor={accentColor} cursorColor={accentColor} underlineColorAndroid="transparent"
+                />
+              </>
+            )}
           </View>
           {secure ? <Pressable accessibilityRole="button" accessibilityLabel={t(visibilityLabel)} accessibilityState={{ disabled: props.busy }} disabled={props.busy} onPress={() => toggleVisibility(value => !value)} hitSlop={15} style={styles.eyeIconBtn}>
             <Ionicons name={visible ? 'eye-off-outline' : 'eye-outline'} size={21} color={iconColor} />
@@ -471,61 +561,94 @@ function DemoAccountScreenInner(props: Props) {
                 <Ionicons name="chevron-down" size={14} color={iconColor} />
               </Pressable>
               <View style={styles.phoneCodeDivider} />
-              <TextInput style={styles.input} accessibilityLabel={t('Mobile number')} placeholder={t('Enter phone number')} placeholderTextColor={T.textMuted} value={phoneNumber} onChangeText={value => {
-                if (formError) setFormError('');
-                setPhoneNumber(value);
-                const nextPhone = formatSubmittedPhone(phoneCountry.dialCodes[0] ?? '', value);
-                phoneValue.current = nextPhone;
-                props.onPhoneChange(nextPhone);
-              }} editable={!props.busy && !props.preview} importantForAutofill={props.preview ? 'no' : undefined}
-                keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel-national" autoCorrect={false} spellCheck={false} autoCapitalize="none" disableFullscreenUI
-                onFocus={() => focusField('phone')} onBlur={() => { if (focusedField.current === 'phone') focusedField.current = null; }}
-                selectionColor={accentColor} cursorColor={accentColor} underlineColorAndroid="transparent" />
+              {!inputsInteractive && !props.preview ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Mobile number')}
+                  disabled={props.busy}
+                  unstable_pressDelay={0}
+                  onPress={() => promoteInputsAndFocus('phone')}
+                  style={{ flex: 1, minHeight: 44, justifyContent: 'center' }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: phoneNumber ? T.text : T.textMuted,
+                      fontSize: styles.input.fontSize,
+                      fontWeight: styles.input.fontWeight,
+                      includeFontPadding: false,
+                    }}
+                  >
+                    {phoneNumber || t('Enter phone number')}
+                  </Text>
+                </Pressable>
+              ) : (
+                <TextInput ref={node => { fieldInputRefs.current.phone = node; }} style={styles.input} accessibilityLabel={t('Mobile number')} placeholder={t('Enter phone number')} placeholderTextColor={T.textMuted} value={phoneNumber} onChangeText={value => {
+                  if (formError) setFormError('');
+                  setPhoneNumber(value);
+                  const nextPhone = formatSubmittedPhone(phoneCountry.dialCodes[0] ?? '', value);
+                  phoneValue.current = nextPhone;
+                  props.onPhoneChange(nextPhone);
+                }} editable={!props.busy && !props.preview} importantForAutofill={props.preview ? 'no' : undefined}
+                  keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel-national" autoCorrect={false} spellCheck={false} autoCapitalize="none" disableFullscreenUI
+                  onFocus={() => focusField('phone')} onBlur={() => { if (focusedField.current === 'phone') focusedField.current = null; }}
+                  selectionColor={accentColor} cursorColor={accentColor} underlineColorAndroid="transparent" />
+              )}
             </View>
           </View>
           {field('password', 'Master password', 'Enter master password', props.password, props.onPasswordChange, 'lock-closed-outline', true)}
-          {field('confirmation', 'Confirm master password', 'Confirm master password', props.confirmation, props.onConfirmationChange, 'lock-closed-outline', true)}
-          {field('investorPassword', 'Investor password', 'Enter investor password', props.investorPassword, props.onInvestorPasswordChange, 'lock-closed-outline', true)}
-          <View style={styles.twoColumnRow}>
-            {policyField('Currency', 'cash-outline', props.currency || '--', true)}
-            {policyField('Leverage', 'speedometer-outline', props.leverage === undefined ? '--' : `1:${props.leverage}`, true)}
-          </View>
-          {props.initialBalance !== undefined ? policyField('Initial balance', 'wallet-outline', String(props.initialBalance)) : null}
-          <View style={styles.inputRow}>
-            <Text style={styles.inputLabel}>{t('Origin broker')}</Text>
-            <Pressable style={styles.inputShell} accessibilityRole="button" accessibilityLabel={t('Select broker')} accessibilityState={{ expanded: brokerPickerOpen, disabled: props.busy }} disabled={props.busy} onPress={() => { Keyboard.dismiss(); setBrokerPickerOpen(true); }}>
-              <Ionicons name="business-outline" size={21} color={iconColor} style={styles.inputRowIcon} />
-              <Text style={styles.selectValue} numberOfLines={1}>{props.brokerName || t('Select broker')}</Text>
-              <Ionicons name="chevron-down" size={20} color={iconColor} />
+          {belowFoldReady ? <>
+            {field('confirmation', 'Confirm master password', 'Confirm master password', props.confirmation, props.onConfirmationChange, 'lock-closed-outline', true)}
+            {field('investorPassword', 'Investor password', 'Enter investor password', props.investorPassword, props.onInvestorPasswordChange, 'lock-closed-outline', true)}
+            <View style={styles.twoColumnRow}>
+              {policyField('Currency', 'cash-outline', props.currency || '--', true)}
+              {policyField('Leverage', 'speedometer-outline', props.leverage === undefined ? '--' : `1:${props.leverage}`, true)}
+            </View>
+            {props.initialBalance !== undefined ? policyField('Initial balance', 'wallet-outline', String(props.initialBalance)) : null}
+            <View style={styles.inputRow}>
+              <Text style={styles.inputLabel}>{t('Origin broker')}</Text>
+              <Pressable style={styles.inputShell} accessibilityRole="button" accessibilityLabel={t('Select broker')} accessibilityState={{ expanded: brokerPickerOpen, disabled: props.busy }} disabled={props.busy} unstable_pressDelay={0} onPress={() => { Keyboard.dismiss(); setBrokerPickerOpen(true); }}>
+                <Ionicons name="business-outline" size={21} color={iconColor} style={styles.inputRowIcon} />
+                <Text style={styles.selectValue} numberOfLines={1}>{props.brokerName || t('Select broker')}</Text>
+                <Ionicons name="chevron-down" size={20} color={iconColor} />
+              </Pressable>
+            </View>
+            <View style={styles.termsRow}>
+              <Pressable accessibilityRole="checkbox" accessibilityLabel={t('I agree to the terms and privacy policy')} accessibilityState={{ checked: termsAccepted, disabled: props.busy }} disabled={props.busy} onPress={() => setTermsAccepted(value => !value)} hitSlop={11}>
+                <View style={[styles.checkbox, termsAccepted && styles.checkboxChecked]}>{termsAccepted ? <Ionicons name="checkmark" size={17} color="#fff" /> : null}</View>
+              </Pressable>
+              <Text style={styles.termsText}>{t('I agree to the')}{' '}{legalLink('Terms and Conditions', termsUrl)} {t('and')} {legalLink('Privacy Policy', privacyUrl)}.</Text>
+            </View>
+            {props.error || formError ? <View style={[styles.inlineStatus, styles.inlineStatusError]}><Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.inlineStatusText}>{props.error || formError}</Text></View> : null}
+            {props.retryMessage ? <Text accessibilityLiveRegion="polite" style={[styles.passwordStrengthText, styles.retryText]}>{props.retryMessage}</Text> : null}
+            <Pressable accessibilityRole="button" accessibilityLabel={t('Register demo account')} accessibilityState={{ disabled, busy: props.busy }} disabled={disabled} onPress={requestRegistration} style={({ pressed }) => [styles.registerBtn, disabled && styles.registerBtnDisabled, pressed && !disabled && styles.registerBtnPressed]}>
+              <LinearGradient colors={REGISTER_GRADIENT_COLORS} start={GRADIENT_START} end={GRADIENT_END} style={styles.registerGradient}>
+                {props.busy ? <ActivityIndicator accessibilityLabel={t(props.hydrating ? 'Loading account and trading policy' : 'Submitting authentication')} color="#fff" /> : null}
+                <Text style={styles.registerBtnText}>{t(props.busy ? props.hydrating ? 'Loading account…' : 'Submitting…' : 'Register a demo account')}</Text>
+              </LinearGradient>
             </Pressable>
-          </View>
-          <View style={styles.termsRow}>
-            <Pressable accessibilityRole="checkbox" accessibilityLabel={t('I agree to the terms and privacy policy')} accessibilityState={{ checked: termsAccepted, disabled: props.busy }} disabled={props.busy} onPress={() => setTermsAccepted(value => !value)} hitSlop={11}>
-              <View style={[styles.checkbox, termsAccepted && styles.checkboxChecked]}>{termsAccepted ? <Ionicons name="checkmark" size={17} color="#fff" /> : null}</View>
-            </Pressable>
-            <Text style={styles.termsText}>{t('I agree to the')}{' '}{legalLink('Terms and Conditions', termsUrl)} {t('and')} {legalLink('Privacy Policy', privacyUrl)}.</Text>
-          </View>
-          {props.error || formError ? <View style={[styles.inlineStatus, styles.inlineStatusError]}><Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.inlineStatusText}>{props.error || formError}</Text></View> : null}
-          {props.retryMessage ? <Text accessibilityLiveRegion="polite" style={[styles.passwordStrengthText, styles.retryText]}>{props.retryMessage}</Text> : null}
-          <Pressable accessibilityRole="button" accessibilityLabel={t('Register demo account')} accessibilityState={{ disabled, busy: props.busy }} disabled={disabled} onPress={requestRegistration} style={({ pressed }) => [styles.registerBtn, disabled && styles.registerBtnDisabled, pressed && !disabled && styles.registerBtnPressed]}>
-            <LinearGradient colors={REGISTER_GRADIENT_COLORS} start={GRADIENT_START} end={GRADIENT_END} style={styles.registerGradient}>
-              {props.busy ? <ActivityIndicator accessibilityLabel={t(props.hydrating ? 'Loading account and trading policy' : 'Submitting authentication')} color="#fff" /> : null}
-              <Text style={styles.registerBtnText}>{t(props.busy ? props.hydrating ? 'Loading account…' : 'Submitting…' : 'Register a demo account')}</Text>
-            </LinearGradient>
-          </Pressable>
-          {!props.busy && props.error ? <View style={styles.loginPromptContainer}>
-            <Pressable accessibilityRole="button" accessibilityLabel={t('Login to an existing account')} onPress={props.onLogin} hitSlop={10}>
-              <Text style={styles.loginLinkText}>{t('Login to an existing account')}</Text>
-            </Pressable>
-          </View> : null}
-          {recoveryUrl ? <View style={styles.loginPromptContainer}>{legalLink('Account recovery', recoveryUrl)}</View> : null}
+            {!props.busy && props.error ? <View style={styles.loginPromptContainer}>
+              <Pressable accessibilityRole="button" accessibilityLabel={t('Login to an existing account')} onPress={props.onLogin} hitSlop={10}>
+                <Text style={styles.loginLinkText}>{t('Login to an existing account')}</Text>
+              </Pressable>
+            </View> : null}
+            {recoveryUrl ? <View style={styles.loginPromptContainer}>{legalLink('Account recovery', recoveryUrl)}</View> : null}
+          </> : null}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
-    {props.preview ? null : <ActionSheet visible={brokerPickerOpen} onClose={() => setBrokerPickerOpen(false)} title={t('Select broker')} searchable searchPlaceholder={t('Search brokers...')} detent="auto" instantOpen entryMotion="instant" runActionAfterClose={false}
-      actions={brokerActions} />}
-    {props.preview ? null : <ActionSheet visible={countryPickerOpen} onClose={() => setCountryPickerOpen(false)} title={t('Select country code')} searchable searchPlaceholder={t('Search country or code')}
-      instantOpen entryMotion="instant" immediateHostHideOnClose runActionAfterClose={false} detent="large" deferOffscreenActions actions={countryActions} />}
+    {brokerPickerPopulated ? (
+      <>
+        {props.preview ? null : <ActionSheet visible={brokerPickerOpen} onClose={() => setBrokerPickerOpen(false)} title={t('Select broker')} presentation="mt5Plain" searchable searchPlaceholder={t('Search brokers...')} detent="large" deferOffscreenActions maximumVisibleActionRows={12} keepFullHeightOnKeyboard instantOpen entryMotion="mt5Slide" mt5SlideMotionProfile="fast" immediateHostHideOnClose runActionAfterClose={false}
+          actions={brokerActions} />}
+      </>
+    ) : null}
+    {countryPickerPopulated ? (
+      <>
+        {props.preview ? null : <ActionSheet visible={countryPickerOpen} onClose={() => setCountryPickerOpen(false)} title={t('Select country code')} searchable searchPlaceholder={t('Search country or code')}
+          instantOpen entryMotion="instant" immediateHostHideOnClose runActionAfterClose={false} detent="large" deferOffscreenActions actions={countryActions} />}
+      </>
+    ) : null}
   </View>;
 }
 

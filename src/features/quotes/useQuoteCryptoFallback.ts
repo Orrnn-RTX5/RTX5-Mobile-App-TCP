@@ -86,11 +86,6 @@ const clearSessionCryptoFallbackConfirmed = (sessionScopeKey: string): void => {
 const isSessionCryptoFallbackConfirmed = (sessionScopeKey: string): boolean =>
   Boolean(sessionScopeKey) && confirmedCryptoFallbackSessions.has(sessionScopeKey);
 
-/** @internal Test helper to reset module-level session fallback continuity. */
-export const __resetQuoteCryptoFallbackSessionCacheForTests = (): void => {
-  confirmedCryptoFallbackSessions.clear();
-};
-
 const EMPTY_SYMBOLS: readonly string[] = Object.freeze([]);
 const CRYPTO_FALLBACK_EVALUATE_THROTTLE_MS = 300;
 

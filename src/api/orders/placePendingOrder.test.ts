@@ -37,11 +37,8 @@ import { runInNewContext } from 'node:vm';
 // convert it to JavaScript.
 import ts from 'typescript';
 
-// The real switch and the real "preview only" message.
+// The real "preview only" message.
 import {
-  // Feature flag controlling whether pending orders can be sent to the server.
-  PENDING_ORDER_PLACEMENT_AVAILABLE,
-
   // User-facing message returned when pending order placement is disabled.
   PENDING_ORDER_PREVIEW_MESSAGE,
 } from '../../config/pendingOrderAvailability';

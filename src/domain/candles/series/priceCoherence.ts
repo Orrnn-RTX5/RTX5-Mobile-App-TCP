@@ -31,8 +31,6 @@ import { getTimeframeSeconds } from '../core/timeframeUtils';
 // - Up to 5 consecutive glitch bars can be skipped as an isolated outlier run.
 const CROSS_SOURCE_RANGE_MULTIPLE = 10;
 const CROSS_SOURCE_RELATIVE_PRICE_TOLERANCE = 0.02;
-const INTERNAL_OUTLIER_RANGE_MULTIPLE = 10;
-const INTERNAL_OUTLIER_RELATIVE_PRICE_TOLERANCE = 0.2;
 const SERIES_REGIME_RANGE_MULTIPLE = 10;
 const SERIES_REGIME_RELATIVE_PRICE_TOLERANCE = 0.2;
 const CONTIGUOUS_TIME_TOLERANCE_MULTIPLE = 1.5;
@@ -149,44 +147,6 @@ export const areCandlePriceRegimesCoherent = (
       SERIES_REGIME_RELATIVE_PRICE_TOLERANCE,
     )
   );
-};
-
-// Checks a single candle's own O/H/L/C values to catch malformed bars where one
-// extreme (e.g., a corrupted High or Low) sits wildly far from the other three.
-export const isCandleInternallyCoherent = (
-  candle: Pick<Candle, 'open' | 'high' | 'low' | 'close'>,
-): boolean => {
-  const values = [candle.open, candle.high, candle.low, candle.close];
-  if (!values.every(Number.isFinite)) {
-    return false;
-  }
-
-  // Sort the 4 OHLC values ascending so sorted[3] is the highest extreme and
-  // sorted[0] is the lowest extreme, then test whether either end is a wild spike.
-  const sorted = [...values].sort((left, right) => left - right);
-  const reference = Math.max(Math.abs(candle.close), Math.abs(candle.open), 1);
-
-  // Check whether the top value sticks out far above the lower three values.
-  const lowClusterRange = Math.max(0, sorted[2] - sorted[0]);
-  const highOutlierDistance = Math.max(0, sorted[3] - sorted[2]);
-  const highOutlierTolerance = Math.max(
-    lowClusterRange * INTERNAL_OUTLIER_RANGE_MULTIPLE,
-    reference * INTERNAL_OUTLIER_RELATIVE_PRICE_TOLERANCE,
-  );
-
-  if (highOutlierDistance > highOutlierTolerance) {
-    return false;
-  }
-
-  // Check whether the bottom value drops far below the upper three values.
-  const highClusterRange = Math.max(0, sorted[3] - sorted[1]);
-  const lowOutlierDistance = Math.max(0, sorted[1] - sorted[0]);
-  const lowOutlierTolerance = Math.max(
-    highClusterRange * INTERNAL_OUTLIER_RANGE_MULTIPLE,
-    reference * INTERNAL_OUTLIER_RELATIVE_PRICE_TOLERANCE,
-  );
-
-  return lowOutlierDistance <= lowOutlierTolerance;
 };
 
 // Estimates the candle interval in seconds by taking the median time gap

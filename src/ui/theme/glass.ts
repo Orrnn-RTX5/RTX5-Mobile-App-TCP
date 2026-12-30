@@ -294,6 +294,3 @@ export const GLight = {
 };
 
 export type ThemeColors = typeof GDark;
-
-// Static dark theme fallback for style modules evaluated outside React components
-export const G = GDark;

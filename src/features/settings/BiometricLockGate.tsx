@@ -49,11 +49,6 @@ export function subscribeBiometricAppLocked(listener: () => void): () => void {
   };
 }
 
-/** Test-only helper to deterministically set lock state in unit tests. */
-export function __setBiometricAppLockedForTests(nextLocked: boolean): void {
-  setBiometricAppLockedState(nextLocked);
-}
-
 export function BiometricLockGate() {
   const biometricLockEnabled = useUserPreferences((s) => s.biometricLockEnabled);
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);

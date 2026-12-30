@@ -83,8 +83,8 @@ export const normalizeQuoteTransportSymbol = (symbol: string): string => {
   }
 
   // Uppercase the instrument stem while preserving broker-authoritative suffix
-  // spelling (for example `.c` or trailing `m`). Identity comparisons use the
-  // canonical key elsewhere, but transport must send the broker's exact name.
+  // spelling (for example `.pro`, `.c`, or trailing `m`). Identity comparisons
+  // use the canonical key elsewhere, but transport must send the broker's exact name.
   // Find where a suffix starts when it is marked by a dot, underscore or dash.
   // The answer is a position in the text, or -1 when there is none.
   const separatorSuffixStart = compact.search(/[._-]/);
@@ -121,6 +121,18 @@ export const normalizeQuoteTransportSymbol = (symbol: string): string => {
   return normalized;
 };
 
+// Picks the broker-exact spelling when two case-equivalent variants (e.g.
+// `XAUUSDm` vs `XAUUSDM`, `EURUSD.pro` vs `EURUSD.PRO`) appear together so
+// subscription sets never emit duplicate entries or fight over casing.
+const preferExactTransportSpelling = (existing: string, incoming: string): string => {
+  const existingIsUpper = existing === existing.toUpperCase();
+  const incomingIsUpper = incoming === incoming.toUpperCase();
+  if (existingIsUpper && !incomingIsUpper) {
+    return incoming;
+  }
+  return existing;
+};
+
 // ----------------------------------------------------------------------------
 // SECTION 2: FROM ONE REQUESTED SYMBOL TO THE LIST TO SUBSCRIBE
 // The answer is a list because the callers work with lists. Today the list
@@ -142,7 +154,8 @@ export const resolveQuoteTransportSymbols = (symbol: string): string[] => {
   return [transportSymbol];
 };
 
-// Do the same for many symbols at once and remove names that repeat.
+// Do the same for many symbols at once and remove names that repeat (case-insensitively,
+// preserving broker-exact lowercase suffix spellings).
 export const expandQuoteTransportSymbols = (symbols: string[]): string[] => {
   if (symbols.length === 0) {
     return [];
@@ -151,14 +164,15 @@ export const expandQuoteTransportSymbols = (symbols: string[]): string[] => {
     const normalized = normalizeQuoteTransportSymbol(symbols[0]);
     return normalized ? [normalized] : [];
   }
-  const unique = new Set<string>();
+  const byCanonical = new Map<string, string>();
   for (let i = 0; i < symbols.length; i += 1) {
     const normalized = normalizeQuoteTransportSymbol(symbols[i]);
-    if (normalized) {
-      unique.add(normalized);
-    }
+    if (!normalized) continue;
+    const canonical = normalizeQuoteSymbolKey(normalized);
+    const existing = byCanonical.get(canonical);
+    byCanonical.set(canonical, existing ? preferExactTransportSpelling(existing, normalized) : normalized);
   }
-  return Array.from(unique);
+  return Array.from(byCanonical.values());
 };
 
 /**
@@ -178,20 +192,39 @@ export const applyQuoteSubscriptionDeltaInPlace = (
       continue;
     }
 
-    const current = counts.get(symbol) ?? 0;
+    let matchedKey = symbol;
+    if (!counts.has(symbol)) {
+      const targetCanonical = normalizeQuoteSymbolKey(symbol);
+      for (const existingKey of counts.keys()) {
+        if (normalizeQuoteSymbolKey(existingKey) === targetCanonical) {
+          matchedKey = existingKey;
+          break;
+        }
+      }
+    }
+
+    const current = counts.get(matchedKey) ?? 0;
     const next = current + delta;
 
     if (next <= 0) {
-      if (counts.delete(symbol) && current > 0) {
+      if (counts.delete(matchedKey) && current > 0) {
         membershipChanged = true;
       }
+      continue;
+    }
+
+    const preferredKey = preferExactTransportSpelling(matchedKey, symbol);
+    if (preferredKey !== matchedKey) {
+      counts.delete(matchedKey);
+      counts.set(preferredKey, next);
+      membershipChanged = true;
       continue;
     }
 
     if (current <= 0) {
       membershipChanged = true;
     }
-    counts.set(symbol, next);
+    counts.set(matchedKey, next);
   }
   return membershipChanged;
 };
@@ -233,31 +266,29 @@ export const buildActiveQuoteSymbols = (
   // The counter table from SECTION 3.
   consumerCounts: ReadonlyMap<string, number>,
 ): string[] => {
-  // A Set keeps every name only once.
-  const merged = new Set<string>();
+  // Deduplicate case-equivalent variants (`XAUUSDm` vs `XAUUSDM`, `EURUSD.pro` vs `EURUSD.PRO`)
+  // while keeping the broker-exact lowercase suffix spelling.
+  const byCanonical = new Map<string, string>();
+  const addSymbol = (rawSymbol: string) => {
+    const symbol = normalizeQuoteTransportSymbol(rawSymbol);
+    if (!symbol) return;
+    const canonical = normalizeQuoteSymbolKey(symbol);
+    const existing = byCanonical.get(canonical);
+    byCanonical.set(canonical, existing ? preferExactTransportSpelling(existing, symbol) : symbol);
+  };
 
   // First add the sticky symbols.
   for (const rawSymbol of stickySymbols) {
-    // Clean the name.
-    const symbol = normalizeQuoteTransportSymbol(rawSymbol);
-
-    // Add it, unless the name is empty.
-    if (symbol) {
-      merged.add(symbol);
-    }
+    addSymbol(rawSymbol);
   }
 
   // Then add the counted symbols.
   consumerCounts.forEach((count, rawSymbol) => {
-    // Clean the name.
-    const symbol = normalizeQuoteTransportSymbol(rawSymbol);
-
-    // Add it only if at least one consumer wants it and the name is not empty.
-    if (count > 0 && symbol) {
-      merged.add(symbol);
+    if (count > 0) {
+      addSymbol(rawSymbol);
     }
   });
 
-  // Turn the Set into a normal list and return it.
-  return Array.from(merged);
+  // Turn the Map values into a normal list and return it.
+  return Array.from(byCanonical.values());
 };

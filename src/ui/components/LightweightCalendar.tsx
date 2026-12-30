@@ -9,7 +9,7 @@
 // `onDayPress` payload (`dateString`, `day`, `month`, `year`, `timestamp`).
 // =============================================================================
 
-import React, { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { FastPressable } from './FastPressable';

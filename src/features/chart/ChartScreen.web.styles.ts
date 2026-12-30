@@ -27,7 +27,6 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
   // Shared colors: page, chart and bottom area backgrounds, buy blue, sell red, grey text.
   const APP_BG = isDark ? '#121212' : T.bg;
   const CHART_CANVAS_BG = isDark ? '#121212' : '#FFFFFF';
-  const BOTTOM_AREA_BG = isDark ? '#121212' : '#F8FAFC';
   const BLUE = T.trading.buy.primary;
   const RED = T.trading.sell.primary;
   const TEXT_MUTED = T.textMuted;

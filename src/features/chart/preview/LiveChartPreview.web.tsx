@@ -31,7 +31,6 @@ import {
   AreaSeries,
   BarSeries,
   LineSeries,
-  HistogramSeries,
   LineStyle,
   LineType,
   ColorType,
@@ -43,7 +42,6 @@ import { useInstrumentMeta } from '../../../query/instruments';
 import { hasLiveQuoteFeedData, useMarketData } from '../../../query/websocket';
 import {
   buildVolumeDatum,
-  getLastPreviewCandleSignature,
   LIVE_CHART_PREVIEW_TIME_SCALE_RIGHT_OFFSET,
   mapPreviewCandles,
   PreviewChartType,
@@ -101,7 +99,6 @@ export default function LiveChartPreviewWeb({
   colors,
   display,
   priceSource,
-  isDark,
   chartType = 'candles',
   active = true,
 }: {
@@ -128,12 +125,10 @@ export default function LiveChartPreviewWeb({
   const seriesRef = useRef<ISeriesApi<any> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<any> | null>(null);
   const priceLinesRef = useRef<any[]>([]);
-  const lastVolumePointRef = useRef<{ time: number; value: number } | null>(null);
   const previewCandlesRef = useRef<ReturnType<typeof sanitizePreviewCandles>>([]);
   const lastCandleLengthRef = useRef(0);
   const lastAreaViewportFirstTimeRef = useRef<number | null>(null);
   const lastAreaViewportContextRef = useRef('');
-  const lastRenderedCandleSignatureRef = useRef('');
 
   // The logged-in broker session; its cache name keeps cached data apart per account.
   const activeBrokerQuerySession = useActiveBrokerQuerySession();
@@ -485,7 +480,6 @@ export default function LiveChartPreviewWeb({
     return () => {
       window.removeEventListener('resize', handleResize);
       priceLinesRef.current = [];
-      lastVolumePointRef.current = null;
       volumeSeriesRef.current = null;
       seriesRef.current = null;
       chart.remove();
@@ -523,7 +517,6 @@ export default function LiveChartPreviewWeb({
     const previousLength = lastCandleLengthRef.current;
     const previousFirstTime = lastAreaViewportFirstTimeRef.current;
     const previousVisibleRange = chartRef.current?.timeScale().getVisibleLogicalRange() ?? null;
-    const lastSignature = getLastPreviewCandleSignature(previewCandles);
     const mappedData = mapPreviewCandles(previewCandles, chartType, colors, renkoBrickSize);
 
     // Renko: build bricks from all candles first, then show only the last 50 bricks.
@@ -541,13 +534,6 @@ export default function LiveChartPreviewWeb({
       );
 
       volumeSeriesRef.current.setData(volumeData as any);
-      const lastPoint = volumeData[volumeData.length - 1];
-      lastVolumePointRef.current =
-        lastPoint && typeof lastPoint.value === 'number'
-          ? { time: lastPoint.time, value: lastPoint.value }
-          : null;
-    } else {
-      lastVolumePointRef.current = null;
     }
 
     // Choose what part of the data is visible.
@@ -609,9 +595,8 @@ export default function LiveChartPreviewWeb({
       }
     }
 
-    // Remember the count and newest candle for next time.
+    // Remember the count for next time.
     lastCandleLengthRef.current = previewCandles.length;
-    lastRenderedCandleSignatureRef.current = lastSignature;
   }, [
     areaVisibleBarTarget,
     chartType,
@@ -664,6 +649,19 @@ export default function LiveChartPreviewWeb({
     ) {
       try {
         const askLineColor = colors.candlesDowntrend || '#EF5350';
+        const askHex = askLineColor.trim().toLowerCase().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/);
+        let askTextColor = '#FFFFFF';
+        if (askLineColor.trim().toLowerCase() === 'white') {
+          askTextColor = '#0F172A';
+        } else if (askHex) {
+          const v = askHex[1];
+          const r = v.length === 3 ? parseInt(v[0] + v[0], 16) : parseInt(v.slice(0, 2), 16);
+          const g = v.length === 3 ? parseInt(v[1] + v[1], 16) : parseInt(v.slice(2, 4), 16);
+          const b = v.length === 3 ? parseInt(v[2] + v[2], 16) : parseInt(v.slice(4, 6), 16);
+          if ((0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62) {
+            askTextColor = '#0F172A';
+          }
+        }
         const askLine = seriesRef.current.createPriceLine({
           price: liveAskPrice,
           color: askLineColor,
@@ -671,7 +669,7 @@ export default function LiveChartPreviewWeb({
           lineStyle: LineStyle.Solid,
           axisLabelVisible: true,
           axisLabelColor: askLineColor,
-          axisLabelTextColor: '#FFFFFF',
+          axisLabelTextColor: askTextColor,
           title: '',
         });
 
@@ -708,15 +706,9 @@ export default function LiveChartPreviewWeb({
         );
 
         volumeSeriesRef.current.setData(volumeData as any);
-        const lastPoint = volumeData[volumeData.length - 1];
-        lastVolumePointRef.current =
-          lastPoint && typeof lastPoint.value === 'number'
-            ? { time: lastPoint.time, value: lastPoint.value }
-            : null;
       }
 
       lastCandleLengthRef.current = sourceCandles.length;
-      lastRenderedCandleSignatureRef.current = getLastPreviewCandleSignature(sourceCandles);
     };
 
     syncSeriesFromCandles(previewCandlesRef.current);

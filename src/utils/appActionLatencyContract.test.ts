@@ -390,7 +390,7 @@ test('trade buy/sell success feedback uses the shared popup without device vibra
   const feedbackModalSource = readSource('src/ui/components/TradeFeedbackModal.tsx');
   const feedbackAutoDismissSource = readSource('src/ui/components/useConfirmedTradeReceiptAutoDismiss.ts');
   const chartResultStart = chartSource.indexOf('const handleChartTradeResult = useCallback');
-  const chartResultEnd = chartSource.indexOf('const [showSignalDetails', chartResultStart);
+  const chartResultEnd = chartSource.indexOf('const [showChartTradeSheet', chartResultStart);
   assert.notEqual(chartResultStart, -1);
   assert.notEqual(chartResultEnd, -1);
   const chartResultSource = chartSource.slice(chartResultStart, chartResultEnd);
@@ -1495,11 +1495,11 @@ test('chart native and web hot actions use the shared immediate action guard', (
   assert.match(nativeChartSource, /runImmediateAction\('chart\.tradeSheet\.pending\.submit'/);
   assert.match(nativeChartSource, /onPress=\{handleOpenSymbolPicker\}[\s\S]*activateOnTouchStart/);
   const scrollableToolbar = nativeChartSource.slice(
-    nativeChartSource.indexOf('const renderCompactHeaderToolbar'),
+    nativeChartSource.indexOf('const renderCompactHeaderPinnedMoreButton'),
     nativeChartSource.indexOf('const renderChartTradeSheetTopHeader'),
   );
 
-  for (const action of ['timeframe', 'sltp', 'drawings', 'settings', 'more']) {
+  for (const action of ['more', 'timeframe', 'pending', 'oneClick', 'replay', 'drawings', 'settings', 'indicators']) {
     assert.ok(scrollableToolbar.includes(`onPress={() => routeChartWindowToolbarAction('${action}')}`));
   }
 

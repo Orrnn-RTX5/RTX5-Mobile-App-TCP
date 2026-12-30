@@ -25,7 +25,7 @@
 // =============================================================================
 
 import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-import { BackHandler, StyleSheet, View } from 'react-native';
+import { BackHandler, Platform, StyleSheet, View } from 'react-native';
 import { DeveloperContactRequestScreen } from './AboutScreen';
 import { LegalDocumentScreen } from './LegalDocumentScreen';
 import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
@@ -53,17 +53,32 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
     aboutDetailDestinationController.getSnapshot,
   );
 
+  const appliedNativeVisibleRef = useRef<Partial<Record<AboutDetailDestination, boolean>>>({});
+
   // Immediately updates opacity, z-order, touch handling, and screen-reader visibility on native views.
+  // Skips untouched hidden layers so RN 0.88 Android Fabric never stamps `nativeProps_DEPRECATED` (`RTX5-MOBILE-3X`).
   const writeVisibilityNow = useCallback((destination: AboutDetailDestination | null) => {
     for (const key of ABOUT_DETAIL_DESTINATIONS) {
       const layer = layerRefs.current[key];
       const visible = destination === key;
-      layer?.setNativeProps({
-        accessibilityElementsHidden: !visible,
-        importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
-        pointerEvents: visible ? 'auto' : 'none',
-        style: visible ? styles.layerVisible : styles.layerHidden,
-      });
+      const prev = appliedNativeVisibleRef.current[key];
+      if (!visible && prev === undefined) {
+        continue;
+      }
+      if (prev === visible && Platform.OS === 'android') {
+        continue;
+      }
+      appliedNativeVisibleRef.current[key] = visible;
+      try {
+        layer?.setNativeProps({
+          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
+          importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
+          pointerEvents: visible ? 'auto' : 'none',
+          style: visible ? styles.layerVisible : styles.layerHidden,
+        });
+      } catch {
+        // Ignore transient detached Fabric ShadowNode writes.
+      }
     }
   }, []);
 
@@ -125,6 +140,7 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
               layerRefs.current[destination] = layer;
             }}
             collapsable={false}
+            needsOffscreenAlphaCompositing={false}
             pointerEvents={active ? 'auto' : 'none'}
             accessibilityElementsHidden={!active}
             importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}

@@ -46,15 +46,6 @@ import {
 import {
   // Singleton controller tracking whether the root-level Broker Detail launch cover is currently visible.
   brokerDetailLaunchController,
-
-  // Schedules navigation after the Broker Detail launch cover paints on screen.
-  scheduleBrokerDetailLaunchNavigation,
-
-  // Reveals the Broker Detail launch cover for a chosen broker.
-  showBrokerDetailLaunch,
-
-  // Converts a directory row into a normalized Broker Detail selection object.
-  toBrokerDetailLaunchSelection,
 } from '../../src/features/settings/brokerDetailLaunchController';
 
 // Import the TypeScript type describing a single validated row in the broker directory list.

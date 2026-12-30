@@ -98,11 +98,3 @@ export function invalidatePrewarmedTcpBridgeStatus(): void {
   prefetchedBridgeStatusValue = null;
   prefetchedBridgeStatusPromise = null;
 }
-
-/** Test-only reset helper. */
-export function __resetStartupIoCacheForTests(): void {
-  prefetchedUserPrefsPromise = null;
-  prefetchedBridgeStatusPromise = null;
-  prefetchedBridgeStatusValue = null;
-  prefetchedBridgeStatusInvalidated = false;
-}

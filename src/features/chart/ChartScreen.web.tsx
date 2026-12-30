@@ -50,8 +50,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { router, useFocusEffect } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
-import { ActivityIndicator, Alert, LayoutChangeEvent, ScrollView, Text, TextInput, View, Image, Platform } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { ActivityIndicator, Alert, LayoutChangeEvent, ScrollView, Text, TextInput, View, Platform } from 'react-native';
 import { ActionSheet } from '../../ui/components/ActionSheet';
 import { runCriticalTradeAction, runImmediateAction } from '../../utils/actionLatency';
 import { safeRouterNavigate, safeRouterPush } from '../../utils/navigation';
@@ -59,8 +58,8 @@ import { hideChartConfigDestination } from './chartConfigDestinationController';
 import { showChartSettingsHost } from './chartSettingsHostController';
 import { scheduleIdleWork } from '../../utils/startupScheduler';
 import {
-  TvCrosshair, TvTrendLine, TvFib, TvText, TvMeasure, TvZoom, TvPencil, TvLock, TvHide, TvTrash, TvLayers,
-  TvCandles, TvGrid4, TvUndo, TvRedo, TvSaveSquare, TvPrediction, TvStayInDrawingMode, TvRadialObjects
+  TvCrosshair, TvTrendLine, TvFib, TvText, TvMeasure, TvZoom, TvLock, TvHide, TvTrash,
+  TvCandles, TvGrid4, TvPrediction, TvStayInDrawingMode
 } from './components/ChartToolbarIcons';
 import { ChartCandleCountdownBadge } from './components/ChartCandleCountdownBadge.web';
 import { DrawingToolsManager } from './plugins/drawing-tools-manager';
@@ -73,16 +72,15 @@ import {
 import { useIsDarkTheme } from '../../state/themeMode';
 import { resolveTradingLogin, useResolvedTradingLogin } from '../../state/tradingLogin';
 import { useUIState } from '../../state/uiState';
-import { fmt } from '../../utils/format';
 import { formatBackendPrice } from '../../utils/backendPrice';
 import { formatBackendDailyChange } from '../../utils/backendDailyChange';
-import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
 import { useTheme } from '../../ui/theme/useTheme';
 import { GDark, GLight } from '../../ui/theme/glass';
 import { useLiveCandles, useLiveTick } from '../../domain/candles/hooks/useLiveCandles';
 import { liveCandleStream as liveCandlesEngine } from '../../domain/candles/stream/liveCandleStream';
 import { useLiveAccountState } from '../../state/liveAccountState';
-import { useOrdersByLoginQuery, usePlaceOrderExecutor } from '../../query/orders';
+import { usePlaceOrderExecutor } from '../../query/orders';
 import { usePendingOrdersQuery } from '../../query/pendingOrders';
 import { pendingOrdersToChartOrders } from '../trade/pendingOrderPresentation';
 import { createMarketOrderIntentId } from '../../api/orders/marketOrderInFlight';
@@ -110,7 +108,6 @@ import {
   LineSeries,
   LineStyle,
   LineType,
-  HistogramSeries,
 } from 'lightweight-charts';
 import { usePositionsState } from '../../state/positionsState';
 import {
@@ -132,7 +129,7 @@ import {
   resolveSessionQuoteActionAvailability,
 } from '../../market/quoteIntegrity';
 import { LiveClock } from '../../ui/components/LiveClock';
-import { classifyTradingError, createFrontendTradingError } from '../../api/tradingErrors';
+import { createFrontendTradingError } from '../../api/tradingErrors';
 import { usePositionHistoryQuery } from '../../query/positions';
 import { useChartDealsQuery } from '../../query/deals';
 import { useAlertsQuery } from '../../query/alerts';
@@ -198,13 +195,10 @@ import type { TradeSide } from '../../domain/tradeSide';
 import { buildChartMarketOrderPayload, getChartTradeAction } from './chartTradeActions';
 import { resolveChartTradeButtonQuote } from './components/ChartTradeButtonsFeature/quoteFallback';
 
-// Symbol flags, logos, groups and names, and shared chart numbers (bar spacing, opacity...).
+// Symbol groups and names, and shared chart numbers (bar spacing, opacity...).
 import {
-  SYMBOL_FLAGS,
-  SYMBOL_LOGOS,
   resolveChartSymbolCategory,
   resolveChartSymbolFullName,
-  resolveChartSymbolKey,
 } from './chartSymbolMetadata';
 import {
   CHART_AREA_TIME_SCALE_MIN_BAR_SPACING,
@@ -357,22 +351,6 @@ const withAlpha = (color: string | undefined, alpha: number): string => {
   return trimmed;
 };
 
-// Color of one volume bar: the up-candle color when the price closed higher than it opened,
-// otherwise the down-candle color. The bar under the cursor (active) is stronger, others are
-// faint.
-const getVolumeBarColor = (
-  candle: Pick<VolumeSourceCandle, 'open' | 'close'>,
-  colors: { candlesUptrend?: string; candlesDowntrend?: string } | null | undefined,
-  isActive: boolean = false,
-): string => {
-  const baseColor =
-    candle.close >= candle.open
-      ? colors?.candlesUptrend ?? '#2962FF'
-      : colors?.candlesDowntrend ?? '#EF5350';
-
-  return withAlpha(baseColor, isActive ? 0.78 : 0.32);
-};
-
 // Builds one volume bar for the chart: time, display volume value, and contrast-safe direction color.
 const buildVolumeDatum = (
   candle: VolumeSourceCandle,
@@ -409,7 +387,7 @@ const buildVolumeDatum = (
 // screen. React.memo = skip redrawing when the props did not change. "active" turns live updates
 // off while the screen is hidden.
 // Micro-component: isolated 4fps render cycle, 0 DOM depth
-const LivePriceHeader = React.memo(({ symbol, styles, displayDecimals, priceSource, active = true }: any) => {
+const LivePriceHeader = React.memo(({ symbol, styles, priceSource, active = true }: any) => {
   const T = useTheme({ active });
 
   // Live prices for this symbol. A quote is the current bid (sell) and ask (buy) price.
@@ -460,7 +438,7 @@ const LivePriceHeader = React.memo(({ symbol, styles, displayDecimals, priceSour
 // component so price changes only redraw these buttons. With one-click trading on, a tap places a
 // market order at once; with it off, the tap opens the order ticket screen instead.
 // Micro-component: isolated 4fps render cycle, 0 DOM depth
-const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize, createTradeReceipt, active = true, isMarketClosed: hostIsMarketClosed = false, marketClosedReason: hostMarketClosedReason }: any) => {
+const LiveTradeButtons = React.memo(({ symbol, styles, lotSize, createTradeReceipt, active = true, isMarketClosed: hostIsMarketClosed = false, marketClosedReason: hostMarketClosedReason }: any) => {
   // The live quote that is safe to trade on, refreshed at most about every 16 ms, plus a function
   // that reads the very latest quote at the moment of the tap.
   const {
@@ -665,7 +643,7 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
 // Small legend in the style of TradingView: latest price and daily change in percent. Hidden until
 // there is a live candle and at least two candles.
 // Micro-component: isolated 4fps render cycle, 0 DOM depth
-const LiveTvLegend = React.memo(({ symbol, styles, displayDecimals, candles, active = true }: any) => {
+const LiveTvLegend = React.memo(({ symbol, styles, candles, active = true }: any) => {
   const T = useTheme({ active });
 
   // The newest live candle of this symbol and the live quote (for the daily change).
@@ -789,18 +767,6 @@ const CustomDatePicker = ({ visible, onClose, onSelectDate, bg, text, accent, bo
   );
 };
 
-// Turns a timeframe code into a short label: M5 becomes "5 m", H1 "1 h", D1 "1 d", W1 "1 w", MN "1
-// M" (one month).
-const mapTf = (tf: string) => {
-  if (tf.startsWith('M') && tf !== 'MN') return tf.replace('M', '') + ' m';
-  if (tf.startsWith('H')) return tf.replace('H', '') + ' h';
-  if (tf === 'D1') return '1 d';
-  if (tf === 'W1') return '1 w';
-  if (tf === 'MN') return '1 M';
-
-  return tf;
-};
-
 // Short month names for the time labels under the chart.
 const CHART_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -849,30 +815,6 @@ const formatChartTickLabel = (value: number | string, includeDate: boolean): str
   }
 
   return `${day} ${month} ${hours}:${minutes}`;
-};
-
-/** Format a Unix timestamp into a short time label for the x-axis */
-const formatXLabel = (time: number, tf: string): string => {
-  const d = resolveChartDate(time);
-  if (!d) return '';
-
-  // Daily, weekly and monthly charts show "day/month"; shorter timeframes show "HH:MM".
-  if (['D1', 'W1', 'MN'].includes(tf)) {
-    return `${d.getUTCDate()}/${d.getUTCMonth() + 1}`;
-  }
-
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const mm = String(d.getUTCMinutes()).padStart(2, '0');
-
-  return `${hh}:${mm}`;
-};
-
-// A short text built from the last candle's values. If it is unchanged, the chart does not need to
-// be updated.
-const getLastCandleSignature = (candles: Array<{ time: number; open: number; high: number; low: number; close: number; volume?: number }>) => {
-  const candle = candles[candles.length - 1];
-  if (!candle) return '';
-  return `${candle.time}:${candle.open}:${candle.high}:${candle.low}:${candle.close}:${candle.volume ?? 0}`;
 };
 
 // Turns candles into the data shape that the chosen chart type needs:
@@ -1019,9 +961,6 @@ export function ChartScreen() {
     [chartColors, chartColorScheme, isDark],
   );
 
-  // Safely strip MT4/MT5 suffixes like 'm', '.c', '_std' to resolve flags properly
-  const baseSymbol = useMemo(() => resolveChartSymbolKey(chartSymbol), [chartSymbol]);
-
   // Live quote and symbol details (digits, lot limits...) for the chart symbol.
   const chartLiveQuotes = useMarketData(chartSymbol ? [chartSymbol] : [], isScreenFocused);
   const chartLiveQuote = chartLiveQuotes[chartSymbol];
@@ -1044,9 +983,7 @@ export function ChartScreen() {
     chartMarketSessionPolicy.sessionOpen,
   );
 
-  // Open / closed state of the side menu, the timeframe list, the symbol list and the signal
-  // details.
-  const setSidebarOpen = useUIState((s) => s.setSidebarOpen);
+  // Open / closed state of the timeframe list, the symbol list and the signal details.
   const [tfOpen, setTfOpen] = useState(false);
   const [symbolPickerOpen, setSymbolPickerOpen] = useState(false);
   const [showSignalDetails, setShowSignalDetails] = useState(false);
@@ -1075,7 +1012,6 @@ export function ChartScreen() {
   // chart object, its main series (the price drawing), the markers, the volume bars, and the last
   // values sent, so updates can be small and skipped when nothing changed.
   const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
-  const scrollRef = useRef<ScrollView>(null);
   const chartContainerRef = useRef<any>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<any>(null);
@@ -1087,14 +1023,10 @@ export function ChartScreen() {
     payload: { markers: any[]; tradeHistorySegments: any[]; isDark: boolean };
   } | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<any> | null>(null);
-  const lastVolumePointRef = useRef<{ time: number; value: number } | null>(null);
-  const lastCandleLengthRef = useRef(0);
-  const lastRenderedCandleSignatureRef = useRef('');
   const renderedSeriesSnapshotRef = useRef(EMPTY_CHART_SERIES_SNAPSHOT);
 
-  // Screen state: chart size, open menus, fullscreen mode, the active drawing tool, the calendar,
+  // Screen state: open menus, fullscreen mode, the active drawing tool, the calendar,
   // and counters that force overlays to be redrawn.
-  const [chartLayout, setChartLayout] = useState({ width: 0, height: 0 });
   const chartType = chartVisualType;
   const [showChartTypeMenu, setShowChartTypeMenu] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
@@ -1823,14 +1755,10 @@ export function ChartScreen() {
         : { top: 0.05, bottom: 0.05 },
     });
 
-    lastVolumePointRef.current = null;
-
     // Forget what was sent before, so the data effect below sends the full data to the new series.
     // Force data sync to reload
     dataSignatureRef.current = '';
     renderedSeriesSnapshotRef.current = EMPTY_CHART_SERIES_SNAPSHOT;
-    lastCandleLengthRef.current = 0;
-    lastRenderedCandleSignatureRef.current = '';
 
     // Force overlay effects (price lines + markers) to re-run with the new series
     setOverlayRevision((prev) => prev + 1);
@@ -1867,14 +1795,8 @@ export function ChartScreen() {
             }),
           );
           volumeSeries.setData(volData as any);
-          const lastVolPoint = volData[volData.length - 1];
-          lastVolumePointRef.current =
-            lastVolPoint && typeof lastVolPoint.value === 'number'
-              ? { time: lastVolPoint.time, value: lastVolPoint.value }
-              : null;
         } else {
           volumeSeries.setData([] as any);
-          lastVolumePointRef.current = null;
         }
       } catch (_volToggleErr) { }
     }
@@ -2142,14 +2064,8 @@ export function ChartScreen() {
             );
 
             volumeSeriesRef.current.setData(volData as any);
-            const lastVolPoint = volData[volData.length - 1];
-            lastVolumePointRef.current =
-              lastVolPoint && typeof lastVolPoint.value === 'number'
-                ? { time: lastVolPoint.time, value: lastVolPoint.value }
-                : null;
           } else {
             volumeSeriesRef.current.setData([] as any);
-            lastVolumePointRef.current = null;
           }
         }
       } else {
@@ -2181,10 +2097,6 @@ export function ChartScreen() {
           );
 
           volumeSeriesRef.current.update(volumePoint as any);
-          lastVolumePointRef.current =
-            typeof volumePoint.value === 'number'
-              ? { time: volumePoint.time, value: volumePoint.value }
-              : null;
         }
       }
 
@@ -2218,8 +2130,6 @@ export function ChartScreen() {
       // Remember what was sent, so the next run can compare.
       dataSignatureRef.current = sig;
       renderedSeriesSnapshotRef.current = nextSnapshot;
-      lastCandleLengthRef.current = safeCandles.length;
-      lastRenderedCandleSignatureRef.current = getLastCandleSignature(safeCandles);
     } catch (e) {
       // Chart might be disposed.
     }
@@ -2443,7 +2353,7 @@ export function ChartScreen() {
               const seriesApi = seriesRef.current;
               if (!chartApi || !seriesApi) return;
               const timeScale = chartApi.timeScale();
-              const { markers: drawArrows, tradeHistorySegments: drawSegments, isDark: darkBg } = holder.payload;
+              const { markers: drawArrows, tradeHistorySegments: drawSegments } = holder.payload;
               if (drawSegments.length === 0 && drawArrows.length === 0) return;
 
               target.useBitmapCoordinateSpace((scope: any) => {
@@ -2582,15 +2492,8 @@ export function ChartScreen() {
     }
   }, [isDark, overlayPayloadSignature, overlayRevision, overlaySyncRevision]);
 
-  const CHART_HEIGHT = chartLayout.height;
-
-  // The chart area got a new size: remember it and resize the chart.
+  // The chart area got a new size: resize the chart.
   const handleLayout = (e: LayoutChangeEvent) => {
-    setChartLayout({
-      width: e.nativeEvent.layout.width,
-      height: e.nativeEvent.layout.height,
-    });
-
     if (chartRef.current && chartContainerRef.current) {
       chartRef.current.applyOptions(getSafeChartDimensions(e.nativeEvent.layout.width - 4, e.nativeEvent.layout.height - 8));
     }
@@ -2607,35 +2510,10 @@ export function ChartScreen() {
     }
   }, [isChartExpanded]);
 
-  // Header details of the symbol: name without slashes, flags, full name, group (FOREX, METAL...)
-  // and logo.
+  // Header details of the symbol: name without slashes, full name, and group (FOREX, METAL...).
   const displaySymbol = chartSymbol.replace(/\//g, '');
-  const symbolFlags = SYMBOL_FLAGS[baseSymbol] ?? null;
   const symbolName = resolveChartSymbolFullName(chartSymbol);
   const symbolCategory = resolveChartSymbolCategory(chartSymbol);
-  const symbolLogo = SYMBOL_LOGOS[baseSymbol] ?? null;
-
-  // Three evenly spaced time labels taken from the candles, with their position in percent.
-  // Dynamic X-axis labels from actual candle timestamps
-  const xAxisLabels = useMemo(() => {
-    if (chartCandles.length === 0) return [];
-    const labelCount = 3;
-    const labels: { text: string; position: `${number}%` }[] = [];
-
-    // Take candles at 1/4, 2/4 and 3/4 of the list and turn their times into labels.
-    for (let i = 0; i < labelCount; i++) {
-      const idx = Math.floor((chartCandles.length / (labelCount + 1)) * (i + 1));
-      const candle = chartCandles[Math.min(idx, chartCandles.length - 1)];
-      if (candle && candle.time) {
-        labels.push({
-          text: formatXLabel(candle.time, chartTimeframe),
-          position: `${Math.round(((idx + 0.5) / chartCandles.length) * 100)}%`,
-        });
-      }
-    }
-
-    return labels;
-  }, [chartCandles, chartTimeframe]);
 
   return (
     // The page. In fullscreen mode the header is hidden.

@@ -62,10 +62,6 @@ export const getActiveApiBaseUrl = () => {
 export const buildActiveApiUrl = (endpoint: string) =>
   buildApiUrl(endpoint, getActiveApiBaseUrl());
 
-// Checks whether a credential string uses the `rtx5_` API-key prefix
-export const isApiKeyCredential = (token: string | undefined | null): boolean =>
-  typeof token === 'string' && token.startsWith('rtx5_');
-
 /**
  * Decode the broker_id claim from a JWT without any external dependency.
  * Returns null if the token is missing, malformed, or has no broker claim.

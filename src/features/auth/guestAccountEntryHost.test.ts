@@ -45,7 +45,7 @@ function mountHost() {
   const navigations: unknown[] = [];
   const preferences = {
     brokerId: '', isLoggedIn: false, chartSymbol: 'EURUSD', quoteSymbols: [] as string[],
-    setChartSymbol() {}, setQuoteSymbols() {}, setHasSetInitialSymbols() {},
+    setChartSymbol() { }, setQuoteSymbols() { }, setHasSetInitialSymbols() { },
   };
 
   const nextHook = () => hooks[hookIndex++] ?? (hooks[hookIndex - 1] = {});
@@ -96,7 +96,7 @@ function mountHost() {
   const releasedLaunchCovers: string[] = [];
   const modules: Record<string, unknown> = {
     react: { ...react, default: react },
-    'react-native': { Modal: 'Modal', View: 'View', Keyboard: { dismiss() {} } },
+    'react-native': { Modal: 'Modal', View: 'View', Keyboard: { dismiss() { } } },
     'react-native-safe-area-context': { SafeAreaProvider: 'SafeAreaProvider' },
     'expo-router': { usePathname: () => pathname, router: { dismissTo: (value: unknown) => navigations.push(value), replace: (value: unknown) => navigations.push(value) } },
     '../../query/broker': { useBrokerDirectory: () => ({ data: directory }) },
@@ -113,16 +113,18 @@ function mountHost() {
       isDemoRegistrationEnabled: (config: any) => config?.demo_registration_enabled === true,
     },
     '../../services/brokerSessionCoordinator': {
-      cancelBrokerSessionCommitAuthorization() {},
+      cancelBrokerSessionCommitAuthorization() { },
       authorizeBrokerSessionCommit: unexpectedAuthentication,
       commitBrokerSession: unexpectedAuthentication,
       logoutBrokerSession: () => assert.fail('guest entry must not log out an account'),
     },
     '../../state/brokerSessionStorage': { clearLegacyAuthSessionCredentials: async () => undefined },
-    '../../services/selectGuestBroker': { selectGuestBroker: async (row: Broker) => {
-      selections.push(row);
-      return publicContext.setPublicBrokerContext(row);
-    } },
+    '../../services/selectGuestBroker': {
+      selectGuestBroker: async (row: Broker) => {
+        selections.push(row);
+        return publicContext.setPublicBrokerContext(row);
+      }
+    },
     '../../api/broker': { switchTcpBroker: async () => undefined },
     '../../services/bootstrapApp': {},
     '../../services/tradingAccess': {},
@@ -130,6 +132,18 @@ function mountHost() {
     '../../domain/marketSymbols': {},
     '../../domain/symbols': {},
     './DemoAccountScreen': { DemoAccountScreen: 'DemoAccountScreen' },
+    './InvestorReadOnlyLoginModal': {
+      InvestorReadOnlyLoginModal: 'InvestorReadOnlyLoginModal',
+      useInvestorReadOnlyLoginConfirm: () => ({
+        prompt: null,
+        isOpen: false,
+        confirm: async () => 'confirm',
+        cancel: () => undefined,
+        handleDismiss: () => undefined,
+        handleUseMasterPassword: () => undefined,
+        handleConfirmReadOnly: () => undefined,
+      }),
+    },
 
     // The pre-built launch covers are siblings of the dialog, never a second dialog.
     './DemoAccountLaunchCover': { DemoAccountLaunchCover: 'DemoAccountLaunchCover' },
@@ -163,7 +177,7 @@ function mountHost() {
     './demoAccountPolicy': { resolveDemoAccountPolicy },
     './demoBrokerOptions': { getDemoBrokerOptions },
     './startupGuestBroker': { resolveStartupGuestBroker },
-    '../settings/brokersLaunchController': { hideBrokersLaunch() {} },
+    '../settings/brokersLaunchController': { hideBrokersLaunch() { } },
     '../../ui/components/ActionSheet': { ActionSheet: 'ActionSheet' },
   };
 

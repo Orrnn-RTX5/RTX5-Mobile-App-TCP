@@ -49,11 +49,11 @@ import { Platform } from 'react-native';
 import { scheduleIdleWork } from './startupScheduler';
 import { shouldConserveDeviceMemory } from './devicePerformanceTier';
 
-// Delay before warming the first Settings destination module (0ms -> next idle slot).
-const SETTINGS_ROUTE_MODULE_WARMUP_INITIAL_DELAY_MS = 0;
+// Delay before warming the first Settings destination module (after Settings settles on Android).
+const SETTINGS_ROUTE_MODULE_WARMUP_INITIAL_DELAY_MS = Platform.OS === 'android' ? 280 : 0;
 
-// Delay between warming consecutive Settings destination modules (12ms).
-const SETTINGS_ROUTE_MODULE_WARMUP_BATCH_DELAY_MS = 12;
+// Delay between warming consecutive Settings destination modules (gentle idle spacing on Android).
+const SETTINGS_ROUTE_MODULE_WARMUP_BATCH_DELAY_MS = Platform.OS === 'android' ? 60 : 12;
 
 // Maximum idle timeout for the first warmup step (350ms).
 const SETTINGS_ROUTE_MODULE_WARMUP_INITIAL_TIMEOUT_MS = 350;
@@ -61,15 +61,21 @@ const SETTINGS_ROUTE_MODULE_WARMUP_INITIAL_TIMEOUT_MS = 350;
 // Maximum idle timeout for each subsequent warmup step (500ms).
 const SETTINGS_ROUTE_MODULE_WARMUP_BATCH_TIMEOUT_MS = 500;
 
-// Ordered list of Settings sub-route modules to preload into `DeferredRouteMount`'s cache.
+// Ordered list of Settings sub-route modules to preload into `DeferredRouteMount`'s cache
+// once the user opens the Settings tab so every Settings option opens with 0ms module-load lag.
 const SETTINGS_ROUTE_MODULE_LOADERS = [
   { key: ACCOUNTS_ROUTE_MODULE_CACHE_KEY, load: loadAccountsScreenRoute },
   { key: BROKERS_ROUTE_MODULE_CACHE_KEY, load: loadBrokersScreenRoute },
   { key: BROKER_DETAIL_ROUTE_MODULE_CACHE_KEY, load: loadBrokerDetailScreenRoute },
   { key: 'settings/economic-calendar', load: () => import('../features/settings/EconomicCalendarScreen').then((module) => module.EconomicCalendarScreen) },
   { key: 'settings/interface', load: () => import('../features/settings/InterfaceScreen').then((module) => module.InterfaceScreen) },
+  { key: 'news', load: () => import('../features/news/NewsScreen').then((module) => module.NewsScreen) },
   { key: JOURNAL_ROUTE_CACHE_KEY, load: loadJournalScreenRoute },
+  { key: 'settings/memory-performance', load: () => import('../features/settings/MemoryPerformanceScreen').then((module) => module.MemoryPerformanceScreen) },
   { key: 'settings/help', load: () => import('../features/settings/HelpScreen').then((module) => module.HelpScreen) },
+  { key: 'settings/about', load: () => import('../features/settings/AboutScreen').then((module) => module.AboutScreen) },
+  { key: 'settings/contact-developer', load: () => import('../features/settings/BugReportScreen').then((module) => module.BugReportScreen as any) },
+  { key: 'settings/user-guide', load: () => import('../features/settings/UserGuideScreen').then((module) => module.UserGuideScreen) },
 ] as const;
 
 // Module-level guard ensuring the Settings route warmup sequence runs only once.
@@ -83,6 +89,8 @@ const SETTINGS_SINGLE_DESTINATION_LOADERS: Readonly<Record<string, () => Promise
   '/settings/memory-performance': () => import('../features/settings/MemoryPerformanceScreen'),
   '/settings/help': () => import('../features/settings/HelpScreen'),
   '/settings/about': () => import('../features/settings/AboutScreen'),
+  '/settings/user-guide': () => import('../features/settings/UserGuideScreen'),
+  '/settings/account-deletion': () => import('../features/settings/AboutScreen'),
   '/settings/contact-developer': () => Promise.all([
     import('../features/settings/AboutScreen'),
     import('../features/settings/BugReportScreen'),
@@ -114,12 +122,24 @@ export function warmSettingsDestinationModule(routePath: string): void {
 }
 
 let settingsRouteWarmupStarted = false;
+let settingsWarmupPauseUntilMs = 0;
 
-// Starts idle-sliced preloading of all Settings sub-route modules and returns a cancel function.
+/**
+ * Temporarily yields background idle Settings module warming while a native Stack
+ * push animation is in flight so speculative `import()` slices never steal frames.
+ */
+export function pauseSettingsRouteWarmupForTransition(durationMs = 360): void {
+  const nextUntil = Date.now() + Math.max(0, durationMs);
+  if (nextUntil > settingsWarmupPauseUntilMs) {
+    settingsWarmupPauseUntilMs = nextUntil;
+  }
+}
+
+// Starts idle-sliced preloading of all Settings sub-route modules (strictly off cold start —
+// invoked only after the user opens Settings) and returns a cancel function. Low-RAM conserving
+// devices stay protected and continue loading screens strictly on demand.
 export function warmSettingsRouteModules() {
-  // On Android, skip speculative idle route-module warmups so Metro `inlineRequires`
-  // loads unvisited Settings screens on demand instead of pinning ~8-15 MB in Hermes heap.
-  if (Platform.OS === 'android' || settingsRouteWarmupStarted || shouldConserveDeviceMemory()) {
+  if (settingsRouteWarmupStarted || shouldConserveDeviceMemory()) {
     return () => {};
   }
 
@@ -131,6 +151,16 @@ export function warmSettingsRouteModules() {
   // Loads one module per idle slice, then schedules the next slice until all modules are warm.
   const warmNextModule = () => {
     if (cancelled || shouldConserveDeviceMemory()) {
+      return;
+    }
+
+    const pauseRemainingMs = settingsWarmupPauseUntilMs - Date.now();
+    if (pauseRemainingMs > 0) {
+      const cancelDeferred = scheduleIdleWork(warmNextModule, {
+        delayMs: pauseRemainingMs + 20,
+        timeoutMs: pauseRemainingMs + SETTINGS_ROUTE_MODULE_WARMUP_BATCH_TIMEOUT_MS,
+      });
+      cancelScheduledWork.push(cancelDeferred);
       return;
     }
 

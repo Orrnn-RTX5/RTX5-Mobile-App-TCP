@@ -44,9 +44,6 @@ const SENSITIVE_OTA_ROUTE_PATTERNS: readonly RegExp[] = [
 
 let activeRoutePathname: string | null = null;
 let chartGestureActive = false;
-let chartInlineInputActive = false;
-let guestAuthModalActive = false;
-let customTradeWorkDepth = 0;
 
 const safetyListeners = new Set<() => void>();
 
@@ -87,57 +84,10 @@ export const setOtaActiveRoutePathname = (pathname: string | null): void => {
   notifyOtaSafetyGateChanged();
 };
 
-export const getOtaActiveRoutePathname = (): string | null => activeRoutePathname;
-
 export const setOtaChartGestureActive = (active: boolean): void => {
   const next = active === true;
   if (chartGestureActive === next) return;
   chartGestureActive = next;
-  notifyOtaSafetyGateChanged();
-};
-
-export const isOtaChartGestureActive = (): boolean => chartGestureActive;
-
-export const setOtaChartInlineInputActive = (active: boolean): void => {
-  const next = active === true;
-  if (chartInlineInputActive === next) return;
-  chartInlineInputActive = next;
-  notifyOtaSafetyGateChanged();
-};
-
-export const setOtaGuestAuthModalActive = (active: boolean): void => {
-  const next = active === true;
-  if (guestAuthModalActive === next) return;
-  guestAuthModalActive = next;
-  notifyOtaSafetyGateChanged();
-};
-
-/**
- * Optional scoped guard for any order-submit / pending-order / auth async flow
- * to mark in-flight critical work explicitly. Returns an idempotent release function.
- */
-export const beginOtaCriticalWork = (): (() => void) => {
-  customTradeWorkDepth += 1;
-  notifyOtaSafetyGateChanged();
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    customTradeWorkDepth = Math.max(0, customTradeWorkDepth - 1);
-    notifyOtaSafetyGateChanged();
-  };
-};
-
-export type OtaSafetyGateTestOverrides = Readonly<{
-  inFlightTradingOrAuth?: boolean;
-  deferPrompt?: boolean;
-}> | null;
-
-let testOverrides: OtaSafetyGateTestOverrides = null;
-
-/** Test-only override hook for deterministic OTA safety gate unit tests. */
-export const __setOtaSafetyGateOverridesForTests = (overrides: OtaSafetyGateTestOverrides): void => {
-  testOverrides = overrides;
   notifyOtaSafetyGateChanged();
 };
 
@@ -160,11 +110,6 @@ const safeProbe = (probe: () => boolean): boolean => {
  * session transition is currently in flight.
  */
 export const hasInFlightTradingOrAuthWork = (): boolean => {
-  if (testOverrides && typeof testOverrides.inFlightTradingOrAuth === 'boolean') {
-    return testOverrides.inFlightTradingOrAuth;
-  }
-  if (customTradeWorkDepth > 0) return true;
-
   // 1. Protected positions mutation barrier (modify / close / reconcile).
   if (
     safeProbe(() => {
@@ -251,11 +196,8 @@ export const hasInFlightTradingOrAuthWork = (): boolean => {
  * chart/scroll touch gestures.
  */
 export const shouldDeferOtaPrompt = (): boolean => {
-  if (testOverrides && typeof testOverrides.deferPrompt === 'boolean') {
-    return testOverrides.deferPrompt;
-  }
   if (hasInFlightTradingOrAuthWork()) return true;
-  if (chartGestureActive || chartInlineInputActive || guestAuthModalActive) return true;
+  if (chartGestureActive) return true;
   if (isSensitiveOtaRoute(activeRoutePathname)) return true;
 
   // Active iOS scroll pause (user actively dragging/gliding a list or chart).

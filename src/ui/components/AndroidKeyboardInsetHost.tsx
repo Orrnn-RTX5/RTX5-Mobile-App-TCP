@@ -915,9 +915,20 @@ function AndroidKeyboardInsetHostIos({ children }: PropsWithChildren) {
 
     const showSub = Keyboard.addListener('keyboardWillShow', (event) => {
       // If an unrelated input opened the keyboard while the Chart footer lot
-      // editor is inactive, guarantee Chart footer translate mode stays off.
+      // editor is inactive, skip UI-thread Reanimated timing work and live-tick
+      // pauses so non-Chart iOS keyboard opens under thermal throttling or Low
+      // Power Mode add zero main-thread/UI-thread work (`RTX5-MOBILE-3C`).
       if (chartFooterLotEditorActive.value === 0) {
-        chartFooterLotTranslateMode.value = 0;
+        if (chartFooterLotTranslateMode.value !== 0) {
+          chartFooterLotTranslateMode.value = 0;
+        }
+        if (iosTargetHeightRef.current !== 0 || keyboardHeight.value !== 0) {
+          iosTargetHeightRef.current = 0;
+          cancelAnimation(keyboardHeight);
+          keyboardHeight.value = 0;
+        }
+        iosKeyboardShowingRef.current = false;
+        return;
       }
       iosKeyboardShowingRef.current = true;
       const nextHeight = measureVisibleHeight(event?.endCoordinates);
@@ -929,6 +940,13 @@ function AndroidKeyboardInsetHostIos({ children }: PropsWithChildren) {
       // Track mid-open height adjustments too (iPhone 15/16 Pro & iOS 18/26 often emit
       // keyboardWillShow followed by keyboardWillChangeFrame once InputAccessoryView or
       // QuickType bar attaches, before keyboardDidShow settles).
+      if (
+        chartFooterLotEditorActive.value === 0 &&
+        chartFooterLotTranslateMode.value === 0 &&
+        iosTargetHeightRef.current === 0
+      ) {
+        return;
+      }
       if (!iosKeyboardOpenRef.current && !iosKeyboardShowingRef.current) {
         return;
       }
@@ -943,6 +961,13 @@ function AndroidKeyboardInsetHostIos({ children }: PropsWithChildren) {
     const didShowSub = Keyboard.addListener('keyboardDidShow', (event) => {
       iosKeyboardOpenRef.current = true;
       iosKeyboardShowingRef.current = false;
+      if (
+        chartFooterLotEditorActive.value === 0 &&
+        chartFooterLotTranslateMode.value === 0 &&
+        iosTargetHeightRef.current === 0
+      ) {
+        return;
+      }
       const settledHeight = measureVisibleHeight(event?.endCoordinates);
       if (Math.abs(settledHeight - iosTargetHeightRef.current) >= 1) {
         iosTargetHeightRef.current = settledHeight;
@@ -958,6 +983,13 @@ function AndroidKeyboardInsetHostIos({ children }: PropsWithChildren) {
 
     const hideSub = Keyboard.addListener('keyboardWillHide', (event) => {
       iosKeyboardShowingRef.current = false;
+      if (
+        chartFooterLotTranslateMode.value === 0 &&
+        iosTargetHeightRef.current === 0 &&
+        keyboardHeight.value === 0
+      ) {
+        return;
+      }
       pauseAndroidKeyboardGlideLiveWork(ANDROID_KEYBOARD_GLIDE_LIVE_PAUSE_MS);
       animateIosKeyboardHeight(0, event);
     });
@@ -965,6 +997,13 @@ function AndroidKeyboardInsetHostIos({ children }: PropsWithChildren) {
     const didHideSub = Keyboard.addListener('keyboardDidHide', () => {
       iosKeyboardOpenRef.current = false;
       iosKeyboardShowingRef.current = false;
+      if (
+        chartFooterLotTranslateMode.value === 0 &&
+        iosTargetHeightRef.current === 0 &&
+        keyboardHeight.value === 0
+      ) {
+        return;
+      }
       iosTargetHeightRef.current = 0;
       cancelAnimation(keyboardHeight);
       keyboardHeight.value = 0;

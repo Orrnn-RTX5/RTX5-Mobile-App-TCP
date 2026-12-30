@@ -54,7 +54,9 @@ import React, {
 } from 'react';
 import {
   AccessibilityInfo,
+  Animated,
   BackHandler,
+  Easing,
   Platform,
   ScrollView,
   StyleSheet,
@@ -87,6 +89,7 @@ import {
   subscribeDeviceMemoryConservation,
 } from '../../utils/devicePerformanceTier';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
+import { isAndroidWorkletsTeardownSafe } from '../../utils/workletsTeardownSafety';
 
 export type QuotesSymbolActionSheetIconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -594,12 +597,467 @@ const buildLiquidGlassTheme = (isDark: boolean): LiquidGlassThemeSpec => {
   };
 };
 
+/**
+ * Zero-worklet RN Animated Quotes symbol sheet for legacy Android binaries
+ * (`build < 103`, where `react-native-worklets@0.13.0` can SIGSEGV/SIGBUS inside
+ * `RetainingSerializableStore::~RetainingSerializableStore` during ART GC / teardown:
+ * `RTX5-MOBILE-B` / `RTX5-MOBILE-35`). Allocates zero Reanimated worklets on Frame 0.
+ */
+function QuotesSymbolActionSheetLegacyAndroidHost() {
+  const current = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const config = current.config;
+
+  const deferredThemeMode = useDeferredThemeMode(140);
+  const themeMode = useThemeModeState(
+    useCallback(
+      (state) => (current.visible ? state.themeMode : deferredThemeMode),
+      [current.visible, deferredThemeMode],
+    ),
+  );
+
+  const isDark = themeMode === 'dark';
+  const glass = useMemo(() => buildLiquidGlassTheme(isDark), [isDark]);
+
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
+  const isClosingRef = useRef(false);
+  const openedRevisionRef = useRef(-1);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasWrittenHiddenRef = useRef(true);
+
+  const hostOpacityRef = useRef<Animated.Value | null>(null);
+  if (hostOpacityRef.current === null) hostOpacityRef.current = new Animated.Value(0);
+  const hostOpacity = hostOpacityRef.current;
+
+  const backdropOpacityRef = useRef<Animated.Value | null>(null);
+  if (backdropOpacityRef.current === null) backdropOpacityRef.current = new Animated.Value(0);
+  const backdropOpacity = backdropOpacityRef.current;
+
+  const sheetTranslateYRef = useRef<Animated.Value | null>(null);
+  if (sheetTranslateYRef.current === null) sheetTranslateYRef.current = new Animated.Value(windowHeight);
+  const sheetTranslateY = sheetTranslateYRef.current;
+
+  const actionCount = config?.actions.length ?? 0;
+  const hasTitle = Boolean(config?.title?.trim());
+  const bottomInset = Math.max(insets.bottom, 14);
+  const estimatedMainCardHeight = QUOTES_SHEET_HANDLE_HEIGHT
+    + (hasTitle ? QUOTES_SHEET_TITLE_HEIGHT : 0)
+    + actionCount * QUOTES_SHEET_ROW_HEIGHT
+    + 12;
+
+  const maxMainCardHeight = Math.max(
+    180,
+    windowHeight - bottomInset - Math.max(insets.top, 24) - 24,
+  );
+  const needsScroll = estimatedMainCardHeight > maxMainCardHeight;
+
+  const entryTranslateY = Math.min(
+    windowHeight * 0.86,
+    Math.min(estimatedMainCardHeight, maxMainCardHeight) + bottomInset + 28,
+  );
+  const entryTranslateYRef = useRef(entryTranslateY);
+  entryTranslateYRef.current = entryTranslateY;
+  const reduceMotionRef = useRef(reduceMotion);
+  reduceMotionRef.current = reduceMotion;
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const writeHiddenValues = useCallback((entryY: number) => {
+    hostOpacity.stopAnimation();
+    backdropOpacity.stopAnimation();
+    sheetTranslateY.stopAnimation();
+    hostOpacity.setValue(0);
+    backdropOpacity.setValue(0);
+    sheetTranslateY.setValue(entryY);
+  }, [backdropOpacity, hostOpacity, sheetTranslateY]);
+
+  useEffect(() => {
+    let mounted = true;
+    void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
+      if (mounted) setReduceMotion(enabled);
+    });
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
+    return () => {
+      mounted = false;
+      subscription.remove();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!current.visible || !config) {
+      clearCloseTimer();
+      openedRevisionRef.current = -1;
+      isClosingRef.current = false;
+      setIsClosing(false);
+      if (!hasWrittenHiddenRef.current) {
+        hasWrittenHiddenRef.current = true;
+        writeHiddenValues(entryTranslateYRef.current);
+      }
+      return;
+    }
+
+    if (openedRevisionRef.current === current.revision) {
+      return;
+    }
+
+    clearCloseTimer();
+    openedRevisionRef.current = current.revision;
+    isClosingRef.current = false;
+    setIsClosing(false);
+    hasWrittenHiddenRef.current = false;
+
+    hostOpacity.stopAnimation();
+    backdropOpacity.stopAnimation();
+    sheetTranslateY.stopAnimation();
+    hostOpacity.setValue(1);
+
+    if (reduceMotionRef.current) {
+      backdropOpacity.setValue(1);
+      sheetTranslateY.setValue(0);
+      return;
+    }
+
+    backdropOpacity.setValue(0);
+    sheetTranslateY.setValue(entryTranslateYRef.current);
+    Animated.parallel([
+      Animated.timing(backdropOpacity, {
+        toValue: 1,
+        duration: QUOTES_SHEET_OPEN_BACKDROP_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(sheetTranslateY, {
+        toValue: 0,
+        duration: QUOTES_SHEET_OPEN_SURFACE_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [
+    backdropOpacity,
+    clearCloseTimer,
+    config,
+    current.revision,
+    current.visible,
+    hostOpacity,
+    sheetTranslateY,
+    writeHiddenValues,
+  ]);
+
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    const isVisibleNow = getSnapshot().visible;
+    if (phase === 'suspend') {
+      clearCloseTimer();
+      openedRevisionRef.current = -1;
+      if (!isVisibleNow && !isClosingRef.current && hasWrittenHiddenRef.current) {
+        return;
+      }
+      isClosingRef.current = false;
+      setIsClosing(false);
+      hasWrittenHiddenRef.current = true;
+      writeHiddenValues(entryTranslateYRef.current);
+      if (isVisibleNow) {
+        hideQuotesSymbolActionSheet();
+      }
+      return;
+    }
+
+    if (!isVisibleNow) {
+      if (!isClosingRef.current && hasWrittenHiddenRef.current) {
+        return;
+      }
+      isClosingRef.current = false;
+      setIsClosing(false);
+      hasWrittenHiddenRef.current = true;
+      writeHiddenValues(entryTranslateYRef.current);
+    }
+  }), [clearCloseTimer, writeHiddenValues]);
+
+  useEffect(() => clearCloseTimer, [clearCloseTimer]);
+
+  const finishAnimatedClose = useCallback(() => {
+    if (!current.visible || isClosingRef.current) {
+      return;
+    }
+
+    const revision = current.revision;
+    isClosingRef.current = true;
+    setIsClosing(true);
+    clearCloseTimer();
+
+    if (reduceMotionRef.current) {
+      hasWrittenHiddenRef.current = true;
+      writeHiddenValues(entryTranslateYRef.current);
+      commitHidden(revision);
+      return;
+    }
+
+    backdropOpacity.stopAnimation();
+    sheetTranslateY.stopAnimation();
+    Animated.parallel([
+      Animated.timing(backdropOpacity, {
+        toValue: 0,
+        duration: QUOTES_SHEET_CLOSE_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(sheetTranslateY, {
+        toValue: entryTranslateYRef.current,
+        duration: QUOTES_SHEET_CLOSE_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      hasWrittenHiddenRef.current = true;
+      writeHiddenValues(entryTranslateYRef.current);
+      commitHidden(revision);
+    }, QUOTES_SHEET_CLOSE_MS);
+  }, [backdropOpacity, clearCloseTimer, current.revision, current.visible, sheetTranslateY, writeHiddenValues]);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!getSnapshot().visible) {
+        return false;
+      }
+      finishAnimatedClose();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [finishAnimatedClose]);
+
+  const runAction = useCallback((action: QuotesSymbolActionSheetAction) => {
+    if (action.disabled || action.selected || !current.visible) {
+      return;
+    }
+
+    const revision = current.revision;
+    clearCloseTimer();
+    hasWrittenHiddenRef.current = true;
+    writeHiddenValues(entryTranslateYRef.current);
+
+    try {
+      action.onPress?.();
+    } finally {
+      commitHidden(revision);
+    }
+  }, [clearCloseTimer, current.revision, current.visible, writeHiddenValues]);
+
+  const cardOuterStyle = {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: glass.outerContactBorderColor,
+  };
+
+  const renderActionRows = () => {
+    if (!config) return null;
+    return config.actions.map((action, index) => {
+      const disabled = action.disabled === true || action.selected === true;
+      const showDivider = hasTitle || index > 0;
+      const inkColor = disabled
+        ? glass.disabledColor
+        : action.danger
+          ? glass.dangerColor
+          : glass.rowTextColor;
+      const iconColor = disabled
+        ? glass.disabledColor
+        : action.danger
+          ? glass.dangerColor
+          : glass.rowIconColor;
+
+      return (
+        <React.Fragment key={`${config.visualKey}:${action.label}:${index}`}>
+          {showDivider ? (
+            <View
+              pointerEvents="none"
+              style={[localStyles.divider, { backgroundColor: glass.dividerColor }]}
+            />
+          ) : null}
+
+          <FastPressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled, selected: action.selected === true }}
+            activateOnPressIn={action.activateOnPressIn === true && !disabled && !needsScroll}
+            disabled={disabled}
+            latencyLabel={`quotes.symbolSheet.${action.label}`}
+            onPress={() => runAction(action)}
+            style={({ pressed }) => [
+              localStyles.actionRow,
+              pressed && !disabled && {
+                backgroundColor: glass.pressedPillColor,
+                borderColor: glass.pressedPillBorderColor,
+              },
+            ]}
+          >
+            {action.icon ? (
+              <View style={localStyles.actionIconSlot}>
+                <Ionicons name={action.icon} size={21} color={iconColor} />
+              </View>
+            ) : null}
+
+            <Text
+              numberOfLines={1}
+              style={[localStyles.actionLabel, { color: inkColor }]}
+            >
+              {action.label}
+            </Text>
+
+            {action.selected ? (
+              <Ionicons
+                name="checkmark"
+                size={18}
+                color={glass.selectedCheckColor}
+                style={localStyles.selectedCheckIcon}
+              />
+            ) : null}
+          </FastPressable>
+        </React.Fragment>
+      );
+    });
+  };
+
+  const isInteractive = current.visible && !isClosing;
+
+  return (
+    <View
+      pointerEvents={isInteractive ? 'box-none' : 'none'}
+      accessibilityElementsHidden={!isInteractive}
+      accessibilityViewIsModal={isInteractive}
+      importantForAccessibility={isInteractive ? 'auto' : 'no-hide-descendants'}
+      style={[localStyles.host, current.visible ? null : localStyles.hiddenHost]}
+      testID="quotes-symbol-action-sheet-host"
+    >
+      <Animated.View
+        pointerEvents={isInteractive ? 'box-none' : 'none'}
+        style={[localStyles.animatedHost, { opacity: hostOpacity }]}
+      >
+        <Animated.View
+          pointerEvents={isInteractive ? 'auto' : 'none'}
+          style={[StyleSheet.absoluteFillObject, { opacity: backdropOpacity }]}
+        >
+          <FastPressable
+            accessibilityLabel="Close symbol actions"
+            activateOnPressIn
+            latencyLabel="quotes.symbolSheet.backdrop.close"
+            onPress={finishAnimatedClose}
+            style={[StyleSheet.absoluteFillObject, { backgroundColor: glass.backdropColor }]}
+          />
+        </Animated.View>
+
+        <Animated.View
+          pointerEvents={isInteractive ? 'box-none' : 'none'}
+          style={[
+            localStyles.sheetPosition,
+            {
+              paddingBottom: bottomInset,
+              paddingLeft: Math.max(16, insets.left + 8),
+              paddingRight: Math.max(16, insets.right + 8),
+              transform: [{ translateY: sheetTranslateY }],
+            },
+          ]}
+        >
+          {config ? (
+            <View style={localStyles.floatingStack} pointerEvents="box-none">
+              <View
+                style={[localStyles.mainCardOuter, cardOuterStyle]}
+                testID="quotes-symbol-action-sheet-card"
+              >
+                <LinearGradient
+                  colors={glass.rimGradient}
+                  locations={[0, 0.34, 0.68, 1]}
+                  start={{ x: 0.04, y: 0 }}
+                  end={{ x: 0.96, y: 1 }}
+                  style={localStyles.liquidRimFrame}
+                  testID="quotes-symbol-action-sheet-liquid-rim"
+                >
+                  <View
+                    style={[
+                      localStyles.mainCardSurface,
+                      {
+                        borderColor: glass.innerBevelBorderColor,
+                        maxHeight: maxMainCardHeight,
+                      },
+                    ]}
+                  >
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        localStyles.mainBlurLayer,
+                        { backgroundColor: glass.androidFrostedSurfaceBg },
+                      ]}
+                      testID="quotes-symbol-action-sheet-android-frosted-surface"
+                    />
+                    <View collapsable={false}>
+                      <View style={localStyles.handleWrap} pointerEvents="none">
+                        <View
+                          style={[localStyles.handlePill, { backgroundColor: glass.handleColor }]}
+                          testID="quotes-symbol-action-sheet-handle"
+                        />
+                      </View>
+                      {hasTitle ? (
+                        <View style={localStyles.titleWrap}>
+                          <Text
+                            numberOfLines={1}
+                            ellipsizeMode="tail"
+                            style={[localStyles.titleText, { color: glass.titleColor }]}
+                          >
+                            {config.title}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    {needsScroll ? (
+                      <ScrollView
+                        bounces={false}
+                        showsVerticalScrollIndicator={false}
+                        keyboardShouldPersistTaps="always"
+                        canCancelContentTouches={false}
+                        contentInsetAdjustmentBehavior="never"
+                        automaticallyAdjustContentInsets={false}
+                        removeClippedSubviews={false}
+                        style={localStyles.actionsScroll}
+                        contentContainerStyle={localStyles.actionsContent}
+                      >
+                        {renderActionRows()}
+                      </ScrollView>
+                    ) : (
+                      <View style={localStyles.actionsContent}>
+                        {renderActionRows()}
+                      </View>
+                    )}
+                  </View>
+                </LinearGradient>
+              </View>
+            </View>
+          ) : null}
+        </Animated.View>
+      </Animated.View>
+    </View>
+  );
+}
+
 // The component that draws the Quotes-only Liquid Glass action sheet.
 /**
  * Quotes owns this host end-to-end. It deliberately bypasses the shared UI
  * store, shared sheet component, and retained-host visual controller.
  */
 export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheetHost() {
+  if (Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe()) {
+    return <QuotesSymbolActionSheetLegacyAndroidHost />;
+  }
+  return <QuotesSymbolActionSheetReanimatedHost />;
+});
+
+function QuotesSymbolActionSheetReanimatedHost() {
   const current = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const config = current.config;
   const isIOS = Platform.OS === 'ios';
@@ -1266,6 +1724,9 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
+          contentInsetAdjustmentBehavior="never"
+          automaticallyAdjustContentInsets={false}
+          removeClippedSubviews={false}
           style={localStyles.actionsScroll}
           contentContainerStyle={localStyles.actionsContent}
         >
@@ -1467,7 +1928,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
       </Reanimated.View>
     </View>
   );
-});
+}
 
 const localStyles = StyleSheet.create({
   animatedHost: {

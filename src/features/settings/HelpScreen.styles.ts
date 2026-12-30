@@ -15,7 +15,7 @@ import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 const CARD_CURVE = Platform?.OS === 'ios' ? ({ borderCurve: 'continuous' } as const) : {};
 
 // Builds the complete Help & FAQ stylesheet for the requested theme colors and dark/light mode.
-function buildHelpStyles(T: ThemeColors, isDark = false) {
+function buildHelpStyles(_T: ThemeColors, isDark = false) {
   const palette = {
     screen: isDark ? '#121212' : '#F2F4F8',
     header: isDark ? '#121212' : '#F2F4F8',

@@ -67,8 +67,16 @@ export type LanguageCode =
   | 'ko' // Korean
   | 'id'; // Indonesian
 
-// UI: Selected chart color preset in "Schema & Colors" (`'green_on_black'`, `'black_on_white'`, `'yellow_on_black'`), or `'custom'` when an individual color was edited.
-export type ChartColorScheme = 'green_on_black' | 'black_on_white' | 'yellow_on_black' | 'custom';
+// UI: Selected chart color preset in "Schema & Colors", or `'custom'` when customized.
+export type ChartColorScheme =
+  | 'green_on_black'
+  | 'green_and_black'
+  | 'green_and_blue'
+  | 'blue_and_black'
+  | 'black_on_white'
+  | 'white_and_black'
+  | 'yellow_on_black'
+  | 'custom';
 
 // Area reuses Line's close-price data with a gradient fill. Renko is generated
 // from OHLC history and uses a price-brick axis instead of timed candles.
@@ -313,6 +321,10 @@ export type UserPreferencesState = {
   // UI: Saved chart color configuration object.
   chartColors: ChartColorsConfig;
 
+  // UI: Preserved snapshot of the user's Custom color palette so switching to a preset and back
+  // to Custom restores their customized canvas/candle colors immediately.
+  customChartColors: ChartColorsConfig | null;
+
   // UI: Saved chart overlay visibility toggles.
   chartDisplay: ChartDisplaySettings;
 
@@ -412,14 +424,24 @@ export type UserPreferencesState = {
   // UI Action: Removes a drawing label string from the active chart's `chartDrawings` list.
   removeChartDrawing: (drawing: string) => void;
 
-  // UI Action: Replaces the active chart's `chartDrawings` label list.
-  setChartDrawings: (drawings: string[]) => void;
-
   // UI Action: Sanitizes, stores, and persists the full drawing array for `symbol` onto disk and updates active labels.
   setChartDrawingRecordsForSymbol: (symbol: string, drawings: PersistedChartDrawing[]) => void;
 
   // UI Action: Deletes a single drawing by `drawingId` from `symbol`'s drawing bucket and persists the update.
   removeChartDrawingRecordForSymbol: (symbol: string, drawingId: string) => void;
+
+  // UI Action: Clears every drawing for `symbol`, updates scoped storage, and issues server DELETE when authenticated.
+  clearChartDrawingRecordsForSymbol: (symbol: string) => void;
+
+  // Sync Action: Applies authoritative server/WS/cached drawings for `symbol` without echoing a PUT back to the server.
+  applyRemoteChartDrawingsForSymbol: (
+    symbol: string,
+    drawings: PersistedChartDrawing[],
+    drawingsHidden?: boolean,
+  ) => void;
+
+  // Session Action: Clears in-memory chart drawings immediately on account switch or logout to prevent cross-account bleed.
+  clearChartDrawingsForSessionSwitch: () => void;
 
   // UI Action: Locks or unlocks all chart drawings from being dragged on the canvas.
   setChartLockAll: (lock: boolean) => void;
@@ -470,8 +492,9 @@ export type UserPreferencesState = {
   // Action: Marks whether the initial watchlist symbols have been populated.
   setHasSetInitialSymbols: (hasSet: boolean) => void;
 
-  // UI Action: Applies a built-in chart color preset or switches the scheme mode to `'custom'`.
-  setChartColorScheme: (scheme: ChartColorScheme) => void;
+  // UI Action: Applies a built-in chart color preset or switches the scheme mode to `'custom'`
+  // (restoring saved `customChartColors` if present, or freezing `freezeColors` on first entry).
+  setChartColorScheme: (scheme: ChartColorScheme, freezeColors?: ChartColorsConfig) => void;
 
   // UI Action: Updates a single chart color key and automatically marks `chartColorScheme` as `'custom'`.
   setChartColor: (key: keyof ChartColorsConfig, color: string) => void;

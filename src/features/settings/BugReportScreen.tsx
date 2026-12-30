@@ -27,6 +27,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   BackHandler,
   Image,
   Keyboard,
@@ -92,6 +93,9 @@ const subscribeSession = (notify: () => void) => subscribeActiveBrokerSession(()
 // Short-lived per-session cache for broker bug-report options so reopening
 // Report a Bug renders ready immediately with zero vertical layout shift.
 const BUG_REPORT_OPTIONS_CACHE_TTL_MS = 5 * 60 * 1000;
+// Keep native TextInputs & async device-model enrichment strictly past the ~250ms OS push
+// animation so opening "Report a Bug" from Settings glides smoothly on Android and iOS.
+const BUG_REPORT_INTERACTIVE_DEFER_MS = 260;
 const bugReportOptionsCache = new Map<string, { options: BugReportOptions; cachedAt: number }>();
 
 const readCachedBugReportOptions = (scope: string): BugReportOptions | undefined => {
@@ -177,8 +181,42 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
   const [loginPromptVisible, setLoginPromptVisible] = useState(false);
   const [focusedField, setFocusedField] = useState<'title' | 'description' | null>(null);
   const [copiedId, setCopiedId] = useState(false);
+  const [inputsReady, setInputsReady] = useState(Platform.OS !== 'android' && Platform.OS !== 'ios');
+  const fieldInputRefs = useRef<Partial<Record<'title' | 'description', TextInput | null>>>({});
+  const pendingFocusFieldRef = useRef<'title' | 'description' | null>(null);
   const investor = useInvestorReadOnlySession();
   const [serverReadOnly, setServerReadOnly] = useState(false);
+
+  const promoteInputAndFocus = useCallback((fieldKey: 'title' | 'description') => {
+    if (submitting || picking) return;
+    pendingFocusFieldRef.current = fieldKey;
+    if (!inputsReady) {
+      setInputsReady(true);
+    } else {
+      fieldInputRefs.current[fieldKey]?.focus();
+    }
+  }, [inputsReady, picking, submitting]);
+
+  useEffect(() => {
+    if (inputsReady) return undefined;
+    const timer = setTimeout(() => {
+      setInputsReady(true);
+    }, BUG_REPORT_INTERACTIVE_DEFER_MS);
+    return () => clearTimeout(timer);
+  }, [inputsReady]);
+
+  useEffect(() => {
+    if (!inputsReady) return undefined;
+    const target = pendingFocusFieldRef.current;
+    if (!target) return undefined;
+    pendingFocusFieldRef.current = null;
+    const timer = setTimeout(() => {
+      if (AppState.currentState === 'active') {
+        fieldInputRefs.current[target]?.focus();
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [inputsReady]);
 
   const busyRef = useRef(createBugReportSubmissionGate());
   const confirmationRef = useRef(false);
@@ -272,34 +310,43 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
   }, [sessionScope, pathname]);
 
   // Upgrade diagnostic context with resolved hardware device model / OTA version
-  // when active (0ms no-op on Android and warmed iOS; resolves iOS cold-start race).
+  // strictly after the OS push transition settles so Frame 0 never stalls.
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
-    void enrichBugReportContextWithDeviceModel(latestDraftRef.current.context)
-      .then((enriched) => {
-        if (cancelled || !mountedRef.current || !enriched) return;
-        setDraft((current) => {
-          const prev = current.context;
-          if (
-            prev?.os === enriched.os &&
-            prev?.app_version === enriched.app_version
-          ) {
-            return current;
-          }
-          const next = visibleDraft({
-            ...current,
-            context: { ...prev, ...enriched },
+    const runEnrich = () => {
+      if (cancelled) return;
+      void enrichBugReportContextWithDeviceModel(latestDraftRef.current.context)
+        .then((enriched) => {
+          if (cancelled || !mountedRef.current || !enriched) return;
+          setDraft((current) => {
+            const prev = current.context;
+            if (
+              prev?.os === enriched.os &&
+              prev?.app_version === enriched.app_version
+            ) {
+              return current;
+            }
+            const next = visibleDraft({
+              ...current,
+              context: { ...prev, ...enriched },
+            });
+            if (hasContent(next)) {
+              saveBugReportDraft(scopeRef.current, next);
+            }
+            return next;
           });
-          if (hasContent(next)) {
-            saveBugReportDraft(scopeRef.current, next);
-          }
-          return next;
-        });
-      })
-      .catch(() => undefined);
+        })
+        .catch(() => undefined);
+    };
+    const deferMs = Platform.OS === 'ios' || Platform.OS === 'android' ? BUG_REPORT_INTERACTIVE_DEFER_MS : 0;
+    const timer = deferMs > 0 ? setTimeout(runEnrich, deferMs) : null;
+    if (timer === null) {
+      runEnrich();
+    }
     return () => {
       cancelled = true;
+      if (timer !== null) clearTimeout(timer);
     };
   }, [active, sessionScope]);
 
@@ -801,28 +848,57 @@ export function BugReportScreen({ active = true, inModal = false, insetsTop, ins
             </Text>
           ) : null}
         </View>
-        <TextInput
-          accessibilityLabel={t(label)}
-          value={currentValue}
-          editable={!submitting && !picking}
-          placeholder={t(placeholder)}
-          placeholderTextColor={styles.placeholder.color}
-          underlineColorAndroid="transparent"
-          style={[
-            styles.input,
-            multiline && styles.multiline,
-            !multiline && isFocused && styles.inputFocused,
-            !multiline && hasError && styles.inputError,
-          ]}
-          multiline={multiline}
-          textAlignVertical={multiline ? 'top' : 'center'}
-          onFocus={() => setFocusedField(key)}
-          onBlur={() => setFocusedField((current) => (current === key ? null : current))}
-          onChangeText={(value) => {
-            updateDraft({ [key]: truncateUtf8(value, limit) });
-            setErrors((current) => ({ ...current, [key]: undefined }));
-          }}
-        />
+        {!inputsReady ? (
+          <FastPressable
+            accessibilityRole="button"
+            accessibilityLabel={t(label)}
+            disabled={submitting || picking}
+            unstable_pressDelay={0}
+            onPress={() => promoteInputAndFocus(key)}
+            style={[
+              styles.input,
+              multiline && styles.multiline,
+              !multiline && hasError && styles.inputError,
+              !multiline && { justifyContent: 'center' },
+            ]}
+          >
+            <Text
+              numberOfLines={multiline ? 5 : 1}
+              style={{
+                color: currentValue ? styles.input.color : styles.placeholder.color,
+                fontSize: styles.input.fontSize,
+                fontWeight: styles.input.fontWeight,
+                lineHeight: styles.input.lineHeight,
+              }}
+            >
+              {currentValue || t(placeholder)}
+            </Text>
+          </FastPressable>
+        ) : (
+          <TextInput
+            ref={(node) => { fieldInputRefs.current[key] = node; }}
+            accessibilityLabel={t(label)}
+            value={currentValue}
+            editable={!submitting && !picking}
+            placeholder={t(placeholder)}
+            placeholderTextColor={styles.placeholder.color}
+            underlineColorAndroid="transparent"
+            style={[
+              styles.input,
+              multiline && styles.multiline,
+              !multiline && isFocused && styles.inputFocused,
+              !multiline && hasError && styles.inputError,
+            ]}
+            multiline={multiline}
+            textAlignVertical={multiline ? 'top' : 'center'}
+            onFocus={() => setFocusedField(key)}
+            onBlur={() => setFocusedField((current) => (current === key ? null : current))}
+            onChangeText={(value) => {
+              updateDraft({ [key]: truncateUtf8(value, limit) });
+              setErrors((current) => ({ ...current, [key]: undefined }));
+            }}
+          />
+        )}
         {hasError ? (
           <View style={styles.errorInlineRow}>
             <Ionicons name="alert-circle-outline" size={14} color={styles.error.color} />

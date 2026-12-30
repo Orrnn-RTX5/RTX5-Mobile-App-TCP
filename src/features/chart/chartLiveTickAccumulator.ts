@@ -211,10 +211,18 @@ export const accumulateChartBidTick = (
   previous: ChartLiveTickAccumulator | null | undefined,
   input: AccumulateChartBidTickInput,
 ): ChartLiveTickAccumulator | null => {
-  // Clean the inputs: context key, timeframe name and bid.
+  // Clean the inputs: context key, timeframe name and un-widened feed Bid.
+  // Forming candles must use un-widened `rawBid` when account spread shaping is active
+  // so they align 1:1 with REST `/candles`, `/ws/feed` `candle` frames, and WebTerminal
+  // without snapping back on every bar close or history refresh.
   const contextKey = input.contextKey.trim();
   const timeframe = normalizeTimeframe(input.timeframe);
-  const bid = input.quote.bid;
+  const bid =
+    typeof input.quote.rawBid === 'number' &&
+    Number.isFinite(input.quote.rawBid) &&
+    input.quote.rawBid > 0
+      ? input.quote.rawBid
+      : input.quote.bid;
 
   // No context or no usable price: keep the old accumulator as it is.
   if (!contextKey || !Number.isFinite(bid) || bid <= 0) {

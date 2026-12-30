@@ -19,7 +19,7 @@
 
 // React tools, React Native building blocks, the filter screen and its open/close controller.
 import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-import { BackHandler, StyleSheet, View } from 'react-native';
+import { BackHandler, Platform, StyleSheet, View } from 'react-native';
 import { HistoryFilterScreen } from './HistoryFilterScreen';
 import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
@@ -48,16 +48,29 @@ export const HistoryFilterHost = memo(function HistoryFilterHost() {
     historyFilterHostController.getSnapshot,
   );
 
-  // Shows or hides the layer by writing straight to the native view: touches, screen-reader
-  // visibility and opacity/stacking. This happens in the same moment as the tap, before React
-  // redraws. useCallback keeps the same function between redraws.
+  const appliedNativeVisibleRef = useRef<boolean | null>(null);
+
+  // Shows or hides the layer by writing straight to the native view. Skips redundant
+  // hidden->hidden writes so RN 0.88 Android Fabric never stamps `nativeProps_DEPRECATED`
+  // on untouched hidden hosts (`RTX5-MOBILE-3X`).
   const writeVisibilityNow = useCallback((visible: boolean) => {
-    layerRef.current?.setNativeProps({
-      accessibilityElementsHidden: !visible,
-      importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
-      pointerEvents: visible ? 'auto' : 'none',
-      style: visible ? styles.layerVisible : styles.layerHidden,
-    });
+    if (!visible && appliedNativeVisibleRef.current === null) {
+      return;
+    }
+    if (appliedNativeVisibleRef.current === visible && Platform.OS === 'android') {
+      return;
+    }
+    appliedNativeVisibleRef.current = visible;
+    try {
+      layerRef.current?.setNativeProps({
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
+        importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
+        pointerEvents: visible ? 'auto' : 'none',
+        style: visible ? styles.layerVisible : styles.layerHidden,
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
   }, []);
 
   // Give the controller this fast show/hide function while the layer exists. useEffect runs after
@@ -112,6 +125,7 @@ export const HistoryFilterHost = memo(function HistoryFilterHost() {
       <View
         ref={layerRef}
         collapsable={false}
+        needsOffscreenAlphaCompositing={false}
         pointerEvents={active ? 'auto' : 'none'}
         accessibilityElementsHidden={!active}
         importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}

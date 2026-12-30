@@ -48,6 +48,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
+  AppState,
   BackHandler,
   Dimensions,
   Easing,
@@ -87,7 +88,9 @@ import { GDark } from '../../ui/theme/glass';
 import { safeRouterBack } from '../../utils/navigation';
 import { runImmediateAction } from '../../utils/actionLatency';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
+import { useDeferredActiveFlag } from '../../hooks/useDeferredActiveFlag';
 import { useTranslation } from '../../i18n/useTranslation';
+import { warmSettingsDestinationModule } from '../../utils/settingsRouteWarmup';
 import { BugReportScreen } from './BugReportScreen';
 import { primeBugReportContext } from './bugReportRuntime';
 import { SettingsVectorIcon } from './SettingsScreen/SettingsVectorIcons';
@@ -135,6 +138,20 @@ type DeveloperContactMode = 'contact-developer' | 'account-deletion';
 // Mount About's retained identity and action rows before it is selected so the
 // first sidebar reveal is complete.
 const ABOUT_BODY_PREWARM_DELAY_MS = 0;
+
+// Let the native Android/iOS Stack push settle before flipping AboutScreen's focus flag
+// (full identity + action rows already paint on Frame 0).
+const ABOUT_FOCUS_TRANSITION_DELAY_MS = 260;
+
+// Defer live ReactEditText/UITextField instantiation on Account Deletion strictly past
+// the ~250ms push slide (Frame 0 renders identical lightweight tappable visual boxes).
+const CONTACT_INPUTS_INTERACTIVE_DEFER_MS = 260;
+
+const ABOUT_ACTION_WARMUP_ROUTES: Partial<Record<AboutAction['id'], string>> = {
+  'user-guide': '/settings/user-guide',
+  'account-deletion': '/settings/account-deletion',
+  'contact-developer': '/settings/contact-developer',
+};
 
 /**
  * Displays information about the app version, copyright, and developer details.
@@ -298,6 +315,12 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
                 key={action.id}
                 action={action}
                 onPress={() => handleAboutAction(action)}
+                onPressIn={() => {
+                  const warmupRoute = ABOUT_ACTION_WARMUP_ROUTES[action.id];
+                  if (warmupRoute) {
+                    warmSettingsDestinationModule(warmupRoute);
+                  }
+                }}
                 styles={styles}
                 chevronColor={actionChevronColor}
               />
@@ -310,11 +333,15 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
   );
 });
 
-// Public route entry point for the About screen. Delays focus changes by one
-// frame so opening or leaving the screen does not stutter animations.
+// Public route entry point for the About screen. Lets the native Stack push settle
+// before flipping focus so opening the screen never stutters on Frame 1.
 export function AboutScreen() {
   const isScreenFocused = useIsFocused();
-  const deferredScreenFocused = useNextFrameValue(isScreenFocused);
+  const transitionReady = useDeferredActiveFlag(
+    isScreenFocused,
+    Platform.OS === 'ios' || Platform.OS === 'android' ? ABOUT_FOCUS_TRANSITION_DELAY_MS : 0,
+  );
+  const deferredScreenFocused = useNextFrameValue(transitionReady);
   return <AboutScreenInner isScreenFocused={deferredScreenFocused} />;
 }
 
@@ -532,11 +559,13 @@ function AppNameMark({ appName, styles }: { appName: string; styles: AboutStyles
 function AboutActionRow({
   action,
   onPress,
+  onPressIn,
   styles,
   chevronColor,
 }: {
   action: AboutAction;
   onPress: () => void;
+  onPressIn?: () => void;
   styles: AboutStyles;
   chevronColor: string;
 }) {
@@ -546,6 +575,7 @@ function AboutActionRow({
   return (
     <FastPressable
       onPress={onPress}
+      onPressIn={onPressIn}
       activateOnPressIn={Platform.OS !== 'ios'}
       unstable_pressDelay={0}
       latencyLabel={`about.${action.id}`}
@@ -658,6 +688,40 @@ function ContactDeveloperScreen({
   const [detailsFocused, setDetailsFocused] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [titleDropdownOpen, setTitleDropdownOpen] = useState(false);
+  const [inputsInteractive, setInputsInteractive] = useState(
+    Platform.OS !== 'android' && Platform.OS !== 'ios',
+  );
+  const contactInputRefs = useRef<Partial<Record<'name' | 'email' | 'title' | 'details', TextInput | null>>>({});
+  const pendingContactFocusRef = useRef<'name' | 'email' | 'title' | 'details' | null>(null);
+
+  useEffect(() => {
+    if (inputsInteractive) {
+      return undefined;
+    }
+    const timerId = setTimeout(() => {
+      setInputsInteractive(true);
+    }, CONTACT_INPUTS_INTERACTIVE_DEFER_MS);
+    return () => clearTimeout(timerId);
+  }, [inputsInteractive]);
+
+  const promoteContactInputAndFocus = useCallback((fieldKey: 'name' | 'email' | 'title' | 'details') => {
+    pendingContactFocusRef.current = fieldKey;
+    setInputsInteractive(true);
+  }, []);
+
+  useEffect(() => {
+    if (!inputsInteractive || !pendingContactFocusRef.current) {
+      return undefined;
+    }
+    const fieldKey = pendingContactFocusRef.current;
+    pendingContactFocusRef.current = null;
+    const rafId = requestAnimationFrame(() => {
+      if (AppState.currentState === 'active') {
+        contactInputRefs.current[fieldKey]?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [inputsInteractive]);
   const contactScrollRef = useRef<ScrollView>(null);
   const contactScrollViewportRef = useRef<View>(null);
   const detailsCardRef = useRef<View>(null);
@@ -669,7 +733,6 @@ function ContactDeveloperScreen({
   const detailsLayoutRef = useRef<ContactDetailsLayout | null>(null);
   const detailsScrollRafRef = useRef<number | null>(null);
   const detailsScrollTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
-  const keyboardInsetRef = useRef(0);
   const keyboardTopRef = useRef(Number.POSITIVE_INFINITY);
   const scrollViewportHeightRef = useRef(0);
 
@@ -822,7 +885,6 @@ function ContactDeveloperScreen({
         ((!event.endCoordinates.width || event.endCoordinates.width >= windowMetrics.width * 0.85) &&
           nextKeyboardTop + nextKeyboardInset >= windowMetrics.height - 32));
 
-    keyboardInsetRef.current = isDockedBottomKeyboard ? nextKeyboardInset : 0;
     keyboardTopRef.current = isDockedBottomKeyboard ? nextKeyboardTop : Number.POSITIVE_INFINITY;
     keyboardVisibleRef.current = isDockedBottomKeyboard;
     setKeyboardVisible(isDockedBottomKeyboard);
@@ -841,7 +903,6 @@ function ContactDeveloperScreen({
     const nextTop = event.endCoordinates.screenY;
     const windowMetrics = Dimensions.get('window');
     if (nextHeight <= 0 || nextTop >= windowMetrics.height - 8) {
-      keyboardInsetRef.current = 0;
       keyboardTopRef.current = Number.POSITIVE_INFINITY;
       keyboardVisibleRef.current = false;
       setKeyboardVisible(false);
@@ -852,7 +913,6 @@ function ContactDeveloperScreen({
 
   // Resets stored keyboard measurements when the on-screen keyboard closes.
   const handleKeyboardHide = useCallback(() => {
-    keyboardInsetRef.current = 0;
     keyboardTopRef.current = Number.POSITIVE_INFINITY;
     keyboardVisibleRef.current = false;
     setKeyboardVisible(false);
@@ -1059,6 +1119,9 @@ function ContactDeveloperScreen({
                 keyboardType="default"
                 placeholderColor={placeholderColor}
                 required
+                interactive={inputsInteractive}
+                inputRef={(node) => { contactInputRefs.current.name = node; }}
+                onRequestInteractive={() => promoteContactInputAndFocus('name')}
                 styles={styles}
               />
 
@@ -1071,6 +1134,9 @@ function ContactDeveloperScreen({
                 placeholderColor={placeholderColor}
                 error={emailError}
                 required
+                interactive={inputsInteractive}
+                inputRef={(node) => { contactInputRefs.current.email = node; }}
+                onRequestInteractive={() => promoteContactInputAndFocus('email')}
                 styles={styles}
               />
 
@@ -1122,6 +1188,9 @@ function ContactDeveloperScreen({
                 placeholderColor={placeholderColor}
                 required
                 isLast
+                interactive={inputsInteractive}
+                inputRef={(node) => { contactInputRefs.current.title = node; }}
+                onRequestInteractive={() => promoteContactInputAndFocus('title')}
                 hasPresetTrigger={Boolean(titlePresets && titlePresets.length > 0)}
                 presetsOpen={titleDropdownOpen}
                 onTogglePresets={() => {
@@ -1149,20 +1218,42 @@ function ContactDeveloperScreen({
                     </Text>
                   </View>
                 </View>
-                <TextInput
-                  value={message}
-                  onChangeText={onChangeMessage}
-                  placeholder={resolvedDetailsPlaceholder}
-                  placeholderTextColor={placeholderColor}
-                  underlineColorAndroid="transparent"
-                  style={styles.problemInput}
-                  multiline
-                  scrollEnabled
-                  blurOnSubmit={false}
-                  textAlignVertical="top"
-                  onFocus={handleDetailsFocus}
-                  onBlur={handleDetailsBlur}
-                />
+                {inputsInteractive ? (
+                  <TextInput
+                    ref={(node) => { contactInputRefs.current.details = node; }}
+                    value={message}
+                    onChangeText={onChangeMessage}
+                    placeholder={resolvedDetailsPlaceholder}
+                    placeholderTextColor={placeholderColor}
+                    underlineColorAndroid="transparent"
+                    style={styles.problemInput}
+                    multiline
+                    scrollEnabled
+                    blurOnSubmit={false}
+                    textAlignVertical="top"
+                    onFocus={handleDetailsFocus}
+                    onBlur={handleDetailsBlur}
+                  />
+                ) : (
+                  <FastPressable
+                    onPress={() => promoteContactInputAndFocus('details')}
+                    latencyLabel="about.contact.details.focus"
+                    style={styles.problemInput}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('Details')}
+                  >
+                    <Text
+                      style={{
+                        color: message ? styles.problemInput.color : placeholderColor,
+                        fontSize: styles.problemInput.fontSize,
+                        lineHeight: styles.problemInput.lineHeight,
+                        fontWeight: styles.problemInput.fontWeight,
+                      }}
+                    >
+                      {message || resolvedDetailsPlaceholder}
+                    </Text>
+                  </FastPressable>
+                )}
               </View>
             </View>
 
@@ -1444,6 +1535,9 @@ function LineTextInput({
   error,
   required = false,
   isLast = false,
+  interactive = true,
+  inputRef,
+  onRequestInteractive,
   hasPresetTrigger = false,
   presetsOpen = false,
   onTogglePresets,
@@ -1460,6 +1554,9 @@ function LineTextInput({
   error?: string;
   required?: boolean;
   isLast?: boolean;
+  interactive?: boolean;
+  inputRef?: (node: TextInput | null) => void;
+  onRequestInteractive?: () => void;
   hasPresetTrigger?: boolean;
   presetsOpen?: boolean;
   onTogglePresets?: () => void;
@@ -1486,19 +1583,41 @@ function LineTextInput({
           !hasError && (focused || presetsOpen) && styles.textFieldCardFocused,
         ]}
       >
-        <TextInput
-          value={value}
-          onChangeText={onChangeText}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          placeholder={t(placeholder)}
-          placeholderTextColor={placeholderColor}
-          underlineColorAndroid="transparent"
-          keyboardType={keyboardType}
-          autoCapitalize={keyboardType === 'email-address' ? 'none' : 'sentences'}
-          autoCorrect={keyboardType === 'email-address' ? false : undefined}
-          style={[styles.lineInput, showTrigger && styles.lineInputFlex]}
-        />
+        {interactive ? (
+          <TextInput
+            ref={inputRef}
+            value={value}
+            onChangeText={onChangeText}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            placeholder={t(placeholder)}
+            placeholderTextColor={placeholderColor}
+            underlineColorAndroid="transparent"
+            keyboardType={keyboardType}
+            autoCapitalize={keyboardType === 'email-address' ? 'none' : 'sentences'}
+            autoCorrect={keyboardType === 'email-address' ? false : undefined}
+            style={[styles.lineInput, showTrigger && styles.lineInputFlex]}
+          />
+        ) : (
+          <FastPressable
+            onPress={onRequestInteractive}
+            latencyLabel={`about.contact.${label}.focus`}
+            style={[styles.lineInput, showTrigger && styles.lineInputFlex, { justifyContent: 'center' }]}
+            accessibilityRole="button"
+            accessibilityLabel={t(label)}
+          >
+            <Text
+              numberOfLines={1}
+              style={{
+                color: value ? styles.lineInput.color : placeholderColor,
+                fontSize: styles.lineInput.fontSize,
+                fontWeight: styles.lineInput.fontWeight,
+              }}
+            >
+              {value || t(placeholder)}
+            </Text>
+          </FastPressable>
+        )}
         {showTrigger ? (
           <FastPressable
             testID="account-deletion-title-dropdown-toggle"

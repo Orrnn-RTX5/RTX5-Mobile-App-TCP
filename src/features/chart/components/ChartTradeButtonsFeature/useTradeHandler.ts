@@ -64,6 +64,8 @@ import {
 } from '../../../bar-replay/liveOrderGuard';
 import { markTradeIntent } from '../../../../utils/tradeIntent';
 import { safeRouterNavigate } from '../../../../utils/navigation';
+import { getCachedInstrumentMeta } from '../../../../api/instrumentMeta';
+import { resolveInstrumentExecutionMode } from '../../../trade/executionMode';
 
 // Debug logging is off unless the build sets a special environment flag.
 const CHART_TRADE_DIAGNOSTICS_ENABLED =
@@ -124,6 +126,9 @@ type AcceptedChartTrade = {
   takeProfitPrice?: number;
   protectionDraftId?: string;
   chartWindowPaneId?: string;
+  executionMode?: 'instant' | 'market' | 'request' | 'exchange';
+  referencePrice?: number;
+  deviation?: number;
   acceptedAtMs: number;
 };
 
@@ -361,6 +366,16 @@ export function useTradeHandler({
       comment: acceptedTrade.comment,
       stopLossPrice: acceptedTrade.stopLossPrice,
       takeProfitPrice: acceptedTrade.takeProfitPrice,
+      ...(acceptedTrade.executionMode === 'instant' &&
+        typeof acceptedTrade.referencePrice === 'number' &&
+        Number.isFinite(acceptedTrade.referencePrice) &&
+        acceptedTrade.referencePrice > 0
+        ? {
+            executionMode: 'instant' as const,
+            price: acceptedTrade.referencePrice,
+            deviation: acceptedTrade.deviation ?? 0,
+          }
+        : {}),
     }), frontendIntentId: acceptedTrade.frontendIntentId };
 
     // Time between the tap being accepted and the request starting, for latency logs.
@@ -860,6 +875,18 @@ export function useTradeHandler({
 
     logChartTradeDiagnostic('[Trade] one-click path, login=', tradingLogin);
 
+    // For Instant Execution symbols, forward the live tap-time Bid/Ask reference price so the
+    // broker enforces price/slippage protection (matching OrderTicketScreen) instead of sending 0.
+    const cachedMeta = typeof getCachedInstrumentMeta === 'function' ? getCachedInstrumentMeta(symbol) : undefined;
+    const activeExecutionMode =
+      typeof resolveInstrumentExecutionMode === 'function'
+        ? resolveInstrumentExecutionMode(cachedMeta)
+        : 'market';
+    const instantReferencePrice =
+      activeExecutionMode === 'instant'
+        ? (action.side === 'buy' ? currentQuoteAvailability.ask : currentQuoteAvailability.bid)
+        : undefined;
+
     // All checks passed: describe this trade with a new receipt id and a unique id for the server.
     const acceptedTrade: AcceptedChartTrade = {
       id: nextChartTradeReceiptId,
@@ -873,6 +900,16 @@ export function useTradeHandler({
       ...(hasTakeProfitPrice ? { takeProfitPrice: normalizedTakeProfitPrice } : {}),
       ...(protectionDraftId ? { protectionDraftId } : {}),
       ...(chartWindowPaneId ? { chartWindowPaneId } : {}),
+      ...(activeExecutionMode === 'instant' &&
+        typeof instantReferencePrice === 'number' &&
+        Number.isFinite(instantReferencePrice) &&
+        instantReferencePrice > 0
+        ? {
+            executionMode: 'instant' as const,
+            referencePrice: instantReferencePrice,
+            deviation: 0,
+          }
+        : {}),
       acceptedAtMs: getApiLatencyNow(),
     };
 

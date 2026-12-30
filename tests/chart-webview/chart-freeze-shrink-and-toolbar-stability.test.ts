@@ -58,10 +58,31 @@ test('ChartScreen top toolbar eliminates Ping-induced layout jumps, resets to x=
   // 2. Synchronous scrollTo({ x: 0, animated: false }) only on unfocused -> focused transition.
   assert.match(chartSrc, /if \(!wasFocused && isScreenFocused\) \{\s*compactHeaderScrollRef\.current\?\.scrollTo\(\{ x: 0, animated: false \}\);/);
 
-  // 3. Toolbar router includes 'pending' and toolbar renders Pending Order before One-Click and SL/TP.
+  // 3. Toolbar router includes 'pending' & 'indicators'; Page 1 shows 4 icons (Crosshair, Timeframe,
+  //    Pending Order & SL/TP, One-Click), Page 2 shows 4 icons (Bar Replay, Drawings, Chart Preferences,
+  //    Indicators), and the 3-dot (⋮) button stays permanently pinned on the right side outside the
+  //    horizontal ScrollView with dynamic off-screen mirroring and zero duplicate SL/TP or plus buttons.
   assert.ok((CHART_WINDOW_TOOLBAR_ACTIONS as readonly string[]).includes('pending'));
-  assert.match(chartSrc, /testID="chart-pending-order-toggle"[\s\S]*routeChartWindowToolbarAction\('pending'\)/);
-  assert.match(chartSrc, /COMPACT_HEADER_TOOLBAR_SLOT_COUNT = isBarReplayAllowed \? 9 : 8/);
+  assert.ok((CHART_WINDOW_TOOLBAR_ACTIONS as readonly string[]).includes('indicators'));
+  const headerRenderStart = chartSrc.indexOf('<HeaderGatewayPingBadge');
+  const headerRenderEnd = chartSrc.indexOf('{renderCompactHeaderPinnedMoreButton()}', headerRenderStart);
+  assert.notEqual(headerRenderStart, -1);
+  assert.notEqual(headerRenderEnd, -1);
+  const headerRenderSnippet = chartSrc.slice(headerRenderStart, headerRenderEnd + 64);
+  assert.match(
+    headerRenderSnippet,
+    /<ScrollView[\s\S]*?pagingEnabled=\{compactHeaderUsesTwoPages\}[\s\S]*?\{renderCompactHeaderToolbar\(\)\}[\s\S]*?<\/ScrollView>[\s\S]*?\{renderCompactHeaderPinnedMoreButton\(\)\}/,
+  );
+  assert.match(
+    chartSrc,
+    /const renderCompactHeaderPinnedMoreButton = \(\) => \([\s\S]*?testID="chart-more-actions-toggle"[\s\S]*?routeChartWindowToolbarAction\('more'\)[\s\S]*?const renderCompactHeaderToolbar = \(\) => \{[\s\S]*?testID="chart-crosshair-toggle"[\s\S]*?routeChartWindowToolbarAction\('timeframe'\)[\s\S]*?testID="chart-pending-order-toggle"[\s\S]*?<TvTradeClock[\s\S]*?testID="chart-one-click-toggle"[\s\S]*?<TvOneClick[\s\S]*?testID="chart-bar-replay-toggle"[\s\S]*?<TvReplay[\s\S]*?routeChartWindowToolbarAction\('drawings'\)[\s\S]*?routeChartWindowToolbarAction\('settings'\)[\s\S]*?testID="chart-indicators-toggle"[\s\S]*?<TvIndicators/,
+  );
+  assert.match(chartSrc, /COMPACT_HEADER_TOOLBAR_SLOT_COUNT = isBarReplayAllowed \? 8 : 7/);
+  assert.match(chartSrc, /const compactHeaderOverflowMenuActions = useMemo\([\s\S]*?resolveCompactHeaderOverflowActions\(/);
+  const toolbarStart = chartSrc.indexOf('const renderCompactHeaderPinnedMoreButton = () => (');
+  const toolbarEnd = chartSrc.indexOf('const renderChartTradeSheetTopHeader = () => (', toolbarStart);
+  const toolbarSnippet = chartSrc.slice(toolbarStart, toolbarEnd);
+  assert.doesNotMatch(toolbarSnippet, /routeChartWindowToolbarAction\('sltp'\)|name="add-circle-outline"/);
 
   // 4. focusedLotChartViewportHeight does not double-subtract safeInsets.bottom.
   const focusHeightStart = chartSrc.indexOf('const keyboardReserve =');

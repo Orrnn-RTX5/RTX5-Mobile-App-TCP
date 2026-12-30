@@ -20,7 +20,7 @@
 // ============================================================================
 
 // Import React hooks, context helpers, memoization, and types.
-import React, {
+import {
   createContext,
   memo,
   useCallback,
@@ -32,8 +32,8 @@ import React, {
   type ReactNode,
 } from 'react';
 
-// Import React Native layout container (`View`) and stylesheet utility (`StyleSheet`).
-import { StyleSheet, View } from 'react-native';
+// Import React Native layout container (`View`), platform detection, and stylesheet utility (`StyleSheet`).
+import { Platform, StyleSheet, View } from 'react-native';
 
 // Import safe-area insets so the portaled trade sheet clears landscape notches and Dynamic Island.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -184,11 +184,13 @@ const SubscribedChartTradeSheetPortalHost = memo(function SubscribedChartTradeSh
       style={styles.host}
       testID="chart-trade-sheet-portal-host"
     >
-      {/* Inner container bounded by `top` and `bottom`; blocks touches and screen readers when hidden (`!snapshot.visible`). */}
+      {/* Inner container bounded by `top` and `bottom`; blocks touches and screen readers when hidden (`!snapshot.visible`).
+          Disable offscreen alpha compositing so Android HWUI never allocates a hardware layer for descendant inputs (`RTX5-MOBILE-2M`). */}
       <View
         pointerEvents={snapshot.visible ? 'box-none' : 'none'}
-        accessibilityElementsHidden={!snapshot.visible}
+        accessibilityElementsHidden={Platform.OS === 'ios' ? !snapshot.visible : undefined}
         importantForAccessibility={snapshot.visible ? 'auto' : 'no-hide-descendants'}
+        needsOffscreenAlphaCompositing={false}
         style={[
           styles.entry,
           {

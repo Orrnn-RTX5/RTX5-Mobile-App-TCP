@@ -166,6 +166,53 @@ const pendingBackendVolumeBySymbol = new Map<string, PendingBackendVolume>();
 // pending visible rows commit together instead of N per-row timers.
 const WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS = 33;
 
+// On memory-constrained Android devices (<=4 GB / Android Go / 128 MiB Java heap),
+// coalesce watchlist UI commits to 10Hz (100 ms), stepping down to 5Hz (200 ms) on
+// ultra-low-RAM Android devices (<= 2.8 GiB / budgetScale <= 0.35) so burst ticks
+// do not saturate ART GC or `HardwareRenderer.nSyncAndDrawFrame` (`RTX5-MOBILE-39` / `29`).
+const CONSERVED_ANDROID_WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS = 100;
+const ULTRA_LOW_RAM_ANDROID_WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS = 200;
+
+let cachedQuotesPlatformOs: string | null = null;
+let cachedDeviceTierModule: {
+  shouldConserveDeviceMemory?: () => boolean;
+  getMemoryBudgetScale?: () => number;
+} | null | undefined;
+
+const resolveWatchlistQuoteNotifyIntervalMs = (): number => {
+  if (cachedQuotesPlatformOs === null) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const rn = require('react-native') as { Platform?: { OS?: unknown } } | null;
+      cachedQuotesPlatformOs = typeof rn?.Platform?.OS === 'string' ? rn.Platform.OS : '';
+    } catch {
+      cachedQuotesPlatformOs = '';
+    }
+  }
+  if (cachedQuotesPlatformOs !== 'android') {
+    return WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS;
+  }
+  if (cachedDeviceTierModule === undefined) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      cachedDeviceTierModule = require('../../utils/devicePerformanceTier') as {
+        shouldConserveDeviceMemory?: () => boolean;
+        getMemoryBudgetScale?: () => number;
+      };
+    } catch {
+      cachedDeviceTierModule = null;
+    }
+  }
+  if (cachedDeviceTierModule?.shouldConserveDeviceMemory?.()) {
+    const budgetScale = cachedDeviceTierModule.getMemoryBudgetScale?.();
+    if (typeof budgetScale === 'number' && Number.isFinite(budgetScale) && budgetScale <= 0.35) {
+      return ULTRA_LOW_RAM_ANDROID_WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS;
+    }
+    return CONSERVED_ANDROID_WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS;
+  }
+  return WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS;
+};
+
 // If no tick has arrived for 2 seconds, the price counts as old and REST may replace it.
 const QUOTE_REST_SNAPSHOT_STALE_MS = 2_000;
 
@@ -585,11 +632,12 @@ const scheduleSymbolNotification = (symbol: string, immediate = false): void => 
   // so quiet markets still paint on Frame 0, while subsequent burst ticks coalesce
   // onto one shared timer.
   const nowMs = Date.now();
+  const notifyIntervalMs = resolveWatchlistQuoteNotifyIntervalMs();
   if (
     notifyAnimationFrame === null &&
     !notifyTimer &&
     pendingNotifySymbols.size === 0 &&
-    (lastBatchFlushAt === 0 || nowMs - lastBatchFlushAt >= WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS)
+    (lastBatchFlushAt === 0 || nowMs - lastBatchFlushAt >= notifyIntervalMs)
   ) {
     lastBatchFlushAt = nowMs;
     notifySymbolImmediately(symbol);
@@ -606,7 +654,7 @@ const scheduleSymbolNotification = (symbol: string, immediate = false): void => 
 
   // Start one shared trailing timer for all pending symbols.
   const elapsedMs = lastBatchFlushAt > 0 && nowMs >= lastBatchFlushAt ? nowMs - lastBatchFlushAt : 0;
-  const delayMs = Math.max(1, WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS - elapsedMs);
+  const delayMs = Math.max(1, notifyIntervalMs - elapsedMs);
   notifyTimer = setTimeout(flushPendingNotifications, delayMs);
 };
 
@@ -794,7 +842,7 @@ export const getAllCurrentLiveQuoteSnapshots = (): Record<string, ConversionQuot
   return result;
 };
 
-registerConversionQuotesReader(getAllCurrentLiveQuoteSnapshots);
+registerConversionQuotesReader(getAllCurrentLiveQuoteSnapshots, getCurrentLiveQuoteSnapshot);
 
 // Lets the order-sending code (which lives outside the UI) read prices from this store. It only
 // answers for the session it asks about; for any other session it returns nothing.
@@ -2076,10 +2124,34 @@ const useRestQuoteSnapshotRepair = (
  * Hook that keeps a live price feed running for ONE symbol while "active" is true. Every tick is
  * written into the store; read the price with the snapshot hook further down.
  */
+// Preserves broker-exact lowercase suffixes (e.g. `EURUSD.pro`, `XAUUSDm`, `US30Cash`)
+// when sending transport subscriptions so watchlist and single-symbol feeds never
+// uppercase suffixes into mismatches that trigger infinite 8s re-subscribe loops.
+const normalizeTransportSubscriptionSymbol = (symbol: string): string => {
+  const compact = String(symbol ?? '').trim().replace(/[\/\s]+/g, '');
+  if (!compact) return '';
+  const separatorSuffixStart = compact.search(/[._-]/);
+  const lowercaseSuffixStart = compact.search(/[a-z]/);
+  const suffixStart =
+    separatorSuffixStart > 0
+      ? separatorSuffixStart
+      : lowercaseSuffixStart > 0
+        ? lowercaseSuffixStart
+        : -1;
+  return suffixStart > 0
+    ? `${normalizeQuoteSymbolKey(compact.slice(0, suffixStart))}${compact.slice(suffixStart)}`
+    : normalizeQuoteSymbolKey(compact);
+};
+
 export function useLiveQuoteSubscription(symbol: string, active: boolean): void {
   // Current credential key; the feed restarts when the user, account or token changes.
   const cacheNamespace = useActiveQuoteCacheNamespace();
   const runtimeGeneration = useQuoteRuntimeGeneration();
+
+  const transportSymbol = useMemo(
+    () => normalizeTransportSubscriptionSymbol(symbol),
+    [symbol],
+  );
 
   // The store keys for this symbol. useMemo = remembers a calculated value and only recalculates
   // when the listed inputs change.
@@ -2093,7 +2165,7 @@ export function useLiveQuoteSubscription(symbol: string, active: boolean): void 
 
   useEffect(() => {
     // Not active, nobody logged in, or no symbol: no feed.
-    if (!active || !cacheNamespace || !symbol || symbolKeys.length === 0) {
+    if (!active || !cacheNamespace || !transportSymbol || symbolKeys.length === 0) {
       return;
     }
 
@@ -2109,13 +2181,13 @@ export function useLiveQuoteSubscription(symbol: string, active: boolean): void 
     // Subscribe and write each tick into the store (treated as a websocket tick if it does not
     // say). Deliver immediately on both iOS and Android; downstream `useLiveQuoteSnapshot` hooks
     // enforce per-screen `renderIntervalMs` and `isIosScrollPaused()`.
-    return socket.subscribeToSymbol(symbol, (tick) => {
+    return socket.subscribeToSymbol(transportSymbol, (tick) => {
       ingestLiveQuoteTick(
         tick.transport ? tick : { ...tick, transport: 'websocket' },
         true,
       );
     });
-  }, [active, cacheNamespace, runtimeGeneration, symbol, symbolKeysKey]);
+  }, [active, cacheNamespace, runtimeGeneration, symbolKeysKey, transportSymbol]);
 }
 
 /**
@@ -2136,11 +2208,21 @@ export function useWatchlistLiveQuotes(
   // The list as text, so new arrays with the same symbols do not restart anything.
   const symbolsKey = JSON.stringify(symbols);
 
-  // The names to subscribe on the socket: cleaned (upper case, no spaces or "/"), no duplicates.
-  const subscriptionSymbols = useMemo(
-    () => Array.from(new Set(symbols.map((symbol) => normalizeQuoteSymbolKey(symbol)).filter(Boolean))),
-    [symbolsKey],
-  );
+  // The names to subscribe on the socket: broker-exact transport spellings (`EURUSD.pro`, `XAUUSDm`),
+  // deduplicated case-insensitively while preferring lowercase suffixes over all-caps duplicates.
+  const subscriptionSymbols = useMemo(() => {
+    const byCanonical = new Map<string, string>();
+    for (let i = 0; i < symbols.length; i += 1) {
+      const transport = normalizeTransportSubscriptionSymbol(symbols[i]);
+      if (!transport) continue;
+      const canonical = normalizeQuoteSymbolKey(transport);
+      const existing = byCanonical.get(canonical);
+      if (!existing || (existing === existing.toUpperCase() && transport !== transport.toUpperCase())) {
+        byCanonical.set(canonical, transport);
+      }
+    }
+    return Array.from(byCanonical.values());
+  }, [symbolsKey]);
 
   // The store keys for all symbols, no duplicates.
   const normalizedSymbols = useMemo(

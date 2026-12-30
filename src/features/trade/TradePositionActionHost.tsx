@@ -21,7 +21,7 @@
 // =============================================================================
 
 import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-import { BackHandler, StyleSheet, View } from 'react-native';
+import { BackHandler, Platform, StyleSheet, View } from 'react-native';
 import { CloseByScreen } from './CloseByScreen';
 import { HostedModifyPositionModal } from '../modify-position/ModifyPositionModalHost';
 import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
@@ -48,14 +48,29 @@ export const TradePositionActionHost = memo(function TradePositionActionHost() {
     tradePositionActionHostController.getSnapshot,
   );
 
+  const appliedNativeVisibleRef = useRef<boolean | null>(null);
+
   // Applies opacity, touch interception, and accessibility flags directly on the native view.
+  // Skips redundant hidden->hidden writes so RN 0.88 Android Fabric never stamps
+  // `nativeProps_DEPRECATED` on untouched hidden hosts (`RTX5-MOBILE-3X`).
   const writeVisibilityNow = useCallback((visible: boolean) => {
-    layerRef.current?.setNativeProps({
-      accessibilityElementsHidden: !visible,
-      importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
-      pointerEvents: visible ? 'auto' : 'none',
-      style: visible ? styles.layerVisible : styles.layerHidden,
-    });
+    if (!visible && appliedNativeVisibleRef.current === null) {
+      return;
+    }
+    if (appliedNativeVisibleRef.current === visible && Platform.OS === 'android') {
+      return;
+    }
+    appliedNativeVisibleRef.current = visible;
+    try {
+      layerRef.current?.setNativeProps({
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
+        importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
+        pointerEvents: visible ? 'auto' : 'none',
+        style: visible ? styles.layerVisible : styles.layerHidden,
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
   }, []);
 
   // Register the direct native visibility applier with the controller on mount.
@@ -107,6 +122,7 @@ export const TradePositionActionHost = memo(function TradePositionActionHost() {
       <View
         ref={layerRef}
         collapsable={false}
+        needsOffscreenAlphaCompositing={false}
         pointerEvents={active ? 'auto' : 'none'}
         accessibilityElementsHidden={!active}
         importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}

@@ -37,8 +37,6 @@ import {
   AUTH_CREDENTIAL_BUNDLE_KEY,
   LEGACY_AUTH_CREDENTIAL_KEYS,
   LEGACY_ACCESS_TOKEN_KEY,
-  LEGACY_EXPIRES_AT_KEY,
-  LEGACY_REFRESH_TOKEN_KEY,
   SecureCredentialBundleStore,
   type LegacyAuthCredentialInput,
   type SecureAuthCredentialBundle,
@@ -56,12 +54,6 @@ export const ACTIVE_BROKER_LOGO_URL_KEY = 'logo_url';
 
 // Re-exported legacy individual access-token key constant.
 export const ACCESS_TOKEN_KEY = LEGACY_ACCESS_TOKEN_KEY;
-
-// Re-exported legacy individual refresh-token key constant.
-export const REFRESH_TOKEN_KEY = LEGACY_REFRESH_TOKEN_KEY;
-
-// Re-exported legacy individual token-expiration key constant.
-export const EXPIRES_AT_KEY = LEGACY_EXPIRES_AT_KEY;
 
 // Re-exported canonical versioned credential bundle key (`'rtx5_auth_credential_bundle_v1'`).
 export { AUTH_CREDENTIAL_BUNDLE_KEY };

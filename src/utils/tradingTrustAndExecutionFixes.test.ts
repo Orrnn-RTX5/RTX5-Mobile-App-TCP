@@ -66,7 +66,6 @@ import {
   inferSymbolProfitCurrency,
   registerConversionQuotesReader,
   resolveCurrencyConversionRate,
-  resolvePositionPriceToAccountPnlFactor,
   resolveRequiredConversionSymbols,
 } from './currencyConversion';
 

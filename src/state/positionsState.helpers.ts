@@ -76,7 +76,7 @@ const TERMINAL_CLOSE_REASONS = new Set([
 
 // Finds the position in `positions` whose `id` matches `dto`'s ticket/id field.
 export function findExistingPosition(positions: PositionItem[], dto: any): PositionItem | undefined {
-  const incomingId = dto?.ticket ?? dto?.position_ticket ?? dto?.order_ticket ?? dto?.id;
+  const incomingId = dto?.ticket ?? dto?.position_ticket ?? dto?.position_id ?? dto?.order_ticket ?? dto?.id;
   if (incomingId !== undefined && incomingId !== null) {
     return positions.find((position) => String(position.id) === String(incomingId));
   }
@@ -242,6 +242,77 @@ type BuildMergedPositionsOptions = {
   // Optional ticket IDs whose 60s optimistic `clientCreatedAt` retention must be bypassed
   // on an authoritative REST snapshot (e.g. a newly opened trade that hit a tight SL/TP).
   bypassOptimisticPreserveIds?: ReadonlySet<string>;
+
+  // When `true` alongside `preserveMissingExisting: false` (e.g. authoritative WS
+  // `positions_snapshot`), remove absent tickets immediately instead of holding closed
+  // ghosts for 60s under `clientCreatedAt`.
+  clearClientCreatedAtOnAbsence?: boolean;
+};
+
+// Compares two monotonic `stateVersion` values (supports numeric and 64-bit integer strings without 53-bit loss).
+const compareRemotePositionStateVersions = (
+  incoming: string | number | undefined,
+  existing: string | number | undefined,
+): number | null => {
+  if (incoming === undefined || incoming === null || existing === undefined || existing === null) {
+    return null;
+  }
+  const a = String(incoming).trim();
+  const b = String(existing).trim();
+  if (!a || !b) return null;
+  if (/^\d+$/.test(a) && /^\d+$/.test(b)) {
+    const strip = (s: string) => s.replace(/^0+(?=\d)/, '');
+    const sa = strip(a);
+    const sb = strip(b);
+    if (sa.length !== sb.length) return sa.length > sb.length ? 1 : -1;
+    if (sa === sb) return 0;
+    return sa > sb ? 1 : -1;
+  }
+  const na = Number(a);
+  const nb = Number(b);
+  if (Number.isFinite(na) && Number.isFinite(nb)) {
+    return na === nb ? 0 : na > nb ? 1 : -1;
+  }
+  return null;
+};
+
+// Returns true when an incoming server position carries a strictly newer `stateVersion`
+// or `timeUpdate` than `existing`, allowing remote SL/TP updates from WebTerminal or
+// another device to override the local 10s `clientModifiedAt` lock immediately.
+const hasStrictlyNewerRemoteVersionOrUpdate = (
+  incoming: PositionItem,
+  existing: PositionItem,
+): boolean => {
+  const versionCmp = compareRemotePositionStateVersions(
+    incoming.stateVersion,
+    existing.stateVersion,
+  );
+  if (versionCmp !== null && versionCmp > 0) {
+    return true;
+  }
+
+  const incomingTimeUpdate = incoming.timeUpdate;
+  if (
+    typeof incomingTimeUpdate === 'number' &&
+    Number.isFinite(incomingTimeUpdate) &&
+    incomingTimeUpdate > 0
+  ) {
+    const incomingMs = incomingTimeUpdate > 4.2e10 ? incomingTimeUpdate : incomingTimeUpdate * 1000;
+    if (
+      typeof existing.timeUpdate === 'number' &&
+      Number.isFinite(existing.timeUpdate) &&
+      existing.timeUpdate > 0
+    ) {
+      const existingMs = existing.timeUpdate > 4.2e10 ? existing.timeUpdate : existing.timeUpdate * 1000;
+      if (incomingMs > existingMs) {
+        return true;
+      }
+    } else if (existing.clientModifiedAt && incomingMs > existing.clientModifiedAt) {
+      return true;
+    }
+  }
+
+  return false;
 };
 
 // Deduplicates `positions` by trimmed `id`, keeping the first occurrence of each ID.
@@ -513,12 +584,12 @@ export function buildMergedPositions(
         .toLowerCase();
 
       if (updateKind !== 'pnl') return true;
-      const incomingId = dto?.ticket ?? dto?.position_ticket ?? dto?.order_ticket ?? dto?.id;
+      const incomingId = dto?.ticket ?? dto?.position_ticket ?? dto?.position_id ?? dto?.order_ticket ?? dto?.id;
 
       return incomingId != null && currentByIncomingId.has(String(incomingId));
     })
     .map((dto) => {
-      const incomingId = dto?.ticket ?? dto?.position_ticket ?? dto?.order_ticket ?? dto?.id;
+      const incomingId = dto?.ticket ?? dto?.position_ticket ?? dto?.position_id ?? dto?.order_ticket ?? dto?.id;
 
       return mapPositionToItem(
         dto,
@@ -542,19 +613,21 @@ export function buildMergedPositions(
   // Retain unconfirmed optimistic positions within `preserveOptimisticMs` even on full snapshots,
   // unless the ticket was explicitly confirmed crossed by live SL/TP and absent from authoritative REST.
   const bypassOptimisticPreserveIds = options.bypassOptimisticPreserveIds;
-  const optimisticPositions = missingCurrentPositions.filter((position) => {
-    if (bypassOptimisticPreserveIds?.has(String(position.id))) {
-      return false;
-    }
+  const optimisticPositions = options.clearClientCreatedAtOnAbsence
+    ? []
+    : missingCurrentPositions.filter((position) => {
+        if (bypassOptimisticPreserveIds?.has(String(position.id))) {
+          return false;
+        }
 
-    const clientCreatedAt = position.clientCreatedAt ?? 0;
-    if (!clientCreatedAt || preserveOptimisticMs <= 0) return false;
+        const clientCreatedAt = position.clientCreatedAt ?? 0;
+        if (!clientCreatedAt || preserveOptimisticMs <= 0) return false;
 
-    const ageMs = now - clientCreatedAt;
-    const isRecent = ageMs >= 0 && ageMs < preserveOptimisticMs;
+        const ageMs = now - clientCreatedAt;
+        const isRecent = ageMs >= 0 && ageMs < preserveOptimisticMs;
 
-    return isRecent;
-  });
+        return isRecent;
+      });
 
   const preservedMissingPositions = options.preserveMissingExisting
     ? missingCurrentPositions
@@ -575,7 +648,11 @@ export function buildMergedPositions(
 
     if (existing?.clientModifiedAt) {
       const modAgeMs = now - existing.clientModifiedAt;
-      if (modAgeMs >= 0 && modAgeMs < preserveModifiedMs) {
+      const remoteSupersedesLocalEdit = hasStrictlyNewerRemoteVersionOrUpdate(
+        confirmedPosition,
+        existing,
+      );
+      if (modAgeMs >= 0 && modAgeMs < preserveModifiedMs && !remoteSupersedesLocalEdit) {
         const next = {
           ...confirmedPosition,
           ...(retainedClientCreatedAt !== undefined
@@ -586,6 +663,17 @@ export function buildMergedPositions(
           clientModifiedAt: existing.clientModifiedAt,
         };
 
+        return arePositionItemsShallowEqual(existing, next) ? existing : next;
+      }
+
+      if (remoteSupersedesLocalEdit) {
+        const next = {
+          ...confirmedPosition,
+          ...(retainedClientCreatedAt !== undefined
+            ? { clientCreatedAt: retainedClientCreatedAt }
+            : {}),
+          clientModifiedAt: undefined,
+        };
         return arePositionItemsShallowEqual(existing, next) ? existing : next;
       }
     }

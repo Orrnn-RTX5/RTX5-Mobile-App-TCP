@@ -69,6 +69,7 @@ type Inputs = {
   positions?: readonly PositionItem[];
   inject: (script: string) => void;
   feedback: (title: string, message: string) => void;
+  onCancelStopLevel?: (position: PositionItem, role: 'sl' | 'tp') => Promise<void>;
 };
 
 // Returns an error text when a volume cannot be traded with the broker's limits, or nothing when
@@ -484,6 +485,24 @@ export function useChartPositionControls(inputs: Inputs) {
       } catch (error) { report(error); }
     };
 
+    // Runs a direct Stop Loss or Take Profit cancellation for the selected open position through the gate.
+    const executeCancelStopLevel = (role: 'sl' | 'tp') => {
+      const work = async () => {
+        const position = resolve();
+        assertTrading();
+        const reason = modifyReason();
+        if (reason) throw new Error(reason);
+        const cancelStopLevel = latest.current.onCancelStopLevel;
+        if (typeof cancelStopLevel !== 'function') {
+          throw new Error('SL/TP cancellation is unavailable right now.');
+        }
+        await cancelStopLevel(position, role);
+      };
+
+      status('pending');
+      void gate.run(positionControlKey(intent.sessionScope, selectedId, selectedSymbol), work).then(() => status('success'), report);
+    };
+
     // A direct action button was tapped: run it now.
     if (intent.action !== 'details') { confirm(intent.action); return; }
 
@@ -516,13 +535,37 @@ export function useChartPositionControls(inputs: Inputs) {
           danger: action === 'close', onPress: () => confirm(action),
         });
 
+        const cancelStopRows: ActionSheetConfig['actions'] = [];
+        if (typeof owner.onCancelStopLevel === 'function') {
+          const levelDigits = Math.max(2, Number.isFinite(owner.priceDigits) ? owner.priceDigits : 2);
+          if (typeof position.sl === 'number' && Number.isFinite(position.sl) && position.sl > 0) {
+            cancelStopRows.push({
+              label: 'Cancel Stop Loss',
+              disabled: Boolean(modifyDisabled),
+              subtitle: modifyDisabled || `Remove SL (${position.sl.toFixed(levelDigits)})`,
+              danger: true,
+              onPress: () => executeCancelStopLevel('sl'),
+            });
+          }
+          if (typeof position.tp === 'number' && Number.isFinite(position.tp) && position.tp > 0) {
+            cancelStopRows.push({
+              label: 'Cancel Take Profit',
+              disabled: Boolean(modifyDisabled),
+              subtitle: modifyDisabled || `Remove TP (${position.tp.toFixed(levelDigits)})`,
+              danger: true,
+              onPress: () => executeCancelStopLevel('tp'),
+            });
+          }
+        }
+
         // Show the menu: title with symbol, side, lots and ticket; rows for take profit, stop loss,
-        // close, share, add and reverse. The chosen action runs after the menu has closed.
+        // conditional cancel SL/TP, close, share, add and reverse. The chosen action runs after the menu has closed.
         useUIState.getState().showChartActionSheet({
           title: `Position actions · ${position.symbol} · ${position.side.toUpperCase()} ${formatPositionLots(position.volume, owner.volumeBounds.stepVolume)} · ${position.id}${estimateDetails}`,
           detent: 'adaptive', runActionAfterClose: true,
           actions: [row('tp', 'Take profit', modifyDisabled, position.tp ? position.tp.toFixed(2) : 'Add take profit'),
           row('sl', 'Stop loss', modifyDisabled, position.sl ? position.sl.toFixed(2) : 'Add stop loss'),
+          ...cancelStopRows,
           row('close', 'Close position', closeReason), row('share', 'Share position'),
           row('add', 'Add same volume', addDisabled, 'Submit one additional market order'),
           row('reverse', 'Reverse position', addDisabled, 'Confirmed close, then opposite market order')],

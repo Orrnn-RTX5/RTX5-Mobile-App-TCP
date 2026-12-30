@@ -25,6 +25,7 @@ export const CHART_WINDOW_TOOLBAR_ACTIONS = [
   'oneClick',
   'drawings',
   'settings',
+  'indicators',
   'more',
 ] as const;
 

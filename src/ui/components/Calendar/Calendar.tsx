@@ -15,7 +15,10 @@
 
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated as RNAnimated,
+  Easing as RNEasing,
   FlatList,
+  PanResponder,
   Platform,
   View,
   useWindowDimensions,
@@ -23,14 +26,18 @@ import {
   type ListRenderItemInfo,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import Animated, {
+  cancelAnimation,
   Easing,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { isAndroidWorkletsTeardownSafe } from '../../../utils/workletsTeardownSafety';
 import { FastPressable } from '../FastPressable';
 import { useTheme } from '../../theme/useTheme';
 import { useIsDarkTheme } from '../../../state/themeMode';
@@ -59,6 +66,120 @@ import type { CalendarProps } from './types';
 
 const COLLAPSE_DURATION_MS = 220;
 const COLLAPSE_SWIPE_THRESHOLD_PX = 28;
+
+type CalendarAnimatedViewportProps = {
+  isWeekCollapsed: boolean;
+  expandedGridHeight: number;
+  collapsedTranslateY: number;
+  viewportStyle: StyleProp<ViewStyle>;
+  children: React.ReactNode;
+};
+
+const CalendarReanimatedViewport = memo(function CalendarReanimatedViewport({
+  isWeekCollapsed,
+  expandedGridHeight,
+  collapsedTranslateY,
+  viewportStyle,
+  children,
+}: CalendarAnimatedViewportProps) {
+  const collapseProgress = useSharedValue(isWeekCollapsed ? 1 : 0);
+  const expandedHeightSV = useSharedValue(expandedGridHeight);
+  const collapsedOffsetSV = useSharedValue(collapsedTranslateY);
+
+  useEffect(() => {
+    expandedHeightSV.value = expandedGridHeight;
+  }, [expandedGridHeight, expandedHeightSV]);
+
+  useEffect(() => {
+    collapsedOffsetSV.value = collapsedTranslateY;
+  }, [collapsedOffsetSV, collapsedTranslateY]);
+
+  useEffect(() => {
+    collapseProgress.value = withTiming(isWeekCollapsed ? 1 : 0, {
+      duration: COLLAPSE_DURATION_MS,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [isWeekCollapsed, collapseProgress]);
+
+  useEffect(() => () => {
+    cancelAnimation(collapseProgress);
+    cancelAnimation(expandedHeightSV);
+    cancelAnimation(collapsedOffsetSV);
+  }, [collapseProgress, collapsedOffsetSV, expandedHeightSV]);
+
+  const animatedViewportStyle = useAnimatedStyle(() => {
+    const progress = collapseProgress.value;
+    const height =
+      expandedHeightSV.value + (CALENDAR_DAY_ROW_HEIGHT - expandedHeightSV.value) * progress;
+    return { height };
+  });
+
+  const animatedGridTrackStyle = useAnimatedStyle(() => {
+    const progress = collapseProgress.value;
+    return {
+      transform: [{ translateY: collapsedOffsetSV.value * progress }],
+    };
+  });
+
+  return (
+    <Animated.View style={[viewportStyle, animatedViewportStyle]}>
+      <Animated.View style={animatedGridTrackStyle}>{children}</Animated.View>
+    </Animated.View>
+  );
+});
+
+const CalendarLegacyAndroidViewport = memo(function CalendarLegacyAndroidViewport({
+  isWeekCollapsed,
+  expandedGridHeight,
+  collapsedTranslateY,
+  viewportStyle,
+  children,
+}: CalendarAnimatedViewportProps) {
+  const heightAnim = useRef(
+    new RNAnimated.Value(isWeekCollapsed ? CALENDAR_DAY_ROW_HEIGHT : expandedGridHeight),
+  ).current;
+  const translateYAnim = useRef(
+    new RNAnimated.Value(isWeekCollapsed ? collapsedTranslateY : 0),
+  ).current;
+
+  useEffect(() => {
+    const targetHeight = isWeekCollapsed ? CALENDAR_DAY_ROW_HEIGHT : expandedGridHeight;
+    const targetTranslateY = isWeekCollapsed ? collapsedTranslateY : 0;
+    const anim = RNAnimated.parallel([
+      RNAnimated.timing(heightAnim, {
+        toValue: targetHeight,
+        duration: COLLAPSE_DURATION_MS,
+        easing: RNEasing.out(RNEasing.cubic),
+        useNativeDriver: false,
+      }),
+      RNAnimated.timing(translateYAnim, {
+        toValue: targetTranslateY,
+        duration: COLLAPSE_DURATION_MS,
+        easing: RNEasing.out(RNEasing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+    anim.start();
+    return () => {
+      anim.stop();
+    };
+  }, [collapsedTranslateY, expandedGridHeight, heightAnim, isWeekCollapsed, translateYAnim]);
+
+  return (
+    <RNAnimated.View style={[viewportStyle, { height: heightAnim }]}>
+      <RNAnimated.View style={{ transform: [{ translateY: translateYAnim }] }}>
+        {children}
+      </RNAnimated.View>
+    </RNAnimated.View>
+  );
+});
+
+function CalendarCollapsibleViewport(props: CalendarAnimatedViewportProps) {
+  if (Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe()) {
+    return <CalendarLegacyAndroidViewport {...props} />;
+  }
+  return <CalendarReanimatedViewport {...props} />;
+}
 
 function CalendarInner<TEvent extends CalendarEvent = CalendarEvent>(
   props: CalendarProps<TEvent>,
@@ -103,46 +224,12 @@ function CalendarInner<TEvent extends CalendarEvent = CalendarEvent>(
 
   const pageWidth = measuredWidth > 0 ? measuredWidth : Math.max(280, Math.floor(windowWidth - 32));
 
-  // ── Reanimated 4 Month Grid <-> Collapsible Week Strip transition ────────
+  // ── Month Grid <-> Collapsible Week Strip transition dimensions ─────────
   const expandedRowCount = calendar.fixedSixRows
     ? CALENDAR_FIXED_MONTH_ROWS
     : calendar.activeMonthMatrix.rowCount;
   const expandedGridHeight = expandedRowCount * CALENDAR_DAY_ROW_HEIGHT;
   const collapsedTranslateY = -calendar.activeWeekRowIndex * CALENDAR_DAY_ROW_HEIGHT;
-
-  // `collapseProgress`: 0 = expanded month grid, 1 = collapsed 1-row week strip.
-  const collapseProgress = useSharedValue(calendar.isWeekCollapsed ? 1 : 0);
-  const expandedHeightSV = useSharedValue(expandedGridHeight);
-  const collapsedOffsetSV = useSharedValue(collapsedTranslateY);
-
-  useEffect(() => {
-    expandedHeightSV.value = expandedGridHeight;
-  }, [expandedGridHeight, expandedHeightSV]);
-
-  useEffect(() => {
-    collapsedOffsetSV.value = collapsedTranslateY;
-  }, [collapsedOffsetSV, collapsedTranslateY]);
-
-  useEffect(() => {
-    collapseProgress.value = withTiming(calendar.isWeekCollapsed ? 1 : 0, {
-      duration: COLLAPSE_DURATION_MS,
-      easing: Easing.out(Easing.cubic),
-    });
-  }, [calendar.isWeekCollapsed, collapseProgress]);
-
-  const animatedViewportStyle = useAnimatedStyle(() => {
-    const progress = collapseProgress.value;
-    const height =
-      expandedHeightSV.value + (CALENDAR_DAY_ROW_HEIGHT - expandedHeightSV.value) * progress;
-    return { height };
-  });
-
-  const animatedGridTrackStyle = useAnimatedStyle(() => {
-    const progress = collapseProgress.value;
-    return {
-      transform: [{ translateY: collapsedOffsetSV.value * progress }],
-    };
-  });
 
   // ── Horizontal virtualized FlatList month pager sync ─────────────────────
   const pagerRef = useRef<FlatList<YearMonth>>(null);
@@ -252,8 +339,46 @@ function CalendarInner<TEvent extends CalendarEvent = CalendarEvent>(
     calendar.toggleViewMode();
   }, [calendar.toggleViewMode, enableHaptics]);
 
+  const useLegacyAndroidCalendarGesture =
+    Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe();
+  const calendarCollapseStateRef = useRef({
+    collapsible,
+    isWeekCollapsed: calendar.isWeekCollapsed,
+    handleToggleViewMode,
+  });
+  calendarCollapseStateRef.current = {
+    collapsible,
+    isWeekCollapsed: calendar.isWeekCollapsed,
+    handleToggleViewMode,
+  };
+
+  // Pure RN Core PanResponder on legacy Android (< 103) so `<GestureDetector>` never
+  // invokes RNGH `useAnimatedGesture` -> `Reanimated.useSharedValue` / `useEvent`
+  // (`RTX5-MOBILE-4E`).
+  const legacyCollapsePanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_evt, gestureState) =>
+          calendarCollapseStateRef.current.collapsible && Math.abs(gestureState.dy) >= 10,
+        onPanResponderRelease: (_evt, gestureState) => {
+          const cur = calendarCollapseStateRef.current;
+          if (!cur.collapsible) return;
+          if (gestureState.dy <= -COLLAPSE_SWIPE_THRESHOLD_PX && !cur.isWeekCollapsed) {
+            cur.handleToggleViewMode();
+          } else if (gestureState.dy >= COLLAPSE_SWIPE_THRESHOLD_PX && cur.isWeekCollapsed) {
+            cur.handleToggleViewMode();
+          }
+        },
+      }),
+    [],
+  );
+
   // Vertical swipe handle gesture for collapsing/expanding Month <-> Week strip.
   const collapseHandleGesture = useMemo(() => {
+    if (useLegacyAndroidCalendarGesture) {
+      return null;
+    }
     const pan = Gesture.Pan();
     if (typeof pan.runOnJS === 'function') {
       pan.runOnJS(true);
@@ -272,7 +397,7 @@ function CalendarInner<TEvent extends CalendarEvent = CalendarEvent>(
       });
     }
     return pan;
-  }, [calendar.isWeekCollapsed, collapsible, handleToggleViewMode]);
+  }, [calendar.isWeekCollapsed, collapsible, handleToggleViewMode, useLegacyAndroidCalendarGesture]);
 
   const renderMonthPage = useCallback(
     ({ item }: ListRenderItemInfo<YearMonth>) => {
@@ -393,66 +518,88 @@ function CalendarInner<TEvent extends CalendarEvent = CalendarEvent>(
           testID={`${testID}-weekdays`}
         />
 
-        <Animated.View style={[styles.pagerViewport, animatedViewportStyle]}>
-          <Animated.View style={animatedGridTrackStyle}>
-            {usePagedList ? (
-              <FlatList
-                ref={pagerRef}
-                horizontal
-                pagingEnabled
-                keyboardShouldPersistTaps="always"
-                showsHorizontalScrollIndicator={false}
-                decelerationRate="fast"
-                bounces={false}
-                data={calendar.monthPages}
-                keyExtractor={monthKeyExtractor}
-                renderItem={renderMonthPage}
-                getItemLayout={getMonthItemLayout}
-                initialScrollIndex={calendar.activeMonthPageIndex}
-                initialNumToRender={1}
-                maxToRenderPerBatch={2}
-                windowSize={3}
-                removeClippedSubviews={false}
-                onMomentumScrollEnd={handleMomentumScrollEnd}
-                onScrollToIndexFailed={handleScrollToIndexFailed}
-                testID={`${testID}-month-pager`}
-              />
-            ) : (
-              <MonthGrid
-                matrix={calendar.activeMonthMatrix}
-                todayIso={calendar.todayIso}
-                locale={calendar.locale}
-                mode={calendar.mode}
-                selectedDate={
-                  calendar.mode === 'readonly' ? calendar.focusedDate : calendar.selectedDate
-                }
-                selectedRange={calendar.selectedRange}
-                selectedDateSet={calendar.selectedDateSet}
-                dayMarkerByDate={calendar.dayMarkerByDate}
-                isDayDisabled={calendar.isDayDisabled}
-                onDayPress={handleDayPress}
-                showEventCountBadge={showEventCountBadge}
-                styles={styles}
-              />
-            )}
-          </Animated.View>
-        </Animated.View>
+        <CalendarCollapsibleViewport
+          isWeekCollapsed={calendar.isWeekCollapsed}
+          expandedGridHeight={expandedGridHeight}
+          collapsedTranslateY={collapsedTranslateY}
+          viewportStyle={styles.pagerViewport}
+        >
+          {usePagedList ? (
+            <FlatList
+              ref={pagerRef}
+              horizontal
+              pagingEnabled
+              keyboardShouldPersistTaps="always"
+              showsHorizontalScrollIndicator={false}
+              decelerationRate="fast"
+              bounces={false}
+              data={calendar.monthPages}
+              keyExtractor={monthKeyExtractor}
+              renderItem={renderMonthPage}
+              getItemLayout={getMonthItemLayout}
+              initialScrollIndex={calendar.activeMonthPageIndex}
+              initialNumToRender={1}
+              maxToRenderPerBatch={2}
+              windowSize={3}
+              removeClippedSubviews={false}
+              contentInsetAdjustmentBehavior="never"
+              automaticallyAdjustContentInsets={false}
+              onMomentumScrollEnd={handleMomentumScrollEnd}
+              onScrollToIndexFailed={handleScrollToIndexFailed}
+              testID={`${testID}-month-pager`}
+            />
+          ) : (
+            <MonthGrid
+              matrix={calendar.activeMonthMatrix}
+              todayIso={calendar.todayIso}
+              locale={calendar.locale}
+              mode={calendar.mode}
+              selectedDate={
+                calendar.mode === 'readonly' ? calendar.focusedDate : calendar.selectedDate
+              }
+              selectedRange={calendar.selectedRange}
+              selectedDateSet={calendar.selectedDateSet}
+              dayMarkerByDate={calendar.dayMarkerByDate}
+              isDayDisabled={calendar.isDayDisabled}
+              onDayPress={handleDayPress}
+              showEventCountBadge={showEventCountBadge}
+              styles={styles}
+            />
+          )}
+        </CalendarCollapsibleViewport>
 
         {collapsible ? (
-          <GestureDetector gesture={collapseHandleGesture}>
-            <FastPressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                calendar.isWeekCollapsed ? 'Expand calendar to month view' : 'Collapse calendar to week view'
-              }
-              accessibilityState={{ expanded: !calendar.isWeekCollapsed }}
-              onPress={handleToggleViewMode}
-              style={styles.collapseHandleArea}
-              testID={`${testID}-collapse-handle`}
-            >
-              <View style={styles.collapseHandleBar} />
-            </FastPressable>
-          </GestureDetector>
+          useLegacyAndroidCalendarGesture || !collapseHandleGesture ? (
+            <View {...legacyCollapsePanResponder.panHandlers}>
+              <FastPressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  calendar.isWeekCollapsed ? 'Expand calendar to month view' : 'Collapse calendar to week view'
+                }
+                accessibilityState={{ expanded: !calendar.isWeekCollapsed }}
+                onPress={handleToggleViewMode}
+                style={styles.collapseHandleArea}
+                testID={`${testID}-collapse-handle`}
+              >
+                <View style={styles.collapseHandleBar} />
+              </FastPressable>
+            </View>
+          ) : (
+            <GestureDetector gesture={collapseHandleGesture}>
+              <FastPressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  calendar.isWeekCollapsed ? 'Expand calendar to month view' : 'Collapse calendar to week view'
+                }
+                accessibilityState={{ expanded: !calendar.isWeekCollapsed }}
+                onPress={handleToggleViewMode}
+                style={styles.collapseHandleArea}
+                testID={`${testID}-collapse-handle`}
+              >
+                <View style={styles.collapseHandleBar} />
+              </FastPressable>
+            </GestureDetector>
+          )
         ) : null}
       </View>
 

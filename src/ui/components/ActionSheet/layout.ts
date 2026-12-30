@@ -278,8 +278,6 @@ export function resolveActionSheetOpenMeasuredHeight({
 export function resolveActionSheetMeasuredHeight({
   previousHeight,
   layoutHeight,
-  instantOpen,
-  hasMeasuredLayout,
   platform,
   allowShrink = false,
 }: LayoutHeightInput): number {

@@ -32,7 +32,7 @@ import { FastPressable as Pressable } from '../FastPressable';
 
 // Standard React Native View container and platform detection for the circular icon badges.
 import { memo } from 'react';
-import { Platform, View } from 'react-native';
+import { Animated as RNAnimated, Platform, View } from 'react-native';
 
 // Vector icon pack used to render the Close, Modify, Add, Chart, Bulk, and Close Sell icons.
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -89,6 +89,9 @@ export type OverlayActionsProps = {
 
   // True when no open Sell positions exist so the Close Sell Positions button stays disabled.
   closeSellDisabled?: boolean;
+
+  // When true (legacy Android < 103), renders RN core Animated.View instead of Reanimated Animated.View (`RTX5-MOBILE-3W`).
+  useRnAnimated?: boolean;
 };
 
 // Renders the animated right-hand swipe drawer containing up to 6 circular trade action buttons.
@@ -106,13 +109,16 @@ export const OverlayActions = memo(function OverlayActions({
   onBulk,
   onCloseSell,
   closeSellDisabled = false,
+  useRnAnimated = false,
 }: OverlayActionsProps) {
   // Retrieve the `t` translation helper for localized accessibility labels.
   const { t } = useTranslation();
 
+  const DrawerContainer = useRnAnimated ? RNAnimated.View : Animated.View;
+
   return (
     // Animated horizontal drawer container anchored to the right edge of the position card (`zIndex: 100`).
-    <Animated.View
+    <DrawerContainer
       style={[
         // Fixed 270px width, absolute right-edge positioning, and horizontal row layout.
         styles.overlayMenu,
@@ -267,6 +273,6 @@ export const OverlayActions = memo(function OverlayActions({
           </View>
         </Pressable>
       )}
-    </Animated.View>
+    </DrawerContainer>
   );
 });

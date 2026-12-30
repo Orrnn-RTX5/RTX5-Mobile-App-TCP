@@ -29,7 +29,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 // Icons, React, React Native parts, safe area insets (space for system bars), dark mode and theme.
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
-import { Image, Modal, ScrollView, StyleSheet, Text, View, Platform } from 'react-native';
+import { Modal, ScrollView, StyleSheet, Text, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';

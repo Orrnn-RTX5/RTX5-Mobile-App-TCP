@@ -329,16 +329,8 @@ controllerGlobal.__rtx5BrokerDetailLaunchController = brokerDetailLaunchControll
 controllerGlobal.__rtx5BrokerDetailLaunchControllerVersion = BROKER_DETAIL_LAUNCH_CONTROLLER_VERSION;
 
 // Convenience helper wrappers around the singleton controller used by broker screens and hosts.
-export function completeBrokerDetailLaunch() {
-  return brokerDetailLaunchController.complete();
-}
-
 export function hideBrokerDetailLaunch(revision?: number) {
   return brokerDetailLaunchController.hide(revision);
-}
-
-export function markBrokerDetailLaunchCovered() {
-  return brokerDetailLaunchController.markCovered();
 }
 
 export function prepareBrokerDetailLaunch(selection: BrokerDetailLaunchSelection) {

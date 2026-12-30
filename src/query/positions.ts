@@ -455,19 +455,17 @@ export function useClosePositionMutation() {
       () => positionsApi.closePosition(ticketId),
     ),
     onSuccess: () => {
-      // Immediately refresh active Trade/Account summary caches, and mark bulky historical
-      // roots stale lazily (`refetchType: 'none'`) so closing a position never triggers a
-      // 6-endpoint background history waterfall while the user is still on the Trade screen.
+      // Immediately refresh Trade/Account summary AND History/Deals caches on close
+      // so Balance, History, and Deals reflect the realized trade right away instead
+      // of waiting for the 5-minute safety-net poll.
       void invalidateSessionQueryRoots(queryClient, cacheNamespace, [
         POSITIONS_KEY,
         'accountSummary',
+        POSITION_HISTORY_KEY,
+        'deals',
+        'accountDeals',
+        'transactions',
       ]);
-      void invalidateSessionQueryRoots(
-        queryClient,
-        cacheNamespace,
-        [POSITION_HISTORY_KEY, 'deals', 'accountDeals', 'transactions'],
-        { refetchType: 'none' },
-      );
     },
   });
 }

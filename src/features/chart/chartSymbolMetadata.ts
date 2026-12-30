@@ -144,30 +144,6 @@ const isForexPairKey = (key: string): boolean =>
   /^[A-Z]{6}$/.test(key) && FX_CODES.has(key.slice(0, 3)) && FX_CODES.has(key.slice(3));
 
 /**
- * Two country flag codes (base, quote) for common currency pairs, shown as a flag icon.
- */
-export const SYMBOL_FLAGS: Record<string, [string, string]> = {
-  EURUSD: ['eu', 'us'],
-  GBPUSD: ['gb', 'us'],
-  AUDUSD: ['au', 'us'],
-  USDJPY: ['us', 'jp'],
-  NZDUSD: ['nz', 'us'],
-  USDCAD: ['us', 'ca'],
-  EURGBP: ['eu', 'gb'],
-  AUDCAD: ['au', 'ca'],
-  AUDCHF: ['au', 'ch'],
-  AUDJPY: ['au', 'jp'],
-};
-
-/**
- * Web image links for symbols that show a logo instead of flags.
- */
-export const SYMBOL_LOGOS: Record<string, string> = {
-  BTCUSD: 'https://assets.coingecko.com/coins/images/1/small/bitcoin.png',
-  XAUUSD: 'https://assets.coingecko.com/coins/images/10481/small/tether-gold.png',
-};
-
-/**
  * Full names of the built-in symbols. These are also the default chart symbols.
  */
 export const SYMBOL_NAMES: Record<string, string> = {

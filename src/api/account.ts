@@ -146,6 +146,7 @@ export interface AccountSummaryApiResponse {
   marginLevel?: NumericAccountField;
 
   // Legacy alias for unrealized profit/loss
+  unrealized_pnl?: NumericAccountField;
   unrealized_pl?: NumericAccountField;
 
   // Short alias for floating profit/loss
@@ -303,7 +304,7 @@ export function mapAccountSummaryApiResponse(
 
   // Resolve floating P/L from canonical `floating_pnl` or legacy aliases, keeping previous value if omitted
   const profit = resolveServerMetric(
-    pickFiniteNumber(raw.floating_pnl, raw.unrealized_pl, raw.floating),
+    pickFiniteNumber(raw.floating_pnl, raw.unrealized_pnl, raw.unrealized_pl, raw.floating),
     previous?.profit,
   );
 

@@ -33,6 +33,7 @@ import {
 } from '../../../utils/currencyConversion';
 import {
   buildPendingOrderLabel,
+  calculatePositionTargetPnlDetails,
   formatTpSlOverlayLabel,
   formatTpSlOverlayValueLabel,
   isActivePendingOrder,
@@ -40,6 +41,7 @@ import {
   type TpSlProjectionOptions,
 } from './orderHelpers';
 import { formatPositionLots } from '../chartPositionControls';
+import { isLightChartCanvasColor, resolveChartTradeLevelColors } from '../chartTradeOrderUtils';
 import { normalizeChartOverlaySymbol } from './symbolUtils';
 import {
   CHART_LINE_STYLE,
@@ -69,15 +71,20 @@ export const buildPendingOrderLines = (
   scope?: import('../chartPositionControls').ChartPositionScope,
   projectionContext?: PendingOrderProjectionContext,
 ): ChartOverlayPriceLine[] => {
-  const tpSlOptions: TpSlProjectionOptions | undefined = projectionContext
-    ? {
-      accountCurrency: projectionContext.accountCurrency,
-      quote: projectionContext.liveQuote,
-      digits: projectionContext.priceDigits ?? projectionContext.liveQuote?.digits,
-      point: projectionContext.liveQuote?.point,
-      conversionQuotes: projectionContext.conversionQuotes,
-    }
-    : undefined;
+  const tpSlOptions: TpSlProjectionOptions = {
+    accountCurrency: projectionContext?.accountCurrency || 'USD',
+    quote: projectionContext?.liveQuote,
+    digits: projectionContext?.priceDigits ?? projectionContext?.liveQuote?.digits,
+    point: projectionContext?.liveQuote?.point,
+    conversionQuotes: projectionContext?.conversionQuotes,
+  };
+
+  const isDarkCanvas = !isLightChartCanvasColor(colors.background);
+  const levelColors = resolveChartTradeLevelColors({
+    isDark: isDarkCanvas,
+    tradeTpSl: colors.tradeTpSl,
+    tradeStopOut: colors.tradeStopOut,
+  });
 
   return orders.reduce<ChartOverlayPriceLine[]>((accumulator, order) => {
     // Skip market orders and orders that are already filled, cancelled or expired.
@@ -96,7 +103,7 @@ export const buildPendingOrderLines = (
     const pendingType = normalizeOrderType(order.type).toUpperCase();
     const isSell = order.side === 'sell' || /\bSELL\b/.test(pendingType);
     const isStopLimitOrder = pendingType.includes('STOP LIMIT');
-    const entryColor = isSell ? (sellColor || '#DC2626') : (colors.tradeOpen || '#2962FF');
+    const entryColor = isSell ? levelColors.sellEntryColor : levelColors.buyEntryColor;
 
     // Label for the side part, for example "BUY LIMIT". Adds the side in front when the type does
     // not say it.
@@ -131,38 +138,54 @@ export const buildPendingOrderLines = (
     }
 
     // Stop-limit orders ONLY (Buy Stop Limit / Sell Stop Limit) get a second dotted line at their
-    // limit execution price. Single-price pending orders (Buy/Sell Limit, Buy/Sell Stop) never emit
-    // a second entry line even if the server echoes a non-zero price_limit field.
+    // limit execution price in high-contrast white/charcoal so it stands apart from trigger/SL/TP.
     if (isStopLimitOrder && Number.isFinite(stopLimitValue) && stopLimitValue > 0) {
-      const stopLimitSideLabel = `${isSell ? 'SELL' : 'BUY'} STOP LIMIT`;
+      const stopLimitColor = levelColors.stopLimitColor;
       accumulator.push({
         id: `order-stop-limit-${order.ticket}`,
         price: stopLimitValue,
-        color: entryColor,
+        color: stopLimitColor,
         lineWidth: 1,
         lineStyle: CHART_LINE_STYLE.Dotted,
         axisLabelVisible: false,
 
-        // Label such as "BUY STOP LIMIT 0.10".
-        title: `${stopLimitSideLabel} ${Number(order.volume).toFixed(2)}`,
-        labelSideText: stopLimitSideLabel,
+        // Clear label identifying the secondary limit execution price.
+        title: `STOP LIMIT PRICE ${Number(order.volume).toFixed(2)}`,
+        labelSideText: 'STOP LIMIT PRICE',
         labelValueText: formatPositionLots(Number(order.volume)),
-        labelSideColor: entryColor,
-        labelValueColor: entryColor,
+        labelSideColor: stopLimitColor,
+        labelValueColor: stopLimitColor,
         labelPlacement: 'line',
         ...(scope ? { pendingOrderControl: { ...scope, ticket: order.ticket, symbol: order.symbol } } : {}),
       });
     }
 
-    // The order has a take profit: solid line with the projected profit as label.
+    // Effective execution entry price for SL/TP P&L projection: Stop-Limit orders fill
+    // at their limit execution price (`stopLimitValue`), whereas Limit/Stop orders fill at `price_open`.
+    const stopProjectionEntryPrice =
+      isStopLimitOrder && Number.isFinite(stopLimitValue) && stopLimitValue > 0
+        ? stopLimitValue
+        : entryPrice;
+    const orderSide: 'buy' | 'sell' = isSell ? 'sell' : 'buy';
+    const orderVolume = Number(order.volume);
+
+    // The order has a take profit: solid line in green with projected profit as label.
     if (Number.isFinite(tpValue) && tpValue > 0) {
-      const tpColor = colors.tradeTpSl || resolveLiveChartPnlColor(1, colors.background, '#4597FF');
+      const tpColor = levelColors.tpColor || resolveLiveChartPnlColor(1, colors.background, '#36B34B');
+      const tpDetails = calculatePositionTargetPnlDetails({
+        symbol: order.symbol,
+        side: orderSide,
+        volume: orderVolume,
+        entryPrice: stopProjectionEntryPrice,
+        targetPrice: tpValue,
+        ...tpSlOptions,
+      });
       const tpValueLabel = formatTpSlOverlayValueLabel(
         order.symbol,
-        isSell ? 'sell' : 'buy',
-        entryPrice,
+        orderSide,
+        stopProjectionEntryPrice,
         tpValue,
-        Number(order.volume),
+        orderVolume,
         tpSlOptions,
       );
       accumulator.push({
@@ -175,14 +198,14 @@ export const buildPendingOrderLines = (
         lineStyle: CHART_LINE_STYLE.Solid,
         axisLabelVisible: false,
 
-        // Label such as "TP, +327.00 USD, 764 points", measured from the order price.
+        // Label such as "TP, +327.00 USD, 764 points", measured from the order execution price.
         title: formatTpSlOverlayLabel(
           'tp',
           order.symbol,
-          isSell ? 'sell' : 'buy',
-          entryPrice,
+          orderSide,
+          stopProjectionEntryPrice,
           tpValue,
-          Number(order.volume),
+          orderVolume,
           tpSlOptions,
         ),
         labelSideText: 'TP',
@@ -190,18 +213,36 @@ export const buildPendingOrderLines = (
         labelSideColor: tpColor,
         labelValueColor: tpColor,
         labelPlacement: 'line',
+        ...(tpDetails ? {
+          dragPnlFactor: tpDetails.factor,
+          dragEntryPrice: stopProjectionEntryPrice,
+          dragPositionSide: orderSide,
+          dragPointSize: tpDetails.pointSize,
+          dragCurrency: tpDetails.currency,
+          dragReferencePrice: tpDetails.referencePrice,
+          dragSelfConverted: tpDetails.selfConverted,
+        } : {}),
+        ...(scope ? { pendingOrderControl: { ...scope, ticket: order.ticket, symbol: order.symbol, levelRole: 'tp' as const } } : {}),
       });
     }
 
-    // The order has a stop loss: solid line with the projected loss as label.
+    // The order has a stop loss: solid line in orange with projected loss as label.
     if (Number.isFinite(slValue) && slValue > 0) {
-      const slColor = colors.tradeStopOut || '#F23645';
+      const slColor = levelColors.slColor;
+      const slDetails = calculatePositionTargetPnlDetails({
+        symbol: order.symbol,
+        side: orderSide,
+        volume: orderVolume,
+        entryPrice: stopProjectionEntryPrice,
+        targetPrice: slValue,
+        ...tpSlOptions,
+      });
       const slValueLabel = formatTpSlOverlayValueLabel(
         order.symbol,
-        isSell ? 'sell' : 'buy',
-        entryPrice,
+        orderSide,
+        stopProjectionEntryPrice,
         slValue,
-        Number(order.volume),
+        orderVolume,
         tpSlOptions,
       );
       accumulator.push({
@@ -212,14 +253,14 @@ export const buildPendingOrderLines = (
         lineStyle: CHART_LINE_STYLE.Solid,
         axisLabelVisible: false,
 
-        // Label such as "SL, -195.60 USD, 457 points", measured from the order price.
+        // Label such as "SL, -195.60 USD, 457 points", measured from the order execution price.
         title: formatTpSlOverlayLabel(
           'sl',
           order.symbol,
-          isSell ? 'sell' : 'buy',
-          entryPrice,
+          orderSide,
+          stopProjectionEntryPrice,
           slValue,
-          Number(order.volume),
+          orderVolume,
           tpSlOptions,
         ),
         labelSideText: 'SL',
@@ -227,6 +268,16 @@ export const buildPendingOrderLines = (
         labelSideColor: slColor,
         labelValueColor: slColor,
         labelPlacement: 'line',
+        ...(slDetails ? {
+          dragPnlFactor: slDetails.factor,
+          dragEntryPrice: stopProjectionEntryPrice,
+          dragPositionSide: orderSide,
+          dragPointSize: slDetails.pointSize,
+          dragCurrency: slDetails.currency,
+          dragReferencePrice: slDetails.referencePrice,
+          dragSelfConverted: slDetails.selfConverted,
+        } : {}),
+        ...(scope ? { pendingOrderControl: { ...scope, ticket: order.ticket, symbol: order.symbol, levelRole: 'sl' as const } } : {}),
       });
     }
 

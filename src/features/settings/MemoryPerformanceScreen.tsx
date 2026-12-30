@@ -87,6 +87,10 @@ const LIVE_POLLING_INTERVAL_MS = 2000;
 // Bounded fallback delay for post-transition snapshot collection on iOS push animations.
 const POST_TRANSITION_SAMPLE_FALLBACK_MS = 280;
 
+// Paint Header + Hero Summary + Optimize/Copy action row on Frame 0 during the native
+// push transition and mount below-the-fold detail cards + Switch after the slide finishes.
+const MEMORY_DETAILS_DEFER_MS = 260;
+
 // Duration (2 seconds) to show "Copied" confirmation after copying report.
 const COPY_CONFIRMATION_DURATION_MS = 2000;
 
@@ -302,6 +306,20 @@ export function MemoryPerformanceScreen() {
 
   // Whether "Copy Report" confirmation is showing.
   const [copyConfirmationVisible, setCopyConfirmationVisible] = useState(false);
+
+  // Defer below-the-fold telemetry cards and native Switch strictly past the ~250ms push slide.
+  const [detailsReady, setDetailsReady] = useState(
+    Platform.OS !== 'android' && Platform.OS !== 'ios',
+  );
+  useEffect(() => {
+    if (detailsReady || !isFocused) {
+      return undefined;
+    }
+    const timerId = setTimeout(() => {
+      setDetailsReady(true);
+    }, MEMORY_DETAILS_DEFER_MS);
+    return () => clearTimeout(timerId);
+  }, [detailsReady, isFocused]);
 
   // Ref to hold the live polling interval ID.
   const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -937,116 +955,121 @@ export function MemoryPerformanceScreen() {
           </FastPressable>
         </View>
 
-        {/* Live Floating RAM Monitor Toggle (watch live running RAM across Quotes, Chart, Trade & History) */}
-        <View style={[styles.overlayToggleCard, { backgroundColor: cardBg }]}>
-          <View style={styles.overlayToggleCopy}>
-            <Text style={[styles.overlayToggleTitle, { color: T.text }]}>
-              {t('Live Floating RAM Monitor')}
-            </Text>
-            <Text style={[styles.overlayToggleSub, { color: T.textMuted }]}>
-              {t('Show live running RAM & Hermes while using Quotes, Chart, Trade & History')}
-            </Text>
-          </View>
-          <Switch
-            testID="memory-performance-floating-overlay-toggle"
-            value={isFloatingOverlayEnabled}
-            onValueChange={setFloatingOverlayEnabled}
-            trackColor={{ false: switchOffTrack, true: switchOnTrack }}
-            thumbColor={isFloatingOverlayEnabled ? ACCENT_GREEN : switchThumbOff}
-            ios_backgroundColor={switchOffTrack}
-          />
-        </View>
-
-        {/* Last Optimization Result Banner */}
-        {lastOptimizationResult && (
-          <View style={[styles.resultBanner, { backgroundColor: resultBannerBg }]}>
-            <Text style={[styles.resultBannerTitle, { color: T.text }]}>
-              {t('Optimization Complete')}
-            </Text>
-            <Text style={[styles.resultBannerLine, { color: T.textMuted }]}>
-              {t('App Memory')}:{' '}
-              {formatMemoryBytes(lastOptimizationResult.before.native.appMemoryBytes)} →{' '}
-              {formatMemoryBytes(lastOptimizationResult.after.native.appMemoryBytes)}
-              {formatDeltaSummary(lastOptimizationResult.appMemoryDeltaBytes)}
-            </Text>
-            <Text style={[styles.resultBannerLine, { color: T.textMuted }]}>
-              {t('Hermes Allocated')}:{' '}
-              {formatMemoryBytes(lastOptimizationResult.before.hermes.allocatedBytes)} →{' '}
-              {formatMemoryBytes(lastOptimizationResult.after.hermes.allocatedBytes)}
-              {formatDeltaSummary(lastOptimizationResult.hermesAllocatedDeltaBytes)}
-            </Text>
-            <Text style={[styles.resultBannerLine, { color: T.textMuted }]}>
-              {t('Inactive Queries Removed')}: {lastOptimizationResult.removedQueries} · GC:{' '}
-              {lastOptimizationResult.gcInvoked ? t('Yes') : t('Auto')}
-            </Text>
-          </View>
-        )}
-
-        {/* Card 1: App RAM & Memory */}
-        {snapshot && (
-          <View style={[styles.sectionCard, { backgroundColor: cardBg }]}>
-            <View style={[styles.sectionHeader, { borderBottomColor: T.borderSubtle }]}>
-              <Text style={[styles.sectionTitle, { color: T.text }]}>
-                {t('App RAM & Memory')}
-              </Text>
-            </View>
-            {appMemoryRows.map((row, idx) => (
-              <TelemetryRowItem
-                key={row.label}
-                label={row.label}
-                value={row.value}
-                textColor={T.text}
-                mutedColor={T.textMuted}
-                borderColor={T.borderSubtle}
-                isLast={idx === appMemoryRows.length - 1}
+        {/* Below-the-fold Live Floating Monitor + Telemetry Breakdown cards (mounted after push settles) */}
+        {detailsReady ? (
+          <>
+            {/* Live Floating RAM Monitor Toggle (watch live running RAM across Quotes, Chart, Trade & History) */}
+            <View style={[styles.overlayToggleCard, { backgroundColor: cardBg }]}>
+              <View style={styles.overlayToggleCopy}>
+                <Text style={[styles.overlayToggleTitle, { color: T.text }]}>
+                  {t('Live Floating RAM Monitor')}
+                </Text>
+                <Text style={[styles.overlayToggleSub, { color: T.textMuted }]}>
+                  {t('Show live running RAM & Hermes while using Quotes, Chart, Trade & History')}
+                </Text>
+              </View>
+              <Switch
+                testID="memory-performance-floating-overlay-toggle"
+                value={isFloatingOverlayEnabled}
+                onValueChange={setFloatingOverlayEnabled}
+                trackColor={{ false: switchOffTrack, true: switchOnTrack }}
+                thumbColor={isFloatingOverlayEnabled ? ACCENT_GREEN : switchThumbOff}
+                ios_backgroundColor={switchOffTrack}
               />
-            ))}
-          </View>
-        )}
-
-        {/* Card 2: ROM & Storage */}
-        {snapshot && (
-          <View style={[styles.sectionCard, { backgroundColor: cardBg }]}>
-            <View style={[styles.sectionHeader, { borderBottomColor: T.borderSubtle }]}>
-              <Text style={[styles.sectionTitle, { color: T.text }]}>
-                {t('ROM & Storage')}
-              </Text>
             </View>
-            {romRows.map((row, idx) => (
-              <TelemetryRowItem
-                key={row.label}
-                label={row.label}
-                value={row.value}
-                textColor={T.text}
-                mutedColor={T.textMuted}
-                borderColor={T.borderSubtle}
-                isLast={idx === romRows.length - 1}
-              />
-            ))}
-          </View>
-        )}
 
-        {/* Card 3: Hermes JS Engine */}
-        {snapshot && (
-          <View style={[styles.sectionCard, { backgroundColor: cardBg }]}>
-            <View style={[styles.sectionHeader, { borderBottomColor: T.borderSubtle }]}>
-              <Text style={[styles.sectionTitle, { color: T.text }]}>
-                {t('Hermes JS Engine')}
-              </Text>
-            </View>
-            {hermesRows.map((row, idx) => (
-              <TelemetryRowItem
-                key={row.label}
-                label={row.label}
-                value={row.value}
-                textColor={T.text}
-                mutedColor={T.textMuted}
-                borderColor={T.borderSubtle}
-                isLast={idx === hermesRows.length - 1}
-              />
-            ))}
-          </View>
-        )}
+            {/* Last Optimization Result Banner */}
+            {lastOptimizationResult && (
+              <View style={[styles.resultBanner, { backgroundColor: resultBannerBg }]}>
+                <Text style={[styles.resultBannerTitle, { color: T.text }]}>
+                  {t('Optimization Complete')}
+                </Text>
+                <Text style={[styles.resultBannerLine, { color: T.textMuted }]}>
+                  {t('App Memory')}:{' '}
+                  {formatMemoryBytes(lastOptimizationResult.before.native.appMemoryBytes)} →{' '}
+                  {formatMemoryBytes(lastOptimizationResult.after.native.appMemoryBytes)}
+                  {formatDeltaSummary(lastOptimizationResult.appMemoryDeltaBytes)}
+                </Text>
+                <Text style={[styles.resultBannerLine, { color: T.textMuted }]}>
+                  {t('Hermes Allocated')}:{' '}
+                  {formatMemoryBytes(lastOptimizationResult.before.hermes.allocatedBytes)} →{' '}
+                  {formatMemoryBytes(lastOptimizationResult.after.hermes.allocatedBytes)}
+                  {formatDeltaSummary(lastOptimizationResult.hermesAllocatedDeltaBytes)}
+                </Text>
+                <Text style={[styles.resultBannerLine, { color: T.textMuted }]}>
+                  {t('Inactive Queries Removed')}: {lastOptimizationResult.removedQueries} · GC:{' '}
+                  {lastOptimizationResult.gcInvoked ? t('Yes') : t('Auto')}
+                </Text>
+              </View>
+            )}
+
+            {/* Card 1: App RAM & Memory */}
+            {snapshot && (
+              <View style={[styles.sectionCard, { backgroundColor: cardBg }]}>
+                <View style={[styles.sectionHeader, { borderBottomColor: T.borderSubtle }]}>
+                  <Text style={[styles.sectionTitle, { color: T.text }]}>
+                    {t('App RAM & Memory')}
+                  </Text>
+                </View>
+                {appMemoryRows.map((row, idx) => (
+                  <TelemetryRowItem
+                    key={row.label}
+                    label={row.label}
+                    value={row.value}
+                    textColor={T.text}
+                    mutedColor={T.textMuted}
+                    borderColor={T.borderSubtle}
+                    isLast={idx === appMemoryRows.length - 1}
+                  />
+                ))}
+              </View>
+            )}
+
+            {/* Card 2: ROM & Storage */}
+            {snapshot && (
+              <View style={[styles.sectionCard, { backgroundColor: cardBg }]}>
+                <View style={[styles.sectionHeader, { borderBottomColor: T.borderSubtle }]}>
+                  <Text style={[styles.sectionTitle, { color: T.text }]}>
+                    {t('ROM & Storage')}
+                  </Text>
+                </View>
+                {romRows.map((row, idx) => (
+                  <TelemetryRowItem
+                    key={row.label}
+                    label={row.label}
+                    value={row.value}
+                    textColor={T.text}
+                    mutedColor={T.textMuted}
+                    borderColor={T.borderSubtle}
+                    isLast={idx === romRows.length - 1}
+                  />
+                ))}
+              </View>
+            )}
+
+            {/* Card 3: Hermes JS Engine */}
+            {snapshot && (
+              <View style={[styles.sectionCard, { backgroundColor: cardBg }]}>
+                <View style={[styles.sectionHeader, { borderBottomColor: T.borderSubtle }]}>
+                  <Text style={[styles.sectionTitle, { color: T.text }]}>
+                    {t('Hermes JS Engine')}
+                  </Text>
+                </View>
+                {hermesRows.map((row, idx) => (
+                  <TelemetryRowItem
+                    key={row.label}
+                    label={row.label}
+                    value={row.value}
+                    textColor={T.text}
+                    mutedColor={T.textMuted}
+                    borderColor={T.borderSubtle}
+                    isLast={idx === hermesRows.length - 1}
+                  />
+                ))}
+              </View>
+            )}
+          </>
+        ) : null}
       </ScrollView>
     </Screen>
   );

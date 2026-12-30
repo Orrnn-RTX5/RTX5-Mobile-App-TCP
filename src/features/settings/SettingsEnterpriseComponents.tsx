@@ -19,7 +19,6 @@
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
-import type { ReactNode } from 'react';
 import { Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import type { ThemeColors } from '../../ui/theme/glass';
 import { useResponsiveLayout } from '../../ui/layout/useResponsiveLayout';
@@ -390,15 +389,6 @@ export function EnterpriseTrustFooter({
   );
 }
 
-// Small dot divider placed between inline metadata fragments.
-export function EnterpriseMetaSeparator({
-  styles,
-}: {
-  styles: SettingsEnterpriseScreenStyles;
-}) {
-  return <View style={styles.metaSeparator} />;
-}
-
 // Converts a 6-digit hex color (e.g. #2563EB) into a soft translucent fill color (14% alpha).
 export function tintFor(color: string): string {
   if (/^#[0-9A-Fa-f]{6}$/.test(color)) {
@@ -423,15 +413,4 @@ export function borderFor(color: string): string {
   }
 
   return 'rgba(59,130,246,0.28)';
-}
-
-// Flex row wrapper for short inline badges or timestamps at the top of an enterprise card.
-export function LeadMeta({
-  children,
-  styles,
-}: {
-  children: ReactNode;
-  styles: SettingsEnterpriseScreenStyles;
-}) {
-  return <View style={styles.leadMetaRow}>{children}</View>;
 }

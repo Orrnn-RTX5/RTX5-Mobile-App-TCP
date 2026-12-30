@@ -64,34 +64,6 @@ export const toUpper = (value: string): string => value.trim().toUpperCase();
 export const formatPositionVolumeLabel = (value: number): string =>
   Number.isFinite(value) ? value.toFixed(2) : '0.00';
 
-/**
- * Money as text with a sign and account currency (default "USD"), for example "+12.50 USD" or "-3.00 EUR".
- */
-export const formatSignedUsdOverlayLabel = (
-  value: number,
-  currency?: string | null,
-): string => {
-  const safeValue = Number.isFinite(value) ? value : 0;
-
-  // Treat minus zero as zero so it never shows as "-0.00".
-  const normalizedValue = Object.is(safeValue, -0) ? 0 : safeValue;
-  const sign = normalizedValue > 0 ? '+' : normalizedValue < 0 ? '-' : '';
-  const unit = normalizeCurrencyCode(currency) || 'USD';
-
-  return `${sign}${Math.abs(normalizedValue).toFixed(2)} ${unit}`;
-};
-
-/**
- * Label for the line of an open trade, for example "BUY 0.10, +12.50 USD".
- */
-export const formatOpenPositionOverlayLabel = (
-  side: 'buy' | 'sell',
-  volume: number,
-  pnl: number,
-  currency?: string | null,
-): string =>
-  `${side === 'sell' ? 'SELL' : 'BUY'} ${formatPositionVolumeLabel(volume)}, ${formatSignedUsdOverlayLabel(pnl, currency)}`;
-
 // What the live profit maths needs: the trade and the latest bid/ask prices.
 type OpenPositionLivePnlInput = {
   symbol: string;

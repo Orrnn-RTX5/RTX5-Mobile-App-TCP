@@ -167,8 +167,3 @@ export function showAboutDetailDestination(destination: AboutDetailDestination) 
 export function hideAboutDetailDestination(revision?: number) {
   return aboutDetailDestinationController.hide(revision);
 }
-
-// Convenience wrapper to check whether any About detail overlay is currently open.
-export function isAboutDetailDestinationVisible() {
-  return aboutDetailDestinationController.isVisible();
-}

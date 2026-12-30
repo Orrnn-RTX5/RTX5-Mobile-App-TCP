@@ -77,6 +77,10 @@ import {
   buildPriceAlertLines,
 } from './lineBuilders';
 import {
+  isLightChartCanvasColor,
+  resolveChartTradeLevelColors,
+} from '../chartTradeOrderUtils';
+import {
   resolveLiveChartPnlColor,
   resolveOpenPositionTradeColors,
 } from './livePnlColors';
@@ -723,11 +727,16 @@ export const buildChartOverlayPayload = ({
     // The user wants to see SL/TP levels.
     if (showOnChart.slTpLevels) {
       const tpValue = Number(position.tp);
+      const positionStopPalette = resolveChartTradeLevelColors({
+        isDark: !isLightChartCanvasColor(colors.background),
+        tradeTpSl: colors.tradeTpSl,
+        tradeStopOut: colors.tradeStopOut,
+      });
 
       // The trade has a take profit: dashed TP line. Its label shows the projected profit and
       // points, or just the TP price when that cannot be calculated.
       if (Number.isFinite(tpValue) && tpValue > 0) {
-        const tpColor = colors.tradeTpSl || resolveLiveChartPnlColor(1, colors.background, '#4597FF');
+        const tpColor = positionStopPalette.tpColor || resolveLiveChartPnlColor(1, colors.background, '#36B34B');
 
         // Projected profit (converted to account currency) and points at the TP price.
         const tpProjectionDetails = calculatePositionTargetPnlDetails({
@@ -806,7 +815,7 @@ export const buildChartOverlayPayload = ({
 
       // The trade has a stop loss: dashed SL line, built the same way as the TP line.
       if (Number.isFinite(slValue) && slValue > 0) {
-        const slColor = colors.tradeStopOut || '#F23645';
+        const slColor = positionStopPalette.slColor;
 
         // Projected loss/profit (converted to account currency) and points at the SL price.
         const slProjectionDetails = calculatePositionTargetPnlDetails({

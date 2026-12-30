@@ -125,13 +125,6 @@ export interface SimModifyPositionInput {
   tp?: number | null;
 }
 
-export interface SimModifyPendingOrderInput {
-  orderId: string;
-  price?: number;
-  sl?: number | null;
-  tp?: number | null;
-}
-
 export interface ReplayStoreState {
   activePanelId: string | null;
   symbol: string | null;
@@ -157,7 +150,6 @@ export interface ReplayStoreState {
   resumePromptSession: ReplaySavedSession | null;
   summaryModal: ReplaySessionSummary | null;
   tradingSheetExpanded: boolean;
-  settingsOpen: boolean;
   canStepBack: boolean;
   originalSnapshot: ReplayChartSnapshot | null;
 
@@ -206,7 +198,6 @@ export interface ReplayStoreState {
   setDatePickerOpen: (open: boolean) => void;
   setExitConfirmOpen: (open: boolean) => void;
   setTradingSheetExpanded: (expanded: boolean) => void;
-  setSettingsOpen: (open: boolean) => void;
   emitNotice: (notice: Omit<ReplayNotice, 'id'>) => void;
   dismissNotice: () => void;
   dismissSummaryModal: () => void;
@@ -215,7 +206,6 @@ export interface ReplayStoreState {
 
   // Drawing isolation actions
   syncReplayDrawingsFromChart: (nextDrawings: readonly ReplayDrawingRecordLike[]) => void;
-  getLiveDrawingsToRestore: () => ReplayDrawingRecordLike[];
 
   // Phase 2 Simulated Trading actions
   simPlaceMarketOrder: (params: SimPlaceMarketOrderInput) => SimActionResult<SimulatedPosition>;
@@ -233,10 +223,6 @@ export interface ReplayStoreState {
   simCloseAllPositions: () => SimActionResult<SimulatedClosedTrade[]>;
   simDoublePosition: (positionId: string) => SimActionResult<SimulatedPosition>;
   simReversePosition: (positionId: string) => SimActionResult<SimulatedPosition>;
-  simModifyPendingOrder: (
-    input: string | SimModifyPendingOrderInput,
-    patch?: { price?: number; sl?: number | null; tp?: number | null },
-  ) => SimActionResult<SimulatedPendingOrder>;
   simCancelPendingOrder: (input: string | { orderId: string }) => SimActionResult<boolean>;
   simUpdateOverrides: (
     overrides: Partial<ReplayBrokerOverrides>,
@@ -268,8 +254,17 @@ interface ReplayPrewarmSlot {
 }
 
 let activePrewarm: ReplayPrewarmSlot | null = null;
+let deferredOpenTasksTimer: ReturnType<typeof setTimeout> | null = null;
+
+// Defer non-critical background cache scans / storage checks slightly past the tap frame
+// so Bar Replay's native-driver entrance animation launches cleanly at 60/120fps.
+const REPLAY_OPEN_DEFER_BACKGROUND_TASKS_MS = 90;
 
 function cancelActivePrewarm(): void {
+  if (deferredOpenTasksTimer !== null) {
+    clearTimeout(deferredOpenTasksTimer);
+    deferredOpenTasksTimer = null;
+  }
   if (!activePrewarm) return;
   activePrewarm.controller?.abort();
   activePrewarm = null;
@@ -599,7 +594,6 @@ export const useReplayStore = create<ReplayStoreState>((set, get) => {
     resumePromptSession: null,
     summaryModal: null,
     tradingSheetExpanded: false,
-    settingsOpen: false,
     canStepBack: false,
     originalSnapshot: null,
 
@@ -708,7 +702,6 @@ export const useReplayStore = create<ReplayStoreState>((set, get) => {
         resumePromptSession: null,
         summaryModal: null,
         tradingSheetExpanded: false,
-        settingsOpen: false,
         canStepBack: false,
         originalSnapshot: snapshot,
         visibleDrawings: activeDrawingManager?.getLiveDrawingsSnapshot() ?? [],
@@ -732,25 +725,48 @@ export const useReplayStore = create<ReplayStoreState>((set, get) => {
         return true;
       }
 
-      // Selection-mode background prewarm on cold symbols.
-      maybeStartSelectionPrewarm(snapshot.symbol, snapshot.timeframe, activeFetcher);
+      // Defer selection-mode background prewarm and saved-session storage check past the
+      // initial tap/mount frame so the native-driver entrance animation starts without JS
+      // cache-cloning or AsyncStorage contention (cancelled automatically on exit/re-open).
+      const deferredPanelId = snapshot.panelId;
+      const deferredSymbol = snapshot.symbol;
+      const deferredTimeframe = snapshot.timeframe;
+      const deferredAccountScopeKey = activeAccountScopeKey;
+      const deferredFetcher = activeFetcher;
+      const deferredIsSymbolAvailable = options.isSymbolAvailable;
 
-      // Check for a saved session for this account & symbol.
-      void loadReplaySession({
-        accountScopeKey: activeAccountScopeKey,
-        isSymbolAvailable: options.isSymbolAvailable,
-      }).then((saved) => {
-        if (!saved) return;
-        const cur = get();
+      deferredOpenTasksTimer = setTimeout(() => {
+        deferredOpenTasksTimer = null;
+        const current = get();
         if (
-          cur.activePanelId === snapshot.panelId &&
-          cur.status === 'selecting' &&
-          cur.symbol &&
-          normalizeWarmSymbol(saved.symbol) === normalizeWarmSymbol(cur.symbol)
+          current.activePanelId !== deferredPanelId ||
+          current.status !== 'selecting' ||
+          !current.symbol ||
+          normalizeWarmSymbol(current.symbol) !== normalizeWarmSymbol(deferredSymbol)
         ) {
-          set({ resumePromptSession: saved });
+          return;
         }
-      });
+
+        // Selection-mode background prewarm on cold symbols.
+        maybeStartSelectionPrewarm(deferredSymbol, deferredTimeframe, deferredFetcher);
+
+        // Check for a saved session for this account & symbol.
+        void loadReplaySession({
+          accountScopeKey: deferredAccountScopeKey,
+          isSymbolAvailable: deferredIsSymbolAvailable,
+        }).then((saved) => {
+          if (!saved) return;
+          const cur = get();
+          if (
+            cur.activePanelId === deferredPanelId &&
+            cur.status === 'selecting' &&
+            cur.symbol &&
+            normalizeWarmSymbol(saved.symbol) === normalizeWarmSymbol(cur.symbol)
+          ) {
+            set({ resumePromptSession: saved });
+          }
+        });
+      }, REPLAY_OPEN_DEFER_BACKGROUND_TASKS_MS);
 
       return true;
     },
@@ -953,7 +969,6 @@ export const useReplayStore = create<ReplayStoreState>((set, get) => {
         exitConfirmOpen: false,
         resumePromptSession: null,
         tradingSheetExpanded: false,
-        settingsOpen: false,
         canStepBack: false,
         originalSnapshot: null,
         visibleDrawings: restoredLiveDrawings,
@@ -986,7 +1001,6 @@ export const useReplayStore = create<ReplayStoreState>((set, get) => {
     setDatePickerOpen: (open: boolean) => set({ datePickerOpen: open }),
     setExitConfirmOpen: (open: boolean) => set({ exitConfirmOpen: open }),
     setTradingSheetExpanded: (expanded: boolean) => set({ tradingSheetExpanded: expanded }),
-    setSettingsOpen: (open: boolean) => set({ settingsOpen: open }),
     emitNotice: (notice: Omit<ReplayNotice, 'id'>) => set({ notice: makeNotice(notice) }),
     dismissNotice: () => set({ notice: null }),
     dismissSummaryModal: () => set({ summaryModal: null }),
@@ -1026,9 +1040,6 @@ export const useReplayStore = create<ReplayStoreState>((set, get) => {
         drawingsRevision: state.drawingsRevision + 1,
       }));
     },
-
-    getLiveDrawingsToRestore: () =>
-      activeDrawingManager ? activeDrawingManager.getLiveDrawingsSnapshot() : [],
 
     simPlaceMarketOrder: (params: SimPlaceMarketOrderInput) => {
       if (!isReplayTradingEnabled() || !activeBroker) {
@@ -1165,29 +1176,6 @@ export const useReplayStore = create<ReplayStoreState>((set, get) => {
         return {
           ok: false,
           error: error instanceof Error ? error.message : 'Failed to reverse simulated position',
-        };
-      }
-    },
-
-    simModifyPendingOrder: (input, patch) => {
-      if (!isReplayTradingEnabled() || !activeBroker) {
-        return { ok: false, error: 'Simulated replay trading is unavailable' };
-      }
-      try {
-        const normalized: SimModifyPendingOrderInput =
-          typeof input === 'string'
-            ? { orderId: input, price: patch?.price, sl: patch?.sl, tp: patch?.tp }
-            : input;
-        const updated = activeBroker.modifyPendingOrder({
-          ...normalized,
-          isPlaying: get().status === 'playing',
-        });
-        syncBrokerIntoStore();
-        return { ok: true, data: updated };
-      } catch (error) {
-        return {
-          ok: false,
-          error: error instanceof Error ? error.message : 'Failed to modify pending order',
         };
       }
     },

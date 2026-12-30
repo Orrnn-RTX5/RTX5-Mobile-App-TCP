@@ -325,9 +325,6 @@ type UIState = {
   /** UI: Convenience opener for the History screen action sheet */
   showHistoryActionSheet: (config: ActionSheetConfig) => void;
 
-  /** UI: Convenience closer for the History screen action sheet */
-  hideHistoryActionSheet: () => void;
-
   /** UI: Convenience opener for the Settings Accounts screen action sheet */
   showAccountsActionSheet: (config: ActionSheetConfig) => void;
 
@@ -529,9 +526,6 @@ export const useUIState = create<UIState>((set) => ({
     actionSheetScope: 'history',
     scopedActionSheets: openScopedActionSheet(state.scopedActionSheets, 'history', config),
   })),
-
-  // UI: Closes the History tab ActionSheet.
-  hideHistoryActionSheet: () => set((state) => closeScopedActionSheet(state, 'history')),
 
   // UI: Opens the Settings -> Accounts ActionSheet (account management options).
   showAccountsActionSheet: (config) => set((state) => ({

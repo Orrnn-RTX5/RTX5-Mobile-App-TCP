@@ -91,7 +91,8 @@ import { payloadMatchesSocketIdentity } from './socketPayloadIdentity';
 
 // Hides secrets (tokens, passwords) before something is written to the log.
 import { redactDiagnosticValue } from '../../utils/securityRedaction';
-import { reportNetworkSuccess, updateNetworkQualityFromNetInfo } from '../../utils/networkQuality';
+import { isLinkDownNetwork, reportNetworkSuccess, updateNetworkQualityFromNetInfo } from '../../utils/networkQuality';
+import { isLoopbackBridgeUrl } from '../../utils/loopbackBridgeReady';
 import {
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
@@ -363,6 +364,14 @@ export class WebSocketService {
       (this.ws?.readyState === WebSocket.OPEN || this.ws?.readyState === WebSocket.CONNECTING) &&
       sameIdentity(this.activeIdentity, identity)
     ) {
+      return;
+    }
+
+    // Never dial a non-loopback remote WebSocket while the OS explicitly reports
+    // NETWORK_LOST (`isLinkDownNetwork()`), avoiding OkHttp/Okio buffer races on
+    // Android offline pause -> resume (`RTX5-MOBILE-4C`); defer to NetInfo recovery.
+    if (!isLoopbackBridgeUrl(wsUrl) && isLinkDownNetwork()) {
+      this.attemptReconnect(identity);
       return;
     }
 

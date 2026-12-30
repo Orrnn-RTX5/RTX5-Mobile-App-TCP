@@ -148,6 +148,3 @@ export function resetMemoryPressureCooldownForTest(): void {
   lastTradeBurstTrimAtMs = 0;
   lastMemoryWarningTrimAtMs = 0;
 }
-
-/** Alias kept for test callers that use the double-underscore reset naming. */
-export const __resetMemoryPressureCooldownForTests = resetMemoryPressureCooldownForTest;

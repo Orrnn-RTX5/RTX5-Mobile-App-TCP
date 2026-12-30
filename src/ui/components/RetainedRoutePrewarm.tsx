@@ -40,6 +40,14 @@ import {
 import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 import { useThemeMode } from '../../state/themeMode';
 import { GDark, GLight } from '../theme/glass';
+import {
+  isLazyTabRoutePreloaded,
+  subscribeLazyTabRoutePreload,
+} from '../navigation/lazyTabPreloadBridge';
+import {
+  getChartSurfacePrewarmRequest,
+  subscribeChartSurfacePrewarm,
+} from '../../features/chart/chartSurfacePrewarmController';
 
 // Import the prewarm gate React context and external store factory.
 import {
@@ -66,12 +74,16 @@ export type LazyTabGateProps = {
 /**
  * Defers mounting heavy tab screen subtrees on iOS (where iOS 26 `NativeTabs`
  * mounts all 5 tabs eagerly at Frame 0) and memory-conserving devices until
- * the tab actually gains focus. Once visited, high-RAM devices keep the subtree
- * mounted for instant switching while memory-conserving devices can evict
- * unfocused tabs cleanly back to a minimal themed placeholder on `memoryWarning`
- * or after an optional idle blur cooldown.
+ * the tab actually gains focus — or, on confirmed high-RAM devices (> 4.25 GiB)
+ * after startup settles, when an explicit preload (`preloadFastTabRoute`) warms
+ * the tab offscreen so the very first switch to Chart has zero mount/WebView lag.
+ * Once visited, high-RAM devices keep the subtree mounted for instant switching
+ * while memory-conserving devices can evict unfocused tabs cleanly back to a
+ * minimal themed placeholder on `memoryWarning` or after an optional idle blur
+ * cooldown.
  */
 export function LazyTabGate({
+  tabName,
   evictAfterBlurMs,
   evictOnMemoryWarning = true,
   children,
@@ -83,14 +95,41 @@ export function LazyTabGate({
     shouldConserveDeviceMemory,
     shouldConserveDeviceMemory,
   );
+  const confirmedHighRam = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    hasConfirmedHighRamDevice,
+    hasConfirmedHighRamDevice,
+  );
+  const routePreloaded = useSyncExternalStore(
+    subscribeLazyTabRoutePreload,
+    () => isLazyTabRoutePreloaded(tabName),
+    () => isLazyTabRoutePreloaded(tabName),
+  );
+  const immediateChartPrewarmRequested = useSyncExternalStore(
+    subscribeChartSurfacePrewarm,
+    () => tabName === 'chart' && getChartSurfacePrewarmRequest()?.immediate === true,
+    () => false,
+  );
   const deferInitialMount = Platform.OS === 'ios' || conserveMemory;
   const [hasMounted, setHasMounted] = useState(() => isFocused || !deferInitialMount);
 
   useEffect(() => {
-    if (isFocused && !hasMounted) {
+    if (hasMounted) {
+      return;
+    }
+    const allowHighRamOffscreenPreload =
+      routePreloaded && !conserveMemory && confirmedHighRam;
+    if (isFocused || allowHighRamOffscreenPreload || immediateChartPrewarmRequested) {
       setHasMounted(true);
     }
-  }, [hasMounted, isFocused]);
+  }, [
+    confirmedHighRam,
+    conserveMemory,
+    hasMounted,
+    immediateChartPrewarmRequested,
+    isFocused,
+    routePreloaded,
+  ]);
 
   // On memory-conserving devices, evict unfocused tab subtrees on OS `memoryWarning`.
   useEffect(() => {

@@ -36,7 +36,18 @@ import { isRenderablePositionSymbol } from '../../../state/positionsMapper';
 import { buildOpenPositionsCacheSignature, dedupePositionsById } from '../../../state/positionsState.helpers';
 import { useTheme } from '../../../ui/theme/useTheme';
 import { useUIState } from '../../../state/uiState';
-import { getTradingErrorOriginLabel } from '../../../api/tradingErrors';
+import { classifyTradingError, getTradingErrorOriginLabel } from '../../../api/tradingErrors';
+import { positionsApi } from '../../../api/positions';
+import { invalidateSessionQueryRoots } from '../../../query/authenticatedQueryScope';
+import { appQueryClient } from '../../../state/providers/AppProviders';
+import {
+  isLiveTradingBlockedByReplay,
+  REPLAY_TRADING_DISABLED_TOOLTIP,
+} from '../../bar-replay/liveOrderGuard';
+import {
+  removePendingOrder,
+  rollbackPendingOrderRemoval,
+} from '../../../state/pendingOrdersState';
 import { prefetchOrderTicketData } from '../../../utils/navigationPrefetch';
 import { safeRouterNavigate, safeRouterPush } from '../../../utils/navigation';
 import { preloadDeferredRouteModule } from '../../../ui/components/DeferredRouteMount';
@@ -50,7 +61,11 @@ import { useAppForeground } from '../../../hooks/useAppForeground';
 import { useNextFrameValue } from '../../../hooks/useNextFrameValue';
 import { showTradePositionAction } from '../tradePositionActionHostController';
 import { openModifyPositionModal } from '../../modify-position/modifyPositionModalController';
-import { positionItemToModifyTarget } from '../../modify-position/utils/modifyPositionRuntimeDeps';
+import {
+  pendingOrderToModifyTarget,
+  positionItemToModifyTarget,
+} from '../../modify-position/utils/modifyPositionRuntimeDeps';
+import { formatPendingOrderTypeLabel } from '../../modify-position/utils/modifyPositionSubmission';
 import { closeBulkPositionsImmediately, closePositionImmediately } from '../closePositionFlow';
 import { filterPositionsForBulk, positionPairCandidates } from '../tradeFlow';
 import { getLatestLiveSymbolQuote, getLatestLiveSymbolQuotes, LiveSymbolQuoteCommitIntervalProvider } from '../../../query/websocket';
@@ -80,8 +95,16 @@ import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../../h
 import { useResponsiveLayout } from '../../../ui/layout/useResponsiveLayout';
 import { shouldScrollTradingSummary } from '../summaryViewport';
 import { PendingOrderRow, PendingOrdersSection } from '../PendingOrdersSection';
-import type { PendingOrderReadModel } from '../../../api/orders/pendingOrders';
-import { PENDING_BULK_OPTIONS, selectPendingOrdersForBulk } from '../pendingBulkCancel';
+import {
+  cancelPendingOrder,
+  modifyPendingOrder,
+  type PendingOrderReadModel,
+} from '../../../api/orders/pendingOrders';
+import {
+  PENDING_BULK_OPTIONS,
+  PENDING_ORDER_TYPE_BULK_OPTIONS,
+  selectPendingOrdersForBulk,
+} from '../pendingBulkCancel';
 import { cancelBulkPendingOrdersImmediately } from '../pendingBulkFlow';
 import { usePendingOrdersQuery } from '../../../query/pendingOrders';
 import { AccountPageGate } from '../../auth/AccountPageGate';
@@ -853,6 +876,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     const owner = captureActiveBrokerSessionOwnerStamp();
     if (!tradeFetchActive || !owner || pendingOrders.length === 0) return;
     const disabledIconColor = isDark ? T.textMuted : '#CDD1D8';
+    const bulkOptions = [
+      ...PENDING_BULK_OPTIONS,
+      ...PENDING_ORDER_TYPE_BULK_OPTIONS.filter(
+        (option) => selectPendingOrdersForBulk(pendingOrders, option.mode, owner.accountLogin).length > 0,
+      ),
+    ];
     const config: Parameters<typeof showTradeActionSheet>[0] = {
       presentation: 'mt5Plain',
       showActionIcons: true,
@@ -861,7 +890,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       entryMotion: 'mt5Slide',
       mt5SlideMotionProfile: 'fast',
       runActionAfterClose: false,
-      actions: PENDING_BULK_OPTIONS.map((option) => {
+      actions: bulkOptions.map((option) => {
         const optionDisabled = selectPendingOrdersForBulk(pendingOrders, option.mode, owner.accountLogin).length === 0;
         return {
           label: t(option.label),
@@ -925,6 +954,235 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     preloadTradeActionSheet('trade', bulkActionSheetConfig);
   }, [bulkActionSheetConfig, isScreenFocused, preloadTradeActionSheet]);
 
+  // Immediately cancels one working pending order (Buy/Sell Limit, Buy/Sell Stop,
+  // Buy/Sell Stop Limit) with optimistic 0ms local removal and rollback on failure.
+  const cancelSinglePendingOrderImmediately = useCallback(
+    async (order: PendingOrderReadModel) => {
+      if (isLiveTradingBlockedByReplay()) {
+        Alert.alert(t('Bar Replay Active'), t(REPLAY_TRADING_DISABLED_TOOLTIP));
+        return;
+      }
+      if (blockInvestorTradeAction(t)) return;
+      const owner = captureActiveBrokerSessionOwnerStamp();
+      if (!owner || !isActiveBrokerSessionOwnerStampCurrent(owner)) return;
+      if (!Number.isSafeInteger(order.ticket) || order.ticket <= 0) return;
+
+      removePendingOrder(owner, order.ticket);
+      try {
+        await cancelPendingOrder(order.ticket);
+        if (isActiveBrokerSessionOwnerStampCurrent(owner)) {
+          void invalidateSessionQueryRoots(
+            appQueryClient,
+            owner.cacheNamespace,
+            ['pendingOrders', 'ordersByLogin', 'accountOrders'],
+          );
+        }
+      } catch (error) {
+        const status =
+          error && typeof error === 'object' && 'status' in error
+            ? Number((error as { status?: unknown }).status)
+            : Number.NaN;
+        const code =
+          error && typeof error === 'object' && 'code' in error
+            ? String((error as { code?: unknown }).code ?? '').toUpperCase()
+            : '';
+        const alreadyGone =
+          status === 404 ||
+          code === 'ORDER_NOT_FOUND' ||
+          code === 'ORDER_ALREADY_FILLED' ||
+          code === 'ORDER_ALREADY_CANCELLED' ||
+          code === 'ORDER_ALREADY_CANCELED';
+
+        if (isActiveBrokerSessionOwnerStampCurrent(owner)) {
+          if (alreadyGone) {
+            void invalidateSessionQueryRoots(
+              appQueryClient,
+              owner.cacheNamespace,
+              ['pendingOrders', 'ordersByLogin', 'accountOrders'],
+            );
+            return;
+          }
+          rollbackPendingOrderRemoval(owner, [order]);
+          const feedback = classifyTradingError(error, { action: 'cancel-pending-order' });
+          Alert.alert(t(feedback.title), t(feedback.message));
+        }
+      }
+    },
+    [t],
+  );
+
+  // Immediately removes Stop Loss or Take Profit from a working pending order.
+  const cancelPendingOrderStopLevel = useCallback(
+    async (order: PendingOrderReadModel, role: 'sl' | 'tp') => {
+      if (isLiveTradingBlockedByReplay()) {
+        Alert.alert(t('Bar Replay Active'), t(REPLAY_TRADING_DISABLED_TOOLTIP));
+        return;
+      }
+      if (blockInvestorTradeAction(t)) return;
+      const owner = captureActiveBrokerSessionOwnerStamp();
+      if (!owner || !isActiveBrokerSessionOwnerStampCurrent(owner)) return;
+      if (!Number.isSafeInteger(order.ticket) || order.ticket <= 0) return;
+
+      try {
+        await modifyPendingOrder(order.ticket, role === 'sl' ? { sl: null } : { tp: null });
+        if (isActiveBrokerSessionOwnerStampCurrent(owner)) {
+          void invalidateSessionQueryRoots(
+            appQueryClient,
+            owner.cacheNamespace,
+            ['pendingOrders', 'ordersByLogin', 'accountOrders'],
+          );
+        }
+      } catch (error) {
+        if (isActiveBrokerSessionOwnerStampCurrent(owner)) {
+          const feedback = classifyTradingError(error, { action: 'modify-position' });
+          Alert.alert(t(feedback.title), t(feedback.message));
+        }
+      }
+    },
+    [t],
+  );
+
+  // Immediately removes Stop Loss or Take Profit from an open position and clears
+  // the local store level at 0ms so Trade and Chart vanish the SL/TP line immediately.
+  const cancelOpenPositionStopLevel = useCallback(
+    async (item: PositionItem, role: 'sl' | 'tp') => {
+      if (isLiveTradingBlockedByReplay()) {
+        Alert.alert(t('Bar Replay Active'), t(REPLAY_TRADING_DISABLED_TOOLTIP));
+        return;
+      }
+      if (
+        requestOrrnnDemoTradeAuth({
+          kind: 'position-action',
+          symbol: item.symbol,
+          action: 'modify',
+        })
+      ) {
+        return;
+      }
+      if (blockInvestorTradeAction(t)) return;
+      if (isExistingPositionModifyBackendLocked()) {
+        Alert.alert(t(SLTP_COMING_SOON_TITLE), t(getActiveSltpUnavailableMessage()));
+        return;
+      }
+
+      const ticketId = Number(item.id);
+      if (!Number.isSafeInteger(ticketId) || ticketId <= 0) return;
+      const owner = captureActiveBrokerSessionOwnerStamp();
+      if (!owner || !isActiveBrokerSessionOwnerStampCurrent(owner)) return;
+
+      try {
+        await positionsApi.modifyPosition(
+          ticketId,
+          role === 'sl' ? { price_sl: 0 } : { price_tp: 0 },
+          { expectedSymbol: item.symbol },
+        );
+        if (isActiveBrokerSessionOwnerStampCurrent(owner)) {
+          usePositionsState
+            .getState()
+            .patchPositionProtection(item.id, role === 'sl' ? { sl: 0 } : { tp: 0 });
+          void fetchPositions();
+        }
+      } catch (error) {
+        if (isActiveBrokerSessionOwnerStampCurrent(owner)) {
+          const feedback = classifyTradingError(error, { action: 'modify-position' });
+          Alert.alert(t(feedback.title), t(feedback.message));
+        }
+      }
+    },
+    [fetchPositions, t],
+  );
+
+  // Opens the MT5-style action sheet for a single working pending order (Cancel <Order Type>,
+  // Modify order, conditional Cancel Stop Loss / Cancel Take Profit, and Chart).
+  const showPendingOrderSheet = useCallback(
+    (order: PendingOrderReadModel) => {
+      const { textMuted, positionCloseActionColor } = themeSheetRefs.current;
+      const orderTypeLabel = formatPendingOrderTypeLabel(order.type);
+      const hasOrderSl = Number(order.sl) > 0;
+      const hasOrderTp = Number(order.tp) > 0;
+
+      runImmediateAction('trade.pendingSheet.open', () => {
+        showTradeActionSheet({
+          presentation: 'mt5Plain',
+          showActionIcons: true,
+          detent: 'auto',
+          instantOpen: true,
+          entryMotion: 'mt5Slide',
+          mt5SlideMotionProfile: 'fast',
+          immediateHostHideOnClose: true,
+          runActionAfterClose: false,
+          actions: [
+            {
+              icon: <Ionicons name="close-circle-outline" size={20} color={positionCloseActionColor} />,
+              label: `${t('Cancel')} ${t(orderTypeLabel)}`,
+              textColor: positionCloseActionColor,
+              textFontWeight: TRADE_POSITION_CLOSE_ACTION_FONT_WEIGHT,
+              onPress: () => {
+                useUIState.getState().hideTradeActionSheet();
+                void cancelSinglePendingOrderImmediately(order);
+              },
+            },
+            {
+              icon: <Ionicons name="create-outline" size={20} color={textMuted} />,
+              label: t('Modify order'),
+              onPress: () => {
+                useUIState.getState().hideTradeActionSheet();
+                if (blockInvestorTradeAction(t)) return;
+                openModifyPositionModal({
+                  kind: 'pending-order',
+                  initialMode: 'modify',
+                  target: pendingOrderToModifyTarget(order),
+                  sessionScope: activeSessionNamespace,
+                });
+              },
+            },
+            ...(hasOrderSl
+              ? [
+                {
+                  icon: <Ionicons name="remove-circle-outline" size={20} color={textMuted} />,
+                  label: t('Cancel Stop Loss'),
+                  onPress: () => {
+                    useUIState.getState().hideTradeActionSheet();
+                    void cancelPendingOrderStopLevel(order, 'sl');
+                  },
+                },
+              ]
+              : []),
+            ...(hasOrderTp
+              ? [
+                {
+                  icon: <Ionicons name="remove-circle-outline" size={20} color={textMuted} />,
+                  label: t('Cancel Take Profit'),
+                  onPress: () => {
+                    useUIState.getState().hideTradeActionSheet();
+                    void cancelPendingOrderStopLevel(order, 'tp');
+                  },
+                },
+              ]
+              : []),
+            {
+              icon: <Ionicons name="analytics-outline" size={20} color={textMuted} />,
+              label: t('Chart'),
+              onPress: () => {
+                useUIState.getState().hideTradeActionSheet();
+                setChartSymbol(order.symbol);
+                safeRouterPush(router, '/(tabs)/chart');
+              },
+            },
+          ],
+        });
+      });
+    },
+    [
+      activeSessionNamespace,
+      cancelPendingOrderStopLevel,
+      cancelSinglePendingOrderImmediately,
+      setChartSymbol,
+      showTradeActionSheet,
+      t,
+    ],
+  );
+
   // Opens the action menu for a single open position (Close, Modify SL/TP, open Order Ticket, or view Chart) and preloads the order ticket screen.
   const showPositionSheet = useCallback(
     (item: PositionItem) => {
@@ -985,6 +1243,30 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
                   showTradePositionAction('modify', item.id);
                 },
               },
+              ...(Number(item.sl) > 0
+                ? [
+                  {
+                    icon: <Ionicons name="remove-circle-outline" size={20} color={textMuted} />,
+                    label: t('Cancel Stop Loss'),
+                    onPress: () => {
+                      useUIState.getState().hideTradeActionSheet();
+                      void cancelOpenPositionStopLevel(item, 'sl');
+                    },
+                  },
+                ]
+                : []),
+              ...(Number(item.tp) > 0
+                ? [
+                  {
+                    icon: <Ionicons name="remove-circle-outline" size={20} color={textMuted} />,
+                    label: t('Cancel Take Profit'),
+                    onPress: () => {
+                      useUIState.getState().hideTradeActionSheet();
+                      void cancelOpenPositionStopLevel(item, 'tp');
+                    },
+                  },
+                ]
+                : []),
               {
                 icon: <Ionicons name="pie-chart-outline" size={20} color={textMuted} />,
                 label: t('Partial close'),
@@ -1088,7 +1370,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
         prefetchOrderTicketData(String(resolvedLogin ?? ''), item.symbol);
       });
     },
-    [accountLoginString, activeSessionNamespace, primePositionSnapshot, renderablePositions, resolvedLogin, setChartSymbol, showTradeActionSheet, t],
+    [accountLoginString, activeSessionNamespace, cancelOpenPositionStopLevel, primePositionSnapshot, renderablePositions, resolvedLogin, setChartSymbol, showTradeActionSheet, t],
   );
 
   // Tracks the most recently expanded open position so the top-bar Modify Position
@@ -1112,6 +1394,8 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
             order={item.order}
             active={tradeLiveActive && appForeground && activeSection === 'pending'}
             namespace={activeSessionNamespace}
+            onLongPress={showPendingOrderSheet}
+            onMorePress={showPendingOrderSheet}
           />
         );
       }
@@ -1145,6 +1429,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       positionVisibilityStore,
       showBulkSheet,
       showCloseSellPositions,
+      showPendingOrderSheet,
       showPositionSheet,
       tradeLiveActive,
     ],
@@ -1312,7 +1597,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
             - When "Positions" is selected, `data` renders each `TradePositionRow` with iOS 33ms quote-commit throttling.
             - When "Pending Orders" is selected, `data` virtualizes each `PendingOrderRow` directly inside the FlatList.
             - `nestedScrollEnabled` and `overScrollMode="always"` ensure smooth vertical scrolling across all touch targets. */}
-        <LiveSymbolQuoteCommitIntervalProvider intervalMs={66}>
+        <LiveSymbolQuoteCommitIntervalProvider intervalMs={lowMemoryListThrottling ? 50 : 33}>
           {iosStickyHeroEnabled ? (
             <Animated.FlatList
               ref={flatListRef}

@@ -145,6 +145,7 @@ const FLOATING_PNL_KEYS = [
   'floating',
   'profit',
   'unrealizedPL',
+  'unrealized_pnl',
   'unrealized_pl',
   'unrealizedPnL',
 ] as const;
@@ -320,7 +321,7 @@ export const comparePublicationTokens = (incomingToken: string, currentToken: st
   incomingToken.trim().localeCompare(currentToken.trim());
 
 // Parses a backend timestamp (seconds, milliseconds, or ISO string) into epoch milliseconds.
-const parseBackendTimestampMs = (value: unknown): number | null => {
+export const parseBackendTimestampMs = (value: unknown): number | null => {
   if (value === null || value === undefined || value === '' || typeof value === 'boolean') {
     return null;
   }
@@ -387,13 +388,9 @@ export const isAccountSnapshotStructurallyUnavailable = (
     return true;
   }
 
-  // If a publication token field is present and non-empty, it must be a valid 20-digit token.
-  const rawToken = record.publication_token ?? record.publicationToken;
-  if (rawToken !== undefined && rawToken !== null && rawToken !== '') {
-    if (!isValidPublicationToken(rawToken)) {
-      return true;
-    }
-  }
+  // Note: A non-20-digit `publication_token` (e.g. shorter numeric or UUID token
+  // from a restarted/alternate gateway) is treated as untokenized rather than
+  // wiping valid financial metrics into `unavailable`.
 
   // Validate timestamps against future skew (>30s ahead) and optional maximum age (`maxAgeMs`).
   const nowMs = options?.nowMs ?? Date.now();

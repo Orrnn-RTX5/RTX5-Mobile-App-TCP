@@ -50,8 +50,3 @@ export function flushPendingPostAuthCredentialWork(): void {
     }
   }
 }
-
-/** @internal Test helper returning count of registered un-flushed callbacks. */
-export function getPendingPostAuthCredentialWorkCountForTests(): number {
-  return pendingCallbacks.size;
-}

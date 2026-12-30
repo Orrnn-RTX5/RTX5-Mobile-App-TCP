@@ -85,18 +85,92 @@ type rpcChunk struct {
 }
 
 type wsTunnelStream struct {
-	id        uint32
-	ackCh     chan WSOpenAckMeta
-	msgCh     chan wsFrameMsg
-	closed    atomic.Bool
-	closeOnce sync.Once
-	doneCh    chan struct{}
-	conn      atomic.Pointer[websocket.Conn]
+	id              uint32
+	isFeedStream    bool
+	isTradeStream   bool
+	maxQueueLen     int
+	hardMaxQueueLen int
+	ackCh           chan WSOpenAckMeta
+	msgMu           sync.Mutex
+	msgQueue        []wsFrameMsg
+	msgNotify       chan struct{}
+	closed          atomic.Bool
+	closeOnce       sync.Once
+	doneCh          chan struct{}
+	conn            atomic.Pointer[websocket.Conn]
 }
 
 type wsFrameMsg struct {
-	frameType uint8
-	data      []byte
+	frameType   uint8
+	data        []byte
+	replaceable bool
+}
+
+func classifyWSStreamPath(pathWithQuery string) (isFeedStream bool, isTradeStream bool) {
+	cleanPath := pathWithQuery
+	if q := strings.IndexByte(cleanPath, '?'); q >= 0 {
+		cleanPath = cleanPath[:q]
+	}
+	cleanPath = strings.ToLower(strings.TrimSpace(cleanPath))
+	if strings.Contains(cleanPath, "/ws/feed") {
+		return true, false
+	}
+	if strings.Contains(cleanPath, "/ws/v2") || strings.Contains(cleanPath, "/ws/trade") {
+		return false, true
+	}
+	return false, false
+}
+
+// isReplaceableFeedQuoteFrame returns true ONLY for /ws/feed replaceable quote tick updates.
+// /ws/v2 trade/account frames, WebSocket ping/pong frames, and /ws/feed control/ack/snapshot/candle
+// frames are strictly protected and must never be dropped under burst.
+func isReplaceableFeedQuoteFrame(ws *wsTunnelStream, frameType uint8, data []byte) bool {
+	if ws == nil || !ws.isFeedStream || ws.isTradeStream {
+		return false
+	}
+	if frameType != FrameWSMsgText || len(data) == 0 {
+		return false
+	}
+	if bytes.Contains(data, []byte(`"subscribed"`)) ||
+		bytes.Contains(data, []byte(`"unsubscribed"`)) ||
+		bytes.Contains(data, []byte(`"snapshot"`)) ||
+		bytes.Contains(data, []byte(`"candle"`)) ||
+		bytes.Contains(data, []byte(`"candles"`)) ||
+		bytes.Contains(data, []byte(`"error"`)) ||
+		bytes.Contains(data, []byte(`"auth"`)) ||
+		bytes.Contains(data, []byte(`"pong"`)) ||
+		bytes.Contains(data, []byte(`"ping"`)) ||
+		bytes.Contains(data, []byte(`"ack"`)) ||
+		bytes.Contains(data, []byte(`"action"`)) ||
+		bytes.Contains(data, []byte(`"welcome"`)) ||
+		bytes.Contains(data, []byte(`"connected"`)) {
+		return false
+	}
+	return bytes.Contains(data, []byte(`"bid"`)) ||
+		bytes.Contains(data, []byte(`"ask"`)) ||
+		bytes.Contains(data, []byte(`"tick"`)) ||
+		bytes.Contains(data, []byte(`"quote"`))
+}
+
+func newWSTunnelStream(sid uint32, pathWithQuery string, baseCap int) *wsTunnelStream {
+	isFeed, isTrade := classifyWSStreamPath(pathWithQuery)
+	if baseCap <= 0 {
+		baseCap = 1024
+	}
+	hardMax := baseCap * 4
+	if hardMax < 4096 {
+		hardMax = 4096
+	}
+	return &wsTunnelStream{
+		id:              sid,
+		isFeedStream:    isFeed,
+		isTradeStream:   isTrade,
+		maxQueueLen:     baseCap,
+		hardMaxQueueLen: hardMax,
+		ackCh:           make(chan WSOpenAckMeta, 1),
+		msgNotify:       make(chan struct{}, 1),
+		doneCh:          make(chan struct{}),
+	}
 }
 
 // MuxSession runs a symmetrical, full-duplex multiplexed stream engine over an Encrypted Binary TCP TunnelConn.
@@ -312,9 +386,82 @@ func (ws *wsTunnelStream) attachConn(conn *websocket.Conn) {
 	}
 }
 
+// enqueueFrame queues an inbound WebSocket frame in strict FIFO order without blocking ServeLoop.
+// Under burst:
+//   - Replaceable /ws/feed quote ticks only evict older replaceable ticks (never control/snapshot/candle frames).
+//   - Protected /ws/v2 trade/account frames and /ws/feed control/snapshot/candle frames are NEVER dropped;
+//     they first evict an older replaceable tick if present, or overflow up to hardMaxQueueLen.
+//     Returns false only if a consumer is completely wedged beyond hardMaxQueueLen so the stream can be
+//     closed cleanly for a full snapshot resync instead of silently losing a trade/close frame.
+func (ws *wsTunnelStream) enqueueFrame(msg wsFrameMsg) bool {
+	ws.msgMu.Lock()
+	if ws.closed.Load() {
+		ws.msgMu.Unlock()
+		return true
+	}
+	if len(ws.msgQueue) < ws.maxQueueLen {
+		ws.msgQueue = append(ws.msgQueue, msg)
+	} else if msg.replaceable {
+		evictIdx := -1
+		for i := range ws.msgQueue {
+			if ws.msgQueue[i].replaceable {
+				evictIdx = i
+				break
+			}
+		}
+		if evictIdx >= 0 {
+			copy(ws.msgQueue[evictIdx:], ws.msgQueue[evictIdx+1:])
+			ws.msgQueue[len(ws.msgQueue)-1] = msg
+		}
+	} else {
+		evictIdx := -1
+		for i := range ws.msgQueue {
+			if ws.msgQueue[i].replaceable {
+				evictIdx = i
+				break
+			}
+		}
+		if evictIdx >= 0 {
+			copy(ws.msgQueue[evictIdx:], ws.msgQueue[evictIdx+1:])
+			ws.msgQueue[len(ws.msgQueue)-1] = msg
+		} else if len(ws.msgQueue) < ws.hardMaxQueueLen {
+			ws.msgQueue = append(ws.msgQueue, msg)
+		} else {
+			ws.msgMu.Unlock()
+			return false
+		}
+	}
+	ws.msgMu.Unlock()
+
+	select {
+	case ws.msgNotify <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+func (ws *wsTunnelStream) dequeueFrame() (wsFrameMsg, bool) {
+	ws.msgMu.Lock()
+	if len(ws.msgQueue) == 0 {
+		ws.msgMu.Unlock()
+		return wsFrameMsg{}, false
+	}
+	msg := ws.msgQueue[0]
+	ws.msgQueue[0] = wsFrameMsg{}
+	ws.msgQueue = ws.msgQueue[1:]
+	if len(ws.msgQueue) == 0 {
+		ws.msgQueue = nil
+	}
+	ws.msgMu.Unlock()
+	return msg, true
+}
+
 func (ws *wsTunnelStream) closeLocal() {
 	ws.closeOnce.Do(func() {
 		ws.closed.Store(true)
+		ws.msgMu.Lock()
+		ws.msgQueue = nil
+		ws.msgMu.Unlock()
 		close(ws.doneCh)
 		if conn := ws.conn.Load(); conn != nil {
 			now := time.Now()
@@ -456,20 +603,17 @@ func (s *MuxSession) ServeLoop() error {
 			ws := s.wsStreams[sid]
 			s.wsMu.Unlock()
 			if ws != nil && !ws.closed.Load() {
-				wsMsg := wsFrameMsg{frameType: ft, data: msgCopy}
-				select {
-				case ws.msgCh <- wsMsg:
-				default:
-					// Non-blocking drop-oldest so a sluggish WS consumer never stalls
-					// ServeLoop() or head-of-line blocks other RPCs/streams on this mux.
-					select {
-					case <-ws.msgCh:
-					default:
-					}
-					select {
-					case ws.msgCh <- wsMsg:
-					default:
-					}
+				wsMsg := wsFrameMsg{
+					frameType:   ft,
+					data:        msgCopy,
+					replaceable: isReplaceableFeedQuoteFrame(ws, ft, msgCopy),
+				}
+				if !ws.enqueueFrame(wsMsg) {
+					s.wsMu.Lock()
+					delete(s.wsStreams, sid)
+					s.wsMu.Unlock()
+					ws.closeLocal()
+					_ = s.tunnel.WriteMuxFrame(FrameWSClose, sid, FlagFIN, nil)
 				}
 			}
 
@@ -901,14 +1045,9 @@ func (s *MuxSession) proxyWebSocketClient(w http.ResponseWriter, r *http.Request
 	sid := s.allocStreamID()
 	wsMsgCap := 2048
 	if isMobileMuxRuntime {
-		wsMsgCap = 256
+		wsMsgCap = 1024
 	}
-	wsStream := &wsTunnelStream{
-		id:     sid,
-		ackCh:  make(chan WSOpenAckMeta, 1),
-		msgCh:  make(chan wsFrameMsg, wsMsgCap),
-		doneCh: make(chan struct{}),
-	}
+	wsStream := newWSTunnelStream(sid, r.URL.RequestURI(), wsMsgCap)
 	s.wsMu.Lock()
 	s.wsStreams[sid] = wsStream
 	s.wsMu.Unlock()
@@ -1021,12 +1160,7 @@ func (s *MuxSession) handleInboundWSOpen(sid uint32, payload []byte) {
 		dialHdr.Set("Origin", trustedOrigin)
 	}
 
-	wsStream := &wsTunnelStream{
-		id:     sid,
-		ackCh:  make(chan WSOpenAckMeta, 1),
-		msgCh:  make(chan wsFrameMsg, 2048),
-		doneCh: make(chan struct{}),
-	}
+	wsStream := newWSTunnelStream(sid, meta.PathWithQuery, 2048)
 	s.wsMu.Lock()
 	s.wsStreams[sid] = wsStream
 	s.wsMu.Unlock()
@@ -1120,41 +1254,45 @@ func (s *MuxSession) bridgeWebSocketPump(wsConn *websocket.Conn, stream *wsTunne
 				_ = wsConn.Close()
 				return
 			}
-			select {
-			case msg := <-stream.msgCh:
-				if stream.closed.Load() {
+			msg, ok := stream.dequeueFrame()
+			if !ok {
+				select {
+				case <-stream.msgNotify:
+					continue
+				case <-stream.doneCh:
+					_ = wsConn.Close()
+					return
+				case <-s.doneCh:
 					_ = wsConn.Close()
 					return
 				}
-				wsWriteMu.Lock()
-				if stream.closed.Load() {
-					wsWriteMu.Unlock()
-					_ = wsConn.Close()
-					return
-				}
-				var werr error
-				switch msg.frameType {
-				case FrameWSMsgText:
-					_ = wsConn.SetWriteDeadline(time.Now().Add(15 * time.Second))
-					werr = wsConn.WriteMessage(websocket.TextMessage, msg.data)
-				case FrameWSMsgBinary:
-					_ = wsConn.SetWriteDeadline(time.Now().Add(15 * time.Second))
-					werr = wsConn.WriteMessage(websocket.BinaryMessage, msg.data)
-				case FrameWSPing:
-					werr = wsConn.WriteControl(websocket.PingMessage, msg.data, time.Now().Add(5*time.Second))
-				case FrameWSPong:
-					werr = wsConn.WriteControl(websocket.PongMessage, msg.data, time.Now().Add(5*time.Second))
-				}
-				wsWriteMu.Unlock()
-				if werr != nil {
-					stream.closeLocal()
-					_ = wsConn.Close()
-					return
-				}
-			case <-stream.doneCh:
+			}
+			if stream.closed.Load() {
 				_ = wsConn.Close()
 				return
-			case <-s.doneCh:
+			}
+			wsWriteMu.Lock()
+			if stream.closed.Load() {
+				wsWriteMu.Unlock()
+				_ = wsConn.Close()
+				return
+			}
+			var werr error
+			switch msg.frameType {
+			case FrameWSMsgText:
+				_ = wsConn.SetWriteDeadline(time.Now().Add(15 * time.Second))
+				werr = wsConn.WriteMessage(websocket.TextMessage, msg.data)
+			case FrameWSMsgBinary:
+				_ = wsConn.SetWriteDeadline(time.Now().Add(15 * time.Second))
+				werr = wsConn.WriteMessage(websocket.BinaryMessage, msg.data)
+			case FrameWSPing:
+				werr = wsConn.WriteControl(websocket.PingMessage, msg.data, time.Now().Add(5*time.Second))
+			case FrameWSPong:
+				werr = wsConn.WriteControl(websocket.PongMessage, msg.data, time.Now().Add(5*time.Second))
+			}
+			wsWriteMu.Unlock()
+			if werr != nil {
+				stream.closeLocal()
 				_ = wsConn.Close()
 				return
 			}

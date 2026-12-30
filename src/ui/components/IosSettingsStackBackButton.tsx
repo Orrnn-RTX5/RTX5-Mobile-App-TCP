@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
-import React, { memo, useCallback } from 'react';
+import { memo, useCallback } from 'react';
 import { Platform, type StyleProp, type ViewStyle } from 'react-native';
 
 import { useTranslation } from '../../i18n/useTranslation';

@@ -99,17 +99,24 @@
  * Kept free of React Native imports so it can be unit tested under node.
  */
 
+import {
+  normalizeServerDrawingSymbol,
+  parseServerChartDrawingsEnvelope,
+} from '../../features/chart/chartDrawingWireFormat';
+import type { PersistedChartDrawing } from '../../features/chart/drawingPersistence';
+
 // ----------------------------------------------------------------------------
 // SECTION 1: SUBSCRIBE MESSAGES (WHICH CHANNELS THE APP LISTENS TO)
 // ----------------------------------------------------------------------------
 
-// The three kinds of channels the app subscribes to for one account:
+// The four kinds of channels the app subscribes to for one account:
 //   positions : the open positions of the account,
 //   metrics   : balance, equity, margin and other account numbers,
-//   orders    : pending orders (orders that wait for their price).
+//   orders    : pending orders (orders that wait for their price),
+//   drawings  : cross-device chart drawings sync updates and clears.
 // The deals channel is left out on purpose: the server never sends anything on it.
 // A test reads this line as plain text, so keep it written exactly like this.
-export const TRADE_SOCKET_CHANNEL_PREFIXES = ['positions', 'metrics', 'orders'] as const;
+export const TRADE_SOCKET_CHANNEL_PREFIXES = ['positions', 'metrics', 'orders', 'drawings'] as const;
 
 // The shape of one subscribe message: the subscribe action and one channel name.
 export type TradeSocketSubscribeMessage = Readonly<{ action: 'subscribe'; channel: string }>;
@@ -408,6 +415,10 @@ export type PositionEventKind =
   /** `position_update`: `data.data` is an array of rows (unversioned hints). */
   | 'batch'
 
+  // snapshot: authoritative full open-positions snapshot (`positions_snapshot`).
+  /** Authoritative full open-positions snapshot for the account. */
+  | 'snapshot'
+
   // account: the event is about the whole account, not one position (for example
   // a margin call: a warning that the account has too little money left).
   /** Account-level risk event (e.g. `margin_call`). */
@@ -459,6 +470,10 @@ const POSITION_EVENT_KINDS: Readonly<Record<string, PositionEventKind>> = Object
 
   // Price and profit updates for a list of positions.
   'position.update': 'batch',
+
+  // Authoritative full open-positions snapshot for the account.
+  'positions.snapshot': 'snapshot',
+  'position.snapshot': 'snapshot',
 
   // A margin call for the whole account.
   'margin.call': 'account',
@@ -741,5 +756,114 @@ export const extractBulkClosedEvent = (
     closedTickets,
     filterType,
     symbol,
+  });
+};
+
+// ----------------------------------------------------------------------------
+// SECTION 9: CROSS-DEVICE CHART DRAWINGS EVENT EXTRACTOR (`drawings.<login>`)
+// ----------------------------------------------------------------------------
+
+export type ExtractedChartDrawingRealtimeEvent = Readonly<{
+  kind: 'updated' | 'cleared';
+  symbol: string;
+  revision?: number;
+  originClientId?: string;
+  refetchRequired: boolean;
+  hasDrawings: boolean;
+  drawings: PersistedChartDrawing[];
+  hasDrawingsHidden: boolean;
+  drawingsHidden?: boolean;
+}>;
+
+const DRAWING_UPDATED_EVENT_NAMES = new Set([
+  'drawing.updated',
+  'drawings.updated',
+  'chart.drawing.updated',
+  'chart.drawings.updated',
+]);
+
+const DRAWING_CLEARED_EVENT_NAMES = new Set([
+  'drawings.cleared',
+  'drawing.cleared',
+  'chart.drawings.cleared',
+  'chart.drawing.cleared',
+]);
+
+/**
+ * Extracts a cross-device chart drawing realtime event from a parsed `/ws/v2`
+ * `drawings.<account_login>` frame (supporting both nested contract v3 and flat shapes).
+ */
+export const extractChartDrawingRealtimeEvent = (
+  frame: Extract<TradeSocketFrame, { kind: 'event' }>,
+): ExtractedChartDrawingRealtimeEvent | null => {
+  const normalizedChannel = cleanString(frame.channel).toLowerCase();
+  const normalizedEvent = normalizeTradeSocketEventName(frame.eventName);
+  const isDrawingChannel = normalizedChannel.startsWith('drawings.');
+
+  let kind: 'updated' | 'cleared' | null = null;
+  if (DRAWING_CLEARED_EVENT_NAMES.has(normalizedEvent)) {
+    kind = 'cleared';
+  } else if (DRAWING_UPDATED_EVENT_NAMES.has(normalizedEvent)) {
+    kind = 'updated';
+  } else if (isDrawingChannel) {
+    if (normalizedEvent.includes('clear')) {
+      kind = 'cleared';
+    } else if (
+      normalizedEvent === '' ||
+      normalizedEvent === 'update' ||
+      normalizedEvent === 'changed' ||
+      normalizedEvent.includes('drawing')
+    ) {
+      kind = 'updated';
+    }
+  }
+
+  if (!kind) {
+    return null;
+  }
+
+  const payloadRecord = asRecord(frame.payload);
+  const envelopeRecord = asRecord(frame.envelope);
+  const primary = payloadRecord ?? envelopeRecord ?? {};
+
+  const symbol = normalizeServerDrawingSymbol(
+    cleanString(primary.symbol ?? envelopeRecord?.symbol),
+  );
+  if (!symbol) {
+    return null;
+  }
+
+  const parsedEnvelope = parseServerChartDrawingsEnvelope(
+    payloadRecord ? { ...envelopeRecord, ...payloadRecord } : (envelopeRecord ?? {}),
+    symbol,
+  );
+
+  const originClientId = cleanString(
+    primary.origin_client_id ??
+      primary.originClientId ??
+      primary.client_id ??
+      primary.clientId ??
+      envelopeRecord?.origin_client_id ??
+      envelopeRecord?.originClientId ??
+      envelopeRecord?.client_id ??
+      envelopeRecord?.clientId,
+  );
+
+  const refetchRequired =
+    primary.refetch_required === true ||
+    primary.refetchRequired === true ||
+    envelopeRecord?.refetch_required === true ||
+    envelopeRecord?.refetchRequired === true;
+
+  return Object.freeze({
+    kind,
+    symbol,
+    ...(parsedEnvelope.hasRevision ? { revision: parsedEnvelope.revision } : {}),
+    ...(originClientId ? { originClientId } : {}),
+    refetchRequired,
+    hasDrawings: parsedEnvelope.hasDrawings,
+    drawings: parsedEnvelope.drawings,
+    hasDrawingsHidden: parsedEnvelope.hasDrawingsHidden,
+    ...(parsedEnvelope.hasDrawingsHidden ? { drawingsHidden: parsedEnvelope.drawingsHidden } : {}),
   });
 };

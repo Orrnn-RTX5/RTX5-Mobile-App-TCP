@@ -941,11 +941,6 @@ export function resolveBrokerServiceBaseUrl(broker: BrokerServiceDiscovery): str
   return resolution.ok ? resolution.endpoints.apiBase : '';
 }
 
-// Returns true if the broker hosts its own dedicated quote feed
-export function shouldUseBrokerHostedQuoteFeed(serverUrl?: string | null): boolean {
-  return isBrokerServiceBaseUrl(serverUrl);
-}
-
 /**
  * Returns the broker REST API base for authenticated calls.
  * Directory service roots become `{root}/api/v2`; already-versioned bases are preserved.

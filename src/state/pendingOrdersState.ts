@@ -57,19 +57,38 @@ export const usePendingOrdersState = create<PendingOrdersState>((_set, _get, api
   }
 ));
 
-// Per-namespace tombstone map of tickets that have been cancelled, filled, or expired.
-const terminalTickets = new Map<string, Set<number>>();
+// Per-namespace TTL tombstone map of tickets that have been cancelled, filled, or expired.
+const TERMINAL_PENDING_TICKET_TTL_MS = 60_000;
+const terminalTickets = new Map<string, Map<number, number>>();
 
-// Returns (and lazily creates) the bounded tombstone set for `namespace` (keeping at most 16 namespaces).
-const removedFor = (namespace: string): Set<number> => {
+// Returns (and lazily creates) the bounded TTL tombstone map for `namespace` (keeping at most 16 namespaces).
+const removedFor = (namespace: string): Map<number, number> => {
   let tickets = terminalTickets.get(namespace);
   if (!tickets) {
-    tickets = new Set();
+    tickets = new Map();
     terminalTickets.set(namespace, tickets);
     if (terminalTickets.size > 16) terminalTickets.delete(terminalTickets.keys().next().value!);
   }
 
   return tickets;
+};
+
+const isTicketTombstoned = (removed: Map<number, number>, ticket: number, now = Date.now()): boolean => {
+  const expiresAt = removed.get(ticket);
+  if (expiresAt === undefined) return false;
+  if (expiresAt <= now) {
+    removed.delete(ticket);
+    return false;
+  }
+  return true;
+};
+
+const pruneExpiredTombstones = (removed: Map<number, number>, now = Date.now()): void => {
+  for (const [ticket, expiresAt] of removed.entries()) {
+    if (expiresAt <= now) {
+      removed.delete(ticket);
+    }
+  }
 };
 
 // Deterministic newest-first comparator for pending orders with ticket-ID tie-breaker so rows never jump on polls/ticks.
@@ -179,35 +198,56 @@ export function comparePendingOrderStateVersions(
   return numA < numB ? -1 : numA > numB ? 1 : 0;
 }
 
-// Commits a full pending-orders snapshot if `owner` is current and `startedRevision` has not been superseded.
+// Commits a full pending-orders snapshot if `owner` is current. If a WebSocket event
+// bumped `state.revision` while the REST poll was in flight, merge the REST rows with
+// the newer in-memory WS orders (preferring higher `stateVersion` per ticket and honoring
+// active TTL tombstones) instead of discarding the entire REST snapshot.
 export function publishPendingOrdersSnapshot(
   owner: ActiveBrokerSessionOwnerStamp, orders: PendingOrderReadModel[], startedRevision?: number,
 ): void {
   if (!isActiveBrokerSessionOwnerStampCurrent(owner)) return;
   const state = usePendingOrdersState.getState();
-
-  // A delayed REST response cannot overwrite a newer order event or mutation.
-  if (startedRevision !== undefined && state.revision !== startedRevision) return;
+  const now = Date.now();
   const removed = removedFor(owner.cacheNamespace);
+  pruneExpiredTombstones(removed, now);
+
+  const concurrentWsMutation =
+    startedRevision !== undefined &&
+    state.revision !== startedRevision &&
+    state.cacheNamespace === owner.cacheNamespace;
 
   // Deduplicate by ticket before sorting so list consumers never receive duplicate React keys.
   // Prefer the higher finite `stateVersion`, breaking ties or missing versions in favor of the later row.
   const dedupedByTicket = new Map<number, PendingOrderReadModel>();
-  for (const order of orders) {
-    if (removed.has(order.ticket) || order.status.toLowerCase() !== 'pending') continue;
+  const mergeCandidate = (order: PendingOrderReadModel, preferExistingOnTie = false) => {
+    if (isTicketTombstoned(removed, order.ticket, now) || order.status.toLowerCase() !== 'pending') return;
     const existing = dedupedByTicket.get(order.ticket);
     if (!existing) {
       dedupedByTicket.set(order.ticket, order);
-      continue;
+      return;
     }
     const hasExistingVersion = parseStateVersion(existing.stateVersion) !== null;
     const versionCmp = comparePendingOrderStateVersions(order.stateVersion, existing.stateVersion);
     if (versionCmp !== null) {
-      if (versionCmp >= 0) {
+      if (preferExistingOnTie ? versionCmp > 0 : versionCmp >= 0) {
         dedupedByTicket.set(order.ticket, order);
       }
-    } else if (!hasExistingVersion) {
+    } else if (!preferExistingOnTie && !hasExistingVersion) {
       dedupedByTicket.set(order.ticket, order);
+    }
+  };
+
+  if (concurrentWsMutation) {
+    // Preserve newer WS-upserted orders while still folding in REST rows that arrived concurrently.
+    for (const currentOrder of state.orders) {
+      mergeCandidate(currentOrder, false);
+    }
+    for (const order of orders) {
+      mergeCandidate(order, true);
+    }
+  } else {
+    for (const order of orders) {
+      mergeCandidate(order, false);
     }
   }
 
@@ -223,7 +263,7 @@ export function publishPendingOrdersSnapshot(
 // Inserts or updates a single pending order in the active session's ledger, sorted newest-first.
 export function upsertPendingOrder(owner: ActiveBrokerSessionOwnerStamp, order: PendingOrderReadModel): void {
   // Ignore stale sessions or tickets already tombstoned as terminal.
-  if (!isActiveBrokerSessionOwnerStampCurrent(owner) || removedFor(owner.cacheNamespace).has(order.ticket)) return;
+  if (!isActiveBrokerSessionOwnerStampCurrent(owner) || isTicketTombstoned(removedFor(owner.cacheNamespace), order.ticket)) return;
   const state = usePendingOrdersState.getState();
   const orders = state.cacheNamespace === owner.cacheNamespace ? state.orders : [];
   const old = orders.find(row => row.ticket === order.ticket);
@@ -246,13 +286,17 @@ export function removePendingOrder(owner: ActiveBrokerSessionOwnerStamp, ticket:
 // Atomically tombstones and removes a batch of pending order tickets in a single store update.
 export function removePendingOrdersBatch(owner: ActiveBrokerSessionOwnerStamp, tickets: readonly number[]): void {
   if (!isActiveBrokerSessionOwnerStampCurrent(owner) || tickets.length === 0) return;
+  const now = Date.now();
   const removed = removedFor(owner.cacheNamespace);
+  pruneExpiredTombstones(removed, now);
   const ticketSet = new Set<number>();
+  const expiresAt = now + TERMINAL_PENDING_TICKET_TTL_MS;
   for (const ticket of tickets) {
     if (!Number.isSafeInteger(ticket) || ticket <= 0) continue;
     ticketSet.add(ticket);
-    removed.add(ticket);
-    if (removed.size > 2000) removed.delete(removed.values().next().value!);
+    removed.delete(ticket);
+    removed.set(ticket, expiresAt);
+    if (removed.size > 2000) removed.delete(removed.keys().next().value!);
   }
 
   if (ticketSet.size === 0) return;

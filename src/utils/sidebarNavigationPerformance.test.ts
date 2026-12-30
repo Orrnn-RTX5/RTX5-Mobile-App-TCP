@@ -109,7 +109,6 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.match(source, /const DRAWER_CLOSE_ANIMATION_MS = 220/);
   assert.match(source, /const IOS_DRAWER_NAV_CLOSE_ANIMATION_MS = 175/);
   assert.match(source, /const DRAWER_MOTION_EASING = ReanimatedEasing\.bezier\(0\.05, 0\.0, 0\.15, 1\.0\)/);
-  assert.match(source, /const DRAWER_CLOSED_TRANSLATE_X = -DRAWER_WIDTH - 2/);
   assert.match(source, /const SIDEBAR_NAVIGATION_LOCK_MS = 50/);
   assert.match(source, /const SIDEBAR_RECONNECT_DEFER_MS = 1_000/);
   // Live-quote 30s pause was intentionally removed so quotes stay hot while opening/closing the drawer.

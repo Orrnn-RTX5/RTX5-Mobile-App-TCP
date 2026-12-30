@@ -191,8 +191,6 @@ export function clearTradeHistoryPrewarmState(): void {
   pendingTradeHistoryWrites.clear();
 }
 
-export const __resetTradeHistoryPrewarmForTests = clearTradeHistoryPrewarmState;
-
 // Keep at most 3 account trade-history snapshots on disk so multi-account switching never triggers Android SQLITE_FULL.
 const MAX_PERSISTED_TRADE_HISTORY_ACCOUNTS = 3;
 const TRADE_HISTORY_WRITE_COALESCE_MS = 300;

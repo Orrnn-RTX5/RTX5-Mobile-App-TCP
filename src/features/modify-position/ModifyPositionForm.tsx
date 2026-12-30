@@ -58,6 +58,10 @@ export interface ModifyPositionFormProps {
   onTpChange: (text: string) => void;
   onClearSl: () => void;
   onClearTp: () => void;
+  hasSavedSl?: boolean;
+  hasSavedTp?: boolean;
+  onCancelSl?: () => void;
+  onCancelTp?: () => void;
   onStepSl?: (direction: 1 | -1) => void;
   onStepTp?: (direction: 1 | -1) => void;
   onSlPointsChange: (text: string) => void;
@@ -97,6 +101,9 @@ export interface ModifyPositionFormProps {
   // Actions & Feedback
   modifyButtonLabel: string;
   closeButtonLabel: string;
+  cancelPendingButtonLabel?: string;
+  cancelPendingDisabled?: boolean;
+  onCancelPendingOrder?: () => void;
   modifyDisabled: boolean;
   closeDisabled: boolean;
   sellMarketDisabled: boolean;
@@ -127,6 +134,9 @@ export interface ModifyPositionActionDockProps {
   palette: ModifyPositionPalette;
   modifyButtonLabel: string;
   closeButtonLabel: string;
+  cancelPendingButtonLabel?: string;
+  cancelPendingDisabled?: boolean;
+  onCancelPendingOrder?: () => void;
   modifyDisabled: boolean;
   closeDisabled: boolean;
   sellMarketDisabled: boolean;
@@ -244,6 +254,9 @@ export const ModifyPositionActionDock = memo(function ModifyPositionActionDock(p
     palette,
     modifyButtonLabel,
     closeButtonLabel,
+    cancelPendingButtonLabel,
+    cancelPendingDisabled = false,
+    onCancelPendingOrder,
     modifyDisabled,
     closeDisabled,
     sellMarketDisabled,
@@ -259,13 +272,16 @@ export const ModifyPositionActionDock = memo(function ModifyPositionActionDock(p
     isDark = false,
     isDirty = false,
   } = props;
-  void kind;
   void sellMarketDisabled;
   void buyMarketDisabled;
   void onSellByMarket;
   void onBuyByMarket;
   void isDark;
   void isDirty;
+  const showCancelPendingAction =
+    kind === 'pending-order' && mode === 'modify' && typeof onCancelPendingOrder === 'function';
+  const cancelPendingLabel = cancelPendingButtonLabel ?? 'Cancel Pending Order';
+  const isCancelPendingDisabled = Boolean(cancelPendingDisabled || isSubmitting);
 
   const primaryContent = (
     <View style={[styles.dockPrimaryInner, { minHeight: compact ? 44 : 48 }]}>
@@ -337,32 +353,68 @@ export const ModifyPositionActionDock = memo(function ModifyPositionActionDock(p
       ) : null}
 
       {mode === 'modify' ? (
-        <FastPressable
-          disabled={modifyDisabled}
-          onPress={onSubmitModify}
-          accessibilityRole="button"
-          accessibilityLabel={modifyButtonLabel}
-          accessibilityState={{ disabled: modifyDisabled }}
-          style={[
-            styles.dockPrimaryOuter,
-            {
-              borderWidth: 0,
-              backgroundColor: modifyDisabled ? palette.primaryCtaDisabledBg : palette.primaryCtaGradientEnd,
-            },
-          ]}
-        >
-          {modifyDisabled ? (
-            primaryContent
-          ) : (
-            <LinearGradient
-              colors={[palette.primaryCtaGradientStart, palette.primaryCtaGradientEnd]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
+        <>
+          <FastPressable
+            disabled={modifyDisabled}
+            onPress={onSubmitModify}
+            accessibilityRole="button"
+            accessibilityLabel={modifyButtonLabel}
+            accessibilityState={{ disabled: modifyDisabled }}
+            style={[
+              styles.dockPrimaryOuter,
+              {
+                borderWidth: 0,
+                backgroundColor: modifyDisabled ? palette.primaryCtaDisabledBg : palette.primaryCtaGradientEnd,
+              },
+            ]}
+          >
+            {modifyDisabled ? (
+              primaryContent
+            ) : (
+              <LinearGradient
+                colors={[palette.primaryCtaGradientStart, palette.primaryCtaGradientEnd]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+              >
+                {primaryContent}
+              </LinearGradient>
+            )}
+          </FastPressable>
+
+          {showCancelPendingAction ? (
+            <FastPressable
+              disabled={isCancelPendingDisabled}
+              onPress={onCancelPendingOrder}
+              accessibilityRole="button"
+              accessibilityLabel={cancelPendingLabel}
+              accessibilityState={{ disabled: isCancelPendingDisabled }}
+              style={[
+                styles.dockCloseButton,
+                {
+                  minHeight: compact ? 44 : 48,
+                  borderColor: palette.closeBtnBorder,
+                  backgroundColor: palette.closeBtnBg,
+                  opacity: isCancelPendingDisabled ? 0.55 : 1,
+                },
+              ]}
             >
-              {primaryContent}
-            </LinearGradient>
-          )}
-        </FastPressable>
+              {isSubmitting ? (
+                <ActivityIndicator size="small" color={palette.closeBtnText} />
+              ) : (
+                <Ionicons name="close-circle-outline" size={18} color={palette.closeBtnText} />
+              )}
+              <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.25}
+                adjustsFontSizeToFit={Platform.OS === 'ios'}
+                minimumFontScale={0.82}
+                style={[styles.dockPrimaryText, { color: palette.closeBtnText }]}
+              >
+                {isSubmitting ? 'Processing...' : cancelPendingLabel}
+              </Text>
+            </FastPressable>
+          ) : null}
+        </>
       ) : (
         <FastPressable
           disabled={closeDisabled}
@@ -430,6 +482,10 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
     onTpChange,
     onClearSl,
     onClearTp,
+    hasSavedSl = false,
+    hasSavedTp = false,
+    onCancelSl,
+    onCancelTp,
     onStepSl,
     onStepTp,
     onSlPointsChange,
@@ -463,6 +519,9 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
     onCommentChange,
     modifyButtonLabel,
     closeButtonLabel,
+    cancelPendingButtonLabel,
+    cancelPendingDisabled = false,
+    onCancelPendingOrder,
     modifyDisabled,
     closeDisabled,
     sellMarketDisabled,
@@ -1176,31 +1235,60 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
               </View>
             </View>
 
-            {/* Slim conditional inline telemetry / validation hint (zero extra height when idle) */}
-            {(slInvalid && slViolationHint) || slImpactSummary ? (
+            {/* Slim conditional inline telemetry / validation hint + direct Cancel SL pill */}
+            {(slInvalid && slViolationHint) || slImpactSummary || (hasSavedSl && typeof onCancelSl === 'function') ? (
               <View style={styles.protectionSubRow}>
-                {slInvalid && slViolationHint ? (
-                  <Text
-                    maxFontSizeMultiplier={1.35}
-                    style={[styles.hintText, { color: palette.inlineErrorText }]}
-                  >
-                    {slViolationHint}
-                  </Text>
-                ) : slImpactSummary ? (
-                  <Text
-                    numberOfLines={1}
-                    maxFontSizeMultiplier={1.3}
+                <View style={styles.protectionSubLeft}>
+                  {slInvalid && slViolationHint ? (
+                    <Text
+                      maxFontSizeMultiplier={1.35}
+                      style={[styles.hintText, { color: palette.inlineErrorText }]}
+                    >
+                      {slViolationHint}
+                    </Text>
+                  ) : slImpactSummary ? (
+                    <Text
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.3}
+                      style={[
+                        styles.impactPlainText,
+                        {
+                          color: slImpactSummary.isPositive
+                            ? palette.profitText
+                            : palette.lossText,
+                        },
+                      ]}
+                    >
+                      {`${slImpactSummary.label} ${slImpactSummary.value}`}
+                    </Text>
+                  ) : null}
+                </View>
+                {hasSavedSl && typeof onCancelSl === 'function' ? (
+                  <FastPressable
+                    disabled={!protectionEditable}
+                    onPress={onCancelSl}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel Stop Loss"
+                    accessibilityState={{ disabled: !protectionEditable }}
                     style={[
-                      styles.impactPlainText,
+                      styles.cancelProtectionPill,
                       {
-                        color: slImpactSummary.isPositive
-                          ? palette.profitText
-                          : palette.lossText,
+                        borderColor: palette.closeBtnBorder,
+                        backgroundColor: palette.closeBtnBg,
+                        opacity: protectionEditable ? 1 : 0.45,
                       },
                     ]}
                   >
-                    {`${slImpactSummary.label} ${slImpactSummary.value}`}
-                  </Text>
+                    <Ionicons name="close-circle-outline" size={13} color={palette.closeBtnText} />
+                    <Text
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.2}
+                      style={[styles.cancelProtectionPillText, { color: palette.closeBtnText }]}
+                    >
+                      Cancel SL
+                    </Text>
+                  </FastPressable>
                 ) : null}
               </View>
             ) : null}
@@ -1312,31 +1400,60 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
               </View>
             </View>
 
-            {/* Slim conditional inline telemetry / validation hint (zero extra height when idle) */}
-            {(tpInvalid && tpViolationHint) || tpImpactSummary ? (
+            {/* Slim conditional inline telemetry / validation hint + direct Cancel TP pill */}
+            {(tpInvalid && tpViolationHint) || tpImpactSummary || (hasSavedTp && typeof onCancelTp === 'function') ? (
               <View style={styles.protectionSubRow}>
-                {tpInvalid && tpViolationHint ? (
-                  <Text
-                    maxFontSizeMultiplier={1.35}
-                    style={[styles.hintText, { color: palette.inlineErrorText }]}
-                  >
-                    {tpViolationHint}
-                  </Text>
-                ) : tpImpactSummary ? (
-                  <Text
-                    numberOfLines={1}
-                    maxFontSizeMultiplier={1.3}
+                <View style={styles.protectionSubLeft}>
+                  {tpInvalid && tpViolationHint ? (
+                    <Text
+                      maxFontSizeMultiplier={1.35}
+                      style={[styles.hintText, { color: palette.inlineErrorText }]}
+                    >
+                      {tpViolationHint}
+                    </Text>
+                  ) : tpImpactSummary ? (
+                    <Text
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.3}
+                      style={[
+                        styles.impactPlainText,
+                        {
+                          color: tpImpactSummary.isPositive
+                            ? palette.profitText
+                            : palette.lossText,
+                        },
+                      ]}
+                    >
+                      {`${tpImpactSummary.label} ${tpImpactSummary.value}`}
+                    </Text>
+                  ) : null}
+                </View>
+                {hasSavedTp && typeof onCancelTp === 'function' ? (
+                  <FastPressable
+                    disabled={!protectionEditable}
+                    onPress={onCancelTp}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel Take Profit"
+                    accessibilityState={{ disabled: !protectionEditable }}
                     style={[
-                      styles.impactPlainText,
+                      styles.cancelProtectionPill,
                       {
-                        color: tpImpactSummary.isPositive
-                          ? palette.profitText
-                          : palette.lossText,
+                        borderColor: palette.closeBtnBorder,
+                        backgroundColor: palette.closeBtnBg,
+                        opacity: protectionEditable ? 1 : 0.45,
                       },
                     ]}
                   >
-                    {`${tpImpactSummary.label} ${tpImpactSummary.value}`}
-                  </Text>
+                    <Ionicons name="close-circle-outline" size={13} color={palette.closeBtnText} />
+                    <Text
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.2}
+                      style={[styles.cancelProtectionPillText, { color: palette.closeBtnText }]}
+                    >
+                      Cancel TP
+                    </Text>
+                  </FastPressable>
                 ) : null}
               </View>
             ) : null}
@@ -1358,6 +1475,9 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
             palette={palette}
             modifyButtonLabel={modifyButtonLabel}
             closeButtonLabel={closeButtonLabel}
+            cancelPendingButtonLabel={cancelPendingButtonLabel}
+            cancelPendingDisabled={cancelPendingDisabled}
+            onCancelPendingOrder={onCancelPendingOrder}
             modifyDisabled={modifyDisabled}
             closeDisabled={closeDisabled}
             sellMarketDisabled={sellMarketDisabled}
@@ -1538,7 +1658,28 @@ const styles = StyleSheet.create({
   protectionSubRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingBottom: 3,
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingBottom: 4,
+  },
+  protectionSubLeft: {
+    flex: 1,
+    minWidth: 0,
+  },
+  cancelProtectionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+    flexShrink: 0,
+  },
+  cancelProtectionPillText: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    includeFontPadding: false,
   },
   impactPlainText: {
     fontSize: FONT_SIZE.xs,

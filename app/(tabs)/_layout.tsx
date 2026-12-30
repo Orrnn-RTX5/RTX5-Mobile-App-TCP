@@ -44,17 +44,15 @@ import { PlatformPressable } from '@react-navigation/elements';
 import { usePathname } from 'expo-router';
 
 // Import core React hooks and types for memoization, callbacks, context, effects, refs, state, and external store subscriptions.
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 // Import core React Native primitives for platform detection, layout boxes, styles, text, screen dimensions, and touch events.
-import { Platform, View, StyleSheet, Text, useWindowDimensions, type GestureResponderEvent } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { AppState, Platform, View, StyleSheet, Text, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 
 // Import the safe-area hook to read device notch/home-indicator insets (top, bottom, left, right).
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   IosLiquidGlassTabSlotHighlightContext,
-  type IosLiquidGlassTabSlotHighlightValue,
 } from '../../src/ui/navigation/iosLiquidGlassHighlightContext';
 import { IosNativeLiquidGlassTabs } from '../../src/ui/navigation/IosNativeLiquidGlassTabs';
 import { loadIosNativeLiquidGlassTabsRuntime } from '../../src/ui/navigation/iosNativeTabsRuntime';
@@ -145,6 +143,12 @@ import { useUserPreferences } from '../../src/state/userPreferences';
 // Import the helper that prefetches historical candle bars for a given symbol and timeframe into React Query cache.
 import { prefetchChartSelectionHistory } from '../../src/utils/navigationPrefetch';
 import { preloadChartScreenModule } from '../../src/features/chart/ChartScreen';
+import {
+  getChartSurfacePrewarmRequest,
+  notifyChartSurfacePrefetchReady,
+  requestChartSurfacePrewarm,
+} from '../../src/features/chart/chartSurfacePrewarmController';
+import { useAppForeground } from '../../src/hooks/useAppForeground';
 import {
   captureActiveBrokerSession,
   subscribeActiveBrokerSession,
@@ -342,70 +346,23 @@ const renderPlatformTabIcon = (
   );
 };
 
-/**
- * 120Hz UI-thread active/inactive layer switcher for the iOS Liquid Glass tab bar.
- * Driven directly from `highlightedIndexShared` via `useAnimatedStyle` so gliding
- * the Liquid Glass droplet across tabs without lifting the finger instantly lights
- * up the hovered tab in active blue + filled glyph on iOS Fabric with zero re-renders.
- */
-const IosLiquidGlassFastTabLayers = memo(function IosLiquidGlassFastTabLayers({
-  slotHighlight,
-  inlineLabels,
-  inactiveContent,
-  activeContent,
-}: {
-  slotHighlight: IosLiquidGlassTabSlotHighlightValue;
-  inlineLabels: boolean;
-  inactiveContent: ReactNode;
-  activeContent: ReactNode;
-}) {
-  const { slotIndex, highlightedIndexShared } = slotHighlight;
+// Lazy-load the iOS-only Reanimated Liquid Glass tab layer switcher so Android
+// Frame 0 never eagerly evaluates `react-native-reanimated` (`RTX5-MOBILE-3X` / `3W`).
+type IosLiquidGlassFastTabLayersComponent =
+  typeof import('../../src/ui/navigation/IosLiquidGlassFastTabLayers').IosLiquidGlassFastTabLayers;
+let cachedIosLiquidGlassFastTabLayers: IosLiquidGlassFastTabLayersComponent | null = null;
+function getIosLiquidGlassFastTabLayers(): IosLiquidGlassFastTabLayersComponent {
+  if (!cachedIosLiquidGlassFastTabLayers) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedIosLiquidGlassFastTabLayers = (
+      require('../../src/ui/navigation/IosLiquidGlassFastTabLayers') as typeof import('../../src/ui/navigation/IosLiquidGlassFastTabLayers')
+    ).IosLiquidGlassFastTabLayers;
+  }
+  return cachedIosLiquidGlassFastTabLayers;
+}
 
-  const inactiveLayerAnimatedStyle = useAnimatedStyle(
-    () => ({
-      opacity: highlightedIndexShared.value === slotIndex ? 0 : 1,
-    }),
-    [highlightedIndexShared, slotIndex],
-  );
-
-  const activeLayerAnimatedStyle = useAnimatedStyle(
-    () => ({
-      opacity: highlightedIndexShared.value === slotIndex ? 1 : 0,
-    }),
-    [highlightedIndexShared, slotIndex],
-  );
-
-  return (
-    <View
-      collapsable={false}
-      pointerEvents="none"
-      style={styles.tabVisualItemRoot}
-    >
-      <Animated.View
-        collapsable={false}
-        pointerEvents="none"
-        style={[
-          styles.tabVisualItemLayer,
-          inlineLabels && styles.tabVisualItemLayerLandscape,
-          inactiveLayerAnimatedStyle,
-        ]}
-      >
-        {inactiveContent}
-      </Animated.View>
-      <Animated.View
-        collapsable={false}
-        pointerEvents="none"
-        style={[
-          styles.tabVisualItemLayer,
-          inlineLabels && styles.tabVisualItemLayerLandscape,
-          activeLayerAnimatedStyle,
-        ]}
-      >
-        {activeContent}
-      </Animated.View>
-    </View>
-  );
-});
+const FAST_TAB_LAYER_ACTIVE_STYLE = { opacity: 1 } as const;
+const FAST_TAB_LAYER_INACTIVE_STYLE = { opacity: 0 } as const;
 
 /**
  * Keeps each tab's icon and label inside the same native opacity layer.
@@ -467,24 +424,20 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
     // Record the new active state so subsequent identical calls become no-ops.
     appliedActiveRef.current = active;
 
-    // Instantly toggle the active layer's opacity (1 when active, 0 when inactive) directly on the native view without waiting for a React render.
-    activeLayerRef.current?.setNativeProps({
-      style: [
-        styles.tabVisualItemLayer,
-        inlineLabels && styles.tabVisualItemLayerLandscape,
-        { opacity: active ? 1 : 0 },
-      ],
-    });
+    // Instantly toggle opacity via flat plain style objects (avoiding nested
+    // array writes to RN 0.88 Fabric `nativeProps_DEPRECATED` on Android).
+    try {
+      activeLayerRef.current?.setNativeProps({
+        style: active ? FAST_TAB_LAYER_ACTIVE_STYLE : FAST_TAB_LAYER_INACTIVE_STYLE,
+      });
 
-    // Instantly toggle the inactive layer's opacity (0 when active, 1 when inactive) directly on the native view.
-    inactiveLayerRef.current?.setNativeProps({
-      style: [
-        styles.tabVisualItemLayer,
-        inlineLabels && styles.tabVisualItemLayerLandscape,
-        { opacity: active ? 0 : 1 },
-      ],
-    });
-  }, [inlineLabels, routeName]);
+      inactiveLayerRef.current?.setNativeProps({
+        style: active ? FAST_TAB_LAYER_INACTIVE_STYLE : FAST_TAB_LAYER_ACTIVE_STYLE,
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes; React commit adopts state cleanly.
+    }
+  }, [routeName]);
 
   // Synchronously register this button's native opacity applier with the global fast-tab visual controller after layout.
   useLayoutEffect(() => {
@@ -546,8 +499,11 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
   );
 
   // Stack both the inactive layer and the active layer on top of each other inside one container.
-  const presentation = Platform.OS === 'ios' && iosSlotHighlight ? (
-    <IosLiquidGlassFastTabLayers
+  const IosGlassLayers = Platform.OS === 'ios' && iosSlotHighlight
+    ? getIosLiquidGlassFastTabLayers()
+    : null;
+  const presentation = IosGlassLayers && iosSlotHighlight ? (
+    <IosGlassLayers
       slotHighlight={iosSlotHighlight}
       inlineLabels={inlineLabels}
       inactiveContent={renderPresentation(inactiveColor)}
@@ -940,7 +896,11 @@ const AnonymousChartHistoryStartupPrefetch = memo(function AnonymousChartHistory
         dispatchedKeyRef.current = prefetchKey;
 
         // Prefetch historical candle bars for the selected symbol and timeframe into React Query cache.
-        void prefetchChartSelectionHistory(normalizedSymbol, normalizedTimeframe);
+        void prefetchChartSelectionHistory(normalizedSymbol, normalizedTimeframe).then((count) => {
+          if (count > 0) {
+            notifyChartSurfacePrefetchReady(normalizedSymbol, normalizedTimeframe);
+          }
+        });
       },
       {
         // Wait 500ms before starting idle work so initial UI interactions stay completely smooth.
@@ -957,10 +917,15 @@ const AnonymousChartHistoryStartupPrefetch = memo(function AnonymousChartHistory
 });
 
 /**
- * Warms the Chart JS/HTML module and active authenticated broker chart history
- * from the lightweight tabs shell after Quotes finishes its initial paint.
- * Especially critical on iOS 26 NativeTabs (where Chart mounts lazily on first
- * tab visit) and fast first taps right after login.
+ * Warms the Chart JS/HTML module, offscreen Chart tab scene, hidden Chart WebView
+ * surface, and active authenticated broker chart history from the lightweight tabs
+ * shell after Quotes finishes its initial paint.
+ *
+ * Staggers work across isolated foreground idle slices on confirmed high-RAM devices
+ * (> 4.25 GiB, both Android and iOS) so the VERY FIRST switch from Quotes, Trade,
+ * History, or Settings to Chart reveals a warm, pre-painted chart on Frame 0 instead
+ * of blocking the tap frame with module evaluation + Chromium/WKWebView boot.
+ * Low-RAM (<= 4.25 GiB) and memory-conserving devices stay strictly on-demand.
  */
 const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHistoryWarmup() {
   const backgroundWorkAllowed = useSyncExternalStore(
@@ -978,6 +943,7 @@ const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHi
     hasConfirmedHighRamDevice,
     hasConfirmedHighRamDevice,
   );
+  const isAppForeground = useAppForeground();
   const hasHydrated = useUserPreferences((state) => state.hasHydrated);
   const isLoggedIn = useUserPreferences((state) => state.isLoggedIn);
   const chartSymbol = useUserPreferences((state) => state.chartSymbol);
@@ -988,21 +954,25 @@ const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHi
     () => captureActiveBrokerSession()?.session.cacheNamespace ?? '',
   );
   const warmedModuleRef = useRef(false);
+  const warmedTabRef = useRef(false);
+  const warmedSurfaceRef = useRef(false);
   const dispatchedAuthPrefetchKeyRef = useRef('');
 
   useEffect(() => {
-    if (!backgroundWorkAllowed || !hasHydrated) {
+    if (!backgroundWorkAllowed || !hasHydrated || !isAppForeground) {
       return undefined;
     }
 
     const normalizedSymbol = chartSymbol.trim().toUpperCase();
     const normalizedTimeframe = chartTimeframe.trim().toUpperCase();
-    const allowModuleWarm =
-      Platform.OS !== 'android' &&
+    const allowHighRamWarm =
       !conserveMemory &&
       highRamConfirmed &&
-      !shouldConserveDeviceMemory();
-    const needsModuleWarm = allowModuleWarm && !warmedModuleRef.current;
+      !shouldConserveDeviceMemory() &&
+      hasConfirmedHighRamDevice();
+    const needsModuleWarm = allowHighRamWarm && !warmedModuleRef.current;
+    const needsTabWarm = allowHighRamWarm && !warmedTabRef.current;
+    const needsSurfaceWarm = allowHighRamWarm && !warmedSurfaceRef.current;
     const authPrefetchKey =
       isLoggedIn && activeSessionNamespace && normalizedSymbol && normalizedTimeframe
         ? `${activeSessionNamespace}:${normalizedSymbol}:${normalizedTimeframe}`
@@ -1010,19 +980,22 @@ const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHi
     const needsAuthHistoryWarm =
       authPrefetchKey.length > 0 && dispatchedAuthPrefetchKeyRef.current !== authPrefetchKey;
 
-    if (!needsModuleWarm && !needsAuthHistoryWarm) {
+    if (!needsModuleWarm && !needsTabWarm && !needsSurfaceWarm && !needsAuthHistoryWarm) {
       return undefined;
     }
 
-    // Keep lightweight history network prefetch at 300ms while deferring heavy iOS
-    // Chart module + WebView HTML evaluation to ~1500ms idle so it never collides
-    // with post-reveal retained host mounting.
+    // Slice 1 (300ms): Prefetch real backend candle history for the active chart context
+    // and notify any mounted hidden Chart surface as soon as candles land in RAM.
     const cancelHistoryWarm = needsAuthHistoryWarm
       ? scheduleIdleWork(
           () => {
             if (authPrefetchKey && dispatchedAuthPrefetchKeyRef.current !== authPrefetchKey) {
               dispatchedAuthPrefetchKeyRef.current = authPrefetchKey;
-              void prefetchChartSelectionHistory(normalizedSymbol, normalizedTimeframe);
+              void prefetchChartSelectionHistory(normalizedSymbol, normalizedTimeframe).then((count) => {
+                if (count > 0) {
+                  notifyChartSurfacePrefetchReady(normalizedSymbol, normalizedTimeframe);
+                }
+              });
             }
           },
           {
@@ -1032,12 +1005,14 @@ const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHi
         )
       : undefined;
 
+    // Slice 2 (900ms, high-RAM foreground only): Evaluate ChartScreen.native &
+    // pre-build the WebView HTML bundle off the user's tap frame on both Android and iOS.
     const cancelModuleWarm = needsModuleWarm
       ? scheduleIdleWork(
           () => {
             if (
-              Platform.OS !== 'android' &&
               !warmedModuleRef.current &&
+              AppState.currentState === 'active' &&
               !shouldConserveDeviceMemory() &&
               hasConfirmedHighRamDevice()
             ) {
@@ -1046,8 +1021,57 @@ const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHi
             }
           },
           {
-            delayMs: 1500,
-            timeoutMs: 2800,
+            delayMs: 900,
+            timeoutMs: 2000,
+          },
+        )
+      : undefined;
+
+    // Slice 3 (1350ms, high-RAM foreground only): Mount the hidden Chart tab layer
+    // offscreen (`FastTabNavigator` on Android, `LazyTabGate` on iOS) without
+    // starting heavy focus-gated subscriptions, so the Chart SceneLayer exists
+    // and is Fabric-committed before the first Chart tab tap.
+    const cancelTabWarm = needsTabWarm
+      ? scheduleIdleWork(
+          () => {
+            if (
+              !warmedTabRef.current &&
+              AppState.currentState === 'active' &&
+              !shouldConserveDeviceMemory() &&
+              hasConfirmedHighRamDevice()
+            ) {
+              warmedTabRef.current = true;
+              preloadFastTabRoute('chart');
+            }
+          },
+          {
+            delayMs: 1350,
+            timeoutMs: 2600,
+          },
+        )
+      : undefined;
+
+    // Slice 4 (1800ms, high-RAM foreground only): Boot the hidden Chart WebView
+    // surface in its own isolated idle slice after ChartScreenInner has settled,
+    // without clobbering any active Quotes ActionSheet symbol preview target.
+    const cancelSurfaceWarm = needsSurfaceWarm
+      ? scheduleIdleWork(
+          () => {
+            if (
+              !warmedSurfaceRef.current &&
+              AppState.currentState === 'active' &&
+              !shouldConserveDeviceMemory() &&
+              hasConfirmedHighRamDevice()
+            ) {
+              warmedSurfaceRef.current = true;
+              if (!getChartSurfacePrewarmRequest()?.symbol) {
+                requestChartSurfacePrewarm();
+              }
+            }
+          },
+          {
+            delayMs: 1800,
+            timeoutMs: 3200,
           },
         )
       : undefined;
@@ -1055,6 +1079,8 @@ const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHi
     return () => {
       cancelHistoryWarm?.();
       cancelModuleWarm?.();
+      cancelTabWarm?.();
+      cancelSurfaceWarm?.();
     };
   }, [
     activeSessionNamespace,
@@ -1064,6 +1090,7 @@ const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHi
     conserveMemory,
     hasHydrated,
     highRamConfirmed,
+    isAppForeground,
     isLoggedIn,
   ]);
 
@@ -1078,7 +1105,7 @@ function SidebarTabNavigationRegistrar({
   // React Navigation helper object for the bottom-tabs navigator.
   navigation,
 }: {
-  children: ReactNode;
+  children: React.ReactNode;
   navigation: NavigationHelpers<ParamListBase>;
 }) {
   // Track routes already preloaded (or focused) in this session so preload dispatches at most once per tab.
@@ -1271,7 +1298,7 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
     children,
     navigation,
   }: {
-    children: ReactNode;
+    children: React.ReactNode;
     navigation: NavigationHelpers<ParamListBase>;
   }) => (
     <SidebarTabNavigationRegistrar navigation={navigation}>

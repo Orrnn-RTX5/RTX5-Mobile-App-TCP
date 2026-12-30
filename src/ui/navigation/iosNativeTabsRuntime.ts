@@ -134,21 +134,3 @@ export function loadIosNativeLiquidGlassTabsRuntime(
   cachedNativeTabsRuntime = resolveIosNativeLiquidGlassTabsRuntime(platform);
   return cachedNativeTabsRuntime;
 }
-
-/**
- * Boolean capability helper indicating whether native iOS `UITabBarController`
- * (`NativeTabs`) should be used for the given platform and runtime binary.
- */
-export function shouldUseIosNativeLiquidGlassTabs(
-  platform: string,
-  deps?: ResolveIosNativeTabsDeps,
-): boolean {
-  if (platform !== 'ios') {
-    return false;
-  }
-  return Boolean(
-    deps
-      ? resolveIosNativeLiquidGlassTabsRuntime(platform, deps)
-      : loadIosNativeLiquidGlassTabsRuntime(platform),
-  );
-}

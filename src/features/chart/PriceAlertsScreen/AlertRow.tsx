@@ -8,8 +8,8 @@
 // control, and delete button.
 // =============================================================================
 
-import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import React from 'react';
+import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { PriceAlert } from '../../../api/alerts';

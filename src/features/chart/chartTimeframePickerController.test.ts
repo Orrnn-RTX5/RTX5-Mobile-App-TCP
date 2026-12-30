@@ -64,3 +64,29 @@ test('timeframe picker applies native visibility before publishing React state',
     'publish:true',
   ]);
 });
+
+// Verifies ChartTimeframePickerSheet animates open/close smoothly on the native UI thread
+// without Reanimated worklets or <Modal>, flips pointerEvents at 0ms, snaps on suspend,
+// and cleans up animations on unmount.
+test('ChartTimeframePickerSheet uses smooth native-driver fade and scale transitions with immediate touch sync and suspend snap', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const source = readFileSync(
+    resolve(process.cwd(), 'src/features/chart/components/ChartTimeframePickerSheet.tsx'),
+    'utf8',
+  );
+
+  assert.match(source, /Animated\.parallel\(\[/);
+  assert.match(source, /duration:\s*TIMEFRAME_PICKER_OPEN_BACKDROP_DURATION_MS/);
+  assert.match(source, /duration:\s*TIMEFRAME_PICKER_OPEN_CARD_DURATION_MS/);
+  assert.match(source, /duration:\s*TIMEFRAME_PICKER_CLOSE_DURATION_MS/);
+  assert.match(source, /useNativeDriver:\s*true/);
+  assert.match(source, /Easing\.out\(Easing\.cubic\)/);
+  assert.match(source, /Easing\.in\(Easing\.quad\)/);
+  assert.match(source, /outputRange:\s*\[TIMEFRAME_PICKER_CARD_HIDDEN_SCALE,\s*1\]/);
+  assert.match(source, /outputRange:\s*\[TIMEFRAME_PICKER_CARD_HIDDEN_TRANSLATE_Y,\s*0\]/);
+  assert.match(source, /hostRef\.current\?\.setNativeProps\(\{\s*pointerEvents:\s*isVisible \? 'auto' : 'none',?\s*\}\)/);
+  assert.match(source, /if \(phase === 'suspend'\)[\s\S]*applyVisibility\(false,\s*true\)/);
+  assert.match(source, /useEffect\(\(\) => \(\) => \{\s*activeAnimationRef\.current\?\.stop\(\);/);
+  assert.doesNotMatch(source, /react-native-reanimated|<Modal/);
+});

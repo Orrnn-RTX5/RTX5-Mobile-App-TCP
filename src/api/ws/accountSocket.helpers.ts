@@ -196,6 +196,7 @@ function extractMetricsFromRecord(source: Record<string, unknown>): Partial<Live
     source.unrealizedPnl,
     source.unrealizedPL,
     source.unrealizedPnL,
+    source.unrealized_pnl,
     source.profit,
     source.pnl,
     source.pl,

@@ -9,9 +9,9 @@
 // =============================================================================
 
 // Imports: the fast button, icons, and the layers icon.
+import React from 'react';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { TvLayers } from './ChartToolbarIcons';
 

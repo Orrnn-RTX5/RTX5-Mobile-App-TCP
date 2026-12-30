@@ -381,7 +381,7 @@ export function mergeClosedPositionSources(
   };
 
   let nextPoolIndex = 0;
-  const indexIntoPool = (record: ClosedPosition, dedupKey: string, execKey: string | undefined, openKey: string | undefined) => {
+  const indexIntoPool = (_record: ClosedPosition, dedupKey: string, execKey: string | undefined, openKey: string | undefined) => {
     const entry: PoolEntry = {
       index: nextPoolIndex++,
       dedupKey,

@@ -157,22 +157,6 @@ export async function invalidateSessionQueryRoots(
   );
 }
 
-/**
- * Removes cached queries belonging to a specific broker session namespace
- * (used on account/broker switch so stale session caches are released immediately
- * without wiping unrelated public/global queries).
- */
-export function removeSessionQueries(
-  queryClient: QueryClient,
-  cacheNamespace: string,
-): void {
-  if (!cacheNamespace) return;
-  queryClient.removeQueries({
-    predicate: (query) =>
-      Array.isArray(query.queryKey) && query.queryKey[1] === cacheNamespace,
-  });
-}
-
 /** Invalidates roots for the active session without ever using a global prefix. */
 export async function invalidateCurrentSessionQueryRoots(
   queryClient: QueryClient,

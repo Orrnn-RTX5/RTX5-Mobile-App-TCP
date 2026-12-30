@@ -288,12 +288,6 @@ const clearPersistedCandleCacheSignatures = (keys: Iterable<string>): void => {
   }
 };
 
-/** Test helper: clears both candle-cache write cooldowns (memory warning + storage full). */
-export const __resetPersistedCandleCacheWriteGuardsForTests = (): void => {
-  lastCandleCacheMemoryWarningAtMs = 0;
-  candleCacheStorageFullCooldownUntilMs = 0;
-};
-
 // Cancels all pending write timers, clears in-memory snapshots/queues, and
 // bumps `candleCacheResetGeneration` so any in-flight async read/write ignores its result.
 const clearPersistedCandleCacheRuntime = (): void => {

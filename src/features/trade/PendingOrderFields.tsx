@@ -24,7 +24,7 @@
 //   Till Date — expires at a user-picked calendar date & time).
 // =============================================================================
 
-import React, { memo, useEffect, useState, type ComponentType } from 'react';
+import React, { memo, useEffect, useRef, useState, type ComponentType } from 'react';
 import { Platform, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { LightweightCalendar as Calendar } from '../../ui/components/LightweightCalendar';
 import { FastPressable } from '../../ui/components/FastPressable';
@@ -37,7 +37,6 @@ import {
   formatPendingExpiryDate,
   formatPendingExpiryTime,
   isEndOfLocalDayTimestamp,
-  pendingExpiryEndOfLocalDate,
   pendingExpiryWithLocalDate,
   pendingExpiryWithLocalTime,
 } from './pendingExpirationDate';
@@ -165,17 +164,33 @@ export const PendingPriceField = memo(function PendingPriceField({
   const panelBg = T.glass2 ?? '#1E1E1E';
   const softBg = T.glass1 ?? '#141414';
 
-  // Keep a local string draft so the user can type partial decimals (e.g., "1.08.") smoothly.
+  // Keep a local string draft so the user can type partial decimals (e.g., "1.0630" or "1.") smoothly
+  // without parent numeric re-renders stripping trailing zeros or decimal points mid-keystroke.
   const [draft, setDraft] = useState(value > 0 ? String(value) : '');
+  const focusedRef = useRef(false);
 
-  // Re-sync the displayed string whenever the parent updates `value` externally (e.g., stepper/reset).
-  useEffect(() => { setDraft(value > 0 ? String(value) : ''); }, [value]);
+  // Re-sync the displayed string whenever the parent updates `value` externally (e.g., stepper/reset)
+  // while the user is not actively typing in this input.
+  useEffect(() => {
+    if (focusedRef.current) return;
+    setDraft(value > 0 ? String(value) : '');
+  }, [value]);
 
-  // Step the price up or down by one broker tick, seeding from a sensible default if currently unset.
+  // Step the price up or down by one broker tick. When currently unset (`value <= 0`) and a valid
+  // `seed` exists (e.g., SL/TP seeded safely beyond `stopsLevel`), the first tap initializes cleanly
+  // to `seed` instead of stepping inward into the broker's minimum stop distance.
   const step = rules.tickSize && rules.tickSize > 0 ? rules.tickSize : pendingPoint(rules);
   const adjust = (direction: number) => {
-    const base = value > 0 ? value : (seed > 0 ? seed : step * 100);
-    onChange(roundPendingPrice(Math.max(step, base + direction * step), rules));
+    if (value <= 0 && seed > 0) {
+      const seeded = roundPendingPrice(Math.max(step, seed), rules);
+      setDraft(seeded > 0 ? String(seeded) : '');
+      onChange(seeded);
+      return;
+    }
+    const base = value > 0 ? value : step * 100;
+    const stepped = roundPendingPrice(Math.max(step, base + direction * step), rules);
+    setDraft(stepped > 0 ? String(stepped) : '');
+    onChange(stepped);
   };
 
   const appearance = resolvePendingFieldAppearance(label, isBuyOrder, T);
@@ -222,13 +237,25 @@ export const PendingPriceField = memo(function PendingPriceField({
         placeholderTextColor={textMuted}
         maxFontSizeMultiplier={1.25}
         style={[styles.stepperInput, { color: isSet ? appearance.valueColor : textMuted }]}
+        onFocus={() => {
+          focusedRef.current = true;
+        }}
         onChangeText={text => {
           const normalized = text.replace(',', '.');
           if (!/^\d*\.?\d*$/.test(normalized)) return;
           setDraft(normalized);
-          onChange(Number(normalized));
+          const parsed = normalized.trim() === '' || normalized === '.' ? 0 : Number(normalized);
+          if (Number.isFinite(parsed)) {
+            onChange(parsed);
+          }
         }}
-        onBlur={() => { if (value > 0) onChange(roundPendingPrice(value, rules)); }}
+        onBlur={() => {
+          focusedRef.current = false;
+          const parsed = draft.trim() === '' || draft === '.' ? 0 : Number(draft);
+          const resolved = Number.isFinite(parsed) && parsed > 0 ? roundPendingPrice(parsed, rules) : 0;
+          setDraft(resolved > 0 ? String(resolved) : '');
+          if (resolved !== value) onChange(resolved);
+        }}
       />
 
       {showClearButton ? (
@@ -823,9 +850,11 @@ export const PendingOrderFields = memo(function PendingOrderFields(props: Pendin
   const panelBg = T.glass2 ?? '#1E1E1E';
   const accentColor = T.trading?.buy?.primary ?? T.accent ?? '#3B82F6';
 
-  // Derive the effective entry price and safe minimum offset used to seed SL/TP on first +/- tap.
+  // Derive the effective entry price and safe minimum offset (strictly beyond stopsLevel)
+  // used to seed SL/TP on first +/- tap.
   const entry = isStopLimitPendingType(props.type) ? props.priceLimit : props.price;
-  const offset = Math.max(pendingMinimumDistance(props.rules), (props.rules.tickSize || pendingPoint(props.rules)) * 10);
+  const step = props.rules.tickSize && props.rules.tickSize > 0 ? props.rules.tickSize : pendingPoint(props.rules);
+  const offset = Math.max(pendingMinimumDistance(props.rules) + step, step * 10);
   const buy = props.type.startsWith('buy');
 
   return <View style={styles.fieldsRoot}>

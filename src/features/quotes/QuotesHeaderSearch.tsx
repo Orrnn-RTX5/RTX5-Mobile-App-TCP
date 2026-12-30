@@ -28,8 +28,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  Animated as RNAnimated,
   AppState,
   BackHandler,
+  Easing as RNEasing,
   Platform,
   StyleSheet,
   Text,
@@ -51,6 +53,7 @@ import { useAppHeaderContentInsets } from '../../ui/components/AppHeader';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { IosGlassSurface } from '../../ui/components/IosGlassSurface';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+import { isAndroidWorkletsTeardownSafe } from '../../utils/workletsTeardownSafety';
 
 // Height of the search field. The close button is a circle of the same size.
 const SEARCH_BAR_HEIGHT = 40;
@@ -84,6 +87,12 @@ export type QuotesHeaderSearchProps = Readonly<{
   closeLabel: string;
   clearLabel: string;
 
+  // Optional keyboard capitalization mode (defaults to 'characters' for symbol search; Settings passes 'none').
+  autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+
+  // Optional external TextInput ref so callers (such as SettingsScreen) can also address the active input.
+  inputRef?: React.RefObject<TextInput | null>;
+
   // Theme: dark or light, and the colors of the text, the icons and the solid bar.
   isDark: boolean;
   textColor: string;
@@ -97,12 +106,12 @@ export type QuotesHeaderSearchProps = Readonly<{
 }>;
 
 /**
- * The Quotes top bar together with its search field.
- *
- * It draws the top bar it is given. While `open` is true it also draws the search field on top of
- * that bar's row, with the grow and shrink animation described at the top of this file.
+ * Zero-worklet RN Animated Quotes search header for legacy Android binaries
+ * (`build < 103`, where `react-native-worklets@0.13.0` can SIGSEGV/SIGBUS inside
+ * `RetainingSerializableStore::~RetainingSerializableStore` during ART GC / teardown:
+ * `RTX5-MOBILE-B` / `RTX5-MOBILE-35`). Allocates zero Reanimated worklets on Frame 0.
  */
-export function QuotesHeaderSearch({
+function QuotesHeaderSearchLegacyAndroid({
   open,
   active,
   value,
@@ -111,6 +120,264 @@ export function QuotesHeaderSearch({
   placeholder,
   closeLabel,
   clearLabel,
+  autoCapitalize = 'characters',
+  inputRef: externalInputRef,
+  isDark,
+  textColor,
+  mutedColor,
+  placeholderColor,
+  surfaceColor,
+  borderColor,
+  children,
+}: QuotesHeaderSearchProps) {
+  const progressRef = useRef<RNAnimated.Value | null>(null);
+  if (progressRef.current === null) {
+    progressRef.current = new RNAnimated.Value(open ? 1 : 0);
+  }
+  const progressAnim = progressRef.current;
+
+  const [lingering, setLingering] = useState(open);
+  if (open && !lingering) setLingering(true);
+  const overlayMounted = open || lingering;
+
+  const internalInputRef = useRef<TextInput>(null);
+  const inputRef = externalInputRef ?? internalInputRef;
+  const [hostWidth, setHostWidth] = useState(0);
+  const handleHostLayout = useCallback((event: LayoutChangeEvent) => {
+    setHostWidth(event.nativeEvent.layout.width);
+  }, []);
+
+  const contentInsets = useAppHeaderContentInsets();
+  const rowWidth = Math.max(0, hostWidth - contentInsets.left - contentInsets.right);
+  const collapsedLeft = Math.max(0, rowWidth - SEARCH_BAR_HEIGHT);
+  const hasOpenedOnceRef = useRef(open);
+
+  useEffect(() => {
+    if (open) {
+      hasOpenedOnceRef.current = true;
+      progressAnim.stopAnimation();
+      RNAnimated.timing(progressAnim, {
+        toValue: 1,
+        duration: SEARCH_OPEN_MS,
+        easing: RNEasing.out(RNEasing.poly(4)),
+        useNativeDriver: false,
+      }).start();
+      return undefined;
+    }
+
+    if (!hasOpenedOnceRef.current) {
+      return undefined;
+    }
+
+    progressAnim.stopAnimation();
+    RNAnimated.timing(progressAnim, {
+      toValue: 0,
+      duration: SEARCH_CLOSE_MS,
+      easing: RNEasing.inOut(RNEasing.cubic),
+      useNativeDriver: false,
+    }).start();
+
+    const timer = setTimeout(() => setLingering(false), SEARCH_CLOSE_MS + 60);
+    return () => clearTimeout(timer);
+  }, [open, progressAnim]);
+
+  useEffect(() => {
+    if (!open) {
+      inputRef.current?.blur();
+      return undefined;
+    }
+    const frame = requestAnimationFrame(() => {
+      if (AppState.currentState === 'active') {
+        inputRef.current?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [inputRef, open]);
+
+  useEffect(() => {
+    if (!open || !active) return undefined;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      onRequestClose();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [active, onRequestClose, open]);
+
+  const handleClear = useCallback(() => {
+    onChangeText('');
+  }, [onChangeText]);
+
+  const headerOpacity = progressAnim.interpolate({
+    inputRange: [0, 0.45],
+    outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
+  const closeIconOpacity = progressAnim.interpolate({
+    inputRange: [0.3, 0.85],
+    outputRange: [0, 1],
+    extrapolate: 'clamp',
+  });
+  const barLeft = progressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [collapsedLeft, 0],
+    extrapolate: 'clamp',
+  });
+  const barRight = progressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, SEARCH_BAR_HEIGHT + SEARCH_CLOSE_GAP],
+    extrapolate: 'clamp',
+  });
+
+  return (
+    <View onLayout={handleHostLayout}>
+      <RNAnimated.View
+        pointerEvents={open ? 'none' : 'auto'}
+        needsOffscreenAlphaCompositing={false}
+        style={{ opacity: headerOpacity }}
+      >
+        {children}
+      </RNAnimated.View>
+
+      {overlayMounted ? (
+        <View
+          pointerEvents={open ? 'box-none' : 'none'}
+          style={[
+            styles.overlay,
+            {
+              paddingTop: contentInsets.top,
+              paddingBottom: contentInsets.bottom,
+              paddingLeft: contentInsets.left,
+              paddingRight: contentInsets.right,
+            },
+          ]}
+        >
+          <View pointerEvents="box-none" style={styles.track}>
+            <View style={styles.closeButton}>
+              <IosGlassSurface
+                active={active}
+                isDark={isDark}
+                radius={SEARCH_BAR_HEIGHT / 2}
+                solidColor={surfaceColor}
+                solidBorderColor={borderColor}
+              />
+
+              <FastPressable
+                onPress={onRequestClose}
+                activateOnPressIn
+                latencyLabel="quotes.search.close"
+                unstable_pressDelay={0}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={closeLabel}
+                style={styles.closePressable}
+              >
+                <RNAnimated.View needsOffscreenAlphaCompositing={false} style={{ opacity: closeIconOpacity }}>
+                  <Ionicons name="close" size={19} color={textColor} />
+                </RNAnimated.View>
+              </FastPressable>
+            </View>
+
+            <RNAnimated.View
+              needsOffscreenAlphaCompositing={false}
+              style={[styles.bar, { left: barLeft, right: barRight }]}
+            >
+              <IosGlassSurface
+                active={active}
+                isDark={isDark}
+                radius={SEARCH_BAR_HEIGHT / 2}
+                solidColor={surfaceColor}
+                solidBorderColor={open ? (isDark ? 'rgba(96,165,250,0.58)' : '#2563EB') : borderColor}
+              />
+
+              <View style={styles.barContent}>
+                <View style={styles.barIconSlot}>
+                  <Ionicons
+                    name="search"
+                    size={17}
+                    color={value.length > 0 ? (isDark ? '#60A5FA' : '#2563EB') : mutedColor}
+                  />
+                </View>
+
+                <View style={styles.field}>
+                  {!open ? (
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.input,
+                        styles.inputPlaceholderFallback,
+                        { color: value.length > 0 ? textColor : placeholderColor },
+                      ]}
+                    >
+                      {value.length > 0 ? value : placeholder}
+                    </Text>
+                  ) : (
+                    <TextInput
+                      ref={inputRef}
+                      value={value}
+                      onChangeText={onChangeText}
+                      style={[styles.input, { color: textColor }]}
+                      placeholder={placeholder}
+                      placeholderTextColor={placeholderColor}
+                      selectionColor={isDark ? '#60A5FA' : '#2563EB'}
+                      autoCapitalize={autoCapitalize}
+                      autoCorrect={false}
+                      autoFocus={AppState.currentState === 'active'}
+                      maxFontSizeMultiplier={1.4}
+                      returnKeyType="search"
+                      keyboardAppearance={isDark ? 'dark' : 'light'}
+                      underlineColorAndroid="transparent"
+                    />
+                  )}
+
+                  <FastPressable
+                    onPress={handleClear}
+                    latencyLabel="quotes.search.clear"
+                    disabled={value.length === 0}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel={clearLabel}
+                    style={[
+                      styles.clearButton,
+                      { backgroundColor: isDark ? 'rgba(255,255,255,0.11)' : '#E2E8F0' },
+                      value.length === 0 && styles.clearButtonHidden,
+                    ]}
+                  >
+                    <Ionicons name="close" size={13} color={isDark ? '#CBD5E1' : '#475569'} />
+                  </FastPressable>
+                </View>
+              </View>
+            </RNAnimated.View>
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * The Quotes top bar together with its search field.
+ *
+ * It draws the top bar it is given. While `open` is true it also draws the search field on top of
+ * that bar's row, with the grow and shrink animation described at the top of this file.
+ */
+export function QuotesHeaderSearch(props: QuotesHeaderSearchProps) {
+  if (Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe()) {
+    return <QuotesHeaderSearchLegacyAndroid {...props} />;
+  }
+  return <QuotesHeaderSearchReanimated {...props} />;
+}
+
+function QuotesHeaderSearchReanimated({
+  open,
+  active,
+  value,
+  onChangeText,
+  onRequestClose,
+  placeholder,
+  closeLabel,
+  clearLabel,
+  autoCapitalize = 'characters',
+  inputRef: externalInputRef,
   isDark,
   textColor,
   mutedColor,
@@ -130,7 +397,8 @@ export function QuotesHeaderSearch({
   const overlayMounted = open || lingering;
 
   // The text field, so it can be given the keyboard.
-  const inputRef = useRef<TextInput>(null);
+  const internalInputRef = useRef<TextInput>(null);
+  const inputRef = externalInputRef ?? internalInputRef;
 
   // Width of the whole top bar. It is measured as soon as the bar is on screen, long before the
   // user can tap the search button.
@@ -207,9 +475,13 @@ export function QuotesHeaderSearch({
       return undefined;
     }
 
-    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    const frame = requestAnimationFrame(() => {
+      if (AppState.currentState === 'active') {
+        inputRef.current?.focus();
+      }
+    });
     return () => cancelAnimationFrame(frame);
-  }, [open]);
+  }, [inputRef, open]);
 
   // Android: the back button closes the search first. Only while Quotes is the visible screen, so
   // it never takes the back button away from another screen.
@@ -353,9 +625,9 @@ export function QuotesHeaderSearch({
                       placeholder={placeholder}
                       placeholderTextColor={placeholderColor}
                       selectionColor={isDark ? '#60A5FA' : '#2563EB'}
-                      autoCapitalize="characters"
+                      autoCapitalize={autoCapitalize}
                       autoCorrect={false}
-                      autoFocus
+                      autoFocus={AppState.currentState === 'active'}
                       // Large system text sizes stop growing here, so the text stays inside the field.
                       maxFontSizeMultiplier={1.4}
                       returnKeyType="search"

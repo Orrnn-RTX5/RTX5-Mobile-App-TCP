@@ -133,15 +133,5 @@ export const shouldRefreshChartHistoryOnSessionTransition = (
   next: ChartQuoteSessionPhase,
 ): boolean => previous === 'closed' && next === 'open';
 
-// Convenience predicate returning `true` when `policy.quotePhase` is confirmed `'closed'`.
-export const isConfirmedChartQuoteSessionClosed = (
-  policy: ChartMarketSessionPolicy,
-): boolean => policy.quotePhase === 'closed';
-
-// Convenience predicate returning `true` when `policy.quotePhase` is confirmed `'open'`.
-export const isConfirmedChartQuoteSessionOpen = (
-  policy: ChartMarketSessionPolicy,
-): boolean => policy.quotePhase === 'open';
-
 // Re-export `MarketStatusPhase` for callers that inspect raw market status phases alongside chart policy.
 export type { MarketStatusPhase };

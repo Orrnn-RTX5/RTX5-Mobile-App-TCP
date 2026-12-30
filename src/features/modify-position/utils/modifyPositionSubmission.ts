@@ -23,7 +23,7 @@ import {
   validateModifyVolume,
   type TradeVolumeConstraints,
 } from './tradeVolume';
-import { formatOrderError, resolveProtectionRefusalMessage } from './orderError';
+import { extractErrorCode, extractErrorStatus, formatOrderError, resolveProtectionRefusalMessage } from './orderError';
 import { applyStalePositionRefusal, parseStalePositionRefusal } from './stalePositionRefusal';
 
 // Shown when the account or broker session changed while the dialog was open.
@@ -51,13 +51,36 @@ export interface PlaceMarketOrderWritePayload {
 }
 
 // The editable fields of a pending order modification.
+// `price` is optional so single-field SL/TP cancellations send only the cleared
+// protection level without resending or re-validating trigger price.
 export interface ModifyPendingOrderWritePayload {
-  price: number;
+  price?: number;
   price_limit?: number;
   price_sl?: number;
   price_tp?: number;
   time_in_force?: PendingExpiryMode;
   expiry?: number;
+}
+
+// Formats a canonical backend pending order type slug into a clean trader-facing label.
+export function formatPendingOrderTypeLabel(orderType?: string | null): string {
+  const normalized = String(orderType ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  switch (normalized) {
+    case 'buy_limit':
+      return 'Buy Limit';
+    case 'sell_limit':
+      return 'Sell Limit';
+    case 'buy_stop':
+      return 'Buy Stop';
+    case 'sell_stop':
+      return 'Sell Stop';
+    case 'buy_stop_limit':
+      return 'Buy Stop Limit';
+    case 'sell_stop_limit':
+      return 'Sell Stop Limit';
+    default:
+      return 'Pending Order';
+  }
 }
 
 // Everything the orchestrators need from the outside world, injected by callers.
@@ -75,6 +98,7 @@ export interface ModifyPositionSubmissionDeps {
     ticketId: number,
     payload: ModifyPendingOrderWritePayload,
   ) => Promise<unknown>;
+  cancelPendingOrder?: (ticketId: number) => Promise<unknown>;
   onPatchPositionLocal: (
     ticketId: number,
     patch: { sl?: number; tp?: number; comment?: string },
@@ -86,6 +110,7 @@ export interface ModifyPositionSubmissionDeps {
   ) => void;
   onTombstoneFullCloseLocal: (ticketId: number, closeResponse?: unknown) => void;
   onRemovePositionLocal: (ticketId: number) => void;
+  onRemovePendingOrderLocal?: (ticketId: number) => void;
   onRefreshPositions: () => void | Promise<void>;
   onRefreshPendingOrders: () => void | Promise<void>;
   onRefreshHistory: () => void | Promise<void>;
@@ -705,5 +730,191 @@ export async function executeModifyPendingOrderSubmit(
     ok: true,
     message: 'Pending order modified successfully',
     savedLevels: { sl: slRounded, tp: tpRounded, comment: position.comment ?? '' },
+  };
+}
+
+// Returns true when the broker reports that a pending order is already gone (filled, cancelled, or not found).
+function isStalePendingOrderError(error: unknown): boolean {
+  const status = extractErrorStatus(error);
+  const code = (extractErrorCode(error) ?? '').toUpperCase();
+  if (status === 404) return true;
+  return [
+    'NOT_FOUND',
+    'ORDER_NOT_FOUND',
+    'ORDER_ALREADY_PROCESSED',
+    'ORDER_ALREADY_CANCELLED',
+    'ORDER_ALREADY_CANCELED',
+    'ORDER_ALREADY_FILLED',
+    'ORDER_ALREADY_CLOSED',
+  ].includes(code);
+}
+
+/**
+ * Cancels (deletes) an active pending order (Buy Limit, Sell Limit, Buy Stop,
+ * Sell Stop, Buy Stop Limit, or Sell Stop Limit), removes it locally once
+ * confirmed, and refreshes pending orders & history.
+ */
+export async function executeCancelPendingOrderSubmit(
+  params: {
+    position: ModifyPositionTarget;
+  },
+  deps: ModifyPositionSubmissionDeps,
+): Promise<SubmissionOutcome> {
+  const { position } = params;
+
+  if (!deps.isSessionCurrent()) {
+    return { ok: false, error: SESSION_CHANGED_ERROR };
+  }
+
+  if (!Number.isSafeInteger(position.id) || position.id <= 0) {
+    return { ok: false, error: 'Invalid pending order ticket' };
+  }
+
+  if (typeof deps.cancelPendingOrder !== 'function') {
+    return { ok: false, error: 'Pending order cancellation is unavailable' };
+  }
+
+  const orderLabel = formatPendingOrderTypeLabel(position.orderType);
+
+  try {
+    await deps.cancelPendingOrder(position.id);
+  } catch (err) {
+    if (!deps.isSessionCurrent()) {
+      return staleSessionOutcome();
+    }
+    if (isStalePendingOrderError(err)) {
+      deps.onRemovePendingOrderLocal?.(position.id);
+      void deps.onRefreshPendingOrders();
+      return { ok: false, error: `${orderLabel} #${position.id} is no longer pending` };
+    }
+    return { ok: false, error: formatOrderError(err) };
+  }
+
+  if (!deps.isSessionCurrent()) {
+    return staleSessionOutcome();
+  }
+
+  deps.onRemovePendingOrderLocal?.(position.id);
+  void deps.onRefreshPendingOrders();
+  void deps.onRefreshHistory();
+  deps.onFeedbackSuccess?.(position.side);
+
+  return {
+    ok: true,
+    message: `${orderLabel} #${position.id} cancelled`,
+    closedTicket: true,
+  };
+}
+
+/**
+ * Cancels (clears to 0 / null) Stop Loss, Take Profit, or both on an open
+ * position or an active pending order without modifying the untouched level or
+ * order entry price.
+ */
+export async function executeCancelProtectionLevelSubmit(
+  params: {
+    kind: 'position' | 'pending-order';
+    position: ModifyPositionTarget;
+    initialLevels: SavedPositionLevels;
+    role: 'SL' | 'TP' | 'BOTH';
+  },
+  deps: ModifyPositionSubmissionDeps,
+): Promise<SubmissionOutcome> {
+  const { kind, position, initialLevels, role } = params;
+
+  if (!deps.isSessionCurrent()) {
+    return { ok: false, error: SESSION_CHANGED_ERROR };
+  }
+
+  if (!Number.isSafeInteger(position.id) || position.id <= 0) {
+    return { ok: false, error: 'Invalid ticket identifier' };
+  }
+
+  const clearSl = role === 'SL' || role === 'BOTH';
+  const clearTp = role === 'TP' || role === 'BOTH';
+  const nextSl = clearSl ? 0 : initialLevels.sl;
+  const nextTp = clearTp ? 0 : initialLevels.tp;
+  const nextSavedLevels: SavedPositionLevels = {
+    sl: nextSl,
+    tp: nextTp,
+    comment: initialLevels.comment,
+  };
+
+  const successMessage =
+    role === 'BOTH'
+      ? 'Stop Loss & Take Profit cancelled'
+      : role === 'SL'
+        ? 'Stop Loss cancelled'
+        : 'Take Profit cancelled';
+
+  if (kind === 'pending-order') {
+    const payload: ModifyPendingOrderWritePayload = {
+      ...(clearSl ? { price_sl: 0 } : {}),
+      ...(clearTp ? { price_tp: 0 } : {}),
+    };
+    try {
+      await deps.modifyPendingOrder(position.id, payload);
+    } catch (err) {
+      if (!deps.isSessionCurrent()) {
+        return staleSessionOutcome();
+      }
+      if (isStalePendingOrderError(err)) {
+        deps.onRemovePendingOrderLocal?.(position.id);
+        void deps.onRefreshPendingOrders();
+        return {
+          ok: false,
+          error: `${formatPendingOrderTypeLabel(position.orderType)} #${position.id} is no longer pending`,
+        };
+      }
+      return { ok: false, error: formatOrderError(err) };
+    }
+
+    if (!deps.isSessionCurrent()) {
+      return staleSessionOutcome();
+    }
+
+    void deps.onRefreshPendingOrders();
+    deps.onFeedbackSuccess?.(position.side);
+    return {
+      ok: true,
+      message: successMessage,
+      savedLevels: nextSavedLevels,
+    };
+  }
+
+  // Open position: clear only the requested level(s) with 0 so the untouched level stays intact.
+  const payload: ModifyPositionWritePayload = {
+    ...(clearSl ? { price_sl: 0 } : {}),
+    ...(clearTp ? { price_tp: 0 } : {}),
+  };
+
+  try {
+    await deps.modifyPosition(position.id, payload, position.symbol);
+  } catch (err) {
+    if (!deps.isSessionCurrent()) {
+      return staleSessionOutcome();
+    }
+    const staleMessage = applyStaleRefusalIfPresent(err, position.id, deps);
+    if (staleMessage !== null) {
+      return { ok: false, error: staleMessage };
+    }
+    return { ok: false, error: formatOrderError(err) };
+  }
+
+  if (!deps.isSessionCurrent()) {
+    return staleSessionOutcome();
+  }
+
+  deps.onPatchPositionLocal(position.id, {
+    ...(clearSl ? { sl: 0 } : {}),
+    ...(clearTp ? { tp: 0 } : {}),
+  });
+  void deps.onRefreshPositions();
+  deps.onFeedbackSuccess?.(position.side);
+
+  return {
+    ok: true,
+    message: successMessage,
+    savedLevels: nextSavedLevels,
   };
 }

@@ -208,7 +208,11 @@ import { preloadRegisterScreen } from '../registerScreenPreload';
 
 // Warms up JavaScript modules for Settings sub-pages before the user taps them.
 import { warmSettingsRouteModules } from '../../../utils/settingsRouteWarmup';
-import { warmSettingsDestinationModule } from '../../../utils/settingsRouteWarmup';
+import {
+  pauseSettingsRouteWarmupForTransition,
+  warmSettingsDestinationModule,
+} from '../../../utils/settingsRouteWarmup';
+import { makeBugReportStyles } from '../BugReportScreen.styles';
 
 // Controller that reveals pre-mounted Settings destinations (Accounts, Journal, Help, About, etc.) instantly:
 import {
@@ -227,9 +231,16 @@ import {
   hideDemoAccountLaunchCover,
   showDemoAccountLaunchCover,
 } from '../../auth/demoAccountLaunchCoverController';
+import { makeDemoAccountStyles } from '../../auth/demoAccountStyles';
 
 // Handles enabling or disabling One-Click Trading with the required confirmation dialog.
 import { requestOneClickPreferenceChange } from '../../trade/oneClickDisableConfirmation';
+import {
+  OneClickRiskDisclaimerOverlay,
+  markOneClickPromptAcceptedForLaunch,
+  shouldPromptOneClickOnEnableTap,
+} from '../../chart/components/OneClickRiskDisclaimerOverlay';
+import { flushUserPreferencesPersistence } from '../../../state/userPreferences/store';
 
 // Professional themed modal dialog shown when disabling One-Click Trading.
 import {
@@ -237,6 +248,9 @@ import {
   OneClickDisableModal,
   type OneClickDisablePromptState,
 } from '../../trade/OneClickDisableModal';
+
+// Shared animated header search pill (grows out of the top-right search button like Quotes).
+import { QuotesHeaderSearch } from '../../quotes/QuotesHeaderSearch';
 
 // Temporarily pauses live watchlist quote snapshot notifications during a theme switch.
 import { pauseLiveQuoteSnapshotNotifications } from '../../quotes/useLiveQuotes';
@@ -298,6 +312,11 @@ const SETTINGS_SCROLL_PRESS_RETENTION_OFFSET = { top: 8, bottom: 8, left: 18, ri
 
 // Generous touch slop for the right-edge ">" chevron so first taps register reliably on Android & iOS.
 const SETTINGS_ACCOUNT_CHEVRON_HIT_SLOP = { top: 12, bottom: 12, left: 12, right: 20 } as const;
+
+// Defer flipping Settings' ThemeModeRenderPriorityContext to 'retained' on blur until after
+// the pushed Settings destination finishes animating in, preventing a Frame-1 context cascade
+// across all 15 SettingRows while the next screen is sliding onto the screen.
+const SETTINGS_THEME_PRIORITY_BLUR_DEFER_MS = 320;
 
 // Cohesive institutional RTX5 icon token system (replaces bright multi-color MT5 tiles).
 type SettingsIconTone = 'primary' | 'secondary' | 'danger' | 'brand';
@@ -513,6 +532,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const {
     oneClickAccepted,
     setOneClickAccepted,
+    setOneClickDisclaimerAccepted,
     enableNews,
     setEnableNews,
     accountType,
@@ -523,6 +543,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     useShallow((state) => ({
       oneClickAccepted: state.oneClickAccepted && state.oneClickDisclaimerAccepted,
       setOneClickAccepted: state.setOneClickAccepted,
+      setOneClickDisclaimerAccepted: state.setOneClickDisclaimerAccepted,
       enableNews: state.enableNews,
       setEnableNews: state.setEnableNews,
       accountType: state.accountType,
@@ -758,8 +779,26 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const { t, language } = useTranslation();
 
   const [oneClickDisablePrompt, setOneClickDisablePrompt] = useState<OneClickDisablePromptState | null>(null);
+  const [showOneClickEnableDisclaimer, setShowOneClickEnableDisclaimer] = useState(false);
 
   const handleOneClickPreferenceChange = useCallback((nextEnabled: boolean) => {
+    if (nextEnabled) {
+      const currentState = useUserPreferences.getState();
+      const activeAccountKey =
+        currentState.isLoggedIn && currentState.accountDetails?.id
+          ? `${String(currentState.brokerId || '').trim().toLowerCase()}:${String(currentState.accountDetails.id).trim()}`
+          : '';
+      if (
+        shouldPromptOneClickOnEnableTap({
+          oneClickDisclaimerAccepted: currentState.oneClickDisclaimerAccepted,
+          oneClickAccepted: currentState.oneClickAccepted,
+          accountKey: activeAccountKey,
+        })
+      ) {
+        setShowOneClickEnableDisclaimer(true);
+        return;
+      }
+    }
     requestOneClickPreferenceChange({
       nextEnabled,
       translate: t,
@@ -1056,10 +1095,38 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     }, Platform.OS === 'ios' || Platform.OS === 'android' ? IOS_SETTINGS_ROUTE_LOCK_MS : SETTINGS_ROUTE_LOCK_MS);
   }, []);
 
+  const demoStyleWarmupParamsRef = useRef({
+    T,
+    isDark: themeMode === 'dark',
+    insets,
+    windowWidth,
+    fontScale,
+  });
+  demoStyleWarmupParamsRef.current = {
+    T,
+    isDark: themeMode === 'dark',
+    insets,
+    windowWidth,
+    fontScale,
+  };
+
   const prepareReadySettingsRoute = useCallback((routePath: SettingsReadyRoute) => {
     warmSettingsDestinationModule(routePath);
 
     if (routePath === '/register-entry' || routePath === '/register') {
+      const params = demoStyleWarmupParamsRef.current;
+      makeDemoAccountStyles(
+        params.T,
+        params.isDark,
+        {
+          top: params.insets.top,
+          bottom: params.insets.bottom,
+          left: params.insets.left,
+          right: params.insets.right,
+        },
+        params.windowWidth,
+        params.fontScale,
+      );
       scheduleRegisterScreenWarmupAfterTouch();
       return;
     }
@@ -1077,6 +1144,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     }
 
     routeLockRef.current = true;
+    pauseSettingsRouteWarmupForTransition(360);
 
     // On iOS and Android, push every Settings destination onto the built-in native Stack
     // (UIKit UINavigationController on iOS; Android ScreenStackFragment on Android) instead of
@@ -1125,7 +1193,6 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const enableSearch = useCallback(() => {
     setIsSearching(true);
     setSearchActive(true);
-    setTimeout(() => searchInputRef.current?.focus(), 0);
   }, [setSearchActive]);
 
   const disableSearch = useCallback(() => {
@@ -1177,6 +1244,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
 
   // Opens the "Report a Bug" form via native Stack push on iOS and Android, or pre-mounted root layer fallback.
   const handleReportBug = useCallback(() => {
+    pauseSettingsRouteWarmupForTransition(360);
     primeBugReportContext('/settings');
     if (Platform.OS === 'ios' || Platform.OS === 'android') {
       router.push({ pathname: '/settings/contact-developer' });
@@ -1187,6 +1255,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
 
   const handlePrepareReportBug = useCallback(() => {
     warmSettingsDestinationModule('/settings/contact-developer');
+    makeBugReportStyles(demoStyleWarmupParamsRef.current.isDark);
   }, []);
 
   const handlePrepareHelp = useCallback(() => {
@@ -1303,22 +1372,21 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     }
   }, [handleEmailSupport, handleOpenCharts, handleReportBug, handleToggleEnableNews, openReadySettingsRoute, setSearchActive]);
 
-  const searchBarStyle: any = themeMode === 'dark' ? {
-    backgroundColor: '#1E1E1E',
-    borderColor: 'rgba(255,255,255,0.10)',
-    borderWidth: 1,
-    borderRadius: 24,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.24,
-    shadowRadius: 12,
-    elevation: 4,
-  } : {
-    backgroundColor: 'rgba(255, 255, 255, 0.85)',
-    borderColor: 'rgba(0, 0, 0, 0.08)',
-    borderWidth: 1,
-    borderRadius: 24,
-  };
+  const isDarkTheme = themeMode === 'dark';
+
+  // Keep ThemeModeRenderPriorityContext stable across outgoing Settings push animations
+  // so blurring Settings never broadcasts a Frame-1 context re-render to all 15 SettingRows.
+  const [themePriorityFocused, setThemePriorityFocused] = useState(isScreenFocused);
+  useEffect(() => {
+    if (isScreenFocused) {
+      setThemePriorityFocused(true);
+      return undefined;
+    }
+    const timerId = setTimeout(() => {
+      setThemePriorityFocused(false);
+    }, SETTINGS_THEME_PRIORITY_BLUR_DEFER_MS);
+    return () => clearTimeout(timerId);
+  }, [isScreenFocused]);
 
   // Formatted login · server subtitle for the active account profile header.
   const accountLoginServerLine = `${accountDetails?.id || '---'} · ${accountDetails?.server || t('Server')}`;
@@ -1327,52 +1395,56 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
 
   return (
     <ThemeModeRenderPriorityContext.Provider
-      value={isScreenFocused || pendingThemeMode !== null ? 'immediate' : 'retained'}
+      value={themePriorityFocused || pendingThemeMode !== null ? 'immediate' : 'retained'}
     >
       <Screen noBottomInset style={styles.screen}>
-        {/* Borderless top header with centered "Settings" title and search toggle */}
+        {/* Borderless top header with Quotes-style expanding animated search pill */}
         <View style={styles.headerWrap}>
-          <AppHeader
-            title={t('Settings')}
-            noBorder
-            paddingBottom={isSearching ? 8 : 10}
-            rightActions={
-              !isSearching ? (
-                <FastPressable onPress={enableSearch} latencyLabel="settings.search.open" hitSlop={12}>
-                  <Ionicons name="search" size={22} color={T.textMuted} />
-                </FastPressable>
-              ) : null
-            }
-          />
-
-          {isSearching && (
-            <View style={styles.searchBarWrap}>
-              <View style={[styles.searchBar, searchBarStyle]}>
-                <Ionicons name="search" size={20} color={T.textMuted} />
-
-                <TextInput
-                  ref={searchInputRef}
-                  value={searchQuery}
-                  onChangeText={setSearchQuery}
-                  placeholder={t('Search settings')}
-                  placeholderTextColor={themeMode === 'dark' ? 'rgba(235,235,245,0.46)' : T.textMuted}
-                  style={[{ flex: 1, color: T.text, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.medium }, { outlineStyle: 'none' } as any]}
-                  autoCapitalize="none"
-                  returnKeyType="search"
-                />
-
-                <FastPressable onPress={disableSearch} latencyLabel="settings.search.close" hitSlop={10}>
-                  <Ionicons name="close-circle" size={18} color={T.textMuted} />
-                </FastPressable>
-              </View>
-            </View>
-          )}
+          <QuotesHeaderSearch
+            open={isSearching}
+            active={isScreenFocused}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            onRequestClose={disableSearch}
+            placeholder={t('Search settings')}
+            closeLabel={t('Close')}
+            clearLabel={t('Clear')}
+            autoCapitalize="none"
+            inputRef={searchInputRef}
+            isDark={isDarkTheme}
+            textColor={T.text}
+            mutedColor={T.textMuted}
+            placeholderColor={isDarkTheme ? 'rgba(235,235,245,0.46)' : T.textMuted}
+            surfaceColor={isDarkTheme ? '#1E1E1E' : '#FFFFFF'}
+            borderColor={isDarkTheme ? 'rgba(255,255,255,0.12)' : T.border}
+          >
+            <AppHeader
+              title={t('Settings')}
+              noBorder
+              rightActions={
+                <View style={styles.headerActions}>
+                  <FastPressable
+                    onPress={enableSearch}
+                    latencyLabel="settings.search.open"
+                    hitSlop={12}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('Search settings')}
+                    style={styles.headerSearchButton}
+                  >
+                    <Ionicons name="search" size={18} color={T.text} />
+                  </FastPressable>
+                </View>
+              }
+            />
+          </QuotesHeaderSearch>
         </View>
 
         {/* Main scrollable body */}
         <ScrollView
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
+          contentInsetAdjustmentBehavior="never"
+          automaticallyAdjustContentInsets={false}
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
           removeClippedSubviews={false}
           style={styles.container}
@@ -1937,6 +2009,11 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
           visible={Boolean(logoutConfirmationSession) && isAccountConnected && isScreenFocused}
           T={T}
           isDark={themeMode === 'dark'}
+          accountSummary={
+            accountDetails?.id
+              ? (displayBrokerName ? `${accountDetails.id} · ${displayBrokerName}` : String(accountDetails.id))
+              : (displayBrokerName || undefined)
+          }
           onCancel={cancelLogout}
           onConfirm={confirmLogout}
         />
@@ -1946,6 +2023,27 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
           prompt={isAccountConnected && isScreenFocused ? oneClickDisablePrompt : null}
           isDark={themeMode === 'dark'}
           onClose={() => setOneClickDisablePrompt(null)}
+        />
+
+        {/* Short confirmation modal shown on first enable of One-Click Trading after app launch. */}
+        <OneClickRiskDisclaimerOverlay
+          visible={showOneClickEnableDisclaimer && isScreenFocused}
+          isDark={themeMode === 'dark'}
+          onCancel={() => {
+            setShowOneClickEnableDisclaimer(false);
+          }}
+          onAccept={() => {
+            const latestPrefs = useUserPreferences.getState();
+            const activeAccountKey =
+              latestPrefs.isLoggedIn && latestPrefs.accountDetails?.id
+                ? `${String(latestPrefs.brokerId || '').trim().toLowerCase()}:${String(latestPrefs.accountDetails.id).trim()}`
+                : '';
+            markOneClickPromptAcceptedForLaunch(activeAccountKey);
+            setOneClickDisclaimerAccepted(true);
+            setOneClickAccepted(true);
+            void flushUserPreferencesPersistence();
+            setShowOneClickEnableDisclaimer(false);
+          }}
         />
       </Screen>
     </ThemeModeRenderPriorityContext.Provider>

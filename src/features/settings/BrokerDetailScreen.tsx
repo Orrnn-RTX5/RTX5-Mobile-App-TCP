@@ -64,10 +64,11 @@ import { Screen } from '../../ui/components/Screen';
 import { useDeferredRouteContentReady } from '../../ui/components/DeferredRouteMount';
 import { useTheme } from '../../ui/theme/useTheme';
 import { useAutofillHighlightReset } from '../auth/autofillHighlightReset';
+import { InvestorReadOnlyLoginModal, useInvestorReadOnlyLoginConfirm } from '../auth/InvestorReadOnlyLoginModal';
 import type { ThemeColors } from '../../ui/theme/glass';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useUserPreferences } from '../../state/userPreferences';
-import { useUIState } from '../../state/uiState';
+import { useUIState, type ActionSheetConfig } from '../../state/uiState';
 import { useTranslation } from '../../i18n/useTranslation';
 import {
   useSavedAccounts,
@@ -110,7 +111,6 @@ import {
 import { ActionSheet } from '../../ui/components/ActionSheet';
 import {
   setSecureItemAsync,
-  removeSecureItemAsync,
   getSecureItemAsync,
 } from '../../utils/secureStorage';
 import { recordAccountJournalEvent } from '../../state/terminalJournalState';
@@ -153,8 +153,7 @@ import {
 } from '../../state/activeBrokerSession';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
-// Secure-storage key for pre-filling the last saved login and primary button color.
-const SAVED_LOGIN_KEY = 'rtx5_saved_login';
+// Primary button color.
 const primaryBlue = '#2563EB';
 
 const BrokerSummaryCard = memo(function BrokerSummaryCard({
@@ -581,6 +580,7 @@ function BrokerDetailInteractiveContent({
   const [passwordValue, setPasswordValue] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [savePassword, setSavePassword] = useState(true);
+  const investorLoginConfirm = useInvestorReadOnlyLoginConfirm();
   const [selectedServer, setSelectedServer] = useState<ServerOption>(() => (
     serverOptions.find((option) => (
       option.endpoints !== null
@@ -603,8 +603,6 @@ function BrokerDetailInteractiveContent({
     const initials = words.slice(0, 2).map((word) => word.charAt(0)).join('').toUpperCase();
     return initials || 'BR';
   }, [selectedBrokerDisplayName]);
-
-  const brokerServerLabel = selectedServer.label || apiBrokerId || t('Server');
 
   // Contract v3: sign-up follows the broker's public /broker/config flags.
   const signUpGate = useBrokerSignUpGate(selectedServer.serverUrl);
@@ -922,6 +920,42 @@ function BrokerDetailInteractiveContent({
     [indexedServerOptions, selectedServerBrokerIdLower, selectedServerKey],
   );
 
+  // Pre-warm the searchable server sheet shortly after interactive mount so
+  // Frame 0 of BrokerDetailScreen stays fast while tapping Server glides up
+  // immediately without cold-mounting ActionSheet on the tap frame.
+  const [serverSheetPrewarmed, setServerSheetPrewarmed] = useState(false);
+  useEffect(() => {
+    if (!isScreenFocused || serverOptions.length <= 1) {
+      setServerSheetPrewarmed(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setServerSheetPrewarmed(true);
+    }, 160);
+    return () => clearTimeout(timer);
+  }, [isScreenFocused, serverOptions.length]);
+
+  const prewarmedServerSheetConfig = useMemo<ActionSheetConfig>(
+    () => ({
+      title: t('Choose server'),
+      presentation: 'mt5Plain',
+      searchable: true,
+      searchPlaceholder: t('Search brokers'),
+      detent: 'large',
+      deferOffscreenActions: true,
+      maximumVisibleActionRows: 12,
+      keepFullHeightOnKeyboard: true,
+      instantOpen: true,
+      entryMotion: 'mt5Slide',
+      mt5SlideMotionProfile: 'fast',
+      immediateHostHideOnClose: true,
+      runActionAfterClose: false,
+      androidKeyboardAvoidance: 'resize',
+      actions: serverSheetActions,
+    }),
+    [serverSheetActions, t],
+  );
+
   // Opens a searchable bottom sheet listing all validated broker servers so the user can switch servers.
   const openServerSelector = useCallback(() => {
     if (serverOptions.length <= 1) return;
@@ -932,7 +966,14 @@ function BrokerDetailInteractiveContent({
         searchable: true,
         searchPlaceholder: t('Search brokers'),
         detent: 'large',
+        deferOffscreenActions: true,
+        maximumVisibleActionRows: 12,
+        keepFullHeightOnKeyboard: true,
         instantOpen: true,
+        entryMotion: 'mt5Slide',
+        mt5SlideMotionProfile: 'fast',
+        immediateHostHideOnClose: true,
+        runActionAfterClose: false,
         androidKeyboardAvoidance: 'resize',
         actions: serverSheetActions,
       }),
@@ -1140,6 +1181,28 @@ function BrokerDetailInteractiveContent({
       const accountType = initialAccountEnvironment.accountType;
       const accountEnvironmentSource = initialAccountEnvironment.accountEnvironmentSource;
       const responseAccountGroup = readRawAccountGroup(response);
+      const isInvestorLogin = isInvestorReadOnlySession(response);
+
+      if (isInvestorLogin) {
+        const decision = await investorLoginConfirm.confirm(
+          {
+            accountLogin: savedLogin,
+            brokerName: selectedBrokerName || effectiveServerName || canonicalBrokerId,
+          },
+          loginAbortController.signal,
+        );
+        if (
+          loginAbortController.signal.aborted ||
+          activeBrokerLoginAttemptRef.current?.authorization !== commitAuthorization
+        ) {
+          return;
+        }
+        if (decision !== 'confirm') {
+          cancelBrokerSessionCommitAuthorization(commitAuthorization);
+          setPasswordValue('');
+          return;
+        }
+      }
 
       // Step 6: Atomically commit the authenticated session (tokens, endpoints, and read-only investor flag).
       const committedSession = await commitBrokerSession({
@@ -1153,7 +1216,7 @@ function BrokerDetailInteractiveContent({
           feedStatusUrl: selectedEndpoints.feedStatusUrl,
           servicesDomain: selectedEndpoints.servicesDomain,
           configVersion: selectedEndpoints.configVersion,
-          investor: isInvestorReadOnlySession(response),
+          investor: isInvestorLogin,
         },
         credentials: {
           accessToken,
@@ -1549,7 +1612,10 @@ function BrokerDetailInteractiveContent({
                 <View style={styles.fieldBlock}>
                   <Text style={styles.inputLabel}>{t('Server')}</Text>
                   <Pressable
-                    style={styles.inputShell}
+                    style={({ pressed }) => [
+                      styles.inputShell,
+                      pressed && hasServerChoices && styles.inputShellPressed,
+                    ]}
                     onPress={openServerSelector}
                     disabled={!hasServerChoices}
                     activateOnPressIn={Platform.OS !== 'ios'}
@@ -1731,24 +1797,43 @@ function BrokerDetailInteractiveContent({
           </View>
         )}
 
-        {/* Mount the route-local sheet only when requested; its hidden geometry
-            used to add unnecessary work to the broker screen's first frame. */}
-        {actionSheet !== null ? (
-          <ActionSheet
-            visible
-            title={actionSheet.title}
-            presentation={actionSheet.presentation}
-            actions={actionSheet.actions}
-            onClose={hideBrokerDetailActionSheet}
-            searchable={actionSheet.searchable}
-            searchPlaceholder={actionSheet.searchPlaceholder}
-            detent={actionSheet.detent}
-            minimumTopInset={actionSheet.minimumTopInset}
-            instantOpen={actionSheet.instantOpen}
-            runActionAfterClose={actionSheet.runActionAfterClose}
-            androidKeyboardAvoidance={actionSheet.androidKeyboardAvoidance}
-          />
-        ) : null}
+        {/* Mount the route-local sheet only once requested or idle pre-warmed
+            after first paint so Frame 0 stays fast and Server taps glide smoothly. */}
+        {(() => {
+          const activeSheet =
+            actionSheet ?? (serverSheetPrewarmed && hasServerChoices ? prewarmedServerSheetConfig : null);
+          if (activeSheet === null) return null;
+          return (
+            <ActionSheet
+              visible={actionSheet !== null}
+              title={activeSheet.title}
+              presentation={activeSheet.presentation}
+              actions={activeSheet.actions}
+              onClose={hideBrokerDetailActionSheet}
+              searchable={activeSheet.searchable}
+              searchPlaceholder={activeSheet.searchPlaceholder}
+              detent={activeSheet.detent}
+              minimumTopInset={activeSheet.minimumTopInset}
+              deferOffscreenActions={activeSheet.deferOffscreenActions}
+              maximumVisibleActionRows={activeSheet.maximumVisibleActionRows}
+              keepFullHeightOnKeyboard={activeSheet.keepFullHeightOnKeyboard}
+              instantOpen={activeSheet.instantOpen}
+              entryMotion={activeSheet.entryMotion}
+              mt5SlideMotionProfile={activeSheet.mt5SlideMotionProfile}
+              immediateHostHideOnClose={activeSheet.immediateHostHideOnClose}
+              runActionAfterClose={activeSheet.runActionAfterClose}
+              androidKeyboardAvoidance={activeSheet.androidKeyboardAvoidance}
+            />
+          );
+        })()}
+        <InvestorReadOnlyLoginModal
+          visible={investorLoginConfirm.isOpen}
+          accountLogin={investorLoginConfirm.prompt?.accountLogin ?? ''}
+          brokerName={investorLoginConfirm.prompt?.brokerName ?? ''}
+          onUseMasterPassword={investorLoginConfirm.handleUseMasterPassword}
+          onConfirmReadOnly={investorLoginConfirm.handleConfirmReadOnly}
+          onDismiss={investorLoginConfirm.handleDismiss}
+        />
       </View>
     </Screen>
   );
@@ -2163,6 +2248,10 @@ const makeStyles = (
       backgroundColor: softSurface,
       borderWidth: 1,
       borderColor: dividerColor,
+    },
+
+    inputShellPressed: {
+      backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#F1F5F9',
     },
 
     input: {

@@ -31,11 +31,46 @@ export interface HealthyDuplicateQuoteLivenessEvent {
   marketState?: string;
 }
 
+export interface HealthyDuplicateQuoteLivenessRecord {
+  readonly receivedAt: number;
+  readonly bid: number;
+  readonly ask: number;
+}
+
 type HealthyDuplicateQuoteLivenessListener = (
   event: HealthyDuplicateQuoteLivenessEvent,
 ) => void;
 
+const MAX_HEALTHY_LIVENESS_SYMBOLS = 512;
 const listeners = new Set<HealthyDuplicateQuoteLivenessListener>();
+const healthyLivenessBySymbol = new Map<string, HealthyDuplicateQuoteLivenessRecord>();
+
+const normalizeLivenessSymbolKey = (symbol: string | undefined): string =>
+  typeof symbol === 'string' ? symbol.trim().toUpperCase() : '';
+
+const recordHealthyLiveness = (key: string, record: HealthyDuplicateQuoteLivenessRecord): void => {
+  if (!key) return;
+  if (healthyLivenessBySymbol.has(key)) {
+    healthyLivenessBySymbol.delete(key);
+  } else if (healthyLivenessBySymbol.size >= MAX_HEALTHY_LIVENESS_SYMBOLS) {
+    const oldestKey = healthyLivenessBySymbol.keys().next().value;
+    if (oldestKey !== undefined) {
+      healthyLivenessBySymbol.delete(oldestKey);
+    }
+  }
+  healthyLivenessBySymbol.set(key, record);
+};
+
+export const getHealthyDuplicateQuoteLiveness = (
+  symbol: string | undefined,
+): HealthyDuplicateQuoteLivenessRecord | undefined => {
+  const key = normalizeLivenessSymbolKey(symbol);
+  return key ? healthyLivenessBySymbol.get(key) : undefined;
+};
+
+export const resetHealthyDuplicateQuoteLiveness = (): void => {
+  healthyLivenessBySymbol.clear();
+};
 
 export const subscribeHealthyDuplicateQuoteLiveness = (
   listener: HealthyDuplicateQuoteLivenessListener,
@@ -49,6 +84,31 @@ export const subscribeHealthyDuplicateQuoteLiveness = (
 export const notifyHealthyDuplicateQuoteLiveness = (
   event: HealthyDuplicateQuoteLivenessEvent,
 ): void => {
+  if (
+    event.stale !== true &&
+    event.degraded !== true &&
+    event.tradable !== false &&
+    event.sourceMismatch !== true &&
+    Number.isFinite(event.receivedAt) &&
+    event.receivedAt > 0 &&
+    Number.isFinite(event.bid) &&
+    Number.isFinite(event.ask)
+  ) {
+    const record: HealthyDuplicateQuoteLivenessRecord = {
+      receivedAt: event.receivedAt,
+      bid: event.bid,
+      ask: event.ask,
+    };
+    const canonicalKey = normalizeLivenessSymbolKey(event.symbol);
+    if (canonicalKey) {
+      recordHealthyLiveness(canonicalKey, record);
+    }
+    const rawKey = normalizeLivenessSymbolKey(event.rawSymbol);
+    if (rawKey && rawKey !== canonicalKey) {
+      recordHealthyLiveness(rawKey, record);
+    }
+  }
+
   if (listeners.size === 0) return;
   listeners.forEach((listener) => {
     try {

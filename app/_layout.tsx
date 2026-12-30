@@ -58,8 +58,8 @@ import { StatusBar } from 'expo-status-bar';
 // Import core React hooks and types for memoization, state, refs, side effects, and child elements.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
-// Import AppState (to detect foreground/background transitions), Keyboard, Platform, TextInput, and View from React Native.
-import { AppState, Keyboard, Platform, TextInput, View } from 'react-native';
+// Import AppState (to detect foreground/background transitions), Dimensions, Keyboard, Platform, TextInput, and View from React Native.
+import { AppState, Dimensions, Keyboard, Platform, TextInput, View } from 'react-native';
 
 // Import NetInfo to detect when the device reconnects to Wi-Fi or mobile data.
 import NetInfo from '@react-native-community/netinfo';
@@ -80,6 +80,7 @@ import {
   shouldConserveDeviceMemory,
   subscribeDeviceMemoryConservation,
 } from '../src/utils/devicePerformanceTier';
+import { registerMemoryPressureListener } from '../src/utils/memoryPressure';
 import {
   abortAllInFlightTimedFetches,
   abortInFlightSuspendableTimedFetches,
@@ -87,6 +88,7 @@ import {
   setTimedFetchBackgroundSuspended,
 } from '../src/utils/apiLatency';
 import { abortInFlightGatewayLatencyProbe } from '../src/state/connectionLatency';
+import { isLinkDownNetwork } from '../src/utils/networkQuality';
 import { abortStartupIoPrewarmFetch } from '../src/utils/startupIoPrewarm';
 
 // Import the crash-catching ErrorBoundary component that prevents a UI bug from white-screening the app.
@@ -200,8 +202,15 @@ import { useFonts } from 'expo-font';
 // root module evaluates so our dark animated X5StartupSplash takes over immediately.
 void SplashScreen.hideAsync().catch(() => undefined);
 
-// Turn on React Native Screens freezing globally so off-screen routes don't waste CPU re-rendering in the background.
-enableFreeze(true);
+// Keep react-native-screens freezing enabled on iOS only: on Android Fabric, Suspense-based
+// freezing races ScreenStackFragment detach/reattach against IntBufferBatchMountItem, causing
+// `addViewAt: IndexOutOfBoundsException`, `child already has a parent`, and
+// `Unable to find ViewManager for tag` (`RTX5-MOBILE-Y` / `1X` / `2R`).
+if (Platform.OS === 'ios') {
+  enableFreeze(true);
+} else {
+  enableFreeze(false);
+}
 
 /**
  * Renders the animated X5 startup splash screen while initial preference
@@ -487,6 +496,7 @@ function ThemedNavigatorShell() {
         animation: 'default' as const,
         presentation: 'containedTransparentModal' as const,
         gestureEnabled: false,
+        freezeOnBlur: false,
         contentStyle: { backgroundColor: T.bg },
       }
   ), [T.bg]);
@@ -512,6 +522,7 @@ function ThemedNavigatorShell() {
         animation: 'default' as const,
         presentation: 'containedTransparentModal' as const,
         gestureEnabled: false,
+        freezeOnBlur: false,
         contentStyle: { backgroundColor: T.bg },
       }
   ), [T.bg]);
@@ -553,6 +564,7 @@ function ThemedNavigatorShell() {
         animation: fromSidebar ? ('none' as const) : ('default' as const),
         presentation: 'containedTransparentModal' as const,
         gestureEnabled: false,
+        freezeOnBlur: false,
         contentStyle: { backgroundColor: T.bg },
       } as const;
     },
@@ -578,6 +590,7 @@ function ThemedNavigatorShell() {
         animation: fromSidebar ? ('none' as const) : ('default' as const),
         presentation: 'containedTransparentModal' as const,
         gestureEnabled: false,
+        freezeOnBlur: false,
         contentStyle: { backgroundColor: T.bg },
       } as const;
     },
@@ -635,10 +648,16 @@ function ThemedNavigatorShell() {
   const registerScreenOptions = memoizedRegisterScreenOptions;
 
   // Memoized title option for the One Click Trading terms & conditions screen.
-  const oneClickTermsScreenOptions = useMemo(() => ({ title: t('One Click Trading') }), [t]);
+  const oneClickTermsScreenOptions = useMemo(
+    () => (Platform.OS === 'android' ? { title: t('One Click Trading'), freezeOnBlur: false } : { title: t('One Click Trading') }),
+    [t],
+  );
 
   // Memoized title option for the Chart Colors customization screen.
-  const colorsScreenOptions = useMemo(() => ({ title: t('Colors') }), [t]);
+  const colorsScreenOptions = useMemo(
+    () => (Platform.OS === 'android' ? { title: t('Colors'), freezeOnBlur: false } : { title: t('Colors') }),
+    [t],
+  );
 
   // Route-aware options for the Accounts management screen (headerShown: false upfront so native
   // Stack never creates-then-destroys a duplicate header before AccountsScreen's custom bar mounts).
@@ -654,7 +673,11 @@ function ThemedNavigatorShell() {
   // Memoized options for the Chart Schema & Colors settings screen (headerShown: false upfront so
   // native Stack never creates-then-destroys a duplicate header before ChartPropertiesScreen mounts).
   const chartsScreenOptions = useMemo(
-    () => ({ title: t('Chart Schema & Colors'), headerShown: false }),
+    () => (
+      Platform.OS === 'android'
+        ? { title: t('Chart Schema & Colors'), headerShown: false, freezeOnBlur: false }
+        : { title: t('Chart Schema & Colors'), headerShown: false }
+    ),
     [t],
   );
 
@@ -1193,9 +1216,6 @@ import { candlesWsService } from '../src/domain/candles/ws/candlesSocket';
 // Import the live account metrics store (balance, equity, margin, active MT5 login number).
 import { useLiveAccountState } from '../src/state/liveAccountState';
 
-// Import the open positions state store hook.
-import { usePositionsState } from '../src/state/positionsState';
-
 // Import helper that flushes buffered Terminal Journal log entries to disk before the app goes to sleep.
 import { flushTerminalJournalStorage } from '../src/state/terminalJournalState';
 
@@ -1454,6 +1474,37 @@ function RootLayout() {
     return () => subscription.remove();
   }, []);
 
+  // On Android, blur ONLY an actively focused `TextInput` when entering OS background
+  // (never issuing an unconditional `Keyboard.dismiss()` Binder call when nothing is focused)
+  // so `DecorView` holds no stale focused `EditText` that would trigger synchronous
+  // `IInputMethodManager.startInputOrWindowGainedFocus` Binder IPC in `ImeFocusController`
+  // during background window-focus transitions (`RTX5-MOBILE-38`).
+  useEffect(() => {
+    if (Platform.OS !== 'android') {
+      return undefined;
+    }
+
+    const subscription = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState !== 'background') {
+        return;
+      }
+      try {
+        const focusedInput = TextInput.State?.currentlyFocusedInput?.();
+        if (focusedInput) {
+          (focusedInput as { blur?: () => void }).blur?.();
+          TextInput.State?.blurTextInput?.(focusedInput);
+        }
+      } catch {
+        // Ignore native TextInput blur failures during backgrounding.
+      }
+    });
+
+    return () => subscription.remove();
+  }, []);
+
+  const pauseIosColdLaunchAppHangRef = useRef<(() => void) | null>(null);
+  const iosColdLaunchAppHangPausedOnceRef = useRef(false);
+
   // On iOS, pause Sentry AppHang tracking the moment the app backgrounds (or
   // goes inactive: Face ID / Control Center / app switcher) so the suspended
   // wall-clock span never counts toward the 5s hang watchdog
@@ -1473,6 +1524,13 @@ function RootLayout() {
         resumeTimer = null;
       }
     };
+
+    // Close the cold-launch backgrounding window (`RTX5-MOBILE-H`): if the app
+    // already entered `inactive` or `background` before RootLayout mounted,
+    // pause AppHang tracking immediately instead of waiting for the next event.
+    if (AppState.currentState !== 'active') {
+      pauseSentryAppHangTracking();
+    }
 
     const subscription = AppState.addEventListener('change', (nextAppState) => {
       if (nextAppState === 'background') {
@@ -1498,8 +1556,48 @@ function RootLayout() {
       }
     });
 
+    const scheduleTransientResume = (delayMs: number) => {
+      if (AppState.currentState !== 'active') {
+        return;
+      }
+      clearResumeTimer();
+      pauseSentryAppHangTracking();
+      resumeTimer = setTimeout(() => {
+        resumeTimer = null;
+        if (AppState.currentState === 'active') {
+          resumeSentryAppHangTracking();
+        }
+      }, delayMs);
+    };
+
+    // Pause AppHang tracking once across the initial iOS cold-launch UIKit layout,
+    // Low Power Mode CPU throttling, session restore, and OTA settle window (`4000ms`),
+    // cancelling cleanly if the user backgrounds before settle (`RTX5-MOBILE-3` / `H`).
+    pauseIosColdLaunchAppHangRef.current = () => {
+      if (iosColdLaunchAppHangPausedOnceRef.current) {
+        return;
+      }
+      iosColdLaunchAppHangPausedOnceRef.current = true;
+      scheduleTransientResume(4000);
+    };
+
+    // Pause AppHang tracking briefly across OS memoryWarning reclamation bursts
+    // (`Free Memory < 50 MiB` / critical thermal throttling: `RTX5-MOBILE-3C` / `RTX5-MOBILE-R`)
+    // and across UIKit landscape <-> portrait rotation layout settles (`RTX5-MOBILE-R`).
+    const unsubscribeMemoryPressure = registerMemoryPressureListener((reason) => {
+      if (reason === 'memoryWarning') {
+        scheduleTransientResume(2500);
+      }
+    });
+    const dimensionsSub = Dimensions.addEventListener('change', () => {
+      scheduleTransientResume(900);
+    });
+
     return () => {
+      pauseIosColdLaunchAppHangRef.current = null;
       subscription.remove();
+      unsubscribeMemoryPressure();
+      dimensionsSub?.remove?.();
       clearResumeTimer();
     };
   }, []);
@@ -1728,6 +1826,9 @@ function RootLayout() {
   useEffect(() => {
     const initTelemetryAndRamTier = () => {
       ensureSentryInitialized();
+      if (Platform.OS === 'ios') {
+        pauseIosColdLaunchAppHangRef.current?.();
+      }
       scheduleStartupDeviceRamProbe();
       retryStartupDeviceRamProbeAfterSentry();
     };
@@ -1834,19 +1935,23 @@ function RootLayout() {
       }
       const capture = captureActiveBrokerSession();
       const identity = capture ? getActiveBrokerSessionIdentity(capture.session) : undefined;
+      // On memory-constrained Android devices (<= 4.25 GiB / 128 MiB ART heap), spread
+      // secondary socket handshakes slightly wider so TLS + initial snapshots never
+      // overlap into a single GC burst (`RTX5-MOBILE-29`).
+      const effectiveDelayMs = shouldConserveDeviceMemory() ? delayMs * 2 : delayMs;
       const timer = setTimeout(() => {
         const index = deferredResumeTimers.indexOf(timer);
         if (index >= 0) {
           deferredResumeTimers.splice(index, 1);
         }
-        if (AppState.currentState !== 'active' || isTimedFetchOtaReloadQuiesced()) {
+        if (AppState.currentState !== 'active' || isTimedFetchOtaReloadQuiesced() || isLinkDownNetwork()) {
           return;
         }
         if (identity && !isActiveBrokerSessionCurrent(identity)) {
           return;
         }
         resumeSocket();
-      }, delayMs);
+      }, effectiveDelayMs);
       deferredResumeTimers.push(timer);
     };
 
@@ -1863,6 +1968,10 @@ function RootLayout() {
 
       // Check whether the app is currently visible in the foreground and not tearing down for an OTA reload (`RTX5-MOBILE-4`).
       isForeground: () => AppState.currentState === 'active' && !isTimedFetchOtaReloadQuiesced(),
+
+      // On conserved Android devices, stagger the 6-endpoint bootstrap fan-out past
+      // AppProviders' 350ms query recovery so 128 MiB ART heaps never thrash (`RTX5-MOBILE-29`).
+      refreshDelayMs: () => (Platform.OS === 'android' && shouldConserveDeviceMemory() ? 550 : 120),
 
       // Wait briefly for loopback `127.0.0.1:18404` rebind when resuming an embedded bridge session.
       waitForBridgeReady: waitForLoopbackBridgeReadyOnResume,
@@ -1953,8 +2062,13 @@ function RootLayout() {
       }
 
       // Lift background network gate before triggering token check + socket resume + data refresh.
+      // When the OS explicitly reports NETWORK_LOST (`isLinkDownNetwork() === true`), wait for
+      // the NetInfo `isConnected === true` listener below instead of firing concurrent offline
+      // OkHttp/Okio handshakes + aborts on Android resume (`RTX5-MOBILE-4C`).
       setTimedFetchBackgroundSuspended(false);
-      recovery.request();
+      if (!isLinkDownNetwork()) {
+        recovery.request();
+      }
     });
 
     // Listen for network connectivity changes so reconnecting to Wi-Fi/cellular triggers session recovery

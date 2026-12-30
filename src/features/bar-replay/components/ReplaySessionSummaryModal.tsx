@@ -1,5 +1,5 @@
-import React from 'react';
-import { Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Animated, Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
@@ -7,7 +7,9 @@ import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS } from 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import { triggerReplayHapticImpact } from '../haptics';
+import { useReplayModalCardAnimation } from '../replayMotion';
 import { getReplayPalette } from '../replayTheme';
+import type { ReplaySessionSummary } from '../types';
 import { useReplayStore } from '../useReplayStore';
 
 function formatSigned(v: number, suffix = ''): string {
@@ -26,8 +28,27 @@ export const ReplaySessionSummaryModal: React.FC = () => {
 
   const summary = useReplayStore((s) => s.summaryModal);
   const dismissSummaryModal = useReplayStore((s) => s.dismissSummaryModal);
+  const [renderedSummary, setRenderedSummary] = useState<ReplaySessionSummary | null>(summary);
 
-  if (!summary) return null;
+  useEffect(() => {
+    if (summary) {
+      setRenderedSummary(summary);
+    }
+  }, [summary]);
+
+  const { mounted, backdropOpacity, contentAnimatedStyle } = useReplayModalCardAnimation(
+    summary !== null,
+    'card',
+  );
+
+  useEffect(() => {
+    if (!mounted && summary === null) {
+      setRenderedSummary(null);
+    }
+  }, [mounted, summary]);
+
+  const activeSummary = summary ?? renderedSummary;
+  if (!mounted || !activeSummary) return null;
 
   const surfaceBg = palette.sheetBg;
   const tileBg = palette.inputBg;
@@ -38,68 +59,68 @@ export const ReplaySessionSummaryModal: React.FC = () => {
   const accent = palette.accent;
 
   const netColor =
-    summary.netPnL > 0 ? palette.profit : summary.netPnL < 0 ? palette.loss : textPrimary;
+    activeSummary.netPnL > 0 ? palette.profit : activeSummary.netPnL < 0 ? palette.loss : textPrimary;
   const heroBg =
-    summary.netPnL > 0 ? palette.profitSoft : summary.netPnL < 0 ? palette.lossSoft : tileBg;
+    activeSummary.netPnL > 0 ? palette.profitSoft : activeSummary.netPnL < 0 ? palette.lossSoft : tileBg;
 
   const profitFactorText =
-    summary.profitFactor === null
+    activeSummary.profitFactor === null
       ? '—'
-      : summary.profitFactor === Number.POSITIVE_INFINITY
+      : activeSummary.profitFactor === Number.POSITIVE_INFINITY
         ? '∞'
-        : summary.profitFactor.toFixed(2);
+        : activeSummary.profitFactor.toFixed(2);
 
   const profitFactorColor =
-    summary.profitFactor === null
+    activeSummary.profitFactor === null
       ? textMuted
-      : summary.profitFactor >= 1
+      : activeSummary.profitFactor >= 1
         ? palette.profit
         : palette.loss;
 
   const stats: Array<{ label: string; value: string; color?: string }> = [
     {
       label: 'Starting Balance',
-      value: `${summary.initialBalance.toFixed(2)} ${summary.currency}`,
+      value: `${activeSummary.initialBalance.toFixed(2)} ${activeSummary.currency}`,
     },
     {
       label: 'Ending Balance',
-      value: `${summary.finalBalance.toFixed(2)} ${summary.currency}`,
+      value: `${activeSummary.finalBalance.toFixed(2)} ${activeSummary.currency}`,
     },
     {
       label: 'Final Equity',
-      value: `${summary.finalEquity.toFixed(2)} ${summary.currency}`,
+      value: `${activeSummary.finalEquity.toFixed(2)} ${activeSummary.currency}`,
     },
     {
       label: 'Total Trades',
-      value: String(summary.totalTrades),
+      value: String(activeSummary.totalTrades),
     },
     {
       label: 'Wins / Losses',
-      value: `${summary.winningTrades}W / ${summary.losingTrades}L`,
+      value: `${activeSummary.winningTrades}W / ${activeSummary.losingTrades}L`,
     },
     {
       label: 'Win Rate',
-      value: `${summary.winRatePercent.toFixed(1)}%`,
-      color: summary.winRatePercent >= 50 ? palette.profit : textPrimary,
+      value: `${activeSummary.winRatePercent.toFixed(1)}%`,
+      color: activeSummary.winRatePercent >= 50 ? palette.profit : textPrimary,
     },
     {
       label: 'Realized P&L',
-      value: `${formatSigned(summary.realizedPnL)} ${summary.currency}`,
+      value: `${formatSigned(activeSummary.realizedPnL)} ${activeSummary.currency}`,
       color:
-        summary.realizedPnL > 0
+        activeSummary.realizedPnL > 0
           ? palette.profit
-          : summary.realizedPnL < 0
+          : activeSummary.realizedPnL < 0
             ? palette.loss
             : textPrimary,
     },
     {
       label: 'Unrealized / Comm.',
-      value: `${formatSigned(summary.floatingPnL)} / -${summary.totalCommission.toFixed(2)}`,
+      value: `${formatSigned(activeSummary.floatingPnL)} / -${activeSummary.totalCommission.toFixed(2)}`,
     },
     {
       label: 'Max Drawdown',
-      value: `${summary.maxDrawdown.toFixed(2)} (${summary.maxDrawdownPercent.toFixed(2)}%)`,
-      color: summary.maxDrawdown > 0 ? palette.loss : textPrimary,
+      value: `${activeSummary.maxDrawdown.toFixed(2)} (${activeSummary.maxDrawdownPercent.toFixed(2)}%)`,
+      color: activeSummary.maxDrawdown > 0 ? palette.loss : textPrimary,
     },
     {
       label: 'Profit Factor',
@@ -108,7 +129,7 @@ export const ReplaySessionSummaryModal: React.FC = () => {
     },
     {
       label: 'Open Pos. at Exit',
-      value: String(summary.openPositionsAtExit),
+      value: String(activeSummary.openPositionsAtExit),
     },
   ];
 
@@ -117,14 +138,14 @@ export const ReplaySessionSummaryModal: React.FC = () => {
       {...OVERLAY_MODAL_PROPS}
       visible
       transparent
-      animationType="fade"
+      animationType="none"
       onRequestClose={dismissSummaryModal}
     >
       <View
+        pointerEvents={summary !== null ? 'auto' : 'none'}
         style={[
           styles.backdrop,
           {
-            backgroundColor: palette.backdrop,
             paddingTop: Math.max(IS_IOS ? 20 : 16, insets.top + 12),
             paddingBottom: Math.max(IS_IOS ? 20 : 16, insets.bottom + 12),
             paddingLeft: Math.max(IS_IOS ? 20 : 16, insets.left + 12),
@@ -132,7 +153,14 @@ export const ReplaySessionSummaryModal: React.FC = () => {
           },
         ]}
       >
-        <View style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }]}>
+        <Animated.View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFillObject, { backgroundColor: palette.backdrop, opacity: backdropOpacity }]}
+        />
+        <Animated.View
+          needsOffscreenAlphaCompositing={false}
+          style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }, contentAnimatedStyle]}
+        >
           <ScrollView
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="always"
@@ -142,8 +170,8 @@ export const ReplaySessionSummaryModal: React.FC = () => {
               <View>
                 <Text style={[styles.kicker, { color: accent }]}>REPLAY SESSION SUMMARY</Text>
                 <Text style={[styles.title, { color: textPrimary }]}>
-                  {summary.symbol}
-                  {summary.timeframe ? ` · ${summary.timeframe}` : ''}
+                  {activeSummary.symbol}
+                  {activeSummary.timeframe ? ` · ${activeSummary.timeframe}` : ''}
                 </Text>
               </View>
               <Pressable
@@ -159,10 +187,10 @@ export const ReplaySessionSummaryModal: React.FC = () => {
             <View style={[styles.heroBox, { backgroundColor: heroBg, borderColor: borderSubtle }]}>
               <Text style={[styles.heroLabel, { color: textMuted }]}>Net P&L</Text>
               <Text style={[styles.heroValue, { color: netColor }]}>
-                {formatSigned(summary.netPnL)} {summary.currency}
+                {formatSigned(activeSummary.netPnL)} {activeSummary.currency}
               </Text>
               <Text style={[styles.heroReturn, { color: netColor }]}>
-                Return {formatSigned(summary.returnPercent, '%')}
+                Return {formatSigned(activeSummary.returnPercent, '%')}
               </Text>
             </View>
 
@@ -194,7 +222,7 @@ export const ReplaySessionSummaryModal: React.FC = () => {
               <Text style={styles.doneText}>Done</Text>
             </Pressable>
           </ScrollView>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -213,6 +241,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: IS_IOS ? 18 : 14,
     maxHeight: '86%',
+    zIndex: 2,
   },
   header: {
     flexDirection: 'row',

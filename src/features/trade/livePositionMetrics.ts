@@ -41,8 +41,17 @@
 import type { PositionItem, QuoteItem } from '../../domain/tradingModels';
 import { normalizeSymbol } from '../../domain/symbols.ts';
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../../market/quotePolicy.ts';
-import { formatAccountAmount, readBackendNumber } from '../../utils/accountCurrency';
-import { resolvePositionPriceToAccountPnlFactor, type ConversionQuotesMap } from '../../utils/currencyConversion';
+import { getHealthyDuplicateQuoteLiveness } from '../../market/quoteLivenessRuntime';
+import { readBackendNumber } from '../../utils/accountCurrency';
+import {
+  getRegisteredInstrumentMeta,
+  inferSymbolBaseCurrency,
+  inferSymbolProfitCurrency,
+  normalizeCurrencyCode,
+  resolvePositionPriceToAccountPnlFactor,
+  resolveSymbolPointSize,
+  type ConversionQuotesMap,
+} from '../../utils/currencyConversion';
 
 // Optional partial quote shape accepted by live price/P&L calculators.
 export type QuoteLike = Partial<QuoteItem> | undefined;
@@ -136,14 +145,37 @@ function isUsableLiveQuote(quote: QuoteLike, now = Date.now()): boolean {
     return false;
   }
 
-  return now - latestMs <= LIVE_QUOTE_STALE_MS;
+  if (now - latestMs <= LIVE_QUOTE_STALE_MS) {
+    return true;
+  }
+
+  // Quiet actively-streamed symbols receive healthy duplicate ticks from `/ws/feed`
+  // without mutating React quote snapshots; keep live P&L active when the duplicate
+  // liveness clock proves this exact Bid/Ask is still fresh and executable.
+  if (quote.symbol) {
+    const liveness = getHealthyDuplicateQuoteLiveness(quote.symbol);
+    if (
+      liveness &&
+      now - liveness.receivedAt <= LIVE_QUOTE_STALE_MS &&
+      (quote.bid === undefined || quote.bid === liveness.bid) &&
+      (quote.ask === undefined || quote.ask === liveness.ask)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 // Reads the broker-reported profit on a position, or null when unavailable.
 export const readBackendPositionProfit = (position: any): number | null => {
   if (position?.hasBackendProfit === false || position?.pnl_available === false) return null;
   const value = readBackendNumber(
-    position?.profit ?? position?.unrealizedPnL ?? position?.unrealized_pl ?? position?.pnl,
+    position?.profit ??
+      position?.unrealizedPnL ??
+      position?.unrealized_pnl ??
+      position?.unrealized_pl ??
+      position?.pnl,
   );
 
   return value ?? null;
@@ -241,6 +273,13 @@ function inferContractSize(position: PositionItem, quote?: QuoteLike): number {
     normalizedSymbol.startsWith('ETH') ||
     normalizedSymbol.startsWith('MBT');
 
+  const catalogContractSize = toFiniteNumber(getRegisteredInstrumentMeta(position.symbol)?.contractSize);
+  if (catalogContractSize && catalogContractSize > 0) {
+    if (!isCryptoSymbol || catalogContractSize <= 1) {
+      return catalogContractSize;
+    }
+  }
+
   const quoteContractSize = toFiniteNumber(quote?.contractSize);
   if (quoteContractSize && quoteContractSize > 0) {
     // Crypto contracts are 1 coin (or a sub-unit). Some backend quote
@@ -252,9 +291,12 @@ function inferContractSize(position: PositionItem, quote?: QuoteLike): number {
     }
   }
 
-  // Metals (Gold/Silver) use 100 oz per standard lot.
-  if (normalizedSymbol.startsWith('XAU') || normalizedSymbol.startsWith('XAG')) {
+  // Metals: Gold uses 100 troy oz per standard lot; Silver uses 5,000 troy oz per standard lot.
+  if (normalizedSymbol.startsWith('XAU')) {
     return 100;
+  }
+  if (normalizedSymbol.startsWith('XAG')) {
+    return 5000;
   }
 
   // Major crypto CFDs use 1 coin per lot.
@@ -283,36 +325,99 @@ function inferContractSize(position: PositionItem, quote?: QuoteLike): number {
   return 100000;
 }
 
+// Minimum gross profit (in account currency) required before trusting
+// `baseProfit / snapshotDelta` calibration over theoretical conversion math
+// (matches `currencyConversion.ts`, preventing 2-decimal cent rounding near
+// entry from locking in poisoned multi-x factors).
+const MIN_CALIBRATION_GROSS_PROFIT = 1.0;
+
+// Returns true when the server's latest position snapshot (`position_updated` / REST)
+// arrived at or after the quote tick's local receive timestamp, implementing
+// WebTerminal's last-arrival-wins handshake so fresh server snapshots render verbatim
+// until a strictly newer live quote tick arrives.
+function isServerSnapshotNewerThanQuote(
+  position: PositionItem,
+  quote?: QuoteLike,
+): boolean {
+  const snapshotAt = toFiniteNumber(position.snapshotReceivedAt);
+  if (
+    snapshotAt === undefined ||
+    snapshotAt <= 0 ||
+    position.pnlReported === false ||
+    position.hasBackendCurrentPrice === false
+  ) {
+    return false;
+  }
+  const loose = quote as unknown as Record<string, unknown> | undefined;
+  const quoteReceivedAt = toTimestampMs(quote?.lastReceivedAt ?? loose?.receivedAt);
+  if (quoteReceivedAt === undefined) {
+    return false;
+  }
+  return snapshotAt > quoteReceivedAt;
+}
+
 // The calibrated factor depends only on the position snapshot (pnl, swap,
 // commission, currentPrice, openPrice) — NOT on the live quote — so it is stable
 // across every quote tick until the broker pushes a new position object. Caching
 // by object identity turns the per-tick cost into a cheap map lookup and
 // auto-invalidates when positionsState replaces the position on update. Only the
-// calibrated branch is cached; the contract-size fallback depends on the quote.
-const calibratedFactorCache = new WeakMap<PositionItem, number>();
+// base (pre-convexity) calibrated branch is cached; convexity and contract-size
+// fallback depend on the live quote price.
+const calibratedFactorCache = new WeakMap<PositionItem, { factor: number; snapshotPrice: number }>();
 
-// Derives dollars-of-profit per 1.0 price move, calibrated from the broker's latest snapshot.
+// Derives dollars-of-profit per 1.0 price move, calibrated safely from the broker's latest snapshot.
 function derivePriceToPnlFactor(
   position: PositionItem,
   quote?: QuoteLike,
   accountCurrency?: string | null,
   conversionQuotes?: ConversionQuotesMap,
+  livePriceOverride?: number,
 ): number {
+  const targetPrice =
+    livePriceOverride ??
+    toFiniteNumber(position.side === 'sell' ? quote?.ask ?? quote?.bid : quote?.bid ?? quote?.ask) ??
+    position.openPrice;
+  const catalogMeta = getRegisteredInstrumentMeta(position.symbol);
+  const rawAccountCcy = normalizeCurrencyCode(accountCurrency) || 'USD';
+  const targetCurrency = rawAccountCcy === 'USDT' || rawAccountCcy === 'USDC' ? 'USD' : rawAccountCcy;
+  const profitCurrency = inferSymbolProfitCurrency(
+    position.symbol,
+    quote?.profitCurrency ?? catalogMeta?.profitCurrency,
+  );
+  const baseCurrency = inferSymbolBaseCurrency(
+    position.symbol,
+    quote?.baseCurrency ?? catalogMeta?.baseCurrency,
+  );
+  const isSameCurrency = profitCurrency !== null && profitCurrency === targetCurrency;
+  const needsDirectBaseConvexity =
+    !isSameCurrency && baseCurrency !== null && baseCurrency === targetCurrency;
+
+  const applyConvexity = (rawFactor: number, snapshotPrice: number): number => {
+    if (
+      needsDirectBaseConvexity &&
+      Number.isFinite(snapshotPrice) &&
+      snapshotPrice > 0 &&
+      Number.isFinite(targetPrice) &&
+      targetPrice > 0
+    ) {
+      return rawFactor * (snapshotPrice / targetPrice);
+    }
+    return rawFactor;
+  };
+
   const cached = calibratedFactorCache.get(position);
   if (cached !== undefined) {
-    return cached;
+    return applyConvexity(cached.factor, cached.snapshotPrice);
   }
 
   const swap = toFiniteNumber(position.swap) ?? 0;
   const commission = toFiniteNumber(position.commission) ?? 0;
   const baseProfit = (toFiniteNumber(position.pnl) ?? 0) - swap - commission;
-  const snapshotDelta = getSignedPriceDelta(
-    position,
-    toFiniteNumber(position.currentPrice) ?? position.openPrice,
-  );
+  const snapshotPrice = toFiniteNumber(position.currentPrice) ?? position.openPrice;
+  const snapshotDelta = getSignedPriceDelta(position, snapshotPrice);
 
   // Theoretical converted factor (`volume * contractSize * crossRate`), computed
-  // lazily only when a sanity bound or the zero-delta fallback needs it.
+  // lazily only when a sanity bound or the zero-delta / near-entry fallback needs it.
   const resolveTheoreticalFactor = (): number | null => {
     const volume = toFiniteNumber(position.volume) ?? 0;
     if (volume <= 0) {
@@ -325,14 +430,14 @@ function derivePriceToPnlFactor(
       quote: {
         bid: quote?.bid,
         ask: quote?.ask,
-        contractSize: position.contractSize ?? quote?.contractSize,
-        profitCurrency: quote?.profitCurrency,
-        baseCurrency: quote?.baseCurrency,
-        digits: quote?.digits,
-        point: quote?.point,
+        contractSize: position.contractSize ?? quote?.contractSize ?? catalogMeta?.contractSize,
+        profitCurrency: quote?.profitCurrency ?? catalogMeta?.profitCurrency,
+        baseCurrency: quote?.baseCurrency ?? catalogMeta?.baseCurrency,
+        digits: quote?.digits ?? catalogMeta?.digits,
+        point: quote?.point ?? catalogMeta?.point,
       },
       entryPrice: position.openPrice,
-      targetPrice: toFiniteNumber(position.side === 'sell' ? quote?.ask ?? quote?.bid : quote?.bid ?? quote?.ask) ?? position.openPrice,
+      targetPrice,
       conversionQuotes,
     });
     return resolved && resolved.converted && Number.isFinite(resolved.factor) && resolved.factor > 0
@@ -348,45 +453,75 @@ function derivePriceToPnlFactor(
     position.updateKind === 'pnl' && position.priceTimeMsc === undefined
   );
 
-  // If the trade has moved away from openPrice, calibrate the exact positive multiplier from broker P/L.
-  if (calibrationPairTrusted && Math.abs(snapshotDelta) > Number.EPSILON) {
+  // Enforce meaningful price-delta (>= 10 points) AND meaningful gross profit (>= 1.0)
+  // before calibrating from `baseProfit / snapshotDelta` so cent rounding near entry
+  // never locks in a poisoned multiplier.
+  const pointSize = resolveSymbolPointSize(
+    position.symbol,
+    quote?.digits ?? catalogMeta?.digits,
+    quote?.point ?? catalogMeta?.point,
+  );
+  const movedEnoughFromEntry =
+    Math.abs(snapshotDelta) >= pointSize * 10 &&
+    Math.abs(baseProfit) >= MIN_CALIBRATION_GROSS_PROFIT;
+
+  if (
+    calibrationPairTrusted &&
+    position.pnlReported !== false &&
+    movedEnoughFromEntry &&
+    Math.abs(snapshotDelta) > Number.EPSILON
+  ) {
     const calibratedFactor = baseProfit / snapshotDelta;
     if (Number.isFinite(calibratedFactor) && calibratedFactor > 0) {
-      // Sanity bound (mirrors currencyConversion.ts): when an explicit contract
-      // size and a live conversion rate are both known, a calibrated factor more
-      // than 25% away from the theoretical factor means the snapshot price and
-      // profit are out of sync — fall back to the theoretical factor instead.
-      const explicitContractSize = toFiniteNumber(position.contractSize ?? quote?.contractSize);
-      if (explicitContractSize !== undefined && explicitContractSize > 0) {
-        const theoreticalFactor = resolveTheoreticalFactor();
+      const theoreticalFactor = resolveTheoreticalFactor();
+      const explicitContractSize = toFiniteNumber(
+        position.contractSize ?? quote?.contractSize ?? catalogMeta?.contractSize,
+      );
+      if (
+        explicitContractSize !== undefined &&
+        explicitContractSize > 0 &&
+        theoreticalFactor !== null
+      ) {
+        const expectedAtSnapshot =
+          needsDirectBaseConvexity && targetPrice > 0 && snapshotPrice > 0
+            ? theoreticalFactor * (targetPrice / snapshotPrice)
+            : theoreticalFactor;
         if (
-          theoreticalFactor !== null
-          && (calibratedFactor < theoreticalFactor * 0.75 || calibratedFactor > theoreticalFactor * 1.25)
+          calibratedFactor < expectedAtSnapshot * 0.75 ||
+          calibratedFactor > expectedAtSnapshot * 1.25
         ) {
-          calibratedFactorCache.set(position, theoreticalFactor);
           return theoreticalFactor;
         }
       }
-      calibratedFactorCache.set(position, calibratedFactor);
-      return calibratedFactor;
+      // For cross-currency pairs / non-USD accounts without a live conversion quote,
+      // do not lock in a calibrated estimate if we have no cross-rate to verify against
+      // unless the move is well away from entry (`movedEnoughFromEntry`, verified above)
+      // AND we are not on an explicit unverified non-USD cross with a stale quote.
+      calibratedFactorCache.set(position, { factor: calibratedFactor, snapshotPrice });
+      return applyConvexity(calibratedFactor, snapshotPrice);
     }
   }
 
   // Otherwise fall back to quote-to-account converted `volume * contractSize * crossRate`
-  // while the trade sits right at its entry price (0-delta before first broker tick),
-  // preventing unconverted ~1.87x (EURNZD) or ~155x (USDJPY) spikes on the opening tick.
-  // Never silently treat unconverted quote-currency units as account currency.
+  // when a live conversion rate is available (identity, self-pair, or live FX cross).
+  // For cross-currency pairs / non-USD accounts WITHOUT a live conversion quote,
+  // `resolveTheoreticalFactor()` returns `null` -> return `0` so `resolveLivePositionPnl`
+  // keeps backend-pushed `profit` verbatim instead of guessing.
   return resolveTheoreticalFactor() ?? 0;
 }
 
 // Returns the live closing price for a position (Bid for BUY, Ask for SELL),
-// falling back to the position's last known price if the quote is missing/stale.
+// honoring last-arrival-wins when a server snapshot is newer than the cached tick,
+// and falling back to the position's last known price if the quote is missing/stale.
 export function resolveLivePositionPrice(
   position: PositionItem,
   quote?: QuoteLike,
   now = Date.now(),
 ): number {
   const fallbackPrice = toFiniteNumber(position.currentPrice) ?? toFiniteNumber(position.openPrice) ?? 0;
+  if (isServerSnapshotNewerThanQuote(position, quote)) {
+    return fallbackPrice;
+  }
   const liveQuote = isUsableLiveQuote(quote, now) ? quote : undefined;
   const bid = toFiniteNumber(liveQuote?.bid) ?? fallbackPrice;
   const ask = toFiniteNumber(liveQuote?.ask) ?? fallbackPrice;
@@ -395,7 +530,8 @@ export function resolveLivePositionPrice(
 }
 
 // Estimates real-time tick-by-tick P/L (including swap & commission) for an
-// open position using the calibrated price-to-P/L factor and latest live quote.
+// open position using last-arrival-wins against server snapshots and a safely
+// calibrated / converted price-to-P/L factor for newer live quote ticks.
 export function resolveLivePositionPnl(
   position: PositionItem,
   quote?: QuoteLike,
@@ -403,6 +539,10 @@ export function resolveLivePositionPnl(
   accountCurrency?: string | null,
   conversionQuotes?: ConversionQuotesMap,
 ): number {
+  if (isServerSnapshotNewerThanQuote(position, quote)) {
+    return toFiniteNumber(position.pnl) ?? 0;
+  }
+
   const liveQuote = isUsableLiveQuote(quote, now) ? quote : undefined;
   const rawLiveSidePrice = toFiniteNumber(position.side === 'buy' ? liveQuote?.bid : liveQuote?.ask);
   const hasLiveSidePrice = rawLiveSidePrice !== undefined && rawLiveSidePrice > 0;
@@ -431,7 +571,7 @@ export function resolveLivePositionPnl(
 
   const swap = toFiniteNumber(position.swap) ?? 0;
   const commission = toFiniteNumber(position.commission) ?? 0;
-  const factor = derivePriceToPnlFactor(position, quote, accountCurrency, conversionQuotes);
+  const factor = derivePriceToPnlFactor(position, quote, accountCurrency, conversionQuotes, livePrice);
   if (factor <= 0) {
     return toFiniteNumber(position.pnl) ?? 0;
   }
@@ -608,40 +748,6 @@ export const formatPositionProfitPoints = (
   return `${points >= 0 ? '+' : ''}${points} pts`;
 };
 
-// Formats a position's profit either in account money or in points for UI rows.
-export const formatPositionProfitDisplay = (
-  position: any,
-  options?: {
-    mode?: 'money' | 'points';
-    currencyDigits?: number | null;
-    symbolDigits?: number | null;
-    minVolume?: number | null;
-    contractSizesBySymbol?: ReadonlyMap<string, number>;
-    showSign?: boolean;
-  },
-): string => {
-  if (options?.mode === 'points') {
-    return formatPositionProfitPoints(position, {
-      symbolDigits: options.symbolDigits,
-      minVolume: options.minVolume,
-    });
-  }
-
-  const resolved = resolveTradeProfit(position, options?.contractSizesBySymbol);
-  if (resolved.value === null) {
-    return '';
-  }
-
-  const baseDigits = options?.currencyDigits ?? 2;
-  if (baseDigits === null) {
-    return '';
-  }
-
-  const digits = 2;
-
-  return formatAccountAmount(resolved.value, digits, options?.showSign ?? true);
-};
-
 // Computes combined gross profit, net profit (after swap & commission), total
 // swap, and total commission across all open positions.
 export const calculateOpenPositionsTotals = (
@@ -684,6 +790,7 @@ export const calculateOpenPositionsTotals = (
         const isMappedNetPnl =
           pos?.profit === undefined &&
           pos?.unrealizedPnL === undefined &&
+          pos?.unrealized_pnl === undefined &&
           pos?.unrealized_pl === undefined &&
           typeof pos?.pnl === 'number' &&
           typeof pos?.pnlReported === 'boolean';

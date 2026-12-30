@@ -46,7 +46,7 @@ import { useUserPreferences } from '../../state/userPreferences';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { Screen } from '../../ui/components/Screen';
 import { hideSidebarDestination } from '../../ui/components/sidebarDestinationHostController';
-import { GDark, GLight, type ThemeColors } from '../../ui/theme/glass';
+import { GLight, type ThemeColors } from '../../ui/theme/glass';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 import { useTheme } from '../../ui/theme/useTheme';
 import { safeRouterBack } from '../../utils/navigation';
@@ -1002,6 +1002,8 @@ const MailboxVirtualList = memo(function MailboxVirtualList({
       contentContainerStyle={styles.listContent}
       keyboardShouldPersistTaps="always"
       canCancelContentTouches={Platform.OS === 'ios'}
+      contentInsetAdjustmentBehavior="never"
+      automaticallyAdjustContentInsets={false}
       showsVerticalScrollIndicator={false}
       initialNumToRender={8}
       maxToRenderPerBatch={8}

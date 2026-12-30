@@ -35,7 +35,6 @@ export const TCP_STATUS_POLL_INTERVAL_MS = 10_000;
 export const TCP_STATUS_FETCH_TIMEOUT_MS = 8_000;
 export const TCP_STATUS_MAX_AGE_MS = 15_000;
 
-export const WS_PING_INTERVAL_MS = 25_000;
 export const WS_PONG_TIMEOUT_MS = 15_000;
 export const WS_LATENCY_MAX_AGE_MS = 60_000;
 

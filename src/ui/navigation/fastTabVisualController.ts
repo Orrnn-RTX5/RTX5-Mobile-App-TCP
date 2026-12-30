@@ -437,11 +437,6 @@ export function clearFastTabVisual(revision?: number) {
   fastTabVisualController.clear(revision);
 }
 
-// Marks `revision` as confirmed on the singleton visual controller.
-export function confirmFastTabVisual(revision: number) {
-  fastTabVisualController.confirm(revision);
-}
-
 // Resolves `pathOrName` to a tab route name and updates the singleton controller's committed actual route.
 export function setFastTabActualRoute(pathOrName: string) {
   const routeName = resolveFastTabRouteName(pathOrName);

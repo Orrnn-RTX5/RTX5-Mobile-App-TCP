@@ -1738,10 +1738,10 @@ test('webview bridge: setLivePriceLine hides native market badges and paints one
     'broker display precision must honor configured decimals and invalid prices must remain unavailable',
   );
 
-  // The badge price row sits at the real price with the countdown below; it is drawn white on
-  // colour.
+  // The badge price row sits at the real price with the countdown below; text contrast adapts
+  // dynamically so white/yellow/bright candle badges switch to dark text instead of vanishing.
   assertSourceContains(collectMarketPriceScaleBadgeBody, /var countdownLabel = role === 'live' \? resolveCandleCountdownLabel\(\) : null[\s\S]*var priceRowHeight =[\s\S]*var desiredTop = Math\.round\(y - priceRowHeight \/ 2\)[\s\S]*desiredTop: desiredTop[\s\S]*top: desiredTop/, 'custom market price badges must align the live-price row to the real price coordinate while placing countdown below it');
-  assertSourceContains(renderMarketPriceScaleBadgeBody, /rtx5-market-price-scale-badge[\s\S]*rtx5-market-price-scale-badge-price[\s\S]*rtx5-market-price-scale-badge-countdown[\s\S]*priceRow\.textContent = formatMarketPriceScaleBadgeLabel\(badge\.price\)[\s\S]*countdownRow\.textContent = badge\.countdownLabel \|\| ''[\s\S]*style\.left = axisMetrics\.axisLeft \+ 'px'[\s\S]*style\.width = axisMetrics\.axisWidth \+ 'px'[\s\S]*style\.background = badge\.color[\s\S]*style\.color = '#FFFFFF'[\s\S]*style\.textAlign = 'right'/, 'custom market price-scale badge must render stable price and countdown rows inside the colored right-axis box');
+  assertSourceContains(renderMarketPriceScaleBadgeBody, /rtx5-market-price-scale-badge[\s\S]*rtx5-market-price-scale-badge-price[\s\S]*rtx5-market-price-scale-badge-countdown[\s\S]*priceRow\.textContent = formatMarketPriceScaleBadgeLabel\(badge\.price\)[\s\S]*countdownRow\.textContent = badge\.countdownLabel \|\| ''[\s\S]*style\.left = axisMetrics\.axisLeft \+ 'px'[\s\S]*style\.width = axisMetrics\.axisWidth \+ 'px'[\s\S]*style\.background = badge\.color[\s\S]*resolveMarketPriceBadgeTextColor\(badge\.color\)[\s\S]*style\.color = nextBadgeTextColor[\s\S]*style\.textAlign = 'right'/, 'custom market price-scale badge must render stable price and countdown rows with contrast-safe text inside the colored right-axis box');
   assertSourceContains(renderMarketPriceScaleBadgesBody, /collectMarketPriceScaleBadge\(layer, axisMetrics, lastLivePrice, marketLiveColor, 'live'\)[\s\S]*badges\.sort[\s\S]*MARKET_PRICE_SCALE_BADGE_GAP[\s\S]*renderMarketPriceScaleBadge\(layer, badges\[badgeIndex\], axisMetrics\)/, 'overlay refresh must repaint the custom live price-scale badge in place');
   assert.doesNotMatch(renderMarketPriceScaleBadgesBody, /Math\.max\(minTop|Math\.min\(maxTop|maxTop|axisMetrics\.plotBottom - MARKET_PRICE_SCALE_BADGE_HEIGHT/, 'custom market price badges must not be pinned to the top or bottom edge while the chart is vertically panned');
 
@@ -2166,16 +2166,10 @@ test('native chart tap radial menu opens with a native-driven smooth entrance', 
   );
 });
 
-// Rule: every round menu item (objects, drawing tools, indicators, symbol, scale, timeframe, chart
+// Rule: every active round menu item (drawing tools, indicators, symbol, scale, timeframe, chart
 // windows) is connected to a named handler that keeps the same identity between redraws. Each one
 // closes the menu first and then opens its target.
 test('native chart supplies stable named callbacks for every radial destination', () => {
-  assertSourceContains(
-    source,
-    /const handleRadialOpenObjects = useCallback\(\(\) => \{\s*closeChartTapMenu\(\);\s*handleOpenObjectsScreen\(\);\s*\}, \[closeChartTapMenu, handleOpenObjectsScreen\]\);/,
-    'the Objects radial action must retain its close-then-open behavior in a stable callback',
-  );
-
   assertSourceContains(
     source,
     /const handleRadialOpenDrawingTools = useCallback\(\(\) => \{\s*closeChartTapMenu\(\);\s*routeChartWindowToolbarAction\('drawings'\);\s*\}, \[closeChartTapMenu, routeChartWindowToolbarAction\]\);/,

@@ -222,16 +222,16 @@ test('instant SL/TP presentation reaches its final offset without scheduling ent
   assert.deepEqual(animations, ['spring'], 'existing drag/expand animation remains available');
 });
 
-// Rule: the SL/TP button in the horizontal scrollable chart toolbar waits for press release
-// (no activateOnPressIn / activateOnTouchStart) so horizontal scrolling never activates SL/TP,
-// while still using zero artificial press delay on normal taps.
-test('the SL/TP toolbar button waits for release to protect horizontal scrolling without press delay', () => {
+// Rule: the unified Pending Order / SL-TP (trade-clock) button in the horizontal scrollable chart toolbar
+// waits for press release (no activateOnPressIn / activateOnTouchStart) so horizontal scrolling
+// never activates the trade sheet, while still using zero artificial press delay on normal taps.
+test('the unified Pending Order toolbar button waits for release to protect horizontal scrolling without press delay', () => {
   let opening = '';
 
-  // Find the toolbar button whose press opens SL/TP, and turn its opening tag into a self-closing
-  // tag so it can run on its own.
+  // Find the toolbar button whose press opens Pending Order / SL-TP, and turn its opening tag into
+  // a self-closing tag so it can run on its own.
   const visit = (node: ts.Node) => {
-    if (ts.isJsxOpeningElement(node) && node.getText(native).includes("routeChartWindowToolbarAction('sltp')")) {
+    if (ts.isJsxOpeningElement(node) && node.getText(native).includes("routeChartWindowToolbarAction('pending')")) {
       opening = node.getText(native).replace(/>$/, '/>');
     }
 
@@ -245,14 +245,15 @@ test('the SL/TP toolbar button waits for release to protect horizontal scrolling
   // Run the tag with a fake React that just returns the props, so the test can read them.
   const props = evaluate(opening, {
     React: { createElement: (_type: unknown, attributes: unknown) => attributes }, Pressable: 'Pressable',
-    styles: {}, chartSlTpBackendLocked: false, chartDirectProtectionActive: false, showChartTradeSheet: false,
+    t: (label: string) => label,
+    styles: {}, compactHeaderUsesTwoPages: true, chartPendingToolbarBackendLocked: false, showChartTradeSheet: false,
     routeChartWindowToolbarAction: (action: string) => routes.push(action),
   });
 
-  // Inside the horizontal ScrollView, SL/TP must not fire on press-in/touch-start while scrolling.
+  // Inside the horizontal ScrollView, Pending Order / SL-TP must not fire on press-in/touch-start while scrolling.
   assert.equal(props.activateOnPressIn, undefined);
   assert.equal(props.activateOnTouchStart, undefined);
   assert.equal(props.unstable_pressDelay, 0);
   props.onPress();
-  assert.deepEqual(routes, ['sltp']);
+  assert.deepEqual(routes, ['pending']);
 });

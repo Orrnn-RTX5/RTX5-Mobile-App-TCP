@@ -38,6 +38,12 @@ export type OneClickDisclaimerConfirmCallback = () => void;
 
 type OneClickDisclaimerListener = (visible: boolean) => void;
 
+export {
+  markOneClickPromptAcceptedForLaunch,
+  resetOneClickLaunchPromptStateForTests,
+  shouldPromptOneClickOnEnableTap,
+} from '../oneClickLaunchPrompt';
+
 // Lightweight module-level pub/sub store so any screen (Chart, Trade, Settings)
 // can request the One-Click disclaimer popup without threading props through navigation.
 let disclaimerVisible = false;

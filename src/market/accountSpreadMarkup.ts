@@ -72,8 +72,6 @@ export const clearAccountSpreadMarkups = (): void => {
   commit(null, EMPTY_SPREAD_MARKUP_MAP);
 };
 
-export const getAccountSpreadMarkupMap = (): SpreadMarkupMap => activeMap;
-
 export const getAccountSpreadMarkup = (symbol: unknown): SpreadMarkupEntry | undefined =>
   activeMap.size > 0 ? activeMap.get(normalizeSpreadMarkupSymbol(symbol)) : undefined;
 

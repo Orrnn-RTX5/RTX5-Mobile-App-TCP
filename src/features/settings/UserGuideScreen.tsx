@@ -33,6 +33,7 @@ import { makeUserGuideStyles, type UserGuideStyles } from './UserGuideScreen.sty
 import { resolveSettingsRowIconTheme, SettingsVectorIcon } from './SettingsScreen/SettingsVectorIcons';
 import { MAX_FONT_SIZE_MULTIPLIER } from '../../ui/theme/typography';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
+import { useDeferredActiveFlag } from '../../hooks/useDeferredActiveFlag';
 import { useTranslation } from '../../i18n/useTranslation';
 import {
   GUIDE_FOOTER_NOTE,
@@ -45,6 +46,9 @@ import {
 // Build the static manual in the retained host before it is selected so the
 // first sidebar reveal is complete.
 const USER_GUIDE_BODY_PREWARM_DELAY_MS = 0;
+
+// Let the native Android/iOS Stack push settle before appending chapters 3-8 below the fold.
+const USER_GUIDE_FOCUS_TRANSITION_DELAY_MS = 260;
 
 /**
  * Displays tutorials, documentation, and user guides on how to use the trading platform.
@@ -86,11 +90,11 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
     }
 
     if (selectedSectionId === 'all') {
-      return allSectionsReady ? GUIDE_MANUAL_SECTIONS : GUIDE_MANUAL_SECTIONS.slice(0, 2);
+      return (allSectionsReady && isScreenFocused) ? GUIDE_MANUAL_SECTIONS : GUIDE_MANUAL_SECTIONS.slice(0, 2);
     }
 
     return GUIDE_MANUAL_SECTIONS.filter((section) => section.id === selectedSectionId);
-  }, [allSectionsReady, keepSectionsPopulated, selectedSectionId]);
+  }, [allSectionsReady, isScreenFocused, keepSectionsPopulated, selectedSectionId]);
 
   const menuIconColor = isDark ? '#F8FAFC' : '#050505';
   const bodySectionIconColor = bodyIsDark ? '#60A5FA' : '#0A6EEB';
@@ -306,10 +310,14 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
   );
 });
 
-// Route entry wrapper that defers focus updates by one frame to keep navigation animations smooth.
+// Route entry wrapper that lets the native push settle before appending chapters 3-8.
 export function UserGuideScreen() {
   const isScreenFocused = useIsFocused();
-  const deferredScreenFocused = useNextFrameValue(isScreenFocused);
+  const transitionReady = useDeferredActiveFlag(
+    isScreenFocused,
+    Platform.OS === 'ios' || Platform.OS === 'android' ? USER_GUIDE_FOCUS_TRANSITION_DELAY_MS : 0,
+  );
+  const deferredScreenFocused = useNextFrameValue(transitionReady);
   return <UserGuideScreenInner isScreenFocused={deferredScreenFocused} />;
 }
 

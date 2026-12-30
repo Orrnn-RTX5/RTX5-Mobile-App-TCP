@@ -76,6 +76,8 @@ Every fix must work reliably across **all production devices** — not just a si
   - Run targeted unit/contract/regression suites (`npx tsx --test ...`) plus `npm run test:interaction`.
   - Add regression tests for every bug fixed.
   - When debugging live device issues on a USB-connected Android phone, inspect only `com.rtx5.app` (and MT5 only when the user explicitly asks for side-by-side comparison); never open unrelated apps.
+- **Sentry Fixed Issues Log Auto-Update Rule:**
+  - Whenever the user shares any new Android or iOS Sentry issue and it is fixed in this codebase, **always update `SENTRY_FIXED_ISSUES_LOG.md`** (recording the Sentry Short ID & numeric ID, platform, exact affected device model(s) & OS version, error/crash summary, root cause, fix applied, modified files, and OTA/build status) alongside `SENTRY_ISSUES_ANDROID.md` / `SENTRY_ISSUES_IOS.md` (`SENTRY_FIX_LEDGER`). When an OTA ships, move newly shipped issues from Section 1 into Section 2 (Android) or Section 3 (iOS) with the live OTA version.
 - **Environment & Secrets Safety:**
   - Shell is Windows PowerShell 5.1 (use `;` instead of `&&`/`||`, and PowerShell cmdlets instead of POSIX tools).
   - Never print, hardcode, or commit secrets/tokens from `.env` (e.g., `EOO_TOKEN`, `RX5_TOKEN`, Sentry tokens).

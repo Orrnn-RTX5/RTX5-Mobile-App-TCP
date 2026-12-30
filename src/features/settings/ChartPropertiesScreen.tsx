@@ -35,11 +35,23 @@ import { router, Stack } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+  Animated,
+  Easing,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen } from '../../ui/components/Screen';
 import { useDeferredRouteContentReady } from '../../ui/components/DeferredRouteMount';
 import { useTranslation } from '../../i18n/useTranslation';
+import { isAndroidWorkletsTeardownSafe } from '../../utils/workletsTeardownSafety';
 import {
   safeRouterBack,
   scheduleBackNavigationAfterVisualFrame,
@@ -53,7 +65,9 @@ import {
   CHART_COLOR_SCHEME_PRESETS,
   ChartColorScheme,
   ChartColorsConfig,
+  resolveChartColorSchemeLabel,
   resolveChartColorsForTheme,
+  resolveContrastCandleStrokeColor,
   useUserPreferences,
 } from '../../state/userPreferences';
 import { ThemeColors } from '../../ui/theme/glass';
@@ -70,6 +84,17 @@ import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /** Keep the chrome instant; only mount the WebView preview after this settle. */
 const SCHEMA_COLORS_PREVIEW_DELAY_MS = 120;
+// Keep below-the-fold color groups & heavy WebView instantiation strictly off the ~215ms
+// open-slide animation so Android and 120Hz iOS ProMotion glide with zero mid-transition hitch.
+const CHART_PROPERTIES_BELOW_FOLD_DEFER_MS = 235;
+const LIVE_PREVIEW_WEBVIEW_SETTLE_MS = 115;
+const LIVE_PREVIEW_FADE_IN_MS = 180;
+const QUICK_MODAL_ENTER_DURATION_MS = 200;
+const COLOR_SHEET_BACKDROP_ENTER_DURATION_MS = 200;
+const COLOR_SHEET_ENTER_DURATION_MS = 215;
+const COLOR_SHEET_CLOSE_DURATION_MS = 150;
+const COLOR_SHEET_SLIDE_OFFSET_Y = 36;
+const COLOR_PICKER_LAYOUT_FAILSAFE_MS = 64;
 
 // Lazily load `LiveChartPreview` only when the preview actually mounts (after the 120 ms settle)
 // so opening or referencing `ChartPropertiesScreen` never evaluates ~1.65 MB of LightweightCharts +
@@ -86,9 +111,117 @@ function getLiveChartPreview(): LiveChartPreviewComponent {
 }
 
 function LiveChartPreview(props: React.ComponentProps<LiveChartPreviewComponent>) {
+  // Defer heavy WebView instantiation past the remaining ~115ms of the 215ms screen open glide
+  // (120ms + 115ms = 235ms) while `useLiveCandles` warms candles in parallel, then crossfade in.
+  const [webviewMountReady, setWebviewMountReady] = useState(Platform.OS === 'web');
+  const fadeAnim = useRef(new Animated.Value(Platform.OS === 'web' ? 1 : 0)).current;
+
+  useEffect(() => {
+    if (webviewMountReady || !props.active) return undefined;
+    const timer = setTimeout(() => {
+      setWebviewMountReady(true);
+    }, LIVE_PREVIEW_WEBVIEW_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [props.active, webviewMountReady]);
+
+  useEffect(() => {
+    if (!webviewMountReady || Platform.OS === 'web') return undefined;
+    let cancelled = false;
+    const anim = Animated.timing(fadeAnim, {
+      toValue: 1,
+      duration: LIVE_PREVIEW_FADE_IN_MS,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    anim.start(({ finished }) => {
+      if (!cancelled && !finished) {
+        fadeAnim.setValue(1);
+      }
+    });
+    return () => {
+      cancelled = true;
+      anim.stop();
+    };
+  }, [fadeAnim, webviewMountReady]);
+
+  if (!webviewMountReady) {
+    return null;
+  }
+
   const PreviewComponent = getLiveChartPreview();
-  return <PreviewComponent {...props} />;
+  return (
+    <Animated.View
+      collapsable={false}
+      needsOffscreenAlphaCompositing={false}
+      style={[StyleSheet.absoluteFillObject, { opacity: fadeAnim }]}
+    >
+      <PreviewComponent {...props} />
+    </Animated.View>
+  );
 }
+
+/**
+ * Native-driver smooth entrance card for quick Scheme/Source selector popups (matches Timeframe picker).
+ */
+const SmoothQuickModalCard = React.memo(function SmoothQuickModalCard({
+  style,
+  children,
+}: {
+  style: object;
+  children: React.ReactNode;
+}) {
+  const enterAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    let cancelled = false;
+    const anim = Animated.timing(enterAnim, {
+      toValue: 1,
+      duration: QUICK_MODAL_ENTER_DURATION_MS,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    anim.start(({ finished }) => {
+      if (!cancelled && !finished) {
+        enterAnim.setValue(1);
+      }
+    });
+    return () => {
+      cancelled = true;
+      anim.stop();
+    };
+  }, [enterAnim]);
+
+  const animatedStyle = useMemo(
+    () => ({
+      opacity: Platform.OS === 'ios' ? enterAnim : 1,
+      transform: [
+        {
+          scale: enterAnim.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0.96, 1],
+          }),
+        },
+        {
+          translateY: enterAnim.interpolate({
+            inputRange: [0, 1],
+            outputRange: [6, 0],
+          }),
+        },
+      ],
+    }),
+    [enterAnim],
+  );
+
+  return (
+    <Animated.View
+      collapsable={false}
+      needsOffscreenAlphaCompositing={false}
+      style={[style, animatedStyle]}
+    >
+      {children}
+    </Animated.View>
+  );
+});
 
 // Lazily load `reanimated-color-picker` (~587 KB) only when the user actually
 // opens the custom color editor modal, avoiding eager evaluation in the hosted
@@ -102,6 +235,14 @@ function getReanimatedColorPicker(): ReanimatedColorPickerModule {
   }
   return cachedReanimatedColorPicker;
 }
+
+// Curated zero-worklet color palette used on legacy Android (< 103) where
+// `reanimated-color-picker` must not load unpatched `worklets@0.13.0` (`RTX5-MOBILE-4E`).
+const LEGACY_ANDROID_COLOR_SWATCHES = [
+  '#000000', '#121212', '#1E1E1E', '#334155', '#94A3B8', '#FFFFFF',
+  '#22C55E', '#16A34A', '#10B981', '#06B6D4', '#3B82F6', '#2563EB',
+  '#EF4444', '#DC2626', '#F97316', '#F59E0B', '#EAB308', '#A855F7',
+] as const;
 
 // Match the app dark palette for the chart preferences shell and cards.
 const SETTINGS_DARK_BACKGROUND = '#121212';
@@ -146,12 +287,17 @@ const LINKED_CANDLE_COLOR_KEYS: Partial<Record<keyof ChartColorsConfig, keyof Ch
 };
 
 /**
- * Pre-defined chart color schemes. 
- * The 'Custom' scheme is activated automatically if the user manually overrides a specific color.
+ * Pre-defined chart color schemes (7 institutional candle pairs + Custom).
+ * Tapping Custom immediately activates Custom mode; editing any individual color
+ * also switches into Custom mode while preserving the customized palette.
  */
 const SCHEME_OPTIONS: Array<{ key: ChartColorScheme; label: string }> = [
   { key: 'green_on_black', label: CHART_COLOR_SCHEME_PRESETS.green_on_black.label },
+  { key: 'green_and_black', label: CHART_COLOR_SCHEME_PRESETS.green_and_black.label },
+  { key: 'green_and_blue', label: CHART_COLOR_SCHEME_PRESETS.green_and_blue.label },
+  { key: 'blue_and_black', label: CHART_COLOR_SCHEME_PRESETS.blue_and_black.label },
   { key: 'black_on_white', label: CHART_COLOR_SCHEME_PRESETS.black_on_white.label },
+  { key: 'white_and_black', label: CHART_COLOR_SCHEME_PRESETS.white_and_black.label },
   { key: 'yellow_on_black', label: CHART_COLOR_SCHEME_PRESETS.yellow_on_black.label },
   { key: 'custom', label: 'Custom' },
 ];
@@ -455,9 +601,21 @@ export function ChartPropertiesScreen({
   const T = useTheme({ active: themeActive });
   const isDark = useIsDarkTheme({ active: themeActive });
   const insets = useSafeAreaInsets();
-  const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
-  const { width } = useWindowDimensions();
-  const isCompact = width < 390;
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const styles = useMemo(() => getCachedChartPropertiesStyles(T, isDark), [T, isDark]);
+
+  // Mount below-the-fold CANVAS & CANDLES color rows strictly after the ~215ms entrance glide
+  // settles (Header + 240px Live Preview + 2x2 Scheme Grid fill 100% of phone screens on Frame 0).
+  const [colorGroupsReady, setColorGroupsReady] = useState(
+    Platform.OS === 'web' || windowHeight >= 1080,
+  );
+  useEffect(() => {
+    if (colorGroupsReady || !isScreenFocused) return undefined;
+    const timer = setTimeout(() => {
+      setColorGroupsReady(true);
+    }, CHART_PROPERTIES_BELOW_FOLD_DEFER_MS);
+    return () => clearTimeout(timer);
+  }, [colorGroupsReady, isScreenFocused]);
 
   // Delay the live WebView preview so Schema & Colors chrome paints on the
   // first frame. Candles and WebView work start only after that settle; the
@@ -499,48 +657,26 @@ export function ChartPropertiesScreen({
 
     return {
       green_on_black: resolvePreset('green_on_black'),
+      green_and_black: resolvePreset('green_and_black'),
+      green_and_blue: resolvePreset('green_and_blue'),
+      blue_and_black: resolvePreset('blue_and_black'),
       black_on_white: resolvePreset('black_on_white'),
+      white_and_black: resolvePreset('white_and_black'),
       yellow_on_black: resolvePreset('yellow_on_black'),
     };
   }, [isDark]);
 
-  // Detects when a manually edited "custom" palette still exactly matches one of the built-in presets.
-  const effectiveColorScheme = useMemo<ChartColorScheme>(() => {
-    if (chartColorScheme !== 'custom') {
-      return chartColorScheme;
+  // Honor the active scheme verbatim — selecting "Custom" must stay visibly selected
+  // immediately instead of snapping back to a matching preset before the first edit.
+  const effectiveColorScheme: ChartColorScheme = chartColorScheme;
+
+  const handleSelectScheme = useCallback((scheme: ChartColorScheme) => {
+    if (scheme === 'custom') {
+      setChartColorScheme('custom', resolvedChartColors);
+      return;
     }
-
-    const compareColor = (value?: string) =>
-      typeof value === 'string' ? value.trim().toLowerCase().replace(/\s+/g, '') : '';
-    const keysToCompare: Array<keyof ChartColorsConfig> = [
-      'background',
-      'foreground',
-      'grid',
-      'candlesUptrend',
-      'candlesDowntrend',
-      'hollowBody',
-      'lineBody',
-    ];
-
-    const presetKeys: Array<Exclude<ChartColorScheme, 'custom'>> = [
-      'green_on_black',
-      'black_on_white',
-      'yellow_on_black',
-    ];
-
-    for (const presetKey of presetKeys) {
-      const presetResolved = themedPresetColors[presetKey];
-      if (
-        keysToCompare.every(
-          (key) => compareColor(resolvedChartColors[key]) === compareColor(presetResolved[key]),
-        )
-      ) {
-        return presetKey;
-      }
-    }
-
-    return 'custom';
-  }, [chartColorScheme, resolvedChartColors, themedPresetColors]);
+    setChartColorScheme(scheme);
+  }, [resolvedChartColors, setChartColorScheme]);
 
   // Local state for picker popups, active color editor draft, preview candle count, and viewport resets.
   const [schemeModalOpen, setSchemeModalOpen] = useState(false);
@@ -551,13 +687,131 @@ export function ChartPropertiesScreen({
   >(undefined);
 
   const [activeColorKey, setActiveColorKey] = useState<keyof ChartColorsConfig | null>(null);
+  const [colorEditorClosing, setColorEditorClosing] = useState(false);
   const [draftColor, setDraftColor] = useState('');
+  const initialEditorColorRef = useRef<string>('');
+  const colorEditorClosingRef = useRef(false);
+  const colorSheetBackdropAnim = useRef(new Animated.Value(0)).current;
+  const colorSheetAnim = useRef(new Animated.Value(0)).current;
+  const colorSheetActiveAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const colorSheetRevealStartedRef = useRef(false);
+  const colorSheetRevealFrame1Ref = useRef<number | null>(null);
+  const colorSheetRevealFrame2Ref = useRef<number | null>(null);
+  const colorSheetRevealFailsafeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const colorSheetSessionTokenRef = useRef(0);
   const livePickerFrameRef = useRef<number | null>(null);
   const pendingPickerDraftRef = useRef<string | null>(null);
   const backNavigationStartedRef = useRef(false);
   const scrollViewRef = useRef<ScrollView | null>(null);
   const scrollLockWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const timeframePickerHostRef = useRef<ChartPropertiesTimeframePickerHostHandle>(null);
+
+  const cancelColorSheetTransitions = useCallback(() => {
+    if (colorSheetRevealFrame1Ref.current !== null) {
+      try {
+        if (typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(colorSheetRevealFrame1Ref.current);
+        }
+      } catch {
+        // Ignore already fired animation frame.
+      }
+      colorSheetRevealFrame1Ref.current = null;
+    }
+    if (colorSheetRevealFrame2Ref.current !== null) {
+      try {
+        if (typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(colorSheetRevealFrame2Ref.current);
+        }
+      } catch {
+        // Ignore already fired animation frame.
+      }
+      colorSheetRevealFrame2Ref.current = null;
+    }
+    if (colorSheetRevealFailsafeRef.current !== null) {
+      clearTimeout(colorSheetRevealFailsafeRef.current);
+      colorSheetRevealFailsafeRef.current = null;
+    }
+    colorSheetActiveAnimRef.current?.stop();
+    colorSheetActiveAnimRef.current = null;
+  }, []);
+
+  const startColorSheetReveal = useCallback((token: number) => {
+    if (colorSheetRevealStartedRef.current || colorSheetSessionTokenRef.current !== token || colorEditorClosingRef.current) {
+      return;
+    }
+    colorSheetRevealStartedRef.current = true;
+    if (colorSheetRevealFailsafeRef.current !== null) {
+      clearTimeout(colorSheetRevealFailsafeRef.current);
+      colorSheetRevealFailsafeRef.current = null;
+    }
+    const enterAnim = Animated.parallel([
+      Animated.timing(colorSheetBackdropAnim, {
+        toValue: 1,
+        duration: COLOR_SHEET_BACKDROP_ENTER_DURATION_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(colorSheetAnim, {
+        toValue: 1,
+        duration: COLOR_SHEET_ENTER_DURATION_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+    colorSheetActiveAnimRef.current = enterAnim;
+    enterAnim.start(({ finished }) => {
+      if (colorSheetSessionTokenRef.current !== token) return;
+      colorSheetActiveAnimRef.current = null;
+      if (!finished && !colorEditorClosingRef.current) {
+        colorSheetBackdropAnim.setValue(1);
+        colorSheetAnim.setValue(1);
+      }
+    });
+  }, [colorSheetAnim, colorSheetBackdropAnim]);
+
+  const handleColorPickerRowLayout = useCallback(() => {
+    const token = colorSheetSessionTokenRef.current;
+    if (colorSheetRevealStartedRef.current || colorEditorClosingRef.current) {
+      return;
+    }
+    // Wait two RAF ticks after Panel1/HueSlider layout so Reanimated's UI-thread
+    // worklet paints the black saturation/brightness gradient and final thumb positions
+    // invisibly at opacity 0 before gliding the bottom sheet smoothly onto screen.
+    if (typeof requestAnimationFrame === 'function') {
+      if (colorSheetRevealFrame1Ref.current !== null) return;
+      colorSheetRevealFrame1Ref.current = requestAnimationFrame(() => {
+        colorSheetRevealFrame1Ref.current = null;
+        colorSheetRevealFrame2Ref.current = requestAnimationFrame(() => {
+          colorSheetRevealFrame2Ref.current = null;
+          startColorSheetReveal(token);
+        });
+      });
+    } else {
+      startColorSheetReveal(token);
+    }
+  }, [startColorSheetReveal]);
+
+  const colorSheetAnimatedStyle = useMemo(
+    () => ({
+      opacity: colorSheetAnim,
+      transform: [
+        {
+          translateY: colorSheetAnim.interpolate({
+            inputRange: [0, 1],
+            outputRange: [COLOR_SHEET_SLIDE_OFFSET_Y, 0],
+          }),
+        },
+      ],
+    }),
+    [colorSheetAnim],
+  );
+
+  // Explicit pixel width lets `HueSlider` initialize its Reanimated `width` SharedValue on
+  // Frame 0 instead of 0px, eliminating the left-edge thumb jump on open.
+  const colorPickerSliderWidth = useMemo(() => {
+    const sheetWidth = Math.min(Math.max(windowWidth || 360, 280), 440);
+    return Math.max(160, Math.round(sheetWidth - 36 - insets.left - insets.right));
+  }, [insets.left, insets.right, windowWidth]);
 
   const clearScrollLockWatchdog = useCallback(() => {
     if (scrollLockWatchdogRef.current !== null) {
@@ -602,9 +856,20 @@ export function ChartPropertiesScreen({
     }
   }, [isScreenFocused, unlockOuterScroll]);
 
-  useEffect(() => registerInteractionLifecycleHandler(() => {
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
     unlockOuterScroll();
-  }), [unlockOuterScroll]);
+    if (phase === 'suspend' && colorEditorClosingRef.current) {
+      cancelColorSheetTransitions();
+      colorEditorClosingRef.current = false;
+      setColorEditorClosing(false);
+      setActiveColorKey(null);
+    }
+  }), [cancelColorSheetTransitions, unlockOuterScroll]);
+
+  useEffect(() => () => {
+    cancelColorSheetTransitions();
+    colorSheetSessionTokenRef.current += 1;
+  }, [cancelColorSheetTransitions]);
 
   useEffect(() => clearScrollLockWatchdog, [clearScrollLockWatchdog]);
 
@@ -740,7 +1005,7 @@ export function ChartPropertiesScreen({
     () => [
       {
         key: 'scheme',
-        label: `${t('Scheme')}: ${t(SCHEME_OPTIONS.find((option) => option.key === effectiveColorScheme)?.label ?? 'Custom')}`,
+        label: `${t('Scheme')}: ${t(resolveChartColorSchemeLabel(effectiveColorScheme, isDark))}`,
         showChevron: true,
         onPress: () => setSchemeModalOpen(true),
       },
@@ -757,7 +1022,7 @@ export function ChartPropertiesScreen({
         onPress: handleResetPreviewViewport,
       },
     ],
-    [effectiveColorScheme, handleResetPreviewViewport, priceSource, resolvedVisibleCandleCount, t],
+    [effectiveColorScheme, handleResetPreviewViewport, isDark, priceSource, resolvedVisibleCandleCount, t],
   );
 
   // Combine global chart display flags with the preview's volume-pane preference.
@@ -779,9 +1044,18 @@ export function ChartPropertiesScreen({
     return '#' + [r, g, b].map(c => Number(c).toString(16).padStart(2, '0')).join('').toUpperCase();
   };
 
-  // Opens the color editor sheet pre-loaded with the tapped element's resolved hex color.
+  // Opens the color editor sheet pre-loaded with the tapped element's resolved hex color,
+  // staging opacity at 0 until Panel1/HueSlider finish first layout so there is zero Frame-1 flash.
   const openColorEditor = (key: keyof ChartColorsConfig) => {
-    setActiveColorKey(key);
+    cancelColorSheetTransitions();
+    colorSheetSessionTokenRef.current += 1;
+    const token = colorSheetSessionTokenRef.current;
+    colorSheetRevealStartedRef.current = false;
+    colorEditorClosingRef.current = false;
+    setColorEditorClosing(false);
+    colorSheetBackdropAnim.setValue(0);
+    colorSheetAnim.setValue(0);
+
     let color = resolvedChartColors[key] || '#000000';
 
     // Convert rgba() to hex so colorKit can parse it
@@ -789,8 +1063,49 @@ export function ChartPropertiesScreen({
       color = rgbaToHex(color);
     }
 
-    setDraftColor(color);
+    const normalizedInitial = normalizeChartColorInput(color) ?? color;
+    initialEditorColorRef.current = normalizedInitial;
+    setDraftColor(normalizedInitial);
+    setActiveColorKey(key);
+
+    colorSheetRevealFailsafeRef.current = setTimeout(() => {
+      colorSheetRevealFailsafeRef.current = null;
+      startColorSheetReveal(token);
+    }, COLOR_PICKER_LAYOUT_FAILSAFE_MS);
   };
+
+  // Smoothly glides the color editor sheet closed over 150ms (0ms immediate touch release).
+  const closeColorEditorSmoothly = useCallback(() => {
+    if (colorEditorClosingRef.current) return;
+    cancelColorSheetTransitions();
+    colorEditorClosingRef.current = true;
+    setColorEditorClosing(true);
+    colorSheetSessionTokenRef.current += 1;
+    const token = colorSheetSessionTokenRef.current;
+
+    const exitAnim = Animated.parallel([
+      Animated.timing(colorSheetBackdropAnim, {
+        toValue: 0,
+        duration: COLOR_SHEET_CLOSE_DURATION_MS,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(colorSheetAnim, {
+        toValue: 0,
+        duration: COLOR_SHEET_CLOSE_DURATION_MS,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]);
+    colorSheetActiveAnimRef.current = exitAnim;
+    exitAnim.start(() => {
+      if (colorSheetSessionTokenRef.current !== token) return;
+      colorSheetActiveAnimRef.current = null;
+      colorEditorClosingRef.current = false;
+      setColorEditorClosing(false);
+      setActiveColorKey(null);
+    });
+  }, [cancelColorSheetTransitions, colorSheetAnim, colorSheetBackdropAnim]);
 
   // Persists an edited chart color to Zustand, freezing preset colors first when transitioning into Custom mode.
   const commitChartColor = (key: keyof ChartColorsConfig, color: string) => {
@@ -816,16 +1131,21 @@ export function ChartPropertiesScreen({
     }
   };
 
-  // Commits the final valid draft color and closes the color editor bottom sheet.
+  // Commits the final valid draft color ONLY if it actually changed, then smoothly closes the sheet.
   const applyDraftColor = (value: string) => {
-    if (!activeColorKey) return;
+    if (!activeColorKey || colorEditorClosingRef.current) return;
     const normalized = normalizeChartColorInput(value);
-    if (normalized) {
+    const initialNormalized = normalizeChartColorInput(initialEditorColorRef.current) ?? initialEditorColorRef.current;
+    if (
+      normalized
+      && normalized.toLowerCase() !== initialNormalized.toLowerCase()
+    ) {
       setDraftColor(normalized);
       commitChartColor(activeColorKey, normalized);
+      initialEditorColorRef.current = normalized;
     }
 
-    setActiveColorKey(null);
+    closeColorEditorSmoothly();
   };
 
   // Updates the HEX input draft and commits immediately whenever the user types a complete valid color.
@@ -833,8 +1153,10 @@ export function ChartPropertiesScreen({
     setDraftColor(value);
     if (!activeColorKey) return;
     const normalized = normalizeChartColorInput(value);
-    if (normalized) {
+    const initialNormalized = normalizeChartColorInput(initialEditorColorRef.current) ?? initialEditorColorRef.current;
+    if (normalized && normalized.toLowerCase() !== initialNormalized.toLowerCase()) {
       commitChartColor(activeColorKey, normalized);
+      initialEditorColorRef.current = normalized;
     }
   };
 
@@ -864,12 +1186,19 @@ export function ChartPropertiesScreen({
     setDraftColor(value);
     if (!activeColorKey) return;
     const normalized = normalizeChartColorInput(value);
-    if (normalized) {
+    const initialNormalized = normalizeChartColorInput(initialEditorColorRef.current) ?? initialEditorColorRef.current;
+    if (normalized && normalized.toLowerCase() !== initialNormalized.toLowerCase()) {
       commitChartColor(activeColorKey, normalized);
+      initialEditorColorRef.current = normalized;
     }
   };
 
-  const colorPickerModule = activeColorKey !== null ? getReanimatedColorPicker() : null;
+  const useLegacyAndroidZeroWorkletColorPicker =
+    Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe();
+  const colorPickerModule =
+    activeColorKey !== null && !useLegacyAndroidZeroWorkletColorPicker
+      ? getReanimatedColorPicker()
+      : null;
   const ColorPicker = colorPickerModule?.default;
   const HueSlider = colorPickerModule?.HueSlider;
   const Panel1 = colorPickerModule?.Panel1;
@@ -992,7 +1321,7 @@ export function ChartPropertiesScreen({
 
         <View style={styles.panel}>
           <View style={styles.panelBody}>
-              {/* ── Scheme presets — 2×2 visual grid ─────────────────────── */}
+              {/* ── Scheme presets — 2×4 visual grid ─────────────────────── */}
               <Text style={styles.colorGroupTitle}>{t('SCHEME')}</Text>
               <View style={styles.schemeGrid}>
                 {SCHEME_OPTIONS.map((option) => {
@@ -1008,10 +1337,23 @@ export function ChartPropertiesScreen({
                     ? presetColors.background
                     : (isDark ? SETTINGS_DARK_CARD_BACKGROUND : '#F1F5F9');
 
+                  const miniUpStroke = presetColors
+                    ? resolveContrastCandleStrokeColor(presetColors.candlesUptrend, schemePreviewBackground)
+                    : '#26A69A';
+                  const miniDownStroke = presetColors
+                    ? resolveContrastCandleStrokeColor(presetColors.candlesDowntrend, schemePreviewBackground)
+                    : '#EF5350';
+                  const miniUpNeedsBorder = presetColors
+                    ? miniUpStroke.toLowerCase() !== presetColors.candlesUptrend.toLowerCase()
+                    : false;
+                  const miniDownNeedsBorder = presetColors
+                    ? miniDownStroke.toLowerCase() !== presetColors.candlesDowntrend.toLowerCase()
+                    : false;
+
                   return (
                     <Pressable
                       key={option.key}
-                      onPress={() => setChartColorScheme(option.key)}
+                      onPress={() => handleSelectScheme(option.key)}
                       style={[styles.schemeTile, isActive && styles.schemeTileActive]}
                     >
                       {/* Mini chart preview surface */}
@@ -1022,18 +1364,52 @@ export function ChartPropertiesScreen({
                       ]}>
                         {presetColors ? (
                           <View style={styles.schemeCandleRow}>
-                            <View style={[styles.schemeMiniWick, { backgroundColor: presetColors.candlesUptrend, height: 26 }]} />
-                            <View style={[styles.schemeMiniBody, { backgroundColor: presetColors.candlesUptrend, height: 14 }]} />
+                            <View style={[styles.schemeMiniWick, { backgroundColor: miniUpStroke, height: 26 }]} />
+                            <View
+                              style={[
+                                styles.schemeMiniBody,
+                                {
+                                  backgroundColor: presetColors.candlesUptrend,
+                                  height: 14,
+                                  borderWidth: miniUpNeedsBorder ? 1 : 0,
+                                  borderColor: miniUpStroke,
+                                },
+                              ]}
+                            />
                             <View style={[styles.schemeMiniGap]} />
-                            <View style={[styles.schemeMiniWick, { backgroundColor: presetColors.candlesDowntrend, height: 22 }]} />
-                            <View style={[styles.schemeMiniBody, { backgroundColor: presetColors.candlesDowntrend, height: 11 }]} />
+                            <View style={[styles.schemeMiniWick, { backgroundColor: miniDownStroke, height: 22 }]} />
+                            <View
+                              style={[
+                                styles.schemeMiniBody,
+                                {
+                                  backgroundColor: presetColors.candlesDowntrend,
+                                  height: 11,
+                                  borderWidth: miniDownNeedsBorder ? 1 : 0,
+                                  borderColor: miniDownStroke,
+                                },
+                              ]}
+                            />
                             <View style={[styles.schemeMiniGap]} />
-                            <View style={[styles.schemeMiniWick, { backgroundColor: presetColors.candlesUptrend, height: 18 }]} />
-                            <View style={[styles.schemeMiniBody, { backgroundColor: presetColors.candlesUptrend, height: 9 }]} />
+                            <View style={[styles.schemeMiniWick, { backgroundColor: miniUpStroke, height: 18 }]} />
+                            <View
+                              style={[
+                                styles.schemeMiniBody,
+                                {
+                                  backgroundColor: presetColors.candlesUptrend,
+                                  height: 9,
+                                  borderWidth: miniUpNeedsBorder ? 1 : 0,
+                                  borderColor: miniUpStroke,
+                                },
+                              ]}
+                            />
                           </View>
                         ) : (
                           <View style={styles.schemeCustomIconWrap}>
-                            <Ionicons name="color-palette" size={22} color={isDark ? '#94A3B8' : '#64748B'} />
+                            <Ionicons
+                              name="color-palette"
+                              size={22}
+                              color={isActive ? '#3B82F6' : (isDark ? '#94A3B8' : '#64748B')}
+                            />
                           </View>
                         )}
                         {isActive && (
@@ -1046,7 +1422,7 @@ export function ChartPropertiesScreen({
                       {/* Label below the preview */}
                       <View style={styles.schemeTileFoot}>
                         <Text style={[styles.schemeTileLabel, isActive && styles.schemeTileLabelActive]} numberOfLines={1}>
-                          {t(option.label)}
+                          {t(resolveChartColorSchemeLabel(option.key, isDark))}
                         </Text>
                       </View>
                     </Pressable>
@@ -1055,7 +1431,7 @@ export function ChartPropertiesScreen({
               </View>
 
               {/* ── Grouped color fields ─────────────────────────────────── */}
-              {COLOR_GROUPS.map((group) => (
+              {colorGroupsReady ? COLOR_GROUPS.map((group) => (
                 <View key={group.title} style={styles.colorGroup}>
                   <Text style={styles.colorGroupTitle}>{t(group.title)}</Text>
                   <View style={styles.colorGroupCard}>
@@ -1090,7 +1466,7 @@ export function ChartPropertiesScreen({
                     ))}
                   </View>
                 </View>
-              ))}
+              )) : null}
           </View>
         </View>
       </ScrollView>
@@ -1118,21 +1494,30 @@ export function ChartPropertiesScreen({
           onRequestClose={() => setSchemeModalOpen(false)}
         >
           <Pressable style={styles.modalBackdrop} onPress={() => setSchemeModalOpen(false)}>
-            <View style={styles.modalCard}>
-              {SCHEME_OPTIONS.map((option) => (
-                <Pressable
-                  key={option.key}
-                  style={styles.modalRow}
-                  onPress={() => {
-                    setChartColorScheme(option.key);
-                    setSchemeModalOpen(false);
-                  }}
-                >
-                  <Text style={[styles.modalRowText, option.key === effectiveColorScheme && styles.modalRowTextActive]}>{t(option.label)}</Text>
-                  {option.key === effectiveColorScheme && <Ionicons name="checkmark" size={16} color={T.trading.buy.primary} />}
-                </Pressable>
-              ))}
-            </View>
+            <SmoothQuickModalCard style={styles.modalCard}>
+              <ScrollView
+                style={styles.modalScroll}
+                keyboardShouldPersistTaps="always"
+                canCancelContentTouches={Platform.OS === 'ios'}
+                contentInsetAdjustmentBehavior="never"
+                automaticallyAdjustContentInsets={false}
+                showsVerticalScrollIndicator={false}
+              >
+                {SCHEME_OPTIONS.map((option) => (
+                  <Pressable
+                    key={option.key}
+                    style={styles.modalRow}
+                    onPress={() => {
+                      handleSelectScheme(option.key);
+                      setSchemeModalOpen(false);
+                    }}
+                  >
+                    <Text style={[styles.modalRowText, option.key === effectiveColorScheme && styles.modalRowTextActive]}>{t(resolveChartColorSchemeLabel(option.key, isDark))}</Text>
+                    {option.key === effectiveColorScheme && <Ionicons name="checkmark" size={16} color={T.trading.buy.primary} />}
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </SmoothQuickModalCard>
           </Pressable>
         </Modal>
       ) : null}
@@ -1147,7 +1532,7 @@ export function ChartPropertiesScreen({
           onRequestClose={() => setSourceModalOpen(false)}
         >
           <Pressable style={styles.modalBackdrop} onPress={() => setSourceModalOpen(false)}>
-            <View style={styles.modalCard}>
+            <SmoothQuickModalCard style={styles.modalCard}>
               {([
                 { key: 'bid', label: 'Bid price' },
                 { key: 'ask', label: 'Ask price' },
@@ -1166,7 +1551,7 @@ export function ChartPropertiesScreen({
                   {option.key === priceSource && <Ionicons name="checkmark" size={16} color={T.trading.buy.primary} />}
                 </Pressable>
               ))}
-            </View>
+            </SmoothQuickModalCard>
           </Pressable>
         </Modal>
       ) : null}
@@ -1181,9 +1566,22 @@ export function ChartPropertiesScreen({
           onRequestClose={() => applyDraftColor(draftColor)}
         >
           <KeyboardAvoidingView behavior="padding" style={styles.modalBackdropBottom}>
+            <Animated.View
+              pointerEvents="none"
+              collapsable={false}
+              needsOffscreenAlphaCompositing={false}
+              style={[
+                StyleSheet.absoluteFillObject,
+                styles.modalBackdropScrim,
+                { opacity: colorSheetBackdropAnim },
+              ]}
+            />
             {/* Keep the backdrop outside the sheet so color-picker drags cannot bubble out and dismiss the modal. */}
             <Pressable style={StyleSheet.absoluteFillObject} onPress={() => applyDraftColor(draftColor)} />
-            <View
+            <Animated.View
+              collapsable={false}
+              needsOffscreenAlphaCompositing={false}
+              pointerEvents={colorEditorClosing ? 'none' : 'auto'}
               style={[
                 styles.bottomSheet,
                 {
@@ -1191,14 +1589,20 @@ export function ChartPropertiesScreen({
                   paddingLeft: 18 + insets.left,
                   paddingRight: 18 + insets.right,
                 },
+                colorSheetAnimatedStyle,
               ]}
             >
               <ScrollView
                 keyboardShouldPersistTaps="always"
-                canCancelContentTouches={Platform.OS === 'ios'} showsVerticalScrollIndicator={false}>
+                canCancelContentTouches={Platform.OS === 'ios'}
+                contentInsetAdjustmentBehavior="never"
+                automaticallyAdjustContentInsets={false}
+                showsVerticalScrollIndicator={false}
+              >
                 <Text style={styles.sheetTitle}>{t(COLOR_GROUPS.flatMap((g) => g.fields).find((item) => item.key === activeColorKey)?.label ?? 'Color')}</Text>
 
-                {/* Keep drag gestures on Reanimated's UI thread; commit to JS/Zustand only after release for smooth Android hue sliding. */}
+                {/* Keep drag gestures on Reanimated's UI thread on iOS & Android >= 103; on legacy Android < 103
+                    render a zero-worklet swatch palette + live preview so `reanimated-color-picker` never loads (`RTX5-MOBILE-4E`). */}
                 {ColorPicker && HueSlider && Panel1 && Preview ? (
                   <ColorPicker
                     style={{ width: '100%' }}
@@ -1206,9 +1610,10 @@ export function ChartPropertiesScreen({
                     onChangeJS={(color) => handlePickerColorChange(color.hex.toUpperCase())}
                     onCompleteJS={(color) => handlePickerColorComplete(color.hex.toUpperCase())}
                   >
-                    <View style={styles.colorPickerRow}>
-                      <Preview hideText disableOpacityTexture style={styles.previewPanel} />
+                    <View style={styles.colorPickerRow} onLayout={handleColorPickerRowLayout}>
+                      <Preview hideText hideInitialColor disableOpacityTexture style={styles.previewPanel} />
                       <Panel1 
+                        boundedThumb
                         style={styles.panel1} 
                         thumbShape="circle" 
                         thumbSize={24}
@@ -1219,12 +1624,46 @@ export function ChartPropertiesScreen({
                     <HueSlider 
                       sliderThickness={12} 
                       boundedThumb 
-                      style={styles.slider} 
+                      style={[styles.slider, { width: colorPickerSliderWidth }]} 
                       thumbShape="circle" 
                       thumbSize={24} 
                       thumbInnerStyle={{ borderWidth: 2, borderColor: '#FFFFFF', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 1, elevation: 1 }} 
                     />
                   </ColorPicker>
+                ) : useLegacyAndroidZeroWorkletColorPicker ? (
+                  <View onLayout={handleColorPickerRowLayout} style={{ width: '100%', marginBottom: 14 }}>
+                    <View
+                      style={{
+                        height: 44,
+                        borderRadius: 10,
+                        backgroundColor: pickerColorValue,
+                        borderWidth: 1,
+                        borderColor: T.border,
+                        marginBottom: 12,
+                      }}
+                    />
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                      {LEGACY_ANDROID_COLOR_SWATCHES.map((swatch) => {
+                        const selected = swatch.toLowerCase() === pickerColorValue.toLowerCase();
+                        return (
+                          <Pressable
+                            key={swatch}
+                            accessibilityRole="button"
+                            accessibilityLabel={swatch}
+                            onPress={() => handlePickerColorComplete(swatch)}
+                            style={{
+                              width: 40,
+                              height: 36,
+                              borderRadius: 8,
+                              backgroundColor: swatch,
+                              borderWidth: selected ? 2.5 : 1,
+                              borderColor: selected ? T.accent : T.border,
+                            }}
+                          />
+                        );
+                      })}
+                    </View>
+                  </View>
                 ) : null}
 
                 <View style={styles.infoCard}>
@@ -1251,7 +1690,7 @@ export function ChartPropertiesScreen({
                     <Text style={styles.doneButtonText}>{t('Done')}</Text>
                   </Pressable>
               </ScrollView>
-            </View>
+            </Animated.View>
           </KeyboardAvoidingView>
         </Modal>
       ) : null}
@@ -1784,19 +2223,28 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     modalBackdropBottom: {
       flex: 1,
-      backgroundColor: 'rgba(0,0,0,0.55)',
+      backgroundColor: 'transparent',
       justifyContent: 'flex-end',
+    },
+
+    modalBackdropScrim: {
+      backgroundColor: 'rgba(0,0,0,0.55)',
     },
 
     modalCard: {
       alignSelf: 'center',
       width: '100%',
       maxWidth: 360,
+      maxHeight: '72%',
       backgroundColor: preferencesCardBackground,
       borderRadius: 18,
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255,255,255,0.08)' : '#DDE3EA',
       overflow: 'hidden',
+    },
+
+    modalScroll: {
+      width: '100%',
     },
 
     modalRow: {
@@ -1947,4 +2395,28 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: FONT_WEIGHT.uiSemibold,
     },
   });
+}
+
+type ChartPropertiesStyles = ReturnType<typeof makeStyles>;
+const chartPropertiesStylesCache = new WeakMap<
+  ThemeColors,
+  { dark?: ChartPropertiesStyles; light?: ChartPropertiesStyles }
+>();
+
+/**
+ * Memoizes StyleSheet instances per theme so repeated Chart Schema & Colors opens allocate
+ * zero new style objects on Frame 0.
+ */
+function getCachedChartPropertiesStyles(T: ThemeColors, isDark: boolean): ChartPropertiesStyles {
+  let bucket = chartPropertiesStylesCache.get(T);
+  if (!bucket) {
+    bucket = {};
+    chartPropertiesStylesCache.set(T, bucket);
+  }
+  const cached = isDark ? bucket.dark : bucket.light;
+  if (cached) return cached;
+  const created = makeStyles(T, isDark);
+  if (isDark) bucket.dark = created;
+  else bucket.light = created;
+  return created;
 }

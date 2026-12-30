@@ -69,13 +69,6 @@ export function registerChartWebViewMemoryProbe(requester: () => void): () => vo
 }
 
 /**
- * Check if a probe is currently registered (Chart WebView mounted).
- */
-export function isChartWebViewProbeRegistered(): boolean {
-  return registeredProbe !== null;
-}
-
-/**
  * Publish memory statistics from the WebView to all pending probes.
  * Called by ChartScreen when receiving WEBVIEW_MEMORY_STATS messages.
  */

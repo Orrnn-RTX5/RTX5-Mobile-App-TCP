@@ -54,8 +54,6 @@ export const COUNTRY_COLORS: Record<string, { bg: string; text: string; abbr: st
   'Italy': { bg: '#05966920', text: '#10B981', abbr: 'IT' },
 };
 
-export const DEFAULT_COUNTRY_COLOR = { bg: '#64748B20', text: '#64748B', abbr: '??' };
-
 // Unit scale factors for compact economic figures (percent is dimensionless here).
 const UNIT_FACTORS: Record<string, number> = {
   '': 1,
@@ -242,23 +240,6 @@ export function isPureHolidayEvent(event: EconomicEvent): boolean {
   if (typeof event.forecastNum === 'number' && Number.isFinite(event.forecastNum)) return false;
   if (typeof event.previousNum === 'number' && Number.isFinite(event.previousNum)) return false;
   return true;
-}
-
-// Formats a local date shifted by dayOffset days as "Monday, May 4".
-export function getDateLabel(dayOffset: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + dayOffset);
-  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-
-  return `${days[d.getDay()]}, ${months[d.getMonth()]} ${d.getDate()}`;
-}
-
-// Formats a local date shifted by dayOffset days as "D/M".
-export function getShortDate(dayOffset: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + dayOffset);
-  return `${d.getDate()}/${d.getMonth() + 1}`;
 }
 
 // Formats a UTC Date object into a full day header label such as "Tuesday, June 10".

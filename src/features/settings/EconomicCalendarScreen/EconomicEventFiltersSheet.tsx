@@ -146,10 +146,16 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
     motionRef.current = null;
     visibleRef.current = false;
     closingRef.current = false;
-    hostRef.current?.setNativeProps({
-      pointerEvents: 'none', accessibilityElementsHidden: true,
-      importantForAccessibility: 'no-hide-descendants', style: { opacity: 0 },
-    });
+    try {
+      hostRef.current?.setNativeProps({
+        pointerEvents: 'none',
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
+        importantForAccessibility: 'no-hide-descendants',
+        style: { opacity: 0 },
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
 
     translateY.setValue(sheetHeightRef.current);
     backdropOpacity.setValue(0);
@@ -193,10 +199,16 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
       motionRef.current.start();
     }
 
-    hostRef.current?.setNativeProps({
-      pointerEvents: 'box-none', accessibilityElementsHidden: false,
-      importantForAccessibility: 'auto', style: { opacity: 1 },
-    });
+    try {
+      hostRef.current?.setNativeProps({
+        pointerEvents: 'box-none',
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: false } : null),
+        importantForAccessibility: 'auto',
+        style: { opacity: 1 },
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
   }, [backdropOpacity, translateY]);
 
   // Slides the sheet back down and calls hideNow once the exit animation finishes.
@@ -210,7 +222,15 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
     // Release touch interception immediately on exit (`pointerEvents: 'none'`): outgoing
     // controls still cannot submit twice, and if iOS drops the exit animation callback,
     // the zIndex: 10000 overlay can never remain blocking taps or scrolling underneath.
-    hostRef.current?.setNativeProps({ pointerEvents: 'none', accessibilityElementsHidden: true });
+    if (Platform.OS === 'ios') {
+      hostRef.current?.setNativeProps({ pointerEvents: 'none', accessibilityElementsHidden: true });
+    } else {
+      try {
+        hostRef.current?.setNativeProps({ pointerEvents: 'none' });
+      } catch {
+        // Ignore transient detached Fabric ShadowNode writes.
+      }
+    }
     if (reduceMotionRef.current) {
       hideNow();
       return true;
@@ -246,11 +266,17 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
       }
       return;
     }
-    if (!visibleRef.current && !closingRef.current) {
-      hostRef.current?.setNativeProps({
-        pointerEvents: 'none', accessibilityElementsHidden: true,
-        importantForAccessibility: 'no-hide-descendants', style: { opacity: 0 },
-      });
+    if (Platform.OS === 'ios' && !visibleRef.current && !closingRef.current) {
+      try {
+        hostRef.current?.setNativeProps({
+          pointerEvents: 'none',
+          accessibilityElementsHidden: true,
+          importantForAccessibility: 'no-hide-descendants',
+          style: { opacity: 0 },
+        });
+      } catch {
+        // Ignore transient detached Fabric ShadowNode writes.
+      }
     }
   }), [hideNow]);
 

@@ -34,7 +34,7 @@ const screenSource = readFileSync(
 // The router knows every command: crosshair, timeframe, SL/TP, one-click trading, drawings,
 // settings and more.
 test('shared chart toolbar enumerates every pane-routed command', () => {
-  for (const command of ['crosshair', 'timeframe', 'sltp', 'oneClick', 'drawings', 'settings', 'more']) {
+  for (const command of ['crosshair', 'timeframe', 'pending', 'sltp', 'oneClick', 'replay', 'drawings', 'settings', 'indicators', 'more']) {
     assert.match(source, new RegExp(`'${command}'`));
   }
 });
@@ -58,14 +58,14 @@ test('confirmed pane handoff executes the latest handler instead of a stale clos
 // Every button in the compact top toolbar calls the router with its command name, and the screen
 // connects the router to the chart windows' target picker.
 test('every shared top-toolbar control routes through confirmed window ownership', () => {
-  // Cut out only the toolbar drawing part of the chart screen source.
+  // Cut out the toolbar drawing part (pinned right More + 2-page scrollable controls) of the chart screen source.
   const toolbarSource = screenSource.slice(
-    screenSource.indexOf('const renderCompactHeaderToolbar'),
+    screenSource.indexOf('const renderCompactHeaderPinnedMoreButton'),
     screenSource.indexOf('const renderChartTradeSheetTopHeader'),
   );
 
   // Each toolbar command must be sent through the router by name.
-  for (const command of ['crosshair', 'timeframe', 'sltp', 'oneClick', 'drawings', 'settings', 'more']) {
+  for (const command of ['more', 'crosshair', 'timeframe', 'pending', 'oneClick', 'replay', 'drawings', 'settings', 'indicators']) {
     assert.match(
       toolbarSource,
       new RegExp(`routeChartWindowToolbarAction\\('${command}'\\)`),

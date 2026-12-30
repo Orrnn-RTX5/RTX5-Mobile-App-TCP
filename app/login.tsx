@@ -37,11 +37,11 @@ import { Stack, router } from 'expo-router';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 
 // Import encrypted storage helpers to read, save, or clear remembered login credentials on the device.
-import { getSecureItemAsync, setSecureItemAsync, removeSecureItemAsync } from '../src/utils/secureStorage';
+import { getSecureItemAsync, setSecureItemAsync } from '../src/utils/secureStorage';
 
 // Import core React Native UI building blocks, keyboard APIs, screen-dimension hook, and input event types.
 import {
-  ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
+  ActivityIndicator, AppState, Image, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type NativeSyntheticEvent,
   type TextInputEndEditingEventData,
 } from 'react-native';
@@ -215,6 +215,7 @@ import { enrichSignedInAccountProfile } from '../src/api/authSessionProfile';
 
 // Import helper that detects whether the login response represents a read-only "investor" password session.
 import { isInvestorReadOnlySession } from '../src/api/investorSession';
+import { InvestorReadOnlyLoginModal, useInvestorReadOnlyLoginConfirm } from '../src/features/auth/InvestorReadOnlyLoginModal';
 
 // Import hook that checks the selected broker's config to see if "Register an account" should be shown or hidden.
 import { useBrokerSignUpGate } from '../src/features/settings/BrokerDetailScreenRegistrationGate';
@@ -507,6 +508,7 @@ export function AccountLoginScreen() {
     authorization: BrokerSessionCommitAuthorization;
     controller: AbortController;
   } | null>(null);
+  const investorLoginConfirm = useInvestorReadOnlyLoginConfirm();
 
   // Synchronous ref lock preventing rapid double-touches on the LOGIN button within 120 ms.
   const loginSubmitPressGuardRef = useRef(false);
@@ -1345,7 +1347,7 @@ export function AccountLoginScreen() {
   }, []);
 
   // Validates whether a typed/selected Broker ID matches a usable broker in the loaded directory.
-  const resolveBrokerSelectionError = useCallback((candidateBrokerId: string, candidateServerUrl = '') => {
+  const resolveBrokerSelectionError = useCallback((candidateBrokerId: string, _candidateServerUrl = '') => {
     const candidateKey = normalizeBrokerKey(candidateBrokerId);
 
     // Do not show a mismatch error while the Broker ID input is still empty.
@@ -1691,7 +1693,7 @@ export function AccountLoginScreen() {
         title: t('Two-Factor Authentication'),
         message: challengePrompt,
       });
-      setTimeout(() => otpInputRef.current?.focus(), 0);
+      setTimeout(() => { if (AppState.currentState === 'active') otpInputRef.current?.focus(); }, 0);
       return;
     }
 
@@ -1760,7 +1762,7 @@ export function AccountLoginScreen() {
           title: t('Two-Factor Authentication'),
           message: challengeMessage,
         });
-        setTimeout(() => otpInputRef.current?.focus(), 0);
+        setTimeout(() => { if (AppState.currentState === 'active') otpInputRef.current?.focus(); }, 0);
         return;
       }
 
@@ -1861,6 +1863,35 @@ export function AccountLoginScreen() {
 
       // Read the raw MT5 group string (if returned in the login payload) to persist on the saved account row.
       const responseAccountGroup = readRawAccountGroup(response);
+      const isInvestorLogin = isInvestorReadOnlySession(response);
+
+      if (isInvestorLogin) {
+        const decision = await investorLoginConfirm.confirm(
+          {
+            accountLogin: savedLogin,
+            brokerName: directoryBrokerName || immediateServerName || canonicalBrokerId,
+          },
+          loginAbortController.signal,
+        );
+        if (
+          loginAbortController.signal.aborted ||
+          !loginMountedRef.current ||
+          activeLoginAttemptRef.current?.authorization !== commitAuthorization
+        ) {
+          return;
+        }
+        if (decision !== 'confirm') {
+          cancelBrokerSessionCommitAuthorization(commitAuthorization);
+          setPassword('');
+          passwordValueRef.current = '';
+          setTimeout(() => {
+            if (AppState.currentState === 'active') {
+              passwordInputRef.current?.focus();
+            }
+          }, 0);
+          return;
+        }
+      }
 
       // Atomically persist tokens in SecureStore and switch the app's active runtime session to this account.
       const committedSession = await commitBrokerSession({
@@ -1875,7 +1906,7 @@ export function AccountLoginScreen() {
           configVersion: selectedEndpoints.configVersion,
 
           // login_type "investor": read-only session, trade actions are hidden.
-          investor: isInvestorReadOnlySession(response),
+          investor: isInvestorLogin,
         },
         credentials: {
           accessToken,
@@ -2043,7 +2074,7 @@ export function AccountLoginScreen() {
           title: t('Two-Factor Authentication'),
           message: safeErrorMessage,
         });
-        setTimeout(() => otpInputRef.current?.focus(), 0);
+        setTimeout(() => { if (AppState.currentState === 'active') otpInputRef.current?.focus(); }, 0);
         return;
       }
 
@@ -2490,7 +2521,7 @@ export function AccountLoginScreen() {
                 <Pressable
                   onPress={() => {
                     setShowOtpField(true);
-                    setTimeout(() => otpInputRef.current?.focus(), 0);
+                    setTimeout(() => { if (AppState.currentState === 'active') otpInputRef.current?.focus(); }, 0);
                   }}
                   hitSlop={LOGIN_TOUCH_HIT_SLOP}
                   disabled={isLoading}
@@ -2622,18 +2653,18 @@ export function AccountLoginScreen() {
             </ScrollView>
           </View>
         )}
+
+        <InvestorReadOnlyLoginModal
+          visible={investorLoginConfirm.isOpen}
+          accountLogin={investorLoginConfirm.prompt?.accountLogin ?? ''}
+          brokerName={investorLoginConfirm.prompt?.brokerName ?? ''}
+          onUseMasterPassword={investorLoginConfirm.handleUseMasterPassword}
+          onConfirmReadOnly={investorLoginConfirm.handleConfirmReadOnly}
+          onDismiss={investorLoginConfirm.handleDismiss}
+        />
       </KeyboardAvoidingView>
     </>
   );
-}
-
-// ─── RTX5 Dynamic Theme + Minimalist Layout ──────────────────────────────────
-/**
- * Main entry point for authentication. Allows the user to select an existing account or proceed to login with a new account.
- */
-// Legacy wrapper component that renders AccountLoginScreen directly.
-function LegacyLoginScreen() {
-  return <AccountLoginScreen />;
 }
 
 // Builds theme-aware, safe-area-aware, responsive styles for AccountLoginScreen.

@@ -44,6 +44,7 @@ import {
   isAccountSnapshotStructurallyUnavailable,
   isAccountValuationUnavailable,
   isValidPublicationToken,
+  parseBackendTimestampMs,
 } from '../utils/accountMetrics';
 import { resolveAccountCurrencyDigits } from '../utils/accountCurrency';
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../market/quotePolicy';
@@ -262,12 +263,28 @@ const TOKENIZED_STREAM_FALLBACK_STALE_MS = readPositiveEnvMs(
   MARKET_QUOTE_STALE_AFTER_MS,
 );
 let lastTokenizedMetricUpdateAtMs = 0;
+let lastServerMetricsTimestampMs = 0;
+let consecutiveLowerPublicationTokenCount = 0;
 
 type OptimisticCloseShieldEntry = {
+  registeredAtMs: number;
   expiresAt: number;
   confirmed: boolean;
   expectedFlat: boolean;
   preCloseToken?: string;
+};
+
+const readIncomingMetricsServerTimestampMs = (
+  data: Partial<LiveAccountData>,
+): number | null => {
+  for (const field of [data.calculated_at, data.as_of, data.source_as_of]) {
+    if (field === undefined || field === null || field === '') continue;
+    const parsed = parseBackendTimestampMs(field);
+    if (parsed !== null) {
+      return parsed;
+    }
+  }
+  return null;
 };
 
 // Map of optimistically closing ticket IDs -> shield state & expiration epoch ms.
@@ -294,7 +311,8 @@ export function registerOptimisticCloseShield(
   ttlMs = OPTIMISTIC_CLOSE_SHIELD_TTL_MS,
 ): void {
   if (!ticketIds || ticketIds.length === 0) return;
-  const expiresAt = Date.now() + ttlMs;
+  const now = Date.now();
+  const expiresAt = now + ttlMs;
   const currentTokenRaw = getLiveAccountStateRef?.()?.publication_token;
   const preCloseToken = isValidPublicationToken(currentTokenRaw) ? currentTokenRaw : undefined;
   for (const ticketId of ticketIds) {
@@ -302,6 +320,7 @@ export function registerOptimisticCloseShield(
     if (normalized) {
       const existing = pendingOptimisticCloses.get(normalized);
       pendingOptimisticCloses.set(normalized, {
+        registeredAtMs: existing?.registeredAtMs ?? now,
         expiresAt,
         confirmed: existing?.confirmed ?? false,
         expectedFlat: existing?.expectedFlat ?? false,
@@ -333,6 +352,7 @@ export function markOptimisticCloseConfirmed(
       });
     } else {
       pendingOptimisticCloses.set(normalized, {
+        registeredAtMs: now,
         expiresAt: now + OPTIMISTIC_CLOSE_SHIELD_TTL_MS,
         confirmed: true,
         expectedFlat: Boolean(options?.expectedFlat),
@@ -343,31 +363,51 @@ export function markOptimisticCloseConfirmed(
 }
 
 // Returns true when every active shielded close is broker-confirmed and `data` is a newer
-// tokenized WS metrics snapshot consistent with the post-close state.
+// tokenized WS metrics snapshot OR carries a strictly newer server timestamp consistent
+// with the post-close state.
 function canPostCloseTokenizedMetricsClearShield(
   state: LiveAccountState,
   data: Partial<LiveAccountData>,
 ): boolean {
   if (pendingOptimisticCloses.size === 0) return false;
   const incomingToken = isValidPublicationToken(data.publication_token) ? data.publication_token : undefined;
-  if (!incomingToken) return false;
+  const incomingServerTs = readIncomingMetricsServerTimestampMs(data);
 
   const stateToken = isValidPublicationToken(state.publication_token) ? state.publication_token : undefined;
-  if (stateToken && comparePublicationTokens(incomingToken, stateToken) <= 0) {
-    return false;
-  }
+  const hasNewerToken =
+    incomingToken !== undefined &&
+    (!stateToken || comparePublicationTokens(incomingToken, stateToken) > 0);
 
   let expectsFlat = false;
+  let allShieldsConfirmed = true;
+  let allShieldsOlderThanServerTs = incomingServerTs !== null;
+  let allPreCloseTokensOlder = incomingToken !== undefined;
+
   for (const entry of pendingOptimisticCloses.values()) {
     if (!entry.confirmed) {
-      return false;
+      allShieldsConfirmed = false;
     }
-    if (entry.preCloseToken && comparePublicationTokens(incomingToken, entry.preCloseToken) <= 0) {
-      return false;
+    if (entry.preCloseToken && incomingToken) {
+      if (comparePublicationTokens(incomingToken, entry.preCloseToken) <= 0) {
+        allPreCloseTokensOlder = false;
+      }
+    }
+    if (incomingServerTs !== null && incomingServerTs <= entry.registeredAtMs) {
+      allShieldsOlderThanServerTs = false;
     }
     if (entry.expectedFlat) {
       expectsFlat = true;
     }
+  }
+
+  // Allow clearing when:
+  // 1. Every shield is confirmed AND a strictly newer publication_token arrived, OR
+  // 2. An authoritative server timestamp (`calculated_at` / `as_of`) is strictly newer
+  //    than when the close shield was registered (even if backend restarted or omitted token).
+  const clearedByToken = allShieldsConfirmed && hasNewerToken && allPreCloseTokensOlder;
+  const clearedByNewerServerTimestamp = allShieldsOlderThanServerTs;
+  if (!clearedByToken && !clearedByNewerServerTimestamp) {
+    return false;
   }
 
   // When flat (zero open positions), reject any pre-close tick-reprice frame that still carries
@@ -643,8 +683,11 @@ function mergeMetrics(
   // Publication token monotonicity guard (Section 4.4)
   if (loginChanged) {
     lastTokenizedMetricUpdateAtMs = 0;
+    lastServerMetricsTimestampMs = 0;
+    consecutiveLowerPublicationTokenCount = 0;
   }
 
+  const incomingServerTs = readIncomingMetricsServerTimestampMs(data);
   const currentToken = !loginChanged && isValidPublicationToken(state.publication_token)
     ? state.publication_token
     : undefined;
@@ -656,7 +699,7 @@ function mergeMetrics(
     Date.now() - lastTokenizedMetricUpdateAtMs <= TOKENIZED_STREAM_FALLBACK_STALE_MS;
 
   if (currentToken && !forceAuthoritative) {
-    if (incomingTokenRaw === undefined) {
+    if (incomingTokenRaw === undefined || !incomingToken) {
       if (tokenizedStreamRecentlyActive) {
         // Active tokenized WS stream: ignore untokenized REST financial metrics so older
         // REST polls cannot roll back fresher WS ticks; merge profile metadata only.
@@ -676,12 +719,32 @@ function mergeMetrics(
     if (incomingToken) {
       const cmp = comparePublicationTokens(incomingToken, currentToken);
 
-      // Reject older publication tokens completely.
       if (cmp < 0) {
-        return state;
+        // Detect backend restart emitting a lower counter/epoch: if the incoming
+        // frame carries a strictly newer server timestamp OR the stream was idle
+        // beyond the stale window OR >= 2 consecutive lower tokens arrive, reset
+        // the publication_token watermark instead of permanently locking out metrics.
+        const newerServerTime =
+          incomingServerTs !== null &&
+          lastServerMetricsTimestampMs > 0 &&
+          incomingServerTs > lastServerMetricsTimestampMs;
+        consecutiveLowerPublicationTokenCount += 1;
+        const looksLikeBackendRestart =
+          newerServerTime ||
+          !tokenizedStreamRecentlyActive ||
+          consecutiveLowerPublicationTokenCount >= 2;
+        if (!looksLikeBackendRestart) {
+          return state;
+        }
+        consecutiveLowerPublicationTokenCount = 0;
+      } else {
+        consecutiveLowerPublicationTokenCount = 0;
       }
 
       lastTokenizedMetricUpdateAtMs = Date.now();
+      if (incomingServerTs !== null && incomingServerTs > lastServerMetricsTimestampMs) {
+        lastServerMetricsTimestampMs = incomingServerTs;
+      }
 
       // For an identical publication token, only backfill missing profile metadata (`currency`, `currency_digits`, `leverage`).
       if (cmp === 0) {
@@ -709,6 +772,12 @@ function mergeMetrics(
 
   if (incomingToken) {
     lastTokenizedMetricUpdateAtMs = Date.now();
+    consecutiveLowerPublicationTokenCount = 0;
+  } else if (forceAuthoritative) {
+    consecutiveLowerPublicationTokenCount = 0;
+  }
+  if (incomingServerTs !== null && incomingServerTs > lastServerMetricsTimestampMs) {
+    lastServerMetricsTimestampMs = incomingServerTs;
   }
 
   // Broker `NO-INVENTED-RATE` not-valued snapshot (`available: false`, e.g.
@@ -970,6 +1039,8 @@ export const useLiveAccountState = create<LiveAccountState>((set, _get, api) => 
     // Resets all financial numbers and flags back to initial zero/false defaults.
     resetMetrics: () => {
       lastTokenizedMetricUpdateAtMs = 0;
+      lastServerMetricsTimestampMs = 0;
+      consecutiveLowerPublicationTokenCount = 0;
       clearAllOptimisticCloseShields();
       liveAccountBurstCoalescer?.reset();
       set({

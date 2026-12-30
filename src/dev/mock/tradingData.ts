@@ -372,62 +372,6 @@ export const quotes: QuoteItem[] = [
 ];
 
 // Made-up CLOSED trades, for the Positions tab of a History screen.
-//   line1:  symbol, side and volume, e.g. 'BTCUSDm sell 0.03'
-//   line2:  opening price → closing price
-//   time:   date and time of the trade (year.month.day hours:minutes:seconds)
-//   profit: the result in US dollars (a minus sign means a loss)
-// For a SELL trade: profit = (open price - close price) x volume,
-//   e.g. (67369.64 - 67264.10) x 0.03 = about 3.17
-export const historyPositions = [
-  { id: 'hp1', line1: 'BTCUSDm sell 0.03', line2: '67369.64 → 67264.10', time: '2026.02.18 16:05:27', profit: 3.17 },
-  { id: 'hp2', line1: 'BTCUSDm sell 0.01', line2: '67334.14 → 67264.12', time: '2026.02.18 16:05:28', profit: 0.7 },
-  { id: 'hp3', line1: 'BTCUSDm sell 0.01', line2: '67293.08 → 67302.14', time: '2026.02.18 16:05:29', profit: -0.09 },
-  { id: 'hp4', line1: 'BTCUSDm sell 0.01', line2: '67279.08 → 67222.14', time: '2026.02.18 16:05:30', profit: 0.57 },
-  { id: 'hp5', line1: 'BTCUSDm sell 0.01', line2: '67241.27 → 67196.12', time: '2026.02.18 16:05:32', profit: 0.45 },
-  { id: 'hp6', line1: 'BTCUSDm sell 0.01', line2: '67207.66 → 67204.81', time: '2026.02.18 16:05:33', profit: 0.03 },
-  { id: 'hp7', line1: 'BTCUSDm sell 0.01', line2: '67239.18 → 67102.25', time: '2026.02.18 16:09:40', profit: 1.37 },
-];
-
-// Made-up past ORDERS, for the Orders tab of a History screen.
-//   line1:  symbol and side
-//   line2:  volume numbers and how it was filled ('at market' = at the
-//           current price)
-//   status: 'filled' means the order was carried out
-//   profit: the result in US dollars
-export const historyOrders = [
-  { id: 'ho1', line1: 'BTCUSDm buy', line2: '0.01 / 0.01 at market', time: '2026.02.18 16:09:42', status: 'filled', profit: 2.45 },
-  { id: 'ho2', line1: 'BTCUSDm sell', line2: '0.01 / 0.01 at market', time: '2026.02.18 16:09:44', status: 'filled', profit: -1.12 },
-  { id: 'ho3', line1: 'BTCUSDm buy', line2: '0.11 / 0.11 at market', time: '2026.02.18 16:09:45', status: 'filled', profit: 5.87 },
-  { id: 'ho4', line1: 'BTCUSDm sell', line2: '0.01 / 0.01 at market', time: '2026.02.18 16:10:01', status: 'filled', profit: -0.34 },
-  { id: 'ho5', line1: 'BTCUSDm buy', line2: '0.11 / 0.11 at market', time: '2026.02.18 16:11:01', status: 'filled', profit: 3.21 },
-];
-
-// Made-up DEALS (single buy or sell executions), for the Deals tab of a
-// History screen.
-//   'in'  = a deal that OPENS a trade. There is no profit yet, so profit is null.
-//   'out' = a deal that CLOSES a trade. Now the profit is known.
-export const historyDeals = [
-  { id: 'hd1', line1: 'BTCUSDm buy,in', line2: '0.11 at 67072.95', time: '2026.02.18 16:09:45', profit: null },
-  { id: 'hd2', line1: 'BTCUSDm sell,in', line2: '0.01 at 67106.26', time: '2026.02.18 16:10:01', profit: null },
-  { id: 'hd3', line1: 'BTCUSDm buy,out', line2: '0.01 at 66996.70', time: '2026.02.18 16:12:46', profit: 1.36 },
-  { id: 'hd4', line1: 'BTCUSDm buy,out', line2: '0.01 at 66984.70', time: '2026.02.18 16:12:47', profit: 1.21 },
-  { id: 'hd5', line1: 'BTCUSDm buy,out', line2: '0.01 at 66977.53', time: '2026.02.18 16:12:49', profit: 0.87 },
-];
-
-// The rows of a made-up settings menu.
-//   id:    the internal name used in code
-//   label: the text shown on the row
-//   sub:   small extra text under the label ('' = none)
-// Note: "Calender" is a misspelling of "Calendar".
-export const settingsMenu = [
-  { id: 'new-account', label: 'New Account', sub: '' },
-  { id: 'tradays', label: 'Economic Calender', sub: 'Economic Calender' },
-  { id: 'interface', label: 'Language Preference', sub: 'English' },
-  { id: 'charts', label: 'Charts', sub: '' },
-  { id: 'journal', label: 'Journal', sub: '' },
-  { id: 'settings', label: 'Settings', sub: '' },
-];
-
 // Names of broker companies, for a made-up "choose your broker" list.
 export const brokers = [
   'Exness Technologies Ltd',

@@ -16,7 +16,17 @@
 // Imports: the fast button, React hooks, the Android back button, and the picker controller.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { BackHandler, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import {
+  Animated,
+  BackHandler,
+  Easing,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   chartTimeframePickerController,
@@ -67,6 +77,15 @@ type ChartTimeframePickerOverlayProps = {
 
 // Card color in dark mode.
 const CHART_DARK_PANEL_BACKGROUND = '#1E1E1E';
+
+// Native-driver entrance and exit timings matching the smooth One-Click modal fade feel
+// across both Android and 60/120Hz iOS ProMotion without Modal mount lag or worklets.
+const TIMEFRAME_PICKER_OPEN_BACKDROP_DURATION_MS = 200;
+const TIMEFRAME_PICKER_OPEN_CARD_DURATION_MS = 215;
+const TIMEFRAME_PICKER_CLOSE_DURATION_MS = 150;
+const TIMEFRAME_PICKER_CARD_HIDDEN_SCALE = 0.95;
+const TIMEFRAME_PICKER_CARD_HIDDEN_TRANSLATE_Y = 6;
+const TIMEFRAME_PICKER_BACKDROP_OPEN_GUARD_MS = 80;
 
 // The three groups of timeframes in the order they appear in the picker.
 /**
@@ -153,9 +172,16 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
   const { height: windowHeight } = useWindowDimensions();
   const cardMaxHeight = Math.max(180, windowHeight - insets.top - insets.bottom - 24);
 
-  // Link to the outer view so the controller can show or hide it directly. useRef = a box that
-  // keeps a value between redraws without causing a redraw.
+  // Link to the outer view so the controller can flip touch handling immediately without waiting
+  // for React. Native-driver Animated values drive the smooth fade and subtle scale settle on
+  // both Android and iOS without Reanimated worklets or native modal window overhead.
   const hostRef = useRef<View>(null);
+  const backdropOpacity = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const cardProgress = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const activeAnimationRef = useRef<Animated.CompositeAnimation | null>(null);
+  const lastAppliedVisibleRef = useRef<boolean | null>(null);
+  const animationTokenRef = useRef(0);
+  const openedAtRef = useRef(0);
 
   // Fast lookup of supported timeframes, rebuilt only when the list changes. useMemo = remembers a
   // calculated value and only recalculates when the listed inputs change.
@@ -171,23 +197,110 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
     [accentColor, isDark, mutedColor, textColor],
   );
 
-  // Keep the latest styles in a ref so the function below always uses the newest ones.
-  const stylesRef = useRef(styles);
-  stylesRef.current = styles;
-
-  // Shows or hides the overlay by changing the native view at once, without waiting for React. It
-  // also turns touches on or off. The controller calls this function. useCallback = keeps the same
-  // function between redraws so children do not redraw for nothing.
-  const applyVisibilityNow = useCallback((isVisible: boolean) => {
-    const currentStyles = stylesRef.current;
-    hostRef.current?.setNativeProps({
-      pointerEvents: isVisible ? 'auto' : 'none',
-      style: [
-        currentStyles.overlay,
-        isVisible ? currentStyles.overlayVisible : currentStyles.overlayHidden,
+  // Interpolated native-driver transform + opacity for the centered card.
+  const cardAnimatedStyle = useMemo(
+    () => ({
+      opacity: cardProgress,
+      transform: [
+        {
+          translateY: cardProgress.interpolate({
+            inputRange: [0, 1],
+            outputRange: [TIMEFRAME_PICKER_CARD_HIDDEN_TRANSLATE_Y, 0],
+          }),
+        },
+        {
+          scale: cardProgress.interpolate({
+            inputRange: [0, 1],
+            outputRange: [TIMEFRAME_PICKER_CARD_HIDDEN_SCALE, 1],
+          }),
+        },
       ],
+    }),
+    [cardProgress],
+  );
+
+  // Shows or hides the overlay immediately on the native touch layer and drives a smooth
+  // native-driver fade + subtle scale settle on open/close (snapping immediately on initial
+  // registration, app suspend, or resume sync so no animation ever runs in the background).
+  const applyVisibility = useCallback((isVisible: boolean, immediate: boolean) => {
+    const previousVisible = lastAppliedVisibleRef.current;
+    lastAppliedVisibleRef.current = isVisible;
+
+    // Avoid stamping RN 0.88 Fabric `nativeProps_DEPRECATED` on initial hidden
+    // mount or redundant hidden->hidden snaps (`RTX5-MOBILE-3X`); JSX already
+    // renders `pointerEvents="none"` while closed.
+    if (previousVisible !== null || isVisible) {
+      if (previousVisible !== isVisible || isVisible) {
+        try {
+          hostRef.current?.setNativeProps({
+            pointerEvents: isVisible ? 'auto' : 'none',
+          });
+        } catch {
+          // Ignore transient detached Fabric ShadowNode writes.
+        }
+      }
+    }
+
+    if (isVisible) {
+      openedAtRef.current = Date.now();
+    }
+
+    activeAnimationRef.current?.stop();
+    activeAnimationRef.current = null;
+    animationTokenRef.current += 1;
+    const token = animationTokenRef.current;
+
+    if (immediate || previousVisible === null) {
+      backdropOpacity.setValue(isVisible ? 1 : 0);
+      cardProgress.setValue(isVisible ? 1 : 0);
+      return;
+    }
+
+    if (previousVisible === isVisible) {
+      return;
+    }
+
+    const nextAnimation = isVisible
+      ? Animated.parallel([
+          Animated.timing(backdropOpacity, {
+            toValue: 1,
+            duration: TIMEFRAME_PICKER_OPEN_BACKDROP_DURATION_MS,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(cardProgress, {
+            toValue: 1,
+            duration: TIMEFRAME_PICKER_OPEN_CARD_DURATION_MS,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ])
+      : Animated.parallel([
+          Animated.timing(backdropOpacity, {
+            toValue: 0,
+            duration: TIMEFRAME_PICKER_CLOSE_DURATION_MS,
+            easing: Easing.in(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.timing(cardProgress, {
+            toValue: 0,
+            duration: TIMEFRAME_PICKER_CLOSE_DURATION_MS,
+            easing: Easing.in(Easing.quad),
+            useNativeDriver: true,
+          }),
+        ]);
+
+    activeAnimationRef.current = nextAnimation;
+    nextAnimation.start(({ finished }) => {
+      if (finished && animationTokenRef.current === token) {
+        activeAnimationRef.current = null;
+      }
     });
-  }, []);
+  }, [backdropOpacity, cardProgress]);
+
+  const applyVisibilityNow = useCallback((isVisible: boolean) => {
+    applyVisibility(isVisible, false);
+  }, [applyVisibility]);
 
   // Give the function above to the controller when the overlay appears, and take it back when the
   // overlay goes away (the register call returns the "take back" function). useLayoutEffect = runs
@@ -197,17 +310,24 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
     [applyVisibilityNow, controller],
   );
 
-  // Dismiss on iOS suspend and re-sync native pointerEvents on resume so the
+  // Stop any running native-driver animation cleanly if the overlay ever unmounts.
+  useEffect(() => () => {
+    activeAnimationRef.current?.stop();
+    activeAnimationRef.current = null;
+  }, []);
+
+  // Dismiss on iOS/Android suspend and re-sync native pointerEvents on resume so the
   // full-screen backdrop can never wedge over the chart after an OS interruption.
   useEffect(() => registerInteractionLifecycleHandler((phase) => {
     if (phase === 'suspend') {
       if (controller.getSnapshot().visible) {
         controller.hide();
       }
+      applyVisibility(false, true);
       return;
     }
-    applyVisibilityNow(controller.getSnapshot().visible);
-  }), [applyVisibilityNow, controller]);
+    applyVisibility(controller.getSnapshot().visible, true);
+  }), [applyVisibility, controller]);
 
   // While the picker is open, the Android back button closes it instead of leaving the screen.
   // useEffect = runs after the screen is drawn and again when the listed values change; the
@@ -228,22 +348,34 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
     return () => subscription.remove();
   }, [controller, visible]);
 
-  // Closes the picker (used by a tap on the dark background).
+  // Closes the picker (used by a tap on the dark background). Guards against accidental
+  // double-touch dismissal in the first 80ms of opening.
   const handleClose = useCallback(() => {
+    if (Date.now() - openedAtRef.current < TIMEFRAME_PICKER_BACKDROP_OPEN_GUARD_MS) {
+      return;
+    }
     controller.hide();
   }, [controller]);
 
   return (
-    // Full-screen overlay: dark see-through background with the card in the middle. Hidden
-    // overlays are see-through and ignore touches.
+    // Full-screen overlay: transparent touch host containing an animated dimmed backdrop and the
+    // smoothly fading/scaling centered card. Hidden overlays ignore all touches.
     <View
       ref={hostRef}
 
       // Keep this as a real native view so it can be changed directly (Android may merge it away).
       collapsable={false}
       pointerEvents={visible ? 'auto' : 'none'}
-      style={[styles.overlay, visible ? styles.overlayVisible : styles.overlayHidden]}
+      accessibilityElementsHidden={Platform.OS === 'ios' ? !visible : undefined}
+      importantForAccessibility={visible ? 'yes' : 'no-hide-descendants'}
+      style={styles.overlay}
     >
+      {/* Dimmed backdrop faded smoothly on the native UI thread. */}
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.backdropLayer, { opacity: backdropOpacity }]}
+      />
+
       {/* Invisible button over the whole background: a tap outside the card closes the picker. */}
       <Pressable
         style={StyleSheet.absoluteFillObject}
@@ -268,12 +400,14 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
           paddingRight: insets.right,
         }}
       >
-        <View style={[styles.card, { maxHeight: cardMaxHeight }]}>
+        <Animated.View style={[styles.card, { maxHeight: cardMaxHeight }, cardAnimatedStyle]}>
           <ScrollView
             bounces={false}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={Platform.OS === 'ios'}
+            contentInsetAdjustmentBehavior="never"
+            automaticallyAdjustContentInsets={false}
           >
             {TIMEFRAME_PICKER_GROUPS.map((group) => {
               // Only show timeframes the server supports. A group with none left is not shown at all.
@@ -320,7 +454,7 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
               );
             })}
           </ScrollView>
-        </View>
+        </Animated.View>
       </View>
     </View>
   );
@@ -338,7 +472,7 @@ const makeTimeframePickerStyles = ({
   textColor: string;
   mutedColor: string;
 }) => StyleSheet.create({
-  // Full-screen layer that centers the card, with a dark see-through background.
+  // Full-screen touch host that centers the card; the backdrop layer inside fades smoothly.
   overlay: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 80,
@@ -350,16 +484,12 @@ const makeTimeframePickerStyles = ({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 12,
+  },
+
+  // Theme-matched dimmed backdrop driven by native Animated opacity.
+  backdropLayer: {
+    ...StyleSheet.absoluteFillObject,
     backgroundColor: isDark ? 'rgba(0,0,0,0.58)' : 'rgba(15,23,42,0.36)',
-  },
-
-  // Fully visible or fully see-through. The controller switches between these two.
-  overlayVisible: {
-    opacity: 1,
-  },
-
-  overlayHidden: {
-    opacity: 0,
   },
 
   // The card: rounded, thin border, white or dark gray, and no shadow at all.

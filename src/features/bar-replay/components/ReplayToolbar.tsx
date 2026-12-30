@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Modal,
   Platform,
   ScrollView,
@@ -21,6 +23,11 @@ import {
   ORDERED_UPDATE_INTERVALS,
 } from '../aggregation';
 import { triggerReplayHapticImpact, triggerReplayHapticSelection } from '../haptics';
+import {
+  REPLAY_ENTER_DURATION_MS,
+  REPLAY_PILL_HIDDEN_TRANSLATE_Y,
+  useReplayModalCardAnimation,
+} from '../replayMotion';
 import { getReplayPalette } from '../replayTheme';
 import {
   REPLAY_SPEED_OPTIONS,
@@ -35,6 +42,7 @@ export interface ReplayToolbarProps {
   timeframe: ReplayTimeframe;
   showSyncAllCharts?: boolean;
   onDismissPopoversRef?: React.MutableRefObject<(() => boolean) | null>;
+  keepMountedWhileExiting?: boolean;
 }
 
 type SheetKind = 'start' | 'speed' | 'interval' | null;
@@ -123,6 +131,7 @@ export const ReplayToolbar: React.FC<ReplayToolbarProps> = React.memo(({
   timeframe,
   showSyncAllCharts = false,
   onDismissPopoversRef,
+  keepMountedWhileExiting = false,
 }) => {
   const isDark = useIsDarkTheme();
   const palette = getReplayPalette(isDark);
@@ -154,7 +163,70 @@ export const ReplayToolbar: React.FC<ReplayToolbarProps> = React.memo(({
   const setSyncAllCharts = useReplayStore((s) => s.setSyncAllCharts);
 
   const [openSheet, setOpenSheet] = useState<SheetKind>(null);
+  const [renderedSheet, setRenderedSheet] = useState<SheetKind>(null);
   const [startLabelMode, setStartLabelMode] = useState<'bar' | 'date'>('bar');
+
+  useEffect(() => {
+    if (openSheet !== null) {
+      setRenderedSheet(openSheet);
+    }
+  }, [openSheet]);
+
+  const {
+    mounted: sheetMounted,
+    backdropOpacity: sheetBackdropOpacity,
+    contentAnimatedStyle: sheetCardAnimatedStyle,
+  } = useReplayModalCardAnimation(openSheet !== null, 'sheet');
+
+  useEffect(() => {
+    if (!sheetMounted && openSheet === null) {
+      setRenderedSheet(null);
+    }
+  }, [openSheet, sheetMounted]);
+
+  // Smooth native-driver settle when toggling between expanded toolbar and collapsed pill.
+  const collapseProgress = useRef(new Animated.Value(1)).current;
+  const collapseAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const prevCollapsedRef = useRef(toolbarCollapsed);
+
+  useEffect(() => {
+    if (prevCollapsedRef.current === toolbarCollapsed) return;
+    prevCollapsedRef.current = toolbarCollapsed;
+    collapseAnimRef.current?.stop();
+    collapseProgress.setValue(0);
+    const anim = Animated.timing(collapseProgress, {
+      toValue: 1,
+      duration: REPLAY_ENTER_DURATION_MS,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    collapseAnimRef.current = anim;
+    anim.start(({ finished }) => {
+      if (finished && collapseAnimRef.current === anim) {
+        collapseAnimRef.current = null;
+      }
+    });
+  }, [collapseProgress, toolbarCollapsed]);
+
+  useEffect(() => () => {
+    collapseAnimRef.current?.stop();
+    collapseAnimRef.current = null;
+  }, []);
+
+  const collapseAnimatedStyle = useMemo(
+    () => ({
+      opacity: collapseProgress,
+      transform: [
+        {
+          translateY: collapseProgress.interpolate({
+            inputRange: [0, 1],
+            outputRange: [REPLAY_PILL_HIDDEN_TRANSLATE_Y, 0],
+          }),
+        },
+      ],
+    }),
+    [collapseProgress],
+  );
 
   if (onDismissPopoversRef) {
     onDismissPopoversRef.current = () => {
@@ -175,7 +247,7 @@ export const ReplayToolbar: React.FC<ReplayToolbarProps> = React.memo(({
     return ORDERED_UPDATE_INTERVALS.filter((item) => allowed.has(item));
   }, [availableIntervals, timeframe]);
 
-  const isVisible = activePanelId === panelId && status !== 'idle';
+  const isVisible = (activePanelId === panelId && status !== 'idle') || keepMountedWhileExiting;
   if (!isVisible) return null;
 
   const isSelecting = status === 'selecting';
@@ -215,7 +287,11 @@ export const ReplayToolbar: React.FC<ReplayToolbarProps> = React.memo(({
 
   if (toolbarCollapsed) {
     return (
-      <View style={styles.collapsedWrap} pointerEvents="box-none">
+      <Animated.View
+        needsOffscreenAlphaCompositing={false}
+        style={[styles.collapsedWrap, collapseAnimatedStyle]}
+        pointerEvents="box-none"
+      >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Expand Replay toolbar"
@@ -231,16 +307,20 @@ export const ReplayToolbar: React.FC<ReplayToolbarProps> = React.memo(({
           <Ionicons name="play-back" size={14} color={accent} />
           <Text style={[styles.collapsedText, { color: textPrimary }]}>Replay ▲</Text>
         </Pressable>
-      </View>
+      </Animated.View>
     );
   }
 
+  const activeSheetKind = openSheet ?? renderedSheet;
+
   return (
     <>
-      <View
+      <Animated.View
+        needsOffscreenAlphaCompositing={false}
         style={[
           styles.toolbarContainer,
           { backgroundColor: surfaceBg, borderColor: borderCol },
+          collapseAnimatedStyle,
         ]}
       >
         <ScrollView
@@ -489,26 +569,34 @@ export const ReplayToolbar: React.FC<ReplayToolbarProps> = React.memo(({
             <Ionicons name="close" size={18} color={palette.loss} />
           </Pressable>
         </ScrollView>
-      </View>
+      </Animated.View>
 
       {/* Start Mode / Speed / Interval Bottom ActionSheet (matches native app ActionSheet) */}
-      {openSheet !== null ? (
+      {sheetMounted && activeSheetKind !== null ? (
         <Modal
           {...OVERLAY_MODAL_PROPS}
           visible
           transparent
-          animationType="fade"
+          animationType="none"
           onRequestClose={() => setOpenSheet(null)}
         >
-        <View style={styles.modalRoot}>
+        <View pointerEvents={openSheet !== null ? 'auto' : 'none'} style={styles.modalRoot}>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.modalBackdrop,
+              { backgroundColor: palette.sheetBackdrop, opacity: sheetBackdropOpacity },
+            ]}
+          />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Close replay options"
-            style={[styles.modalBackdrop, { backgroundColor: palette.sheetBackdrop }]}
+            style={styles.modalBackdrop}
             onPress={() => setOpenSheet(null)}
           />
 
-          <View
+          <Animated.View
+            needsOffscreenAlphaCompositing={false}
             style={[
               styles.sheetCard,
               {
@@ -518,13 +606,14 @@ export const ReplayToolbar: React.FC<ReplayToolbarProps> = React.memo(({
                 paddingLeft: insets.left,
                 paddingRight: insets.right,
               },
+              sheetCardAnimatedStyle,
             ]}
           >
             <View style={styles.sheetHandleWrap}>
               <View style={[styles.sheetHandle, { backgroundColor: palette.handleColor }]} />
             </View>
 
-            {openSheet === 'start' ? (
+            {activeSheetKind === 'start' ? (
               <>
                 <View style={[styles.sheetHeaderRow, { borderBottomColor: borderSubtle }]}>
                   <Text style={[styles.sheetHeading, { color: textPrimary }]}>
@@ -619,7 +708,7 @@ export const ReplayToolbar: React.FC<ReplayToolbarProps> = React.memo(({
               </>
             ) : null}
 
-            {openSheet === 'speed' ? (
+            {activeSheetKind === 'speed' ? (
               <>
                 <View style={[styles.sheetHeaderRow, { borderBottomColor: borderSubtle }]}>
                   <View style={styles.sheetHeaderTitleGroup}>
@@ -723,7 +812,7 @@ export const ReplayToolbar: React.FC<ReplayToolbarProps> = React.memo(({
               </>
             ) : null}
 
-            {openSheet === 'interval' ? (
+            {activeSheetKind === 'interval' ? (
               <>
                 <View style={[styles.sheetHeaderRow, { borderBottomColor: borderSubtle }]}>
                   <Text style={[styles.sheetHeading, { color: textPrimary }]}>
@@ -810,7 +899,7 @@ export const ReplayToolbar: React.FC<ReplayToolbarProps> = React.memo(({
                 </ScrollView>
               </>
             ) : null}
-          </View>
+          </Animated.View>
         </View>
       </Modal>
       ) : null}

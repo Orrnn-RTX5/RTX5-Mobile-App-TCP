@@ -143,6 +143,19 @@ import { commitQuoteSnapshotIfSessionCurrent } from './quoteCommitProvenance';
 
 // Import the maximum age (ms) before a quote is considered stale
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../market/quotePolicy';
+import {
+  getHealthyDuplicateQuoteLiveness,
+  resetHealthyDuplicateQuoteLiveness,
+  subscribeHealthyDuplicateQuoteLiveness,
+} from '../market/quoteLivenessRuntime';
+import {
+  applyAccountSpreadMarkup,
+  onAccountSpreadMarkupChange,
+} from '../market/accountSpreadMarkup';
+import {
+  getRegisteredSingleLiveQuote,
+  registerSecondaryConversionQuotesReader,
+} from '../utils/currencyConversion';
 
 // Import predicate that checks whether the app is currently browsing the unauthenticated ORRNN public demo market
 import { isOrrnnDemoPublicMarketSelection } from '../api/orrnnDemoPublicMarket';
@@ -399,16 +412,34 @@ function getQuoteFreshnessAnchorMs(liveQuote?: Partial<QuoteItem>): number | nul
   );
 }
 
-// Returns true if the quote exists and its freshness timestamp is within `LIVE_QUOTE_STALE_MS`
+// Returns true if the quote exists and its freshness timestamp (or healthy
+// duplicate-tick liveness clock for quiet actively-streamed symbols) is within `LIVE_QUOTE_STALE_MS`
 function isFreshLiveQuote(liveQuote?: Partial<QuoteItem>): boolean {
   const liveQuoteTickAt = getQuoteFreshnessAnchorMs(liveQuote);
-  return !!liveQuote && liveQuoteTickAt !== null && Date.now() - liveQuoteTickAt <= LIVE_QUOTE_STALE_MS;
+  if (!liveQuote || liveQuoteTickAt === null) {
+    return false;
+  }
+  const now = Date.now();
+  if (now - liveQuoteTickAt <= LIVE_QUOTE_STALE_MS) {
+    return true;
+  }
+  if (liveQuote.symbol) {
+    const liveness = getHealthyDuplicateQuoteLiveness(liveQuote.symbol);
+    if (
+      liveness &&
+      now - liveness.receivedAt <= LIVE_QUOTE_STALE_MS &&
+      (liveQuote.bid === undefined || liveQuote.bid === liveness.bid) &&
+      (liveQuote.ask === undefined || liveQuote.ask === liveness.ask)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // Public helper used by screens/selectors to check whether a quote snapshot has fresh live feed data
 export function hasLiveQuoteFeedData(liveQuote?: Partial<QuoteItem>): boolean {
-  const liveQuoteTickAt = getQuoteFreshnessAnchorMs(liveQuote);
-  return !!liveQuote && liveQuoteTickAt !== null && Date.now() - liveQuoteTickAt <= LIVE_QUOTE_STALE_MS;
+  return isFreshLiveQuote(liveQuote);
 }
 
 // Unwraps various backend `/quotes` response envelopes (`[]`, `{ data: [] }`, `{ items: [] }`,
@@ -469,6 +500,9 @@ const publishQuoteTickToSharedStores = (tick: QuoteTickEvent): void => {
   useTradingState.getState().setQuote(tick.rawSymbol || tick.symbol, {
     bid: tick.bid,
     ask: tick.ask,
+    ...(tick.rawBid !== undefined ? { rawBid: tick.rawBid } : {}),
+    ...(tick.rawAsk !== undefined ? { rawAsk: tick.rawAsk } : {}),
+    ...(tick.spreadMarkup !== undefined ? { spreadMarkup: tick.spreadMarkup } : {}),
     lastTickAt: tick.timestamp,
     lastReceivedAt: tick.receivedAt,
     feedTickAt: tick.feedTickAt ?? tick.timestamp,
@@ -771,6 +805,7 @@ export const resetLiveSymbolQuoteRuntimeState = (): void => {
 
   // Discard cached per-symbol merged live quote snapshots from the previous session
   latestMergedLiveQuotesBySymbol.clear();
+  resetHealthyDuplicateQuoteLiveness();
 
   // Clear all active notification pause timers and reset pause depth
   liveSymbolPauseTimers.forEach((timer) => clearTimeout(timer));
@@ -961,9 +996,119 @@ function resolveMergedQuoteSnapshot(
 }
 
 /**
+ * Returns a point-in-time map of all fresh merged live quote snapshots held by
+ * `useLiveSymbolQuote` / `useLiveSymbolQuotes` for cross-currency conversion
+ * and synchronous P&L lookups across Trade, Chart, and Close Position screens.
+ */
+export function getAllLatestMergedLiveQuotes(): Record<string, Partial<QuoteItem>> {
+  if (latestMergedLiveQuotesBySymbol.size === 0) {
+    return EMPTY_LIVE_QUOTES;
+  }
+
+  const result: Record<string, Partial<QuoteItem>> = {};
+  for (const [normalized, quote] of latestMergedLiveQuotesBySymbol.entries()) {
+    if (!quote || !isFreshLiveQuote(quote)) continue;
+    result[normalized] = quote;
+  }
+  return result;
+}
+
+registerSecondaryConversionQuotesReader(getAllLatestMergedLiveQuotes);
+
+// Keep quiet actively-streamed symbols fresh in `latestMergedLiveQuotesBySymbol`
+// when `/ws/feed` delivers healthy executable duplicate ticks so initial seeding
+// and synchronous P&L reads never treat a flat live symbol as stale after 15s.
+subscribeHealthyDuplicateQuoteLiveness((event) => {
+  if (
+    event.stale === true ||
+    event.degraded === true ||
+    event.tradable === false ||
+    event.sourceMismatch === true ||
+    !Number.isFinite(event.receivedAt) ||
+    event.receivedAt <= 0
+  ) {
+    return;
+  }
+  const normalized = normalizeSymbol(event.symbol);
+  if (!normalized) return;
+  const existing = latestMergedLiveQuotesBySymbol.get(normalized);
+  if (!existing) return;
+  if (
+    (existing.bid !== undefined && existing.bid !== event.bid) ||
+    (existing.ask !== undefined && existing.ask !== event.ask)
+  ) {
+    return;
+  }
+  if ((existing.lastReceivedAt ?? 0) >= event.receivedAt) {
+    return;
+  }
+  setLruMapEntry(
+    latestMergedLiveQuotesBySymbol,
+    normalized,
+    {
+      ...existing,
+      lastReceivedAt: event.receivedAt,
+      stale: false,
+      tradable: event.tradable ?? existing.tradable,
+    },
+    MAX_MERGED_LIVE_QUOTES_CACHE,
+  );
+});
+
+// Re-shape cached Trade quotes in `latestMergedLiveQuotesBySymbol` and
+// `useTradingState.quotes` whenever broker instrument/catalogue spread shaping
+// updates so Trade prices never drift from Quotes/Chart after catalogue sync.
+onAccountSpreadMarkupChange(() => {
+  if (latestMergedLiveQuotesBySymbol.size > 0) {
+    for (const [normalized, existing] of Array.from(latestMergedLiveQuotesBySymbol.entries())) {
+      if (!existing || existing.bid === undefined || existing.ask === undefined) continue;
+      const shaped = applyAccountSpreadMarkup(normalized, existing);
+      if (shaped === existing) continue;
+      const bid = typeof shaped.bid === 'number' && Number.isFinite(shaped.bid) ? shaped.bid : existing.bid;
+      const ask = typeof shaped.ask === 'number' && Number.isFinite(shaped.ask) ? shaped.ask : existing.ask;
+      const digits = resolveQuoteDisplayDigits(normalized, bid, existing.digits, existing.point);
+      setLruMapEntry(
+        latestMergedLiveQuotesBySymbol,
+        normalized,
+        {
+          ...shaped,
+          bid,
+          ask,
+          spread: calculateQuoteSpreadPoints(bid, ask, digits),
+        },
+        MAX_MERGED_LIVE_QUOTES_CACHE,
+      );
+    }
+  }
+
+  const tradingState = useTradingState.getState();
+  const storeQuotes = tradingState.quotes;
+  const quoteKeys = Object.keys(storeQuotes);
+  for (let i = 0; i < quoteKeys.length; i += 1) {
+    const sym = quoteKeys[i];
+    const existing = storeQuotes[sym];
+    if (!existing || existing.bid === undefined || existing.ask === undefined) continue;
+    const shaped = applyAccountSpreadMarkup(sym, existing);
+    if (shaped === existing) continue;
+    const bid = typeof shaped.bid === 'number' && Number.isFinite(shaped.bid) ? shaped.bid : existing.bid;
+    const ask = typeof shaped.ask === 'number' && Number.isFinite(shaped.ask) ? shaped.ask : existing.ask;
+    const digits = resolveQuoteDisplayDigits(sym, bid, existing.digits, existing.point);
+    tradingState.setQuote(sym, {
+      ...shaped,
+      bid,
+      ask,
+      spread: calculateQuoteSpreadPoints(bid, ask, digits),
+    });
+  }
+});
+
+const readExternalLiveQuoteSeed = (normalizedSymbol: string): Partial<QuoteItem> | undefined =>
+  getRegisteredSingleLiveQuote(normalizedSymbol) as Partial<QuoteItem> | undefined;
+
+/**
  * Synchronously reads the freshest cached live quote for one symbol from the
- * session-scoped live quote cache and shared trading store using the exact
- * same freshness/normalization rules as `useLiveSymbolQuote`.
+ * session-scoped live quote cache, primary `useLiveQuotes` cache, and shared
+ * trading store using the exact same freshness/normalization rules as `useLiveSymbolQuote`.
  */
 export function getLatestLiveSymbolQuote(symbol: string): Partial<QuoteItem> | undefined {
   const normalized = normalizeSymbol(symbol);
@@ -975,18 +1120,27 @@ export function getLatestLiveSymbolQuote(symbol: string): Partial<QuoteItem> | u
     symbol,
     latestMergedLiveQuotesBySymbol.get(normalized),
   );
+  const cachedExternal = resolveMergedQuoteSnapshot(
+    symbol,
+    readExternalLiveQuoteSeed(normalized),
+  );
   const storeQuotes = useTradingState.getState().quotes;
   const cachedStore = resolveMergedQuoteSnapshot(
     symbol,
     storeQuotes[symbol] ?? storeQuotes[normalized],
   );
 
-  if (!cachedDirect) return cachedStore;
-  if (!cachedStore) return cachedDirect;
-
-  const directAnchor = getQuoteFreshnessAnchorMs(cachedDirect) ?? 0;
-  const storeAnchor = getQuoteFreshnessAnchorMs(cachedStore) ?? 0;
-  return directAnchor >= storeAnchor ? cachedDirect : cachedStore;
+  let best = cachedDirect;
+  let bestAnchor = best ? (getQuoteFreshnessAnchorMs(best) ?? 0) : -1;
+  for (const candidate of [cachedExternal, cachedStore]) {
+    if (!candidate) continue;
+    const candidateAnchor = getQuoteFreshnessAnchorMs(candidate) ?? 0;
+    if (!best || candidateAnchor > bestAnchor) {
+      best = candidate;
+      bestAnchor = candidateAnchor;
+    }
+  }
+  return best;
 }
 
 /**
@@ -1025,6 +1179,9 @@ const areQuoteSnapshotsEqual = (
     left.symbol === right.symbol &&
     left.bid === right.bid &&
     left.ask === right.ask &&
+    left.rawBid === right.rawBid &&
+    left.rawAsk === right.rawAsk &&
+    left.spreadMarkup === right.spreadMarkup &&
     left.digits === right.digits &&
     left.digitsSource === right.digitsSource &&
     left.point === right.point &&
@@ -1125,6 +1282,21 @@ const mergeQuoteTickIntoSnapshot = (
   merged.symbol = normalizedSymbol;
   merged.bid = tick.bid;
   merged.ask = tick.ask;
+  if (tick.rawBid !== undefined) {
+    merged.rawBid = tick.rawBid;
+  } else {
+    delete merged.rawBid;
+  }
+  if (tick.rawAsk !== undefined) {
+    merged.rawAsk = tick.rawAsk;
+  } else {
+    delete merged.rawAsk;
+  }
+  if (tick.spreadMarkup !== undefined) {
+    merged.spreadMarkup = tick.spreadMarkup;
+  } else {
+    delete merged.spreadMarkup;
+  }
   merged.digits = digits;
   if (backendDigits !== undefined) merged.digitsSource = 'backend';
   if (tick.point !== undefined) merged.point = tick.point;
@@ -1208,6 +1380,55 @@ const mergeQuoteTickForSymbolOnce = (
   }
 
   return merged;
+};
+
+// Picks the freshest in-memory seed snapshot across direct merged ticks
+// (`latestMergedLiveQuotesBySymbol`), the primary `useLiveQuotes` store
+// (Quotes/Chart/OrderTicket), and `useTradingState.quotes` so switching to the
+// Trade tab or opening a new position renders live Floating P&L at frame 0
+// instead of starting empty and waiting for the next WebSocket/REST tick.
+const pickFresherLiveSeedQuote = (
+  requestedSymbol: string,
+  normalizedSymbol: string,
+  storeQuotes: Record<string, Partial<QuoteItem> | undefined>,
+): Partial<QuoteItem> | undefined => {
+  const cachedDirect = normalizedSymbol
+    ? resolveMergedQuoteSnapshot(
+        requestedSymbol,
+        latestMergedLiveQuotesBySymbol.get(normalizedSymbol),
+      )
+    : undefined;
+  const cachedExternal =
+    typeof readExternalLiveQuoteSeed === 'function' && normalizedSymbol
+      ? resolveMergedQuoteSnapshot(requestedSymbol, readExternalLiveQuoteSeed(normalizedSymbol))
+      : undefined;
+  const cachedStore = resolveMergedQuoteSnapshot(
+    requestedSymbol,
+    storeQuotes[requestedSymbol] ?? (normalizedSymbol ? storeQuotes[normalizedSymbol] : undefined),
+  );
+
+  const readSeedAnchor = (snapshot: Partial<QuoteItem> | undefined): number => {
+    if (!snapshot) return -1;
+    let best = -1;
+    for (const field of [snapshot.lastReceivedAt, snapshot.lastTickAt, snapshot.feedTickAt]) {
+      if (typeof field === 'number' && Number.isFinite(field) && field > best) {
+        best = field;
+      }
+    }
+    return best;
+  };
+
+  let best = cachedDirect;
+  let bestAnchor = readSeedAnchor(best);
+  for (const candidate of [cachedExternal, cachedStore]) {
+    if (!candidate) continue;
+    const candidateAnchor = readSeedAnchor(candidate);
+    if (!best || candidateAnchor > bestAnchor) {
+      best = candidate;
+      bestAnchor = candidateAnchor;
+    }
+  }
+  return best;
 };
 
 // Internal hook that subscribes a single symbol to the unauthenticated ORRNN public demo WebSocket feed
@@ -1364,13 +1585,14 @@ export function useLiveSymbolQuote(
   // Synchronous context key binding active status, credential scope, and symbol to prevent cross-account/cross-symbol bleed
   const liveQuoteContextKey = `${isActive ? 'active' : 'inactive'}:${credentialScopeKey}:${normalizedSymbol}`;
 
-  // Seed initial state from `useTradingState` when a fresh quote is already cached for this symbol
+  // Seed initial state from the freshest cached live quote (direct WS hub, `useLiveQuotes`, or `useTradingState`)
   const seedQuote = React.useMemo(
     () =>
       isActive
-        ? resolveMergedQuoteSnapshot(
+        ? pickFresherLiveSeedQuote(
             symbol,
-            normalizedSymbol ? useTradingState.getState().quotes[normalizedSymbol] : undefined,
+            normalizedSymbol,
+            useTradingState.getState().quotes,
           )
         : undefined,
     [credentialScopeKey, isActive, normalizedSymbol, symbol],
@@ -1664,7 +1886,7 @@ export function useLiveSymbolQuotes(
 
   const stableKey = React.useMemo(() => requestedSymbols.join('\u0000'), [requestedSymbols]);
 
-  // Builds the initial quote map from `useTradingState` for all requested symbols that have fresh data
+  // Builds the initial quote map from the freshest cached live quotes across all in-memory layers
   const buildSeed = React.useCallback(() => {
     if (!isActive || requestedSymbols.length === 0) {
       return EMPTY_LIVE_QUOTES;
@@ -1674,7 +1896,7 @@ export function useLiveSymbolQuotes(
     const seed: Record<string, Partial<QuoteItem>> = {};
     for (const sym of requestedSymbols) {
       const normalized = normalizeSymbol(sym);
-      const snapshot = resolveMergedQuoteSnapshot(sym, storeQuotes[sym] ?? (normalized ? storeQuotes[normalized] : undefined));
+      const snapshot = pickFresherLiveSeedQuote(sym, normalized, storeQuotes);
       if (snapshot) {
         seed[sym] = snapshot;
       }

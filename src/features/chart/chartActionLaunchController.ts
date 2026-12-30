@@ -377,16 +377,6 @@ controllerGlobal.__rtx5ChartActionLaunchController = chartActionLaunchController
 controllerGlobal.__rtx5ChartActionLaunchControllerVersion = CHART_ACTION_LAUNCH_CONTROLLER_VERSION;
 
 /**
- * Ends the launch of a destination on the shared controller.
- */
-export function completeChartActionLaunch(
-  destination: ChartActionLaunchDestination,
-  revision?: number,
-) {
-  return chartActionLaunchController.complete(destination, revision);
-}
-
-/**
  * Hides the cover on the shared controller (for example when opening the real page failed).
  */
 export function hideChartActionLaunch(revision?: number) {

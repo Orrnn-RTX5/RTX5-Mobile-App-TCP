@@ -14,8 +14,8 @@
 
 // Imports: React tools, the settings screen itself and the two controllers (this panel, and the
 // deeper config pages opened from it).
-import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-import { BackHandler, StyleSheet, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Animated, BackHandler, Easing, Platform, StyleSheet, View } from 'react-native';
 import { ChartSettingsScreen } from './ChartSettingsScreen';
 import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
@@ -24,6 +24,13 @@ import {
   hideChartSettingsHost,
 } from './chartSettingsHostController';
 import { hideChartConfigDestination } from './chartConfigDestinationController';
+
+// Native-driver open/close timings aligned with ChartTimeframePickerSheet.tsx
+// for buttery 60/120fps transitions with zero Reanimated worklet overhead on Android.
+const SETTINGS_OPEN_OPACITY_DURATION_MS = 200;
+const SETTINGS_OPEN_SLIDE_DURATION_MS = 215;
+const SETTINGS_CLOSE_DURATION_MS = 150;
+const SETTINGS_SLIDE_OFFSET_X = 24;
 
 // React.memo = skip redrawing when the props did not change (this component has no props).
 /**
@@ -44,18 +51,97 @@ export const ChartSettingsHost = memo(function ChartSettingsHost() {
     chartSettingsHostController.getSnapshot,
   );
 
-  // Shows or hides the layer at once by changing the native view directly (setNativeProps),
-  // without waiting for a React redraw. This makes the tap feel instant. useCallback = keeps the
-  // same function between redraws so children do not redraw for nothing. When hidden: screen
-  // readers skip it, touches pass through, and it is fully transparent.
-  const writeVisibilityNow = useCallback((visible: boolean) => {
-    layerRef.current?.setNativeProps({
-      accessibilityElementsHidden: !visible,
-      importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
-      pointerEvents: visible ? 'auto' : 'none',
-      style: visible ? styles.layerVisible : styles.layerHidden,
-    });
+  const appliedNativeVisibleRef = useRef<boolean | null>(null);
+  const [mounted, setMounted] = useState(() => snapshot.visible);
+  const opacityAnim = useRef(
+    new Animated.Value(snapshot.visible ? 1 : Platform.OS === 'ios' ? 1 : 0),
+  ).current;
+  const slideAnim = useRef(
+    new Animated.Value(snapshot.visible ? 1 : Platform.OS === 'ios' ? 1 : 0),
+  ).current;
+  const activeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const enterFrameRef = useRef<number | null>(null);
+  const animationTokenRef = useRef(0);
+  const skipNextExitAnimationRef = useRef(false);
+  const activeRef = useRef(snapshot.visible);
+  activeRef.current = snapshot.visible;
+
+  const cancelRunningTransition = useCallback(() => {
+    if (enterFrameRef.current !== null) {
+      try {
+        if (typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(enterFrameRef.current);
+        }
+      } catch {
+        // Ignore already fired frame.
+      }
+      enterFrameRef.current = null;
+    }
+    activeAnimRef.current?.stop();
+    activeAnimRef.current = null;
   }, []);
+
+  const commitLayerHiddenNow = useCallback(() => {
+    appliedNativeVisibleRef.current = false;
+    try {
+      layerRef.current?.setNativeProps({
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
+        importantForAccessibility: 'no-hide-descendants',
+        pointerEvents: 'none',
+        style: styles.layerHidden,
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
+  }, []);
+
+  // Shows or hides the layer at once by changing the native view directly (setNativeProps),
+  // without waiting for a React redraw. Skips redundant hidden->hidden writes so RN 0.88
+  // Android Fabric never stamps `nativeProps_DEPRECATED` on untouched hidden hosts (`RTX5-MOBILE-3X`).
+  // On close, releases touches at 0ms while keeping the layer mounted during the crisp 150ms
+  // native-driver exit glide (unless bypassed by an iOS edge swipe-back or app suspend).
+  const writeVisibilityNow = useCallback((visible: boolean) => {
+    if (!visible && appliedNativeVisibleRef.current === null) {
+      return;
+    }
+    if (visible) {
+      skipNextExitAnimationRef.current = false;
+      if (appliedNativeVisibleRef.current === true && Platform.OS === 'android') {
+        return;
+      }
+      appliedNativeVisibleRef.current = true;
+      try {
+        layerRef.current?.setNativeProps({
+          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: false } : null),
+          importantForAccessibility: 'auto',
+          pointerEvents: 'auto',
+          style: styles.layerVisible,
+        });
+      } catch {
+        // Ignore transient detached Fabric ShadowNode writes.
+      }
+      return;
+    }
+
+    if (skipNextExitAnimationRef.current) {
+      commitLayerHiddenNow();
+      return;
+    }
+
+    // Immediate 0ms touch release so the live chart beneath responds right away while
+    // the inner native-driver exit fade/glide completes over 150ms. Mark false so a
+    // rapid reopen mid-exit always re-applies `pointerEvents: 'auto'`.
+    appliedNativeVisibleRef.current = false;
+    try {
+      layerRef.current?.setNativeProps({
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
+        importantForAccessibility: 'no-hide-descendants',
+        pointerEvents: 'none',
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
+  }, [commitLayerHiddenNow]);
 
   // useEffect = runs after the screen is drawn and again when the listed values change; the
   // function it returns cleans up. Give the controller our "show / hide now" function; remove it
@@ -65,20 +151,180 @@ export const ChartSettingsHost = memo(function ChartSettingsHost() {
     [writeVisibilityNow],
   );
 
-  // Re-assert native pointerEvents & opacity on foreground resume so stale iOS
-  // Fabric `nativeProps_DEPRECATED` can never leave this retained host blocking touches.
-  useEffect(() => registerInteractionLifecycleHandler((phase) => {
-    if (phase === 'resume') {
-      writeVisibilityNow(chartSettingsHostController.isVisible());
-    }
-  }), [writeVisibilityNow]);
+  // Sync mount & native-driver open/close animations with controller visibility.
+  const active = snapshot.visible;
 
-  // Closes the panel (used by the back arrow inside the panel and by the Android back button).
+  useEffect(() => {
+    if (active && !mounted) {
+      // Reset initial off-screen pose BEFORE the first painted frame on Android so
+      // there is zero Frame-0 pop-in; on iOS IosRetainedSlideLayer owns entry slide.
+      cancelRunningTransition();
+      if (Platform.OS === 'ios') {
+        opacityAnim.setValue(1);
+        slideAnim.setValue(1);
+      } else {
+        opacityAnim.setValue(0);
+        slideAnim.setValue(0);
+      }
+      setMounted(true);
+    }
+  }, [active, cancelRunningTransition, mounted, opacityAnim, slideAnim]);
+
+  useEffect(() => {
+    if (!mounted) return;
+
+    cancelRunningTransition();
+    animationTokenRef.current += 1;
+    const token = animationTokenRef.current;
+
+    if (active) {
+      if (Platform.OS === 'ios') {
+        const iosRecoverAnim = Animated.parallel([
+          Animated.timing(opacityAnim, {
+            toValue: 1,
+            duration: 140,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(slideAnim, {
+            toValue: 1,
+            duration: 140,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]);
+        activeAnimRef.current = iosRecoverAnim;
+        iosRecoverAnim.start(({ finished }) => {
+          if (animationTokenRef.current !== token) return;
+          activeAnimRef.current = null;
+          if (!finished && activeRef.current) {
+            opacityAnim.setValue(1);
+            slideAnim.setValue(1);
+          }
+        });
+        return;
+      }
+
+      // Launch Android's native-driver glide on the first frame after Fabric commits the
+      // lightweight Frame-0 view tree so the 215ms curve starts cleanly at progress 0.0
+      // with zero dropped frames or jump.
+      const startAndroidOpen = () => {
+        enterFrameRef.current = null;
+        if (animationTokenRef.current !== token || !activeRef.current) return;
+        const openAnim = Animated.parallel([
+          Animated.timing(opacityAnim, {
+            toValue: 1,
+            duration: SETTINGS_OPEN_OPACITY_DURATION_MS,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(slideAnim, {
+            toValue: 1,
+            duration: SETTINGS_OPEN_SLIDE_DURATION_MS,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]);
+        activeAnimRef.current = openAnim;
+        openAnim.start(({ finished }) => {
+          if (animationTokenRef.current !== token) return;
+          activeAnimRef.current = null;
+          if (!finished && activeRef.current) {
+            opacityAnim.setValue(1);
+            slideAnim.setValue(1);
+          }
+        });
+      };
+
+      if (typeof requestAnimationFrame === 'function') {
+        enterFrameRef.current = requestAnimationFrame(startAndroidOpen);
+      } else {
+        startAndroidOpen();
+      }
+      return;
+    }
+
+    // Closing: if iOS left-edge swipe-back already slid the layer off-screen, unmount at 0ms.
+    if (skipNextExitAnimationRef.current) {
+      skipNextExitAnimationRef.current = false;
+      commitLayerHiddenNow();
+      setMounted(false);
+      return;
+    }
+
+    const closeAnim = Animated.parallel([
+      Animated.timing(opacityAnim, {
+        toValue: 0,
+        duration: SETTINGS_CLOSE_DURATION_MS,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(slideAnim, {
+        toValue: 0,
+        duration: SETTINGS_CLOSE_DURATION_MS,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]);
+    activeAnimRef.current = closeAnim;
+    closeAnim.start(({ finished }) => {
+      if (animationTokenRef.current !== token) return;
+      activeAnimRef.current = null;
+      if (!activeRef.current) {
+        if (!finished) {
+          opacityAnim.setValue(0);
+          slideAnim.setValue(0);
+        }
+        commitLayerHiddenNow();
+        setMounted(false);
+      }
+    });
+  }, [active, cancelRunningTransition, commitLayerHiddenNow, mounted, opacityAnim, slideAnim]);
+
+  useEffect(() => () => {
+    cancelRunningTransition();
+    animationTokenRef.current += 1;
+  }, [cancelRunningTransition]);
+
+  // Snap animations & re-assert native pointerEvents/opacity on suspend/resume so stale
+  // Fabric `nativeProps_DEPRECATED` or interrupted transitions never block touches.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    const isVisibleNow = chartSettingsHostController.isVisible();
+    if (phase === 'suspend') {
+      cancelRunningTransition();
+      animationTokenRef.current += 1;
+      opacityAnim.setValue(isVisibleNow ? 1 : 0);
+      slideAnim.setValue(isVisibleNow ? 1 : 0);
+      if (!isVisibleNow) {
+        skipNextExitAnimationRef.current = false;
+        commitLayerHiddenNow();
+        setMounted(false);
+      }
+      return;
+    }
+    if (phase === 'resume') {
+      if (isVisibleNow) {
+        writeVisibilityNow(true);
+      } else {
+        skipNextExitAnimationRef.current = true;
+        commitLayerHiddenNow();
+        setMounted(false);
+      }
+    }
+  }), [cancelRunningTransition, commitLayerHiddenNow, opacityAnim, slideAnim, writeVisibilityNow]);
+
+  // Closes the panel smoothly (used by the back arrow inside the panel and by the Android back button).
   const closeHost = useCallback(() => {
     // Close nested config layers first so they never flash over the chart.
     hideChartConfigDestination();
     hideChartSettingsHost();
   }, []);
+
+  // Immediate close for iOS interactive left-edge swipe-back (which already slid off-screen).
+  const closeHostImmediate = useCallback(() => {
+    skipNextExitAnimationRef.current = true;
+    closeHost();
+  }, [closeHost]);
 
   // Android hardware back button: while the panel is open, close it instead of leaving the chart.
   useEffect(() => {
@@ -96,8 +342,22 @@ export const ChartSettingsHost = memo(function ChartSettingsHost() {
     return () => subscription.remove();
   }, [closeHost]);
 
-  // True while the panel is open.
-  const active = snapshot.visible;
+  const shouldRenderContent = active || mounted;
+
+  const contentAnimatedStyle = useMemo(
+    () => ({
+      opacity: opacityAnim,
+      transform: [
+        {
+          translateX: slideAnim.interpolate({
+            inputRange: [0, 1],
+            outputRange: [SETTINGS_SLIDE_OFFSET_X, 0],
+          }),
+        },
+      ],
+    }),
+    [opacityAnim, slideAnim],
+  );
 
   return (
     // Outer full-screen wrapper. "box-none" lets touches reach the chart below when the inner
@@ -112,21 +372,29 @@ export const ChartSettingsHost = memo(function ChartSettingsHost() {
       <View
         ref={layerRef}
         collapsable={false}
+        needsOffscreenAlphaCompositing={false}
         pointerEvents={active ? 'auto' : 'none'}
-        accessibilityElementsHidden={!active}
+        accessibilityElementsHidden={Platform.OS === 'ios' ? !active : undefined}
         importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
-        style={[styles.layer, active ? styles.layerVisible : styles.layerHidden]}
+        style={[styles.layer, shouldRenderContent ? styles.layerVisible : styles.layerHidden]}
         testID="chart-settings-host-layer"
       >
-        {/* Build the settings screen and iOS slide layer only while open, avoiding idle SharedValues/GestureDetectors. */}
-        {active ? (
-          <IosRetainedSlideLayer active={active} onSwipeBack={closeHost}>
-            <ChartSettingsScreen
-              hosted
-              hostedActive
-              onHostedBack={closeHost}
-            />
-          </IosRetainedSlideLayer>
+        {/* Build the settings screen and iOS slide layer only while open or smoothly exiting,
+            avoiding idle SharedValues/GestureDetectors. */}
+        {shouldRenderContent ? (
+          <Animated.View
+            collapsable={false}
+            needsOffscreenAlphaCompositing={false}
+            style={[styles.animatedContent, contentAnimatedStyle]}
+          >
+            <IosRetainedSlideLayer active={shouldRenderContent} onSwipeBack={closeHostImmediate}>
+              <ChartSettingsScreen
+                hosted
+                hostedActive={active}
+                onHostedBack={closeHost}
+              />
+            </IosRetainedSlideLayer>
+          </Animated.View>
         ) : null}
       </View>
     </View>
@@ -151,6 +419,10 @@ const styles = StyleSheet.create({
     // ChartSettingsScreen paints its own opaque T.bg; keep this neutral so light
     // mode does not flash a dark plate when the retained layer appears.
     backgroundColor: 'transparent',
+  },
+
+  animatedContent: {
+    flex: 1,
   },
 
   // Closed look: invisible and pushed to the back.

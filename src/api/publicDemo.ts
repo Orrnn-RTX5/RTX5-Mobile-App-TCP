@@ -50,16 +50,6 @@ export const ORRNN_DEMO_INITIAL_BALANCE = configuredPositiveNumber(
 export const ORRNN_DEMO_ORIGIN_BROKER =
   process.env.EXPO_PUBLIC_ORRNN_DEMO_ORIGIN_BROKER || '';
 
-// Human-readable display name for the demo account source shown on the Registration Screen.
-export const ORRNN_DEMO_ORIGIN_BROKER_DISPLAY_NAME =
-  process.env.EXPO_PUBLIC_ORRNN_DEMO_ORIGIN_BROKER_DISPLAY_NAME ||
-  'Orrnn demo mobile';
-
-// Field label for the demo account origin broker on the Registration Screen.
-export const ORRNN_DEMO_ORIGIN_BROKER_LABEL =
-  process.env.EXPO_PUBLIC_ORRNN_DEMO_ORIGIN_BROKER_LABEL ||
-  'Demo account source';
-
 // Expected canonical group returned by the server when an Orrnn demo account is created.
 export const ORRNN_DEMO_CANONICAL_GROUP = 'orrnn-demo/demo-std';
 

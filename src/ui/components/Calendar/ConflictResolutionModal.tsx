@@ -6,7 +6,7 @@
 // latest server version or force-apply their edits against the latest version.
 // =============================================================================
 
-import React, { memo, useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

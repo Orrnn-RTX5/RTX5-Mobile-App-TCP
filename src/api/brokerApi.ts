@@ -710,15 +710,32 @@ export class BrokerAPI {
   }
 
   /**
-   * Quote feed URL: exactly the validated `feedWsBase`
-   * (`wss://<host>/ws/feed`). Contract v3: no token, no query string. The
-   * optional `?broker_id` label is not sent because the session broker id is
-   * stored lower-cased and the server derives the broker from the host.
+   * Authenticated quote feed URL (`wss://<host>/ws/feed?token=<accessToken>`).
+   * Backend v1.35.63 reads the account JWT on authenticated `/ws/feed` connections
+   * to apply per-group LP feed overrides (`lp_group_feed_selections`). Guest demo
+   * market connections bypass this method and stay unauthenticated.
    */
   async getQuoteWebSocketUrl(): Promise<string> {
     const capture = this.requireCapture();
-    this.assertCurrent(getActiveBrokerSessionIdentity(capture.session));
-    return capture.session.feedWsBase;
+    const identity = getActiveBrokerSessionIdentity(capture.session);
+    this.assertCurrent(identity);
+
+    try {
+      const lease = await this.getValidAccessTokenForCapture(capture, identity, false);
+      this.assertOwnerCurrent(lease.owner);
+      const session = this.requireCurrentCapture(identity).session;
+      if (lease.accessToken) {
+        return appendQueryCredential(session.feedWsBase, [['token', lease.accessToken]]);
+      }
+      return session.feedWsBase;
+    } catch (error) {
+      if (error instanceof StaleBrokerSessionError) {
+        throw error;
+      }
+      // Fall back to the plain validated feed URL only if no access token lease is available.
+      this.assertCurrent(identity);
+      return capture.session.feedWsBase;
+    }
   }
 
   // Internal wrapper that registers an in-flight request, runs `requestForCapture`, and verifies ownership

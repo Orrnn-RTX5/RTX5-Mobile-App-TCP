@@ -13,7 +13,7 @@
 
 // React hooks, platform detection, the saved user settings store, and helpers for idle work and RAM conservation.
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { useUserPreferences } from '../../state/userPreferences';
 import { scheduleIdleWork } from '../../utils/startupScheduler';
 import {
@@ -144,6 +144,11 @@ export function useChartSurfaceStartupBoot(surfaceAlreadyActivated: boolean): bo
 
   // Tell the caller if the chart may start now. On-demand Quotes ActionSheet /
   // Chart taps bypass the cold-start Android idle skip once preferences are
-  // hydrated and market demand is allowed (`!surfaceAlreadyActivated`).
-  return startupBooted || (prewarmRequested && preferencesHydrated && !surfaceAlreadyActivated);
+  // hydrated and market demand is allowed (`!surfaceAlreadyActivated`), but
+  // Android never boots a brand-new RNCWebView while backgrounded (`RTX5-MOBILE-4D`).
+  const allowAndroidActivePrewarm =
+    Platform.OS !== 'android' ||
+    AppState?.currentState == null ||
+    AppState.currentState === 'active';
+  return startupBooted || (prewarmRequested && preferencesHydrated && !surfaceAlreadyActivated && allowAndroidActivePrewarm);
 }

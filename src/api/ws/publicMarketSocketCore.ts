@@ -603,9 +603,6 @@ export class PublicMarketSocketService {
   // screen wants data.
   private eligible() { return this.active && this.runtime.isGuest() && Boolean(getPublicBrokerContext()) && this.hasDemand(); }
 
-  // Stop everything, then start a fresh connect.
-  private restart() { this.stop(); void this.connect(); }
-
   // Isolated silence restart for the price feed socket ONLY (leaves candle socket untouched).
   private restartFeedForSilence() {
     const telemetry = useConnectionTelemetryStore.getState();

@@ -115,8 +115,3 @@ export const useTradeNotifications = create<TradeNotificationsState>()(
     },
   ),
 );
-
-// Builds the canonical `${brokerId}:${login}` lookup key used in `enabledKeys`.
-export function buildTradeNotificationKey(brokerId: string, login: string) {
-  return `${brokerId}:${login}`;
-}

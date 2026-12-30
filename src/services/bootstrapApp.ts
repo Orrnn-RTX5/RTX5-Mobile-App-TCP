@@ -330,25 +330,48 @@ const updateAccountMetricsFromBootstrap = (accounts: unknown, accountLogin: stri
     return Number.isFinite(parsed) ? parsed : undefined;
   };
 
-  // Extract individual numeric fields (`undefined` when omitted by the server).
+  // Extract individual numeric and profile fields (`undefined` when omitted by the server).
   const login = parsedMetrics.login ?? parseFiniteNumber(record.id);
   const balance = parsedMetrics.balance;
-  const credit = parseFiniteNumber(record.credit);
+  const credit = parsedMetrics.credit ?? parseFiniteNumber(record.credit);
+  const totalSwap =
+    parsedMetrics.total_swap ??
+    parseFiniteNumber(record.total_swap ?? record.totalSwap);
   const floating = parsedMetrics.floating;
   const margin = parsedMetrics.margin;
   const equity = parsedMetrics.equity;
   const freeMargin = parsedMetrics.margin_free;
   const marginLevel = parsedMetrics.margin_level;
+  const currency =
+    parsedMetrics.currency ??
+    (typeof record.currency === 'string' && record.currency.trim()
+      ? record.currency.trim().toUpperCase()
+      : undefined);
+  const currencyDigits = parsedMetrics.currency_digits;
+  const leverage = parsedMetrics.leverage ?? parseFiniteNumber(record.leverage);
+  const publicationToken =
+    parsedMetrics.publication_token ??
+    (typeof record.publication_token === 'string' && record.publication_token.trim()
+      ? record.publication_token.trim()
+      : typeof record.publicationToken === 'string' && record.publicationToken.trim()
+        ? record.publicationToken.trim()
+        : undefined);
 
-  // Assemble the partial live metrics snapshot containing only fields actually present in the payload.
+  // Assemble the partial live metrics snapshot containing all financial and profile fields present.
   const liveMetrics = {
     ...(login !== undefined ? { login } : {}),
     ...(balance !== undefined ? { balance } : {}),
+    ...(credit !== undefined ? { credit } : {}),
+    ...(totalSwap !== undefined ? { total_swap: totalSwap } : {}),
     ...(equity !== undefined ? { equity } : {}),
     ...(margin !== undefined ? { margin } : {}),
     ...(freeMargin !== undefined ? { margin_free: freeMargin } : {}),
     ...(marginLevel !== undefined ? { margin_level: marginLevel } : {}),
     ...(floating !== undefined ? { floating } : {}),
+    ...(currency !== undefined ? { currency } : {}),
+    ...(currencyDigits !== undefined ? { currency_digits: currencyDigits } : {}),
+    ...(leverage !== undefined && leverage > 0 ? { leverage } : {}),
+    ...(publicationToken !== undefined ? { publication_token: publicationToken } : {}),
   };
 
   // Push the metrics into `useLiveAccountState` so the Trade/Header UI displays them immediately.
@@ -356,21 +379,18 @@ const updateAccountMetricsFromBootstrap = (accounts: unknown, accountLogin: stri
     useLiveAccountState.getState().applyMetricsSnapshot(liveMetrics);
   }
 
-  // Extract a non-empty currency code string when present.
-  const currency = typeof record.currency === 'string' && record.currency.trim()
-    ? record.currency.trim()
-    : undefined;
-
   // Assemble the partial account summary patch for `useTradingState`.
   const accountPatch = {
     ...(balance !== undefined ? { balance } : {}),
     ...(credit !== undefined ? { credit } : {}),
+    ...(totalSwap !== undefined ? { totalSwap } : {}),
     ...(equity !== undefined ? { equity } : {}),
     ...(margin !== undefined ? { margin } : {}),
     ...(freeMargin !== undefined ? { freeMargin } : {}),
     ...(marginLevel !== undefined ? { marginLevel } : {}),
     ...(floating !== undefined ? { floating } : {}),
     ...(currency !== undefined ? { currency } : {}),
+    ...(leverage !== undefined && leverage > 0 ? { leverage } : {}),
   };
 
   // Merge the partial snapshot into `useTradingState` without clobbering fields that arrived earlier via WebSocket.
@@ -455,6 +475,13 @@ function startBootstrapRequest(
 
   // Issue an account-environment refresh ordering token so stale environment checks cannot overwrite this run.
   const accountEnvironmentRefresh = beginAccountEnvironmentRefresh(activeProvenance);
+
+  // Hydrate persisted open positions from disk immediately so `hydratedLogin` and
+  // open-position live quote subscriptions warm from frame 0 before `GET /positions/{login}`
+  // completes or the user taps the Trade tab (matching WebTerminal's always-warm P&L).
+  if (accountLogin && typeof usePositionsState.getState().hydrateCachedPositions === 'function') {
+    void usePositionsState.getState().hydrateCachedPositions(accountLogin);
+  }
 
   // Hydrate persisted trade history from disk eagerly only on confirmed high-RAM devices;
   // constrained/unprobed devices hydrate on demand when the user visits the History screen.

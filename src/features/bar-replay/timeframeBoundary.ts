@@ -134,11 +134,3 @@ export function getTimeframePeriodSeconds(
     durationSeconds: tfSec,
   };
 }
-
-export function alignTimeframeBoundarySeconds(
-  timestampSeconds: number,
-  timeframe: ReplayTimeframe,
-  boundaryOffsetSeconds = 0,
-): number {
-  return getTimeframePeriodSeconds(timestampSeconds, timeframe, boundaryOffsetSeconds).startTime;
-}

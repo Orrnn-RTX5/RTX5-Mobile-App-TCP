@@ -7,8 +7,8 @@
 // gradient highlight behind whichever tab is currently active.
 // =============================================================================
 
-import { FastPressable as Pressable } from '../../../../ui/components/FastPressable';
 import React from 'react';
+import { FastPressable as Pressable } from '../../../../ui/components/FastPressable';
 import { View, Text, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../../ui/theme/typography';

@@ -73,6 +73,15 @@ test('cancelling a broker form preserves prior/newer accounts but rolls back its
     const cleared: string[] = [];
     runInNewContext(`(() => {${closeBody}})()`, {
       committedNamespace,
+      cancelAuthPageTransition: () => {},
+      authPageAnimTokenRef: { current: 0 },
+      authModalClosingRef: { current: false },
+      setAuthModalClosing: () => {},
+      setAuthModalOpaqueBg: () => {},
+      getAuthFlowState: () => ({ screen: 'login', variant: 'broker' }),
+      supportsNativeAuthTransition: false,
+      authPageOpacity: null,
+      authPageSlideX: null,
 
       // Real dismiss subscriptions clear this ref synchronously. Ownership
       // must therefore be captured before dismissal.

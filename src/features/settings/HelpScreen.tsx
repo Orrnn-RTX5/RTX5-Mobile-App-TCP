@@ -18,7 +18,7 @@ import { AppMenuIcon } from '../../ui/components/AppMenuIcon';
 import { useIsFocused } from '@react-navigation/native';
 import { useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, BackHandler, Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActiveOrDeferredThemeMode } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
@@ -30,6 +30,7 @@ import { openSidebarDrawerImmediately, scheduleAfterSidebarOpenVisual } from '..
 import { GDark, GLight } from '../../ui/theme/glass';
 import { MAX_FONT_SIZE_MULTIPLIER } from '../../ui/theme/typography';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
+import { useDeferredActiveFlag } from '../../hooks/useDeferredActiveFlag';
 import { useTranslation } from '../../i18n/useTranslation';
 import { makeHelpStyles, type HelpStyles } from './HelpScreen.styles';
 import { resolveSettingsRowIconTheme, SettingsVectorIcon } from './SettingsScreen/SettingsVectorIcons';
@@ -44,6 +45,11 @@ import {
 // Mount Help's static FAQ body — including every FAQ row and topic chip — in
 // the retained host before it is selected so each reveal is already complete.
 const HELP_BODY_PREWARM_DELAY_MS = 0;
+
+// Let the native Android/iOS Stack push settle before expanding off-screen FAQ rows
+// and mounting the native search TextInput (top 6 FAQ rows + visual search box paint on Frame 0).
+const HELP_FOCUS_TRANSITION_DELAY_MS = 260;
+const HELP_INITIAL_VISIBLE_FAQ_COUNT = 6;
 
 // Maps each FAQ topic chip to its matching vector icon name.
 const CATEGORY_ICONS: Record<HelpFaqCategory, keyof typeof Ionicons.glyphMap> = {
@@ -75,6 +81,9 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
   const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
   const [faqQuery, setFaqQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
+  const [searchPromoted, setSearchPromoted] = useState(false);
+  const searchInputRef = useRef<TextInput>(null);
+  const pendingSearchFocusRef = useRef(false);
   const [expandedFaqIds, setExpandedFaqIds] = useState<string[]>(['connect-account']);
   const [allFaqsReady, setAllFaqsReady] = useState(Platform.OS !== 'android');
   useEffect(() => {
@@ -86,6 +95,24 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
     isScreenFocused, HELP_BODY_PREWARM_DELAY_MS,
   );
 
+  // If the user taps Search mid-slide, immediately promote to the live TextInput and focus it.
+  const handlePromoteSearchAndFocus = useCallback(() => {
+    pendingSearchFocusRef.current = true;
+    setSearchPromoted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!pendingSearchFocusRef.current) return undefined;
+    if (!isScreenFocused && !searchPromoted) return undefined;
+    pendingSearchFocusRef.current = false;
+    const rafId = requestAnimationFrame(() => {
+      if (AppState.currentState === 'active') {
+        searchInputRef.current?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [isScreenFocused, searchPromoted]);
+
   // Precompute how many FAQ entries exist in each topic category (static list).
   const categoryCounts = useMemo(() => getHelpCategoryCounts(), []);
 
@@ -95,14 +122,14 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
     [faqQuery, selectedCategory],
   );
 
-  // Fill the full visible viewport on Frame 0 (first 10 rows) while appending below-the-fold
-  // items on Frame 1 invisibly, keeping the badge at the true total count (zero 3->40 pop-in).
+  // Fill the full visible viewport on Frame 0 (first 6 rows) while appending below-the-fold
+  // items after the push transition settles, keeping the badge at the true total count.
   const visibleFaqItems = useMemo(() => {
-    if (!allFaqsReady && selectedCategory === 'All' && !faqQuery.trim()) {
-      return matchedFaqItems.slice(0, 10);
+    if (!(allFaqsReady && isScreenFocused) && selectedCategory === 'All' && !faqQuery.trim()) {
+      return matchedFaqItems.slice(0, HELP_INITIAL_VISIBLE_FAQ_COUNT);
     }
     return matchedFaqItems;
-  }, [allFaqsReady, faqQuery, matchedFaqItems, selectedCategory]);
+  }, [allFaqsReady, faqQuery, isScreenFocused, matchedFaqItems, selectedCategory]);
 
   // The FAQ rows stay mounted in the hidden retained layer, so a Settings/sidebar
   // tap reveals the finished page instead of building the list after the tap.
@@ -271,20 +298,45 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
             size={17}
             color={searchFocused ? accentColor : mutedIconColor}
           />
-          <TextInput
-            accessibilityLabel={t('Search FAQ')}
-            value={faqQuery}
-            onChangeText={handleChangeQuery}
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => setSearchFocused(false)}
-            placeholder={t('Search FAQ')}
-            placeholderTextColor={isDark ? 'rgba(235,235,245,0.44)' : '#98A2B3'}
-            style={styles.searchInput}
-            maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="search"
-          />
+          {(Platform.OS === 'android' && !isScreenFocused && !searchPromoted) || (Platform.OS === 'ios' && !isScreenFocused && !searchPromoted) ? (
+            <FastPressable
+              onPress={handlePromoteSearchAndFocus}
+              latencyLabel="help.search.focus"
+              accessibilityRole="search"
+              accessibilityLabel={t('Search FAQ')}
+              style={{ flex: 1, justifyContent: 'center' }}
+            >
+              <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+                style={[
+                  styles.searchInput,
+                  {
+                    color: faqQuery ? undefined : (isDark ? 'rgba(235,235,245,0.44)' : '#98A2B3'),
+                    textAlignVertical: 'center',
+                  },
+                ]}
+              >
+                {faqQuery || t('Search FAQ')}
+              </Text>
+            </FastPressable>
+          ) : (
+            <TextInput
+              ref={searchInputRef}
+              accessibilityLabel={t('Search FAQ')}
+              value={faqQuery}
+              onChangeText={handleChangeQuery}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              placeholder={t('Search FAQ')}
+              placeholderTextColor={isDark ? 'rgba(235,235,245,0.44)' : '#98A2B3'}
+              style={styles.searchInput}
+              maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+            />
+          )}
           {faqQuery ? (
             <FastPressable
               onPress={handleClearQuery}
@@ -410,10 +462,15 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
   );
 });
 
-// Route entry wrapper that defers focus updates by one animation frame for smoother transitions.
+// Route entry wrapper that lets the native Stack push settle before expanding off-screen
+// FAQ rows and mounting the live search TextInput (top 6 rows paint on Frame 0).
 export function HelpScreen() {
   const isScreenFocused = useIsFocused();
-  const deferredScreenFocused = useNextFrameValue(isScreenFocused);
+  const transitionReady = useDeferredActiveFlag(
+    isScreenFocused,
+    Platform.OS === 'ios' || Platform.OS === 'android' ? HELP_FOCUS_TRANSITION_DELAY_MS : 0,
+  );
+  const deferredScreenFocused = useNextFrameValue(transitionReady);
   return <HelpScreenInner isScreenFocused={deferredScreenFocused} />;
 }
 

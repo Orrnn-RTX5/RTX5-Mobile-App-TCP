@@ -79,6 +79,7 @@
 // and spaces. The second does the same (with a small cache) and gives the
 // key the whole app uses to find a symbol.
 import { normalizeQuoteSymbolKey, normalizeSymbol } from '../../domain/symbols';
+import { normalizeQuoteTransportSymbol } from './quoteSubscriptionState';
 
 // Coerces a raw timestamp value (see quoteTimestamp.ts).
 import { coerceQuoteTimestampCandidate } from './quoteTimestamp';
@@ -414,13 +415,6 @@ const LEGACY_VOLUME_KEYS = [
   'VOL',
   'v',
   'V',
-] as const;
-
-// Names of the volume field (tick volume, generic/session volume, or real volume).
-const VOLUME_KEYS = [
-  ...TICK_VOLUME_KEYS,
-  ...LEGACY_VOLUME_KEYS,
-  ...REAL_VOLUME_KEYS,
 ] as const;
 
 // Names of the "number of decimals" field. There are many, because each
@@ -1056,9 +1050,6 @@ const pickPreferredVolumeFields = (
   return out;
 };
 
-const pickPreferredVolume = (records: Record<string, unknown>[]): number | undefined =>
-  pickPreferredVolumeFields(records).volume;
-
 /**
  * Extracts backend volume fields (`volume`, `tickVolume`, `realVolume`) directly
  * from a raw quote payload even when bid/ask are absent.
@@ -1158,7 +1149,7 @@ const tryNormalizeCanonicalFlatTick = (
     }
   }
 
-  const rawSymbol = normalizeQuoteSymbolKey(String(input.symbol));
+  const rawSymbol = normalizeQuoteTransportSymbol(String(input.symbol));
   const symbol = normalizeSymbol(rawSymbol);
   if (!symbol) {
     return { ok: false, reason: 'missing_symbol', rawKeys: Object.keys(input) };
@@ -1290,9 +1281,10 @@ export const normalizeQuoteTickPayload = (
       ? ''
       : extractSymbolFromChannel(pickFirstValue(records, CHANNEL_KEYS));
 
-    // Use the symbol field when it exists, else the channel symbol. Turn it
-    // into text and clean it (trim, upper case, no slash or space).
-    const rawSymbol = normalizeQuoteSymbolKey(String(explicitSymbol ?? channelSymbol ?? ''));
+    // Use the symbol field when it exists, else the channel symbol. Preserve broker-exact
+    // suffix casing (e.g. `EURUSD.pro`, `XAUUSDm`) on `rawSymbol` while `symbol` holds the
+    // canonical uppercase lookup key.
+    const rawSymbol = normalizeQuoteTransportSymbol(String(explicitSymbol ?? channelSymbol ?? ''));
 
     // The app's standard key for this symbol.
     const symbol = normalizeSymbol(rawSymbol);

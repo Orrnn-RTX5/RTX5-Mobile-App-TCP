@@ -226,11 +226,6 @@ export const findCrossedProtectionMatches = (
   return matches;
 };
 
-export const findCrossedProtectionTicketIds = (
-  positions: readonly Pick<PositionItem, 'id' | 'symbol' | 'side' | 'sl' | 'tp'>[],
-  tick: SlTpMonitorTickInput,
-): string[] => findCrossedProtectionMatches(positions, tick).map((match) => match.ticketId);
-
 // ----------------------------------------------------------------------------
 // Runtime singleton state (O(1) zero-allocation fast-path when no SL/TP open)
 // ----------------------------------------------------------------------------

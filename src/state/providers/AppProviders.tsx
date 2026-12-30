@@ -83,7 +83,7 @@ import {
   subscribeDeviceMemoryConservation,
 } from '../../utils/devicePerformanceTier';
 import { shouldRetryQuery as sharedShouldRetryQuery } from '../../query/retryPolicy';
-import { dispatchMemoryPressureTrim, getMemoryPressureDiagnostics, type MemoryPressureReason } from '../../utils/memoryPressure';
+import { dispatchMemoryPressureTrim, type MemoryPressureReason } from '../../utils/memoryPressure';
 import {
   isLowBandwidthNetwork,
   subscribeNetworkQuality,
@@ -286,37 +286,6 @@ if (Platform.OS === 'android' || Platform.OS === 'ios') {
     }
     scheduleImmediateQueryCallback(callback);
   });
-}
-
-// Pure logic helper: extracts a numeric HTTP status code from an unknown error object, or `undefined` if none exists.
-function getQueryErrorStatus(error: unknown): number | undefined {
-  // Ignore null, undefined, or primitive error values.
-  if (!error || typeof error !== 'object') {
-    return undefined;
-  }
-
-  // Treat the error object as a key-value map to inspect common status properties.
-  const record = error as Record<string, unknown>;
-
-  // Direct `.status` number (used by `ApiError` and standard HTTP errors).
-  if (typeof record.status === 'number') {
-    return record.status;
-  }
-
-  // Alternative `.statusCode` number used by some backend/transport errors.
-  if (typeof record.statusCode === 'number') {
-    return record.statusCode;
-  }
-
-  // Nested `.response.status` number (used by wrapped HTTP client responses).
-  const response = record.response;
-  if (response && typeof response === 'object') {
-    const responseStatus = (response as Record<string, unknown>).status;
-    return typeof responseStatus === 'number' ? responseStatus : undefined;
-  }
-
-  // No recognizable numeric HTTP status code found.
-  return undefined;
 }
 
 // Pure logic helper: decides whether a failed React Query request should be retried.
@@ -592,6 +561,11 @@ export function AppProviders({ children }: PropsWithChildren) {
     // Timestamp of the last memoryWarning handler sweep, so a burst of OS
     // warnings inside one pressure episode runs the heavy sweep only once.
     let lastMemoryWarningTrimAtMs = 0;
+    // Tracks whether Android has already executed a background/LOW_MEMORY trim
+    // during the current background session so repeated OS `LOW_MEMORY level 80`
+    // broadcasts under Doze/low battery never re-run query/store sweeps while
+    // backgrounded (`RTX5-MOBILE-1W`). Reset on foreground return.
+    let androidBackgroundTrimCompleted = false;
     const clearAndroidBackgroundTrimTimer = () => {
       if (androidBackgroundTrimTimerRef.current !== null) {
         clearTimeout(androidBackgroundTrimTimerRef.current);
@@ -628,6 +602,9 @@ export function AppProviders({ children }: PropsWithChildren) {
         if (AppState.currentState === 'background') {
           trimInactiveQueryCaches('background');
         }
+        if (AppState.currentState === 'background') {
+          androidBackgroundTrimCompleted = true;
+        }
       }, ANDROID_BACKGROUND_TRIM_DEFER_MS);
     };
 
@@ -638,6 +615,12 @@ export function AppProviders({ children }: PropsWithChildren) {
         clearAndroidBackgroundTrimTimer();
         observedMemoryWarningForGc = true;
         syncDynamicQueryGcTime(true);
+        if (Platform.OS === 'android' && AppState.currentState !== 'active') {
+          if (androidBackgroundTrimCompleted) {
+            return;
+          }
+          androidBackgroundTrimCompleted = true;
+        }
         const nowMs = Date.now();
         if (nowMs - lastMemoryWarningTrimAtMs < 1000) {
           return;
@@ -721,6 +704,7 @@ export function AppProviders({ children }: PropsWithChildren) {
           }
         } else if (state === 'active') {
           clearAndroidBackgroundTrimTimer();
+          androidBackgroundTrimCompleted = false;
           setTimedFetchBackgroundSuspended(false);
           if (Platform.OS === 'ios') {
             // Defer the recovery refetch burst 350ms past resume layout instead
@@ -1090,16 +1074,4 @@ export function runAppMemoryOptimization(
   }
 
   return { removedQueries, gcInvoked };
-}
-
-/**
- * Returns read-only diagnostics about memory pressure trim activity across the app.
- * Combines memoryPressure diagnostics with app-specific cache states.
- */
-export function getAppMemoryDiagnostics(): {
-  memoryPressure: ReturnType<typeof getMemoryPressureDiagnostics>;
-} {
-  return {
-    memoryPressure: getMemoryPressureDiagnostics(),
-  };
 }

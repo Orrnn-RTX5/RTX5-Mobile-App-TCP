@@ -250,6 +250,7 @@ export function mapPositionToItem(
     const explicitPatchProfit = toFiniteNumber(
       source.profit ??
         source.unrealizedPnL ??
+        source.unrealized_pnl ??
         source.unrealized_pl ??
         source.pnl ??
         source.pl ??
@@ -269,10 +270,26 @@ export function mapPositionToItem(
     // backend price that this payload did not carry.
     const profitRefreshedWithoutPrice = explicitPatchProfit !== undefined && !hasFreshPrice;
 
+    // Backend `ram_mt5_tick_push.go` (`appendTickPnLRow`) emits paired `price_current` + `profit`
+    // in `update_kind: "pnl"` frames without `price_time_msc`. Preserve explicit `incomingPriceTimeMsc`
+    // when present, and stamp a pairing timestamp when BOTH fresh price and profit arrived together
+    // so downstream live P&L calibration recognizes the pair as trusted while unpaired profit-only
+    // ticks continue clearing `priceTimeMsc`.
+    const pairedPriceTimeMsc =
+      !profitRefreshedWithoutPrice
+        ? (incomingPriceTimeMsc ??
+            (hasFreshPrice && explicitPatchProfit !== undefined
+              ? (existing.priceTimeMsc ??
+                  toFiniteNumber(source.time_msc ?? source.timestamp_msc ?? source.timestamp) ??
+                  Date.now())
+              : undefined))
+        : undefined;
+
     const nextMargin = toFiniteNumber(
       source.used_margin ?? source.margin_used ?? source.margin,
     );
 
+    const incomingTimeUpdate = toFiniteNumber(source.time_update ?? source.timeUpdate);
     const merged: PositionItem = {
       ...existing,
       currentPrice: nextCurrentPrice,
@@ -281,10 +298,12 @@ export function mapPositionToItem(
       pnl_available: true,
       hasBackendProfit: true,
       hasBackendCurrentPrice: hasFreshPrice ? true : (existing.hasBackendCurrentPrice ?? false),
+      ...(hasFreshPrice && explicitPatchProfit !== undefined ? { snapshotReceivedAt: Date.now() } : {}),
       ...(nextMargin !== undefined && nextMargin >= 0
         ? { margin: nextMargin, hasBackendMargin: true }
         : {}),
-      ...(incomingPriceTimeMsc !== undefined && !profitRefreshedWithoutPrice ? { priceTimeMsc: incomingPriceTimeMsc } : {}),
+      ...(pairedPriceTimeMsc !== undefined ? { priceTimeMsc: pairedPriceTimeMsc } : {}),
+      ...(incomingTimeUpdate !== undefined ? { timeUpdate: incomingTimeUpdate } : {}),
       ...(incomingStateVersion !== undefined
         ? { stateVersion: incomingStateVersion }
         : existing.stateVersion !== undefined
@@ -310,7 +329,7 @@ export function mapPositionToItem(
     : 0;
 
   const explicitProfit = toFiniteNumber(
-    source.profit ?? source.unrealizedPnL ?? source.unrealized_pl,
+    source.profit ?? source.unrealizedPnL ?? source.unrealized_pnl ?? source.unrealized_pl,
   );
 
   const netProfitAlias = toFiniteNumber(source.pnl ?? source.pl ?? source.floating);
@@ -321,6 +340,7 @@ export function mapPositionToItem(
     source.currentPrice !== undefined &&
     source.profit === undefined &&
     source.unrealizedPnL === undefined &&
+    source.unrealized_pnl === undefined &&
     source.unrealized_pl === undefined;
 
   const baseProfit =
@@ -340,24 +360,33 @@ export function mapPositionToItem(
     existing?.currentPrice ??
     openPrice;
 
-  // Resolve ticket/position ID string.
+  // Resolve ticket/position ID string (supporting `position_id` alias alongside `ticket`/`position_ticket`).
   const id = String(
     source.ticket ??
     source.position_ticket ??
+    source.position_id ??
     source.order_ticket ??
     source.id ??
     buildStableFallbackId(source, existing),
   );
 
-  // Normalize position direction (`'buy'` or `'sell'`).
-  const rawSide = String(source.side ?? source.type ?? existing?.side ?? '').toLowerCase();
-  const side = rawSide === 'sell' ? 'sell' : rawSide === 'buy' ? 'buy' : (existing?.side ?? 'buy');
+  // Normalize position direction (`'buy'` or `'sell'`), supporting string `'buy'`/`'sell'`
+  // and MT5 numeric action/type enums (`0` = buy, `1` = sell).
+  const rawSideCandidate = source.side ?? source.type ?? existing?.side;
+  const rawSide = String(rawSideCandidate ?? '').trim().toLowerCase();
+  const side =
+    rawSide === 'sell' || rawSide === 'short' || rawSide === '1'
+      ? 'sell'
+      : rawSide === 'buy' || rawSide === 'long' || rawSide === '0'
+        ? 'buy'
+        : (existing?.side ?? 'buy');
   const symbol = resolvePositionSymbol(source, existing);
 
-  // Resolve optional margin, contract size, state version, and quote timestamp.
+  // Resolve optional margin, contract size, state version, time_update, and quote timestamp.
   const margin = toFiniteNumber(source.used_margin ?? source.margin_used ?? source.margin) ?? existing?.margin;
   const contractSize = toFiniteNumber(source.contractSize ?? source.contract_size) ?? existing?.contractSize;
   const stateVersion = incomingStateVersion ?? existing?.stateVersion;
+  const timeUpdate = toFiniteNumber(source.time_update ?? source.timeUpdate) ?? existing?.timeUpdate;
   const priceTimeMsc = incomingPriceTimeMsc ?? existing?.priceTimeMsc;
 
   // Resolve traded lot size across all broker field aliases. Prefer any
@@ -399,6 +428,23 @@ export function mapPositionToItem(
         ? 0
         : existing?.volume ?? 0);
 
+  const hasExplicitServerPrice =
+    toFiniteNumber(source.price_current ?? source.currentPrice ?? source.current_price ?? source.price) !== undefined;
+  const hasExplicitServerProfit =
+    toFiniteNumber(
+      source.profit ??
+        source.unrealizedPnL ??
+        source.unrealized_pnl ??
+        source.unrealized_pl ??
+        source.pnl ??
+        source.pl ??
+        source.floating,
+    ) !== undefined;
+  const snapshotReceivedAt =
+    hasExplicitServerPrice && hasExplicitServerProfit && source.pnlReported !== false
+      ? (toFiniteNumber(source.snapshotReceivedAt) ?? Date.now())
+      : existing?.snapshotReceivedAt;
+
   // Return the complete normalized `PositionItem`.
   return {
     id,
@@ -411,14 +457,7 @@ export function mapPositionToItem(
     pnlReported:
       source.pnlReported === false || source.pnl_available === false || source.hasBackendProfit === false
         ? false
-        : toFiniteNumber(
-              source.profit ??
-                source.unrealizedPnL ??
-                source.unrealized_pl ??
-                source.pnl ??
-                source.pl ??
-                source.floating,
-            ) !== undefined
+        : hasExplicitServerProfit
           ? true
           : existing?.pnlReported ?? false,
     swap,
@@ -440,6 +479,8 @@ export function mapPositionToItem(
     ),
     ...(stateVersion !== undefined ? { stateVersion } : {}),
     ...(priceTimeMsc !== undefined ? { priceTimeMsc } : {}),
+    ...(timeUpdate !== undefined ? { timeUpdate } : {}),
+    ...(snapshotReceivedAt !== undefined ? { snapshotReceivedAt } : {}),
     ...(updateKind !== undefined ? { updateKind } : {}),
     ...(typeof source.pnl_available === 'boolean' ? { pnl_available: source.pnl_available } : {}),
     ...(typeof source.hasBackendProfit === 'boolean' ? { hasBackendProfit: source.hasBackendProfit } : {}),

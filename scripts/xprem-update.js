@@ -141,24 +141,16 @@ const message =
 const requestedPlatforms =
   platformArg === 'all' ? ['android', 'ios'] : [platformArg];
 
-// Active production native binary fingerprints still installed on user phones that remain JS-compatible with this bundle.
-// Live App Store binaries MUST come first so an unbuilt local fingerprint can never block production delivery.
+// Active production Store binary fingerprints still installed on user phones that remain JS-compatible with this bundle.
+// Live Store binaries MUST come first so an unbuilt local fingerprint can never block production delivery.
 const KNOWN_ACTIVE_RUNTIME_VERSIONS = {
   android: [
     '384381de875a1a4be7680794719599614959c7fd', // Play Store v1.1.64 (Build #102 — LIVE)
     '96733e20cee025b8c23f760897f6c1f25a524d5b', // Play Store v1.1.64 (Builds #101 & #46)
-    'f26fb777d10fde6c32ee156452385d183cf1f880', // Internal APK v1.1.64 (Build #44)
-    '6ff3938d8ec6e12854ea2b9e4f678a505e5c08fa', // Current local Android runtime
-    'bea1de6dff255b3cd4be4717b2c8547c67336455',
-    '115307da06df1f56892043541d8821bd8f79cd47',
-    '0ede5f3627b4e737014547aee294921bd11c3740',
   ],
   ios: [
     LIVE_APP_STORE_IOS_RUNTIME_VERSION,         // App Store v1.1.70 (Build #43 — LIVE)
     '85e4fb75e0d9955e669e05f7c78b4143c14359b9', // App Store v1.1.64 (Build #42)
-    'ea96b82810a5c27ab01276ef5e4a010074e9b841',
-    '0cb195f5a84d58d03b3fd42335f619bc0c04aac5',
-    '063aea97bfb93275403179897c1cb48164a847fb', // Next Xcode 26 + expo-haptics binary
   ],
 };
 
@@ -171,8 +163,6 @@ const REQUIRED_LIVE_STORE_RUNTIMES = {
   android: new Set([
     '384381de875a1a4be7680794719599614959c7fd', // Play Store v1.1.64 (Build #102 — LIVE)
     '96733e20cee025b8c23f760897f6c1f25a524d5b', // Play Store v1.1.64 (Builds #101 & #46)
-    'f26fb777d10fde6c32ee156452385d183cf1f880', // Internal APK v1.1.64 (Build #44)
-    '6ff3938d8ec6e12854ea2b9e4f678a505e5c08fa', // Current local Android runtime
   ]),
 };
 
@@ -313,100 +303,120 @@ const prewarmManifestAndBundle = async (
   expectedVersion,
   fetchImpl = fetch,
 ) => {
-  try {
-    const t0 = Date.now();
-    const res = await fetchImpl(manifestUrl, {
-      headers: {
-        Accept: 'multipart/mixed,application/expo+json,application/json',
-        'Expo-Platform': platform,
-        'Expo-Runtime-Version': runtimeVersion,
-        'Expo-Protocol-Version': '1',
-        'Expo-API-Version': '1',
-        'Expo-Updates-Environment': 'BARE',
-        'expo-channel-name': env.RELEASE_CHANNEL,
-        'expo-app-id': appId,
-        'xprem-branch': branch === EXPECTED_PRODUCTION_BRANCH ? '' : branch,
-      },
-    });
-    if (res.status !== 200) {
-      const reason = `Manifest endpoint returned HTTP ${res.status} (expected 200)`;
-      console.warn(`[XPrem OTA] ❌ Verification failed for ${platform} (${runtimeVersion}): ${reason}`);
-      return { ok: false, reason };
-    }
+  const maxAttempts = 3;
+  let lastReason = 'unknown';
 
-    const text = await res.text();
-    const manifest = extractManifestFromResponseText(text);
-    if (!manifest) {
-      const isNoUpdate = /noUpdateAvailable/i.test(text);
-      const reason = isNoUpdate
-        ? 'Server returned noUpdateAvailable directive instead of an update manifest'
-        : 'Manifest response did not contain a valid JSON update manifest';
-      console.warn(`[XPrem OTA] ❌ Verification failed for ${platform} (${runtimeVersion}): ${reason}`);
-      return { ok: false, reason };
-    }
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const t0 = Date.now();
+      const res = await fetchImpl(manifestUrl, {
+        ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? { signal: AbortSignal.timeout(30000) }
+          : {}),
+        headers: {
+          Accept: 'multipart/mixed,application/expo+json,application/json',
+          'Expo-Platform': platform,
+          'Expo-Runtime-Version': runtimeVersion,
+          'Expo-Protocol-Version': '1',
+          'Expo-API-Version': '1',
+          'Expo-Updates-Environment': 'BARE',
+          'expo-channel-name': env.RELEASE_CHANNEL,
+          'expo-app-id': appId,
+          'xprem-branch': branch === EXPECTED_PRODUCTION_BRANCH ? '' : branch,
+        },
+      });
+      if (res.status !== 200) {
+        const reason = `Manifest endpoint returned HTTP ${res.status} (expected 200)`;
+        console.warn(`[XPrem OTA] ❌ Verification failed for ${platform} (${runtimeVersion}): ${reason}`);
+        return { ok: false, reason };
+      }
 
-    if (manifest.type === 'noUpdateAvailable' || !manifest.id) {
-      const reason = 'Manifest payload is a noUpdateAvailable directive or missing manifest.id';
-      console.warn(`[XPrem OTA] ❌ Verification failed for ${platform} (${runtimeVersion}): ${reason}`);
-      return { ok: false, reason };
-    }
+      const text = await res.text();
+      const manifest = extractManifestFromResponseText(text);
+      if (!manifest) {
+        const isNoUpdate = /noUpdateAvailable/i.test(text);
+        const reason = isNoUpdate
+          ? 'Server returned noUpdateAvailable directive instead of an update manifest'
+          : 'Manifest response did not contain a valid JSON update manifest';
+        console.warn(`[XPrem OTA] ❌ Verification failed for ${platform} (${runtimeVersion}): ${reason}`);
+        return { ok: false, reason };
+      }
 
-    const manifestVersion = manifest.extra?.expoClient?.version ?? null;
-    if (expectedVersion && manifestVersion !== expectedVersion) {
-      const reason = `Manifest version mismatch: expected extra.expoClient.version="${expectedVersion}", got "${manifestVersion}"`;
-      console.warn(`[XPrem OTA] ❌ Verification failed for ${platform} (${runtimeVersion}): ${reason}`);
-      return { ok: false, reason };
-    }
+      if (manifest.type === 'noUpdateAvailable' || !manifest.id) {
+        const reason = 'Manifest payload is a noUpdateAvailable directive or missing manifest.id';
+        console.warn(`[XPrem OTA] ❌ Verification failed for ${platform} (${runtimeVersion}): ${reason}`);
+        return { ok: false, reason };
+      }
 
-    const bundleUrl = manifest.launchAsset?.url;
-    if (!bundleUrl) {
-      const reason = 'Manifest is missing launchAsset.url';
-      console.warn(`[XPrem OTA] ❌ Verification failed for ${platform} (${runtimeVersion}): ${reason}`);
-      return { ok: false, reason };
-    }
+      const manifestVersion = manifest.extra?.expoClient?.version ?? null;
+      if (expectedVersion && manifestVersion !== expectedVersion) {
+        const reason = `Manifest version mismatch: expected extra.expoClient.version="${expectedVersion}", got "${manifestVersion}"`;
+        console.warn(`[XPrem OTA] ❌ Verification failed for ${platform} (${runtimeVersion}): ${reason}`);
+        return { ok: false, reason };
+      }
 
-    // Match each platform's native HTTP stack encoding: Android OkHttp requests `gzip`
-    // while iOS NSURLSession negotiates `br, gzip`, warming the exact nginx compressed path phones hit.
-    const preferredAcceptEncoding = platform === 'android' ? 'gzip' : 'zstd, br, gzip';
-    const assetRes = await fetchImpl(bundleUrl, {
-      headers: {
-        'Accept-Encoding': preferredAcceptEncoding,
-        'Expo-Platform': platform,
-        'Expo-Runtime-Version': runtimeVersion,
-        'Expo-Protocol-Version': '1',
-        'expo-channel-name': env.RELEASE_CHANNEL,
-        'expo-app-id': appId,
-      },
-    });
-    if (!assetRes.ok) {
-      const reason = `launchAsset fetch failed with HTTP ${assetRes.status}`;
-      console.warn(`[XPrem OTA] ❌ Verification failed for ${platform} (${runtimeVersion}): ${reason}`);
-      return { ok: false, reason };
-    }
+      const bundleUrl = manifest.launchAsset?.url;
+      if (!bundleUrl) {
+        const reason = 'Manifest is missing launchAsset.url';
+        console.warn(`[XPrem OTA] ❌ Verification failed for ${platform} (${runtimeVersion}): ${reason}`);
+        return { ok: false, reason };
+      }
 
-    const buf = await assetRes.arrayBuffer();
-    if (buf.byteLength <= MIN_VALID_BUNDLE_BYTES) {
-      const preview = Buffer.from(buf).toString('utf8').slice(0, 120);
-      const reason = `launchAsset payload too small (${buf.byteLength} bytes <= ${MIN_VALID_BUNDLE_BYTES} bytes): "${preview}"`;
-      console.warn(`[XPrem OTA] ❌ Verification failed for ${platform} (${runtimeVersion}): ${reason}`);
-      return { ok: false, reason };
-    }
+      // Match each platform's native HTTP stack encoding: Android OkHttp requests `gzip`
+      // while iOS NSURLSession negotiates `br, gzip`, warming the exact nginx compressed path phones hit.
+      const preferredAcceptEncoding = platform === 'android' ? 'gzip' : 'zstd, br, gzip';
+      const assetRes = await fetchImpl(bundleUrl, {
+        ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? { signal: AbortSignal.timeout(45000) }
+          : {}),
+        headers: {
+          'Accept-Encoding': preferredAcceptEncoding,
+          'Expo-Platform': platform,
+          'Expo-Runtime-Version': runtimeVersion,
+          'Expo-Protocol-Version': '1',
+          'expo-channel-name': env.RELEASE_CHANNEL,
+          'expo-app-id': appId,
+        },
+      });
+      if (!assetRes.ok) {
+        const reason = `launchAsset fetch failed with HTTP ${assetRes.status}`;
+        console.warn(`[XPrem OTA] ❌ Verification failed for ${platform} (${runtimeVersion}): ${reason}`);
+        return { ok: false, reason };
+      }
 
-    console.log(
-      `[XPrem OTA] 🔥 Verified & pre-warmed ${platform} (${runtimeVersion.slice(0, 8)}…) v${manifestVersion || '?'} launchAsset (${buf.byteLength} bytes, encoding=${assetRes.headers?.get?.('content-encoding') || 'identity'}) in ${Date.now() - t0}ms`,
-    );
-    return {
-      ok: true,
-      reason: 'verified',
-      manifestId: manifest.id,
-      version: manifestVersion,
-      byteLength: buf.byteLength,
-    };
-  } catch (err) {
-    const reason = err?.message || String(err);
-    console.warn(`[XPrem OTA] ❌ Verification error for ${platform} (${runtimeVersion}): ${reason}`);
-    return { ok: false, reason };
+      const buf = await assetRes.arrayBuffer();
+      if (buf.byteLength <= MIN_VALID_BUNDLE_BYTES) {
+        const preview = Buffer.from(buf).toString('utf8').slice(0, 120);
+        const reason = `launchAsset payload too small (${buf.byteLength} bytes <= ${MIN_VALID_BUNDLE_BYTES} bytes): "${preview}"`;
+        console.warn(`[XPrem OTA] ❌ Verification failed for ${platform} (${runtimeVersion}): ${reason}`);
+        return { ok: false, reason };
+      }
+
+      console.log(
+        `[XPrem OTA] 🔥 Verified & pre-warmed ${platform} (${runtimeVersion.slice(0, 8)}…) v${manifestVersion || '?'} launchAsset (${buf.byteLength} bytes, encoding=${assetRes.headers?.get?.('content-encoding') || 'identity'}) in ${Date.now() - t0}ms`,
+      );
+      return {
+        ok: true,
+        reason: 'verified',
+        manifestId: manifest.id,
+        version: manifestVersion,
+        byteLength: buf.byteLength,
+      };
+    } catch (err) {
+      lastReason = err?.message || String(err);
+      if (attempt < maxAttempts) {
+        console.warn(
+          `[XPrem OTA] ⚠️ Verification attempt ${attempt}/${maxAttempts} timed out/errored for ${platform} (${runtimeVersion.slice(0, 8)}…): ${lastReason}; retrying...`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
+        continue;
+      }
+      console.warn(`[XPrem OTA] ❌ Verification error for ${platform} (${runtimeVersion}): ${lastReason}`);
+      return { ok: false, reason: lastReason };
+    }
   }
+
+  return { ok: false, reason: lastReason };
 };
 
 // Runs `expo export`, saves public `expoConfig.json`, and normalizes Windows paths inside `metadata.json`.
@@ -510,6 +520,9 @@ const uploadFileMultipart = async (uploadReq, distAbs) => {
     try {
       const response = await fetch(uploadReq.requestUploadUrl, {
         method: 'PUT',
+        ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? { signal: AbortSignal.timeout(90000) }
+          : {}),
         headers: {
           ...(uploadReq.headers || {}),
           Authorization: `Bearer ${token}`,

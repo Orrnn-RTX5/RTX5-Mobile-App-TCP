@@ -6,7 +6,7 @@
 // toggle. Strictly uses `FastPressable` and shared typography/theme tokens.
 // =============================================================================
 
-import React, { memo } from 'react';
+import { memo } from 'react';
 import { Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { FastPressable } from '../FastPressable';

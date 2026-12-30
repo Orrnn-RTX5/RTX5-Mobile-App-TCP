@@ -145,9 +145,9 @@ const isCredibleBrokerPositionTicket = (value: unknown): boolean => {
 const resolveMapperIdentity = (
   // The row to read.
   row: PositionRecord,
-): Readonly<{ key: 'ticket' | 'position_ticket' | 'order_ticket' | 'id'; value: unknown }> | null => {
-  // Try the four id fields one by one, in this fixed order.
-  for (const key of ['ticket', 'position_ticket', 'order_ticket', 'id'] as const) {
+): Readonly<{ key: 'ticket' | 'position_ticket' | 'position_id' | 'order_ticket' | 'id'; value: unknown }> | null => {
+  // Try the five id fields one by one, in this fixed order.
+  for (const key of ['ticket', 'position_ticket', 'position_id', 'order_ticket', 'id'] as const) {
     // The first field that has a real value (not missing and not null) wins.
     if (row[key] !== undefined && row[key] !== null) {
       // Report which field it was and what it holds.
@@ -239,9 +239,9 @@ export function filterRealtimePositionRows(
       !isPnlOnlyPatch &&
       // and the row has an id at all,
       identity &&
-      // and the id came from the ticket field or the position ticket field
+      // and the id came from the ticket, position_ticket, or position_id field
       // (an order ticket or a general id is not the number of a position),
-      (identity.key === 'ticket' || identity.key === 'position_ticket') &&
+      (identity.key === 'ticket' || identity.key === 'position_ticket' || identity.key === 'position_id') &&
       // and the value looks like a real broker ticket (digits only, not zero).
       isCredibleBrokerPositionTicket(identity.value),
     );

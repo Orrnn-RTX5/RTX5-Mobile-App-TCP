@@ -27,7 +27,7 @@
  */
 import { useTheme } from '../../ui/theme/useTheme';
 import React, { createContext, useContext, useMemo, useRef, useSyncExternalStore } from 'react';
-import { Platform, Text, type StyleProp, type TextStyle } from 'react-native';
+import { Text, type StyleProp, type TextStyle } from 'react-native';
 import { useShallow } from 'zustand/shallow';
 import { useAppForeground } from '../../hooks/useAppForeground';
 import { useLiveAccountState } from '../../state/liveAccountState';
@@ -43,10 +43,10 @@ import { getTradeIosHeadline, subscribeTradeIosHeadline } from './TradeScreen/Tr
 import { BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER } from '../../ui/layout/bottomTabBar';
 import { FONT_WEIGHT } from '../../ui/theme/typography';
 
-// Loss highlight color and 500ms quote-commit throttle to keep the global tab bar lightweight
-// when the user is on non-Trade tabs (Chart/Quotes/History/Settings).
+// Loss highlight color and 120ms (~8Hz) quote-commit throttle to keep the global tab bar
+// responsive while staying lightweight when the user is on non-Trade tabs (Chart/Quotes/History/Settings).
 export const TAB_PNL_DOWN_COLOR = '#F23645';
-const TAB_PNL_QUOTE_COMMIT_INTERVAL_MS = 500;
+const TAB_PNL_QUOTE_COMMIT_INTERVAL_MS = 120;
 
 // Shared context holding the live floating P/L number, or `null` when no positions are open.
 const TradeTabFloatingPnlContext = createContext<number | null>(null);

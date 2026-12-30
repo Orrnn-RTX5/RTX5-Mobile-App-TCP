@@ -749,11 +749,13 @@ export const NewsScreenInner = memo(function NewsScreenInner({
               }
               keyboardShouldPersistTaps="always"
               canCancelContentTouches={Platform.OS === 'ios'}
+              contentInsetAdjustmentBehavior="never"
+              automaticallyAdjustContentInsets={false}
               showsVerticalScrollIndicator={isTablet}
-              initialNumToRender={6}
+              initialNumToRender={isScreenFocused ? 6 : 4}
               maxToRenderPerBatch={6}
               updateCellsBatchingPeriod={16}
-              windowSize={5}
+              windowSize={isScreenFocused ? 5 : 3}
               removeClippedSubviews={false}
               refreshControl={
                 <RefreshControl

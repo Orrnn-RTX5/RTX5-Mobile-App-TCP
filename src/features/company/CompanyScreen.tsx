@@ -60,6 +60,17 @@ const TABLET_MIN_WIDTH = 768;
 const COMPANY_HIDE_VISIBILITY_JS =
   "(function(){try{window.dispatchEvent(new Event('blur'));document.dispatchEvent(new Event('visibilitychange'));}catch(_){}})();true;";
 
+// Strictly iOS WKWebView props so Android Fabric never sees iOS-only props and
+// iOS WebKit avoids safe-area inset churn & link-preview interaction overhead (`RTX5-MOBILE-4F`).
+const IOS_ONLY_COMPANY_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
+  Platform.OS === 'ios'
+    ? {
+        allowsLinkPreview: false,
+        automaticallyAdjustContentInsets: false,
+        contentInsetAdjustmentBehavior: 'never',
+      }
+    : undefined;
+
 /**
  * Embedded Company WebView body rendered inside `RetainedLazyMount` so the
  * WebView is instantiated only on first activation and preserved across tab switches.
@@ -142,8 +153,10 @@ const CompanyWebViewPane: React.FC<{
       if (loading && !loadErrorRef.current) {
         stoppedWhileLoadingRef.current = true;
       }
-      webViewRef.current?.stopLoading();
-      webViewRef.current?.injectJavaScript(COMPANY_HIDE_VISIBILITY_JS);
+      if (AppState.currentState === 'active') {
+        webViewRef.current?.stopLoading();
+        webViewRef.current?.injectJavaScript(COMPANY_HIDE_VISIBILITY_JS);
+      }
       return;
     }
     if (!wasActive && active && stoppedWhileLoadingRef.current && resolvedUrl && !loadErrorRef.current) {
@@ -237,7 +250,7 @@ const CompanyWebViewPane: React.FC<{
     updateLoadError(null);
     setCanGoBack(false);
     setLoadedKey(null);
-    if (!hadError && webViewRef.current) {
+    if (webViewRef.current && (!hadError || Platform.OS === 'android')) {
       webViewRef.current.reload();
       return;
     }
@@ -342,9 +355,40 @@ const CompanyWebViewPane: React.FC<{
     return () => sub.remove();
   }, [active, canGoBack]);
 
+  // Never instantiate a brand-new Android RNCWebView while backgrounded/paused
+  // (`PreAllocateViewMountItem` -> `RNCWebView.<init>` Background ANR, `RTX5-MOBILE-4D`).
+  // Once mounted, stay latched so backgrounding never unmounts the existing Android WebView.
+  const [androidCompanyAppActive, setAndroidCompanyAppActive] = useState(
+    () => Platform.OS !== 'android' || AppState.currentState === 'active',
+  );
+  const androidInitialCompanyWebViewMountedRef = useRef(false);
+  useEffect(() => {
+    if (Platform.OS !== 'android' || androidInitialCompanyWebViewMountedRef.current) {
+      return undefined;
+    }
+    const syncActive = (nextState: string) => {
+      setAndroidCompanyAppActive(nextState === 'active');
+    };
+    syncActive(AppState.currentState);
+    const sub = AppState.addEventListener('change', syncActive);
+    return () => sub.remove();
+  }, [androidCompanyAppActive]);
+  const deferAndroidInitialCompanyWebViewMount =
+    Platform.OS === 'android'
+    && !androidInitialCompanyWebViewMountedRef.current
+    && (!androidCompanyAppActive || AppState.currentState !== 'active');
+
   const toolbarHeight = embedded && isTablet ? theme.toolbarHeightTablet : theme.toolbarHeightMobile;
   const topInset = embedded ? 0 : insets.top;
   const bottomInset = embedded ? 0 : insets.bottom;
+  const canRenderWebView =
+    Boolean(resolvedUrl && webViewSource)
+    && (!hasError || Platform.OS === 'android')
+    && !deferAndroidInitialCompanyWebViewMount;
+  if (Platform.OS === 'android' && canRenderWebView) {
+    androidInitialCompanyWebViewMountedRef.current = true;
+  }
+  const webViewKey = Platform.OS === 'android' ? 'android-company-webview' : frameKey;
 
   return (
     <View
@@ -437,68 +481,80 @@ const CompanyWebViewPane: React.FC<{
               {COMPANY_FALLBACK_MESSAGE}
             </Text>
           </View>
-        ) : hasError ? (
-          <View style={styles.centeredState} testID="company-error-view">
-            <View
-              style={[
-                styles.errorCard,
-                {
-                  backgroundColor: theme.errorCardBg,
-                  borderColor: theme.errorCardBorder,
-                },
-              ]}
-            >
-              <Ionicons name="cloud-offline-outline" size={24} color={theme.statusText} />
-              <Text style={[styles.errorTitle, { color: theme.btnText }]}>
-                {COMPANY_FALLBACK_MESSAGE}
-              </Text>
-              <Text style={[styles.errorSubtitle, { color: theme.statusText }]}>
-                {loadError}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Retry"
-                onPress={handleReload}
-                latencyLabel="company.retry"
-                unstable_pressDelay={0}
-                style={[styles.retryBtn, { backgroundColor: theme.accent }]}
+        ) : (
+          <>
+            {canRenderWebView && webViewSource ? (
+              <WebView
+                ref={webViewRef}
+                key={webViewKey}
+                testID="company-webview"
+                source={webViewSource}
+                style={[styles.webView, { backgroundColor: theme.bgWebView }]}
+                originWhitelist={['https://*']}
+                allowFileAccess={false}
+                mixedContentMode="never"
+                javaScriptEnabled
+                domStorageEnabled
+                setSupportMultipleWindows={false}
+                allowsBackForwardNavigationGestures
+                pullToRefreshEnabled
+                androidLayerType="none"
+                {...IOS_ONLY_COMPANY_WEBVIEW_PROPS}
+                onLoadStart={handleLoadStart}
+                onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
+                onLoadEnd={handleLoadEnd}
+                onError={handleError}
+                onHttpError={handleHttpError}
+                onRenderProcessGone={handleProcessTerminated}
+                onContentProcessDidTerminate={handleProcessTerminated}
+                onNavigationStateChange={handleNavigationStateChange}
+              />
+            ) : null}
+            {hasError ? (
+              <View
+                style={[
+                  styles.centeredState,
+                  Platform.OS === 'android' && [StyleSheet.absoluteFillObject, { backgroundColor: theme.bgBody }],
+                ]}
+                testID="company-error-view"
               >
-                <Ionicons name="refresh" size={14} color="#FFFFFF" />
-                <Text
-                  style={styles.retryBtnText}
-                  maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+                <View
+                  style={[
+                    styles.errorCard,
+                    {
+                      backgroundColor: theme.errorCardBg,
+                      borderColor: theme.errorCardBorder,
+                    },
+                  ]}
                 >
-                  Retry
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        ) : resolvedUrl && webViewSource ? (
-          <WebView
-            ref={webViewRef}
-            key={frameKey}
-            testID="company-webview"
-            source={webViewSource}
-            style={[styles.webView, { backgroundColor: theme.bgWebView }]}
-            originWhitelist={['https://*']}
-            allowFileAccess={false}
-            mixedContentMode="never"
-            javaScriptEnabled
-            domStorageEnabled
-            setSupportMultipleWindows={false}
-            allowsBackForwardNavigationGestures
-            pullToRefreshEnabled
-            androidLayerType="none"
-            onLoadStart={handleLoadStart}
-            onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
-            onLoadEnd={handleLoadEnd}
-            onError={handleError}
-            onHttpError={handleHttpError}
-            onRenderProcessGone={handleProcessTerminated}
-            onContentProcessDidTerminate={handleProcessTerminated}
-            onNavigationStateChange={handleNavigationStateChange}
-          />
-        ) : null}
+                  <Ionicons name="cloud-offline-outline" size={24} color={theme.statusText} />
+                  <Text style={[styles.errorTitle, { color: theme.btnText }]}>
+                    {COMPANY_FALLBACK_MESSAGE}
+                  </Text>
+                  <Text style={[styles.errorSubtitle, { color: theme.statusText }]}>
+                    {loadError}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry"
+                    onPress={handleReload}
+                    latencyLabel="company.retry"
+                    unstable_pressDelay={0}
+                    style={[styles.retryBtn, { backgroundColor: theme.accent }]}
+                  >
+                    <Ionicons name="refresh" size={14} color="#FFFFFF" />
+                    <Text
+                      style={styles.retryBtnText}
+                      maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER.chrome}
+                    >
+                      Retry
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
+          </>
+        )}
       </View>
     </View>
   );

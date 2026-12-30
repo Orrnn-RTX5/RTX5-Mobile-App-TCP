@@ -856,6 +856,8 @@ export const OrderTicketIosLayout = memo(function OrderTicketIosLayout(props: Or
           while the keyboard is open. */}
       <ScrollView
         canCancelContentTouches={Platform.OS === 'ios'}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
         style={[
           styles.scroll,
           formSheetMinScrollHeight > 0 && { minHeight: formSheetMinScrollHeight },

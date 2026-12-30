@@ -38,7 +38,6 @@ import { fetchMarketStatus, type MarketStatusDTO } from '../api/marketStatus';
 import {
   CANDLE_HISTORY_QUERY_GC_MS,
   DEFAULT_CANDLE_HISTORY_LIMIT,
-  LATEST_DAILY_CANDLE_HISTORY_LIMIT,
   normalizeCandleHistoryTimeframeStrict,
 } from '../domain/candles/core/candles';
 
@@ -288,55 +287,6 @@ export function prefetchChartSelectionHistory(symbol: string, timeframe: string)
       );
     })
     .catch(() => initialHistoryPromise);
-}
-
-// Prefetches the latest daily (`D1`) candle for `symbol` so daily change/high/low are warm.
-export function prefetchLatestDailyCandle(symbol: string) {
-  const normalizedSymbol = normalizeSymbol(symbol);
-  const capture = captureActiveBrokerSession();
-  const cacheNamespace = capture?.session.cacheNamespace ?? '';
-
-  if (!normalizedSymbol || !capture) {
-    return Promise.resolve();
-  }
-
-  return appQueryClient.prefetchQuery({
-    queryKey: candleKeys.latestDaily(cacheNamespace, normalizedSymbol),
-    queryFn: async () => {
-      const response = await getCandleHistory(
-        normalizedSymbol,
-        'D1',
-        LATEST_DAILY_CANDLE_HISTORY_LIMIT,
-        { cacheNamespace },
-      );
-
-      return commitCandleHistoryResponse(
-        response,
-        (current) => current.currentCandle ?? current.candles[current.candles.length - 1] ?? null,
-      );
-    },
-    staleTime: 30_000,
-    gcTime: CANDLE_HISTORY_QUERY_GC_MS,
-  }).catch(() => {});
-}
-
-// Prefetches both instrument metadata and chart candle history in parallel.
-export async function prefetchChartContext(symbol: string, timeframe: string) {
-  await Promise.allSettled([
-    prefetchInstrument(symbol),
-    prefetchChartCandles(symbol, timeframe),
-  ]);
-}
-
-// Alias helper that prefetches the latest daily candle for `symbol`.
-export function prefetchDailyCandles(symbol: string) {
-  prefetchLatestDailyCandle(symbol);
-}
-
-// Prefetches both instrument metadata and the latest daily candle for the Quote Details screen.
-export function prefetchQuoteDetails(symbol: string) {
-  prefetchInstrument(symbol);
-  prefetchDailyCandles(symbol);
 }
 
 // Prefetches the margin calculation for the user's current `tradeVolume` on `symbol` and `login`.

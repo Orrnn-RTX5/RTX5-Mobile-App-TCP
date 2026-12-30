@@ -9,7 +9,6 @@
 // =============================================================================
 
 import { StyleSheet } from 'react-native';
-import type { EdgeInsets } from 'react-native-safe-area-context';
 import type { ThemeColors } from '../../ui/theme/glass';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
@@ -53,8 +52,8 @@ const buildBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop: numb
       alignItems: 'center',
       paddingLeft: 16,
       paddingRight: 16,
-      paddingTop: safeTop + 6,
-      paddingBottom: 8,
+      paddingTop: safeTop + 8,
+      paddingBottom: 12,
       gap: 8,
       backgroundColor: pageBg,
     },
@@ -75,24 +74,25 @@ const buildBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop: numb
 
     scrollContent: {
       flexGrow: 1,
-      paddingHorizontal: 14,
-      paddingBottom: 24,
+      paddingHorizontal: 20,
+      paddingTop: 6,
+      paddingBottom: 36,
       backgroundColor: pageBg,
     },
 
     divider: {
       height: 1,
       backgroundColor: dividerColor,
-      marginHorizontal: 14,
+      marginHorizontal: 20,
     },
 
     // --- Selected Broker Summary Card, Logo & Status Pills ---
     brokerSummaryCard: {
-      marginTop: 2,
-      marginBottom: 8,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      borderRadius: 14,
+      marginTop: 4,
+      marginBottom: 12,
+      paddingHorizontal: 16,
+      paddingVertical: 14,
+      borderRadius: 16,
       backgroundColor: surface,
       borderWidth: 1,
       borderColor: cardBorder,
@@ -139,7 +139,7 @@ const buildBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop: numb
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 8,
-      marginBottom: 4,
+      marginBottom: 2,
     },
 
     brokerEyebrow: {
@@ -148,7 +148,6 @@ const buildBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop: numb
       fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       letterSpacing: 0,
-      marginBottom: 3,
     },
 
     brokerName: {
@@ -205,8 +204,8 @@ const buildBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop: numb
 
     // --- Open Demo / Real Account Action Panel ---
     optionPanel: {
-      marginBottom: 8,
-      borderRadius: 14,
+      marginBottom: 12,
+      borderRadius: 16,
       backgroundColor: surface,
       borderWidth: 1,
       borderColor: cardBorder,
@@ -219,10 +218,10 @@ const buildBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop: numb
     optionCommand: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 12,
-      minHeight: 58,
-      paddingHorizontal: 12,
-      paddingVertical: 9,
+      gap: 14,
+      minHeight: 64,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
     },
 
     optionCommandPressed: {
@@ -310,9 +309,9 @@ const buildBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop: numb
 
     // --- Existing-Account Login Card & Section Header ---
     loginPanel: {
-      paddingHorizontal: 13,
-      paddingVertical: 12,
-      borderRadius: 14,
+      paddingHorizontal: 18,
+      paddingVertical: 18,
+      borderRadius: 16,
       backgroundColor: surface,
       borderWidth: 1,
       borderColor: cardBorder,
@@ -322,8 +321,8 @@ const buildBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop: numb
     },
 
     panelHeader: {
-      gap: 2,
-      marginBottom: 10,
+      gap: 4,
+      marginBottom: 16,
     },
 
     panelTitleTopRow: {
@@ -389,11 +388,11 @@ const buildBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop: numb
 
     // --- Credential Inputs, Server Selector & Submit Button ---
     fieldGroup: {
-      gap: 9,
+      gap: 14,
     },
 
     fieldBlock: {
-      gap: 4,
+      gap: 6,
     },
 
     inputRow: {
@@ -416,12 +415,16 @@ const buildBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop: numb
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
-      minHeight: 44,
-      paddingHorizontal: 11,
-      borderRadius: 11,
+      minHeight: 48,
+      paddingHorizontal: 14,
+      borderRadius: 12,
       backgroundColor: softSurface,
       borderWidth: 1,
       borderColor: dividerColor,
+    },
+
+    inputShellPressed: {
+      backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#F1F5F9',
     },
 
     input: {
@@ -429,7 +432,7 @@ const buildBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop: numb
       color: T.text,
       fontSize: FONT_SIZE.lg,
       padding: 0,
-      paddingVertical: 8,
+      paddingVertical: 10,
       backgroundColor: 'transparent',
       borderWidth: 0,
       borderColor: 'transparent',
@@ -463,15 +466,15 @@ const buildBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop: numb
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 12,
-      marginTop: 8,
-      marginBottom: 10,
+      marginTop: 14,
+      marginBottom: 16,
     },
 
     checkboxRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
-      minHeight: 28,
+      gap: 10,
+      minHeight: 34,
       flexShrink: 1,
     },
 
@@ -498,8 +501,8 @@ const buildBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop: numb
       justifyContent: 'center',
       gap: 8,
       backgroundColor: primaryBlue,
-      minHeight: 46,
-      borderRadius: 12,
+      minHeight: 50,
+      borderRadius: 14,
       shadowOpacity: 0,
       shadowRadius: 0,
       elevation: 0,

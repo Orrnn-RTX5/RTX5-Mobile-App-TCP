@@ -46,6 +46,23 @@ const ERROR_BOUNDARY_PRESS_RETENTION_OFFSET = { top: 20, bottom: 20, left: 20, r
 const ERROR_BOUNDARY_ANDROID_RIPPLE = { color: 'rgba(148, 163, 184, 0.2)', foreground: true } as const;
 const OTA_QUIESCE_TIMEOUT_MS = Platform.OS === 'android' ? 2600 : 1500;
 const OTA_RELOAD_TIMEOUT_MS = 9_000;
+const FABRIC_SHADOW_NODE_RECOVERY_COOLDOWN_MS = 10_000;
+
+/**
+ * Matches React Native Fabric's transient null-ShadowNode clone error
+ * (`RTX5-MOBILE-3B`: `Value state is nullptr, expected a ShadowNode reference`)
+ * that can fire once during freeze/unfreeze or Activity transitions; a single
+ * clean remount recovers the UI without stranding the user or tripping Safe Recovery.
+ */
+export const isTransientFabricShadowNodeError = (error: unknown): boolean => {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : '';
+  return /Value (?:state is nullptr, expected|is not) a ShadowNode reference/i.test(message);
+};
 
 // Props accepted by `ErrorBoundary` (wraps the application's child component tree).
 interface Props {
@@ -103,6 +120,26 @@ export class ErrorBoundary extends Component<Props, State> {
     // Forward the exception and React component stack trace to Sentry.
     captureErrorBoundaryException(error, errorInfo);
 
+    // Self-heal once per cooldown window on transient Fabric null-ShadowNode
+    // clone exceptions (`RTX5-MOBILE-3B`) without tripping the OTA boot crash
+    // watchdog or leaving the trader stranded on a recovery screen.
+    if (isTransientFabricShadowNodeError(error)) {
+      const nowMs = Date.now();
+      if (nowMs - this.lastFabricShadowNodeRecoveryAtMs >= FABRIC_SHADOW_NODE_RECOVERY_COOLDOWN_MS) {
+        this.lastFabricShadowNodeRecoveryAtMs = nowMs;
+        if (this.fabricShadowNodeRecoveryTimer !== null) {
+          clearTimeout(this.fabricShadowNodeRecoveryTimer);
+        }
+        this.fabricShadowNodeRecoveryTimer = setTimeout(() => {
+          this.fabricShadowNodeRecoveryTimer = null;
+          if (this.isBoundaryMounted && this.state.hasError) {
+            this.handleRestart();
+          }
+        }, 16);
+        return;
+      }
+    }
+
     // Record the crash in the OTA boot watchdog so a crashing startup bundle enters Safe Recovery
     // automatically on next tap if the user exits before an update is downloaded.
     void recordOtaBootCrash('error-boundary', error);
@@ -129,6 +166,8 @@ export class ErrorBoundary extends Component<Props, State> {
   private isBoundaryMounted = false;
   // Android-only post-catch settle timer before the automatic OTA check starts.
   private autoCheckDelayTimer: ReturnType<typeof setTimeout> | null = null;
+  private fabricShadowNodeRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastFabricShadowNodeRecoveryAtMs = 0;
 
   public componentDidMount() {
     this.isBoundaryMounted = true;
@@ -139,6 +178,10 @@ export class ErrorBoundary extends Component<Props, State> {
     if (this.autoCheckDelayTimer !== null) {
       clearTimeout(this.autoCheckDelayTimer);
       this.autoCheckDelayTimer = null;
+    }
+    if (this.fabricShadowNodeRecoveryTimer !== null) {
+      clearTimeout(this.fabricShadowNodeRecoveryTimer);
+      this.fabricShadowNodeRecoveryTimer = null;
     }
   }
 

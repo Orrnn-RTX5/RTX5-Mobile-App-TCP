@@ -527,7 +527,7 @@ const resolvePositionId = (value: unknown): string | null => {
 
   // Check common backend and frontend ticket ID property names in priority order.
   const source = value as Record<string, unknown>;
-  const id = source.ticket ?? source.position_ticket ?? source.order_ticket ?? source.id;
+  const id = source.ticket ?? source.position_ticket ?? source.position_id ?? source.order_ticket ?? source.id;
   if (id === undefined || id === null) {
     return null;
   }

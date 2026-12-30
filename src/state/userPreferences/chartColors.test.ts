@@ -26,9 +26,12 @@ import test from 'node:test';
 // Import chart color presets, defaults, and the theme resolver under test.
 import {
   CHART_COLOR_SCHEME_PRESETS,
+  DARK_BLUE_AND_BLACK_CANDLE_COLORS,
   DEFAULT_CHART_COLOR_SCHEME,
   DEFAULT_CHART_COLORS,
+  resolveChartColorSchemeLabel,
   resolveChartColorsForTheme,
+  resolveContrastCandleStrokeColor,
 } from './chartColors';
 
 // Test 1: Built-in/legacy TP/SL colors follow the Light/Dark theme, while custom user picks remain intact.
@@ -113,9 +116,17 @@ test('chart color resolver keeps built-in chart schemes aligned to the app theme
 
 // Test 4: Every built-in scheme renders on `#FFFFFF` in Light Mode and `#121212` in Dark Mode.
 test('every built-in scheme renders on a white canvas in light theme and a dark canvas in dark theme', () => {
-  // Enumerate all built-in preset keys.
+  // Enumerate all 7 built-in preset keys in exact display order.
   const schemes = Object.keys(CHART_COLOR_SCHEME_PRESETS) as Array<keyof typeof CHART_COLOR_SCHEME_PRESETS>;
-  assert.deepEqual(schemes, ['green_on_black', 'black_on_white', 'yellow_on_black']);
+  assert.deepEqual(schemes, [
+    'green_on_black',
+    'green_and_black',
+    'green_and_blue',
+    'blue_and_black',
+    'black_on_white',
+    'white_and_black',
+    'yellow_on_black',
+  ]);
 
   // Verify each preset in both Light and Dark themes.
   schemes.forEach((scheme) => {
@@ -127,11 +138,20 @@ test('every built-in scheme renders on a white canvas in light theme and a dark 
     assert.equal(lightColors.background, '#FFFFFF', `${scheme} light canvas`);
     assert.equal(darkColors.background, '#121212', `${scheme} dark canvas`);
 
-    // Only the canvas follows the theme — each scheme keeps its own candles.
-    [lightColors, darkColors].forEach((colors) => {
-      assert.equal(colors.candlesUptrend, preset.candlesUptrend);
-      assert.equal(colors.candlesDowntrend, preset.candlesDowntrend);
-    });
+    // Only the canvas follows the theme — except `blue_and_black`, which becomes
+    // "White and Blue" in Dark Mode (`#FFFFFF` bull / `#2563EB` bear) for dark-canvas contrast.
+    assert.equal(lightColors.candlesUptrend, preset.candlesUptrend);
+    assert.equal(lightColors.candlesDowntrend, preset.candlesDowntrend);
+    if (scheme === 'blue_and_black') {
+      assert.equal(darkColors.candlesUptrend, DARK_BLUE_AND_BLACK_CANDLE_COLORS.candlesUptrend);
+      assert.equal(darkColors.candlesDowntrend, DARK_BLUE_AND_BLACK_CANDLE_COLORS.candlesDowntrend);
+      assert.equal(darkColors.barsUptrend, DARK_BLUE_AND_BLACK_CANDLE_COLORS.barsUptrend);
+      assert.equal(darkColors.barsDowntrend, DARK_BLUE_AND_BLACK_CANDLE_COLORS.barsDowntrend);
+      assert.equal(darkColors.lineBody, DARK_BLUE_AND_BLACK_CANDLE_COLORS.lineBody);
+    } else {
+      assert.equal(darkColors.candlesUptrend, preset.candlesUptrend);
+      assert.equal(darkColors.candlesDowntrend, preset.candlesDowntrend);
+    }
   });
 });
 
@@ -286,4 +306,60 @@ test('default chart preset uses MT5 candle (#26A69A / #EF5350) and grid (#3B4047
   assert.equal(upgraded.barsDowntrend, '#EF5350');
   assert.equal(upgraded.lineBody, '#26A69A');
   assert.equal(upgraded.grid, '#3B4047');
+});
+
+// Test 12: All 7 standard candle presets exist and black/white candles receive high-contrast strokes on matching canvases.
+test('all 7 candle color schemes are present and low-contrast black/white candles receive crisp borders & wicks', () => {
+  const labels = Object.values(CHART_COLOR_SCHEME_PRESETS).map((entry) => entry.label);
+  assert.deepEqual(labels, [
+    'Green and Red',
+    'Green and Black',
+    'Green and Blue',
+    'Blue and Black',
+    'Blue and Red',
+    'White and Black',
+    'Yellow and Black',
+  ]);
+
+  // Black candle on dark #121212 canvas gets crisp #94A3B8 border/wick.
+  assert.equal(resolveContrastCandleStrokeColor('#111827', '#121212'), '#94A3B8');
+  // White candle on light #FFFFFF canvas gets crisp #1E293B border/wick.
+  assert.equal(resolveContrastCandleStrokeColor('#FFFFFF', '#FFFFFF'), '#1E293B');
+  // High-contrast candles keep their exact color unchanged.
+  assert.equal(resolveContrastCandleStrokeColor('#26A69A', '#121212'), '#26A69A');
+  assert.equal(resolveContrastCandleStrokeColor('#EF5350', '#FFFFFF'), '#EF5350');
+  assert.equal(resolveContrastCandleStrokeColor('#111827', '#FFFFFF'), '#111827');
+  assert.equal(resolveContrastCandleStrokeColor('#FFFFFF', '#121212'), '#FFFFFF');
+});
+
+// Test 13: Dark theme maps `blue_and_black` to "White and Blue", while Light theme keeps "Blue and Black".
+test('blue_and_black renders and labels as White and Blue in Dark Mode and Blue and Black in Light Mode', () => {
+  assert.equal(resolveChartColorSchemeLabel('blue_and_black', true), 'White and Blue');
+  assert.equal(resolveChartColorSchemeLabel('blue_and_black', false), 'Blue and Black');
+  assert.equal(resolveChartColorSchemeLabel('green_on_black', true), 'Green and Red');
+  assert.equal(resolveChartColorSchemeLabel('custom', true), 'Custom');
+
+  const darkColors = resolveChartColorsForTheme(
+    CHART_COLOR_SCHEME_PRESETS.blue_and_black.colors,
+    'blue_and_black',
+    true,
+  );
+  assert.equal(darkColors.background, '#121212');
+  assert.equal(darkColors.candlesUptrend, '#FFFFFF');
+  assert.equal(darkColors.candlesDowntrend, '#2563EB');
+  assert.equal(darkColors.barsUptrend, '#FFFFFF');
+  assert.equal(darkColors.barsDowntrend, '#2563EB');
+  assert.equal(darkColors.lineBody, '#FFFFFF');
+
+  const lightColors = resolveChartColorsForTheme(
+    CHART_COLOR_SCHEME_PRESETS.blue_and_black.colors,
+    'blue_and_black',
+    false,
+  );
+  assert.equal(lightColors.background, '#FFFFFF');
+  assert.equal(lightColors.candlesUptrend, '#2563EB');
+  assert.equal(lightColors.candlesDowntrend, '#111827');
+  assert.equal(lightColors.barsUptrend, '#2563EB');
+  assert.equal(lightColors.barsDowntrend, '#111827');
+  assert.equal(lightColors.lineBody, '#2563EB');
 });

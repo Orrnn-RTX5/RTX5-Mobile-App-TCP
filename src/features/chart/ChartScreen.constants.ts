@@ -29,13 +29,6 @@ import { CANDLE_HISTORY_TIMEFRAMES } from '../../domain/candles/core/timeframeUt
 // Basic constants
 export const CHART_TRADE_SLIDER_THUMB_SIZE = 20;
 
-// Size and position of the symbol/price header in the chart's top-left corner, used before its
-// real size is measured.
-export const CHART_META_FALLBACK_WIDTH = 196;
-export const CHART_META_FALLBACK_HEIGHT = 34;
-export const CHART_META_DEFAULT_LEFT = 12;
-export const CHART_META_DEFAULT_TOP = 10;
-
 // Sizes of the small chart preview shown inside the trade panel: price axis width, height,
 // padding, and the size of the price tags on it.
 export const CHART_TRADE_MINI_PREVIEW_AXIS_WIDTH = 72;
@@ -157,7 +150,6 @@ export const CHART_TRADE_COMPACT_SHEET_TOP_GAP = 0;
 // Gap above the full trade panel, and the size of one item in the lot size picker.
 export const CHART_TRADE_SHEET_TOP_GAP = 10;
 export const FOOTER_LOT_PICKER_VALUE_ITEM_HEIGHT = 44;
-export const FOOTER_LOT_PICKER_VALUE_ITEM_WIDTH = 56;
 
 // Safety time: if a chart touch never reports its end (common on iOS WKWebView gesture capture),
 // release it promptly after 2.5 seconds so live candle painting is never starved.
@@ -192,20 +184,6 @@ export type TextInputCommitEvent = { nativeEvent: { text: string } };
 export function clampValue(value: number, min: number, max: number) {
   'worklet';
   return Math.min(Math.max(value, min), max);
-}
-
-/**
- * Keeps a pop-up (such as the tap menu) fully inside its container, with the menu padding on each
- * side.
- */
-export function clampOverlayOffset(value: number, containerSize: number, overlaySize: number) {
-  'worklet';
-
-  return clampValue(
-    value,
-    CHART_TAP_MENU_PADDING,
-    Math.max(CHART_TAP_MENU_PADDING, containerSize - overlaySize - CHART_TAP_MENU_PADDING),
-  );
 }
 
 /**
@@ -379,15 +357,26 @@ export const resolveVisibleTradeStopPreviewPrice = (
     return fallbackPrice;
   }
 
-  // Use the room outside the edge bands; if there is none, use a quarter of the full room.
-  const availableOffset = paddedDirectionalRoom >= minimumOffset
-    ? paddedDirectionalRoom
-    : fullDirectionalRoom * 0.25;
+  // Use the room outside the edge bands; if there is none, use a quarter of the full room,
+  // but never clamp below the broker's minimum stop distance (`minimumOffset`).
+  const availableOffset = Math.max(
+    minimumOffset,
+    paddedDirectionalRoom >= minimumOffset
+      ? paddedDirectionalRoom
+      : fullDirectionalRoom * 0.25,
+  );
 
-  // Take the smallest of: the requested distance, 18% of the visible height, and the free room.
-  const requestedOffset = Number.isFinite(offset) && offset > 0 ? offset : minimumOffset;
+  // Take the smallest of: the requested distance, 18% of the visible height, and the free room,
+  // while always staying at or beyond `minimumOffset` so SL/TP seeds never collapse onto entry
+  // or inside broker `stopsLevel`.
+  const requestedOffset = Number.isFinite(offset) && offset > 0
+    ? Math.max(offset, minimumOffset)
+    : minimumOffset;
   const preferredVisibleOffset = Math.max(minimumOffset, rangeSpan * 0.18);
-  const visibleOffset = Math.min(requestedOffset, preferredVisibleOffset, availableOffset);
+  const visibleOffset = Math.max(
+    minimumOffset,
+    Math.min(requestedOffset, preferredVisibleOffset, availableOffset),
+  );
 
   // No positive distance is possible: use the plain start price.
   if (!(visibleOffset > 0)) {

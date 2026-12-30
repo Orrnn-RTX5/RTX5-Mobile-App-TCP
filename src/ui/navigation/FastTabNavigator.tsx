@@ -110,6 +110,7 @@ import {
 } from 'react-native-safe-area-context';
 import { AndroidAnimatedTabBarLift } from '../components/AndroidKeyboardInsetHost';
 import { IosLiquidGlassTabBar } from './IosLiquidGlassTabBar';
+import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
 
 // Import fast-tab visual controller constants, hooks, and registration helpers.
 import {
@@ -125,12 +126,14 @@ import { ThemeModeRenderPriorityContext } from '../../state/themeMode';
 
 // Import context used to supply the live tab-bar `navigation` object to `FastTabBarButton`.
 import { FastTabPressNavigationContext } from './commitFastTabPress';
+import { markLazyTabRoutePreloaded } from './lazyTabPreloadBridge';
 
 // Direct preload registry for lazy Android tabs (`FastTabView`).
 // Expo Router SDK 58's vendored `TabRouter` ignores `CommonActions.preload` for
 // already-declared tab routes (never stamping `isPreloaded: true`), leaving
 // `state.preloadedRouteKeys` empty. This registry guarantees offscreen pre-mount
-// when the Quotes ActionSheet or Sidebar Drawer requests a lazy tab preload.
+// when the Quotes ActionSheet, Sidebar Drawer, or high-RAM startup warmup
+// requests a lazy tab preload.
 const preloadedFastTabRouteNames = new Set<string>();
 const fastTabPreloadListeners = new Set<() => void>();
 let fastTabPreloadRevision = 0;
@@ -138,17 +141,20 @@ let fastTabPreloadRevision = 0;
 export function preloadFastTabRoute(routeName: string): void {
   const normalized = routeName.trim().replace(/^\/+/, '');
   if (!normalized || preloadedFastTabRouteNames.has(normalized)) {
+    if (normalized) {
+      markLazyTabRoutePreloaded(normalized);
+    }
     return;
   }
   preloadedFastTabRouteNames.add(normalized);
   fastTabPreloadRevision += 1;
+  markLazyTabRoutePreloaded(normalized);
   fastTabPreloadListeners.forEach((listener) => listener());
 }
 
-export function resetPreloadedFastTabRoutesForTests(): void {
-  preloadedFastTabRouteNames.clear();
-  fastTabPreloadRevision += 1;
-  fastTabPreloadListeners.forEach((listener) => listener());
+export function isFastTabRoutePreloaded(routeName: string): boolean {
+  const normalized = routeName.trim().replace(/^\/+/, '');
+  return normalized.length > 0 && preloadedFastTabRouteNames.has(normalized);
 }
 
 const subscribeFastTabPreloads = (listener: () => void) => {
@@ -496,6 +502,7 @@ const SceneLayer = memo(function SceneLayer({
     <View
       ref={layerRef}
       collapsable={false}
+      needsOffscreenAlphaCompositing={false}
       accessibilityElementsHidden={Platform.OS === 'ios' ? !visualFocused : undefined}
       importantForAccessibility={visualFocused ? 'auto' : 'no-hide-descendants'}
       style={[
@@ -657,6 +664,13 @@ export function FastTabView({
       routeName,
       (layer: View | null) => {
         layerRefs.current[routeName] = layer;
+        if (!layer) {
+          const matchingRouteKey = routesRef.current.find((route) => route.name === routeName)?.key;
+          if (matchingRouteKey) {
+            committedRouteKeysRef.current.delete(matchingRouteKey);
+          }
+          committedRouteKeysRef.current.delete(routeName);
+        }
       },
     ]),
   ) as Record<FastTabRouteName, RefCallback<View>>, []);
@@ -692,39 +706,52 @@ export function FastTabView({
     // a rapid Chart -> Trade switch. The temporary higher z-index guarantees
     // the destination wins regardless of sibling order until React commits.
     // Omit iOS-only `accessibilityElementsHidden` from Android imperative writes
-    // to avoid concurrent Fabric `AccessibilityProps` mutation crashes (`RTX5-MOBILE-2P`).
+    // to avoid concurrent Fabric `AccessibilityProps` mutation crashes (`RTX5-MOBILE-2P`),
+    // and pass flat plain style objects (no nested arrays) to `setNativeProps` (`RTX5-MOBILE-3X`).
     const isIos = Platform.OS === 'ios';
-    nextLayer.setNativeProps({
-      pointerEvents: 'auto',
-      ...(isIos ? { accessibilityElementsHidden: false } : null),
-      importantForAccessibility: 'auto',
-      style: [
-        styles.sceneLayer,
-        styles.sceneLayerVisible,
-        styles.sceneLayerOptimistic,
-      ],
-    });
-
-    if (!force && previousRouteName !== routeName) {
-      layerRefs.current[previousRouteName]?.setNativeProps({
-        pointerEvents: 'none',
-        ...(isIos ? { accessibilityElementsHidden: true } : null),
-        importantForAccessibility: 'no-hide-descendants',
-        style: [styles.sceneLayer, styles.sceneLayerHidden],
+    try {
+      nextLayer.setNativeProps({
+        pointerEvents: 'auto',
+        ...(isIos ? { accessibilityElementsHidden: false } : null),
+        importantForAccessibility: 'auto',
+        style: isIos
+          ? [styles.sceneLayer, styles.sceneLayerVisible, styles.sceneLayerOptimistic]
+          : SCENE_LAYER_VISIBLE_OPTIMISTIC_NATIVE_STYLE,
       });
-    }
 
-    nativeVisualRouteRef.current = routeName;
-    if (force) {
-      for (const otherRouteName of FAST_TAB_ROUTE_NAMES) {
-        if (otherRouteName === routeName) continue;
-        layerRefs.current[otherRouteName]?.setNativeProps({
+      if (!force && previousRouteName !== routeName) {
+        layerRefs.current[previousRouteName]?.setNativeProps({
           pointerEvents: 'none',
           ...(isIos ? { accessibilityElementsHidden: true } : null),
           importantForAccessibility: 'no-hide-descendants',
-          style: [styles.sceneLayer, styles.sceneLayerHidden],
+          style: isIos
+            ? [styles.sceneLayer, styles.sceneLayerHidden]
+            : SCENE_LAYER_HIDDEN_NATIVE_STYLE,
         });
       }
+
+      nativeVisualRouteRef.current = routeName;
+      if (force) {
+        for (const otherRouteName of FAST_TAB_ROUTE_NAMES) {
+          if (otherRouteName === routeName) continue;
+          if (otherRouteName !== previousRouteName && !committedRouteKeysRef.current.has(
+            routesRef.current.find((route) => route.name === otherRouteName)?.key ?? otherRouteName,
+          )) {
+            continue;
+          }
+          layerRefs.current[otherRouteName]?.setNativeProps({
+            pointerEvents: 'none',
+            ...(isIos ? { accessibilityElementsHidden: true } : null),
+            importantForAccessibility: 'no-hide-descendants',
+            style: isIos
+              ? [styles.sceneLayer, styles.sceneLayerHidden]
+              : SCENE_LAYER_HIDDEN_NATIVE_STYLE,
+          });
+        }
+      }
+    } catch {
+      // Ignore transient detached Fabric ShadowNode references (`RTX5-MOBILE-3B`);
+      // React Navigation's commit adopts the active route cleanly on the next frame.
     }
   }, []);
 
@@ -747,6 +774,12 @@ export function FastTabView({
   );
 
   useEffect(() => {
+    if (Platform.OS === 'android' && shouldConserveDeviceMemory()) {
+      // On low-RAM / 128 MiB-heap Android devices, keep hidden tabs lazy until
+      // tapped so `ViewRootImpl.doTraversal -> HardwareRenderer.syncAndDrawFrame`
+      // never stalls on ART GC while mounting hidden trees (`7911576105`).
+      return undefined;
+    }
     if (stagedEagerCount >= eagerHiddenRouteCount) {
       return undefined;
     }
@@ -867,15 +900,15 @@ export function FastTabView({
     />
   );
 
+  const isHorizontalTabBar = tabBarPosition === 'left' || tabBarPosition === 'right';
+  const safeAreaContainerStyle = useMemo(
+    () => (isHorizontalTabBar ? [styles.container, styles.horizontalContainer] : styles.container),
+    [isHorizontalTabBar],
+  );
+
   // Render the safe-area container, top/left tab bar (if configured), stacked retained scene layers, and bottom/right tab bar.
   return (
-    <SafeAreaProviderCompat
-      style={[
-        styles.container,
-        (tabBarPosition === 'left' || tabBarPosition === 'right') &&
-        styles.horizontalContainer,
-      ]}
-    >
+    <SafeAreaProviderCompat style={safeAreaContainerStyle}>
       {(tabBarPosition === 'top' || tabBarPosition === 'left') &&
         tabBarElement}
 
@@ -1094,6 +1127,16 @@ export const FastTabs = Object.assign(FastTabsComponent, {
 export default FastTabs;
 
 // Styles for the navigator container and the stacked absolute-fill scene layers.
+// Flat plain style constants passed to imperative `setNativeProps` (avoiding
+// nested style arrays inside RN 0.88 Fabric `nativeProps_DEPRECATED`, `RTX5-MOBILE-3X`).
+const SCENE_LAYER_VISIBLE_OPTIMISTIC_NATIVE_STYLE = {
+  opacity: 1,
+} as const;
+
+const SCENE_LAYER_HIDDEN_NATIVE_STYLE = {
+  opacity: 0,
+} as const;
+
 const styles = StyleSheet.create({
   // Vertical column flex layout when the tab bar is at the top or bottom.
   container: {

@@ -41,7 +41,7 @@ import { FastPressable, FastPressable as Pressable } from '../FastPressable';
 import { memo, type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 // Core React Native UI primitives and platform detection.
-import { Alert, AppState, Dimensions, type LayoutChangeEvent, StyleSheet, Text, View, Platform } from 'react-native';
+import { Alert, Animated as RNAnimated, AppState, Dimensions, type LayoutChangeEvent, PanResponder, StyleSheet, Text, View, Platform } from 'react-native';
 
 // Ionicons icon set used for the `->` price progression arrow (`arrow-forward-outline`).
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -54,6 +54,7 @@ import Animated, { cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, w
 
 // Gesture Handler primitives used for unified UI-thread horizontal swipe detection across iOS, Android, and Web.
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
+import { isAndroidWorkletsTeardownSafe } from '../../../utils/workletsTeardownSafety';
 
 // Domain model types representing an open trading position item and live quote snapshot.
 import { PositionItem, QuoteItem } from '../../../domain/tradingModels';
@@ -728,9 +729,12 @@ function TradePositionRowComponent({
 
   // Unified UI-thread horizontal pan gesture across iOS, Android, and Web.
   // Vertical list scrolling is preserved natively by RNGH (`failOffsetY([-12, 12])`) without locking FlatList scrollEnabled.
+  // Disabled while the Trade tab is hidden (`active === false`) so off-screen retained rows
+  // never participate in `RNGestureHandlerRootView.dispatchTouchEvent` (`RTX5-MOBILE-3Y`).
   const panGesture = useMemo(
     () =>
       Gesture.Pan()
+        .enabled(active)
         // Activate only after horizontal movement exceeds `TRADE_ROW_SWIPE_ACTIVE_OFFSET_X` (±14px).
         .activeOffsetX(TRADE_ROW_SWIPE_ACTIVE_OFFSET_X)
 
@@ -833,7 +837,7 @@ function TradePositionRowComponent({
             runOnJS(handleSwipeGestureEnd)(overlayOpenShared.value);
           }
         }),
-    [actionsWidthShared, handleSwipeGestureEnd, handleSwipeGestureStart, markOverlayClosed, markOverlayOpenSettled, overlayActionLockedShared, overlayOpenShared, panActiveShared, startDragX, startX, translateX],
+    [actionsWidthShared, active, handleSwipeGestureEnd, handleSwipeGestureStart, markOverlayClosed, markOverlayOpenSettled, overlayActionLockedShared, overlayOpenShared, panActiveShared, startDragX, startX, translateX],
   );
 
   // Reanimated style that translates `OverlayActions` horizontally along the X axis, clamped on narrow (< 320dp) screens.
@@ -1239,8 +1243,619 @@ function TradePositionRowComponent({
   );
 }
 
+type TradePositionRowProps = Parameters<typeof TradePositionRowComponent>[0];
+
+/**
+ * Worklet-free TradePositionRow for legacy Android binaries (< 103 running
+ * `react-native-worklets@0.13.0`, `RTX5-MOBILE-3W` / `RTX5-MOBILE-4E`). Uses pure RN
+ * Core `PanResponder` + `Animated.Value` (`useNativeDriver: true`) — zero RNGH
+ * `<GestureDetector>` (which internally invokes `Reanimated.useSharedValue` +
+ * `Reanimated.useEvent` even for `.runOnJS(true)` gestures) — so every open position
+ * card allocates zero Reanimated `SharedValue`s, zero `SerializableArray` closures,
+ * and zero `AndroidUIScheduler.triggerUI` / `RetainingSerializableStore` entries while
+ * keeping smooth horizontal swipe & vertical scroll.
+ */
+function TradePositionRowLegacyAndroid({
+  item,
+  onPress,
+  onLongPress,
+  onExpandChange,
+  onBulkPress,
+  onCloseSellPress,
+  onSwipeActiveChange,
+  closeSellDisabled = false,
+  pnlCurrency = 'USD',
+  selected = false,
+  active = true,
+  plain = false,
+}: TradePositionRowProps) {
+  const T = useTheme();
+  const rawDims = typeof Dimensions?.get === 'function' ? Dimensions.get('window') : undefined;
+  const fallbackActionsWidth =
+    typeof rawDims?.width === 'number' && Number.isFinite(rawDims.width) && rawDims.width > 0
+      ? Math.min(TRADE_ROW_ACTIONS_WIDTH, Math.max(160, Math.round(rawDims.width - (plain ? 0 : 32))))
+      : TRADE_ROW_ACTIONS_WIDTH;
+  const [actionsWidth, setActionsWidth] = useState(fallbackActionsWidth);
+  const actionsWidthRef = useRef(fallbackActionsWidth);
+
+  const handleRowLayout = useCallback((event: LayoutChangeEvent) => {
+    const measuredRowWidth = Math.round(event.nativeEvent.layout.width);
+    if (measuredRowWidth > 0) {
+      const nextActionsWidth = Math.min(TRADE_ROW_ACTIONS_WIDTH, Math.max(160, measuredRowWidth));
+      actionsWidthRef.current = nextActionsWidth;
+      setActionsWidth((prev) => (prev === nextActionsWidth ? prev : nextActionsWidth));
+    }
+  }, []);
+
+  const isDark = useIsDarkTheme();
+  const setChartSymbol = useUserPreferences((s) => s.setChartSymbol);
+  const primePositionSnapshot = usePositionsState((state) => state.primePositionSnapshot);
+  const isBuy = item.side === 'buy';
+
+  const [expanded, setExpanded] = useState(false);
+  const [overlayMounted, setOverlayMounted] = useState(false);
+  const overlayOpenRef = useRef(false);
+  const overlayAnimatingRef = useRef(false);
+  const rowId = String(item.id);
+  const swipeActiveRef = useRef(false);
+  const lastSwipeInteractionAtRef = useRef(0);
+  const [overlayActionLocked, setOverlayActionLocked] = useState(false);
+  const overlayActionLockRef = useRef(false);
+  const overlayActionReleaseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rowTouchStartRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const lastCardTapAtRef = useRef(0);
+
+  const translateXAnim = useRef(new RNAnimated.Value(fallbackActionsWidth)).current;
+  const translateXValueRef = useRef(fallbackActionsWidth);
+  const startXRef = useRef(fallbackActionsWidth);
+  const startDragXRef = useRef(0);
+  const panActiveRef = useRef(false);
+
+  void onSwipeActiveChange;
+  void onPress;
+
+  const markSwipeInteraction = useCallback(() => {
+    lastSwipeInteractionAtRef.current = Date.now();
+    if (rowTouchStartRef.current) {
+      rowTouchStartRef.current.moved = true;
+    }
+  }, []);
+
+  const markOverlayClosed = useCallback(() => {
+    setOverlayMounted(false);
+    overlayOpenRef.current = false;
+    overlayAnimatingRef.current = false;
+    openSwipeRowIds.delete(rowId);
+  }, [rowId]);
+
+  const closeOverlay = useCallback(() => {
+    overlayAnimatingRef.current = true;
+    overlayOpenRef.current = false;
+    openSwipeRowIds.delete(rowId);
+    const closedOffset = actionsWidthRef.current;
+    translateXValueRef.current = closedOffset;
+    translateXAnim.stopAnimation();
+    RNAnimated.spring(translateXAnim, {
+      toValue: closedOffset,
+      damping: 20,
+      stiffness: 200,
+      overshootClamping: true,
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished) {
+        markOverlayClosed();
+      }
+    });
+  }, [markOverlayClosed, rowId, translateXAnim]);
+
+  useEffect(() => {
+    swipeRowCloseHandlers.set(rowId, closeOverlay);
+    return () => {
+      if (swipeRowCloseHandlers.get(rowId) === closeOverlay) {
+        swipeRowCloseHandlers.delete(rowId);
+      }
+      openSwipeRowIds.delete(rowId);
+      swipeActiveRef.current = false;
+      translateXAnim.stopAnimation();
+    };
+  }, [closeOverlay, rowId, translateXAnim]);
+
+  useEffect(() => {
+    if (!active) {
+      if (!openSwipeRowIds.has(rowId)) {
+        setOverlayMounted(false);
+        translateXAnim.stopAnimation();
+        const closedOffset = actionsWidthRef.current;
+        translateXValueRef.current = closedOffset;
+        translateXAnim.setValue(closedOffset);
+        overlayOpenRef.current = false;
+        overlayAnimatingRef.current = false;
+        panActiveRef.current = false;
+      }
+      swipeActiveRef.current = false;
+    }
+  }, [active, rowId, translateXAnim]);
+
+  useEffect(() => registerTradeRowSwipeSuspendHandler(rowId, () => {
+    if (!swipeActiveRef.current) return;
+    swipeActiveRef.current = false;
+    panActiveRef.current = false;
+    closeOverlay();
+  }), [closeOverlay, rowId]);
+
+  useEffect(() => {
+    const cancelLegacyRowAnimationsOnBackground = () => {
+      if (
+        swipeActiveRef.current ||
+        panActiveRef.current ||
+        overlayAnimatingRef.current ||
+        overlayOpenRef.current
+      ) {
+        translateXAnim.stopAnimation();
+      }
+    };
+    rowBackgroundCancelHandlers.add(cancelLegacyRowAnimationsOnBackground);
+    attachSharedRowAppStateListener();
+    return () => {
+      rowBackgroundCancelHandlers.delete(cancelLegacyRowAnimationsOnBackground);
+      detachSharedRowAppStateListenerIfIdle();
+      translateXAnim.stopAnimation();
+    };
+  }, [translateXAnim]);
+
+  useEffect(() => () => {
+    if (overlayActionReleaseTimeoutRef.current) {
+      clearTimeout(overlayActionReleaseTimeoutRef.current);
+      overlayActionReleaseTimeoutRef.current = null;
+    }
+  }, []);
+
+  const releaseOverlayActionLock = (delay = 0) => {
+    if (overlayActionReleaseTimeoutRef.current) {
+      clearTimeout(overlayActionReleaseTimeoutRef.current);
+      overlayActionReleaseTimeoutRef.current = null;
+    }
+    const finalize = () => {
+      overlayActionLockRef.current = false;
+      setOverlayActionLocked(false);
+      overlayActionReleaseTimeoutRef.current = null;
+    };
+    if (delay > 0) {
+      overlayActionReleaseTimeoutRef.current = setTimeout(finalize, delay);
+      return;
+    }
+    finalize();
+  };
+
+  const runOverlayAction = (
+    action: () => void,
+    options?: { skipCloseAnimation?: boolean },
+  ) => {
+    if (overlayActionLockRef.current) return;
+    overlayActionLockRef.current = true;
+    if (options?.skipCloseAnimation) {
+      action();
+      releaseOverlayActionLock(320);
+      return;
+    }
+    action();
+    const stillOpen = usePositionsState.getState().positions.some((pos) => pos.id === item.id);
+    if (!stillOpen) {
+      releaseOverlayActionLock(320);
+      return;
+    }
+    setOverlayActionLocked(true);
+    closeOverlay();
+    releaseOverlayActionLock(320);
+  };
+
+  const settleSwipe = useCallback((shouldOpen: boolean) => {
+    swipeActiveRef.current = false;
+    panActiveRef.current = false;
+    markSwipeInteraction();
+    overlayOpenRef.current = shouldOpen;
+    overlayAnimatingRef.current = true;
+    const targetX = shouldOpen ? 0 : actionsWidthRef.current;
+    translateXValueRef.current = targetX;
+    if (shouldOpen) {
+      setOverlayMounted(true);
+      openSwipeRowIds.add(rowId);
+    } else {
+      openSwipeRowIds.delete(rowId);
+    }
+    translateXAnim.stopAnimation();
+    RNAnimated.spring(translateXAnim, {
+      toValue: targetX,
+      damping: 20,
+      stiffness: 200,
+      overshootClamping: true,
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished) {
+        if (shouldOpen) {
+          overlayAnimatingRef.current = false;
+        } else {
+          markOverlayClosed();
+        }
+      }
+    });
+  }, [markOverlayClosed, markSwipeInteraction, rowId, translateXAnim]);
+
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const settleSwipeRef = useRef(settleSwipe);
+  settleSwipeRef.current = settleSwipe;
+  const markSwipeInteractionRef = useRef(markSwipeInteraction);
+  markSwipeInteractionRef.current = markSwipeInteraction;
+
+  const legacyPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_evt, gestureState) => {
+          if (!activeRef.current || overlayActionLockRef.current) return false;
+          const absDx = Math.abs(gestureState.dx);
+          const absDy = Math.abs(gestureState.dy);
+          if (absDy > 14 && absDy >= absDx) return false;
+          if (absDx < 12) return false;
+          const closedOffset = actionsWidthRef.current;
+          if (!overlayOpenRef.current && translateXValueRef.current >= closedOffset - 1 && gestureState.dx >= 0) {
+            return false;
+          }
+          return true;
+        },
+        onPanResponderGrant: (_evt, gestureState) => {
+          translateXAnim.stopAnimation();
+          startXRef.current = translateXValueRef.current;
+          startDragXRef.current = gestureState.dx;
+          panActiveRef.current = true;
+          swipeActiveRef.current = true;
+          setOverlayMounted(true);
+          markSwipeInteractionRef.current();
+        },
+        onPanResponderMove: (_evt, gestureState) => {
+          if (!panActiveRef.current || overlayActionLockRef.current) return;
+          const closedOffset = actionsWidthRef.current;
+          const nextX = startXRef.current + (gestureState.dx - startDragXRef.current);
+          const clampedX = Math.max(0, Math.min(closedOffset, nextX));
+          translateXValueRef.current = clampedX;
+          translateXAnim.setValue(clampedX);
+          overlayOpenRef.current = clampedX < closedOffset - 1;
+        },
+        onPanResponderRelease: (_evt, gestureState) => {
+          if (!panActiveRef.current) return;
+          const closedOffset = actionsWidthRef.current;
+          const velocityPxPerSec = gestureState.vx * 1000;
+          let shouldOpen = false;
+          if (velocityPxPerSec > TRADE_ROW_SWIPE_CLOSE_VELOCITY_X) {
+            shouldOpen = false;
+          } else if (
+            velocityPxPerSec < TRADE_ROW_SWIPE_OPEN_VELOCITY_X ||
+            translateXValueRef.current < closedOffset / 2
+          ) {
+            shouldOpen = true;
+          }
+          settleSwipeRef.current(shouldOpen);
+        },
+        onPanResponderTerminate: () => {
+          if (!panActiveRef.current) return;
+          settleSwipeRef.current(translateXValueRef.current < actionsWidthRef.current / 2);
+        },
+        onPanResponderTerminationRequest: () => false,
+      }),
+    [translateXAnim],
+  );
+
+  const legacyOverlayStyle = useMemo(
+    () => ({
+      width: actionsWidth,
+      transform: [{ translateX: translateXAnim }],
+    }),
+    [actionsWidth, translateXAnim],
+  );
+
+  const liveQuoteRef = useRef<Partial<QuoteItem> | undefined>(undefined);
+  const liveQuote = liveQuoteRef.current ?? getLatestLiveSymbolQuote(item.symbol);
+
+  const toggleExpand = () => {
+    const moved = Boolean(rowTouchStartRef.current?.moved);
+    rowTouchStartRef.current = null;
+    if (
+      moved ||
+      swipeActiveRef.current ||
+      Date.now() - lastSwipeInteractionAtRef.current < TRADE_ROW_SWIPE_PRESS_SUPPRESS_MS
+    ) {
+      return;
+    }
+    if (overlayOpenRef.current || overlayAnimatingRef.current) {
+      closeOverlay();
+      return;
+    }
+    const nextExpanded = !expanded;
+    setExpanded(nextExpanded);
+    onExpandChange?.(item, nextExpanded);
+  };
+
+  const detailColor = T.textSub;
+  const detailLabelColor = T.textMuted;
+  const dividerColor = isDark ? T.borderSubtle : T.border;
+  const tradingLogin = resolveTradingLoginString();
+
+  const openPositionAction = (destination: 'close' | 'modify') => {
+    if (requestOrrnnDemoTradeAuth({
+      kind: 'position-action',
+      symbol: item.symbol,
+      action: destination,
+    })) {
+      return;
+    }
+    primePositionSnapshot(item);
+    showTradePositionAction(destination, item.id);
+  };
+
+  const navigateToModifyPosition = () => {
+    if (isExistingPositionModifyBackendLocked()) {
+      Alert.alert(SLTP_COMING_SOON_TITLE, getActiveSltpUnavailableMessage());
+      return;
+    }
+    openPositionAction('modify');
+  };
+
+  const handleCardPress = () => {
+    if (overlayOpenRef.current || overlayAnimatingRef.current) {
+      rowTouchStartRef.current = null;
+      lastCardTapAtRef.current = 0;
+      closeOverlay();
+      return;
+    }
+    const moved = Boolean(rowTouchStartRef.current?.moved);
+    const now = Date.now();
+    if (
+      !moved &&
+      !swipeActiveRef.current &&
+      now - lastSwipeInteractionAtRef.current >= TRADE_ROW_SWIPE_PRESS_SUPPRESS_MS &&
+      lastCardTapAtRef.current > 0 &&
+      now - lastCardTapAtRef.current <= 320
+    ) {
+      lastCardTapAtRef.current = 0;
+      navigateToModifyPosition();
+      return;
+    }
+    lastCardTapAtRef.current = now;
+    toggleExpand();
+  };
+
+  const navigateToOrderTicket = () => {
+    if (requestOrrnnDemoTradeAuth({
+      kind: 'order-ticket',
+      symbol: item.symbol,
+      origin: 'trade',
+    })) {
+      return;
+    }
+    safeRouterNavigate(router, { pathname: '/trade/order-ticket', params: { symbol: item.symbol, origin: 'trade' } });
+    prefetchOrderTicketData(tradingLogin, item.symbol);
+  };
+
+  const overlayActionCtxRef = useRef({
+    runOverlayAction,
+    item,
+    liveQuote,
+    tradingLogin,
+    navigateToModifyPosition,
+    navigateToOrderTicket,
+    setChartSymbol,
+    onBulkPress,
+    onCloseSellPress,
+  });
+  overlayActionCtxRef.current = {
+    runOverlayAction,
+    item,
+    liveQuote,
+    tradingLogin,
+    navigateToModifyPosition,
+    navigateToOrderTicket,
+    setChartSymbol,
+    onBulkPress,
+    onCloseSellPress,
+  };
+
+  const handleOverlayClose = useCallback(() => {
+    const ctx = overlayActionCtxRef.current;
+    ctx.runOverlayAction(() => closePositionImmediately(ctx.item, {
+      quote: ctx.liveQuote,
+      resolvedLogin: ctx.tradingLogin,
+    }));
+  }, []);
+
+  const handleOverlayModify = useCallback(() => {
+    const ctx = overlayActionCtxRef.current;
+    ctx.runOverlayAction(ctx.navigateToModifyPosition);
+  }, []);
+
+  const handleOverlayOrderTicket = useCallback(() => {
+    const ctx = overlayActionCtxRef.current;
+    ctx.runOverlayAction(ctx.navigateToOrderTicket);
+  }, []);
+
+  const handleOverlayOpenChart = useCallback(() => {
+    const ctx = overlayActionCtxRef.current;
+    ctx.runOverlayAction(() => {
+      ctx.setChartSymbol(ctx.item.symbol);
+      safeRouterPush(router, '/(tabs)/chart');
+    });
+  }, [router]);
+
+  const handleOverlayBulk = useCallback(() => {
+    const ctx = overlayActionCtxRef.current;
+    if (ctx.onBulkPress) {
+      ctx.runOverlayAction(ctx.onBulkPress);
+    }
+  }, []);
+
+  const handleOverlayCloseSell = useCallback(() => {
+    const ctx = overlayActionCtxRef.current;
+    if (ctx.onCloseSellPress) {
+      ctx.runOverlayAction(ctx.onCloseSellPress);
+    }
+  }, []);
+
+  return (
+      <View
+        collapsable={false}
+        onLayout={handleRowLayout}
+        {...legacyPanResponder.panHandlers}
+        style={[
+          styles.row,
+          {
+            backgroundColor: isDark ? '#1E1E1E' : T.glass2,
+            borderColor: T.border,
+            borderLeftColor: T.border,
+          },
+          !isDark && styles.shadowLight,
+          isDark && styles.shadowDark,
+          selected && { backgroundColor: T.glass1, borderColor: T.border },
+          plain && styles.rowPlain,
+        ]}
+      >
+        <Pressable
+          unstable_pressDelay={0}
+          onTouchStart={(event) => {
+            const touch = event.nativeEvent;
+            rowTouchStartRef.current = {
+              x: touch.pageX ?? 0,
+              y: touch.pageY ?? 0,
+              moved: false,
+            };
+          }}
+          onTouchMove={(event) => {
+            const start = rowTouchStartRef.current;
+            if (!start || start.moved) return;
+            const touch = event.nativeEvent;
+            const dx = Math.abs((touch.pageX ?? 0) - start.x);
+            const dy = Math.abs((touch.pageY ?? 0) - start.y);
+            if (dx > 6 || dy > 6) {
+              start.moved = true;
+            }
+          }}
+          onTouchCancel={() => {
+            if (rowTouchStartRef.current) {
+              rowTouchStartRef.current.moved = true;
+            }
+          }}
+          onPress={handleCardPress}
+          onLongPress={() => {
+            if (
+              rowTouchStartRef.current?.moved ||
+              swipeActiveRef.current ||
+              overlayOpenRef.current ||
+              Date.now() - lastSwipeInteractionAtRef.current < TRADE_ROW_SWIPE_PRESS_SUPPRESS_MS
+            ) {
+              return;
+            }
+            onLongPress(item);
+          }}
+          delayLongPress={400}
+          style={styles.body}
+        >
+          <TradePositionRowLiveHeader
+            item={item}
+            active={active}
+            plain={plain}
+            pnlCurrency={pnlCurrency}
+            T={T}
+            isBuy={isBuy}
+            liveQuoteRef={liveQuoteRef}
+            overlayActionCtxRef={overlayActionCtxRef}
+          />
+          {(!!item.sl || !!item.tp) && (
+            <View style={styles.slTpRow}>
+              {!!item.sl && (
+                <FastPressable onPress={navigateToModifyPosition} hitSlop={6} style={styles.slTpBadge}>
+                  <Text maxFontSizeMultiplier={1.35} style={[styles.slTpText, plain && styles.slTpTextPlain, { color: T.accent }]}>SL {formatBackendPrice(item.sl)}</Text>
+                </FastPressable>
+              )}
+              {!!item.tp && (
+                <FastPressable onPress={navigateToModifyPosition} hitSlop={6} style={styles.slTpBadge}>
+                  <Text maxFontSizeMultiplier={1.35} style={[styles.slTpText, plain && styles.slTpTextPlain, { color: '#388E3C' }]}>TP {formatBackendPrice(item.tp)}</Text>
+                </FastPressable>
+              )}
+            </View>
+          )}
+        </Pressable>
+
+        {expanded && (
+          <View style={[styles.expandedSection, plain && styles.expandedSectionPlain, { borderTopColor: dividerColor }]}>
+            <View style={styles.detailGrid}>
+              <View style={styles.detailPairCell}>
+                <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>OPEN</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.25} style={[styles.detailValue, plain && styles.detailValuePlain, { color: detailColor }]}>
+                  {formatBackendPrice(item.openPrice)}
+                </Text>
+              </View>
+              <View style={[styles.detailColDivider, { backgroundColor: dividerColor }]} />
+              <View style={styles.detailPairCell}>
+                <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Ticket</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.25} style={[styles.detailValue, plain && styles.detailValuePlain, { color: detailColor }]}>
+                  #{item.id}
+                </Text>
+              </View>
+            </View>
+            <View style={[styles.detailGrid, styles.detailGridLast]}>
+              <View style={styles.detailPairCell}>
+                <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Swap</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.25} style={[styles.detailValue, plain && styles.detailValuePlain, { color: (Number.isFinite(item.swap) ? item.swap : 0) !== 0 ? T.trading.loss : detailColor }]}>
+                  {Number.isFinite(item.swap) ? item.swap.toFixed(2) : '0.00'}
+                </Text>
+              </View>
+              <View style={[styles.detailColDivider, { backgroundColor: dividerColor }]} />
+              <View style={styles.detailPairCell}>
+                <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Commission</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.25} style={[styles.detailValue, plain && styles.detailValuePlain, { color: (item.commission ?? 0) !== 0 ? T.trading.loss : detailColor }]}>
+                  {(Number.isFinite(item.commission) ? (item.commission ?? 0) : 0).toFixed(2)}
+                </Text>
+              </View>
+            </View>
+          </View>
+        )}
+
+        {active && overlayMounted ? (
+          <View
+            collapsable={false}
+            removeClippedSubviews={false}
+            style={[StyleSheet.absoluteFill, { overflow: 'hidden', borderRadius: plain ? 0 : 16 }]}
+            pointerEvents="box-none"
+          >
+            <OverlayActions
+              T={T}
+              isDark={isDark}
+              dividerColor={dividerColor}
+              overlayActionLocked={overlayActionLocked}
+              overlayStyle={legacyOverlayStyle}
+              onClose={handleOverlayClose}
+              onModify={handleOverlayModify}
+              onOrderTicket={handleOverlayOrderTicket}
+              onOpenChart={handleOverlayOpenChart}
+              onBulk={onBulkPress ? handleOverlayBulk : undefined}
+              onCloseSell={onCloseSellPress ? handleOverlayCloseSell : undefined}
+              closeSellDisabled={closeSellDisabled}
+              useRnAnimated
+            />
+          </View>
+        ) : null}
+      </View>
+  );
+}
+
+function TradePositionRowPlatformDispatch(props: TradePositionRowProps) {
+  if (Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe()) {
+    return <TradePositionRowLegacyAndroid {...props} />;
+  }
+  return <TradePositionRowComponent {...props} />;
+}
+
 // Memoized export that skips re-rendering the row unless its position object, active state, currency, or callbacks change.
-export const TradePositionRow = memo(TradePositionRowComponent, (prev, next) => (
+export const TradePositionRow = memo(TradePositionRowPlatformDispatch, (prev, next) => (
   prev.item === next.item &&
   prev.pnlCurrency === next.pnlCurrency &&
   prev.selected === next.selected &&

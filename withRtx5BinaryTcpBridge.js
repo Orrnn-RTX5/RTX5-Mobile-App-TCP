@@ -1143,6 +1143,13 @@ function withBridgeMainApplicationLauncher(config) {
     val bridgeDataDir = filesDir.absolutePath
     rtx5LifecycleExecutor.execute {
       try {
+        // Prevent Go's 10ms SIGURG async preemption signals from colliding with Android ART
+        // libsigchain / sentry-native signal stacks inside c-shared librtx5tcp.so
+        // (RTX5-MOBILE-E SIGSEGV & RTX5-MOBILE-13 SIGABRT). Must run before dlopen().
+        try {
+          android.system.Os.setenv("GODEBUG", "asyncpreemptoff=1", false)
+        } catch (_: Throwable) {
+        }
         System.loadLibrary("rtx5tcp")
         try {
           nativeStartRtx5Bridge(bridgeDataDir)
@@ -1454,6 +1461,15 @@ function withBridgeMainActivityWebViewLifecycle(config) {
       // over the resume-populated cache (empty on a cold launch that is
       // backgrounded before resume finished, which is then a no-op).
       setCachedWebViewsPaused(true)
+      // Clear any focused EditText in O(1) so Android's ImeFocusController does not
+      // fire synchronous IInputMethodManager.startInputOrWindowGainedFocus Binder IPC
+      // during background window-focus transitions (RTX5-MOBILE-38).
+      try {
+        val focused = currentFocus
+        if (focused is android.widget.EditText) {
+          focused.clearFocus()
+        }
+      } catch (_: Throwable) {}
     }
   }
 
@@ -1664,6 +1680,23 @@ function withIosBinaryTcpBridge(config) {
         '  }',
         '}',
         '',
+        '// Synchronously pause Sentry iOS AppHang tracking on the native main thread BEFORE',
+        '// iOS suspends the process so Low Power Mode never freezes JS before pause arrives',
+        '// (`RTX5-MOBILE-3` 1262s & `RTX5-MOBILE-R` 60s suspended-span false positives).',
+        'static void rtx5PauseSentryAppHangTracking(void) {',
+        '  SEL pauseSel = NSSelectorFromString(@"pauseAppHangTracking");',
+        '  Class sentryCls = NSClassFromString(@"SentrySDK");',
+        '  if (!sentryCls) {',
+        '    sentryCls = NSClassFromString(@"_TtC6Sentry9SentrySDK");',
+        '  }',
+        '  if (sentryCls && [sentryCls respondsToSelector:pauseSel]) {',
+        '#pragma clang diagnostic push',
+        '#pragma clang diagnostic ignored "-Warc-performSelector-leaks"',
+        '    [sentryCls performSelector:pauseSel];',
+        '#pragma clang diagnostic pop',
+        '  }',
+        '}',
+        '',
         'static void rtx5ReassertSigpipeOnMainIfNeeded(void) {',
         '  rtx5IgnoreSigpipe();',
         '  if (![NSThread isMainThread]) {',
@@ -1763,8 +1796,9 @@ function withIosBinaryTcpBridge(config) {
         '                      object:nil',
         '                       queue:nil',
         '                  usingBlock:^(__unused NSNotification *note) {',
-        '    // Re-assert SIG_IGN after deferred Frame-0 SDK init (e.g. SentryCrash) before',
-        '    // any inactive->background socket teardown runs (`RTX5-MOBILE-3` / `RTX5-MOBILE-6`).',
+        '    // Re-assert SIG_IGN and pause Sentry AppHang tracking synchronously on native main',
+        '    // before iOS suspends the process (`RTX5-MOBILE-3` / `RTX5-MOBILE-6` / `RTX5-MOBILE-R`).',
+        '    rtx5PauseSentryAppHangTracking();',
         '    signal(SIGPIPE, SIG_IGN);',
         '    rtx5IgnoreSigpipe();',
         '  }];',
@@ -1772,6 +1806,7 @@ function withIosBinaryTcpBridge(config) {
         '                      object:nil',
         '                       queue:nil',
         '                  usingBlock:^(__unused NSNotification *note) {',
+        '    rtx5PauseSentryAppHangTracking();',
         '    [self handleBackgroundSuspend];',
         '  }];',
         '  [center addObserverForName:UIApplicationWillEnterForegroundNotification',
@@ -1784,6 +1819,7 @@ function withIosBinaryTcpBridge(config) {
         '                      object:nil',
         '                       queue:nil',
         '                  usingBlock:^(__unused NSNotification *note) {',
+        '    rtx5PauseSentryAppHangTracking();',
         '    [self handleMemoryWarning];',
         '  }];',
         '  // Scene-based foreground & background transitions (RTX5-MOBILE-N): re-assert SIG_IGN',
@@ -1794,6 +1830,7 @@ function withIosBinaryTcpBridge(config) {
         '                        object:nil',
         '                         queue:nil',
         '                    usingBlock:^(__unused NSNotification *note) {',
+        '      rtx5PauseSentryAppHangTracking();',
         '      signal(SIGPIPE, SIG_IGN);',
         '      rtx5IgnoreSigpipe();',
         '    }];',
@@ -1801,6 +1838,7 @@ function withIosBinaryTcpBridge(config) {
         '                        object:nil',
         '                         queue:nil',
         '                    usingBlock:^(__unused NSNotification *note) {',
+        '      rtx5PauseSentryAppHangTracking();',
         '      [self handleBackgroundSuspend];',
         '    }];',
         '    [center addObserverForName:UISceneWillEnterForegroundNotification',

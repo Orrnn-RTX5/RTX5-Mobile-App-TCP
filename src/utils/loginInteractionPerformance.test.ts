@@ -223,7 +223,7 @@ test('login broker id can be selected from the broker directory dropdown', () =>
   assert.match(source, /!isBrokerServerUrlForApiBase\(exactServerUrl, resolution\.endpoints\.apiBase\)/);
   assert.match(source, /serverUrl: exactServerUrl/);
   assert.match(source, /endpoints: resolution\.endpoints/);
-  assert.match(source, /const resolveBrokerSelectionError = useCallback\(\(candidateBrokerId: string, candidateServerUrl = ''\) => \{/);
+  assert.match(source, /const resolveBrokerSelectionError = useCallback\(\(candidateBrokerId: string, _?candidateServerUrl = ''\) => \{/);
   assert.match(source, /const matchedBrokerOption = brokerOptions\.find\(\(option\) => option\.key === candidateKey\)/);
   assert.match(source, /Unable to reach the broker directory\. Check this device\\'s internet connection and retry\./);
   assert.match(source, /No available brokers were returned\. Retry the broker list before login\./);

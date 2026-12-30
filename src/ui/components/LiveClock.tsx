@@ -10,7 +10,7 @@
 // =============================================================================
 
 // Import React and `useState` / `useEffect` hooks to drive the 1-second clock tick.
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 
 // Import React Native `StyleSheet`, `Text` primitive, and its style type.
 import { StyleSheet, Text, TextStyle } from 'react-native';

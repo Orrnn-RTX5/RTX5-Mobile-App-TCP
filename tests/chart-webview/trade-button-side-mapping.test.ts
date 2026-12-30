@@ -468,7 +468,6 @@ test('web chart trade buttons keep labels, prices, and payload side aligned', ()
 test('chart trade rows are remounted by symbol so first trade after symbol switch uses fresh responders', () => {
   const chartSource = readSource('src/features/chart/ChartScreen.native.tsx');
   const featureSource = readSource('src/features/chart/components/ChartTradeFeature.tsx');
-  const buttonSource = readSource('src/features/chart/components/ChartTradeButtonsFeature.tsx');
   const handlerSource = readSource('src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts');
   const sharedLockSource = readSource('src/features/chart/components/ChartTradeButtonsFeature/sharedLock.ts');
 

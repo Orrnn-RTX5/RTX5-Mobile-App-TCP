@@ -113,11 +113,11 @@ test('the account and symbol scope is everything before the timeframe', () => {
   assert.equal(scope(undefined), '');
 });
 
-test('a timeframe-only clear keeps price lines and the live price, and drops bar-time marks and drawings', () => {
+test('a timeframe-only clear keeps price lines, live price, and cross-TF drawings while dropping bar-time marks', () => {
   const body = extractFunctionBody(source, 'clearChartTimeframePresentationForActivation');
 
-  // Positions, orders and the live Bid line are never touched here.
-  assert.doesNotMatch(body, /lastLivePrice|lastBidPrice|lastAskPrice|clearMarketPriceLineRefs\(|clearOverlayPriceLines\(|marketPriceLinesVisible/);
+  // Positions, orders, the live Bid line, and persisted cross-TF drawings are preserved here.
+  assert.doesNotMatch(body, /lastLivePrice|lastBidPrice|lastAskPrice|clearMarketPriceLineRefs\(|clearOverlayPriceLines\(|marketPriceLinesVisible|setSerializedDrawings\(\[\]\)/);
   const run = new Function('state', `
     var volumeSeries = null;
     var frozenCandleCountdownRemainingSeconds = 42;
@@ -125,7 +125,12 @@ test('a timeframe-only clear keeps price lines and the live price, and drops bar
     var pendingVerticalOverlayApply = true;
     var verticalGestureDomWorkPending = true;
     var _overlayPayload = state.payload;
-    var window = { _drawingManager: { setSerializedDrawings: function (drawings) { state.drawings = drawings; } } };
+    var window = {
+      _drawingManager: {
+        setSerializedDrawings: function (drawings) { state.drawings = drawings; },
+        _stopAllTools: function () { state.toolsStopped = true; }
+      }
+    };
     function clearOverlayMarkers() { state.markersCleared = true; }
     (function () {${body}})();
     state.payload = _overlayPayload;
@@ -137,12 +142,13 @@ test('a timeframe-only clear keeps price lines and the live price, and drops bar
   const priceLines = [{ id: 'open-1', price: 3951 }, { id: 'level-1', price: 3956 }];
   const result = run({
     payload: { priceLines, markers: [{ time: 60 }], tradeHistorySegments: [{ id: 'deal-1' }] },
-    drawings: ['old drawing'],
+    drawings: ['existing cross-tf drawing'],
   });
 
   assert.deepEqual(result.payload, { priceLines, markers: [], tradeHistorySegments: [] });
   assert.equal(result.markersCleared, true);
-  assert.deepEqual(result.drawings, []);
+  assert.deepEqual(result.drawings, ['existing cross-tf drawing']);
+  assert.equal(result.toolsStopped, true);
   assert.equal(result.countdown, null);
   assert.deepEqual(result.pending, [false, false, false]);
 

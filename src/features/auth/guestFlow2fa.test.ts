@@ -173,6 +173,18 @@ function mountGuestHostFor2fa(authenticateImpl: (ctx: any, op: string, body: str
     '../../domain/marketSymbols': { extractMarketSymbols: () => [] },
     '../../domain/symbols': { normalizeSymbol: (s: string) => s },
     './DemoAccountScreen': { DemoAccountScreen: 'DemoAccountScreen' },
+    './InvestorReadOnlyLoginModal': {
+      InvestorReadOnlyLoginModal: 'InvestorReadOnlyLoginModal',
+      useInvestorReadOnlyLoginConfirm: () => ({
+        prompt: null,
+        isOpen: false,
+        confirm: async () => 'confirm',
+        cancel: () => undefined,
+        handleDismiss: () => undefined,
+        handleUseMasterPassword: () => undefined,
+        handleConfirmReadOnly: () => undefined,
+      }),
+    },
     './demoAccountLaunchCoverController': { releaseDemoAccountLaunchCoverAfterPresented() {} },
     './loginAccountLaunchCoverController': { releaseLoginAccountLaunchCoverAfterPresented() {} },
     './loginBrokerPresentation': { resolveLoginBrokerPresentation },

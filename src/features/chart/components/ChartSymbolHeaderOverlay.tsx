@@ -99,63 +99,67 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
         : null;
 
   return (
-    // The whole header is one button. It can only be tapped when a tap callback is given.
-    <Pressable
+    // Outer container passes through touches in empty horizontal space so only the
+    // compact symbol dropdown row opens the symbol picker (never the wide OHLC row).
+    <View
       style={[styles.root, compact && styles.rootCompact]}
-      onPress={onSymbolPress}
-      disabled={!onSymbolPress}
-      accessibilityRole={onSymbolPress ? 'button' : undefined}
-      accessible
-
-      // Text read aloud by screen readers: the symbol and the four prices, or "No market data".
-      accessibilityLabel={`${displaySymbol}. ${showOHLC && candle ? `${t('Open')} ${formatValue(candle.open)}, ${t('High')} ${formatValue(candle.high)}, ${t('Low')} ${formatValue(candle.low)}, ${t('Close')} ${formatValue(candle.close)}.` : t('No market data')}`}
-      accessibilityHint={onSymbolPress ? t('Select symbol') : undefined}
+      pointerEvents="box-none"
       testID={testID}
-
-      // React on the first touch, with a slightly larger touch area.
-      activateOnPressIn
-      hitSlop={8}
     >
       {/* Symbol part, only when the user turned the ticker on. */}
       {showTicker ? (
-        <View collapsable={false} style={styles.symbolTapTarget} testID={`${testID}-symbol`}>
-          {/* First line: symbol name, a small down arrow (only when tappable) and the category
-              badge. */}
-          <View collapsable={false} style={styles.symbolRow}>
-            <Text
-              style={[styles.symbolText, compact && styles.symbolTextCompact, { color: neutralColor }]}
-              numberOfLines={1}
-              ellipsizeMode="tail"
-              maxFontSizeMultiplier={1.2}
-            >
-              {displaySymbol}
-            </Text>
-            {onSymbolPress ? <Ionicons name="chevron-down" size={10} color={neutralColor} style={{ flexShrink: 0 }} /> : null}
+        <View collapsable={false} pointerEvents="box-none" style={styles.symbolTapTarget}>
+          {/* Only the first line (symbol name, dropdown chevron, category badge) owns the tap target. */}
+          <Pressable
+            style={styles.symbolTapTarget}
+            onPress={onSymbolPress}
+            disabled={!onSymbolPress}
+            accessibilityRole={onSymbolPress ? 'button' : undefined}
+            accessible
+            accessibilityLabel={`${displaySymbol}. ${showOHLC && candle ? `${t('Open')} ${formatValue(candle.open)}, ${t('High')} ${formatValue(candle.high)}, ${t('Low')} ${formatValue(candle.low)}, ${t('Close')} ${formatValue(candle.close)}.` : t('No market data')}`}
+            accessibilityHint={onSymbolPress ? t('Select symbol') : undefined}
+            testID={`${testID}-symbol`}
+            activateOnPressIn
+            hitSlop={8}
+          >
+            <View collapsable={false} style={styles.symbolRow}>
+              <Text
+                style={[styles.symbolText, compact && styles.symbolTextCompact, { color: neutralColor }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                maxFontSizeMultiplier={1.2}
+              >
+                {displaySymbol}
+              </Text>
+              {onSymbolPress ? <Ionicons name="chevron-down" size={10} color={neutralColor} style={{ flexShrink: 0 }} /> : null}
 
-            {/* Category badge (for example "Forex"), hidden in compact mode or when the category is
-                unknown. */}
-            {!compact && category ? (
-              <View style={[styles.categoryBadge, { borderColor }]}>
-                <Text style={[styles.categoryText, { color: mutedColor }]} numberOfLines={1}>
-                  {category}
-                </Text>
-              </View>
-            ) : null}
-          </View>
+              {/* Category badge (for example "Forex"), hidden in compact mode or when the category is
+                  unknown. */}
+              {!compact && category ? (
+                <View style={[styles.categoryBadge, { borderColor }]}>
+                  <Text style={[styles.categoryText, { color: mutedColor }]} numberOfLines={1}>
+                    {category}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          </Pressable>
 
-          {/* Second line: the full name of the symbol, hidden in compact mode. */}
+          {/* Second line: the full name of the symbol, non-interactive so long names never widen the dropdown hitbox. */}
           {!compact ? (
-            <Text style={[styles.fullNameText, { color: mutedColor }]} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.2}>
-              {fullName}
-            </Text>
+            <View pointerEvents="none">
+              <Text style={[styles.fullNameText, { color: mutedColor }]} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.2}>
+                {fullName}
+              </Text>
+            </View>
           ) : null}
         </View>
       ) : null}
 
       {/* O / H / L / C row. Hidden in compact mode or when the user turned OHLC off. Always stays
-          on a single line so Close (C:) never drops onto a second line. */}
+          on a single line and non-interactive so it never widens the symbol dropdown tap area. */}
       {showOHLC && !compact ? (
-        <View style={[styles.ohlcRow, ohlcFittedTextStyle && { columnGap: 3 }]} testID={`${testID}-ohlc`}>
+        <View pointerEvents="none" style={[styles.ohlcRow, ohlcFittedTextStyle && { columnGap: 3 }]} testID={`${testID}-ohlc`}>
           {ohlcItems.map((item) => (
             <View key={item.label} style={styles.ohlcPair}>
               <Text numberOfLines={1} maxFontSizeMultiplier={1.05} style={[styles.ohlcLabel, ohlcFittedTextStyle]}>
@@ -168,7 +172,7 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
           ))}
         </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 });
 

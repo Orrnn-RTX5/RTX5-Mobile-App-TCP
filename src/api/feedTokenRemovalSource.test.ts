@@ -67,16 +67,19 @@ test('directory and platform API point at local TCP bridge 127.0.0.1:18404 and s
   assert.equal(appConfig.match(/'http:\/\/127\.0\.0\.1:18404\/api\/v2'/g)?.length, 2);
 });
 
-// Verify that `getQuoteWebSocketUrl` in `src/api/brokerApi.ts` returns `capture.session.feedWsBase` with no token/env lookup
-test('the quote feed URL is the plain feedWsBase: no token, no env lookup', () => {
+// Verify that `getQuoteWebSocketUrl` in `src/api/brokerApi.ts` uses `capture.session.feedWsBase`
+// with the active account JWT (for per-group LP feed overrides on `/ws/feed`) and zero legacy feed-token / env lookup
+test('the quote feed URL uses feedWsBase with account JWT only: no legacy feed token, no env lookup', () => {
   const brokerApi = source('src/api/brokerApi.ts');
   const quoteUrlBody = brokerApi.slice(
     brokerApi.indexOf('async getQuoteWebSocketUrl()'),
     brokerApi.indexOf('private async executeRequest('),
   );
 
-  assert.match(quoteUrlBody, /return capture\.session\.feedWsBase;/);
-  assert.doesNotMatch(quoteUrlBody, /token|feedAuth|process\.env/i);
+  assert.match(quoteUrlBody, /capture\.session\.feedWsBase/);
+  assert.match(quoteUrlBody, /getValidAccessTokenForCapture/);
+  assert.match(quoteUrlBody, /appendQueryCredential\(session\.feedWsBase,\s*\[\['token',\s*lease\.accessToken\]\]\)/);
+  assert.doesNotMatch(quoteUrlBody, /feed_token|feedToken|feedAuth|process\.env/i);
 });
 
 // Regex matching prohibited legacy feed-token identifiers

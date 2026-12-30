@@ -34,7 +34,6 @@ import {
 
 export const DEPTH_DEFAULT_LEVELS = 10;
 export const DEPTH_UNAVAILABLE_501_MESSAGE = 'Depth unavailable (501)';
-export const FRAME_BINARY_DEPTH_BATCH = 0x24;
 export const DEPTH_WS_HEARTBEAT_INTERVAL_MS = 20_000;
 export const DEPTH_WS_SILENCE_TIMEOUT_MS = 45_000;
 export const DEPTH_ANDROID_RESUME_STAGGER_MS = 240;
@@ -565,9 +564,6 @@ export function suspendAllDepthSockets(): void {
     }
   }
 }
-
-/** Alias kept for callers that describe this as closing every depth socket. */
-export const closeAllDepthSockets = suspendAllDepthSockets;
 
 /**
  * Reopens depth sockets that `suspendAllDepthSockets()` closed, when the OTA

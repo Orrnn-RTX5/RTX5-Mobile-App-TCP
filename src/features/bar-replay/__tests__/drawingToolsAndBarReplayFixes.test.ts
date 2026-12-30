@@ -69,9 +69,9 @@ test('Drawing tools registry exposes all 27 selectable tools and 14 commands, an
   assert.doesNotMatch(htmlSrc, /window\._drawingManager\.setLocked\b/);
   assert.doesNotMatch(htmlSrc, /window\._drawingManager\.setHidden\b/);
 
-  // D3 & D5: ChartScreen preserves other-timeframe drawings and isolates chartHideAll from unrelated controls.
+  // D3 & D5: ChartScreen deduplicates cross-timeframe symbol drawings cleanly and isolates chartHideAll from unrelated controls.
   const chartSrc = readSource('src/features/chart/ChartScreen.native.tsx');
-  assert.match(chartSrc, /preservedOtherTimeframes/);
+  assert.match(chartSrc, /deduplicatedCrossTimeframeDrawings/);
   assert.match(chartSrc, /lastBridgedChartHideAllRef/);
 });
 

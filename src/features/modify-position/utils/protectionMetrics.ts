@@ -8,7 +8,10 @@ import {
   priceToPoints,
   roundLevelOutwardToTick,
 } from './protectionMath';
-import { inferSymbolContractSize } from '../../../utils/currencyConversion';
+import {
+  inferSymbolContractSize,
+  resolvePositionPriceToAccountPnlFactor,
+} from '../../../utils/currencyConversion';
 
 // Quick preset distances offered in the sheet, measured in pips.
 export const PROTECTION_PRESET_PIPS = [10, 25, 50, 100] as const;
@@ -86,6 +89,7 @@ export function computeProtectionImpact(params: {
   tickValue?: number | null;
   contractSize?: number | null;
   symbol?: string;
+  accountCurrency?: string | null;
 }): ProtectionImpactMetrics | null {
   const {
     side,
@@ -98,6 +102,7 @@ export function computeProtectionImpact(params: {
     tickValue,
     contractSize,
     symbol,
+    accountCurrency,
   } = params;
   if (!(targetPrice > 0) || !(refPrice > 0)) {
     return null;
@@ -122,6 +127,20 @@ export function computeProtectionImpact(params: {
     const quoteAmount = signedDiff * effectiveContractSize * volume;
     const isJpyQuoted = symbol?.toUpperCase().endsWith('JPY') && refPrice > 0;
     estAmount = isJpyQuoted ? quoteAmount / refPrice : quoteAmount;
+  } else if (symbol && volume > 0 && Boolean(accountCurrency)) {
+    // Fallback for pending orders / symbols whose quote hasn't delivered tickValue
+    // or contractSize yet: resolve converted account-currency P&L factor so pending
+    // SL/TP previews still show USD impact instead of falling back to pips-only.
+    const resolved = resolvePositionPriceToAccountPnlFactor({
+      symbol,
+      volume,
+      accountCurrency,
+      entryPrice: anchor,
+      targetPrice,
+    });
+    if (resolved && resolved.converted && Number.isFinite(resolved.factor) && resolved.factor > 0) {
+      estAmount = signedDiff * resolved.factor;
+    }
   }
   const estSign: '+' | '-' | '' = estAmount === null
     ? ''

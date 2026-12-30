@@ -17,7 +17,7 @@ import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, TABULAR_NUMS } from '../../ui/t
 const CARD_CURVE = Platform?.OS === 'ios' ? ({ borderCurve: 'continuous' } as const) : {};
 
 // Builds theme-colored styles for the Bug Report composer, attachments, diagnostics, and receipt.
-export const makeBugReportStyles = (dark: boolean) => {
+const buildBugReportStyles = (dark: boolean) => {
   const c = {
     bg: dark ? '#121212' : '#F2F4F8',
     surface: dark ? '#1B1C1F' : '#FFFFFF',
@@ -833,4 +833,22 @@ export const makeBugReportStyles = (dark: boolean) => {
       fontWeight: FONT_WEIGHT.semibold,
     },
   });
+};
+
+// Lazily cached Light and Dark StyleSheets so cold startup allocates zero BugReport
+// styles and subsequent BugReport opens avoid rebuilding 800+ style rules on Frame 0.
+let cachedDarkBugReportStyles: ReturnType<typeof buildBugReportStyles> | null = null;
+let cachedLightBugReportStyles: ReturnType<typeof buildBugReportStyles> | null = null;
+
+export const makeBugReportStyles = (dark: boolean) => {
+  if (dark) {
+    if (!cachedDarkBugReportStyles) {
+      cachedDarkBugReportStyles = buildBugReportStyles(true);
+    }
+    return cachedDarkBugReportStyles;
+  }
+  if (!cachedLightBugReportStyles) {
+    cachedLightBugReportStyles = buildBugReportStyles(false);
+  }
+  return cachedLightBugReportStyles;
 };

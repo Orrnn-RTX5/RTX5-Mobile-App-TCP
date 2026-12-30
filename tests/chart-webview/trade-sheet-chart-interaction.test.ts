@@ -959,13 +959,13 @@ test('toolbar SL/TP exposes pending previews independently and preserves inactiv
     'direct SL/TP mode must expose Market Execution even when quick-trading display was previously hidden',
   );
 
-  const slTpButtonIdx = source.indexOf("accessibilityLabel={chartSlTpBackendLocked ? 'SL/TP locked' : 'SL/TP'}");
-  assert.notEqual(slTpButtonIdx, -1, 'SL/TP toolbar button must exist');
-  const slTpButtonSnippet = source.slice(slTpButtonIdx, slTpButtonIdx + 1200);
+  const pendingTradeButtonIdx = source.indexOf('testID="chart-pending-order-toggle"');
+  assert.notEqual(pendingTradeButtonIdx, -1, 'Unified Pending Order (+) toolbar button must exist');
+  const pendingTradeButtonSnippet = source.slice(pendingTradeButtonIdx, pendingTradeButtonIdx + 1200);
   assertSourceContains(
-    slTpButtonSnippet,
-    /accessibilityLabel=\{chartSlTpBackendLocked \? 'SL\/TP locked' : 'SL\/TP'\}[\s\S]*?disabled: chartSlTpBackendLocked[\s\S]*?selected: showChartTradeSheet[\s\S]*?disabled=\{chartSlTpBackendLocked\}[\s\S]*?styles\.toolbarTradeButtonLocked[\s\S]*?onPress=\{\(\) => routeChartWindowToolbarAction\('sltp'\)\}[\s\S]*?<Ionicons name="lock-closed" size=\{10\}/,
-    'SL/TP toolbar must visibly lock and disable interaction while the backend is unavailable',
+    pendingTradeButtonSnippet,
+    /accessibilityLabel=\{chartPendingToolbarBackendLocked \? t\('Pending Order locked'\) : t\('Pending Order'\)\}[\s\S]*?disabled: chartPendingToolbarBackendLocked[\s\S]*?selected: showChartTradeSheet[\s\S]*?disabled=\{chartPendingToolbarBackendLocked\}[\s\S]*?styles\.toolbarTradeButtonLocked[\s\S]*?onPress=\{\(\) => routeChartWindowToolbarAction\('pending'\)\}[\s\S]*?<Ionicons name="lock-closed" size=\{10\}/,
+    'Unified Pending Order (+) toolbar button must visibly lock and disable interaction while the backend is unavailable',
   );
 
   assertSourceContains(
@@ -1444,14 +1444,19 @@ test('chart SL/TP toolbar icon renders the split red/green stop-loss and take-pr
     'ChartToolbarIcons must render the refined SL/TP order-levels vector icon and the One-Click Trading toolbar icon',
   );
 
-  const toolbarStart = source.indexOf('const renderCompactHeaderToolbar = () => (');
+  const toolbarStart = source.indexOf('const renderCompactHeaderPinnedMoreButton = () => (');
   const toolbarEnd = source.indexOf('const renderChartTradeSheetTopHeader = () => (', toolbarStart);
-  assert.notEqual(toolbarStart, -1, 'ChartScreen compact header toolbar must exist');
+  assert.notEqual(toolbarStart, -1, 'ChartScreen pinned compact header toolbar must exist');
   assert.notEqual(toolbarEnd, -1, 'ChartScreen compact header toolbar end must exist');
   const toolbarIconsSnippet = source.slice(toolbarStart, toolbarEnd);
   assertSourceContains(
     toolbarIconsSnippet,
-    /onPress=\{\(\) => routeChartWindowToolbarAction\('pending'\)\}[\s\S]*?onPress=\{\(\) => routeChartWindowToolbarAction\('oneClick'\)\}[\s\S]*?<TvOneClick[\s\S]*?size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*?color=\{oneClickAccepted \? BLUE : HEADER_CONTROL_COLOR\}[\s\S]*?active=\{oneClickAccepted\}[\s\S]*?onPress=\{\(\) => routeChartWindowToolbarAction\('sltp'\)\}[\s\S]*?<TvTradeClock[\s\S]*?size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*?active=\{showChartTradeSheet\}/,
-    'ChartScreen must render Pending Order, One-Click Trading, and SL/TP icons in the compact header toolbar',
+    /onPress=\{\(\) => routeChartWindowToolbarAction\('more'\)\}[\s\S]*?const renderCompactHeaderToolbar = \(\) => \{[\s\S]*?onPress=\{\(\) => routeChartWindowToolbarAction\('pending'\)\}[\s\S]*?<TvTradeClock[\s\S]*?size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*?color=\{showChartTradeSheet \? BLUE : HEADER_CONTROL_COLOR\}[\s\S]*?active=\{showChartTradeSheet\}[\s\S]*?onPress=\{\(\) => routeChartWindowToolbarAction\('oneClick'\)\}[\s\S]*?<TvOneClick[\s\S]*?size=\{CHART_HEADER_ICON_SIZE\}[\s\S]*?color=\{oneClickAccepted \? BLUE : HEADER_CONTROL_COLOR\}[\s\S]*?active=\{oneClickAccepted\}[\s\S]*?onPress=\{\(\) => routeChartWindowToolbarAction\('replay'\)\}[\s\S]*?<TvReplay[\s\S]*?onPress=\{\(\) => routeChartWindowToolbarAction\('indicators'\)\}[\s\S]*?<TvIndicators/,
+    'ChartScreen must render Page 1 (Crosshair, Timeframe, Pending Order & SL/TP trade-clock, One-Click), Page 2 (Bar Replay, Drawings, Chart Preferences, Indicators), and pinned right 3-dot More in the compact header toolbar',
+  );
+  assert.doesNotMatch(
+    toolbarIconsSnippet,
+    /routeChartWindowToolbarAction\('sltp'\)|name="add-circle-outline"/,
+    'ChartScreen compact header toolbar must not render a duplicate SL/TP button or plus icon alongside the unified Pending Order trade-clock button',
   );
 });

@@ -25,7 +25,7 @@
 // helpers, and the controllers that open the deeper settings pages.
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -33,6 +33,7 @@ import {
   View,
   Platform,
   Switch,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen } from '../../ui/components/Screen';
@@ -54,6 +55,21 @@ import {
   showChartConfigDestination,
   type ChartConfigDestination,
 } from './chartConfigDestinationController';
+import { preloadChartPropertiesScreen } from './ChartConfigDestinationHost';
+import {
+  TvAutoScaleIcon,
+  TvChartConfigIcon,
+  TvChartScaleIcon,
+  TvLastPriceLineIcon,
+  TvPeriodSeparatorsIcon,
+  TvRealVolumesIcon,
+  TvResetScaleIcon,
+  TvScrollToLastBarIcon,
+  TvShowOnChartIcon,
+  TvTickerBadgeIcon,
+  TvTradeHistoryIcon,
+  TvTradeLevelsIcon,
+} from './components/ChartToolbarIcons';
 import {
   CHART_SHOW_ON_CHART_ITEMS,
   type ChartShowOnChartKey,
@@ -110,6 +126,19 @@ const CHART_SETTINGS_DISPLAY_ITEMS: Array<{
     },
   ];
 
+// Bespoke institutional vector icons for SHOW ON CHART rows where generic Ionicons read unclearly
+// (e.g. price tag, empty circle, hamburger menu, podium, shield, git compare).
+const SHOW_ON_CHART_CUSTOM_ICONS: Partial<
+  Record<keyof ChartDisplaySettings, React.ComponentType<{ color: string; size?: number }>>
+> = {
+  showTicker: TvTickerBadgeIcon,
+  showLastPriceLine: TvLastPriceLineIcon,
+  periodSeparators: TvPeriodSeparatorsIcon,
+  showRealVolumes: TvRealVolumesIcon,
+  showTradeLevels: TvTradeLevelsIcon,
+  showTradeHistory: TvTradeHistoryIcon,
+};
+
 // Display switches that are linked to a "show on chart" setting. "Show trade levels" and "SL/TP
 // levels" are the same thing, so both are kept in step.
 const CHART_DISPLAY_TO_SHOW_ON_CHART_KEY: Partial<Record<keyof ChartDisplaySettings, ChartShowOnChartKey>> = {
@@ -128,6 +157,14 @@ const IOS_CHART_CONFIG_ROUTES: Readonly<Record<ChartConfigDestination, string>> 
   'open-order-mode': '/chart/open-order-mode',
   alerts: '/chart/alerts',
 };
+
+// Frame-0 above-the-fold switch budget: mounting the top 5 SHOW ON CHART rows (plus the 4
+// Configuration rows and 4 Scale rows above them) fills 100% of mobile phone viewports on Frame 0
+// while deferring the remaining 10 off-screen native Switch views until right after the ~220ms
+// entrance slide settles — eliminating tap-frame jank on both Android and 120Hz iOS ProMotion.
+const CHART_SETTINGS_INITIAL_DISPLAY_ROWS_PHONE = 5;
+const CHART_SETTINGS_INITIAL_DISPLAY_ROWS_TABLET = 9;
+const CHART_SETTINGS_BELOW_FOLD_DEFER_MS = 235;
 
 /**
  * Screen where users can toggle various chart visual preferences (OHLC, grid, trade levels, volumes) and configure chart behaviors.
@@ -148,7 +185,27 @@ export function ChartSettingsScreen({
   const T = useTheme({ active: themeActive });
   const isDark = useIsDarkTheme({ active: themeActive });
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
+
+  // Mount below-the-fold SHOW ON CHART switches strictly after the entrance animation completes
+  // so neither Android's native-driver glide nor iOS's UIKit slide drops a single frame.
+  const [belowFoldReady, setBelowFoldReady] = useState(Platform.OS === 'web');
+  useEffect(() => {
+    if (belowFoldReady) return undefined;
+    const timer = setTimeout(() => {
+      setBelowFoldReady(true);
+      // Quietly warm the ChartPropertiesScreen module once Chart Preferences settles (never on cold
+      // start) so tapping "Chart Schema & Colors" has 0ms synchronous module-require lag.
+      preloadChartPropertiesScreen();
+    }, CHART_SETTINGS_BELOW_FOLD_DEFER_MS);
+    return () => clearTimeout(timer);
+  }, [belowFoldReady]);
+
+  const initialDisplayRowCount =
+    windowHeight >= 960
+      ? CHART_SETTINGS_INITIAL_DISPLAY_ROWS_TABLET
+      : CHART_SETTINGS_INITIAL_DISPLAY_ROWS_PHONE;
 
   // Read the saved chart settings, and the functions that change them. Each line only redraws this
   // screen when its own value changes.
@@ -221,11 +278,6 @@ export function ChartSettingsScreen({
   // Open the Open order mode page.
   const handleOpenOrderMode = useCallback(() => {
     openConfigDestination('open-order-mode', 'openOrderMode');
-  }, [openConfigDestination]);
-
-  // Open the Price Alerts page.
-  const handleOpenPriceAlerts = useCallback(() => {
-    openConfigDestination('alerts', 'alerts');
   }, [openConfigDestination]);
 
   /** Chart row: flip the retained Chart tab instantly (same as sidebar tabs). */
@@ -323,6 +375,9 @@ export function ChartSettingsScreen({
     [handleReturnToChart, queueChartCommand],
   );
 
+  const sectionIconColor = isDark ? '#94A3B8' : '#64748B';
+  const rowIconColor = isDark ? '#94A3B8' : '#64748B';
+
   return (
     // The whole screen. Native Stack edge swipe-back / Android predictive back & header Back button handle returning.
     <Screen style={styles.screen}>
@@ -356,13 +411,19 @@ export function ChartSettingsScreen({
         {/* Scrollable list of all settings. */}
         <ScrollView
           keyboardShouldPersistTaps="always"
-          canCancelContentTouches={Platform.OS === 'ios'} style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          canCancelContentTouches={Platform.OS === 'ios'}
+          contentInsetAdjustmentBehavior="never"
+          automaticallyAdjustContentInsets={false}
+          style={styles.scroll}
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+        >
 
 
 
           {/* CHART CONFIGURATION section title. */}
           <View style={styles.sectionHeader}>
-            <Ionicons name="build-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
+            <TvChartConfigIcon size={15} color={sectionIconColor} />
             <Text style={styles.sectionTitle}>{t('CHART CONFIGURATION')}</Text>
           </View>
 
@@ -406,7 +467,7 @@ export function ChartSettingsScreen({
 
           {/* CHART SCALE section. */}
           <View style={styles.sectionHeader}>
-            <Ionicons name="resize-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
+            <TvChartScaleIcon size={15} color={sectionIconColor} />
             <Text style={styles.sectionTitle}>{t('CHART SCALE')}</Text>
           </View>
           <View style={styles.card}>
@@ -415,6 +476,7 @@ export function ChartSettingsScreen({
               title="Scroll to last bar"
               description="Move the chart to the newest candle"
               iconName="arrow-forward-outline"
+              customIcon={<TvScrollToLastBarIcon size={17} color={rowIconColor} />}
               onPress={() => handleRunChartCommand('scrollToLastBar')}
               styles={styles}
               isDark={isDark}
@@ -427,6 +489,7 @@ export function ChartSettingsScreen({
               title="Reset vertical scale"
               description="Fit the vertical price scale again"
               iconName="refresh-outline"
+              customIcon={<TvResetScaleIcon size={17} color={rowIconColor} />}
               onPress={() => handleRunChartCommand('resetVerticalScale')}
               styles={styles}
               isDark={isDark}
@@ -439,6 +502,7 @@ export function ChartSettingsScreen({
               title="Auto-scale"
               description="Keep the vertical scale fitted to visible prices"
               iconName="resize-outline"
+              customIcon={<TvAutoScaleIcon size={17} color={rowIconColor} />}
               enabled={chartAutoScaleEnabled}
               isDark={isDark}
               onValueChange={handleToggleChartAutoScale}
@@ -462,29 +526,39 @@ export function ChartSettingsScreen({
 
           {/* SHOW ON CHART section. */}
           <View style={styles.sectionHeader}>
-            <Ionicons name="funnel-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
+            <TvShowOnChartIcon size={15} color={sectionIconColor} />
             <Text style={styles.sectionTitle}>{t('SHOW ON CHART')}</Text>
           </View>
           <View style={styles.card}>
             {/* One switch row for each display setting, each followed by a thin line. */}
-            {CHART_SETTINGS_DISPLAY_ITEMS.map((item) => (
-              <React.Fragment key={item.key}>
-                <PreferenceToggleRow
-                  title={item.label}
-                  description={item.description}
-                  iconName={item.icon}
-                  enabled={getChartDisplaySettingEnabled(item.key)}
-                  isDark={isDark}
-                  onValueChange={(value) => handleToggleChartDisplaySetting(item.key, value)}
-                  styles={styles}
-                  latencyLabel={`chartSettings.display.${item.key}`}
-                />
-                <View style={styles.separator} />
-              </React.Fragment>
-            ))}
+            {CHART_SETTINGS_DISPLAY_ITEMS.map((item) => {
+              const index = CHART_SETTINGS_DISPLAY_ITEMS.indexOf(item);
+              if (!belowFoldReady && index >= initialDisplayRowCount) {
+                return null;
+              }
+              const CustomRowIcon = SHOW_ON_CHART_CUSTOM_ICONS[item.key];
+              return (
+                <React.Fragment key={item.key}>
+                  <PreferenceToggleRow
+                    title={item.label}
+                    description={item.description}
+                    iconName={item.icon}
+                    customIcon={CustomRowIcon ? <CustomRowIcon size={17} color={rowIconColor} /> : undefined}
+                    enabled={getChartDisplaySettingEnabled(item.key)}
+                    isDark={isDark}
+                    onValueChange={(value) => handleToggleChartDisplaySetting(item.key, value)}
+                    styles={styles}
+                    latencyLabel={`chartSettings.display.${item.key}`}
+                  />
+                  {(belowFoldReady || index < initialDisplayRowCount - 1) && (
+                    <View style={styles.separator} />
+                  )}
+                </React.Fragment>
+              );
+            })}
 
-            {/* Then the buy trade and sell trade switches (no line after the last one). */}
-            {CHART_TRADE_VISIBILITY_ITEMS.map((item, index) => (
+            {/* Then the buy trade and sell trade switches (mounted right after entrance settles). */}
+            {belowFoldReady && CHART_TRADE_VISIBILITY_ITEMS.map((item, index) => (
               <React.Fragment key={item.key}>
                 <ToggleRow
                   item={item}
@@ -615,6 +689,7 @@ function PreferenceToggleRow({
   title,
   description,
   iconName,
+  customIcon,
   enabled,
   isDark,
   onValueChange,
@@ -626,6 +701,7 @@ function PreferenceToggleRow({
   title: string;
   description: string;
   iconName: keyof typeof Ionicons.glyphMap;
+  customIcon?: React.ReactNode;
   enabled: boolean;
   isDark: boolean;
   onValueChange: (value: boolean) => void;
@@ -651,7 +727,7 @@ function PreferenceToggleRow({
           latencyLabel={latencyLabel}
         >
           <View style={styles.toggleIconWrap}>
-            <Ionicons name={iconName} size={17} color={isDark ? '#94A3B8' : '#64748B'} />
+            {customIcon ?? <Ionicons name={iconName} size={17} color={isDark ? '#94A3B8' : '#64748B'} />}
           </View>
           <View style={styles.preferenceToggleText}>
             <Text style={styles.preferenceToggleTitle} numberOfLines={2}>{t(title)}</Text>
@@ -682,7 +758,7 @@ function PreferenceToggleRow({
       {/* Left side: round icon, title and help text. */}
       <View style={styles.toggleLeft}>
         <View style={styles.toggleIconWrap}>
-          <Ionicons name={iconName} size={17} color={isDark ? '#94A3B8' : '#64748B'} />
+          {customIcon ?? <Ionicons name={iconName} size={17} color={isDark ? '#94A3B8' : '#64748B'} />}
         </View>
         <View style={styles.preferenceToggleText}>
           <Text style={styles.preferenceToggleTitle} numberOfLines={2}>{t(title)}</Text>
@@ -714,6 +790,7 @@ function ActionPreferenceRow({
   title,
   description,
   iconName,
+  customIcon,
   onPress,
   styles,
   isDark,
@@ -724,6 +801,7 @@ function ActionPreferenceRow({
   title: string;
   description: string;
   iconName: keyof typeof Ionicons.glyphMap;
+  customIcon?: React.ReactNode;
   onPress: () => void;
   styles: ReturnType<typeof makeStyles>;
   isDark: boolean;
@@ -741,7 +819,7 @@ function ActionPreferenceRow({
       {/* Left side: round icon, title and help text. */}
       <View style={styles.toggleLeft}>
         <View style={styles.toggleIconWrap}>
-          <Ionicons name={iconName} size={17} color={isDark ? '#94A3B8' : '#64748B'} />
+          {customIcon ?? <Ionicons name={iconName} size={17} color={isDark ? '#94A3B8' : '#64748B'} />}
         </View>
         <View style={styles.preferenceToggleText}>
           <Text style={styles.preferenceToggleTitle} numberOfLines={2}>{t(title)}</Text>
@@ -853,7 +931,7 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
     sectionHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
+      gap: 7,
       paddingHorizontal: 20,
       marginTop: 24,
       marginBottom: 10,

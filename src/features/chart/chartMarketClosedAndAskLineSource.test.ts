@@ -786,3 +786,163 @@ test('Ask price line never hides on low price ranges, tight 1px-2.9px bearish sp
   assert.equal(askBadge.style.visibility, 'visible', 'subpixel top-edge rounding (-1px) keeps Ask badge visible');
   assert.equal(askBadge.style.top, '0px');
 });
+
+test('right-axis Bid & Ask badges switch to readable dark text on white/yellow/bright candles and update dynamically on bull/bear flips', () => {
+  const html = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
+  const previewScript = readSource('src/features/chart/preview/liveChartPreviewCountdownScript.ts');
+  const previewNative = readSource('src/features/chart/preview/LiveChartPreview.native.tsx');
+  const webBadge = readSource('src/features/chart/components/ChartCandleCountdownBadge.web.tsx');
+
+  // Verify pure ASCII on Chart WebView HTML, preview native, and preview countdown script.
+  assert.equal(/[^\x00-\x7F]/.test(html), false, 'ChartWebViewHtml.ts must stay 100% pure ASCII');
+  assert.equal(/[^\x00-\x7F]/.test(previewScript), false, 'liveChartPreviewCountdownScript.ts must stay 100% pure ASCII');
+  assert.equal(/[^\x00-\x7F]/.test(previewNative), false, 'LiveChartPreview.native.tsx must stay 100% pure ASCII');
+
+  class FakeEl {
+    className = '';
+    textContent = '';
+    style: Record<string, string> = {};
+    children: FakeEl[] = [];
+    parentNode: FakeEl | null = null;
+    attributes: Record<string, string> = {};
+    [key: string]: any;
+    setAttribute(k: string, v: string) {
+      this.attributes[k] = v;
+    }
+    appendChild(child: FakeEl) {
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    }
+    removeChild(child: FakeEl) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) this.children.splice(idx, 1);
+      child.parentNode = null;
+      return child;
+    }
+    querySelectorAll(sel: string): FakeEl[] {
+      const cls = sel.replace(/^\./, '').split('.')[0];
+      return this.children.filter((c) => c.className.split(/\s+/).includes(cls));
+    }
+    querySelector(sel: string): FakeEl | null {
+      const classes = sel.split('.').filter(Boolean);
+      return (
+        this.children.find((c) => classes.every((cls) => c.className.split(/\s+/).includes(cls))) ||
+        null
+      );
+    }
+  }
+
+  const fns = [
+    ['computeCandleLuminance', 'color'],
+    ['resolveMarketPriceBadgeTextColor', 'bgColor'],
+    ['resolveMarketPriceBadgeBoxShadow', 'role, badgeColor, chartBgColor'],
+    ['resolveActiveOverlayAskLineSpec', ''],
+    ['isMarketAskLineAtMaxMinimization', ''],
+    ['syncOverlayLiveAskNativeLineVisibility', 'hidden'],
+    ['resolveMarketAskBadgeTop', 'askY, bidY, hasVisibleBid, bidPriceRowHeight, bidBadgeHeight, bounds'],
+    ['clearMarketPriceScaleBadges', 'layer'],
+    ['collectMarketPriceScaleBadge', 'layer, axisMetrics, price, color, role'],
+    ['renderMarketPriceScaleBadge', 'layer, badge, axisMetrics'],
+    ['renderMarketPriceScaleBadges', 'layer'],
+    ['repositionMarketPriceScaleDomNodes', 'layer'],
+  ]
+    .map(([name, args]) => `function ${name}(${args}) {${extractFunctionBody(html, name)}}`)
+    .join('\n');
+
+  const layer = new FakeEl();
+  const sandbox: Record<string, any> = {
+    document: { createElement: () => new FakeEl() },
+    series: { priceToCoordinate: (p: number) => (p >= 3613.2 ? 180 : 210) },
+    lastRawSeriesData: [{ time: 1700000000, open: 3612.77, high: 3613.34, low: 3612.44, close: 3613.11 }],
+    lastLivePrice: 3613.11,
+    lastAskPrice: 3613.23,
+    marketLiveColor: '#FFFFFF', // Dark theme "White and Blue" bullish candle
+    barDownColor: '#2563EB',
+    lastChartBackgroundColor: '#121212',
+    _overlayLiveAskPriceLine: { applyOptions: () => {} },
+    _overlayLiveAskColor: '#2563EB',
+    _overlayLiveAskPrice: 3613.23,
+    _overlayLiveAskNativeLineHidden: false,
+    manualPriceScaleRangeActive: false,
+    manualVerticalPanLockedRange: null,
+    manualPriceScaleReferenceSpan: null,
+    MT5_PRICE_SCALE_BOUND_OCTAVES: 4,
+    _lastSyncedRightScaleCoordRangeKey: '',
+    syntheticRightPriceScaleFallbackRange: null,
+    verticalPricePanGestureActive: false,
+    MARKET_PRICE_SCALE_BADGE_HEIGHT: 22,
+    MARKET_LIVE_PRICE_BADGE_PRICE_ROW_HEIGHT: 18,
+    MARKET_LIVE_PRICE_BADGE_COUNTDOWN_ROW_HEIGHT: 14,
+    MARKET_LIVE_PRICE_BADGE_HEIGHT: 32,
+    MARKET_PRICE_SCALE_BADGE_MIN_WIDTH: 56,
+    MARKET_PRICE_SCALE_BADGE_PADDING_X: 4,
+    MARKET_PRICE_SCALE_BADGE_GAP: 1,
+    RIGHT_PRICE_SCALE_FALLBACK_LABEL_FONT_SIZE: 12,
+    RIGHT_PRICE_SCALE_FALLBACK_LABEL_FONT_WEIGHT: '500',
+    resolveCandleCountdownLabel: () => '00:25',
+    resolveRightPriceScaleFallbackFontFamily: () => 'Roboto, sans-serif',
+    resolveMarketPriceScaleAxisMetrics: () => ({
+      axisLeft: 328,
+      axisWidth: 72,
+      chartWidth: 400,
+      plotTop: 0,
+      plotBottom: 400,
+      plotHeight: 400,
+    }),
+    formatMarketPriceScaleBadgeLabel: (p: number) => p.toFixed(2),
+    resolveTradeOverlayPaneBounds: () => ({ top: 0, bottom: 400 }),
+    isTradeOverlayYInsidePane: () => true,
+    resolveRightPriceScaleCoordinateRange: () => ({ from: 3600, to: 3620 }),
+    isManualVerticalPanRangeLocked: () => false,
+    renderFallbackRightPriceScaleLabels: () => true,
+    hideMarketSeparatedSpreadLines: () => {},
+    clearMarketSeparatedSpreadLines: () => {},
+    renderMarketSeparatedSpreadLines: () => {},
+    renderMarketPriceScaleExtensions: () => {},
+  };
+
+  const api = runInNewContext(
+    `${fns}; ({ resolveMarketPriceBadgeTextColor, resolveMarketPriceBadgeBoxShadow, renderMarketPriceScaleBadges, repositionMarketPriceScaleDomNodes })`,
+    sandbox,
+  );
+
+  // 1. Dark theme "White and Blue" bullish candle (#FFFFFF): text MUST be #0F172A (never #FFFFFF!)
+  api.renderMarketPriceScaleBadges(layer);
+  const liveBadge = layer.querySelector('.rtx5-market-price-scale-badge.rtx5-market-price-scale-badge-live');
+  const askBadge = layer.querySelector('.rtx5-market-price-scale-badge.rtx5-market-price-scale-badge-ask');
+  assert.ok(liveBadge && askBadge);
+  assert.equal(liveBadge.style.background, '#FFFFFF');
+  assert.equal(liveBadge.style.color, '#0F172A', 'white bullish Bid badge must use dark text so price is clearly visible');
+  assert.equal(askBadge.style.background, '#2563EB');
+  assert.equal(askBadge.style.color, '#FFFFFF', 'blue Ask badge must keep crisp white text');
+
+  // 2. Candle flips bearish (#2563EB) during live reposition -> Bid text flips back to #FFFFFF
+  sandbox.marketLiveColor = '#2563EB';
+  api.repositionMarketPriceScaleDomNodes(layer);
+  assert.equal(liveBadge.style.background, '#2563EB');
+  assert.equal(liveBadge.style.color, '#FFFFFF');
+
+  // 3. Candle flips bullish again (#FFFFFF) during live reposition -> Bid text flips immediately to #0F172A
+  sandbox.marketLiveColor = '#FFFFFF';
+  api.repositionMarketPriceScaleDomNodes(layer);
+  assert.equal(liveBadge.style.background, '#FFFFFF');
+  assert.equal(liveBadge.style.color, '#0F172A');
+
+  // 4. Yellow and Black (#FACC15) -> dark text; Green and Red (#26A69A, #EF5350) -> white text
+  assert.equal(api.resolveMarketPriceBadgeTextColor('#FACC15'), '#0F172A');
+  assert.equal(api.resolveMarketPriceBadgeTextColor('#26A69A'), '#FFFFFF');
+  assert.equal(api.resolveMarketPriceBadgeTextColor('#EF5350'), '#FFFFFF');
+  assert.equal(api.resolveMarketPriceBadgeTextColor('#111827'), '#FFFFFF');
+
+  // 5. Same-color canvas contrast outline: White badge on Light #FFFFFF canvas & Black #111827 badge on Dark #121212 canvas
+  assert.match(api.resolveMarketPriceBadgeBoxShadow('live', '#FFFFFF', '#FFFFFF'), /inset 0 0 0 1px rgba\(15,23,42,0\.28\)/);
+  assert.match(api.resolveMarketPriceBadgeBoxShadow('live', '#111827', '#121212'), /inset 0 0 0 1px rgba\(148,163,184,0\.48\)/);
+
+  // 6. Preview & Web badge files also dynamically compute badge text contrast
+  assert.match(previewScript, /resolvePreviewPriceBadgeTextColor\(nextBg\)/);
+  assert.match(previewScript, /resolvePreviewPriceBadgeTextColor\(nextAskBg\)/);
+  assert.match(previewNative, /axisLabelTextColor:\s*resolvePreviewNativeAxisLabelTextColor\(/);
+  assert.match(webBadge, /resolveWebBadgeTextColor\(bidColor\)/);
+  assert.match(webBadge, /resolveWebBadgeTextColor\(resolvedAskColor\)/);
+});

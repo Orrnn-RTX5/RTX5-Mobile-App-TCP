@@ -1291,11 +1291,6 @@ export function isFastLaneChannelUnavailableResponse(
   return false;
 }
 
-/** @internal Test seam to reset cached binary-extras bridge compatibility state. */
-export function __resetBinaryOrderExtrasCompatForTests(): void {
-  originsWithoutBinaryExtrasSupport.clear();
-}
-
 /**
  * Executes a `0x38 -> 0x39` Binary TCP Fast-Lane order over `/__rtx5_binary_order_ws`
  * (with HTTP `/__rtx5_binary_order` fallback). Returns `null` if the active
@@ -1605,7 +1600,7 @@ export type BinaryOrderHttpResponseOptions = {
 export function buildBinaryOrderResponseBody(
   resp: BinaryOrderFastResponseDecoded,
   input: BinaryOrderFastRequestInput,
-  options?: Pick<BinaryOrderHttpResponseOptions, 'expectedModifyEcho'>,
+  _options?: Pick<BinaryOrderHttpResponseOptions, 'expectedModifyEcho'>,
 ): Record<string, unknown> {
   // Map the decoded 0x39 binary response into the JSON body shape expected by REST callers
   if (resp.status >= 400) {

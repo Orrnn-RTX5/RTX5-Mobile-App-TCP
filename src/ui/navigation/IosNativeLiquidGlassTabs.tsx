@@ -80,11 +80,11 @@ type TradeTabPnlDisplay = {
   sign: -1 | 0 | 1;
 };
 
-const IOS_NATIVE_TRADE_PNL_MIN_COMMIT_INTERVAL_MS = 250;
+const IOS_NATIVE_TRADE_PNL_MIN_COMMIT_INTERVAL_MS = 100;
 
 /**
  * Isolates live floating-P/L subscription outside `IosNativeLiquidGlassTabs`
- * and throttles/dedupes commits to formatted display changes (max ~4 Hz while
+ * and throttles/dedupes commits to formatted display changes (max ~10 Hz while
  * active, immediate on open/flat transitions) so high-frequency ticks never
  * re-render all 5 `<NativeTabs.Trigger>` elements per tick.
  */

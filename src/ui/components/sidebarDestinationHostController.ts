@@ -456,8 +456,3 @@ export function showSidebarDestination(
 export function hideSidebarDestination() {
   return sidebarDestinationController.hide();
 }
-
-// Convenience helper that returns `true` when any hosted sidebar destination is currently visible.
-export function isSidebarDestinationVisible() {
-  return sidebarDestinationController.isVisible();
-}

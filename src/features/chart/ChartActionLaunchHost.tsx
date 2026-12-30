@@ -104,9 +104,11 @@ export function ChartActionLaunchHost() {
       : null,
   );
 
+  const appliedNativeVisibleRef = useRef<Partial<Record<ChartActionLaunchDestination, boolean>>>({});
+
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
-  // Here: one ref function per layer, made only once. When a layer's view is created, the function
-  // stores it and at once sets it visible or hidden to match the controller.
+  // Skip stamping `setNativeProps` during initial hidden ref attach so RN 0.88 Android Fabric
+  // never leaves `nativeProps_DEPRECATED` armed on untouched layers (`RTX5-MOBILE-3X`).
   const layerRefSetters = useMemo(() => Object.fromEntries(
     CHART_ACTION_LAUNCH_DESTINATIONS.map((destination) => [
       destination,
@@ -115,40 +117,57 @@ export function ChartActionLaunchHost() {
 
         // The view was removed; nothing to set.
         if (!layer) {
+          delete appliedNativeVisibleRef.current[destination];
           return;
         }
 
         // Is this layer the one the controller wants on screen?
         const current = chartActionLaunchController.getSnapshot();
         const visible = current.visible && current.destination === destination;
+        if (!visible) {
+          return;
+        }
 
-        // Change the native view directly: visible layers take touches and are read by screen
-        // readers; hidden layers are see-through, ignore touches and are hidden from screen
-        // readers.
-        layer.setNativeProps({
-          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
-          importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
-          pointerEvents: visible ? 'auto' : 'none',
-          style: [styles.layer, visible ? styles.layerVisible : styles.layerHidden],
-        });
+        appliedNativeVisibleRef.current[destination] = true;
+        try {
+          layer.setNativeProps({
+            ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
+            importantForAccessibility: 'auto',
+            pointerEvents: 'auto',
+            style: styles.layerVisible,
+          });
+        } catch {
+          // Ignore transient detached Fabric ShadowNode writes.
+        }
       },
     ]),
   ) as Record<ChartActionLaunchDestination, RefCallback<View>>, []);
 
-  // useCallback = keeps the same function between redraws so children do not redraw for nothing.
-  // Sets all four layers at once: the given one visible, the others hidden. Used the first time,
-  // when we do not know what state the layers are in.
+  // Sets the active layer visible and hides previously revealed layers, skipping untouched
+  // hidden layers (`RTX5-MOBILE-3X`).
   const sweepVisualDestinationNow = useCallback((
     visualDestination: ChartActionLaunchDestination | null,
   ) => {
     for (const destination of CHART_ACTION_LAUNCH_DESTINATIONS) {
       const visible = destination === visualDestination;
-      layerRefs.current[destination]?.setNativeProps({
-        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
-        importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
-        pointerEvents: visible ? 'auto' : 'none',
-        style: [styles.layer, visible ? styles.layerVisible : styles.layerHidden],
-      });
+      const prev = appliedNativeVisibleRef.current[destination];
+      if (!visible && prev === undefined) {
+        continue;
+      }
+      if (prev === visible && Platform.OS === 'android') {
+        continue;
+      }
+      appliedNativeVisibleRef.current[destination] = visible;
+      try {
+        layerRefs.current[destination]?.setNativeProps({
+          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
+          importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
+          pointerEvents: visible ? 'auto' : 'none',
+          style: visible ? styles.layerVisible : styles.layerHidden,
+        });
+      } catch {
+        // Ignore transient detached Fabric ShadowNode writes.
+      }
     }
 
     nativeVisualDestinationRef.current = visualDestination;
@@ -163,22 +182,32 @@ export function ChartActionLaunchHost() {
 
     // Another layer was visible: hide it.
     if (previousDestination && previousDestination !== visualDestination) {
-      layerRefs.current[previousDestination]?.setNativeProps({
-        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
-        importantForAccessibility: 'no-hide-descendants',
-        pointerEvents: 'none',
-        style: [styles.layer, styles.layerHidden],
-      });
+      appliedNativeVisibleRef.current[previousDestination] = false;
+      try {
+        layerRefs.current[previousDestination]?.setNativeProps({
+          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
+          importantForAccessibility: 'no-hide-descendants',
+          pointerEvents: 'none',
+          style: styles.layerHidden,
+        });
+      } catch {
+        // Ignore transient detached Fabric ShadowNode writes.
+      }
     }
 
     // A layer should be shown: make it visible and touchable.
     if (visualDestination) {
-      layerRefs.current[visualDestination]?.setNativeProps({
-        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: false } : null),
-        importantForAccessibility: 'auto',
-        pointerEvents: 'auto',
-        style: [styles.layer, styles.layerVisible],
-      });
+      appliedNativeVisibleRef.current[visualDestination] = true;
+      try {
+        layerRefs.current[visualDestination]?.setNativeProps({
+          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: false } : null),
+          importantForAccessibility: 'auto',
+          pointerEvents: 'auto',
+          style: styles.layerVisible,
+        });
+      } catch {
+        // Ignore transient detached Fabric ShadowNode writes.
+      }
     }
 
     nativeVisualDestinationRef.current = visualDestination;
@@ -450,6 +479,7 @@ export function ChartActionLaunchHost() {
             key={destination}
             ref={layerRefSetters[destination]}
             collapsable={false}
+            needsOffscreenAlphaCompositing={false}
             pointerEvents={visualActive ? 'auto' : 'none'}
             accessibilityElementsHidden={!visualActive}
             importantForAccessibility={visualActive ? 'auto' : 'no-hide-descendants'}

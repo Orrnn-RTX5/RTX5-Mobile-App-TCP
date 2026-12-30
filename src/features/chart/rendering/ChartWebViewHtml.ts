@@ -220,7 +220,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
 <head>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
     <meta name="color-scheme" content="light dark">
-    <script>(function(){try{if(typeof window.queueMicrotask!=='function'){window.queueMicrotask=function(fn){Promise.resolve().then(fn);};}}catch(_qmErr){}try{if(typeof String.prototype.padStart!=='function'){String.prototype.padStart=function(len,pad){var s=String(this);len=len>>0;if(s.length>=len)return s;pad=String(typeof pad!=='undefined'?pad:' ');if(!pad)return s;var needed=len-s.length;while(pad.length<needed){pad+=pad;}return pad.slice(0,needed)+s;};}}catch(_psErr){}try{window.__rtx5ConserveChartMemory=${conserveMemory ? 'true' : 'false'};var d=window.devicePixelRatio;var realDpr=(typeof d==='number'&&isFinite(d)&&d>0)?d:1;window.__rtx5RealDpr=realDpr;var hairlineScale=Math.max(0.5,Math.min(1,1/realDpr));var dottedScale=Math.max(0.5,Math.min(1,0.5+0.5*hairlineScale));if(document.documentElement){if(document.documentElement.style&&typeof document.documentElement.style.setProperty==='function'){document.documentElement.style.setProperty('--rtx5-hairline-scale',hairlineScale.toFixed(4));document.documentElement.style.setProperty('--rtx5-dotted-hairline-scale',dottedScale.toFixed(4));}if(realDpr<2){document.documentElement.className=(document.documentElement.className?document.documentElement.className+' ':'')+'rtx5-low-dpr';}}var MAX_CANVAS_BACKING_PIXELS=2400000;var CONSERVE_MAX_CANVAS_BACKING_PIXELS=700000;var computeEffectiveDpr=function(){var vw=Math.max(1,(window.innerWidth||0)||(document.documentElement&&document.documentElement.clientWidth)||390);var vh=Math.max(1,(window.innerHeight||0)||(document.documentElement&&document.documentElement.clientHeight)||720);var conserving=window.__rtx5ConserveChartMemory===true;var pixelCap=conserving?CONSERVE_MAX_CANVAS_BACKING_PIXELS:MAX_CANVAS_BACKING_PIXELS;var maxDpr=conserving?Math.min(realDpr,1.5):realDpr;return Math.max(1,Math.min(maxDpr,Math.sqrt(pixelCap/Math.max(1,vw*vh))));};Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:computeEffectiveDpr});}catch(_dprErr){}try{var blockIosPageZoom=function(e){if(e&&typeof e.preventDefault==='function')e.preventDefault();};document.addEventListener('gesturestart',blockIosPageZoom,{passive:false});document.addEventListener('gesturechange',blockIosPageZoom,{passive:false});}catch(_gErr){}})();</script>
+    <script>(function(){try{if(typeof window.queueMicrotask!=='function'){window.queueMicrotask=function(fn){Promise.resolve().then(fn);};}}catch(_qmErr){}try{if(typeof String.prototype.padStart!=='function'){String.prototype.padStart=function(len,pad){var s=String(this);len=len>>0;if(s.length>=len)return s;pad=String(typeof pad!=='undefined'?pad:' ');if(!pad)return s;var needed=len-s.length;while(pad.length<needed){pad+=pad;}return pad.slice(0,needed)+s;};}}catch(_psErr){}try{window.__rtx5ConserveChartMemory=${conserveMemory ? 'true' : 'false'};var d=window.devicePixelRatio;var realDpr=(typeof d==='number'&&isFinite(d)&&d>0)?d:1;window.__rtx5RealDpr=realDpr;var hairlineScale=Math.max(0.5,Math.min(1,1/realDpr));var dottedScale=Math.max(0.5,Math.min(1,0.5+0.5*hairlineScale));if(document.documentElement){if(document.documentElement.style&&typeof document.documentElement.style.setProperty==='function'){document.documentElement.style.setProperty('--rtx5-hairline-scale',hairlineScale.toFixed(4));document.documentElement.style.setProperty('--rtx5-dotted-hairline-scale',dottedScale.toFixed(4));}if(realDpr<2){document.documentElement.className=(document.documentElement.className?document.documentElement.className+' ':'')+'rtx5-low-dpr';}}var MAX_CANVAS_BACKING_PIXELS=2400000;var CONSERVE_MAX_CANVAS_BACKING_PIXELS=700000;var computeEffectiveDpr=function(){var vw=Math.max(1,(window.innerWidth||0)||(document.documentElement&&document.documentElement.clientWidth)||390);var vh=Math.max(1,(window.innerHeight||0)||(document.documentElement&&document.documentElement.clientHeight)||720);var conserving=window.__rtx5ConserveChartMemory===true;var pixelCap=conserving?CONSERVE_MAX_CANVAS_BACKING_PIXELS:MAX_CANVAS_BACKING_PIXELS;var maxDpr=conserving?Math.min(realDpr,1.5):realDpr;var rawEff=Math.max(1,Math.min(maxDpr,Math.sqrt(pixelCap/Math.max(1,vw*vh))));return Math.round(rawEff*4)/4;};Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:computeEffectiveDpr});}catch(_dprErr){}try{var blockIosPageZoom=function(e){if(e&&typeof e.preventDefault==='function')e.preventDefault();};document.addEventListener('gesturestart',blockIosPageZoom,{passive:false});document.addEventListener('gesturechange',blockIosPageZoom,{passive:false});}catch(_gErr){}})();</script>
     <script>${VALUE_BASED_PRICE_WEBVIEW_JS}</script>
     <script>${LIGHTWEIGHT_CHARTS_JS}</script>
     <script>${RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS}</script>
@@ -229,7 +229,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
     ${deferDrawingTools ? '' : `<script>${ENHANCED_DRAWING_TOOLS_JS}</script>`}
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
-      html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; position: relative; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+      html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; position: relative; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
       #chart { width: 100%; height: 100%; position: relative; z-index: 1; background: transparent; touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
       #chart canvas { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
       #chart .tv-lightweight-charts, #chart table, #chart td { touch-action: none; }
@@ -237,6 +237,17 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
       [data-trade-stop-drag-key]::before { content: ''; position: absolute; top: -12px; right: 0; bottom: -12px; left: 0; }
       [data-pending-order] { touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
       [data-pending-order]::before { content: ''; position: absolute; top: -12px; right: -6px; bottom: -12px; left: -6px; }
+      [data-rtx5-line-cancel] { touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+      [data-rtx5-line-cancel]::before { content: ''; position: absolute; top: -12px; right: -4px; bottom: -12px; left: -4px; }
+      .rtx5-anchored-trade-line[data-rtx5-line-style="solid"] {
+        border-top-width: 0px !important;
+        border-top-color: transparent !important;
+        box-sizing: content-box !important;
+        height: 1.2px !important;
+        background-image: none !important;
+        transform-origin: center left !important;
+        transform: none !important;
+      }
       .rtx5-anchored-trade-line[data-rtx5-line-style="dashed"] {
         border-top-width: 0px !important;
         border-top-color: transparent !important;
@@ -270,7 +281,6 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         transform: scaleY(0.85) !important;
         transform: scaleY(var(--rtx5-dotted-hairline-scale, 0.85)) !important;
       }
-      html.rtx5-low-dpr .rtx5-anchored-trade-line,
       html.rtx5-low-dpr .rtx5-anchored-trade-line[data-rtx5-line-style="dashed"],
       html.rtx5-low-dpr .rtx5-anchored-trade-line[data-rtx5-open-position="true"][data-rtx5-line-style="dashed"],
       html.rtx5-low-dpr .rtx5-anchored-trade-line[data-rtx5-line-style="dotted"] {
@@ -5302,7 +5312,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
       }
 
       function postChartGeometry() {
-        if (!chart || _chartCollapsedForHiddenAndroid) {
+        if (!chart || _chartCollapsedForHiddenAndroid || (typeof document !== 'undefined' && document.hidden)) {
           return;
         }
         try {
@@ -7206,6 +7216,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             lastPrice: typeof startPrice === 'number' && isFinite(startPrice) ? startPrice : hit.price,
             pointerX: startPoint && typeof startPoint.x === 'number' ? startPoint.x : null,
             pointerY: startPoint && typeof startPoint.y === 'number' ? startPoint.y : hit.y,
+            startPointerY: startPoint && typeof startPoint.y === 'number' ? startPoint.y : hit.y,
             pointerOffsetY: startPoint && typeof startPoint.y === 'number' && typeof hit.y === 'number' ? startPoint.y - hit.y : 0,
             pointerId: capturedPointerId,
             captureTarget: el,
@@ -7214,7 +7225,18 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             logicalRangeLock: getVisibleLogicalRangeSnapshot(),
             manualRangeBeforeDrag: manualRangeBeforeDrag,
             manualReferenceSpanBeforeDrag: manualReferenceSpanBeforeDrag,
+            magnifierArmed: false,
+            magnifierHoldTimer: null,
           };
+          if (typeof setTimeout === 'function') {
+            var dragRefForMagnifier = activeTradeLineDrag;
+            dragRefForMagnifier.magnifierHoldTimer = setTimeout(function() {
+              dragRefForMagnifier.magnifierHoldTimer = null;
+              if (activeTradeLineDrag !== dragRefForMagnifier) return;
+              dragRefForMagnifier.magnifierArmed = true;
+              scheduleTradeLineDragDomRefresh();
+            }, 160);
+          }
           prepareTradeLineMagnifierSources();
           suspendChartTouchInteractions();
           cancelLightweightChartsActiveTouch();
@@ -7267,6 +7289,17 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           }
           activeTradeLineDrag.pointerX = point.x;
           activeTradeLineDrag.pointerY = point.y;
+          if (
+            activeTradeLineDrag.magnifierArmed === false &&
+            typeof activeTradeLineDrag.startPointerY === 'number' &&
+            Math.abs(point.y - activeTradeLineDrag.startPointerY) >= 4
+          ) {
+            if (activeTradeLineDrag.magnifierHoldTimer) {
+              try { clearTimeout(activeTradeLineDrag.magnifierHoldTimer); } catch (_mhtErr) {}
+              activeTradeLineDrag.magnifierHoldTimer = null;
+            }
+            activeTradeLineDrag.magnifierArmed = true;
+          }
           // The pointer can move while a rounded/edge-clamped price stays the
           // same. Refresh the loupe independently so it never lags the finger.
           scheduleTradeLineDragDomRefresh();
@@ -7293,6 +7326,10 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           keepTradeLineDragTimeScaleLocked(false);
           var drag = activeTradeLineDrag;
           activeTradeLineDrag = null;
+          if (drag.magnifierHoldTimer) {
+            try { clearTimeout(drag.magnifierHoldTimer); } catch (_mhtClearErr) {}
+            drag.magnifierHoldTimer = null;
+          }
           hideTradeLineMagnifier();
           discardTradeLineMagnifierSources();
           // Release the pointer capture and restore the original touch
@@ -7881,9 +7918,122 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           return true;
         };
 
+        var activeLineCancelTap = null;
+        var suppressChartTapForLineCancel = function() {
+          var until = Date.now() + 850;
+          if (typeof suppressNextChartClickUntil === 'number') {
+            suppressNextChartClickUntil = Math.max(suppressNextChartClickUntil, until);
+          }
+          if (typeof suppressChartTapUntil === 'number') {
+            suppressChartTapUntil = Math.max(suppressChartTapUntil, until);
+          }
+          if (typeof window !== 'undefined') {
+            window.__rtx5SuppressChartTapUntil = Math.max(
+              typeof window.__rtx5SuppressChartTapUntil === 'number' ? window.__rtx5SuppressChartTapUntil : 0,
+              until
+            );
+          }
+        };
+        var resolveLineCancelButtonFromEvent = function(event) {
+          var directBtn =
+            event && event.target && typeof event.target.closest === 'function'
+              ? event.target.closest('[data-rtx5-line-cancel]')
+              : null;
+          if (directBtn && directBtn._rtx5CancelPayload && directBtn.style && directBtn.style.visibility !== 'hidden') {
+            return directBtn;
+          }
+          var pt = getClientPoint(event);
+          if (!pt || typeof _overlayDomNodesByKey !== 'object' || !_overlayDomNodesByKey) {
+            return null;
+          }
+          var tappedPendingLabel = Boolean(
+            event &&
+            event.target &&
+            typeof event.target.closest === 'function' &&
+            event.target.closest('[data-pending-order]')
+          );
+          var bestBtn = null;
+          var bestDist = Infinity;
+          for (var domKey in _overlayDomNodesByKey) {
+            if (domKey.indexOf('cancel:') !== 0) continue;
+            var candidate = _overlayDomNodesByKey[domKey];
+            if (!candidate || !candidate._rtx5CancelPayload || !candidate.parentNode) continue;
+            if (candidate.style && candidate.style.visibility === 'hidden') continue;
+            if (typeof candidate.getBoundingClientRect !== 'function') continue;
+            var rect = candidate.getBoundingClientRect();
+            if (!(rect.width > 0) || !(rect.height > 0)) continue;
+            var isPendingCancel =
+              candidate._rtx5CancelPayload.type === 'CHART_PENDING_ORDER_CANCEL' ||
+              candidate._rtx5CancelPayload.type === 'CHART_PENDING_ORDER_CANCEL_STOP';
+            var rightPad = tappedPendingLabel && isPendingCancel ? 2 : (isPendingCancel ? 6 : 10);
+            if (
+              pt.x >= rect.left - 10 &&
+              pt.x <= rect.right + rightPad &&
+              pt.y >= rect.top - 14 &&
+              pt.y <= rect.bottom + 14
+            ) {
+              var cx = (rect.left + rect.right) / 2;
+              var cy = (rect.top + rect.bottom) / 2;
+              var dist = Math.hypot(pt.x - cx, pt.y - cy);
+              if (dist < bestDist) {
+                bestDist = dist;
+                bestBtn = candidate;
+              }
+            }
+          }
+          return bestBtn;
+        };
+        var clearActiveLineCancelTap = function(restoreVisual) {
+          if (!activeLineCancelTap) return;
+          var btn = activeLineCancelTap.btn;
+          activeLineCancelTap = null;
+          if (btn && btn.style) {
+            btn.style.transform = '';
+            if (restoreVisual) {
+              btn.style.opacity = '1';
+            }
+          }
+        };
+
         var onPointerDown = function(event) {
           if (typeof _lastPointerMoveTarget !== 'undefined') { _lastPointerMoveTarget = null; _lastPointerMoveIgnored = false; }
-          if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-pending-order]')) return;
+          if (typeof resolveLineCancelButtonFromEvent === 'function') {
+            var cancelBtn = resolveLineCancelButtonFromEvent(event);
+            if (cancelBtn) {
+              var cancelDownPt = getClientPoint(event);
+              activeLineCancelTap = {
+                btn: cancelBtn,
+                startX: cancelDownPt ? cancelDownPt.x : 0,
+                startY: cancelDownPt ? cancelDownPt.y : 0,
+                moved: false,
+                dispatched: false,
+              };
+              pendingPointerTap = null;
+              tapCandidate = null;
+              vertPanPending = null;
+              clearCompletedChartTap();
+              suppressChartTapForLineCancel();
+              if (cancelBtn.style) {
+                cancelBtn.style.opacity = '0.55';
+                cancelBtn.style.transform = 'scale(0.92)';
+              }
+              if (event && typeof event.stopImmediatePropagation === 'function') {
+                event.stopImmediatePropagation();
+              }
+              stopChartEvent(event);
+              return;
+            }
+          }
+          if (event.target && typeof event.target.closest === 'function' && (event.target.closest('[data-pending-order]') || event.target.closest('[data-rtx5-line-cancel]'))) {
+            pendingPointerTap = null;
+            tapCandidate = null;
+            vertPanPending = null;
+            clearCompletedChartTap();
+            if (typeof suppressChartTapForLineCancel === 'function') {
+              suppressChartTapForLineCancel();
+            }
+            return;
+          }
           if (event.target && typeof event.target.closest === 'function' && event.target.closest('.rtx5-overlay-trade-label button')) return;
           lastRealPointerEventAt = Date.now();
           cancelTouchEndOrphanRecovery();
@@ -8034,12 +8184,27 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
 
         var onPointerMove = function(event) {
           lastRealPointerEventAt = Date.now();
+          if (activeLineCancelTap) {
+            var cancelMovePt = getClientPoint(event);
+            if (
+              cancelMovePt &&
+              Math.hypot(cancelMovePt.x - activeLineCancelTap.startX, cancelMovePt.y - activeLineCancelTap.startY) > 16
+            ) {
+              activeLineCancelTap.moved = true;
+              if (activeLineCancelTap.btn && activeLineCancelTap.btn.style) {
+                activeLineCancelTap.btn.style.opacity = '1';
+                activeLineCancelTap.btn.style.transform = '';
+              }
+            }
+            stopChartEvent(event);
+            return;
+          }
           var moveTarget = event && event.target;
           if (moveTarget) {
             if (typeof _lastPointerMoveTarget !== 'undefined' && moveTarget === _lastPointerMoveTarget) {
               if (_lastPointerMoveIgnored) return;
             } else {
-              var moveTargetIgnored = typeof moveTarget.closest === 'function' && Boolean(moveTarget.closest('[data-pending-order]') || moveTarget.closest('.rtx5-overlay-trade-label button'));
+              var moveTargetIgnored = typeof moveTarget.closest === 'function' && Boolean(moveTarget.closest('[data-pending-order]') || moveTarget.closest('[data-rtx5-line-cancel]') || moveTarget.closest('.rtx5-overlay-trade-label button'));
               if (typeof _lastPointerMoveTarget !== 'undefined') { _lastPointerMoveTarget = moveTarget; _lastPointerMoveIgnored = moveTargetIgnored; }
               if (moveTargetIgnored) return;
             }
@@ -8208,11 +8373,41 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           cancelTouchEndOrphanRecovery();
           lastRealPointerEventAt = Date.now();
           cancelPendingOpenPositionHold();
+          if (activeLineCancelTap) {
+            var pendingCancel = activeLineCancelTap;
+            activeLineCancelTap = null;
+            suppressChartTapForLineCancel();
+            if (pendingCancel.btn && pendingCancel.btn.style) {
+              pendingCancel.btn.style.transform = '';
+            }
+            var cancelUpPt = getClientPoint(event);
+            var movedTooFar = pendingCancel.moved || Boolean(
+              cancelUpPt &&
+              Math.hypot(cancelUpPt.x - pendingCancel.startX, cancelUpPt.y - pendingCancel.startY) > 16
+            );
+            if (!movedTooFar && !pendingCancel.dispatched && pendingCancel.btn && typeof pendingCancel.btn._rtx5DispatchLineCancel === 'function') {
+              pendingCancel.dispatched = true;
+              pendingCancel.btn._rtx5DispatchLineCancel(event, true);
+            } else if (pendingCancel.btn && pendingCancel.btn.style) {
+              pendingCancel.btn.style.opacity = '1';
+            }
+            releasePointer(event);
+            pendingPointerTap = null;
+            tapCandidate = null;
+            vertPanPending = null;
+            clearCompletedChartTap();
+            if (event && typeof event.stopImmediatePropagation === 'function') {
+              event.stopImmediatePropagation();
+            }
+            stopChartEvent(event);
+            return;
+          }
           if (
             event.target &&
             typeof event.target.closest === 'function' &&
-            (event.target.closest('[data-pending-order]') || event.target.closest('.rtx5-overlay-trade-label button'))
+            (event.target.closest('[data-pending-order]') || event.target.closest('[data-rtx5-line-cancel]') || event.target.closest('.rtx5-overlay-trade-label button'))
           ) {
+            suppressChartTapForLineCancel();
             releasePointer(event);
             pendingPointerTap = null;
             tapCandidate = null;
@@ -8411,6 +8606,12 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           cancelTouchEndOrphanRecovery();
           cancelPositionStopHold();
           cancelPendingOpenPositionHold();
+          if (activeLineCancelTap) {
+            suppressChartTapForLineCancel();
+            clearActiveLineCancelTap(true);
+            releasePointer(event);
+            return;
+          }
           clearCompletedChartTap();
           tapCandidate = null;
           if (isDrawingToolInteractionActive()) {
@@ -8499,12 +8700,13 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         };
 
         var onClick = function(event) {
-          if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-pending-order]')) return;
+          if (event.target && typeof event.target.closest === 'function' && (event.target.closest('[data-pending-order]') || event.target.closest('[data-rtx5-line-cancel]'))) return;
           if (event.target && typeof event.target.closest === 'function' && event.target.closest('.rtx5-overlay-trade-label button')) return;
           if (isDrawingToolInteractionActive()) return;
           if (
             Date.now() <= suppressNextChartClickUntil ||
             Date.now() <= suppressChartTapUntil ||
+            (typeof window !== 'undefined' && typeof window.__rtx5SuppressChartTapUntil === 'number' && Date.now() <= window.__rtx5SuppressChartTapUntil) ||
             isDrawingTapSuppressedNow()
           ) {
             return;
@@ -8522,6 +8724,21 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
 
         var onWindowPointerMove = function(event) {
           lastRealPointerEventAt = Date.now();
+          if (activeLineCancelTap) {
+            var winCancelMovePt = getClientPoint(event);
+            if (
+              winCancelMovePt &&
+              Math.hypot(winCancelMovePt.x - activeLineCancelTap.startX, winCancelMovePt.y - activeLineCancelTap.startY) > 16
+            ) {
+              activeLineCancelTap.moved = true;
+              if (activeLineCancelTap.btn && activeLineCancelTap.btn.style) {
+                activeLineCancelTap.btn.style.opacity = '1';
+                activeLineCancelTap.btn.style.transform = '';
+              }
+            }
+            stopChartEvent(event);
+            return;
+          }
           // Avoid dual PointerEvent + TouchEvent collisions on iOS WKWebView and modern Android:
           // when PointerEvents are supported, ignore TouchEvent moves here except to block
           // LWC's native touch pan while our custom vertical pan / axis scale / trade drag is active.
@@ -8624,6 +8841,32 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           cancelTouchEndOrphanRecovery();
           lastRealPointerEventAt = Date.now();
           cancelPositionStopHold();
+          if (activeLineCancelTap) {
+            var winPendingCancel = activeLineCancelTap;
+            activeLineCancelTap = null;
+            suppressChartTapForLineCancel();
+            if (winPendingCancel.btn && winPendingCancel.btn.style) {
+              winPendingCancel.btn.style.transform = '';
+            }
+            var winCancelUpPt = getClientPoint(event);
+            var winMovedTooFar = winPendingCancel.moved || Boolean(
+              winCancelUpPt &&
+              Math.hypot(winCancelUpPt.x - winPendingCancel.startX, winCancelUpPt.y - winPendingCancel.startY) > 16
+            );
+            if (!winMovedTooFar && !winPendingCancel.dispatched && winPendingCancel.btn && typeof winPendingCancel.btn._rtx5DispatchLineCancel === 'function') {
+              winPendingCancel.dispatched = true;
+              winPendingCancel.btn._rtx5DispatchLineCancel(event, true);
+            } else if (winPendingCancel.btn && winPendingCancel.btn.style) {
+              winPendingCancel.btn.style.opacity = '1';
+            }
+            releasePointer(event);
+            pendingPointerTap = null;
+            tapCandidate = null;
+            vertPanPending = null;
+            clearCompletedChartTap();
+            stopChartEvent(event);
+            return;
+          }
           if (finishOpenPositionHold(event, false)) {
             releasePointer(event);
             finishHorizontalScrollGesture();
@@ -8707,6 +8950,12 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           cancelTouchEndOrphanRecovery();
           cancelPositionStopHold();
           cancelPendingOpenPositionHold();
+          if (activeLineCancelTap) {
+            suppressChartTapForLineCancel();
+            clearActiveLineCancelTap(true);
+            releasePointer(event);
+            return;
+          }
           if (finishOpenPositionHold(event, true)) {
             releasePointer(event);
             finishHorizontalScrollGesture();
@@ -8807,6 +9056,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         window.addEventListener('touchcancel', onWindowPointerCancel, listenerOptions);
         el.addEventListener('click', onClick, true);
         var clearStrandedPointerGestureState = function() {
+          clearActiveLineCancelTap(true);
           cancelTouchEndOrphanRecovery();
           cancelQueuedVerticalPanFrame();
           cancelPositionStopHold();
@@ -8916,6 +9166,11 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           syntheticRightPriceScaleFallbackRange = null;
           rightPriceScaleGestureActive = false;
           rightPriceScaleGestureState = null;
+          clearActiveLineCancelTap(false);
+          if (activeTradeLineDrag && activeTradeLineDrag.magnifierHoldTimer) {
+            try { clearTimeout(activeTradeLineDrag.magnifierHoldTimer); } catch (_detachMagTimerErr) {}
+            activeTradeLineDrag.magnifierHoldTimer = null;
+          }
           activeTradeLineDrag = null;
           activeOpenPositionHold = null;
           openPositionHoldAutoScaleActive = false;
@@ -9707,15 +9962,87 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         }
       }
 
+      function computeCandleLuminance(color) {
+        if (typeof color !== 'string') return null;
+        var s = color.trim().toLowerCase();
+        if (s === 'white') return 1;
+        if (s === 'black') return 0;
+        var hex = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+        if (hex) {
+          var v = hex[1];
+          var r = v.length === 3 ? parseInt(v[0] + v[0], 16) : parseInt(v.slice(0, 2), 16);
+          var g = v.length === 3 ? parseInt(v[1] + v[1], 16) : parseInt(v.slice(2, 4), 16);
+          var b = v.length === 3 ? parseInt(v[2] + v[2], 16) : parseInt(v.slice(4, 6), 16);
+          var a = v.length === 8 ? parseInt(v.slice(6, 8), 16) / 255 : 1;
+          return a <= 0 ? null : (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        }
+        var rgb = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/);
+        if (rgb) {
+          var alpha = rgb[4] !== undefined ? Number(rgb[4]) : 1;
+          return alpha <= 0 ? null : (0.299 * Number(rgb[1]) + 0.587 * Number(rgb[2]) + 0.114 * Number(rgb[3])) / 255;
+        }
+        return null;
+      }
+
+      function resolveMarketPriceBadgeTextColor(bgColor) {
+        var lum = computeCandleLuminance(bgColor);
+        if (lum === null) return '#FFFFFF';
+        return lum > 0.62 ? '#0F172A' : '#FFFFFF';
+      }
+
+      function resolveMarketPriceBadgeBoxShadow(role, badgeColor, chartBgColor) {
+        var parts = [];
+        if (role === 'live') {
+          parts.push('0 -1px 0 ' + (chartBgColor || '#0D1117'));
+        }
+        var cLum = computeCandleLuminance(badgeColor);
+        var bLum = computeCandleLuminance(chartBgColor);
+        if (cLum !== null && bLum !== null && Math.abs(cLum - bLum) < 0.14) {
+          parts.push(
+            bLum < 0.5
+              ? 'inset 0 0 0 1px rgba(148,163,184,0.48)'
+              : 'inset 0 0 0 1px rgba(15,23,42,0.28)'
+          );
+        }
+        return parts.length > 0 ? parts.join(', ') : 'none';
+      }
+
+      function resolveChartCandleStrokeColor(candleColor, bgColor) {
+        var cLum = computeCandleLuminance(candleColor);
+        var bLum = computeCandleLuminance(bgColor);
+        if (cLum === null || bLum === null) return candleColor;
+        if (Math.abs(cLum - bLum) < 0.14) {
+          return bLum < 0.5 ? '#94A3B8' : '#1E293B';
+        }
+        return candleColor;
+      }
+
       function pickSeriesColors(opts, chartType) {
         var c = (opts && opts.customColors) || {};
+        var bg = c.background || lastChartBackgroundColor || '#121212';
         var up = c.candlesUptrend || '#2962FF';
         var down = c.candlesDowntrend || '#EF5350';
+        var strokeUp = resolveChartCandleStrokeColor(up, bg);
+        var strokeDown = resolveChartCandleStrokeColor(down, bg);
         var hollowBody = c.hollowBody || 'rgba(0,0,0,0)';
         if (chartType === 'hollow') {
-          return { up: up, down: down, bodyUp: hollowBody, bodyDown: hollowBody };
+          return {
+            up: up,
+            down: down,
+            strokeUp: strokeUp,
+            strokeDown: strokeDown,
+            bodyUp: hollowBody,
+            bodyDown: hollowBody,
+          };
         }
-        return { up: up, down: down, bodyUp: up, bodyDown: down };
+        return {
+          up: up,
+          down: down,
+          strokeUp: strokeUp,
+          strokeDown: strokeDown,
+          bodyUp: up,
+          bodyDown: down,
+        };
       }
 
       function readAreaDirectionValue(point) {
@@ -10342,10 +10669,10 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             downColor: colors.bodyDown,
             bodyUpColor: colors.bodyUp,
             bodyDownColor: colors.bodyDown,
-            borderUpColor: colors.up,
-            borderDownColor: colors.down,
-            wickUpColor: colors.up,
-            wickDownColor: colors.down,
+            borderUpColor: colors.strokeUp || colors.up,
+            borderDownColor: colors.strokeDown || colors.down,
+            wickUpColor: colors.strokeUp || colors.up,
+            wickDownColor: colors.strokeDown || colors.down,
             borderVisible: true,
             // Renko reuses the OHLC body renderer, but each price brick is a
             // solid open-to-close box and must not inherit candle wicks.
@@ -10460,6 +10787,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
                 if (
                   Date.now() <= suppressNextChartClickUntil ||
                   Date.now() <= suppressChartTapUntil ||
+                  (typeof window !== 'undefined' && typeof window.__rtx5SuppressChartTapUntil === 'number' && Date.now() <= window.__rtx5SuppressChartTapUntil) ||
                   isDrawingTapSuppressedNow()
                 ) {
                   return;
@@ -10838,7 +11166,8 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
       try {
         if (typeof ResizeObserver === 'function') {
           var _resizeObserver = new ResizeObserver(function(entries) {
-          if (!chartRuntimeActive && !_pendingInit) {
+          var docHidden = typeof document !== 'undefined' && !!document.hidden;
+          if (docHidden || (!chartRuntimeActive && !_pendingInit)) {
             _pendingResizeOnResume = true;
             return;
           }
@@ -10898,7 +11227,8 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         if (chartElForResize) _resizeObserver.observe(chartElForResize);
         } else {
           window.addEventListener('resize', function() {
-            if (!chartRuntimeActive && !_pendingInit) {
+            var docHidden = typeof document !== 'undefined' && !!document.hidden;
+            if (docHidden || (!chartRuntimeActive && !_pendingInit)) {
               _pendingResizeOnResume = true;
               return;
             }
@@ -11827,7 +12157,9 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           try {
             refreshAreaSeriesDirection(true);
           } catch (_areaDirectionRefreshError) {}
-          if (window._drawingManager && typeof window._drawingManager.refreshCrosshairData === 'function') {
+          if (window._drawingManager && typeof window._drawingManager.refreshForDataUpdate === 'function') {
+            try { window._drawingManager.refreshForDataUpdate(); } catch (_drawingDataRefreshErr) {}
+          } else if (window._drawingManager && typeof window._drawingManager.refreshCrosshairData === 'function') {
             try { window._drawingManager.refreshCrosshairData(); } catch (_crosshairRefreshErr) {}
           }
           var didPrependHistory =
@@ -12006,6 +12338,9 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             }
           }
           scheduleMarketPriceScaleDomOnly();
+          if (window._drawingManager && typeof window._drawingManager.refreshForDataUpdate === 'function') {
+            try { window._drawingManager.refreshForDataUpdate(); } catch (_drawingPostDataRefreshErr) {}
+          }
           return true;
         } catch (e) {
           postError('updateChartData', e);
@@ -12060,11 +12395,10 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
       }
 
       // Cached timeframe change on the same account and symbol (for example M1 to M5). Positions,
-      // pending orders, SL/TP lines and the live price are prices, true on every timeframe, so
-      // they stay on screen through the swap instead of blinking off until native sends them
-      // again: updateChartData draws the kept lines again right after setData. Only what is tied
-      // to bar times (trade markers and trade-history arrows) and the drawings (native filters
-      // them per timeframe) are removed; native sends the new timeframe's set after the switch.
+      // pending orders, SL/TP lines, drawings (shared across all 9 timeframes of the same symbol),
+      // and the live price stay on screen through the swap instead of blinking off: updateChartData
+      // redraws kept price lines and re-projects drawing anchors right after setData. Only bar-time
+      // execution markers and trade-history arrows are cleared until native sends the new set.
       function clearChartTimeframePresentationForActivation() {
         // Immediately clear stale volume bars before switching timeframes so old
         // timeframe volume never flashes on the incoming chart.
@@ -12091,13 +12425,15 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         if (typeof requestTradeHistoryCanvasRedraw === 'function') {
           requestTradeHistoryCanvasRedraw();
         }
+        // Keep persisted symbol drawings across timeframe switches (M1..MN), only stopping
+        // any unfinished in-progress drawing gesture so anchors re-project cleanly on setData.
         if (
           window._drawingManager &&
-          typeof window._drawingManager.setSerializedDrawings === 'function'
+          typeof window._drawingManager._stopAllTools === 'function'
         ) {
           try {
-            window._drawingManager.setSerializedDrawings([]);
-          } catch (_drawingTimeframeClearError) {}
+            window._drawingManager._stopAllTools();
+          } catch (_drawingTimeframeStopError) {}
         }
       }
 
@@ -12393,6 +12729,13 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           flushPendingTick,
           LIVE_TICK_FLUSH_FALLBACK_MS
         );
+        // Under low-RAM Android memory conservation, skip arming 60Hz Chromium
+        // Choreographer rAF callbacks on every tick so ExternalBeginFrameSourceAndroid
+        // doFrame JNI exits do not stall on ART GC safepoints (RTX5-MOBILE-3Q);
+        // the bounded LIVE_TICK_FLUSH_FALLBACK_MS timer flushes the coalesced tick.
+        if (isAndroidWebView && window.__rtx5ConserveChartMemory === true) {
+          return;
+        }
         try {
           tickFlushHandle = requestAnimationFrame(flushPendingTick);
         } catch (_) {
@@ -13617,6 +13960,10 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         if (typeof cancelChartTradeLineDragMove === 'function') {
           cancelChartTradeLineDragMove();
         }
+        if (clearedDrag && clearedDrag.magnifierHoldTimer) {
+          try { clearTimeout(clearedDrag.magnifierHoldTimer); } catch (_clearMagTimerErr) {}
+          clearedDrag.magnifierHoldTimer = null;
+        }
         hideTradeLineMagnifier();
         discardTradeLineMagnifierSources();
         if (clearedDrag || clearedHold) {
@@ -13946,6 +14293,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             key.indexOf('label:') !== 0 &&
             key.indexOf('line:') !== 0 &&
             key.indexOf('box:') !== 0 &&
+            key.indexOf('cancel:') !== 0 &&
             key.indexOf('history-segment:') !== 0 &&
             key.indexOf('history-arrow:') !== 0 &&
             key !== 'move-badge'
@@ -14761,6 +15109,26 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
                 liveBadge._rtx5Bg = liveColor;
                 liveBadge.style.background = liveColor;
               }
+              var nextLiveBadgeTextColor =
+                typeof resolveMarketPriceBadgeTextColor === 'function'
+                  ? resolveMarketPriceBadgeTextColor(liveColor)
+                  : '#FFFFFF';
+              if (liveBadge._rtx5Color !== nextLiveBadgeTextColor) {
+                liveBadge._rtx5Color = nextLiveBadgeTextColor;
+                liveBadge.style.color = nextLiveBadgeTextColor;
+              }
+              var nextLiveBadgeShadow =
+                typeof resolveMarketPriceBadgeBoxShadow === 'function'
+                  ? resolveMarketPriceBadgeBoxShadow(
+                      'live',
+                      liveColor,
+                      lastChartBackgroundColor || '#0D1117'
+                    )
+                  : '0 -1px 0 ' + (lastChartBackgroundColor || '#0D1117') + ', 0 1px 4px rgba(0,0,0,0.34)';
+              if (liveBadge._rtx5BoxShadow !== nextLiveBadgeShadow) {
+                liveBadge._rtx5BoxShadow = nextLiveBadgeShadow;
+                liveBadge.style.boxShadow = nextLiveBadgeShadow;
+              }
               if (liveBadge._rtx5LastVis !== visibility) {
                 liveBadge._rtx5LastVis = visibility;
                 liveBadge.style.visibility = visibility;
@@ -14897,6 +15265,26 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
                 askBadge._rtx5Bg = askColor;
                 askBadge.style.background = askColor;
               }
+              var nextAskBadgeTextColor =
+                typeof resolveMarketPriceBadgeTextColor === 'function'
+                  ? resolveMarketPriceBadgeTextColor(askColor)
+                  : '#FFFFFF';
+              if (askBadge._rtx5Color !== nextAskBadgeTextColor) {
+                askBadge._rtx5Color = nextAskBadgeTextColor;
+                askBadge.style.color = nextAskBadgeTextColor;
+              }
+              var nextAskBadgeShadow =
+                typeof resolveMarketPriceBadgeBoxShadow === 'function'
+                  ? resolveMarketPriceBadgeBoxShadow(
+                      'ask',
+                      askColor,
+                      lastChartBackgroundColor || '#0D1117'
+                    )
+                  : '0 1px 3px rgba(0,0,0,0.28)';
+              if (askBadge._rtx5BoxShadow !== nextAskBadgeShadow) {
+                askBadge._rtx5BoxShadow = nextAskBadgeShadow;
+                askBadge.style.boxShadow = nextAskBadgeShadow;
+              }
               if (askBadge._rtx5LastVis !== askVis) {
                 askBadge._rtx5LastVis = askVis;
                 askBadge.style.visibility = askVis;
@@ -15015,13 +15403,16 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             repositionAxisMetrics && typeof repositionAxisMetrics.axisWidth === 'number' && isFinite(repositionAxisMetrics.axisWidth) && repositionAxisMetrics.axisWidth > 0
               ? (Math.round(repositionAxisMetrics.axisWidth) + 'px')
               : null;
+          var repositionCancelLeft = (repositionLineLeft !== null ? repositionLineLeft : 0) + 4;
+          var repositionCancelLeftStr = repositionCancelLeft + 'px';
           for (var i = 0; i < lines.length; i++) {
             var ln = lines[i];
             if (!ln || !ln.id || typeof ln.price !== 'number' || !isFinite(ln.price)) continue;
             var lineNode = _overlayDomNodesByKey['line:' + ln.id];
             var labelNode = _overlayDomNodesByKey['label:anchored:' + ln.id];
             var boxNode = _overlayDomNodesByKey['box:' + ln.id];
-            if (!lineNode && !labelNode && !boxNode) continue;
+            var cancelNode = _overlayDomNodesByKey['cancel:' + ln.id];
+            if (!lineNode && !labelNode && !boxNode && !cancelNode) continue;
             var y = series.priceToCoordinate(ln.price);
             if (typeof y !== 'number' || !isFinite(y)) continue;
             renderPendingOrderDraftAdornment(_overlayLabelLayer, ln, y, bounds, null);
@@ -15070,6 +15461,14 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
                   isLeftAnchored ? 'left' : 'center'
                 );
               }
+              if (cancelNode) {
+                var offsetLabelLeftStr = (repositionCancelLeft + 24) + 'px';
+                if (labelNode.style.left !== offsetLabelLeftStr) {
+                  labelNode.style.left = offsetLabelLeftStr;
+                  labelNode._rtx5LastLaneKey = '';
+                  labelNode._rtx5LastDraftLayoutKey = '';
+                }
+              }
               if (!isOpenPosition && labelNode._rtx5LastVis !== visibility) {
                 labelNode._rtx5LastVis = visibility;
                 labelNode.style.visibility = visibility;
@@ -15101,7 +15500,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             }
             if (boxNode) {
               if (!isOpenPosition) {
-                var boxHeight = isPendingOrderDraftLine(ln) ? 14 : OVERLAY_POSITION_BOX_HEIGHT;
+                var boxHeight = OVERLAY_POSITION_BOX_HEIGHT;
                 var nextNonOpenBoxTop = Math.round(y - boxHeight / 2) + 'px';
                 if (boxNode._rtx5LastTop !== nextNonOpenBoxTop) {
                   boxNode._rtx5LastTop = nextNonOpenBoxTop;
@@ -15121,6 +15520,21 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
                 }
               }
             }
+            if (cancelNode) {
+              var nextCancelTopStr = Math.round(y - 10) + 'px';
+              if (cancelNode._rtx5LastTop !== nextCancelTopStr) {
+                cancelNode._rtx5LastTop = nextCancelTopStr;
+                cancelNode.style.top = nextCancelTopStr;
+              }
+              if (cancelNode._rtx5LastVis !== visibility) {
+                cancelNode._rtx5LastVis = visibility;
+                cancelNode.style.visibility = visibility;
+              }
+              if (repositionCancelLeftStr && cancelNode._rtx5LastLeft !== repositionCancelLeftStr) {
+                cancelNode._rtx5LastLeft = repositionCancelLeftStr;
+                cancelNode.style.left = repositionCancelLeftStr;
+              }
+            }
           }
           anchoredLabelRecords.sort(function(left, right) {
             if (left.y !== right.y) return left.y - right.y;
@@ -15129,12 +15543,66 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             return lid < rid ? -1 : lid > rid ? 1 : 0;
           });
           var anchoredLabelTops = resolveAnchoredOverlayLabelTops(anchoredLabelRecords);
-          var repositionOverlap = resolveOpenPositionOverlapClusters(anchoredLabelRecords, anchoredLabelTops);
+          var repositionOverlap = resolveOpenPositionOverlapClusters(anchoredLabelRecords, anchoredLabelTops, bounds);
+          var repositionActiveDraftYs = [];
+          for (var draftYIdx = 0; draftYIdx < anchoredLabelRecords.length; draftYIdx++) {
+            var draftRec = anchoredLabelRecords[draftYIdx];
+            if (
+              draftRec &&
+              draftRec.paneVisible &&
+              typeof draftRec.id === 'string' &&
+              (
+                draftRec.id === 'chart-trade-entry-preview' ||
+                draftRec.id === 'chart-trade-stop-limit-preview' ||
+                draftRec.id === 'chart-trade-sl-preview' ||
+                draftRec.id === 'chart-trade-tp-preview'
+              )
+            ) {
+              repositionActiveDraftYs.push(draftRec.y);
+            }
+          }
+          var lastVisiblePersistedStopY = null;
           var lastVisibleRepositionBoxTop = null;
           for (var labelIndex = 0; labelIndex < anchoredLabelRecords.length; labelIndex++) {
             var record = anchoredLabelRecords[labelIndex];
-            var labelTop = anchoredLabelTops[labelIndex];
             var overlapState = record.isOpenPosition ? repositionOverlap[labelIndex] : null;
+            var labelTop =
+              overlapState && typeof overlapState.resolvedTop === 'number' && isFinite(overlapState.resolvedTop)
+                ? overlapState.resolvedTop
+                : anchoredLabelTops[labelIndex];
+            var recordId = typeof record.id === 'string' ? record.id : '';
+            var isPersistedStopRec =
+              recordId.indexOf('sl-') === 0 ||
+              recordId.indexOf('tp-') === 0 ||
+              recordId.indexOf('order-sl-') === 0 ||
+              recordId.indexOf('order-tp-') === 0;
+            var stopOccluded = false;
+            if (isPersistedStopRec && record.paneVisible) {
+              for (var dCheckIdx = 0; dCheckIdx < repositionActiveDraftYs.length; dCheckIdx++) {
+                if (Math.abs(repositionActiveDraftYs[dCheckIdx] - record.y) <= 18) {
+                  stopOccluded = true;
+                  break;
+                }
+              }
+              if (!stopOccluded && lastVisiblePersistedStopY !== null && Math.abs(record.y - lastVisiblePersistedStopY) <= 14) {
+                stopOccluded = true;
+              }
+              if (!stopOccluded) {
+                lastVisiblePersistedStopY = record.y;
+              }
+            }
+            if (isPersistedStopRec) {
+              var stopVis = record.paneVisible && !stopOccluded ? 'visible' : 'hidden';
+              if (record.node && record.node._rtx5LastVis !== stopVis) {
+                record.node._rtx5LastVis = stopVis;
+                record.node.style.visibility = stopVis;
+              }
+              var stopCancelNode = _overlayDomNodesByKey['cancel:' + recordId];
+              if (stopCancelNode && stopCancelNode._rtx5LastVis !== stopVis) {
+                stopCancelNode._rtx5LastVis = stopVis;
+                stopCancelNode.style.visibility = stopVis;
+              }
+            }
             var hiddenByHeader = false;
             if (record.isOpenPosition && record.paneVisible && (!overlapState || overlapState.occludedLabel !== true) && typeof resolveOpenPositionHeaderSafeLabel === 'function') {
               var nextVisibleOpenTop = null;
@@ -15143,7 +15611,10 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
                 if (!nextRec || !nextRec.isOpenPosition || !nextRec.paneVisible) continue;
                 var nextOv = repositionOverlap[nextIdx];
                 if (nextOv && nextOv.occludedLabel === true) continue;
-                nextVisibleOpenTop = anchoredLabelTops[nextIdx];
+                nextVisibleOpenTop =
+                  nextOv && typeof nextOv.resolvedTop === 'number' && isFinite(nextOv.resolvedTop)
+                    ? nextOv.resolvedTop
+                    : anchoredLabelTops[nextIdx];
                 break;
               }
               var headerSafeReposition = resolveOpenPositionHeaderSafeLabel(
@@ -15168,7 +15639,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
                     : (record.labelSideColor || record.color || '#2962FF');
                 var nextSideText = (overlapState && overlapState.isCluster && overlapState.clusterSideText)
                   ? overlapState.clusterSideText
-                  : record.labelSideText;
+                  : (overlapState && overlapState.resolvedSideText ? overlapState.resolvedSideText : record.labelSideText);
                 var nextValueText = (overlapState && overlapState.isCluster && overlapState.clusterValueText)
                   ? overlapState.clusterValueText
                   : record.labelValueText;
@@ -15478,10 +15949,32 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           return null;
         }
         var draggableLines = resolveDraggableOverlayPriceLines();
+        var hasActiveTradeDraft = false;
+        for (var di = 0; di < draggableLines.length; di++) {
+          var dLine = draggableLines[di];
+          if (
+            dLine && (
+              dLine.dragKey === 'entry' ||
+              dLine.dragKey === 'stopLimit' ||
+              dLine.dragKey === 'sl' ||
+              dLine.dragKey === 'tp'
+            )
+          ) {
+            hasActiveTradeDraft = true;
+            break;
+          }
+        }
         var closest = null;
         var closestDistance = Infinity;
         for (var i = 0; i < draggableLines.length; i++) {
           var line = draggableLines[i];
+          if (
+            hasActiveTradeDraft &&
+            typeof line.dragKey === 'string' &&
+            line.dragKey.indexOf('position-stop:') === 0
+          ) {
+            continue;
+          }
           if (typeof series.priceToCoordinate !== 'function') {
             continue;
           }
@@ -15507,9 +16000,59 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           return;
         }
         var rebuildCopy = arguments[2] === true;
+        var resolveAutoFlippedPendingEntryMeta = function(line, nextEntryPrice) {
+          if (!line || line.id !== 'chart-trade-entry-preview' || typeof line.title !== 'string') {
+            return null;
+          }
+          var bidRef = typeof lastBidPrice === 'number' && isFinite(lastBidPrice) && lastBidPrice > 0
+            ? lastBidPrice
+            : (typeof lastLivePrice === 'number' && isFinite(lastLivePrice) && lastLivePrice > 0 ? lastLivePrice : null);
+          var askRef = typeof lastAskPrice === 'number' && isFinite(lastAskPrice) && lastAskPrice > 0
+            ? lastAskPrice
+            : bidRef;
+          if (bidRef === null || askRef === null) return null;
+          var lowerEdge = Math.min(bidRef, askRef);
+          var upperEdge = Math.max(bidRef, askRef);
+          var isAbove = nextEntryPrice > upperEdge;
+          var isBelow = nextEntryPrice < lowerEdge;
+          if (!isAbove && !isBelow) return null;
+
+          var titleText = line.title;
+          var match = /^(BUY|SELL)\s+(STOP LIMIT|LIMIT|STOP)(.*)$/i.exec(titleText.trim());
+          if (!match) return null;
+          var currentSide = match[1].toUpperCase();
+          var family = match[2].toUpperCase();
+          var suffix = match[3] || '';
+          var nextSide = family === 'LIMIT'
+            ? (isAbove ? 'SELL' : 'BUY')
+            : (isAbove ? 'BUY' : 'SELL');
+          if (nextSide === currentSide) {
+            return { side: nextSide.toLowerCase(), changed: false };
+          }
+          var nextColor = nextSide === 'SELL'
+            ? (line.dragSellColor || '#EA4C4C')
+            : (line.dragBuyColor || '#3183FF');
+          return {
+            side: nextSide.toLowerCase(),
+            changed: true,
+            title: nextSide + ' ' + family + suffix,
+            color: nextColor,
+          };
+        };
         var mutateLineInPlace = function(line) {
           if (!line) return;
           line.price = price;
+          if (line.dragKey === 'entry') {
+            var flippedMeta = resolveAutoFlippedPendingEntryMeta(line, price);
+            if (flippedMeta && flippedMeta.changed) {
+              line.title = flippedMeta.title;
+              line.color = flippedMeta.color;
+              var entryPriceLine = _overlayPriceLinesByDragKey['entry'];
+              if (entryPriceLine && entryPriceLine.api && typeof entryPriceLine.api.applyOptions === 'function') {
+                try { entryPriceLine.api.applyOptions({ color: flippedMeta.color }); } catch (_flipColorErr) {}
+              }
+            }
+          }
           if (!isTradeStopDragKey(line.dragKey)) return;
           var role = line.dragKey === 'sl' || /^position-stop:sl:/.test(line.dragKey) ? 'SL' : 'TP';
           var projection = typeof computeDraggedStopProjection === 'function'
@@ -15530,6 +16073,59 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           line.labelSideText = role;
           line.labelValueText = value;
         };
+        var updatePendingDraftStopProjections = function(targetLines) {
+          if (!Array.isArray(targetLines) || (dragKey !== 'entry' && dragKey !== 'stopLimit')) {
+            return;
+          }
+          var hasStopLimitLine = false;
+          var flippedSide = null;
+          for (var slCheck = 0; slCheck < targetLines.length; slCheck++) {
+            var checkLine = targetLines[slCheck];
+            if (checkLine && checkLine.id === 'chart-trade-stop-limit-preview') {
+              hasStopLimitLine = true;
+            }
+            if (dragKey === 'entry' && checkLine && checkLine.id === 'chart-trade-entry-preview') {
+              var entryFlip = resolveAutoFlippedPendingEntryMeta(checkLine, price);
+              if (entryFlip && entryFlip.side) {
+                flippedSide = entryFlip.side;
+              }
+            }
+          }
+          var activeEntryDragKey = hasStopLimitLine ? 'stopLimit' : 'entry';
+          var sideChangedOnStopLimitTrigger = hasStopLimitLine && dragKey === 'entry' && flippedSide !== null;
+          if (dragKey !== activeEntryDragKey && !sideChangedOnStopLimitTrigger) {
+            return;
+          }
+          for (var si = 0; si < targetLines.length; si++) {
+            var stopLine = targetLines[si];
+            if (!stopLine || (stopLine.id !== 'chart-trade-sl-preview' && stopLine.id !== 'chart-trade-tp-preview')) {
+              continue;
+            }
+            if (dragKey === activeEntryDragKey) {
+              stopLine.dragEntryPrice = price;
+            }
+            if (flippedSide) {
+              stopLine.dragPositionSide = flippedSide;
+            }
+            var stopRole = stopLine.id === 'chart-trade-sl-preview' ? 'SL' : 'TP';
+            var stopProjection = typeof computeDraggedStopProjection === 'function'
+              ? computeDraggedStopProjection(stopLine, stopLine.price)
+              : null;
+            if (stopProjection) {
+              stopLine.title = stopRole + ', ' + stopProjection.valueLabel;
+              stopLine.labelSideText = stopRole;
+              stopLine.labelValueText = stopProjection.valueLabel;
+              var stopLabelNode = _overlayDomNodesByKey['label:anchored:' + stopLine.id];
+              if (stopLabelNode && stopLabelNode.childNodes && stopLabelNode.childNodes.length === 3) {
+                var stopValSpan = stopLabelNode.childNodes[2];
+                if (stopValSpan && stopLabelNode._rtx5LastValText !== stopProjection.valueLabel) {
+                  stopLabelNode._rtx5LastValText = stopProjection.valueLabel;
+                  stopValSpan.textContent = stopProjection.valueLabel;
+                }
+              }
+            }
+          }
+        };
         if (rebuildCopy === true) {
           var linesCopySrc = Array.isArray(_overlayPayload && _overlayPayload.priceLines)
             ? _overlayPayload.priceLines
@@ -15540,15 +16136,18 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             }
             return line;
           });
+          updatePendingDraftStopProjections(nextLines);
           _overlayPayload = Object.assign({}, _overlayPayload || {}, { priceLines: nextLines });
           if (_appliedOverlayPayload && Array.isArray(_appliedOverlayPayload.priceLines)) {
+            var nextAppliedLines = _appliedOverlayPayload.priceLines.map(function(line) {
+              if (line && line.dragKey === dragKey) {
+                return withDraggedOverlayLinePrice(line, price);
+              }
+              return line;
+            });
+            updatePendingDraftStopProjections(nextAppliedLines);
             _appliedOverlayPayload = Object.assign({}, _appliedOverlayPayload, {
-              priceLines: _appliedOverlayPayload.priceLines.map(function(line) {
-                if (line && line.dragKey === dragKey) {
-                  return withDraggedOverlayLinePrice(line, price);
-                }
-                return line;
-              }),
+              priceLines: nextAppliedLines,
             });
           }
         } else {
@@ -15564,6 +16163,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
                 mutatedRef = line;
               }
             }
+            updatePendingDraftStopProjections(lines);
           }
           var appliedLines = Array.isArray(_appliedOverlayPayload && _appliedOverlayPayload.priceLines)
             ? _appliedOverlayPayload.priceLines
@@ -15574,6 +16174,9 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
               if (appliedLine && appliedLine.dragKey === dragKey && appliedLine !== mutatedRef) {
                 mutateLineInPlace(appliedLine);
               }
+            }
+            if (appliedLines !== lines) {
+              updatePendingDraftStopProjections(appliedLines);
             }
           }
         }
@@ -15743,6 +16346,10 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           if (typeof restoreChartTouchInteractions === 'function') {
             restoreChartTouchInteractions();
           }
+          if (revertedDrag.magnifierHoldTimer) {
+            try { clearTimeout(revertedDrag.magnifierHoldTimer); } catch (_revertMagTimerErr) {}
+            revertedDrag.magnifierHoldTimer = null;
+          }
           activeTradeLineDrag = null;
         } else if (!activeTradeLineDrag) {
           cancelChartTradeLineDragMove();
@@ -15907,6 +16514,10 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           var activeDragMatch = /^position-stop:(?:sl|tp):(.+)$/.exec(String(activeTradeLineDrag.dragKey || ''));
           var dragPositionId = activeDragMatch ? activeDragMatch[1] : null;
           if (dragPositionId && !liveOpenPositionIds[dragPositionId]) {
+            if (activeTradeLineDrag.magnifierHoldTimer) {
+              try { clearTimeout(activeTradeLineDrag.magnifierHoldTimer); } catch (_preserveMagTimerErr) {}
+              activeTradeLineDrag.magnifierHoldTimer = null;
+            }
             activeTradeLineDrag = null;
             if (typeof hideTradeLineMagnifier === 'function') {
               hideTradeLineMagnifier();
@@ -16773,6 +17384,10 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             hideTradeLineMagnifier();
             return;
           }
+          if (activeTradeLineDrag && activeTradeLineDrag.magnifierArmed === false) {
+            hideTradeLineMagnifier();
+            return;
+          }
           if (_tradeLineMagnifierSourceCanvases.length === 0 || !_tradeLineMagnifierChartRect) {
             prepareTradeLineMagnifierSources();
           }
@@ -17034,7 +17649,11 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
       }
 
       function renderPendingOrderDraftAdornment(layer, line, y, bounds, liveKeys) {
-        if (!layer || !isPendingOrderDraftLine(line) || typeof y !== 'number' || !isFinite(y)) return;
+        var isTradePreviewStopLine = !!line && (
+          line.id === 'chart-trade-sl-preview' ||
+          line.id === 'chart-trade-tp-preview'
+        );
+        if (!layer || (!isPendingOrderDraftLine(line) && !isTradePreviewStopLine) || typeof y !== 'number' || !isFinite(y)) return;
         var metrics = resolvePrimaryPaneMetrics();
         var paneLeft = Math.max(0, Math.round(metrics.leftAxisWidth || 0));
         var paneWidth = Math.max(0, Math.round(metrics.paneWidth || 0));
@@ -17044,15 +17663,22 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         if (liveKeys) liveKeys.push(ringKey);
         var ring = upsertOverlayDomNode(layer, ringKey, 'rtx5-pending-order-drag-handle');
         if (ring) {
+          var ringFillBg =
+            typeof lastChartBackgroundColor === 'string' && lastChartBackgroundColor
+              ? lastChartBackgroundColor
+              : '#0D1117';
+          var ringCenterY = typeof snapOverlayLineY === 'function'
+            ? snapOverlayLineY(y)
+            : y;
           ring.style.position = 'absolute';
           ring.style.left = (paneLeft + paneWidth / 2 - 5) + 'px';
-          ring.style.top = (y - 5) + 'px';
+          ring.style.top = (ringCenterY - 4.5) + 'px';
           ring.style.width = '10px';
           ring.style.height = '10px';
           ring.style.boxSizing = 'border-box';
-          ring.style.border = '2px solid ' + (line.color || '#2962FF');
+          ring.style.border = '2px solid ' + (line.color || '#3183FF');
           ring.style.borderRadius = '50%';
-          ring.style.background = 'transparent';
+          ring.style.background = ringFillBg;
           ring.style.pointerEvents = 'none';
           ring.style.zIndex = '19';
           ring.style.visibility = visible ? 'visible' : 'hidden';
@@ -17089,16 +17715,20 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         var previousVisibleTop = null;
         for (var i = 0; i < labels.length; i++) {
           var item = labels[i];
+          var isTradeDraftStop = !!item && (
+            item.id === 'chart-trade-sl-preview' ||
+            item.id === 'chart-trade-tp-preview'
+          );
+          var isStopLine = typeof isStopLossOrTakeProfitOverlayLine === 'function'
+            ? isStopLossOrTakeProfitOverlayLine(item)
+            : (isTradeDraftStop || (typeof item.id === 'string' && /^(?:sl-|tp-|order-sl-|order-tp-)/.test(item.id)));
           var top = Math.round(item.y - OVERLAY_LABEL_LINE_HEIGHT - OVERLAY_LABEL_LINE_GAP);
-          if (isPendingOrderDraftLine(item)) top = Math.round(item.y - OVERLAY_LABEL_LINE_HEIGHT - 2);
+          if (isPendingOrderDraftLine(item) || isTradeDraftStop) top = Math.round(item.y - OVERLAY_LABEL_LINE_HEIGHT - 2);
           var isPendingEntry = typeof item.id === 'string' && (item.id.indexOf('order-entry-') === 0 || item.id.indexOf('order-stop-limit-') === 0);
-          // Open-position price lines stay on their real price coordinate. Close
-          // entries may overlap at the default scale; zooming the price scale
-          // naturally separates them as its numeric interval becomes finer.
-          // Pending entries and drafts also stay on their exact line. SL/TP
-          // labels retain their existing collision layout. Position action bars
-          // receive their centered price coordinates below.
-          if (!isOpenPositionOverlayLine(item) && !isPendingOrderDraftLine(item) && !isPendingEntry && item.paneVisible !== false) {
+          // Open-position lines, pending entries/drafts, and SL/TP labels always stay directly
+          // ABOVE their own horizontal price line (never pushed below the line to avoid showing
+          // colliding SL/TP text on both sides of the same line).
+          if (!isOpenPositionOverlayLine(item) && !isPendingOrderDraftLine(item) && !isPendingEntry && !isStopLine && item.paneVisible !== false) {
             if (typeof item.labelMinTop === 'number' && isFinite(item.labelMinTop)) {
               top = Math.max(top, Math.round(item.labelMinTop));
             }
@@ -17106,6 +17736,10 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
               top = Math.max(top, previousVisibleTop + anchoredStep);
             }
             previousVisibleTop = top;
+          } else if (isStopLine && item.paneVisible !== false) {
+            if (typeof item.labelMinTop === 'number' && isFinite(item.labelMinTop)) {
+              top = Math.max(top, Math.round(item.labelMinTop));
+            }
           }
           tops[i] = top;
         }
@@ -17141,6 +17775,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
       }
 
       var OVERLAY_OPEN_POSITION_CLUSTER_GAP_PX = OVERLAY_LABEL_LINE_HEIGHT + 8;
+      var OVERLAY_OPEN_POSITION_STACK_STEP_PX = OVERLAY_LABEL_LINE_HEIGHT + 4;
 
       // Keeps an open-position text label from colliding with the top ticker / OHLC header
       // without ever shifting the actual horizontal dashed trade line off its entry price.
@@ -17231,12 +17866,25 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         return currency ? (formatted + ' ' + currency) : formatted;
       }
 
-      // Groups tightly overlapping visible open-position overlays (when many
-      // trades sit near the same price level) into clean visual clusters so
-      // labels, dashed lines, and right-axis boxes never smear into unreadable
-      // blobs. As the user zooms in and price coordinates separate by >= 16px,
-      // each individual trade automatically unclusters and renders on its own.
-      function resolveOpenPositionOverlapClusters(items, tops) {
+      function buildSingleOpenPositionSideText(item, parsedSide) {
+        var existing = typeof item.labelSideText === 'string' ? item.labelSideText.trim() : '';
+        if (parsedSide && parsedSide.lots > 0) {
+          var hasLotDigits = /[0-9]+(?:\\.[0-9]+)?/.test(existing);
+          if (!existing || !hasLotDigits) {
+            var lotStr = formatOverlayClusterLots(parsedSide.lots);
+            return parsedSide.side ? (parsedSide.side + ' ' + lotStr) : lotStr;
+          }
+        }
+        return existing || null;
+      }
+
+      // Groups tightly overlapping visible open-position overlays ONLY when they
+      // share the SAME side (BUY/SELL) and SAME individual lot size so a huge stack
+      // (e.g. 50 x BUY 0.01 at one level) stays clean as "BUY 0.50 (x50)".
+      // Trades with DIFFERENT lot sizes (or opposite sides) at the same price stay
+      // distinct, keep their own lot sizes visible, and receive non-overlapping
+      // vertical label offsets (resolvedTop) so labels never collide or hide.
+      function resolveOpenPositionOverlapClusters(items, tops, paneBounds) {
         var result = new Array(items.length);
         var visibleOpenIndices = [];
         for (var i = 0; i < items.length; i++) {
@@ -17245,138 +17893,226 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             visibleOpenIndices.push(i);
           }
         }
+        var visibleLeaderIndices = [];
         var clusterStart = 0;
         while (clusterStart < visibleOpenIndices.length) {
           var anchorIdx = visibleOpenIndices[clusterStart];
           var anchorTop = tops[anchorIdx];
-          var clusterIndices = [anchorIdx];
+          var bandIndices = [anchorIdx];
           var cursor = clusterStart + 1;
           while (cursor < visibleOpenIndices.length) {
             var candidateIdx = visibleOpenIndices[cursor];
             if (Math.abs(tops[candidateIdx] - anchorTop) < OVERLAY_OPEN_POSITION_CLUSTER_GAP_PX) {
-              clusterIndices.push(candidateIdx);
+              bandIndices.push(candidateIdx);
               cursor += 1;
             } else {
               break;
             }
           }
 
-          if (clusterIndices.length === 1) {
-            result[anchorIdx] = {
-              isCluster: false,
-              occludedLabel: false,
-              occludedLine: false,
-              lineOpacity: '1',
-              memberIds: null,
-              clusterSideText: null,
-              clusterValueText: null,
-              clusterCurrency: '',
-              clusterColor: null,
-              clusterValueColor: null,
-              clusterProfitColor: '',
-              clusterLossColor: '',
-            };
-          } else {
-            var leaderIdx = clusterIndices[0];
-            var allBuy = true;
-            var allSell = true;
-            var totalLots = 0;
-            var totalPnl = 0;
-            var validPnlCount = 0;
-            var currency = '';
-            var profitColor = '';
-            var lossColor = '';
-            var memberIds = [];
-            for (var c = 0; c < clusterIndices.length; c++) {
-              var memberIdx = clusterIndices[c];
-              var member = items[memberIdx];
-              if (member && member.id) {
-                memberIds.push(member.id);
-              }
-              if (!profitColor && member && typeof member.positionProfitColor === 'string' && member.positionProfitColor) {
-                profitColor = member.positionProfitColor;
-              }
-              if (!lossColor && member && typeof member.positionLossColor === 'string' && member.positionLossColor) {
-                lossColor = member.positionLossColor;
-              }
-              var parsedSide = parseOverlayOpenPositionSideAndLot(
-                member.labelSideText,
-                member.positionSide,
-                member.positionVolume
+          // Partition overlapping trades in this price band by (side, individualLotSize).
+          var bucketOrder = [];
+          var bucketsByKey = Object.create(null);
+          for (var bi = 0; bi < bandIndices.length; bi++) {
+            var bMemberIdx = bandIndices[bi];
+            var bMember = items[bMemberIdx];
+            var bParsed = parseOverlayOpenPositionSideAndLot(
+              bMember.labelSideText,
+              bMember.positionSide,
+              bMember.positionVolume
+            );
+            var bSideKey = bParsed.side || 'OPEN';
+            var bLotKey = bParsed.lots > 0 ? formatOverlayClusterLots(bParsed.lots) : '0.00';
+            var bucketKey = bSideKey + '|' + bLotKey;
+            if (!bucketsByKey[bucketKey]) {
+              bucketsByKey[bucketKey] = {
+                side: bParsed.side,
+                lotKey: bLotKey,
+                indices: [],
+              };
+              bucketOrder.push(bucketKey);
+            }
+            bucketsByKey[bucketKey].indices.push(bMemberIdx);
+          }
+
+          for (var bk = 0; bk < bucketOrder.length; bk++) {
+            var bucket = bucketsByKey[bucketOrder[bk]];
+            var bucketIndices = bucket.indices;
+            if (bucketIndices.length === 1) {
+              var soloIdx = bucketIndices[0];
+              var soloItem = items[soloIdx];
+              var soloParsed = parseOverlayOpenPositionSideAndLot(
+                soloItem.labelSideText,
+                soloItem.positionSide,
+                soloItem.positionVolume
               );
-              if (parsedSide.side !== 'BUY') allBuy = false;
-              if (parsedSide.side !== 'SELL') allSell = false;
-              totalLots += parsedSide.lots;
-              var parsedPnl = parseOverlayOpenPositionPnl(member.labelValueText);
-              if (parsedPnl.valid) {
-                totalPnl += parsedPnl.amount;
-                validPnlCount += 1;
-                if (!currency && parsedPnl.currency) {
-                  currency = parsedPnl.currency;
+              result[soloIdx] = {
+                isCluster: false,
+                occludedLabel: false,
+                occludedLine: false,
+                lineOpacity: '1',
+                memberIds: null,
+                resolvedSideText: buildSingleOpenPositionSideText(soloItem, soloParsed),
+                resolvedTop: tops[soloIdx],
+                clusterSideText: null,
+                clusterValueText: null,
+                clusterCurrency: '',
+                clusterColor: null,
+                clusterValueColor: null,
+                clusterProfitColor: '',
+                clusterLossColor: '',
+              };
+              visibleLeaderIndices.push(soloIdx);
+            } else {
+              var leaderIdx = bucketIndices[0];
+              var allBuy = true;
+              var allSell = true;
+              var totalLots = 0;
+              var totalPnl = 0;
+              var validPnlCount = 0;
+              var currency = '';
+              var profitColor = '';
+              var lossColor = '';
+              var memberIds = [];
+              for (var c = 0; c < bucketIndices.length; c++) {
+                var memberIdx = bucketIndices[c];
+                var member = items[memberIdx];
+                if (member && member.id) {
+                  memberIds.push(member.id);
+                }
+                if (!profitColor && member && typeof member.positionProfitColor === 'string' && member.positionProfitColor) {
+                  profitColor = member.positionProfitColor;
+                }
+                if (!lossColor && member && typeof member.positionLossColor === 'string' && member.positionLossColor) {
+                  lossColor = member.positionLossColor;
+                }
+                var parsedSide = parseOverlayOpenPositionSideAndLot(
+                  member.labelSideText,
+                  member.positionSide,
+                  member.positionVolume
+                );
+                if (parsedSide.side !== 'BUY') allBuy = false;
+                if (parsedSide.side !== 'SELL') allSell = false;
+                totalLots += parsedSide.lots;
+                var parsedPnl = parseOverlayOpenPositionPnl(member.labelValueText);
+                if (parsedPnl.valid) {
+                  totalPnl += parsedPnl.amount;
+                  validPnlCount += 1;
+                  if (!currency && parsedPnl.currency) {
+                    currency = parsedPnl.currency;
+                  }
                 }
               }
-            }
-            if (!profitColor) profitColor = '#2962FF';
-            if (!lossColor) lossColor = '#DC2626';
-            var count = clusterIndices.length;
-            var lotLabel = formatOverlayClusterLots(totalLots);
-            var sideHeader = allBuy
-              ? ('BUY ' + lotLabel + ' (\\u00D7' + count + ')')
-              : (allSell
-                ? ('SELL ' + lotLabel + ' (\\u00D7' + count + ')')
-                : (totalLots > 0 ? (lotLabel + ' (\\u00D7' + count + ')') : ('(\\u00D7' + count + ')')));
-            var valueText = validPnlCount > 0
-              ? formatOverlayClusterPnl(totalPnl, currency)
-              : (items[leaderIdx].labelValueText || '');
-            var clusterSideColor = allBuy
-              ? profitColor
-              : (allSell
-                ? lossColor
-                : (items[leaderIdx].labelSideColor || items[leaderIdx].color || (totalPnl < 0 ? lossColor : profitColor)));
-            var clusterValueColor = validPnlCount > 0
-              ? (totalPnl < 0 ? lossColor : profitColor)
-              : (items[leaderIdx].labelValueColor || clusterSideColor);
-            // A group shows only ONE line: the leader's line with the "(xN)"
-            // label. Every other trade in the group hides both its label and
-            // its line, so no faded "shadow" lines pile up under the leader.
-            // When the user zooms the price scale in far enough, the trades
-            // move apart, leave the group and each draws its own line again.
-            for (var m = 0; m < clusterIndices.length; m++) {
-              var idx = clusterIndices[m];
-              if (idx === leaderIdx) {
-                result[idx] = {
-                  isCluster: true,
-                  occludedLabel: false,
-                  occludedLine: false,
-                  lineOpacity: '1',
-                  memberIds: memberIds,
-                  clusterSideText: sideHeader,
-                  clusterValueText: valueText,
-                  clusterCurrency: currency,
-                  clusterColor: clusterSideColor,
-                  clusterValueColor: clusterValueColor,
-                  clusterProfitColor: profitColor,
-                  clusterLossColor: lossColor,
-                };
-              } else {
-                result[idx] = {
-                  isCluster: false,
-                  occludedLabel: true,
-                  occludedLine: true,
-                  lineOpacity: '1',
-                  memberIds: null,
-                  clusterSideText: null,
-                  clusterValueText: null,
-                  clusterCurrency: '',
-                  clusterColor: null,
-                  clusterValueColor: null,
-                  clusterProfitColor: '',
-                  clusterLossColor: '',
-                };
+              if (!profitColor) profitColor = '#2962FF';
+              if (!lossColor) lossColor = '#DC2626';
+              var count = bucketIndices.length;
+              var lotLabel = formatOverlayClusterLots(totalLots);
+              var sideHeader = allBuy
+                ? ('BUY ' + lotLabel + ' (\\u00D7' + count + ')')
+                : (allSell
+                  ? ('SELL ' + lotLabel + ' (\\u00D7' + count + ')')
+                  : (totalLots > 0 ? (lotLabel + ' (\\u00D7' + count + ')') : ('(\\u00D7' + count + ')')));
+              var valueText = validPnlCount > 0
+                ? formatOverlayClusterPnl(totalPnl, currency)
+                : (items[leaderIdx].labelValueText || '');
+              var clusterSideColor = allBuy
+                ? profitColor
+                : (allSell
+                  ? lossColor
+                  : (items[leaderIdx].labelSideColor || items[leaderIdx].color || (totalPnl < 0 ? lossColor : profitColor)));
+              var clusterValueColor = validPnlCount > 0
+                ? (totalPnl < 0 ? lossColor : profitColor)
+                : (items[leaderIdx].labelValueColor || clusterSideColor);
+              // A same-lot group shows ONE line: the leader's line with the "(xN)"
+              // label. Every other duplicate same-lot trade in the group hides both
+              // its label and its line so no shadow lines pile up. Different lot
+              // sizes stay in their own buckets and render separately with clean
+              // non-overlapping vertical label spacing below.
+              for (var m = 0; m < bucketIndices.length; m++) {
+                var idx = bucketIndices[m];
+                if (idx === leaderIdx) {
+                  result[idx] = {
+                    isCluster: true,
+                    occludedLabel: false,
+                    occludedLine: false,
+                    lineOpacity: '1',
+                    memberIds: memberIds,
+                    resolvedSideText: sideHeader,
+                    resolvedTop: tops[idx],
+                    clusterSideText: sideHeader,
+                    clusterValueText: valueText,
+                    clusterCurrency: currency,
+                    clusterColor: clusterSideColor,
+                    clusterValueColor: clusterValueColor,
+                    clusterProfitColor: profitColor,
+                    clusterLossColor: lossColor,
+                  };
+                  visibleLeaderIndices.push(idx);
+                } else {
+                  result[idx] = {
+                    isCluster: false,
+                    occludedLabel: true,
+                    occludedLine: true,
+                    lineOpacity: '1',
+                    memberIds: null,
+                    resolvedSideText: null,
+                    resolvedTop: tops[idx],
+                    clusterSideText: null,
+                    clusterValueText: null,
+                    clusterCurrency: '',
+                    clusterColor: null,
+                    clusterValueColor: null,
+                    clusterProfitColor: '',
+                    clusterLossColor: '',
+                  };
+                }
               }
             }
           }
           clusterStart = cursor;
+        }
+
+        // Guarantee non-overlapping vertical label spacing across every visible
+        // open-position leader (e.g. different lot sizes or BUY + SELL at the
+        // exact same entry price).
+        if (visibleLeaderIndices.length > 1) {
+          var prevLeaderTop = null;
+          for (var vl = 0; vl < visibleLeaderIndices.length; vl++) {
+            var leaderIndex = visibleLeaderIndices[vl];
+            var entry = result[leaderIndex];
+            if (!entry) continue;
+            var desiredTop = tops[leaderIndex];
+            if (prevLeaderTop !== null && desiredTop < prevLeaderTop + OVERLAY_OPEN_POSITION_STACK_STEP_PX) {
+              desiredTop = prevLeaderTop + OVERLAY_OPEN_POSITION_STACK_STEP_PX;
+            }
+            entry.resolvedTop = desiredTop;
+            prevLeaderTop = desiredTop;
+          }
+          // If stacking near the bottom of the pane pushes labels past paneBounds.bottom,
+          // pull the stack upward while preserving non-overlapping vertical separation.
+          if (
+            paneBounds &&
+            typeof paneBounds.bottom === 'number' &&
+            isFinite(paneBounds.bottom) &&
+            typeof paneBounds.top === 'number' &&
+            isFinite(paneBounds.top)
+          ) {
+            var maxLabelTop = Math.floor(paneBounds.bottom - OVERLAY_LABEL_LINE_HEIGHT - 2);
+            var minLabelTop = Math.ceil(paneBounds.top + 2);
+            var lastEntry = result[visibleLeaderIndices[visibleLeaderIndices.length - 1]];
+            if (lastEntry && lastEntry.resolvedTop > maxLabelTop) {
+              lastEntry.resolvedTop = Math.max(minLabelTop, maxLabelTop);
+              for (var rev = visibleLeaderIndices.length - 2; rev >= 0; rev--) {
+                var currEntry = result[visibleLeaderIndices[rev]];
+                var nextEntry = result[visibleLeaderIndices[rev + 1]];
+                if (!currEntry || !nextEntry) continue;
+                var maxAllowedTop = nextEntry.resolvedTop - OVERLAY_OPEN_POSITION_STACK_STEP_PX;
+                if (currEntry.resolvedTop > maxAllowedTop) {
+                  currEntry.resolvedTop = Math.max(minLabelTop, maxAllowedTop);
+                }
+              }
+            }
+          }
         }
         return result;
       }
@@ -17541,20 +18277,28 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           line.style.width = paneWidth + 'px';
           line._rtx5LastWidth = line.style.width;
         }
-        // Render a thin, crisp trade entry and SL/TP stroke.
+        // Render crisp solid continuous strokes for interactive pending/SL/TP draft lines,
+        // dotted strokes for placed pending entries, and thin dashed strokes for placed open/SL/TP levels.
         var lineColor = item.color || '#2962FF';
         var isPendingDraft = isPendingOrderDraftLine(item);
+        var isTradeDraftStop = !!item && (
+          item.id === 'chart-trade-sl-preview' ||
+          item.id === 'chart-trade-tp-preview'
+        );
+        var isInteractiveTradeDraft = isPendingDraft || isTradeDraftStop;
         var isPlacedPendingEntry = typeof item.id === 'string' && /^(?:order-entry-|order-stop-limit-)/.test(item.id);
-        var borderStyle = (isPendingDraft || isPlacedPendingEntry)
-          ? 'dotted'
-          : (
-            isOpenPositionOverlayLine(item) ||
-            item.lineStyle === 2 ||
-            item.lineStyle === 3 ||
-            (typeof item.id === 'string' && /^(?:sl-|tp-|order-sl-|order-tp-|chart-trade-sl-preview|chart-trade-tp-preview)/.test(item.id))
-          )
-            ? 'dashed'
-            : resolveOverlayDomLineBorderStyle(item.lineStyle);
+        var borderStyle = isInteractiveTradeDraft
+          ? 'solid'
+          : isPlacedPendingEntry
+            ? 'dotted'
+            : (
+              isOpenPositionOverlayLine(item) ||
+              item.lineStyle === 2 ||
+              item.lineStyle === 3 ||
+              (typeof item.id === 'string' && /^(?:sl-|tp-|order-sl-|order-tp-)/.test(item.id))
+            )
+              ? 'dashed'
+              : resolveOverlayDomLineBorderStyle(item.lineStyle);
         var isOpenLine = isOpenPositionOverlayLine(item);
         if (line._rtx5LastBorderStyle !== borderStyle) {
           line._rtx5LastBorderStyle = borderStyle;
@@ -17570,6 +18314,9 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             line._rtx5LastTransform = 'scaleY(0.55)';
             line.style.transform = 'scaleY(0.55)';
           }
+          if (line.style.backgroundColor !== 'transparent') {
+            line.style.backgroundColor = 'transparent';
+          }
           if (typeof applyOpenPositionLineStroke === 'function') {
             applyOpenPositionLineStroke(line, lineColor);
           } else if (line._rtx5LastLineColor !== lineColor) {
@@ -17579,7 +18326,8 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
               'repeating-linear-gradient(to right, ' + lineColor + ' 0px, ' + lineColor + ' 6px, transparent 6px, transparent 10px)';
           }
         } else {
-          // Scale trade lines continuously from --rtx5-hairline-scale (1 / realDpr clamped to [0.5, 1]).
+          // Scale trade lines continuously from --rtx5-hairline-scale (1 / realDpr clamped to [0.5, 1]);
+          // interactive solid draft lines stay unscaled via [data-rtx5-line-style="solid"] CSS.
           var nextNonOpenTransform = 'scaleY(var(--rtx5-hairline-scale, ' + (borderStyle === 'dashed' ? '0.55' : '0.65') + '))';
           if (line._rtx5LastTransform !== nextNonOpenTransform) {
             line._rtx5LastTransform = nextNonOpenTransform;
@@ -17599,6 +18347,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
               : (borderStyle === 'dotted'
                 ? 'repeating-linear-gradient(to right, ' + dashedStrokeColor + ' 0px, ' + dashedStrokeColor + ' 2.4px, transparent 2.4px, transparent 6px)'
                 : 'none');
+            line.style.backgroundColor = borderStyle === 'solid' ? lineColor : 'transparent';
             line.style.boxShadow = 'none';
             line._rtx5LastLineColor = lineColor;
           }
@@ -18161,6 +18910,11 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         if (el._rtx5Width !== nextWidth) { el._rtx5Width = nextWidth; el.style.width = axisMetrics.axisWidth + 'px'; }
         if (el._rtx5Height !== nextHeight) { el._rtx5Height = nextHeight; el.style.height = nextHeight; }
         if (el._rtx5Bg !== badge.color) { el._rtx5Bg = badge.color; el.style.background = badge.color; }
+        var nextBadgeTextColor =
+          typeof resolveMarketPriceBadgeTextColor === 'function'
+            ? resolveMarketPriceBadgeTextColor(badge.color)
+            : '#FFFFFF';
+        if (el._rtx5Color !== nextBadgeTextColor) { el._rtx5Color = nextBadgeTextColor; el.style.color = nextBadgeTextColor; }
         if (el._rtx5LastVis !== nextBadgeVis) { el._rtx5LastVis = nextBadgeVis; el.style.visibility = nextBadgeVis; }
         var nextBadgeZIndex = badge.role === 'ask' ? '17' : '18';
         if (el._rtx5ZIndex !== nextBadgeZIndex) {
@@ -18168,9 +18922,15 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           el.style.zIndex = nextBadgeZIndex;
         }
         var nextBadgeShadow =
-          badge.role === 'live'
-            ? '0 -1px 0 ' + (lastChartBackgroundColor || '#0D1117')
-            : 'none';
+          typeof resolveMarketPriceBadgeBoxShadow === 'function'
+            ? resolveMarketPriceBadgeBoxShadow(
+                badge.role,
+                badge.color,
+                lastChartBackgroundColor || '#0D1117'
+              )
+            : (badge.role === 'live'
+                ? ('0 -1px 0 ' + (lastChartBackgroundColor || '#0D1117') + ', 0 1px 4px rgba(0,0,0,0.34)')
+                : '0 1px 3px rgba(0,0,0,0.28)');
         if (el._rtx5BoxShadow !== nextBadgeShadow) {
           el._rtx5BoxShadow = nextBadgeShadow;
           el.style.boxShadow = nextBadgeShadow;
@@ -18180,7 +18940,6 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           el.style.position = 'absolute';
           el.style.boxSizing = 'border-box';
           el.style.padding = '0 ' + MARKET_PRICE_SCALE_BADGE_PADDING_X + 'px';
-          el.style.color = '#FFFFFF';
           el.style.borderRadius = '2px';
           el.style.fontFamily = badgeFontFamily;
           el.style.fontSize = RIGHT_PRICE_SCALE_FALLBACK_LABEL_FONT_SIZE + 'px';
@@ -18440,7 +19199,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           }
           anchoredLabels.sort(function(left, right) { return left.y - right.y || String(left.id || '').localeCompare(String(right.id || '')); });
           var anchoredTops = resolveAnchoredOverlayLabelTops(anchoredLabels);
-          var anchoredOverlapPresentation = resolveOpenPositionOverlapClusters(anchoredLabels, anchoredTops);
+          var anchoredOverlapPresentation = resolveOpenPositionOverlapClusters(anchoredLabels, anchoredTops, tradeOverlayPaneBounds);
           var anchoredLabelLane = resolveAnchoredOverlayLabelLane(layer, false);
           var openPositionLabelLane = resolveAnchoredOverlayLabelLane(layer, true);
           var openPositionRowYById = Object.create(null);
@@ -18546,7 +19305,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
               // while the live P/L value uses blue (profit >= 0) / red (loss < 0).
               var resolvedSideText = (overlapMeta && overlapMeta.isCluster && overlapMeta.clusterSideText)
                 ? overlapMeta.clusterSideText
-                : item.labelSideText;
+                : (overlapMeta && overlapMeta.resolvedSideText ? overlapMeta.resolvedSideText : item.labelSideText);
               var resolvedValueText = (overlapMeta && overlapMeta.isCluster && overlapMeta.clusterValueText)
                 ? overlapMeta.clusterValueText
                 : item.labelValueText;
@@ -18558,11 +19317,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
                 : (item.labelValueColor || item.color);
               var resolvedSepText = isPendingEntryLabel ? ' ' : ', ';
               if (label._rtx5LastSideText !== resolvedSideText || sideSpan.textContent !== resolvedSideText) {
-                if (overlapMeta && overlapMeta.isCluster && overlapMeta.clusterSideText) {
-                  sideSpan.textContent = overlapMeta.clusterSideText;
-                } else {
-                  sideSpan.textContent = item.labelSideText;
-                }
+                sideSpan.textContent = resolvedSideText;
                 label._rtx5LastSideText = resolvedSideText;
               }
               if (label._rtx5LastSepText !== resolvedSepText || separatorSpan.textContent !== resolvedSepText) {
@@ -18704,9 +19459,12 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
               label.setAttribute('aria-label', item.text);
               label.setAttribute('title', item.text);
             }
-            var nextOverflow = item.pendingOrderControl ? 'visible' : 'hidden';
+            var nextOverflow = (item.pendingOrderControl || isOpenPositionTradeLabel) ? 'visible' : 'hidden';
             if (label.style.overflow !== nextOverflow) label.style.overflow = nextOverflow;
-            var nextLabelZIndex = isAnchoredTradeLabel ? '18' : '11';
+            var nextLabelZIndex =
+              (item.id === 'chart-trade-sl-preview' || item.id === 'chart-trade-tp-preview')
+                ? '22'
+                : (isAnchoredTradeLabel ? '18' : '11');
             if (label.style.zIndex !== nextLabelZIndex) label.style.zIndex = nextLabelZIndex;
             var nextPointerEvents = item.pendingOrderControl ? 'auto' : 'none';
             if (label.style.pointerEvents !== nextPointerEvents) label.style.pointerEvents = nextPointerEvents;
@@ -18727,6 +19485,18 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
                 }
                 if (fromPointerUp) {
                   label._rtx5LastPendingTapAt = nowTs;
+                }
+                if (typeof suppressNextChartClickUntil === 'number') {
+                  suppressNextChartClickUntil = Math.max(suppressNextChartClickUntil, nowTs + 650);
+                }
+                if (typeof suppressChartTapUntil === 'number') {
+                  suppressChartTapUntil = Math.max(suppressChartTapUntil, nowTs + 650);
+                }
+                if (typeof window !== 'undefined') {
+                  window.__rtx5SuppressChartTapUntil = Math.max(
+                    typeof window.__rtx5SuppressChartTapUntil === 'number' ? window.__rtx5SuppressChartTapUntil : 0,
+                    nowTs + 650
+                  );
                 }
                 if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
                   window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({}, control, { type: 'CHART_PENDING_ORDER_ACTION' })));
@@ -18796,7 +19566,8 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
               // and WebKit drop LayoutObjects/PaintLayers for occluded trade stacks.
               var isOccludedByCluster = !!(item._overlapPresentation && item._overlapPresentation.occludedLabel === true);
               var isHiddenByHeader = item._hiddenByHeader === true;
-              label.style.visibility = item.paneVisible === false || isOccludedByCluster || isHiddenByHeader ? 'hidden' : 'visible';
+              var isOccludedStop = item._occludedStop === true;
+              label.style.visibility = item.paneVisible === false || isOccludedByCluster || isHiddenByHeader || isOccludedStop ? 'hidden' : 'visible';
               label._rtx5LastVis = label.style.visibility;
               if (isOpenPositionTradeLabel) {
                 var nextLabelDisp = label._rtx5LastVis === 'visible'
@@ -18816,9 +19587,250 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             renderLabel(floatingItem, floatingTop, 'label:float:' + (floatingItem.id || labelIndex));
           }
 
+          var cancelPaneMetrics =
+            typeof resolvePrimaryPaneMetrics === 'function'
+              ? resolvePrimaryPaneMetrics()
+              : null;
+          var cancelBtnLeft =
+            Math.max(0, Math.round((cancelPaneMetrics && cancelPaneMetrics.leftAxisWidth) || 0)) + 4;
+          var cancelDarkCanvas =
+            typeof isChartCanvasDarkTheme === 'function'
+              ? isChartCanvasDarkTheme()
+              : (!lastChartBackgroundColor || !/^#(?:fff(?:fff)?|f[0-9a-f]{5})$/i.test(lastChartBackgroundColor));
+          var cancelBtnBg = cancelDarkCanvas ? 'rgba(18, 22, 31, 0.92)' : 'rgba(255, 255, 255, 0.94)';
+
+          var renderLineCancelButton = function(item, lineY, labelKey) {
+            if (!item || typeof lineY !== 'number' || !isFinite(lineY)) return;
+            var itemId = typeof item.id === 'string' ? item.id : '';
+            if (!itemId || isPendingOrderDraftLine(item)) return;
+            var cancelPayload = null;
+            var cancelAriaLabel = '';
+            if (itemId.indexOf('order-entry-') === 0 && item.pendingOrderControl) {
+              cancelPayload = Object.assign({}, item.pendingOrderControl, {
+                type: 'CHART_PENDING_ORDER_CANCEL',
+              });
+              cancelAriaLabel = 'Cancel pending order ' + String(item.pendingOrderControl.ticket || '');
+            } else if (
+              (itemId.indexOf('order-sl-') === 0 || itemId.indexOf('order-tp-') === 0) &&
+              item.pendingOrderControl
+            ) {
+              var pendingStopRole = itemId.indexOf('order-sl-') === 0 ? 'sl' : 'tp';
+              cancelPayload = Object.assign({}, item.pendingOrderControl, {
+                levelRole: pendingStopRole,
+                type: 'CHART_PENDING_ORDER_CANCEL_STOP',
+              });
+              cancelAriaLabel =
+                pendingStopRole === 'sl'
+                  ? 'Cancel pending order Stop Loss'
+                  : 'Cancel pending order Take Profit';
+            } else if (
+              (itemId.indexOf('sl-') === 0 || itemId.indexOf('tp-') === 0) &&
+              item.positionControl &&
+              !item.positionControl.modifyDisabledReason &&
+              !item.positionControl.tradingDisabledReason
+            ) {
+              var positionStopRole = itemId.indexOf('sl-') === 0 ? 'sl' : 'tp';
+              cancelPayload = Object.assign({}, item.positionControl, {
+                levelRole: positionStopRole,
+                type: 'CHART_POSITION_CANCEL_STOP',
+              });
+              cancelAriaLabel =
+                positionStopRole === 'sl' ? 'Cancel Stop Loss' : 'Cancel Take Profit';
+            }
+            if (!cancelPayload) return;
+
+            var cancelKey = 'cancel:' + itemId;
+            liveOverlayKeys.push(cancelKey);
+            var btn = upsertOverlayDomNode(layer, cancelKey, 'rtx5-overlay-line-cancel');
+            if (!btn) return;
+            var pairedLabel = labelKey ? _overlayDomNodesByKey[labelKey] : null;
+            if (pairedLabel && pairedLabel.style) {
+              var shiftedLabelLeft = (cancelBtnLeft + 24) + 'px';
+              if (pairedLabel.style.left !== shiftedLabelLeft) {
+                pairedLabel.style.left = shiftedLabelLeft;
+                pairedLabel._rtx5LastLaneKey = '';
+                pairedLabel._rtx5LastDraftLayoutKey = '';
+              }
+            }
+            var accentColor = item.labelSideColor || item.color || '#EF4444';
+            var nextTopStr = Math.round(lineY - 10) + 'px';
+            var nextLeftStr = cancelBtnLeft + 'px';
+            var nextVis = item.paneVisible === false || item._occludedStop === true ? 'hidden' : 'visible';
+            if (!btn._rtx5CancelStaticStyled) {
+              btn._rtx5CancelStaticStyled = true;
+              btn.setAttribute('data-rtx5-line-cancel', 'true');
+              btn.setAttribute('role', 'button');
+              btn.textContent = String.fromCharCode(0x00D7);
+              btn.style.position = 'absolute';
+              btn.style.width = '20px';
+              btn.style.height = '20px';
+              btn.style.borderRadius = '10px';
+              btn.style.display = 'flex';
+              btn.style.alignItems = 'center';
+              btn.style.justifyContent = 'center';
+              btn.style.fontFamily = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Roboto', 'Segoe UI', Helvetica, Arial, sans-serif";
+              btn.style.fontSize = '13px';
+              btn.style.fontWeight = '700';
+              btn.style.lineHeight = '18px';
+              btn.style.textAlign = 'center';
+              btn.style.boxSizing = 'border-box';
+              btn.style.padding = '0';
+              btn.style.overflow = 'visible';
+              btn.style.pointerEvents = 'auto';
+              btn.style.cursor = 'pointer';
+              btn.style.zIndex = '24';
+            }
+            btn.setAttribute('aria-label', cancelAriaLabel);
+            btn.setAttribute('title', cancelAriaLabel);
+            btn._rtx5CancelPayload = cancelPayload;
+            if (btn._rtx5LastTop !== nextTopStr) {
+              btn._rtx5LastTop = nextTopStr;
+              btn.style.top = nextTopStr;
+            }
+            if (btn._rtx5LastLeft !== nextLeftStr) {
+              btn._rtx5LastLeft = nextLeftStr;
+              btn.style.left = nextLeftStr;
+            }
+            if (btn._rtx5LastVis !== nextVis) {
+              btn._rtx5LastVis = nextVis;
+              btn.style.visibility = nextVis;
+            }
+            if (btn._rtx5LastAccent !== accentColor || btn._rtx5LastBg !== cancelBtnBg) {
+              btn._rtx5LastAccent = accentColor;
+              btn._rtx5LastBg = cancelBtnBg;
+              btn.style.color = accentColor;
+              btn.style.border = '1px solid ' + accentColor;
+              btn.style.backgroundColor = cancelBtnBg;
+            }
+            btn.style.opacity = '1';
+
+            if (!btn._rtx5CancelTapBound && typeof btn.addEventListener === 'function') {
+              btn._rtx5CancelTapBound = true;
+              var cancelTapStart = null;
+              var dispatchLineCancel = function(event, fromPointerUp) {
+                var payloadToSend = btn._rtx5CancelPayload;
+                if (!payloadToSend) return;
+                if (event) {
+                  if (typeof event.preventDefault === 'function') event.preventDefault();
+                  if (typeof event.stopPropagation === 'function') event.stopPropagation();
+                }
+                var nowTs = Date.now();
+                if (typeof suppressNextChartClickUntil === 'number') {
+                  suppressNextChartClickUntil = Math.max(suppressNextChartClickUntil, nowTs + 850);
+                }
+                if (typeof suppressChartTapUntil === 'number') {
+                  suppressChartTapUntil = Math.max(suppressChartTapUntil, nowTs + 850);
+                }
+                if (typeof window !== 'undefined') {
+                  window.__rtx5SuppressChartTapUntil = Math.max(
+                    typeof window.__rtx5SuppressChartTapUntil === 'number' ? window.__rtx5SuppressChartTapUntil : 0,
+                    nowTs + 850
+                  );
+                }
+                if (!fromPointerUp && btn._rtx5LastCancelTapAt && nowTs - btn._rtx5LastCancelTapAt < 450) {
+                  return;
+                }
+                if (fromPointerUp && btn._rtx5LastCancelTapAt && nowTs - btn._rtx5LastCancelTapAt < 250) {
+                  return;
+                }
+                btn._rtx5LastCancelTapAt = nowTs;
+                btn.style.opacity = '0.45';
+                if (btn._rtx5CancelResetTimer) {
+                  try { clearTimeout(btn._rtx5CancelResetTimer); } catch (_ctErr) {}
+                }
+                if (typeof setTimeout === 'function') {
+                  btn._rtx5CancelResetTimer = setTimeout(function() {
+                    btn._rtx5CancelResetTimer = null;
+                    if (btn && btn.parentNode && _overlayDomNodesByKey[cancelKey] === btn) {
+                      btn.style.opacity = '1';
+                    }
+                  }, 2500);
+                }
+                if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+                  window.ReactNativeWebView.postMessage(JSON.stringify(payloadToSend));
+                }
+              };
+              btn._rtx5DispatchLineCancel = dispatchLineCancel;
+              btn.addEventListener('pointerdown', function(event) {
+                if (!btn._rtx5CancelPayload) return;
+                cancelTapStart = { x: event.clientX, y: event.clientY };
+                if (typeof event.stopPropagation === 'function') event.stopPropagation();
+              });
+              btn.addEventListener('pointerup', function(event) {
+                var start = cancelTapStart;
+                cancelTapStart = null;
+                if (!btn._rtx5CancelPayload) return;
+                if (typeof event.stopPropagation === 'function') event.stopPropagation();
+                if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) return;
+                dispatchLineCancel(event, true);
+              });
+              btn.addEventListener('pointercancel', function() { cancelTapStart = null; });
+              btn.addEventListener('touchstart', function(event) {
+                if (!btn._rtx5CancelPayload) return;
+                if (typeof event.stopPropagation === 'function') event.stopPropagation();
+              }, { passive: true });
+              btn.addEventListener('touchend', function(event) {
+                if (!btn._rtx5CancelPayload) return;
+                if (typeof event.stopPropagation === 'function') event.stopPropagation();
+              }, { passive: true });
+              btn.onclick = function(event) {
+                dispatchLineCancel(event, false);
+              };
+            }
+          };
+
+          var activeDraftStopOverlapYs = [];
+          for (var draftCheckIndex = 0; draftCheckIndex < anchoredLabels.length; draftCheckIndex++) {
+            var draftCheckItem = anchoredLabels[draftCheckIndex];
+            if (
+              draftCheckItem &&
+              draftCheckItem.paneVisible !== false &&
+              typeof draftCheckItem.id === 'string' &&
+              (
+                draftCheckItem.id === 'chart-trade-entry-preview' ||
+                draftCheckItem.id === 'chart-trade-stop-limit-preview' ||
+                draftCheckItem.id === 'chart-trade-sl-preview' ||
+                draftCheckItem.id === 'chart-trade-tp-preview'
+              )
+            ) {
+              activeDraftStopOverlapYs.push(draftCheckItem.y);
+            }
+          }
+          var lastVisibleAnchoredPersistedStopY = null;
+          for (var stopOccIndex = 0; stopOccIndex < anchoredLabels.length; stopOccIndex++) {
+            var stopOccItem = anchoredLabels[stopOccIndex];
+            var stopOccId = stopOccItem && typeof stopOccItem.id === 'string' ? stopOccItem.id : '';
+            var isPersistedStopItem =
+              stopOccId.indexOf('sl-') === 0 ||
+              stopOccId.indexOf('tp-') === 0 ||
+              stopOccId.indexOf('order-sl-') === 0 ||
+              stopOccId.indexOf('order-tp-') === 0;
+            if (!isPersistedStopItem) continue;
+            var occludedStop = false;
+            if (stopOccItem.paneVisible !== false) {
+              for (var dIdx = 0; dIdx < activeDraftStopOverlapYs.length; dIdx++) {
+                if (Math.abs(activeDraftStopOverlapYs[dIdx] - stopOccItem.y) <= 18) {
+                  occludedStop = true;
+                  break;
+                }
+              }
+              if (!occludedStop && lastVisibleAnchoredPersistedStopY !== null && Math.abs(stopOccItem.y - lastVisibleAnchoredPersistedStopY) <= 14) {
+                occludedStop = true;
+              }
+              if (!occludedStop) {
+                lastVisibleAnchoredPersistedStopY = stopOccItem.y;
+              }
+            }
+            stopOccItem._occludedStop = occludedStop;
+          }
+
           for (var anchoredIndex = 0; anchoredIndex < anchoredLabels.length; anchoredIndex++) {
             var anchoredItem = anchoredLabels[anchoredIndex];
-            var anchoredTop = anchoredTops[anchoredIndex];
+            var anchoredOverlap = anchoredItem._overlapPresentation || null;
+            var anchoredTop =
+              anchoredOverlap && typeof anchoredOverlap.resolvedTop === 'number' && isFinite(anchoredOverlap.resolvedTop)
+                ? anchoredOverlap.resolvedTop
+                : anchoredTops[anchoredIndex];
             var lineKey = 'line:' + (anchoredItem.id || anchoredIndex);
             liveOverlayKeys.push(lineKey);
             renderAnchoredTradeLine(
@@ -18841,7 +19853,11 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
                 var nextRenderItem = anchoredLabels[nextRenderIdx];
                 if (!nextRenderItem || !isOpenPositionOverlayLine(nextRenderItem) || nextRenderItem.paneVisible === false) continue;
                 if (nextRenderItem._overlapPresentation && nextRenderItem._overlapPresentation.occludedLabel === true) continue;
-                nextVisibleRenderTop = anchoredTops[nextRenderIdx];
+                var nextRenderOverlap = nextRenderItem._overlapPresentation || null;
+                nextVisibleRenderTop =
+                  nextRenderOverlap && typeof nextRenderOverlap.resolvedTop === 'number' && isFinite(nextRenderOverlap.resolvedTop)
+                    ? nextRenderOverlap.resolvedTop
+                    : anchoredTops[nextRenderIdx];
                 break;
               }
               var headerSafeRender = resolveOpenPositionHeaderSafeLabel(
@@ -18853,7 +19869,9 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
               anchoredTop = headerSafeRender.top;
               anchoredItem._hiddenByHeader = headerSafeRender.hiddenByHeader === true;
             }
-            renderLabel(anchoredItem, anchoredTop, 'label:anchored:' + (anchoredItem.id || anchoredIndex));
+            var anchoredLabelKey = 'label:anchored:' + (anchoredItem.id || anchoredIndex);
+            renderLabel(anchoredItem, anchoredTop, anchoredLabelKey);
+            renderLineCancelButton(anchoredItem, anchoredItem.y, anchoredLabelKey);
           }
 
           // MT5-parity: render OUTLINED right-axis price box for every
@@ -18927,7 +19945,8 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           positionBoxes.sort(function(left, right) { return left.top - right.top; });
           for (var bi = 0; bi < positionBoxes.length; bi++) {
             var box = positionBoxes[bi];
-            var renderedBoxHeight = box.pendingDraft ? 14 : POSITION_BOX_HEIGHT;
+            var isTradeDraftBox = box.pendingDraft || box.id === 'chart-trade-sl-preview' || box.id === 'chart-trade-tp-preview';
+            var renderedBoxHeight = POSITION_BOX_HEIGHT;
             var boxNodeKey = 'box:' + (box.id || box.text);
             liveOverlayKeys.push(boxNodeKey);
             var boxEl = upsertOverlayDomNode(layer, boxNodeKey, 'rtx5-position-price-scale-box');
@@ -18935,7 +19954,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             if (!boxEl._rtx5BoxStaticStyled) {
               boxEl._rtx5BoxStaticStyled = true;
               boxEl.style.position = 'absolute';
-              boxEl.style.borderRadius = '3px';
+              boxEl.style.borderRadius = '2px';
               boxEl.style.fontFamily = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Roboto', 'Segoe UI', Helvetica, Arial, sans-serif";
               boxEl.style.letterSpacing = '0.15px';
               boxEl.style.padding = '0 4px';
@@ -18951,15 +19970,14 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
               boxEl._rtx5LastText = box.text;
               boxEl.textContent = box.text;
             }
-            // MT5 keeps open trade price markers owned by the right price
-            // scale, not floating beside it. Use the same measured axis strip
-            // as the bid/ask badges so panning the chart cannot detach them.
+            // Right-axis price boxes stay locked to the measured price scale strip
+            // so chart panning never detaches them.
             var nextBoxLeft = (positionBoxMetrics ? positionBoxMetrics.axisLeft : Math.max(0, cachedOverlayLayerWidth - 72)) + 'px';
             if (boxEl._rtx5LastBoxLeft !== nextBoxLeft) {
               boxEl.style.left = nextBoxLeft;
               boxEl._rtx5LastBoxLeft = boxEl.style.left;
             }
-            var nextBoxTop = Math.round(box.pendingDraft ? box.y - renderedBoxHeight / 2 : box.top) + 'px';
+            var nextBoxTop = Math.round(isTradeDraftBox ? box.y - renderedBoxHeight / 2 : box.top) + 'px';
             if (boxEl._rtx5LastTop !== nextBoxTop) {
               boxEl._rtx5LastTop = nextBoxTop;
               boxEl.style.top = nextBoxTop;
@@ -18980,7 +19998,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
               boxEl.style.height = nextBoxHeightStr;
               boxEl.style.lineHeight = Math.max(12, renderedBoxHeight - 2) + 'px';
             }
-            var nextBoxFontSize = box.pendingDraft ? '11px' : '11.5px';
+            var nextBoxFontSize = '11.5px';
             if (boxEl._rtx5LastFontSize !== nextBoxFontSize) {
               boxEl._rtx5LastFontSize = nextBoxFontSize;
               boxEl.style.fontSize = nextBoxFontSize;
@@ -19651,7 +20669,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           // Immediately drop closed DOM nodes even if a gesture is temporarily active.
           for (var closedId in closedLineIds) {
             if (!Object.prototype.hasOwnProperty.call(closedLineIds, closedId)) continue;
-            var domKeys = ['line:' + closedId, 'label:anchored:' + closedId, 'label:float:' + closedId, 'box:' + closedId, 'label:anchored:' + closedId + ':connector', 'label:float:' + closedId + ':connector'];
+            var domKeys = ['line:' + closedId, 'label:anchored:' + closedId, 'label:float:' + closedId, 'box:' + closedId, 'cancel:' + closedId, 'label:anchored:' + closedId + ':connector', 'label:float:' + closedId + ':connector'];
             for (var dk = 0; dk < domKeys.length; dk++) {
               var domNode = _overlayDomNodesByKey[domKeys[dk]];
               if (domNode && domNode.parentNode) {
@@ -19912,7 +20930,7 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
               var hasOrphanTradeDom = false;
               for (var domKey in _overlayDomNodesByKey) {
                 if (!Object.prototype.hasOwnProperty.call(_overlayDomNodesByKey, domKey)) continue;
-                var tradeIdMatch = /^(?:line|box|label:anchored|label:float):((?:open|sl|tp)-[^:]+|potential-stop-out)(?::connector)?$/.exec(domKey);
+                var tradeIdMatch = /^(?:line|box|cancel|label:anchored|label:float):((?:open|sl|tp|order-entry|order-stop-limit|order-sl|order-tp)-[^:]+|potential-stop-out)(?::connector)?$/.exec(domKey);
                 if (tradeIdMatch && !expectedLineIds[tradeIdMatch[1]]) {
                   hasOrphanTradeDom = true;
                   break;
@@ -20056,12 +21074,9 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             cachedChartContextSnapshots = Object.create(null);
             cachedChartContextLru = [];
           }
-          // Aggressive trimming when chart is off-screen or document is hidden and memory pressure is high
-          if (aggressive === true && (!chartRuntimeActive || document.hidden)) {
-            // Collapse hidden canvases to 1x1 BEFORE trimming series data so any
-            // LWC redraw from series.setData touches a 1x1 backing store instead
-            // of invalidating a full-screen Android WebView surface after onStop
-            // (RTX5-MOBILE-2G background ANR).
+          // Skip GPU canvas trim while document.hidden (RTX5-MOBILE-3V).
+          var isDocumentHiddenForTrim = typeof document !== 'undefined' && !!document.hidden;
+          if (aggressive === true && !chartRuntimeActive && !isDocumentHiddenForTrim) {
             if (typeof collapseHiddenAndroidChartCanvases === 'function') {
               collapseHiddenAndroidChartCanvases();
             }
@@ -20229,6 +21244,11 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
       }
 
       function collapseHiddenAndroidChartCanvases() {
+        // Keep full-size canvases on non-conserving Android devices to avoid
+        // repeated GLES texture deletion cycles on mobile GPU drivers (RTX5-MOBILE-Z).
+        if (isAndroidWebView && window.__rtx5ConserveChartMemory !== true) {
+          return;
+        }
         if ((chartRuntimeActive && !document.hidden) || !chart || _chartCollapsedForHiddenAndroid) {
           return;
         }

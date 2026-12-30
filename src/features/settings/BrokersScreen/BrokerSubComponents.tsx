@@ -10,7 +10,7 @@
 
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import React, { useMemo } from 'react';
-import { Image, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTheme } from '../../../ui/theme/useTheme';
 import { makeBrokersStyles } from './styles';
@@ -66,7 +66,6 @@ export function MetaBadge({
 export function BrokerLogo({
   broker,
   failed,
-  onError,
 }: {
   broker: BrokerRecord | null;
   failed: boolean;

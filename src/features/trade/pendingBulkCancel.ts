@@ -35,15 +35,30 @@ export const PENDING_BULK_OPTIONS = [
   { mode: 'sell', label: 'Delete All Sell Pending Orders', icon: 'arrow-down-circle-outline' },
 ] as const;
 
-// Union of supported pending-order bulk deletion modes ('all' | 'buy' | 'sell').
-export type PendingBulkMode = typeof PENDING_BULK_OPTIONS[number]['mode'];
+// Per-order-type bulk cancel options covering all 6 pending order types (surfaced
+// contextually in the Trade bulk menu whenever orders of that type are active).
+export const PENDING_ORDER_TYPE_BULK_OPTIONS = [
+  { mode: 'buy_limit', label: 'Cancel Buy Limit Orders', icon: 'close-circle-outline' },
+  { mode: 'sell_limit', label: 'Cancel Sell Limit Orders', icon: 'close-circle-outline' },
+  { mode: 'buy_stop', label: 'Cancel Buy Stop Orders', icon: 'close-circle-outline' },
+  { mode: 'sell_stop', label: 'Cancel Sell Stop Orders', icon: 'close-circle-outline' },
+  { mode: 'buy_stop_limit', label: 'Cancel Buy Stop Limit Orders', icon: 'close-circle-outline' },
+  { mode: 'sell_stop_limit', label: 'Cancel Sell Stop Limit Orders', icon: 'close-circle-outline' },
+] as const;
 
-// Safely validates an untrusted route param into a `PendingBulkMode`, or returns null.
-export const parsePendingBulkMode = (value: unknown): PendingBulkMode | null =>
-  value === 'all' || value === 'buy' || value === 'sell' ? value : null;
+// Union of supported pending-order bulk deletion modes (aggregate + all 6 pending order types).
+export type PendingBulkMode =
+  | typeof PENDING_BULK_OPTIONS[number]['mode']
+  | typeof PENDING_ORDER_TYPE_BULK_OPTIONS[number]['mode'];
 
 // Allowed backend pending order type slugs (excludes market execution orders).
 const PENDING_TYPES = new Set(['buy_limit', 'sell_limit', 'buy_stop', 'sell_stop', 'buy_stop_limit', 'sell_stop_limit']);
+
+// Safely validates an untrusted route param into a `PendingBulkMode`, or returns null.
+export const parsePendingBulkMode = (value: unknown): PendingBulkMode | null =>
+  value === 'all' || value === 'buy' || value === 'sell' || (typeof value === 'string' && PENDING_TYPES.has(value))
+    ? (value as PendingBulkMode)
+    : null;
 
 // Filters and deduplicates pending orders that match the active account and selected bulk mode.
 export function selectPendingOrdersForBulk(
@@ -54,7 +69,13 @@ export function selectPendingOrdersForBulk(
   return orders.filter(order => {
     if (!Number.isSafeInteger(order.ticket) || order.ticket <= 0 || seen.has(order.ticket)
       || String(order.accountLogin) !== String(accountLogin) || order.status.toLowerCase() !== 'pending'
-      || !PENDING_TYPES.has(order.type) || (mode !== 'all' && !order.type.startsWith(mode + '_'))) return false;
+      || !PENDING_TYPES.has(order.type)) return false;
+
+    if (mode === 'buy' || mode === 'sell') {
+      if (!order.type.startsWith(mode + '_')) return false;
+    } else if (mode !== 'all') {
+      if (order.type !== mode) return false;
+    }
 
     seen.add(order.ticket);
     return true;

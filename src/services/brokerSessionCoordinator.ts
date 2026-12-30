@@ -54,7 +54,7 @@ import { scheduleAfterVisualFrame } from '../utils/afterVisualFrame';
 import { brokerApi } from '../api/brokerApi';
 
 // Broker directory lookup and binary TCP broker switcher.
-import { getBrokerDirectory, getBrokerDirectoryForBroker, isTcpBridgeOnBroker, switchTcpBroker } from '../api/broker';
+import { getBrokerDirectoryForBroker, isTcpBridgeOnBroker, switchTcpBroker } from '../api/broker';
 
 // Public broker context factory and type.
 import { createPublicBrokerContext, type PublicBrokerContext } from '../state/publicBrokerContext';
@@ -76,6 +76,7 @@ import { candleMemoryCache } from '../domain/candles/stream/candleMemoryCache';
 import { liveCandleStream } from '../domain/candles/stream/liveCandleStream';
 import { candlesWsService } from '../domain/candles/ws/candlesSocket';
 import { resetPersistedCandleCacheSession } from '../domain/candles/state/persistedCandleCache';
+import { chartDrawingsSync } from '../features/chart/chartDrawingsSync';
 
 // Per-session runtime state resetters for quotes, symbol resolution, instrument metadata, and order symbol caches.
 import { resetQuoteRuntimeState } from '../features/quotes/resetQuoteRuntimeState';
@@ -427,21 +428,6 @@ const enqueueMutation = <T>(operation: () => Promise<T>): Promise<T> => {
   return next;
 };
 
-/** Fast guest selection is permitted only after secure cleanup and all queued transitions finish. */
-export const tryPrepareGuestBrokerSelection = (): boolean => guestSessionReadiness.tryPrepare({
-  // Check whether an in-memory broker session is active.
-  hasActiveSession: Boolean(captureActiveBrokerSession()),
-
-  // Check whether `useUserPreferences` still holds authenticated state.
-  hasAuthenticatedPreferences: useUserPreferences.getState().isLoggedIn || Boolean(useUserPreferences.getState().accountDetails),
-
-  // When the fast path is taken, dismiss any open auth UI flow and advance the session epoch to invalidate pending logins.
-  invalidate: () => {
-    dismissAuthFlow();
-    beginActiveBrokerSessionTransition();
-  },
-});
-
 // Converts a string or number to a trimmed string; returns `''` for other types.
 const cleanString = (value: unknown): string =>
   typeof value === 'string' || typeof value === 'number'
@@ -564,6 +550,7 @@ export const teardownBrokerSessionRuntime = async (): Promise<void> => {
   resetAcceptedPendingOrderSymbolCache();
   resetOrderCommandRealtimeCache();
   resetPersistedCandleCacheSession();
+  chartDrawingsSync.resetSession();
   resetPendingOrdersSessionState();
   clearSuperAdminBrokerLogoCache();
   clearTradeHistoryPrewarmState();
@@ -826,6 +813,9 @@ const commitBrokerSessionInternal = async (
 
     // Invoke `onActivated` so the caller can start `bootstrapApp` immediately.
     rawInput.onActivated?.(capture);
+
+    // Warm the active chart symbol's server-side drawings for the newly signed-in account.
+    void chartDrawingsSync.ensureSymbolDrawingsLoaded(useUserPreferences.getState().chartSymbol);
 
     // login() already schedules preference persistence after the next frame.
     // Do not force serialization or cache/legacy cleanup ahead of that frame.
@@ -1145,6 +1135,7 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
       const restoredCredentialsSnapshot = credentials;
       scheduleAfterVisualFrame(() => { void cleanupLegacySessionMetadata(!credentialsRewritten);
         void persistSessionPreferences();
+        void chartDrawingsSync.ensureSymbolDrawingsLoaded(useUserPreferences.getState().chartSymbol);
         if (deferredDirectoryReconcile) {
           void reconcileRestoredBrokerSessionInBackground(
             restoredManifestSnapshot,
@@ -1177,6 +1168,7 @@ export const logoutBrokerSession = (): Promise<void> => {
   // Fast synchronous path: close auth modals, bump session epoch, and flip `useUserPreferences` to logged-out UI state immediately.
   dismissAuthFlow();
   beginActiveBrokerSessionTransition();
+  chartDrawingsSync.resetSession({ clearStore: false });
   useUserPreferences.getState().logout();
 
   // Queue the asynchronous socket teardown, cache removal, and secure storage erasure.

@@ -176,15 +176,24 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       return 60;
     }
 
-    for (var i = data.length - 1; i > 0; i -= 1) {
+    // Scan up to the last 24 consecutive positive bar intervals and pick the smallest
+    // positive step so weekend/holiday session gaps (e.g. Fri -> Sun) never inflate
+    // cross-timeframe anchor extrapolation.
+    var minStep = Number.POSITIVE_INFINITY;
+    var checked = 0;
+    for (var i = data.length - 1; i > 0 && checked < 24; i -= 1) {
       var current = getPointTimeValue(data[i]);
       var previous = getPointTimeValue(data[i - 1]);
       if (current !== null && previous !== null && current > previous) {
-        return current - previous;
+        var delta = current - previous;
+        if (delta < minStep) {
+          minStep = delta;
+        }
+        checked += 1;
       }
     }
 
-    return 60;
+    return isFiniteNumber(minStep) && minStep > 0 ? minStep : 60;
   }
 
   function resolveTimeScaleIndex(timeScale, time, fallback) {
@@ -4255,6 +4264,25 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     return false;
   };
 
+  AdvancedDrawingToolsManager.prototype.refreshForDataUpdate = function () {
+    // Full candle data replacement (for example switching timeframe M1 -> M15 -> H1 -> MN):
+    // invalidate cached series data and re-project every attached drawing primitive onto the
+    // new timeframe's time scale immediately.
+    this._seriesDataCache = null;
+    if (Array.isArray(this._records)) {
+      for (var i = 0; i < this._records.length; i += 1) {
+        var record = this._records[i];
+        if (record && record.primitive && typeof record.primitive.requestUpdate === 'function') {
+          try { record.primitive.requestUpdate(); } catch (_primitiveRefreshErr) {}
+        }
+      }
+    }
+    if (this._preview && typeof this._preview.requestUpdate === 'function') {
+      try { this._preview.requestUpdate(); } catch (_previewRefreshErr) {}
+    }
+    this.refreshCrosshairData();
+  };
+
   AdvancedDrawingToolsManager.prototype.refreshCrosshairData = function () {
     // Live data changed -> invalidate cached series data snapshot.
     this._seriesDataCache = null;
@@ -6595,6 +6623,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       zoneType: typeof record.zoneType === 'string' ? record.zoneType : undefined,
       extendUntil: typeof record.extendUntil === 'string' ? record.extendUntil : undefined,
       alertMetadata: record.alertMetadata && typeof record.alertMetadata === 'object' ? cloneSerializable(record.alertMetadata, undefined) : undefined,
+      meta: record.meta && typeof record.meta === 'object' && !Array.isArray(record.meta) ? cloneSerializable(record.meta, undefined) : undefined,
       reverse: !!record.reverse,
       goldenPocket: record.goldenPocket && typeof record.goldenPocket === 'object' ? cloneSerializable(record.goldenPocket, undefined) : undefined,
       oteZone: record.oteZone && typeof record.oteZone === 'object' ? cloneSerializable(record.oteZone, undefined) : undefined,
@@ -6641,6 +6670,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       zoneType: record.zoneType,
       extendUntil: record.extendUntil,
       alertMetadata: record.alertMetadata && typeof record.alertMetadata === 'object' ? cloneSerializable(record.alertMetadata, undefined) : undefined,
+      meta: record.meta && typeof record.meta === 'object' && !Array.isArray(record.meta) ? cloneSerializable(record.meta, undefined) : undefined,
       reverse: !!record.reverse,
       goldenPocket: record.goldenPocket && typeof record.goldenPocket === 'object' ? cloneSerializable(record.goldenPocket, undefined) : undefined,
       oteZone: record.oteZone && typeof record.oteZone === 'object' ? cloneSerializable(record.oteZone, undefined) : undefined,

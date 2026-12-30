@@ -43,7 +43,11 @@ import { useIsDarkTheme } from '../../state/themeMode';
 import { runImmediateAction } from '../../utils/actionLatency';
 import { useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
 import { captureActiveBrokerSessionOwnerStamp, isActiveBrokerSessionOwnerStampCurrent } from '../../state/activeBrokerSession';
-import { PENDING_BULK_OPTIONS, selectPendingOrdersForBulk } from './pendingBulkCancel';
+import {
+  PENDING_BULK_OPTIONS,
+  PENDING_ORDER_TYPE_BULK_OPTIONS,
+  selectPendingOrdersForBulk,
+} from './pendingBulkCancel';
 import { cancelBulkPendingOrdersImmediately } from './pendingBulkFlow';
 import { useTranslation } from '../../i18n/useTranslation';
 import { openModifyPositionModal } from '../modify-position/modifyPositionModalController';
@@ -89,7 +93,19 @@ const memoizeComponent = <P extends object>(
  * Renders a single professional Pending Order card in the Trade screen list.
  * Tapping the card navigates to the Pending Order detail/modify screen.
  */
-function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrderReadModel; active: boolean; namespace: string }) {
+function PendingOrderRowInner({
+  order,
+  active,
+  namespace,
+  onLongPress,
+  onMorePress,
+}: {
+  order: PendingOrderReadModel;
+  active: boolean;
+  namespace: string;
+  onLongPress?: (order: PendingOrderReadModel) => void;
+  onMorePress?: (order: PendingOrderReadModel) => void;
+}) {
   // Read active Light/Dark theme tokens and translation helper.
   const T = useTheme();
   const { t } = useTranslation();
@@ -156,6 +172,20 @@ function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrde
     });
   }, [investorReadOnly, namespace, order]);
 
+  const handleLongPress = useCallback(() => {
+    if (investorReadOnly || !onLongPress) return;
+    onLongPress(order);
+  }, [investorReadOnly, onLongPress, order]);
+
+  const handleMorePress = useCallback(
+    (event?: { stopPropagation?: () => void }) => {
+      event?.stopPropagation?.();
+      if (investorReadOnly || !onMorePress) return;
+      onMorePress(order);
+    },
+    [investorReadOnly, onMorePress, order],
+  );
+
   return (
     <FastPressable
       accessibilityRole="button"
@@ -163,6 +193,7 @@ function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrde
       accessibilityHint={investorReadOnly ? t('View pending order details') : t('Modify or cancel this pending order')}
       unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
       onPress={handlePress}
+      onLongPress={!investorReadOnly && onLongPress ? handleLongPress : undefined}
 
       // Static card surface without drop-shadow or press-fill flash when tapped.
       style={[
@@ -218,19 +249,33 @@ function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrde
           </View>
         </View>
 
-        {/* Right Column: Amber "Pending" status pill on top, expiry + chevron indicator below. */}
+        {/* Right Column: Amber "Pending" status pill + optional quick-actions icon on top, expiry + chevron indicator below. */}
         <View style={styles.rightCol}>
-          <View
-            style={[
-              styles.statusBadge,
-              {
-                backgroundColor: pendingBadgeBg,
-                borderColor: pendingBadgeBorder,
-              },
-            ]}
-          >
-            <View style={[styles.statusDot, { backgroundColor: pendingColor }]} />
-            <Text style={[styles.statusText, PENDING_IOS_TYPOGRAPHY && styles.statusTextIos, { color: pendingColor }]}>{t('Pending')}</Text>
+          <View style={styles.statusActionRow}>
+            <View
+              style={[
+                styles.statusBadge,
+                {
+                  backgroundColor: pendingBadgeBg,
+                  borderColor: pendingBadgeBorder,
+                },
+              ]}
+            >
+              <View style={[styles.statusDot, { backgroundColor: pendingColor }]} />
+              <Text style={[styles.statusText, PENDING_IOS_TYPOGRAPHY && styles.statusTextIos, { color: pendingColor }]}>{t('Pending')}</Text>
+            </View>
+            {!investorReadOnly && onMorePress ? (
+              <FastPressable
+                accessibilityRole="button"
+                accessibilityLabel={t('Pending order actions')}
+                hitSlop={8}
+                unstable_pressDelay={0}
+                onPress={handleMorePress}
+                style={[styles.moreActionButton, { borderColor: dividerColor }]}
+              >
+                <Ionicons name="ellipsis-horizontal" size={14} color={T.textMuted} />
+              </FastPressable>
+            ) : null}
           </View>
 
           <View style={styles.expiryRightRow}>
@@ -342,10 +387,16 @@ export function PendingOrdersSection({
     const owner = captureActiveBrokerSessionOwnerStamp();
     if (!activeRef.current || readOnlyRef.current || !owner || owner.cacheNamespace !== session?.cacheNamespace || !data.length) return;
     openingRoute.current = false;
+    const bulkOptions = [
+      ...PENDING_BULK_OPTIONS,
+      ...PENDING_ORDER_TYPE_BULK_OPTIONS.filter(
+        option => selectPendingOrdersForBulk(data, option.mode, owner.accountLogin).length > 0,
+      ),
+    ];
     const config: ActionSheetConfig = {
       presentation: 'mt5Plain', showActionIcons: true, detent: 'auto',
       instantOpen: true, entryMotion: 'mt5Slide', runActionAfterClose: false,
-      actions: PENDING_BULK_OPTIONS.map(option => ({
+      actions: bulkOptions.map(option => ({
         label: t(option.label),
         icon: <Ionicons name={option.icon} size={20} color={isDark ? '#EEF1F5' : '#4F535C'} />,
         disabled: selectPendingOrdersForBulk(data, option.mode, owner.accountLogin).length === 0,
@@ -551,6 +602,21 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     flexShrink: 0,
     gap: 8,
+  },
+
+  statusActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+
+  moreActionButton: {
+    width: 24,
+    height: 22,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 
   // Amber pill badge indicating the order is actively waiting to trigger.

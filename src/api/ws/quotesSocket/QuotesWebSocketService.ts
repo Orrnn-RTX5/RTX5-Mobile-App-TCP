@@ -121,9 +121,8 @@
 // ----------------------------------------------------------------------------
 
 // AppState tells us if the app is on screen ("active") or in the background.
-// NativeEventSubscription is the type of the handle that stops that listener.
 // Platform tells us the system the app runs on (ios, android or web).
-import { AppState, NativeEventSubscription, Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 // Opens the price feed socket with the right handshake headers for the phone.
 import { createFeedWebSocket } from '../feedWebSocket';
@@ -273,6 +272,7 @@ import { markQuoteMarketDataUnavailable } from '../../../state/tradingState';
 // Hides the private parts of a socket address before it is logged.
 import { redactMarketSocketUrl } from './quoteSocketDiagnostics';
 import {
+  isLinkDownNetwork,
   isLowBandwidthNetwork,
   reportNetworkSuccess,
   updateNetworkQualityFromNetInfo,
@@ -697,12 +697,6 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   public flushTimer: ReturnType<typeof setTimeout> | null = null;
 
   // ---- Listeners and timers ------------------------------------------------
-  // The handle of the app state listener (on screen / background).
-  private appStateSubscription: NativeEventSubscription | null = null;
-
-  // The function that stops listening to broker session events.
-  private sessionSubscription: (() => void) | null = null;
-
   // The waiting timer of the next reconnect, or null when none is waiting.
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -815,8 +809,8 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // up two listeners that live as long as the app: one for the app going to
   // the background or coming back, and one for broker session changes.
   private constructor() {
-    // Listener 1: the app went to the background or came back to the screen.
-    this.appStateSubscription = AppState.addEventListener('change', (nextAppState) => {
+    // Listener 1: process-lifetime listener for app foreground/background transitions.
+    AppState.addEventListener('change', (nextAppState) => {
       // On iOS, transient 'inactive' transitions occur during alerts, Face ID,
       // notification banners, and Control Center overlays while the app is still
       // visible on screen. Keep the live feed socket warm across 'inactive' and
@@ -881,8 +875,8 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       }
     });
 
-    // Listener 2: something changed in the active broker session.
-    this.sessionSubscription = subscribeActiveBrokerSession((event) => {
+    // Listener 2: process-lifetime listener for active broker session changes.
+    subscribeActiveBrokerSession((event) => {
       // Only a refresh of the login credentials matters here, and only when
       // there is an active session. Other events are handled elsewhere.
       if (event.type !== 'credentials_updated' || !event.activeSession) {
@@ -1922,6 +1916,14 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       return;
     }
 
+    // Never dial a non-loopback remote WebSocket while the OS reports genuine link-down
+    // (`NETWORK_LOST`), avoiding OkHttp/Okio Android buffer races on rapid pause -> resume
+    // offline reconnect storms (`RTX5-MOBILE-4C`); wait cleanly for NetInfo recovery instead.
+    if (!isLoopbackBridgeUrl(nextUrl) && isLinkDownNetwork()) {
+      this.attemptReconnect();
+      return;
+    }
+
     // The broker API gave an empty address: there is nothing to connect to.
     if (!nextUrl) {
       // The old address was not empty: forget it and close its socket.
@@ -2806,19 +2808,38 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // Rebuilds the wanted symbol list from the fixed list and all counts, and
   // acts on the change: subscribe, unsubscribe, connect, or plan an idle close.
   private syncActiveSymbols(): void {
-    // Build the wanted set directly from already-normalized keys without
-    // cloning `symbolConsumerCounts` or allocating intermediate arrays.
-    const nextActiveSymbols = new Set<string>();
-    for (const rawSymbol of this.stickySymbols) {
+    // Build the wanted set directly from already-normalized keys while deduping
+    // case-equivalent spellings (e.g. `XAUUSDm` vs `XAUUSDM`, `EURUSD.pro` vs `EURUSD.PRO`)
+    // in favor of the broker-exact mixed-case suffix so two screens never create
+    // duplicate subscriptions or trigger an 8s re-subscribe loop.
+    const preferredByCanonical = new Map<string, string>();
+    const addPreferredSymbol = (rawSymbol: string) => {
       const symbol = normalizeQuoteTransportSymbol(rawSymbol);
-      if (symbol) nextActiveSymbols.add(symbol);
+      if (!symbol) return;
+      const canonical = normalizeSymbol(symbol);
+      if (!canonical) return;
+      const existing = preferredByCanonical.get(canonical);
+      if (!existing) {
+        preferredByCanonical.set(canonical, symbol);
+        return;
+      }
+      // Prefer a spelling containing a broker-exact lowercase suffix over all-caps.
+      if (existing === canonical && symbol !== canonical) {
+        preferredByCanonical.set(canonical, symbol);
+      }
+    };
+
+    for (const rawSymbol of this.stickySymbols) {
+      addPreferredSymbol(rawSymbol);
     }
     this.symbolConsumerCounts.forEach((count, symbol) => {
-      if (count > 0 && symbol) nextActiveSymbols.add(symbol);
+      if (count > 0 && symbol) addPreferredSymbol(symbol);
     });
     this.storeConsumerCounts.forEach((count, symbol) => {
-      if (count > 0 && symbol) nextActiveSymbols.add(symbol);
+      if (count > 0 && symbol) addPreferredSymbol(symbol);
     });
+
+    const nextActiveSymbols = new Set<string>(preferredByCanonical.values());
 
     // Did the list change? It did when the size differs, or when the new
     // list holds a symbol that the old list does not have.
@@ -3242,11 +3263,14 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       return;
     }
 
-    // The symbols of the reply in server spelling.
+    // The symbols of the reply in server spelling, matched case-insensitively
+    // against tracked broker-exact suffixes (`EURUSD.pro`, `XAUUSDm`) so an
+    // uppercase/lowercase ack always confirms the exact subscribed entry.
     const symbols = expandQuoteTransportSymbols(ack.symbols);
+    const matchedTargets = this.resolveTrackedSymbolAliases(symbols);
 
     // Update the bookkeeping of each symbol.
-    symbols.forEach((symbol) => {
+    matchedTargets.forEach((symbol) => {
       // The server confirms a subscribe.
       if (ack.type === 'subscribed') {
         // Nothing is waiting for this symbol any more,
@@ -3286,11 +3310,48 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     this.logCandleFeed('subscription_ack', { type: ack.type, symbols }, 20);
   }
 
+  // Resolves broker-exact tracked spellings (`EURUSD.pro`, `XAUUSDm`) whose canonical
+  // uppercase key matches any symbol in `symbols`, preventing case-folding mismatches
+  // between subscribed names and server ack/tick names from stranding entries in
+  // `pendingSubscribeSymbols` and triggering an 8s re-subscribe loop.
+  private resolveTrackedSymbolAliases(symbols: string[]): string[] {
+    if (symbols.length === 0) {
+      return [];
+    }
+    const canonicalSet = new Set<string>();
+    const resolved = new Set<string>();
+    for (let i = 0; i < symbols.length; i += 1) {
+      const sym = symbols[i];
+      if (!sym) continue;
+      resolved.add(sym);
+      const canonical = normalizeSymbol(sym);
+      if (canonical) {
+        canonicalSet.add(canonical);
+      }
+    }
+    if (canonicalSet.size === 0) {
+      return Array.from(resolved);
+    }
+    const matchSet = (tracked: Set<string>) => {
+      for (const candidate of tracked) {
+        if (canonicalSet.has(normalizeSymbol(candidate))) {
+          resolved.add(candidate);
+        }
+      }
+    };
+    matchSet(this.activeSymbols);
+    matchSet(this.sentSymbols);
+    matchSet(this.pendingSubscribeSymbols);
+    matchSet(this.pendingUnsubscribeSymbols);
+    return Array.from(resolved);
+  }
+
   // Marks symbols as confirmed because a tick for them arrived. A tick is
   // proof that the server sends the symbol, even without a reply message.
   private markSymbolsConfirmed(symbols: string[]): void {
-    // The given names in server spelling.
-    const transportSymbols = expandQuoteTransportSymbols(symbols);
+    // The given names in server spelling, plus any case-equivalent tracked entries
+    // (`EURUSD.pro` / `XAUUSDm`) in `activeSymbols` or `pendingSubscribeSymbols`.
+    const transportSymbols = this.resolveTrackedSymbolAliases(expandQuoteTransportSymbols(symbols));
 
     // Update each symbol.
     transportSymbols.forEach((symbol) => {

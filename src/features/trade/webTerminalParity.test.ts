@@ -4,7 +4,6 @@ import test from 'node:test';
 import {
   formatAccountAmount,
   METRIC_UNAVAILABLE,
-  readBackendNumber,
   resolveAccountCurrencyDigits,
 } from '../../utils/accountCurrency';
 import {
@@ -23,10 +22,7 @@ import {
 import {
   BACKEND_PROFIT_ROUNDING_TOLERANCE,
   calculateLivePositionProfit,
-  calculateOpenPositionsTotals,
   formatPositionProfitPoints,
-  readBackendPositionMargin,
-  readBackendPositionProfit,
   resolveTradeProfit,
 } from './livePositionMetrics';
 import {
@@ -38,7 +34,6 @@ import {
 import {
   calculateHistoryFinancialSummary,
   filterHistoryByPeriodAndSymbol,
-  formatHistoryBalanceMetric,
 } from '../history/historyMoney';
 import {
   collapseDealHistory,
@@ -46,10 +41,8 @@ import {
 } from '../history/derivedClosedPositions';
 import {
   fetchAllBalanceLedgerOperations,
-  normalizeBalanceLedgerOperation,
 } from '../../api/transactions';
 import {
-  deduplicateDeals,
   fetchDealsWithFallback,
   type Deal,
 } from '../../api/deals';

@@ -28,6 +28,8 @@ export type ExactChartQuoteSnapshot = Readonly<{
   scopeKey: string;
   bid: number;
   ask: number;
+  rawBid?: number;
+  rawAsk?: number;
   feedTickAt?: number;
   receivedAt?: number;
   receiptMonotonicAt?: number;
@@ -43,6 +45,8 @@ export type ExactChartQuoteSnapshot = Readonly<{
 export type ExactChartQuoteInput = {
   bid?: unknown;
   ask?: unknown;
+  rawBid?: unknown;
+  rawAsk?: unknown;
   feedTickAt?: unknown;
   timestamp?: unknown;
   lastTickAt?: unknown;
@@ -80,6 +84,9 @@ export const captureExactChartQuote = (
   const ask = positiveFinite(quote.ask);
   if (bid === undefined || ask === undefined || ask < bid) return null;
 
+  const rawBid = positiveFinite(quote.rawBid);
+  const rawAsk = positiveFinite(quote.rawAsk);
+
   // The server time can come under three names (new and older formats); use the first good one.
   const feedTickAt =
     positiveFinite(quote.feedTickAt) ??
@@ -96,6 +103,8 @@ export const captureExactChartQuote = (
     scopeKey,
     bid,
     ask,
+    ...(rawBid === undefined ? {} : { rawBid }),
+    ...(rawAsk === undefined ? {} : { rawAsk }),
     ...(feedTickAt === undefined ? {} : { feedTickAt }),
     ...(receivedAt === undefined ? {} : { receivedAt }),
     ...(receiptMonotonicAt === undefined ? {} : { receiptMonotonicAt }),
@@ -125,6 +134,8 @@ export const isSameExactChartQuote = (
   left?.scopeKey === right?.scopeKey &&
   left?.bid === right?.bid &&
   left?.ask === right?.ask &&
+  left?.rawBid === right?.rawBid &&
+  left?.rawAsk === right?.rawAsk &&
   left?.feedTickAt === right?.feedTickAt &&
   left?.receivedAt === right?.receivedAt &&
   left?.receiptMonotonicAt === right?.receiptMonotonicAt;

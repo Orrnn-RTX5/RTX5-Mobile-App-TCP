@@ -68,7 +68,7 @@ test('broker realtime subscribes to positions, metrics and orders (no deals) wit
 
   // The protocol file: the exact list of channel kinds, the exact channel name
   // line, and no deals entry at the end of a list.
-  assert.match(protocolSource, /TRADE_SOCKET_CHANNEL_PREFIXES = \['positions', 'metrics', 'orders'\] as const/);
+  assert.match(protocolSource, /TRADE_SOCKET_CHANNEL_PREFIXES = \['positions', 'metrics', 'orders', 'drawings'\] as const/);
   assert.match(protocolSource, /channel: `\$\{prefix\}\.\$\{login\}`/);
   assert.doesNotMatch(protocolSource, /'deals'\]/);
 
@@ -187,9 +187,11 @@ test('trade socket reconnects with the rotated token after every credential refr
   assert.match(brokerRealtimeSource, /const wsUrl = await brokerApi\.getWebSocketUrl\(\)/);
 });
 
-// RULE: socket position batches are filtered first, their stop loss / take profit
-// is only a hint, and a position missing from a batch is never deleted.
-test('broker realtime position batches are filtered, hint-only for SL/TP, and never replace by absence', () => {
+// RULE: socket position batches are filtered first, versioned SL/TP is preserved
+// while unversioned protection is hint-only, delta batches preserve missing rows,
+// authoritative `positions_snapshot` removes closed ghosts, and `update_kind === 'pnl'`
+// ticks are display-only without triggering REST reconcile storms.
+test('broker realtime position batches filter rows, preserve versioned SL/TP, honor authoritative snapshots, and keep pnl ticks display-only', () => {
   const brokerRealtimeSource = source();
 
   // Rows are filtered against the current positions. Thrown-away rows make the
@@ -197,19 +199,32 @@ test('broker realtime position batches are filtered, hint-only for SL/TP, and ne
   assert.match(brokerRealtimeSource, /filterRealtimePositionRows\([\s\S]*positionsState\.positions/);
   assert.match(brokerRealtimeSource, /rejectedRows > 0[\s\S]*schedulePositionsReconciliation\(identity\)/);
 
-  // Stop loss / take profit changes only send a hint to the modify logic, and
-  // these fields are removed from the rows before they are stored.
+  // Stop loss / take profit changes notify modify hints, and unversioned
+  // rows strip protection while versioned rows preserve SL/TP and side `type`.
   assert.match(brokerRealtimeSource, /notifyModifyPositionSocketHint\(/);
   assert.match(brokerRealtimeSource, /acceptedRows\.map\(stripUnversionedPositionProtection\)/);
 
-  // Positions that are missing from a batch are kept.
-  assert.match(brokerRealtimeSource, /preserveMissingExisting: true/);
+  // Delta batches keep missing existing positions; authoritative `positions_snapshot`
+  // removes closed ghosts and clears optimistic creation holds.
+  assert.match(brokerRealtimeSource, /const isAuthoritativeSnapshot = positionEventKind === 'snapshot'/);
+  assert.match(
+    brokerRealtimeSource,
+    /preserveMissingExisting:\s*false,\s*clearClientCreatedAtOnAbsence:\s*true/,
+  );
+  assert.match(brokerRealtimeSource, /preserveMissingExisting:\s*true/);
 
-  // The fields that are removed: stop loss, take profit, and status-like fields.
+  // Unversioned protection fields and status-like fields are stripped; `type` (position side) is preserved.
   assert.match(brokerRealtimeSource, /price_sl: _priceSl[\s\S]*price_tp: _priceTp/);
   assert.match(
     brokerRealtimeSource,
     /status: _status[\s\S]*position_state: _positionState[\s\S]*action: _action[\s\S]*event: _event/,
+  );
+
+  // `update_kind === 'pnl'` ticks are display-only and skip REST reconciliation / lifecycle invalidation.
+  assert.match(brokerRealtimeSource, /const isPnlDisplayOnlyRow =/);
+  assert.match(
+    brokerRealtimeSource,
+    /const isPnlDisplayOnlyBatch =\s*acceptedRows\.length > 0 && acceptedRows\.every\(isPnlDisplayOnlyRow\)/,
   );
 
   // A row that says the position ended asks for the true list and a history
@@ -229,10 +244,6 @@ test('broker realtime position batches are filtered, hint-only for SL/TP, and ne
     brokerRealtimeSource,
     /this\.invalidateLifecycleQueries\([\s\S]*eventName \|\| normalizeEventName\(envelope\?\.event \?\? envelope\?\.type \?\? envelope\?\.action\)[\s\S]*identity/,
   );
-
-  // The service never replaces the whole list from a socket batch.
-  assert.doesNotMatch(brokerRealtimeSource, /isAuthoritativeRealtimePositionsBatch/);
-  assert.doesNotMatch(brokerRealtimeSource, /preserveMissingExisting: false/);
 
   // Requests for the true list are at most one every 5 seconds.
   assert.match(brokerRealtimeSource, /POSITIONS_RECONCILE_COOLDOWN_MS = 5_000/);

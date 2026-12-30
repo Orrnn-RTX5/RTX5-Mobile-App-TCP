@@ -60,20 +60,13 @@ import {
 // Descriptions (types) of the two shapes an order-history row can have.
 import type { AccountOrder, LoginOrder } from './types';
 
-// Order-history helpers: the page size, read one page, read all pages, clean one row, and read the
-// pending-order history.
+// Order-history helpers: the page size, read one page, and read the pending-order history.
 import {
   // Default number of rows per page (1000) for `/account/orders`.
   ACCOUNT_ORDERS_PAGE_SIZE,
 
   // Fetches a single page of `/account/orders` using `limit` and `offset`.
   fetchAccountOrdersPage,
-
-  // Walks all pages of `/account/orders` and normalizes every row.
-  fetchAllAccountOrders,
-
-  // Normalizes any raw order-history row into the `LoginOrder` shape.
-  normalizeOrderHistoryRow,
 
   // Fetches order history for a specific account login and date range.
   fetchPendingOrderHistory,

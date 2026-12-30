@@ -37,110 +37,146 @@ import type {
 } from './types';
 
 // Built-in chart color scheme presets selectable in the "Schema & Colors" UI screen.
+// Legacy storage keys (`green_on_black`, `black_on_white`, `yellow_on_black`) are preserved
+// verbatim for seamless persisted preference migration across existing installations.
 export const CHART_COLOR_SCHEME_PRESETS: Record<Exclude<ChartColorScheme, 'custom'>, { label: string; colors: ChartColorsConfig }> = {
-  // Preset 1: MT5-matched default terminal palette with MT5 teal-green uptrend (`#26A69A`),
-  // coral-red downtrend (`#EF5350`), and MT5 slate-gray dashed grid (`#3B4047`).
+  // Preset 1: MT5-matched default terminal palette — Green bull (`#26A69A`) & Red bear (`#EF5350`).
   green_on_black: {
-    // Human-readable title rendered on the preset card in the Schema & Colors screen.
-    label: 'Green on Black',
+    label: 'Green and Red',
     colors: {
-      // UI: Dark charcoal chart canvas background (`#121212`).
       background: '#121212',
-
-      // UI: White price-scale, time-scale, and crosshair label text (`#FFFFFF`).
       foreground: '#FFFFFF',
-
-      // UI: MT5-matched slate-gray dashed grid lines (`#3B4047`) on the dark chart canvas.
       grid: '#3B4047',
-
-      // UI: Bullish (up) candle body & border color (MT5 teal-green `#26A69A`).
       candlesUptrend: '#26A69A',
-
-      // UI: Bearish (down) candle body & border color (MT5 coral-red `#EF5350`).
       candlesDowntrend: '#EF5350',
-
-      // UI: Inner fill color of hollow candles (matches the dark `#121212` canvas).
       hollowBody: '#121212',
-
-      // UI: Bullish OHLC bar color (linked to `candlesUptrend`).
       barsUptrend: '#26A69A',
-
-      // UI: Bearish OHLC bar color (linked to `candlesDowntrend`).
       barsDowntrend: '#EF5350',
-
-      // UI: Line and Area chart stroke color (`#26A69A`).
       lineBody: '#26A69A',
     },
   },
 
-  // Preset 2: High-contrast daylight palette with royal blue uptrend and red downtrend candles.
-  black_on_white: {
-    // Human-readable title rendered on the preset card in the Schema & Colors screen.
-    label: 'Black on White',
+  // Preset 2: Green bull (`#26A69A`) & crisp institutional Black bear (`#111827`).
+  green_and_black: {
+    label: 'Green and Black',
     colors: {
-      // UI: Pure white chart canvas background (`#FFFFFF`).
-      background: '#FFFFFF',
+      background: '#121212',
+      foreground: '#FFFFFF',
+      grid: '#3B4047',
+      candlesUptrend: '#26A69A',
+      candlesDowntrend: '#111827',
+      hollowBody: '#121212',
+      barsUptrend: '#26A69A',
+      barsDowntrend: '#111827',
+      lineBody: '#26A69A',
+    },
+  },
 
-      // UI: Deep slate axis text and crosshair labels (`#0F172A`).
-      foreground: '#0F172A',
+  // Preset 3: Green bull (`#26A69A`) & royal Blue bear (`#2563EB`).
+  green_and_blue: {
+    label: 'Green and Blue',
+    colors: {
+      background: '#121212',
+      foreground: '#FFFFFF',
+      grid: '#3B4047',
+      candlesUptrend: '#26A69A',
+      candlesDowntrend: '#2563EB',
+      hollowBody: '#121212',
+      barsUptrend: '#26A69A',
+      barsDowntrend: '#2563EB',
+      lineBody: '#26A69A',
+    },
+  },
 
-      // UI: Crisp MT5-style light grid lines (`rgba(100,116,139,0.28)`) visible against a white canvas.
-      grid: 'rgba(100,116,139,0.28)',
-
-      // UI: Bullish (up) candle body & border color (royal blue `#2563EB`).
+  // Preset 4: Royal Blue bull (`#2563EB`) & crisp institutional Black bear (`#111827`).
+  blue_and_black: {
+    label: 'Blue and Black',
+    colors: {
+      background: '#121212',
+      foreground: '#FFFFFF',
+      grid: '#3B4047',
       candlesUptrend: '#2563EB',
-
-      // UI: Bearish (down) candle body & border color (red `#EF4444`).
-      candlesDowntrend: '#EF4444',
-
-      // UI: Inner fill color of hollow candles (matches the white `#FFFFFF` canvas).
-      hollowBody: '#FFFFFF',
-
-      // UI: Bullish OHLC bar color (linked to `candlesUptrend`).
+      candlesDowntrend: '#111827',
+      hollowBody: '#121212',
       barsUptrend: '#2563EB',
-
-      // UI: Bearish OHLC bar color (linked to `candlesDowntrend`).
-      barsDowntrend: '#EF4444',
-
-      // UI: Line and Area chart stroke color (`#2563EB`).
+      barsDowntrend: '#111827',
       lineBody: '#2563EB',
     },
   },
 
-  // Preset 3: High-visibility gold/amber palette on a dark canvas.
-  yellow_on_black: {
-    // Human-readable title rendered on the preset card in the Schema & Colors screen.
-    label: 'Yellow on Black',
+  // Preset 5: Royal Blue bull (`#2563EB`) & crimson Red bear (`#EF4444`) — daylight reference canvas.
+  black_on_white: {
+    label: 'Blue and Red',
     colors: {
-      // UI: Dark charcoal chart canvas background (`#121212`).
+      background: '#FFFFFF',
+      foreground: '#0F172A',
+      grid: 'rgba(100,116,139,0.28)',
+      candlesUptrend: '#2563EB',
+      candlesDowntrend: '#EF4444',
+      hollowBody: '#FFFFFF',
+      barsUptrend: '#2563EB',
+      barsDowntrend: '#EF4444',
+      lineBody: '#2563EB',
+    },
+  },
+
+  // Preset 6: Classic Japanese monochrome — White bull (`#FFFFFF`) & Black bear (`#111827`).
+  white_and_black: {
+    label: 'White and Black',
+    colors: {
       background: '#121212',
-
-      // UI: White axis text and crosshair labels (`#FFFFFF`).
       foreground: '#FFFFFF',
-
-      // UI: MT5-matched slate-gray dashed grid lines (`#3B4047`) on the dark chart canvas.
       grid: '#3B4047',
-
-      // UI: Bullish (up) candle body & border color (bright yellow `#FACC15`).
-      candlesUptrend: '#FACC15',
-
-      // UI: Bearish (down) candle body & border color (warm amber `#F59E0B`).
-      candlesDowntrend: '#F59E0B',
-
-      // UI: Inner fill color of hollow candles (matches the dark `#121212` canvas).
+      candlesUptrend: '#FFFFFF',
+      candlesDowntrend: '#111827',
       hollowBody: '#121212',
+      barsUptrend: '#FFFFFF',
+      barsDowntrend: '#111827',
+      lineBody: '#94A3B8',
+    },
+  },
 
-      // UI: Bullish OHLC bar color (linked to `candlesUptrend`).
+  // Preset 7: High-visibility gold Yellow bull (`#FACC15`) & Black bear (`#111827`).
+  yellow_on_black: {
+    label: 'Yellow and Black',
+    colors: {
+      background: '#121212',
+      foreground: '#FFFFFF',
+      grid: '#3B4047',
+      candlesUptrend: '#FACC15',
+      candlesDowntrend: '#111827',
+      hollowBody: '#121212',
       barsUptrend: '#FACC15',
-
-      // UI: Bearish OHLC bar color (linked to `candlesDowntrend`).
-      barsDowntrend: '#F59E0B',
-
-      // UI: Line and Area chart stroke color (`#FACC15`).
+      barsDowntrend: '#111827',
       lineBody: '#FACC15',
     },
   },
 };
+
+// Dark-theme candle/bar/line override for the `blue_and_black` preset ("White and Blue").
+// Keeps Light Mode as "Blue and Black" (`#2563EB` bull / `#111827` bear) while switching
+// Dark Mode to crisp high-contrast White bull (`#FFFFFF`) & royal Blue bear (`#2563EB`).
+export const DARK_BLUE_AND_BLACK_CANDLE_COLORS = {
+  candlesUptrend: '#FFFFFF',
+  candlesDowntrend: '#2563EB',
+  barsUptrend: '#FFFFFF',
+  barsDowntrend: '#2563EB',
+  lineBody: '#FFFFFF',
+} as const;
+
+// Resolves the theme-aware display label for a chart color scheme preset.
+export function resolveChartColorSchemeLabel(
+  scheme: ChartColorScheme,
+  isDark: boolean,
+): string {
+  if (scheme === 'custom') {
+    return 'Custom';
+  }
+  if (scheme === 'blue_and_black' && isDark) {
+    return 'White and Blue';
+  }
+  return CHART_COLOR_SCHEME_PRESETS[scheme].label;
+}
 
 // Default color scheme preset applied on a fresh installation (`'green_on_black'`).
 export const DEFAULT_CHART_COLOR_SCHEME: Exclude<ChartColorScheme, 'custom'> = 'green_on_black';
@@ -276,6 +312,26 @@ const isDarkChartColor = (color: string): boolean => {
   return luminance !== null && luminance <= 0.28;
 };
 
+/**
+ * Returns a high-contrast border/wick stroke for candles whose body color closely matches
+ * the active chart canvas (e.g. Black `#111827` candles on Dark `#121212` canvas, or White
+ * `#FFFFFF` candles on Light `#FFFFFF` canvas). High-contrast candles return unchanged.
+ */
+export function resolveContrastCandleStrokeColor(
+  candleColor: string,
+  backgroundColor: string,
+): string {
+  const candleLum = getChartColorLuminance(candleColor);
+  const bgLum = getChartColorLuminance(backgroundColor);
+  if (candleLum === null || bgLum === null) {
+    return candleColor;
+  }
+  if (Math.abs(candleLum - bgLum) < 0.14) {
+    return bgLum < 0.5 ? '#94A3B8' : '#1E293B';
+  }
+  return candleColor;
+}
+
 // Structural canvas colors enforced when the app is in Light Mode (`isDark === false`).
 const LIGHT_THEME_CHART_FALLBACKS: StructuralChartColors = {
   // UI: White chart canvas (`#FFFFFF`).
@@ -389,6 +445,16 @@ export function resolveChartColorsForTheme(
     if (normalizeStructuralChartColor(resolvedColors.lineBody) === '#10b981') {
       resolvedColors.lineBody = CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.lineBody;
     }
+  }
+
+  // In Dark Mode, the `blue_and_black` preset renders as "White and Blue"
+  // (White bull `#FFFFFF` & royal Blue bear `#2563EB`) for crisp dark-canvas contrast.
+  if (chartColorScheme === 'blue_and_black' && isDark) {
+    resolvedColors.candlesUptrend = DARK_BLUE_AND_BLACK_CANDLE_COLORS.candlesUptrend;
+    resolvedColors.candlesDowntrend = DARK_BLUE_AND_BLACK_CANDLE_COLORS.candlesDowntrend;
+    resolvedColors.barsUptrend = DARK_BLUE_AND_BLACK_CANDLE_COLORS.barsUptrend;
+    resolvedColors.barsDowntrend = DARK_BLUE_AND_BLACK_CANDLE_COLORS.barsDowntrend;
+    resolvedColors.lineBody = DARK_BLUE_AND_BLACK_CANDLE_COLORS.lineBody;
   }
 
   // Existing installations retain the former default in saved preferences.

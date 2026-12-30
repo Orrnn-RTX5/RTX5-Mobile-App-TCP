@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { resolveNextRetainedMount } from './companyRuntime';
 
 export { resolveNextRetainedMount };
@@ -28,7 +28,10 @@ export interface RetainedLazyMountProps {
  * - Does NOT instantiate heavy children (e.g., `WebView`) while `active` starts `false`.
  * - Mounts once on the first `active === true`, retains children across brief tab
  *   switches so scroll position and page state are preserved, and unmounts after
- *   `retainMs` of continuous inactivity to reclaim memory/CPU.
+ *   `retainMs` of continuous inactivity on iOS/Web to reclaim memory/CPU.
+ * - On Android, skips idle WebView eviction so unpatched binaries never run
+ *   synchronous `RNCWebView.destroy()` / `JniUniquePtrImpl.destroy` on the UI
+ *   thread (`RTX5-MOBILE-3Z`).
  */
 export const RetainedLazyMount: React.FC<RetainedLazyMountProps> = React.memo(({
   active,
@@ -43,6 +46,10 @@ export const RetainedLazyMount: React.FC<RetainedLazyMountProps> = React.memo(({
       if (!hasMounted) {
         setHasMounted(true);
       }
+      return undefined;
+    }
+
+    if (Platform.OS === 'android') {
       return undefined;
     }
 

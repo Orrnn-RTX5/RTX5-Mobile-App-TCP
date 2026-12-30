@@ -23,11 +23,10 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { Animated, Easing, Platform, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Reanimated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import {
   TvRadialIndicators,
   TvFx,
-  TvLayers,
   TvRadialPencil,
   TvTileWindows,
 } from './ChartToolbarIcons';
@@ -35,6 +34,7 @@ import { IosLiquidGlassRadialMenu, type IosRadialOpenSession } from './IosLiquid
 import { useTranslation } from '../../../i18n/useTranslation';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
+import { isAndroidWorkletsTeardownSafe } from '../../../utils/workletsTeardownSafety';
 
 /**
  * The tap point on the chart (x, y in screen points) and, when known, the price at that point.
@@ -253,10 +253,9 @@ const getRadialItemPosition = (
 
 // Turns each timeframe label along the ring, but flips it when it would be upside down.
 /**
- * Calculates the proper rotation angle for text items on the radial ring
- * so they remain readable (not upside-down).
+ * Numeric rotation angle (degrees) for text items on the radial ring so they remain readable.
  */
-const getRadialTextRotation = (angleFromTop: number) => {
+const getRadialTextRotationDeg = (angleFromTop: number): number => {
   // Use angles between -180 and 180 degrees, then flip anything beyond 90 degrees either way.
   let rotation = angleFromTop <= 180 ? angleFromTop : angleFromTop - 360;
   if (rotation > 90) {
@@ -267,8 +266,102 @@ const getRadialTextRotation = (angleFromTop: number) => {
     rotation += 180;
   }
 
-  return `${rotation}deg`;
+  return rotation;
 };
+
+/**
+ * Calculates the proper rotation angle string for text items on the radial ring
+ * so they remain readable (not upside-down).
+ */
+const getRadialTextRotation = (angleFromTop: number) => `${getRadialTextRotationDeg(angleFromTop)}deg`;
+
+/**
+ * Geometry and callback descriptor for one interactive slot on the radial ring.
+ */
+export type RadialSlotPressTarget = Readonly<{
+  key: string;
+  angle: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  rotationDeg?: number;
+  onPress: () => void;
+}>;
+
+/**
+ * Resolves overlapping rectangular hitSlop touches on the circular ring to the
+ * mathematically closest ring slot (exact angular Voronoi partition).
+ * Prevents a later-rendered sibling (such as Select Symbol at 200deg) from
+ * stealing taps intended for an adjacent icon (such as Chart Options at 228deg).
+ */
+export function resolveRadialNearestSlotOnPress(
+  event: any,
+  pressedSlot: RadialSlotPressTarget,
+  allSlots: readonly RadialSlotPressTarget[],
+): RadialSlotPressTarget {
+  const nativeEvent = event?.nativeEvent;
+  const locX = nativeEvent?.locationX;
+  const locY = nativeEvent?.locationY;
+  if (
+    typeof locX !== 'number' ||
+    typeof locY !== 'number' ||
+    !Number.isFinite(locX) ||
+    !Number.isFinite(locY) ||
+    allSlots.length === 0
+  ) {
+    return pressedSlot;
+  }
+
+  // Ignore synthetic (0, 0) accessibility or programmatic press events without pointer coordinates.
+  const pageX = nativeEvent?.pageX;
+  const pageY = nativeEvent?.pageY;
+  if (
+    locX === 0 &&
+    locY === 0 &&
+    (!Number.isFinite(pageX) || pageX === 0) &&
+    (!Number.isFinite(pageY) || pageY === 0)
+  ) {
+    return pressedSlot;
+  }
+
+  // Map local touch coordinates (including negative hitSlop offsets and rotated timeframe boxes)
+  // back into the 224x224 radial menu coordinate frame.
+  const itemCenterX = pressedSlot.left + pressedSlot.width / 2;
+  const itemCenterY = pressedSlot.top + pressedSlot.height / 2;
+  const lx = locX - pressedSlot.width / 2;
+  const ly = locY - pressedSlot.height / 2;
+  const rotRad = ((pressedSlot.rotationDeg ?? 0) * Math.PI) / 180;
+  const cosR = rotRad === 0 ? 1 : Math.cos(rotRad);
+  const sinR = rotRad === 0 ? 0 : Math.sin(rotRad);
+  const menuX = itemCenterX + lx * cosR - ly * sinR;
+  const menuY = itemCenterY + lx * sinR + ly * cosR;
+
+  // Verify the reconstructed point lies in the ring + hitSlop band around center (112, 112).
+  const center = CHART_TAP_MENU_SIZE / 2;
+  const distFromCenter = Math.hypot(menuX - center, menuY - center);
+  if (distFromCenter < 32 || distFromCenter > center + 36) {
+    return pressedSlot;
+  }
+
+  // All ring slots share the same track radius, so minimum Euclidean distance to slot center
+  // is identical to minimum angular distance around the 360-degree ring.
+  let bestSlot = pressedSlot;
+  let bestDistSq = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < allSlots.length; i += 1) {
+    const candidate = allSlots[i];
+    const cx = candidate.left + candidate.width / 2;
+    const cy = candidate.top + candidate.height / 2;
+    const ddx = menuX - cx;
+    const ddy = menuY - cy;
+    const distSq = ddx * ddx + ddy * ddy;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestSlot = candidate;
+    }
+  }
+  return bestSlot;
+}
 
 // Builds the menu styles. Only the shadow strength depends on dark or light mode.
 const createStyles = (isDark: boolean) =>
@@ -419,12 +512,151 @@ const createStyles = (isDark: boolean) =>
 const DARK_RADIAL_STYLES = createStyles(true);
 const LIGHT_RADIAL_STYLES = createStyles(false);
 
+type ChartTapRadialMenuReanimatedDrag = Readonly<{
+  androidDragGesture: ReturnType<typeof Gesture.Pan>;
+  menuDragAnimatedStyle: ReturnType<typeof useAnimatedStyle>;
+  syncBasePosition: (left: number, top: number) => void;
+  resetDragOffset: () => void;
+}>;
+
 // The radial menu itself. It is exported at the end of the file wrapped in memo.
 /**
  * Renders an MT5-style interactive radial menu at a specific tap location on the chart.
  * This menu allows quick access to timeframes, drawing tools, objects, and settings.
  */
-function ChartTapRadialMenuComponent({
+function ChartTapRadialMenuComponent(props: ChartTapRadialMenuProps) {
+  // Legacy Android builds (`< 103`) run `react-native-worklets@0.13.0`, whose
+  // `RetainingSerializableStore::~RetainingSerializableStore` can SIGSEGV/SIGBUS
+  // during ART GC / teardown (`RTX5-MOBILE-B` / `RTX5-MOBILE-35`). Skip
+  // allocating 8 Frame-0 Reanimated shared values on those binaries while keeping
+  // the RN Animated native-driver MT5 open animation intact.
+  if (Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe()) {
+    return <ChartTapRadialMenuInner {...props} reanimatedDrag={null} />;
+  }
+  return <ChartTapRadialMenuWithReanimatedDrag {...props} />;
+}
+
+function ChartTapRadialMenuWithReanimatedDrag(props: ChartTapRadialMenuProps) {
+  const isIOS = Platform.OS === 'ios';
+  const containerWidth = props.bounds.width;
+  const containerHeight = props.bounds.height;
+
+  // UI-thread Reanimated shared values driving Android drag-to-reposition at 60/120fps without JS bridge chatter.
+  const dragTranslateX = useSharedValue(0);
+  const dragTranslateY = useSharedValue(0);
+  const dragOffsetX = useSharedValue(0);
+  const dragOffsetY = useSharedValue(0);
+  const baseLeftShared = useSharedValue(0);
+  const baseTopShared = useSharedValue(0);
+  const containerWidthShared = useSharedValue(containerWidth);
+  const containerHeightShared = useSharedValue(containerHeight);
+
+  React.useLayoutEffect(() => {
+    containerWidthShared.value = containerWidth;
+    containerHeightShared.value = containerHeight;
+  }, [containerHeight, containerHeightShared, containerWidth, containerWidthShared]);
+
+  const syncBasePosition = React.useCallback((left: number, top: number) => {
+    baseLeftShared.value = left;
+    baseTopShared.value = top;
+  }, [baseLeftShared, baseTopShared]);
+
+  const resetDragOffset = React.useCallback(() => {
+    dragTranslateX.value = 0;
+    dragTranslateY.value = 0;
+    dragOffsetX.value = 0;
+    dragOffsetY.value = 0;
+  }, [dragOffsetX, dragOffsetY, dragTranslateX, dragTranslateY]);
+
+  // UI-thread RNGH pan gesture for dragging the menu by its ring on Android/Web.
+  // Requires 12px travel before activating so taps on timeframe labels and action icons stay untouched.
+  const androidDragGesture = React.useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!isIOS)
+        .minDistance(CHART_TAP_MENU_DRAG_CLAIM_PX)
+        .onUpdate((event) => {
+          'worklet';
+          const cw = containerWidthShared.value;
+          const ch = containerHeightShared.value;
+          const minRequired = CHART_TAP_MENU_SIZE + CHART_TAP_MENU_PADDING * 2;
+          const fitsWidth = !(cw > 0 && cw < minRequired);
+          const fitsHeight = !(ch > 0 && ch < minRequired);
+
+          const rawLeft = baseLeftShared.value + dragOffsetX.value + event.translationX;
+          const rawTop = baseTopShared.value + dragOffsetY.value + event.translationY;
+
+          const maxLeft = Math.max(CHART_TAP_MENU_PADDING, cw - CHART_TAP_MENU_SIZE - CHART_TAP_MENU_PADDING);
+          const maxTop = Math.max(CHART_TAP_MENU_PADDING, ch - CHART_TAP_MENU_SIZE - CHART_TAP_MENU_PADDING);
+
+          const clampedLeft = fitsWidth
+            ? Math.round(Math.min(Math.max(rawLeft, CHART_TAP_MENU_PADDING), maxLeft))
+            : Math.round(cw / 2 - CHART_TAP_MENU_SIZE / 2);
+          const clampedTop = fitsHeight
+            ? Math.round(Math.min(Math.max(rawTop, CHART_TAP_MENU_PADDING), maxTop))
+            : Math.round(ch / 2 - CHART_TAP_MENU_SIZE / 2);
+
+          dragTranslateX.value = clampedLeft - baseLeftShared.value;
+          dragTranslateY.value = clampedTop - baseTopShared.value;
+        })
+        .onEnd(() => {
+          'worklet';
+          dragOffsetX.value = dragTranslateX.value;
+          dragOffsetY.value = dragTranslateY.value;
+        })
+        .onFinalize((_event, success) => {
+          'worklet';
+          if (!success) {
+            dragOffsetX.value = dragTranslateX.value;
+            dragOffsetY.value = dragTranslateY.value;
+          }
+        }),
+    [
+      baseLeftShared,
+      baseTopShared,
+      containerHeightShared,
+      containerWidthShared,
+      dragOffsetX,
+      dragOffsetY,
+      dragTranslateX,
+      dragTranslateY,
+      isIOS,
+    ],
+  );
+
+  const minContainerBound = Math.min(
+    containerWidth > 0 ? containerWidth : Number.POSITIVE_INFINITY,
+    containerHeight > 0 ? containerHeight : Number.POSITIVE_INFINITY,
+  );
+  const splitPaneScale = minContainerBound < CHART_TAP_MENU_SIZE + CHART_TAP_MENU_PADDING * 2
+    ? Math.max(0.55, (minContainerBound - CHART_TAP_MENU_PADDING * 2) / CHART_TAP_MENU_SIZE)
+    : 1;
+
+  // UI-thread Reanimated transform combining Android drag-to-reposition offset and split-pane scale.
+  const menuDragAnimatedStyle = useAnimatedStyle(() => ({
+    transform: splitPaneScale < 1
+      ? [
+          { translateX: dragTranslateX.value },
+          { translateY: dragTranslateY.value },
+          { scale: splitPaneScale },
+        ]
+      : [
+          { translateX: dragTranslateX.value },
+          { translateY: dragTranslateY.value },
+        ],
+  }), [splitPaneScale]);
+
+  const reanimatedDrag = React.useMemo<ChartTapRadialMenuReanimatedDrag>(() => ({
+    androidDragGesture,
+    menuDragAnimatedStyle,
+    syncBasePosition,
+    resetDragOffset,
+  }), [androidDragGesture, menuDragAnimatedStyle, resetDragOffset, syncBasePosition]);
+
+  return <ChartTapRadialMenuInner {...props} reanimatedDrag={reanimatedDrag} />;
+}
+
+function ChartTapRadialMenuInner({
   ref,
   anchor,
   visible: visibleProp,
@@ -440,7 +672,8 @@ function ChartTapRadialMenuComponent({
   onOpenIndicators,
   onOpenSymbolPicker,
   onOpenScaleControls,
-}: ChartTapRadialMenuProps) {
+  reanimatedDrag,
+}: ChartTapRadialMenuProps & { reanimatedDrag: ChartTapRadialMenuReanimatedDrag | null }) {
   // Function that translates texts into the user's language.
   const { t } = useTranslation();
 
@@ -561,32 +794,16 @@ function ChartTapRadialMenuComponent({
   // keeps a value between redraws without causing a redraw.
   const menuViewRef = React.useRef<View>(null);
 
-  // Latest anchor base position and committed UI-thread drag offset.
+  // Latest anchor base position.
   const menuPositionRef = React.useRef(menuPosition);
-  const dragCommittedOffsetRef = React.useRef({ dx: 0, dy: 0 });
-
-  // UI-thread Reanimated shared values driving Android drag-to-reposition at 60/120fps without JS bridge chatter.
-  const dragTranslateX = useSharedValue(0);
-  const dragTranslateY = useSharedValue(0);
-  const dragOffsetX = useSharedValue(0);
-  const dragOffsetY = useSharedValue(0);
-  const baseLeftShared = useSharedValue(menuPosition.left);
-  const baseTopShared = useSharedValue(menuPosition.top);
-  const containerWidthShared = useSharedValue(containerWidth);
-  const containerHeightShared = useSharedValue(containerHeight);
-
-  React.useLayoutEffect(() => {
-    containerWidthShared.value = containerWidth;
-    containerHeightShared.value = containerHeight;
-  }, [containerHeight, containerHeightShared, containerWidth, containerWidthShared]);
 
   const resetDragOffset = React.useCallback(() => {
-    dragCommittedOffsetRef.current = { dx: 0, dy: 0 };
-    dragTranslateX.value = 0;
-    dragTranslateY.value = 0;
-    dragOffsetX.value = 0;
-    dragOffsetY.value = 0;
-  }, [dragOffsetX, dragOffsetY, dragTranslateX, dragTranslateY]);
+    reanimatedDrag?.resetDragOffset();
+  }, [reanimatedDrag]);
+
+  React.useLayoutEffect(() => {
+    reanimatedDrag?.syncBasePosition(menuPositionRef.current.left, menuPositionRef.current.top);
+  }, [reanimatedDrag]);
 
   // Time from which a backdrop tap may close the menu.
   const dismissReadyAtRef = React.useRef(Date.now() + CHART_TAP_MENU_DISMISS_GRACE_MS);
@@ -669,8 +886,7 @@ function ChartTapRadialMenuComponent({
 
       // Remember the newest base position and mirror to UI-thread shared values.
       menuPositionRef.current = nextPosition;
-      baseLeftShared.value = nextPosition.left;
-      baseTopShared.value = nextPosition.top;
+      reanimatedDrag?.syncBasePosition(nextPosition.left, nextPosition.top);
       resetDragOffset();
 
       // Move the native view immediately when opening imperatively. React state is synced
@@ -698,7 +914,7 @@ function ChartTapRadialMenuComponent({
 
       return nextPosition;
     },
-    [baseLeftShared, baseTopShared, resetDragOffset, resolveMenuPosition],
+    [reanimatedDrag, resetDragOffset, resolveMenuPosition],
   );
 
   // Clean-up when the menu is removed from the screen. useLayoutEffect = like useEffect, but runs
@@ -728,15 +944,19 @@ function ChartTapRadialMenuComponent({
       wasVisibleRef.current = false;
       lastAnchorKeyRef.current = 'hidden';
       resetDragOffset();
-      if (nativeOpenedAnchorRef.current !== null) {
-        nativeOpenedAnchorRef.current = null;
-        layerRef.current?.setNativeProps({
-          style: [styles.layer, styles.layerHidden],
-          pointerEvents: 'none',
-          accessibilityElementsHidden: true,
-          importantForAccessibility: 'no-hide-descendants',
-        });
-        resetIosOpenSession();
+      try {
+        if (nativeOpenedAnchorRef.current !== null) {
+          nativeOpenedAnchorRef.current = null;
+          layerRef.current?.setNativeProps({
+            style: styles.layerHidden,
+            pointerEvents: 'none',
+            ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
+            importantForAccessibility: 'no-hide-descendants',
+          });
+          resetIosOpenSession();
+        }
+      } catch {
+        // Ignore transient detached Fabric ShadowNode writes.
       }
       return;
     }
@@ -752,8 +972,7 @@ function ChartTapRadialMenuComponent({
       lastAnchorKeyRef.current = anchorKey;
       const nextPosition = computeAnchorPosition();
       menuPositionRef.current = nextPosition;
-      baseLeftShared.value = nextPosition.left;
-      baseTopShared.value = nextPosition.top;
+      reanimatedDrag?.syncBasePosition(nextPosition.left, nextPosition.top);
       resetDragOffset();
     }
 
@@ -783,11 +1002,10 @@ function ChartTapRadialMenuComponent({
     anchorKey,
     anchorX,
     anchorY,
-    baseLeftShared,
-    baseTopShared,
     cancelHiddenResetFrame,
     computeAnchorPosition,
     entranceProgress,
+    reanimatedDrag,
     recordIosOpenSession,
     resetDragOffset,
     resetIosOpenSession,
@@ -837,12 +1055,16 @@ function ChartTapRadialMenuComponent({
     }
 
     nativeLayerHiddenRef.current = openAnchor !== null;
-    layerRef.current?.setNativeProps({
-      style: [styles.layer, styles.layerHidden],
-      pointerEvents: 'none',
-      accessibilityElementsHidden: true,
-      importantForAccessibility: 'no-hide-descendants',
-    });
+    try {
+      layerRef.current?.setNativeProps({
+        style: styles.layerHidden,
+        pointerEvents: 'none',
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
+        importantForAccessibility: 'no-hide-descendants',
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
 
     if (openAnchor !== null) {
       setNativeHiddenAnchor(openAnchor);
@@ -867,12 +1089,16 @@ function ChartTapRadialMenuComponent({
     cancelHiddenResetFrame();
     nativeOpenedAnchorRef.current = nextAnchor;
     dismissReadyAtRef.current = Date.now() + CHART_TAP_MENU_DISMISS_GRACE_MS;
-    layerRef.current?.setNativeProps({
-      style: [styles.layer, { opacity: 1 }],
-      pointerEvents: 'box-none',
-      accessibilityElementsHidden: false,
-      importantForAccessibility: 'auto',
-    });
+    try {
+      layerRef.current?.setNativeProps({
+        style: { opacity: 1 },
+        pointerEvents: 'box-none',
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: false } : null),
+        importantForAccessibility: 'auto',
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
 
     entranceProgress.setValue(0);
     startEntranceAnimation();
@@ -908,12 +1134,16 @@ function ChartTapRadialMenuComponent({
       return;
     }
 
-    layerRef.current?.setNativeProps({
-      style: [styles.layer, { opacity: 1 }],
-      pointerEvents: 'box-none',
-      accessibilityElementsHidden: false,
-      importantForAccessibility: 'auto',
-    });
+    try {
+      layerRef.current?.setNativeProps({
+        style: { opacity: 1 },
+        pointerEvents: 'box-none',
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: false } : null),
+        importantForAccessibility: 'auto',
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
   }, [anchor, nativeHiddenAnchor, styles, visible]);
 
   // Recover on iOS inactive/background transitions so an imperatively revealed radial
@@ -927,13 +1157,17 @@ function ChartTapRadialMenuComponent({
       cancelHiddenResetFrame();
       // Closed and already hidden: skip the native write entirely so entering
       // the background never commits a Fabric update for an unseen menu.
-      if (hadOpen) {
-        layerRef.current?.setNativeProps({
-          style: [styles.layer, styles.layerHidden],
-          pointerEvents: 'none',
-          accessibilityElementsHidden: true,
-          importantForAccessibility: 'no-hide-descendants',
-        });
+      try {
+        if (hadOpen) {
+          layerRef.current?.setNativeProps({
+            style: styles.layerHidden,
+            pointerEvents: 'none',
+            ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
+            importantForAccessibility: 'no-hide-descendants',
+          });
+        }
+      } catch {
+        // Ignore transient detached Fabric ShadowNode writes.
       }
       if (hadOpen) {
         onDismiss();
@@ -941,82 +1175,19 @@ function ChartTapRadialMenuComponent({
       return;
     }
 
-    if (parentOpenAnchorRef.current === null && nativeOpenedAnchorRef.current === null) {
-      layerRef.current?.setNativeProps({
-        style: [styles.layer, styles.layerHidden],
-        pointerEvents: 'none',
-        accessibilityElementsHidden: true,
-        importantForAccessibility: 'no-hide-descendants',
-      });
+    if (Platform.OS === 'ios' && parentOpenAnchorRef.current === null && nativeOpenedAnchorRef.current === null) {
+      try {
+        layerRef.current?.setNativeProps({
+          style: styles.layerHidden,
+          pointerEvents: 'none',
+          accessibilityElementsHidden: true,
+          importantForAccessibility: 'no-hide-descendants',
+        });
+      } catch {
+        // Ignore transient detached Fabric ShadowNode writes.
+      }
     }
   }), [cancelHiddenResetFrame, onDismiss, resetIosOpenSession, styles]);
-
-  const commitDragOffset = React.useCallback((dx: number, dy: number) => {
-    dragCommittedOffsetRef.current = { dx, dy };
-  }, []);
-
-  // UI-thread RNGH pan gesture for dragging the menu by its ring on Android/Web.
-  // Requires 12px travel before activating so taps on timeframe labels and action icons stay untouched.
-  const androidDragGesture = React.useMemo(
-    () =>
-      Gesture.Pan()
-        .enabled(!isIOS)
-        .minDistance(CHART_TAP_MENU_DRAG_CLAIM_PX)
-        .onUpdate((event) => {
-          'worklet';
-          const cw = containerWidthShared.value;
-          const ch = containerHeightShared.value;
-          const minRequired = CHART_TAP_MENU_SIZE + CHART_TAP_MENU_PADDING * 2;
-          const fitsWidth = !(cw > 0 && cw < minRequired);
-          const fitsHeight = !(ch > 0 && ch < minRequired);
-
-          const rawLeft = baseLeftShared.value + dragOffsetX.value + event.translationX;
-          const rawTop = baseTopShared.value + dragOffsetY.value + event.translationY;
-
-          const maxLeft = Math.max(CHART_TAP_MENU_PADDING, cw - CHART_TAP_MENU_SIZE - CHART_TAP_MENU_PADDING);
-          const maxTop = Math.max(CHART_TAP_MENU_PADDING, ch - CHART_TAP_MENU_SIZE - CHART_TAP_MENU_PADDING);
-
-          const clampedLeft = fitsWidth
-            ? Math.round(Math.min(Math.max(rawLeft, CHART_TAP_MENU_PADDING), maxLeft))
-            : Math.round(cw / 2 - CHART_TAP_MENU_SIZE / 2);
-          const clampedTop = fitsHeight
-            ? Math.round(Math.min(Math.max(rawTop, CHART_TAP_MENU_PADDING), maxTop))
-            : Math.round(ch / 2 - CHART_TAP_MENU_SIZE / 2);
-
-          dragTranslateX.value = clampedLeft - baseLeftShared.value;
-          dragTranslateY.value = clampedTop - baseTopShared.value;
-        })
-        .onEnd(() => {
-          'worklet';
-          const finalDx = dragTranslateX.value;
-          const finalDy = dragTranslateY.value;
-          dragOffsetX.value = finalDx;
-          dragOffsetY.value = finalDy;
-          runOnJS(commitDragOffset)(finalDx, finalDy);
-        })
-        .onFinalize((_event, success) => {
-          'worklet';
-          if (!success) {
-            const finalDx = dragTranslateX.value;
-            const finalDy = dragTranslateY.value;
-            dragOffsetX.value = finalDx;
-            dragOffsetY.value = finalDy;
-            runOnJS(commitDragOffset)(finalDx, finalDy);
-          }
-        }),
-    [
-      baseLeftShared,
-      baseTopShared,
-      commitDragOffset,
-      containerHeightShared,
-      containerWidthShared,
-      dragOffsetX,
-      dragOffsetY,
-      dragTranslateX,
-      dragTranslateY,
-      isIOS,
-    ],
-  );
 
   // Called when the user taps outside the ring or in its empty middle. Closes the menu.
   const handleBackdropPress = React.useCallback(() => {
@@ -1036,11 +1207,29 @@ function ChartTapRadialMenuComponent({
     onDismiss();
   }, [hideLayerNow, onDismiss]);
 
+  // Live slot geometry table and originating touch record used to resolve overlapping
+  // rectangular hitSlop zones on Android to the nearest circular ring slot.
+  const radialSlotTargetsRef = React.useRef<RadialSlotPressTarget[]>([]);
+  const pressedRadialSlotEventRef = React.useRef<{ key: string; nativeEvent: unknown } | null>(null);
+
   // Shared tap handler for every timeframe and icon on the ring.
-  // Stop the item press from reaching the chart/backdrop, then delegate to a
+  // Stop the item press from reaching the chart/backdrop, resolve any overlapping
+  // rectangular hitSlop touch to the nearest slot on the ring, then delegate to a
   // destination handler that closes the retained layer before opening new UI.
   const handleActionItemPress = React.useCallback((event: any, onPress: () => void) => {
     event.stopPropagation?.();
+    const pressedRecord = pressedRadialSlotEventRef.current;
+    pressedRadialSlotEventRef.current = null;
+    if (pressedRecord && pressedRecord.nativeEvent === (event?.nativeEvent ?? null)) {
+      const slots = radialSlotTargetsRef.current;
+      const pressedSlot = slots.find((slot) => slot.key === pressedRecord.key) ?? null;
+      if (pressedSlot) {
+        const resolvedSlot = resolveRadialNearestSlotOnPress(event, pressedSlot, slots);
+        if (resolvedSlot.key !== pressedRecord.key) {
+          onPress = resolvedSlot.onPress;
+        }
+      }
+    }
 
     // The ring disappears in this same touch; the option's own work follows.
     hideLayerNow();
@@ -1114,6 +1303,47 @@ function ChartTapRadialMenuComponent({
     },
   ];
 
+  // Keep the latest geometry + callbacks for all 14 ring slots (9 timeframes + 5 actions)
+  // in sync so overlapping hitSlop touches always dispatch to the nearest slot on the circle.
+  radialSlotTargetsRef.current = [
+    ...TIMEFRAME_ITEMS.map((item) => {
+      const position = getRadialItemPosition(
+        item.angle,
+        CHART_TAP_OUTER_ITEM_RADIUS,
+        item.width,
+        CHART_TAP_TIMEFRAME_HEIGHT,
+      );
+      return {
+        key: item.key,
+        angle: item.angle,
+        left: position.left,
+        top: position.top,
+        width: item.width,
+        height: CHART_TAP_TIMEFRAME_HEIGHT,
+        rotationDeg: applyItemTransforms ? getRadialTextRotationDeg(item.angle) : 0,
+        onPress: () => onSelectTimeframe(item.key),
+      };
+    }),
+    ...actionItems.map((item) => {
+      const itemBoxSize = item.boxSize ?? 30;
+      const position = getRadialItemPosition(
+        item.angle,
+        CHART_TAP_ACTION_RADIUS,
+        itemBoxSize,
+      );
+      return {
+        key: item.key,
+        angle: item.angle,
+        left: position.left,
+        top: position.top,
+        width: itemBoxSize,
+        height: itemBoxSize,
+        rotationDeg: 0,
+        onPress: item.onPress,
+      };
+    }),
+  ];
+
   // Proportionally scale down when a split chart pane is narrower or shorter
   // than the 244pt ring + padding footprint so the radial menu never overflows.
   const minContainerBound = Math.min(
@@ -1124,35 +1354,9 @@ function ChartTapRadialMenuComponent({
     ? Math.max(0.55, (minContainerBound - CHART_TAP_MENU_PADDING * 2) / CHART_TAP_MENU_SIZE)
     : 1;
 
-  // UI-thread Reanimated transform combining Android drag-to-reposition offset and split-pane scale.
-  const menuDragAnimatedStyle = useAnimatedStyle(() => ({
-    transform: splitPaneScale < 1
-      ? [
-          { translateX: dragTranslateX.value },
-          { translateY: dragTranslateY.value },
-          { scale: splitPaneScale },
-        ]
-      : [
-          { translateX: dragTranslateX.value },
-          { translateY: dragTranslateY.value },
-        ],
-  }), [splitPaneScale]);
-
-  const menuBox = (
-    <Reanimated.View
-      ref={menuViewRef as any}
-      collapsable={false}
-      style={[
-        styles.menu,
-        {
-          top: renderedMenuPosition.top,
-          left: renderedMenuPosition.left,
-        },
-        // No elevation shadow pass while the retained menu is hidden.
-        { elevation: visible ? 121 : 0 },
-        menuDragAnimatedStyle,
-      ]}
-    >
+  const androidDragGesture = reanimatedDrag?.androidDragGesture ?? null;
+  const menuAnimatedContent = (
+    <>
       {/* The part that grows and turns during the opening. */}
       {/* Hardware texture stays permanently off: toggling it with visibility
           allocated and freed an Android FBO on the chart RenderThread on
@@ -1226,6 +1430,12 @@ function ChartTapRadialMenuComponent({
 
                   // Same fast-press path as action icons — plain onPress alone
                   // dropped many Android taps over the WebView chart surface.
+                  onTouchStart={(event) => {
+                    pressedRadialSlotEventRef.current = { key: item.key, nativeEvent: event?.nativeEvent ?? null };
+                  }}
+                  onPressIn={(event) => {
+                    pressedRadialSlotEventRef.current = { key: item.key, nativeEvent: event?.nativeEvent ?? null };
+                  }}
                   onPress={(event) => handleActionItemPress(event, () => onSelectTimeframe(item.key))}
                   activateOnPressIn
                   activateOnTouchStart
@@ -1275,6 +1485,12 @@ function ChartTapRadialMenuComponent({
                   key={item.key}
                   accessibilityRole="button"
                   accessibilityLabel={item.accessibilityLabel}
+                  onTouchStart={(event) => {
+                    pressedRadialSlotEventRef.current = { key: item.key, nativeEvent: event?.nativeEvent ?? null };
+                  }}
+                  onPressIn={(event) => {
+                    pressedRadialSlotEventRef.current = { key: item.key, nativeEvent: event?.nativeEvent ?? null };
+                  }}
                   onPress={(event) => handleActionItemPress(event, item.onPress)}
                   activateOnPressIn
                   activateOnTouchStart
@@ -1282,15 +1498,52 @@ function ChartTapRadialMenuComponent({
                   unstable_pressDelay={0}
                   style={[styles.actionItem, position, { width: itemBoxSize, height: itemBoxSize }]}
                 >
-                  {/* Draw the icon in the muted color. */}
-                  {item.render(mutedColor)}
+                  {/* Keep icon glyph non-interactive so touch coordinates stay in the Pressable frame. */}
+                  <View pointerEvents="none">
+                    {item.render(mutedColor)}
+                  </View>
                 </Pressable>
               );
             })}
           </>
         )}
       </Animated.View>
+    </>
+  );
+
+  const menuBox = reanimatedDrag ? (
+    <Reanimated.View
+      ref={menuViewRef as any}
+      collapsable={false}
+      style={[
+        styles.menu,
+        {
+          top: renderedMenuPosition.top,
+          left: renderedMenuPosition.left,
+        },
+        // No elevation shadow pass while the retained menu is hidden.
+        { elevation: visible ? 121 : 0 },
+        reanimatedDrag.menuDragAnimatedStyle,
+      ]}
+    >
+      {menuAnimatedContent}
     </Reanimated.View>
+  ) : (
+    <View
+      ref={menuViewRef}
+      collapsable={false}
+      style={[
+        styles.menu,
+        {
+          top: renderedMenuPosition.top,
+          left: renderedMenuPosition.left,
+        },
+        { elevation: visible ? 121 : 0 },
+        splitPaneScale < 1 ? { transform: [{ scale: splitPaneScale }] } : null,
+      ]}
+    >
+      {menuAnimatedContent}
+    </View>
   );
 
   // What the menu draws.
@@ -1303,7 +1556,7 @@ function ChartTapRadialMenuComponent({
       ref={layerRef}
       style={[styles.layer, !visible && styles.layerHidden]}
       pointerEvents={visible ? 'box-none' : 'none'}
-      accessibilityElementsHidden={!visible}
+      {...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null)}
       importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
 
       // Keep this view as a real native view (Android may otherwise merge it away).
@@ -1318,11 +1571,15 @@ function ChartTapRadialMenuComponent({
       />
 
       {/* The menu box at the tap point. Android attaches UI-thread RNGH drag here; iOS uses radial glass scrubbing inside. */}
-      {isIOS ? menuBox : (
-        <GestureDetector gesture={androidDragGesture}>
-          {menuBox}
-        </GestureDetector>
-      )}
+      {androidDragGesture ? (
+        <>
+          {isIOS ? menuBox : (
+            <GestureDetector gesture={androidDragGesture}>
+              {menuBox}
+            </GestureDetector>
+          )}
+        </>
+      ) : menuBox}
     </View>
   );
 }

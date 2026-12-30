@@ -132,6 +132,9 @@ export function Screen({
         contentContainerStyle={[{ paddingBottom: bottomPad + 24 }, style]}
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
+        removeClippedSubviews={false}
         showsVerticalScrollIndicator={false}
       >
         {children}

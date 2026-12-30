@@ -12,24 +12,30 @@ test('iPhone and Android chart compact header keeps horizontal scrolling with ze
   const nativeSource = readSource('src/features/chart/ChartScreen.native.tsx');
   const stylesSource = readSource('src/features/chart/ChartScreen.styles.ts');
 
-  // Android-parity base styles stay intact: 44pt slots, flex-start scrollable row, MENU_BTN_GUTTER
+  // Android-parity base styles stay intact: 44pt wide slots, 4-icon paged phone slots, pinned right 3-dot (`⋮`) slot
   assert.match(stylesSource, /compactHeaderActionsContent:\s*\{[\s\S]*justifyContent:\s*'flex-start'[\s\S]*columnGap:\s*10/);
   assert.match(stylesSource, /compactHeaderToolbarSlot:\s*\{[\s\S]*width:\s*44/);
+  assert.match(stylesSource, /compactHeaderPage:\s*\{[\s\S]*flexDirection:\s*'row'/);
+  assert.match(stylesSource, /compactHeaderPagedSlot:\s*\{[\s\S]*flex:\s*1/);
+  assert.match(stylesSource, /compactHeaderPinnedMoreSlot:\s*\{[\s\S]*width:\s*40/);
   assert.match(stylesSource, /toolbarTradeButton:\s*\{[\s\S]*minWidth:\s*44/);
 
-  // Measured viewport width calibrates columnGap so an exact whole number of 44pt icons fits before scrolling
+  // 3-dot (`⋮`) More button is permanently pinned on the right side outside the horizontal ScrollView
+  assert.match(nativeSource, /<ScrollView[\s\S]*?ref=\{compactHeaderScrollRef\}[\s\S]*?pagingEnabled=\{compactHeaderUsesTwoPages\}[\s\S]*?<\/ScrollView>[\s\S]*?\{renderCompactHeaderPinnedMoreButton\(\)\}/);
+
+  // Measured viewport width calibrates columnGap on wide layouts and exact page widths on phones
   assert.match(nativeSource, /const \[compactHeaderActionsViewportWidth, setCompactHeaderActionsViewportWidth\] = useState\(0\)/);
   assert.match(nativeSource, /const compactHeaderColumnGap = \(\(\) => \{/);
   assert.match(nativeSource, /\{\s*columnGap:\s*compactHeaderColumnGap\s*\}/);
   assert.match(nativeSource, /setCompactHeaderActionsViewportWidth\(/);
   assert.doesNotMatch(nativeSource, /scrollEnabled=\{compactHeaderToolbarNeedsScroll\}/);
 
-  // Verify zero partially clipped icons at scrollX = 0 across every iPhone (375..440pt) and Android (360..412dp) width
+  // Verify zero partially clipped icons at scrollX = 0 across every phone width (320pt SE/Display Zoom through 440pt Pro Max / 360..412dp Android)
   const SLOT_COUNT = 7;
   const SLOT_WIDTH = 44;
   const PAD_LEFT = 6;
   const MIN_GAP = 8;
-  for (const viewportWidth of [212, 227, 242, 245, 254, 264, 270, 282, 292]) {
+  for (const viewportWidth of [125, 165, 180, 195, 217, 235, 254, 270, 292]) {
     const visibleWholeSlots = Math.max(
       1,
       Math.min(SLOT_COUNT - 1, Math.floor((viewportWidth + 2 - PAD_LEFT) / (SLOT_WIDTH + MIN_GAP))),

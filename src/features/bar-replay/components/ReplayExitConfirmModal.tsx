@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import { Animated, Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
@@ -7,6 +7,7 @@ import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_METRICS } from '../../../ui/t
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import { triggerReplayHapticImpact, triggerReplayHapticSelection } from '../haptics';
+import { useReplayModalCardAnimation } from '../replayMotion';
 import { getReplayPalette } from '../replayTheme';
 import { useReplayStore } from '../useReplayStore';
 
@@ -24,6 +25,7 @@ export const ReplayExitConfirmModal: React.FC = () => {
   const exitReplay = useReplayStore((s) => s.exitReplay);
 
   const [saveReplay, setSaveReplay] = useState(false);
+  const { mounted, backdropOpacity, contentAnimatedStyle } = useReplayModalCardAnimation(visible, 'card');
 
   // Always reset checkbox to unchecked when modal opens
   useEffect(() => {
@@ -32,23 +34,23 @@ export const ReplayExitConfirmModal: React.FC = () => {
     }
   }, [visible]);
 
-  if (!visible) return null;
+  if (!mounted) return null;
 
   const surfaceBg = palette.sheetBg;
   const borderCol = palette.border;
   const textPrimary = palette.textPrimary;
-  const textMuted = palette.textMuted;
   const accent = palette.accent;
 
   return (
     <Modal
       {...OVERLAY_MODAL_PROPS}
-      visible={visible}
+      visible
       transparent
-      animationType="fade"
+      animationType="none"
       onRequestClose={() => setExitConfirmOpen(false)}
     >
       <View
+        pointerEvents={visible ? 'auto' : 'none'}
         style={[
           styles.modalRoot,
           {
@@ -59,8 +61,15 @@ export const ReplayExitConfirmModal: React.FC = () => {
           },
         ]}
       >
-        <Pressable style={[styles.backdrop, { backgroundColor: palette.backdrop }]} onPress={() => setExitConfirmOpen(false)} />
-        <View style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }]}>
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.backdrop, { backgroundColor: palette.backdrop, opacity: backdropOpacity }]}
+        />
+        <Pressable style={styles.backdrop} onPress={() => setExitConfirmOpen(false)} />
+        <Animated.View
+          needsOffscreenAlphaCompositing={false}
+          style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }, contentAnimatedStyle]}
+        >
           <Text style={[styles.title, { color: textPrimary }]}>Log out of this replay?</Text>
           <Text style={[styles.desc, { color: palette.textSecondary }]}>
             Simulated trades and replay-only drawings are discarded when exiting Bar Replay.
@@ -112,7 +121,7 @@ export const ReplayExitConfirmModal: React.FC = () => {
               <Text style={[styles.btnText, { color: '#FFFFFF' }]}>Log out</Text>
             </Pressable>
           </View>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );

@@ -77,6 +77,7 @@ const isHealthProbeTimeout = (error: unknown): boolean =>
 
 const SELECTED_BROKER_HEALTH_CACHE_TTL_MS = 60_000;
 const selectedBrokerHealthCache = new Map<string, number>();
+const inFlightSelectedBrokerHealthProbes = new Map<string, Promise<boolean>>();
 
 const isLoopbackHealthUrl = (healthUrl: string): boolean =>
   /^http:\/\/(?:127\.0\.0\.1|localhost|10\.0\.2\.2)(?::\d+)?\/health$/i.test(healthUrl);
@@ -96,7 +97,8 @@ export async function probeSelectedBrokerHealth(
   const healthUrl = buildSelectedBrokerHealthUrl(serverUrl);
   if (!healthUrl) return false;
 
-  if (requester === requestSelectedBrokerHealth) {
+  const isDefaultRequester = requester === requestSelectedBrokerHealth;
+  if (isDefaultRequester) {
     if (isLoopbackHealthUrl(healthUrl)) {
       return true;
     }
@@ -105,48 +107,70 @@ export async function probeSelectedBrokerHealth(
     if (cachedUntil && cachedUntil > Date.now()) {
       return true;
     }
+
+    // Deduplicate concurrent health probes (e.g. background prewarm + press-in
+    // warm + press-up gate) so tapping a broker joins the already-running probe
+    // instead of paying a duplicate cold HTTPS round-trip.
+    const existingProbe = inFlightSelectedBrokerHealthProbes.get(healthUrl);
+    if (existingProbe) {
+      return existingProbe;
+    }
   }
 
-  try {
-    const response = await requester(healthUrl);
-    const available = await confirmBrokerSignInAvailability(serverUrl, response, requester);
-    if (requester === requestSelectedBrokerHealth) {
-      if (available) {
-        selectedBrokerHealthCache.set(healthUrl, Date.now() + SELECTED_BROKER_HEALTH_CACHE_TTL_MS);
-      } else {
-        // Never negative-cache transient unavailability so immediate retry/tap recovers cleanly.
-        selectedBrokerHealthCache.delete(healthUrl);
+  const executeProbe = async (): Promise<boolean> => {
+    try {
+      const response = await requester(healthUrl);
+      const available = await confirmBrokerSignInAvailability(serverUrl, response, requester);
+      if (isDefaultRequester) {
+        if (available) {
+          selectedBrokerHealthCache.set(healthUrl, Date.now() + SELECTED_BROKER_HEALTH_CACHE_TTL_MS);
+        } else {
+          // Never negative-cache transient unavailability so immediate retry/tap recovers cleanly.
+          selectedBrokerHealthCache.delete(healthUrl);
+        }
+      }
+
+      return available;
+    } catch (firstError) {
+      if (!isHealthProbeTimeout(firstError)) {
+        if (isDefaultRequester) {
+          selectedBrokerHealthCache.delete(healthUrl);
+        }
+        return false;
       }
     }
 
-    return available;
-  } catch (firstError) {
-    if (!isHealthProbeTimeout(firstError)) {
-      if (requester === requestSelectedBrokerHealth) {
+    try {
+      const response = await requester(healthUrl);
+      const available = await confirmBrokerSignInAvailability(serverUrl, response, requester);
+      if (isDefaultRequester) {
+        if (available) {
+          selectedBrokerHealthCache.set(healthUrl, Date.now() + SELECTED_BROKER_HEALTH_CACHE_TTL_MS);
+        } else {
+          selectedBrokerHealthCache.delete(healthUrl);
+        }
+      }
+
+      return available;
+    } catch {
+      if (isDefaultRequester) {
         selectedBrokerHealthCache.delete(healthUrl);
       }
       return false;
     }
+  };
+
+  if (!isDefaultRequester) {
+    return executeProbe();
   }
 
-  try {
-    const response = await requester(healthUrl);
-    const available = await confirmBrokerSignInAvailability(serverUrl, response, requester);
-    if (requester === requestSelectedBrokerHealth) {
-      if (available) {
-        selectedBrokerHealthCache.set(healthUrl, Date.now() + SELECTED_BROKER_HEALTH_CACHE_TTL_MS);
-      } else {
-        selectedBrokerHealthCache.delete(healthUrl);
-      }
+  const probePromise = executeProbe().finally(() => {
+    if (inFlightSelectedBrokerHealthProbes.get(healthUrl) === probePromise) {
+      inFlightSelectedBrokerHealthProbes.delete(healthUrl);
     }
-
-    return available;
-  } catch {
-    if (requester === requestSelectedBrokerHealth) {
-      selectedBrokerHealthCache.delete(healthUrl);
-    }
-    return false;
-  }
+  });
+  inFlightSelectedBrokerHealthProbes.set(healthUrl, probePromise);
+  return probePromise;
 }
 
 /**

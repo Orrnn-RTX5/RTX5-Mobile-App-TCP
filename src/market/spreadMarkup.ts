@@ -85,7 +85,7 @@ const isPositiveFinite = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
 
 export const normalizeSpreadMarkupSymbol = (symbol: unknown): string =>
-  typeof symbol === 'string' ? symbol.trim().toUpperCase() : '';
+  typeof symbol === 'string' ? symbol.trim().replace(/\//g, '').toUpperCase() : '';
 
 export const readSpreadMarkupPoints = (raw: unknown): number | undefined => {
   if (!raw || typeof raw !== 'object') return undefined;

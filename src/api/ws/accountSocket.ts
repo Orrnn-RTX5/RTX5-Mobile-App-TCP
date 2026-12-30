@@ -132,6 +132,8 @@ import {
 
 // Hides secrets (tokens, passwords) before something is written to the log.
 import { redactDiagnosticValue } from '../../utils/securityRedaction';
+import { isLinkDownNetwork } from '../../utils/networkQuality';
+import { isLoopbackBridgeUrl } from '../../utils/loopbackBridgeReady';
 
 type LazyNetInfoState = {
   isConnected?: boolean | null;
@@ -505,10 +507,6 @@ class AccountWebSocketService {
   // The waiting timer for the next retry, or null when none is waiting.
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // True while the socket is open and ready. At the moment the class only
-  // writes this flag; no code reads it.
-  private isConnected = false;
-
   // True when somebody wants the connection. False after logout, after a
   // rejected login and after too many failed tries.
   private shouldReconnect = false;
@@ -765,6 +763,14 @@ class AccountWebSocketService {
       return;
     }
 
+    // Never dial a non-loopback remote WebSocket while the OS explicitly reports
+    // NETWORK_LOST (`isLinkDownNetwork()`), avoiding OkHttp/Okio Android buffer
+    // races on offline pause -> resume (`RTX5-MOBILE-4C`); wait for NetInfo recovery.
+    if (!isLoopbackBridgeUrl(wsUrl) && isLinkDownNetwork()) {
+      this.attachNetInfoReconnectListener(session);
+      return;
+    }
+
     // Remember which session the new socket belongs to.
     this.activeSession = session;
 
@@ -790,9 +796,6 @@ class AccountWebSocketService {
 
         // Write a note for developers.
         logAccountWsDiagnostic('[Account WS] Connected');
-
-        // The connection is ready.
-        this.isConnected = true;
 
         // It worked, so forget the earlier failed tries and any offline watcher.
         this.reconnectAttempts = 0;
@@ -846,8 +849,7 @@ class AccountWebSocketService {
         // No more pings on a closed line.
         this.stopHeartbeat();
 
-        // Forget the socket and mark the service as not connected.
-        this.isConnected = false;
+        // Forget the socket.
         this.ws = null;
 
         // Did the server close because it rejected our login?
@@ -1298,8 +1300,7 @@ class AccountWebSocketService {
     // No more pings.
     this.stopHeartbeat();
 
-    // Forget the socket and mark the service as not connected.
-    this.isConnected = false;
+    // Forget the socket.
     this.ws = null;
 
     // There was a socket:

@@ -61,6 +61,11 @@ import { FONT_SIZE, FONT_WEIGHT, MAX_FONT_SIZE_MULTIPLIER } from '../../ui/theme
 // Settings row reveals a finished page instead of mounting 15 rows after the tap.
 const INTERFACE_LIST_PREWARM_DELAY_MS = 0;
 
+// Paint the visible first screenful (9 languages) on Frame 0 during the native push
+// transition and append the remaining below-the-fold rows once the slide completes.
+const INTERFACE_BELOW_FOLD_DEFER_MS = 260;
+const INTERFACE_INITIAL_VISIBLE_ROWS = 9;
+
 /**
  * Allows the user to customize the application's UI language.
  * Route entry point — body lives in InterfaceScreenInner for the sidebar host.
@@ -144,6 +149,18 @@ export const InterfaceScreenInner = memo(function InterfaceScreenInner({
   );
 
   const showLanguageList = isScreenFocused || retainedListReady;
+  const [allLanguagesReady, setAllLanguagesReady] = useState(
+    Platform.OS !== 'android' && Platform.OS !== 'ios',
+  );
+  useEffect(() => {
+    if (allLanguagesReady || !isScreenFocused) {
+      return undefined;
+    }
+    const timerId = setTimeout(() => {
+      setAllLanguagesReady(true);
+    }, INTERFACE_BELOW_FOLD_DEFER_MS);
+    return () => clearTimeout(timerId);
+  }, [allLanguagesReady, isScreenFocused]);
 
   // The retained list keeps its scroll offset; each visit starts at the top.
   const languageListRef = useRef<ScrollView>(null);
@@ -242,17 +259,19 @@ export const InterfaceScreenInner = memo(function InterfaceScreenInner({
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
           >
-            {SUPPORTED_LANGUAGES.map((item) => (
-              <LanguageRow
-                key={item.code}
-                code={item.code}
-                nativeName={item.nativeName}
-                englishName={item.englishName}
-                selected={item.code === visualLanguage}
-                styles={styles}
-                accentColor={accentColor}
-                onSelect={handleLanguagePress}
-              />
+            {SUPPORTED_LANGUAGES.map((item, index) => (
+              !allLanguagesReady && index >= INTERFACE_INITIAL_VISIBLE_ROWS ? null : (
+                <LanguageRow
+                  key={item.code}
+                  code={item.code}
+                  nativeName={item.nativeName}
+                  englishName={item.englishName}
+                  selected={item.code === visualLanguage}
+                  styles={styles}
+                  accentColor={accentColor}
+                  onSelect={handleLanguagePress}
+                />
+              )
             ))}
           </ScrollView>
         </>

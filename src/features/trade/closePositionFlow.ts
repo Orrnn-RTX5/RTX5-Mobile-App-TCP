@@ -90,7 +90,6 @@ import {
   resolveLivePositionPnl,
   resolveLivePositionPrice,
   sumLivePositionEquityPnl,
-  sumLivePositionPnl,
   type QuoteLike,
 } from './livePositionMetrics';
 import { bulkModeLabel, filterPositionsForBulk } from './tradeFlow';

@@ -33,8 +33,8 @@
 // and the position of the app header's menu button (to line up the symbol name with it).
 import { FOOTER_LOT_PICKER_VALUE_ITEM_HEIGHT } from './ChartScreen.constants';
 import { GDark, GLight, ThemeColors } from "../../ui/theme/glass";
-import { spacing, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_METRICS } from "../../ui/theme/index";
-import { StyleSheet, Platform } from "react-native";
+import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_METRICS } from "../../ui/theme/index";
+import { StyleSheet } from "react-native";
 import { MENU_BTN_GUTTER, MENU_BUTTON_VISUAL_LEFT } from "../../ui/components/AppHeader";
 
 // The style sheets already built for the normal dark and light colour sets, plus a WeakMap
@@ -83,7 +83,6 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Dark app chrome follows the global black screen / Quotes card palette.
     const APP_BG = T.bg;
     const CHART_CANVAS_BG = isDark ? T.bg : '#FFFFFF';
-    const BOTTOM_AREA_BG = isDark ? T.bg : '#F8FAFC';
     const BLUE = T.trading.buy.primary;
     const RED = T.trading.sell.primary;
     const TEXT_MUTED = T.textMuted;
@@ -219,20 +218,25 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignSelf: 'flex-start',
       maxWidth: 360,
       minHeight: 48,
+      marginTop: 6,
+      paddingLeft: COMPACT_SYMBOL_DROPDOWN_LEFT_INSET,
     },
 
-    // The large tap area that opens the symbol picker, started at the inset worked out above.
+    // Tight tap area wrapping only the symbol dropdown row (`SYMBOL v [CATEGORY]`)
+    // so wider rows beneath it (full symbol name and OHLC readout) never stretch
+    // the clickable symbol dropdown across the horizontal width of the chart.
     symbolSectionTapTarget: {
       alignSelf: 'flex-start',
       justifyContent: 'flex-start',
-      minHeight: 54,
-      marginTop: 6,
+      minHeight: 0,
+      marginTop: 0,
       marginLeft: 0,
-      paddingLeft: COMPACT_SYMBOL_DROPDOWN_LEFT_INSET,
-      paddingRight: 0,
+      paddingLeft: 0,
+      paddingRight: 2,
+      paddingVertical: 1,
     },
 
-    // The symbol name and details inside that tap area. No negative marginLeft or
+    // The symbol name and details column. No negative marginLeft or
     // flexShrink collapse so Android Fabric never clips or shrinks the left edge.
     symbolSectionContent: {
       alignSelf: 'flex-start',
@@ -379,13 +383,62 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingRight: 14,
     },
 
-    // Uniform 44dp button slot in the header so every toolbar option has equal spacing.
+    // Paged ScrollView content override on phone viewports: zero edge padding or inter-page gap
+    // so horizontal `pagingEnabled` snaps cleanly between Page 1 (4 icons) and Page 2 (4 icons).
+    compactHeaderActionsContentPaged: {
+      flexGrow: 0,
+      paddingLeft: 0,
+      paddingRight: 0,
+      columnGap: 0,
+    },
+
+    // Full-viewport horizontal toolbar page (holds 4 balanced flex-1 icon slots on phone screens).
+    compactHeaderPage: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      minHeight: 48,
+      flexShrink: 0,
+    },
+
+    // Evenly distributed slot inside a 4-icon phone toolbar page (zero overlap on 320pt..440pt).
+    compactHeaderPagedSlot: {
+      flex: 1,
+      minWidth: 0,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+
+    // Uniform 44dp button slot in the header so every toolbar option has equal spacing on wide screens.
     compactHeaderToolbarSlot: {
       width: 44,
       flexShrink: 0,
       alignItems: 'center',
       justifyContent: 'center',
       borderLeftWidth: 0,
+    },
+
+    // Permanently pinned right-side 3-dot (`⋮`) More button outside the horizontal ScrollView
+    // (common right-edge anchor visible in both Page 1 and Page 2).
+    compactHeaderPinnedMoreSlot: {
+      width: 40,
+      height: 44,
+      marginRight: 2,
+      flexShrink: 0,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+
+    // Subtle hairline separator between the scrollable toolbar strip and the pinned right 3-dot (`⋮`).
+    compactHeaderPinnedDivider: {
+      width: StyleSheet.hairlineWidth,
+      height: 18,
+      marginLeft: 0,
+      marginRight: 0,
+      alignSelf: 'center',
+      flexShrink: 0,
+      backgroundColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.10)',
     },
 
     // A slot as wide as its text.
@@ -901,6 +954,12 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 0,
     },
 
+    // Allows the unified Pending Order & SL/TP button to share equal 25% slot width inside the
+    // 4-icon phone toolbar page without overflowing narrow 320pt/360dp viewports.
+    toolbarTradeButtonCompact: {
+      minWidth: 0,
+    },
+
     toolbarTradeButtonLocked: {
       opacity: 0.58,
     },
@@ -1098,55 +1157,73 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       gap: 6,
     },
 
-    // Small SL / TP quick buttons. SL has a red outline and turns solid red when on; TP has a
-    // profit-colour outline and turns solid profit colour when on. Text turns white when on.
+    // Circular SL / TP quick buttons: SL uses warm orange outline & filled active state;
+    // TP uses emerald green outline & filled active state. Text turns white when active.
     chartTradeQuickChip: {
-      width: 42,
-      height: 30,
-      borderRadius: 8,
+      width: 34,
+      height: 34,
+      borderRadius: 17,
       alignItems: 'center',
       justifyContent: 'center',
-      borderWidth: 1,
-      backgroundColor: TRADE_SHEET_PANEL_SOFT,
+      borderWidth: 1.5,
+      backgroundColor: 'transparent',
     },
 
-    // SL chip: red outline.
+    // SL chip: warm amber-orange outline.
     chartTradeQuickChipSl: {
-      borderColor: isDark ? 'rgba(248,113,113,0.38)' : '#F5C7C7',
+      borderColor: isDark ? '#EC7017' : '#D95F08',
     },
 
-    // SL chip when on: solid red.
+    // SL chip when on: solid amber-orange fill.
     chartTradeQuickChipSlActive: {
-      borderColor: '#EF4444',
-      backgroundColor: '#EF4444',
+      borderColor: isDark ? '#C46315' : '#EC7017',
+      backgroundColor: isDark ? '#C46315' : '#EC7017',
     },
 
-    // TP chip: outline in the profit colour.
+    // TP chip: emerald green outline.
     chartTradeQuickChipTp: {
-      borderColor: isDark ? `${T.trading.profit}60` : T.upGlow,
+      borderColor: isDark ? '#36B34B' : '#1F9D45',
     },
 
-    // TP chip when on: solid profit colour.
+    // TP chip when on: solid emerald green fill.
     chartTradeQuickChipTpActive: {
-      borderColor: T.trading.profit,
-      backgroundColor: T.trading.profit,
+      borderColor: isDark ? '#389448' : '#2E9E43',
+      backgroundColor: isDark ? '#389448' : '#2E9E43',
     },
 
-    // Chip text, white when the chip is on.
+    // Chip text: orange for SL, green for TP when inactive; white when active.
     chartTradeQuickChipText: {
       fontSize: FONT_SIZE.sm,
-      fontWeight: FONT_WEIGHT.medium,
+      fontWeight: FONT_WEIGHT.semibold,
       color: TRADE_SHEET_TEXT_SUB,
       letterSpacing: 0,
+    },
+
+    chartTradeQuickChipTextSl: {
+      color: isDark ? '#EC7017' : '#D95F08',
+    },
+
+    chartTradeQuickChipTextTp: {
+      color: isDark ? '#36B34B' : '#1F9D45',
     },
 
     chartTradeQuickChipTextActive: {
       color: '#FFFFFF',
     },
 
-    // Small button that opens the full panel.
+    // Clean borderless expand / collapse arrow button.
     chartTradeQuickExpandButton: {
       width: 34,
+      height: 34,
+      borderRadius: 17,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'transparent',
+    },
+
+    // Small button that cancels and closes the active draft trade panel (pending order or SL/TP draft).
+    chartTradeQuickCancelButton: {
+      width: 32,
       height: 30,
       borderRadius: 8,
       alignItems: 'center',
@@ -1423,17 +1500,16 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       minHeight: 44,
     },
 
-    // One order type tab: a small bordered box. The pending layout uses wider fixed-width tabs
-    // (the Market Execution tab is a bit narrower).
+    // One order type tab: clean borderless horizontal text tab.
     chartTradeTypeTab: {
       flexShrink: 0,
       minHeight: 34,
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      borderWidth: 1,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderWidth: 0,
       borderRadius: 8,
-      borderColor: TRADE_SHEET_BORDER_SOFT,
-      backgroundColor: TRADE_SHEET_PANEL_SOFT,
+      borderColor: 'transparent',
+      backgroundColor: 'transparent',
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -1446,8 +1522,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 12,
       paddingVertical: 7,
       borderRadius: 8,
-      borderColor: TRADE_SHEET_BORDER_SOFT,
-      backgroundColor: TRADE_SHEET_PANEL_SOFT,
+      borderColor: 'transparent',
+      backgroundColor: 'transparent',
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
@@ -1460,15 +1536,15 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingHorizontal: 10,
     },
 
-    // The chosen tab gets a blue border and a light blue fill.
+    // Active tab stays clean and borderless; color accent is applied on the tab text.
     chartTradeTypeTabActive: {
-      borderColor: isDark ? 'rgba(96,165,250,0.45)' : '#BFD3F7',
-      backgroundColor: TRADE_SHEET_PANEL_ACTIVE,
+      borderColor: 'transparent',
+      backgroundColor: 'transparent',
     },
 
     chartTradeTypeTabPendingActive: {
-      borderColor: isDark ? 'rgba(96,165,250,0.45)' : '#BFD3F7',
-      backgroundColor: TRADE_SHEET_PANEL_ACTIVE,
+      borderColor: 'transparent',
+      backgroundColor: 'transparent',
     },
 
     // A tab that cannot be used right now: dimmed, with room for a lock icon.
@@ -1500,14 +1576,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontSize: FONT_SIZE.md,
     },
 
-    // Blue text on the chosen tab.
+    // Blue text on the chosen tab (sell tabs override to red inline).
     chartTradeTypeTabTextActive: {
-      color: '#2563EB',
+      color: isDark ? '#3183FF' : '#2563EB',
     },
 
     // Blue text on the chosen tab in the pending layout.
     chartTradeTypeTabTextPendingActive: {
-      color: '#1D6DE8',
+      color: isDark ? '#3183FF' : '#1D6DE8',
     },
 
     // Text of a locked tab, sized to fit next to the lock icon.
@@ -2457,11 +2533,11 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       marginTop: 4,
     },
 
-    // The same button when it cannot be used: light grey with grey text.
+    // The same button when it cannot be used: theme-aware muted surface so dark mode never flashes a bright bar.
     chartTradePlaceButtonDisabled: {
       minHeight: 50,
       borderRadius: 8,
-      backgroundColor: '#DEDEDF',
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DEDEDF',
       marginTop: 4,
     },
 
@@ -2476,10 +2552,45 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     },
 
     chartTradePlaceButtonTextDisabled: {
-      color: '#A5A7AB',
+      color: isDark ? 'rgba(255, 255, 255, 0.38)' : '#A5A7AB',
       fontSize: FONT_SIZE.titleSm,
     },
 
+    // Horizontal footer row placing a secondary Cancel draft button beside "Place <Order Type>".
+    chartTradePendingActionRow: {
+      flexDirection: 'row',
+      alignItems: 'stretch',
+      gap: 8,
+      marginTop: 4,
+    },
+
+    chartTradeCancelPendingButton: {
+      minHeight: 50,
+      minWidth: 92,
+      paddingHorizontal: 14,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: TRADE_SHEET_BORDER_SOFT,
+      backgroundColor: TRADE_SHEET_PANEL_SOFT,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+
+    chartTradeCancelPendingButtonText: {
+      color: TRADE_SHEET_TEXT_SUB,
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+      letterSpacing: 0,
+    },
+
+    chartTradePlaceButtonFlex: {
+      flex: 1,
+      width: undefined,
+      marginTop: 0,
+    },
+
+    // Compact strip inside the Chart Trade Sheet listing placed pending orders or active SL/TP
+    // on the current symbol with immediate 1-tap cancel buttons.
     // The small pending order preview chart inside the panel, stretched to the panel edges.
     chartTradeMiniPreview: {
       marginTop: 16,

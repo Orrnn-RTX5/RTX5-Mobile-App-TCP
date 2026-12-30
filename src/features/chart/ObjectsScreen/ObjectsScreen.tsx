@@ -98,7 +98,6 @@ import {
   ELLIOTT_WAVE_PRESETS,
   applyElliottWavePatch,
   applyElliottWavePreset,
-  describeElliottWavePivot,
   drawingSupportsElliottWaveEditor,
   getActiveElliottWavePresetId,
   getElliottWaveEditorWaves,

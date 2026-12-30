@@ -225,9 +225,6 @@ export const createCandleMap = (candles: readonly Candle[] = []): Map<number, Mu
   return map;
 };
 
-export const mergeHistoryCandles = (historyCandles: readonly Candle[]): Candle[] =>
-  sortAndDedupeCandles(historyCandles);
-
 type MaterializeCandleMapOptions = {
   preserveMetadata?: boolean;
 };

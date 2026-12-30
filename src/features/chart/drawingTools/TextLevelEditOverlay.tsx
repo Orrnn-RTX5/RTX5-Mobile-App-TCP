@@ -17,6 +17,7 @@
 // React tools, the native pieces for the pop-up box and keyboard, and the app's fast button.
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -106,7 +107,9 @@ export function TextLevelEditOverlay({
 
     // Focus the field (which opens the keyboard) a moment later, after the pop-up has appeared.
     const focusTimer = setTimeout(() => {
-      inputRef.current?.focus();
+      if (AppState.currentState === 'active') {
+        inputRef.current?.focus();
+      }
     }, 80);
 
     // If the request changes or the box closes first, cancel that delayed focus.
@@ -184,7 +187,7 @@ export function TextLevelEditOverlay({
             ref={inputRef}
             autoCapitalize="sentences"
             autoCorrect={false}
-            autoFocus
+            autoFocus={AppState.currentState === 'active'}
             maxLength={120}
             returnKeyType="done"
             selectTextOnFocus

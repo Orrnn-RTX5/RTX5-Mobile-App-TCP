@@ -11,6 +11,7 @@ import React, {
   useState,
 } from 'react';
 import {
+  Alert,
   AppState,
   KeyboardAvoidingView,
   Modal,
@@ -34,6 +35,7 @@ import { useLiveQuoteSnapshot } from '../quotes/useLiveQuotes';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
 import { captureActiveBrokerSession, subscribeActiveBrokerSession } from '../../state/activeBrokerSession';
+import { useLiveAccountState } from '../../state/liveAccountState';
 import { usePositionsState } from '../../state/positionsState';
 import { useTradingState } from '../../state/tradingState';
 import { useIsDarkTheme } from '../../state/themeMode';
@@ -71,10 +73,13 @@ import {
   validateModifyVolume,
 } from './utils/tradeVolume';
 import {
+  executeCancelPendingOrderSubmit,
+  executeCancelProtectionLevelSubmit,
   executeClosePositionSubmit,
   executeMarketOrderFromDialog,
   executeModifyPendingOrderSubmit,
   executeModifyPositionSubmit,
+  formatPendingOrderTypeLabel,
   type SubmissionOutcome,
 } from './utils/modifyPositionSubmission';
 import {
@@ -314,7 +319,9 @@ function ModifyPositionDialogContent({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [savedLevelsVersion, setSavedLevelsVersion] = useState(0);
   void dialogKey;
+  void savedLevelsVersion;
 
   const initialLevelsRef = useRef<SavedPositionLevels>({
     sl: position.sl,
@@ -981,6 +988,7 @@ function ModifyPositionDialogContent({
     // them immediately so a retry does not resend unchanged SL/TP.
     if (outcome.savedLevels) {
       initialLevelsRef.current = outcome.savedLevels;
+      setSavedLevelsVersion((version) => version + 1);
     }
     if (outcome.ignoredStaleSession) {
       setIsSubmitting(false);
@@ -1182,6 +1190,143 @@ function ModifyPositionDialogContent({
     void handleMarketOrder('BUY');
   }, [handleMarketOrder]);
 
+  // Cancels an active pending order (Buy Limit, Sell Limit, Buy Stop, Sell Stop,
+  // Buy Stop Limit, or Sell Stop Limit) after explicit confirmation.
+  const runCancelPendingOrder = useCallback(async () => {
+    const {
+      kind: currentKind,
+      position: currentPosition,
+      isSubmitting: submittingNow,
+      submissionDeps: depsNow,
+    } = latestHandlerStateRef.current;
+    if (currentKind !== 'pending-order' || submittingNow || autoCloseTimerRef.current) {
+      return;
+    }
+    setSubmitError(null);
+    setSuccessBanner(null);
+    setIsSubmitting(true);
+    try {
+      const outcome = await executeCancelPendingOrderSubmit(
+        { position: currentPosition },
+        depsNow,
+      );
+      applyOutcome(
+        outcome,
+        `${formatPendingOrderTypeLabel(currentPosition.orderType)} #${currentPosition.id} cancelled`,
+      );
+    } catch (err) {
+      if (!isSessionCurrent()) {
+        setIsSubmitting(false);
+        return;
+      }
+      setSuccessBanner(null);
+      setSubmitError(err instanceof Error ? err.message : 'Failed to cancel pending order.');
+      setIsSubmitting(false);
+    }
+  }, [applyOutcome, isSessionCurrent]);
+
+  const handleCancelPendingOrder = useCallback(() => {
+    const {
+      kind: currentKind,
+      position: currentPosition,
+      isSubmitting: submittingNow,
+    } = latestHandlerStateRef.current;
+    if (currentKind !== 'pending-order' || submittingNow || autoCloseTimerRef.current) {
+      return;
+    }
+    triggerLightHaptic();
+    const orderLabel = formatPendingOrderTypeLabel(currentPosition.orderType);
+    Alert.alert(
+      'Cancel Pending Order',
+      `Cancel ${orderLabel} #${currentPosition.id} (${currentPosition.symbol.trim().toUpperCase()})?`,
+      [
+        { text: 'Keep Order', style: 'cancel' },
+        {
+          text: 'Cancel Order',
+          style: 'destructive',
+          onPress: () => {
+            if (isSessionCurrent()) {
+              void runCancelPendingOrder();
+            }
+          },
+        },
+      ],
+      { cancelable: true },
+    );
+  }, [isSessionCurrent, runCancelPendingOrder]);
+
+  // Immediately cancels (clears to 0/null on the broker) a saved Stop Loss or
+  // Take Profit on either an open position or a pending order.
+  const handleCancelProtectionLevel = useCallback(async (role: 'SL' | 'TP') => {
+    const {
+      kind: currentKind,
+      position: currentPosition,
+      isSubmitting: submittingNow,
+      submissionDeps: depsNow,
+    } = latestHandlerStateRef.current;
+    if (submittingNow || autoCloseTimerRef.current) {
+      return;
+    }
+    if (role === 'SL' && !(initialLevelsRef.current.sl > 0)) {
+      return;
+    }
+    if (role === 'TP' && !(initialLevelsRef.current.tp > 0)) {
+      return;
+    }
+    triggerLightHaptic();
+    setSubmitError(null);
+    setSuccessBanner(null);
+    setIsSubmitting(true);
+    try {
+      const outcome = await executeCancelProtectionLevelSubmit(
+        {
+          kind: currentKind,
+          position: currentPosition,
+          initialLevels: initialLevelsRef.current,
+          role,
+        },
+        depsNow,
+      );
+      if (outcome.ignoredStaleSession) {
+        setIsSubmitting(false);
+        return;
+      }
+      if (outcome.ok) {
+        if (outcome.savedLevels) {
+          initialLevelsRef.current = outcome.savedLevels;
+          setSavedLevelsVersion((version) => version + 1);
+        }
+        if (role === 'SL') {
+          setSlDraft(currentKind === 'position' ? null : '');
+        } else {
+          setTpDraft(currentKind === 'position' ? null : '');
+        }
+        setSubmitError(null);
+        setSuccessBanner(outcome.message ?? (role === 'SL' ? 'Stop Loss cancelled' : 'Take Profit cancelled'));
+        setIsSubmitting(false);
+        return;
+      }
+      setSuccessBanner(null);
+      setSubmitError(outcome.error ?? (role === 'SL' ? 'Failed to cancel Stop Loss.' : 'Failed to cancel Take Profit.'));
+      setIsSubmitting(false);
+    } catch (err) {
+      if (!isSessionCurrent()) {
+        setIsSubmitting(false);
+        return;
+      }
+      setSuccessBanner(null);
+      setSubmitError(err instanceof Error ? err.message : 'Failed to cancel protection level.');
+      setIsSubmitting(false);
+    }
+  }, [isSessionCurrent]);
+
+  const handleCancelSl = useCallback(() => {
+    void handleCancelProtectionLevel('SL');
+  }, [handleCancelProtectionLevel]);
+  const handleCancelTp = useCallback(() => {
+    void handleCancelProtectionLevel('TP');
+  }, [handleCancelProtectionLevel]);
+
   const symbolDisplayText = useMemo(
     () => formatSymbolWithDescription(position.symbol, description),
     [position.symbol, description],
@@ -1214,6 +1359,17 @@ function ModifyPositionDialogContent({
     () => formatContractVolumeChip(actionVolume, contractSize, contractUnit),
     [actionVolume, contractSize, contractUnit],
   );
+  const liveAccountCurrency = useLiveAccountState((state) => state.currency);
+  const tradingAccountCurrency = useTradingState((state) => state.account?.currency);
+  const accountCurrency = liveAccountCurrency || tradingAccountCurrency || 'USD';
+  const impactAnchorPrice =
+    kind === 'pending-order'
+      ? isStopLimitOrder && parsedPendingLimit > 0
+        ? parsedPendingLimit
+        : parsedPendingPrice > 0
+          ? parsedPendingPrice
+          : position.openPrice
+      : position.openPrice;
   const tickValue = normalizePositiveFinite(position.tickValue ?? catalogMeta?.tickValue);
   const slImpact = useMemo(
     () =>
@@ -1222,7 +1378,7 @@ function ModifyPositionDialogContent({
             side: position.side,
             role: 'SL',
             targetPrice: parsedSl,
-            openPrice: position.openPrice,
+            openPrice: impactAnchorPrice,
             refPrice: protectionPointsRef,
             volume: actionVolume,
             digits: displayDigits,
@@ -1230,12 +1386,13 @@ function ModifyPositionDialogContent({
             tickValue,
             contractSize,
             symbol: position.symbol,
+            accountCurrency,
           })
         : null,
     [
       parsedSl,
       position.side,
-      position.openPrice,
+      impactAnchorPrice,
       protectionPointsRef,
       actionVolume,
       displayDigits,
@@ -1243,6 +1400,7 @@ function ModifyPositionDialogContent({
       tickValue,
       contractSize,
       position.symbol,
+      accountCurrency,
     ],
   );
   const tpImpact = useMemo(
@@ -1252,7 +1410,7 @@ function ModifyPositionDialogContent({
             side: position.side,
             role: 'TP',
             targetPrice: parsedTp,
-            openPrice: position.openPrice,
+            openPrice: impactAnchorPrice,
             refPrice: protectionPointsRef,
             volume: actionVolume,
             digits: displayDigits,
@@ -1260,12 +1418,13 @@ function ModifyPositionDialogContent({
             tickValue,
             contractSize,
             symbol: position.symbol,
+            accountCurrency,
           })
         : null,
     [
       parsedTp,
       position.side,
-      position.openPrice,
+      impactAnchorPrice,
       protectionPointsRef,
       actionVolume,
       displayDigits,
@@ -1273,6 +1432,7 @@ function ModifyPositionDialogContent({
       tickValue,
       contractSize,
       position.symbol,
+      accountCurrency,
     ],
   );
   const rrAnchorPrice =
@@ -1325,6 +1485,12 @@ function ModifyPositionDialogContent({
   const closeButtonLabel = isPartialClose
     ? `Partial Close #${position.id} · ${displayActionVolume} ${position.symbol}`
     : 'Close';
+  const cancelPendingButtonLabel =
+    kind === 'pending-order'
+      ? `Cancel ${formatPendingOrderTypeLabel(position.orderType)}`
+      : undefined;
+  const hasSavedSl = initialLevelsRef.current.sl > 0;
+  const hasSavedTp = initialLevelsRef.current.tp > 0;
 
   const formNode = (
     <ModifyPositionForm
@@ -1369,6 +1535,10 @@ function ModifyPositionDialogContent({
       onTpChange={handleTpChange}
       onClearSl={handleClearSl}
       onClearTp={handleClearTp}
+      hasSavedSl={hasSavedSl}
+      hasSavedTp={hasSavedTp}
+      onCancelSl={handleCancelSl}
+      onCancelTp={handleCancelTp}
       onStepSl={handleStepSl}
       onStepTp={handleStepTp}
       onSlPointsChange={handleSlPointsChange}
@@ -1391,6 +1561,9 @@ function ModifyPositionDialogContent({
       onCommentChange={handleCommentChange}
       modifyButtonLabel={modifyButtonLabel}
       closeButtonLabel={closeButtonLabel}
+      cancelPendingButtonLabel={cancelPendingButtonLabel}
+      cancelPendingDisabled={isSubmitting}
+      onCancelPendingOrder={kind === 'pending-order' ? handleCancelPendingOrder : undefined}
       modifyDisabled={modifyDisabled}
       closeDisabled={closeDisabled}
       sellMarketDisabled={sellMarketDisabled}
@@ -1523,6 +1696,8 @@ function ModifyPositionDialogContent({
         <ScrollView
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
+          contentInsetAdjustmentBehavior="never"
+          automaticallyAdjustContentInsets={false}
           showsVerticalScrollIndicator={false}
           style={styles.flexOne}
           contentContainerStyle={[
@@ -1538,6 +1713,8 @@ function ModifyPositionDialogContent({
           <ScrollView
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={Platform.OS === 'ios'}
+            contentInsetAdjustmentBehavior="never"
+            automaticallyAdjustContentInsets={false}
             showsVerticalScrollIndicator={false}
             style={styles.flexOne}
             contentContainerStyle={[
@@ -1569,7 +1746,6 @@ export function ModifyPositionModal({
 }: ModifyPositionModalProps) {
   const isDark = useIsDarkTheme();
   const palette = useMemo(() => getModifyPositionPalette(isDark), [isDark]);
-  const plainBg = isDark ? palette.sheetBg : '#FFFFFF';
   const { width } = useWindowDimensions();
   const rootInsets = useSafeAreaInsets();
   const isTabletModal = width >= 768;

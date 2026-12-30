@@ -175,14 +175,6 @@ export const brokersLaunchController =
 controllerGlobal.__rtx5BrokersLaunchController = brokersLaunchController;
 controllerGlobal.__rtx5BrokersLaunchControllerVersion = BROKERS_LAUNCH_CONTROLLER_VERSION;
 
-export function setBrokersReturnToHostedAccounts(value: boolean) {
-  controllerGlobal.__rtx5BrokersReturnToHostedAccounts = value;
-}
-
-export function shouldBrokersReturnToHostedAccounts(): boolean {
-  return controllerGlobal.__rtx5BrokersReturnToHostedAccounts === true;
-}
-
 export function consumeBrokersReturnToHostedAccounts(): boolean {
   const shouldReturn = controllerGlobal.__rtx5BrokersReturnToHostedAccounts === true;
   controllerGlobal.__rtx5BrokersReturnToHostedAccounts = false;

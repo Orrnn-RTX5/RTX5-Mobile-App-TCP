@@ -359,10 +359,6 @@ export const normalizeTimeframe = (timeframe: string | number | null | undefined
 export const getTimeframeSeconds = (timeframe: string): number =>
   TIMEFRAME_SECONDS[normalizeTimeframe(timeframe)];
 
-/** Returns the exact duration of a timeframe in milliseconds. */
-export const getTimeframeMs = (timeframe: string): number =>
-  getTimeframeSeconds(timeframe) * 1000;
-
 /**
  * Highly permissive timestamp normalizer.
  * Takes a Unix timestamp (seconds or ms), a date string, or a Date object,
@@ -474,30 +470,6 @@ export const getBucketStart = (timestamp: unknown, timeframe: string): number | 
   const intervalSeconds = getTimeframeSeconds(normalizedTimeframe);
 
   return Math.floor(timestampSeconds / intervalSeconds) * intervalSeconds;
-};
-
-/**
- * Resolves the final candle bucket that belongs to a completed market session.
- * Session close is exclusive, so an exact-boundary close belongs to the prior
- * bucket rather than permitting a synthetic candle at the close timestamp.
- */
-export const getLastClosedSessionBucketStart = (
-  sessionClose: unknown,
-  timeframe: string,
-): number | null => {
-  const closeTimeSeconds = normalizeTimestampToSeconds(sessionClose);
-  if (closeTimeSeconds === null || closeTimeSeconds <= 0) {
-    return null;
-  }
-
-  // Subtract 1 second from the exclusive session close timestamp before snapping to its bucket start.
-  return getBucketStart(closeTimeSeconds - 1, timeframe);
-};
-
-/** Alias for getBucketStart that returns Unix MILLISECONDS. */
-export const getBucketStartMs = (timestamp: unknown, timeframe: string): number | null => {
-  const bucketStart = getBucketStart(timestamp, timeframe);
-  return bucketStart === null ? null : bucketStart * 1000;
 };
 
 // Advances a UTC month-start timestamp by `monthOffset` calendar months while preserving the 1st-of-month UTC time-of-day.

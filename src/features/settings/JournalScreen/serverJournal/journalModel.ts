@@ -98,7 +98,6 @@ export const JOURNAL_DEFAULT_MODE = 2;
 export const JOURNAL_DEFAULT_TYPE = 0;
 export const JOURNAL_TRADE_TYPE = 6;
 export const JOURNAL_ERRORS_MODE = 1;
-export const TERMINAL_SAMPLE_LIMIT = 200;
 
 // ---------------------------------------------------------------------------
 // Normalization (§3.4, §3.5)

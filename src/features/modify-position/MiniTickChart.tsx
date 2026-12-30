@@ -206,7 +206,7 @@ export const MiniTickChart = memo(function MiniTickChart({
 
     // Work out the visible price range and time range from the buffer.
     const scale = computeTickChartScale(samples, digits);
-    const { min, max, span } = scale;
+    const { min, span } = scale;
 
     // A single sample is drawn as a flat line across one minute of time.
     const drawSamples: TickSample[] = samples.length === 1

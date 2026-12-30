@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Animated,
   Keyboard,
   Platform,
   StyleSheet,
@@ -21,6 +22,7 @@ import {
 import { FONT_SIZE, FONT_WEIGHT, TEXT_METRICS } from '../../../ui/theme/typography';
 import { isReplayTradingEnabled } from '../flags';
 import { triggerReplayHapticImpact, triggerReplayHapticSelection } from '../haptics';
+import { REPLAY_BACKDROP_ENTER_DURATION_MS, useReplayPresenceAnimation } from '../replayMotion';
 import { getReplayPalette } from '../replayTheme';
 import type { ReplayPriceQuote } from '../types';
 import { useReplayStore } from '../useReplayStore';
@@ -276,8 +278,12 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
     applyIosKeyboardLift(0);
   }, [applyIosKeyboardLift]);
 
-  if (!isReplayTradingEnabled()) return null;
-  if (activePanelId !== panelId || status === 'idle') return null;
+  const isOverlayVisible = isReplayTradingEnabled() && activePanelId === panelId && status !== 'idle';
+  const { progress: enterProgress } = useReplayPresenceAnimation(isOverlayVisible, {
+    enterDurationMs: REPLAY_BACKDROP_ENTER_DURATION_MS,
+  });
+
+  if (!isOverlayVisible) return null;
 
   const isSelecting = status === 'selecting';
   const parsedLot = Number(lotText.replace(',', '.'));
@@ -365,11 +371,12 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
         iosKeyboardLift > 0 && { transform: [{ translateY: -iosKeyboardLift }] },
       ]}
     >
-      <View
+      <Animated.View
+        needsOffscreenAlphaCompositing={false}
         style={[
           baseStyles.tradeControlsRow,
           IS_IOS && styles.iosTradeRow,
-          { borderColor: rowBorder, backgroundColor: lotBg },
+          { borderColor: rowBorder, backgroundColor: lotBg, opacity: enterProgress },
         ]}
       >
         {/* SELL Tile */}
@@ -492,7 +499,7 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
             <ReplayPriceText text={askDisplay} />
           </Pressable>
         </View>
-      </View>
+      </Animated.View>
 
       {rejection ? (
         <Pressable

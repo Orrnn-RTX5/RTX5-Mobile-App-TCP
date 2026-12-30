@@ -19,7 +19,7 @@
 import { FastPressable as Pressable } from './FastPressable';
 
 // Import React and state/memo/effect hooks.
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 // Import React Native layout, text, viewport dimension, and stylesheet primitives.
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';

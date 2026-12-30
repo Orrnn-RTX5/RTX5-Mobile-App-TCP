@@ -62,7 +62,6 @@ import {
   buildChartShowOnChartSettingsFromLegacy,
   hasLegacyChartShowOnChartDefaults,
   normalizeChartShowOnChartSettings,
-  type ChartShowOnChartSettings,
 } from '../../features/chart/chartShowOnChart';
 
 // Sanitization and bucket-key helpers for persisted per-symbol chart drawings.
@@ -72,6 +71,14 @@ import {
   getChartDrawingLabels,
   sanitizePersistedChartDrawings,
 } from '../../features/chart/drawingPersistence';
+import {
+  getActiveChartDrawingCacheScope,
+  getChartDrawingScopeId,
+  readAllScopedChartDrawingsForAccount,
+  writeScopedSymbolDrawings,
+  type ChartDrawingCacheScope,
+} from '../../features/chart/chartDrawingsCache';
+import { chartDrawingsSync } from '../../features/chart/chartDrawingsSync';
 
 // Domain reducer and key builder for account-scoped Demo / Real / Contest environment state.
 import {
@@ -93,7 +100,6 @@ import { normalizeLanguageCode } from '../../i18n/translations';
 
 // Public demo broker constants and fallback resolver for clean/logged-out installations.
 import {
-  ORRNN_DEMO_PUBLIC_BROKER_ID,
   ORRNN_DEMO_PUBLIC_GATEWAY_BASE_URL,
   resolveBrokerConnectionWithPublicDemoDefault,
 } from '../../config/orrnnDemoPublicMarket';
@@ -174,9 +180,11 @@ type PersistedUserPreferencesState = Omit<
   | 'setChartAutoScaleEnabled'
   | 'addChartDrawing'
   | 'removeChartDrawing'
-  | 'setChartDrawings'
   | 'setChartDrawingRecordsForSymbol'
   | 'removeChartDrawingRecordForSymbol'
+  | 'clearChartDrawingRecordsForSymbol'
+  | 'applyRemoteChartDrawingsForSymbol'
+  | 'clearChartDrawingsForSessionSwitch'
   | 'setChartLockAll'
   | 'setChartHideAll'
   | 'setChartShowOnChartItem'
@@ -372,7 +380,8 @@ const isOpenOrderMode = (value: unknown): value is UserPreferencesState['openOrd
 
 // Type guard checking whether `value` is a valid `ChartColorScheme`.
 const isChartColorScheme = (value: unknown): value is UserPreferencesState['chartColorScheme'] =>
-  value === 'green_on_black' || value === 'black_on_white' || value === 'yellow_on_black' || value === 'custom';
+  value === 'custom'
+  || (typeof value === 'string' && Object.prototype.hasOwnProperty.call(CHART_COLOR_SCHEME_PRESETS, value));
 
 // Type guard checking whether `value` is any valid `AccountEnvironment` (including `'unknown'`).
 const isAccountEnvironment = (value: unknown): value is AccountEnvironment =>
@@ -536,52 +545,134 @@ const normalizeDrawingRecordsBySymbol = (value: unknown): PersistedChartDrawings
   );
 };
 
-// Coalesced timer for chart drawing disk writes so drag/move bursts write once.
+// Coalesced timer window for chart drawing local disk writes so drag/move bursts write once.
 const CHART_DRAWING_PERSIST_DEBOUNCE_MS = 500;
-let pendingChartDrawingRecords: PersistedChartDrawingsBySymbol | null = null;
-let chartDrawingPersistTimer: ReturnType<typeof setTimeout> | null = null;
+let chartDrawingScopedPersistTimer: ReturnType<typeof setTimeout> | null = null;
+const pendingScopedDrawingDiskWrites = new Map<
+  string,
+  { scope: ChartDrawingCacheScope; drawings: PersistedChartDrawingsBySymbol[string]; hidden: boolean }
+>();
+
+// Tracks the most recently mutated symbol bucket so scoped persistence writes
+// only the modified `(broker_id, account_login, UPPER(symbol))` entry.
+let lastMutatedDrawingSymbol: string | null = null;
+let lastMutatedDrawingHiddenOverride: boolean | undefined = undefined;
 
 function flushPendingChartDrawingPersist(): Promise<void> {
-  if (chartDrawingPersistTimer !== null) {
-    clearTimeout(chartDrawingPersistTimer);
-    chartDrawingPersistTimer = null;
+  if (chartDrawingScopedPersistTimer !== null) {
+    clearTimeout(chartDrawingScopedPersistTimer);
+    chartDrawingScopedPersistTimer = null;
   }
-  if (!pendingChartDrawingRecords) {
-    return Promise.resolve();
+  const diskFlushes: Promise<void>[] = [];
+  if (pendingScopedDrawingDiskWrites.size > 0) {
+    for (const [bucketKey, item] of pendingScopedDrawingDiskWrites.entries()) {
+      diskFlushes.push(
+        writeScopedSymbolDrawings(item.scope, {
+          symbol: bucketKey,
+          revision: chartDrawingsSync.getSymbolRevision(bucketKey),
+          drawings: item.drawings,
+          drawingsHidden: item.hidden,
+        }),
+      );
+    }
+    pendingScopedDrawingDiskWrites.clear();
   }
-  const recordsToWrite = pendingChartDrawingRecords;
-  pendingChartDrawingRecords = null;
-  return AsyncStorage.setItem(CHART_DRAWING_RECORDS_STORAGE_KEY, JSON.stringify(recordsToWrite)).catch((error) => {
-    console.error('[UserPreferences] Failed to persist chart drawings', error);
-  });
+  diskFlushes.push(chartDrawingsSync.flushPendingMutations());
+  return Promise.allSettled(diskFlushes).then(() => undefined);
 }
 
-// Asynchronously persists the entire per-symbol chart drawings map to its dedicated AsyncStorage key.
+// Persists chart drawing records scoped strictly by `(broker_id, account_login, UPPER(symbol))`
+// and syncs local mutations to `rtx5-gateway` when authenticated. Never writes to the obsolete
+// device-global `CHART_DRAWING_RECORDS_STORAGE_KEY`.
 function persistChartDrawingRecordsBySymbol(recordsBySymbol: PersistedChartDrawingsBySymbol): void {
-  pendingChartDrawingRecords = recordsBySymbol;
-  if (chartDrawingPersistTimer !== null) {
-    clearTimeout(chartDrawingPersistTimer);
+  const mutatedSymbol = lastMutatedDrawingSymbol;
+  const hiddenOverride = lastMutatedDrawingHiddenOverride;
+  lastMutatedDrawingSymbol = null;
+  lastMutatedDrawingHiddenOverride = undefined;
+
+  if (mutatedSymbol) {
+    const bucketKey = getChartDrawingBucketKey(mutatedSymbol);
+    chartDrawingsSync.syncLocalDrawingsSave(
+      mutatedSymbol,
+      recordsBySymbol[bucketKey] ?? [],
+      hiddenOverride !== undefined ? { drawingsHidden: hiddenOverride } : undefined,
+    );
+    return;
   }
-  chartDrawingPersistTimer = setTimeout(() => {
+
+  const state = useUserPreferences.getState();
+  const scope = getActiveChartDrawingCacheScope({
+    brokerId: state.brokerId,
+    accountLogin: state.accountDetails?.id,
+    isLoggedIn: state.isLoggedIn,
+  });
+  for (const [bucketKey, drawings] of Object.entries(recordsBySymbol)) {
+    pendingScopedDrawingDiskWrites.set(bucketKey, {
+      scope,
+      drawings,
+      hidden: chartDrawingsSync.getCachedHiddenForSymbol(bucketKey) ?? false,
+    });
+  }
+  if (chartDrawingScopedPersistTimer !== null) {
+    clearTimeout(chartDrawingScopedPersistTimer);
+  }
+  chartDrawingScopedPersistTimer = setTimeout(() => {
     void flushPendingChartDrawingPersist();
   }, CHART_DRAWING_PERSIST_DEBOUNCE_MS);
-  (chartDrawingPersistTimer as { unref?: () => void }).unref?.();
+  (chartDrawingScopedPersistTimer as { unref?: () => void }).unref?.();
 }
 
-// Reads and sanitizes the per-symbol chart drawings map from AsyncStorage, clearing corrupted data if parsing fails.
+// Reads and sanitizes chart drawings exclusively for the active `(broker_id, account_login)`
+// scope (or isolated guest scope when logged out). Never hydrates legacy device-global drawings
+// across accounts, and cleans up the obsolete global key if present.
 async function readChartDrawingRecordsBySymbol(): Promise<PersistedChartDrawingsBySymbol> {
   try {
-    const value = await AsyncStorage.getItem(CHART_DRAWING_RECORDS_STORAGE_KEY);
-    const normalized = value ? normalizeDrawingRecordsBySymbol(JSON.parse(value)) : {};
-    return normalized;
-  } catch (error) {
-    console.error('[UserPreferences] Ignoring invalid persisted chart drawings', error);
-    void AsyncStorage.removeItem(CHART_DRAWING_RECORDS_STORAGE_KEY).catch((removeError) => {
-      console.error('[UserPreferences] Failed to clear invalid persisted chart drawings', removeError);
+    const state = useUserPreferences.getState();
+    const scope = getActiveChartDrawingCacheScope({
+      brokerId: state.brokerId,
+      accountLogin: state.accountDetails?.id,
+      isLoggedIn: state.isLoggedIn,
     });
 
+    void AsyncStorage.removeItem(CHART_DRAWING_RECORDS_STORAGE_KEY).catch(() => undefined);
+
+    const hydrated = await readAllScopedChartDrawingsForAccount(scope);
+    chartDrawingsSync.seedFromHydratedCacheEntries(scope, hydrated.entriesBySymbol);
+    return hydrated.recordsBySymbol;
+  } catch (error) {
+    console.error('[UserPreferences] Ignoring invalid persisted chart drawings', error);
     return {};
   }
+}
+
+// Hydrates scoped local chart drawings for a newly activated account or guest scope
+// while verifying that the active scope has not changed during the async read.
+function hydrateScopedChartDrawingsForScope(targetScope: ChartDrawingCacheScope): void {
+  const targetScopeId = getChartDrawingScopeId(targetScope);
+  const drawingsBeforeRead = useUserPreferences.getState().chartDrawingRecordsBySymbol;
+  void readAllScopedChartDrawingsForAccount(targetScope)
+    .then((hydrated) => {
+      const latest = useUserPreferences.getState();
+      const latestScope = getActiveChartDrawingCacheScope({
+        brokerId: latest.brokerId,
+        accountLogin: latest.accountDetails?.id,
+        isLoggedIn: latest.isLoggedIn,
+      });
+      if (getChartDrawingScopeId(latestScope) !== targetScopeId) {
+        return;
+      }
+
+      chartDrawingsSync.seedFromHydratedCacheEntries(targetScope, hydrated.entriesBySymbol);
+      const activeHidden = chartDrawingsSync.getCachedHiddenForSymbol(latest.chartSymbol);
+
+      useUserPreferences.setState((current) => ({
+        ...completeChartDrawingHydration(current, drawingsBeforeRead, hydrated.recordsBySymbol),
+        ...(typeof activeHidden === 'boolean' ? { chartHideAll: activeHidden } : {}),
+      }));
+    })
+    .catch((error) => {
+      console.error('[UserPreferences] Failed to hydrate account-scoped chart drawings', error);
+    });
 }
 
 // Upgrades and normalizes a raw persisted preference object from any historical schema `version` into a valid `PersistedUserPreferencesState`.
@@ -717,6 +808,13 @@ export function normalizePersistedUserPreferencesState(
   const nextChartColors = nextChartColorScheme === 'custom'
     ? normalizeChartColors(state.chartColors)
     : buildChartColorsForScheme(nextChartColorScheme);
+
+  const hasPersistedCustomChartColors = Object.keys(asRecord(state.customChartColors)).length > 0;
+  const nextCustomChartColors = hasPersistedCustomChartColors
+    ? normalizeChartColors(state.customChartColors)
+    : nextChartColorScheme === 'custom'
+      ? nextChartColors
+      : null;
 
   // Normalize `chartDisplay` flags and migrate legacy `showClosedPositions` into `showTradeHistory`.
   const nextChartDisplay = normalizeChartDisplay(state.chartDisplay);
@@ -856,6 +954,7 @@ export function normalizePersistedUserPreferencesState(
     accountDetails,
     chartColorScheme: nextChartColorScheme,
     chartColors: nextChartColors,
+    customChartColors: nextCustomChartColors,
     chartDisplay: nextChartDisplay,
     language: normalizeLanguageCode(state.language),
     biometricLockEnabled: asBoolean(state.biometricLockEnabled, false),
@@ -1165,6 +1264,7 @@ function partializeUserPreferences(state: UserPreferencesState): PersistedUserPr
       : null,
     chartColorScheme: state.chartColorScheme,
     chartColors: state.chartColors,
+    customChartColors: state.customChartColors,
     chartDisplay: state.chartDisplay,
     language: state.language,
     biometricLockEnabled: state.biometricLockEnabled,
@@ -1302,6 +1402,9 @@ export const useUserPreferences = create<UserPreferencesState>()(
       // UI: Default chart color palette derived from `DEFAULT_CHART_COLOR_SCHEME`.
       chartColors: buildChartColorsForScheme(DEFAULT_CHART_COLOR_SCHEME),
 
+      // UI: Preserved user custom chart palette (populated on first custom edit or entry).
+      customChartColors: null,
+
       // UI: Default chart overlay visibility flags.
       chartDisplay: DEFAULT_CHART_DISPLAY_SETTINGS,
 
@@ -1334,9 +1437,12 @@ export const useUserPreferences = create<UserPreferencesState>()(
       setLanguage: (lang) => set({ language: normalizeLanguageCode(lang) }),
 
       // UI Action: Commits a newly authenticated session, broker connection metadata, and initial Demo/Real environment state.
-      login: (id, name, server, tokens, brokerId, brokerConnection) =>
+      login: (id, name, server, tokens, brokerId, brokerConnection) => {
+        let switchedAccount = false;
+        let resolvedBrokerId = '';
         set((state) => {
           const nextBrokerId = brokerId || state.brokerId || '';
+          resolvedBrokerId = nextBrokerId;
           const sameBroker =
             normalizeBrokerConnectionId(state.brokerId) === normalizeBrokerConnectionId(nextBrokerId);
           const nextServerUrl = brokerConnection?.serverUrl || (sameBroker ? state.brokerServerUrl : '') || '';
@@ -1350,6 +1456,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
 
           const sameAccount = String(state.accountDetails?.id ?? '') === String(id)
             && normalizeBrokerConnectionId(state.brokerId) === normalizeBrokerConnectionId(nextBrokerId);
+          switchedAccount = !sameAccount;
 
           // Restore this account's persisted One-Click state from the per-account maps.
           // The disclaimer appears at most once per account: an account that already
@@ -1388,6 +1495,15 @@ export const useUserPreferences = create<UserPreferencesState>()(
             oneClickEnabledByAccount: nextOneClickEnabledByAccount,
             ...toAccountEnvironmentPatch(accountEnvironment),
 
+            // Never leak drawings from a previous account or guest session into this account.
+            ...(switchedAccount
+              ? {
+                chartDrawingRecordsBySymbol: {},
+                chartDrawings: [],
+                chartHideAll: false,
+              }
+              : {}),
+
             // Persist brokerId atomically with login to prevent race conditions.
             // Falls back to existing brokerId if not provided (e.g., for register flow).
             brokerId: nextBrokerId,
@@ -1404,7 +1520,17 @@ export const useUserPreferences = create<UserPreferencesState>()(
               },
             },
           };
-        }),
+        });
+
+        if (switchedAccount) {
+          const nextScope = getActiveChartDrawingCacheScope({
+            brokerId: resolvedBrokerId,
+            accountLogin: id,
+            isLoggedIn: true,
+          });
+          hydrateScopedChartDrawingsForScope(nextScope);
+        }
+      },
 
       // UI Action: Clears signed-in session state, account environment badges, and watchlist while keeping broker selection for next login.
       logout: () => {
@@ -1425,6 +1551,11 @@ export const useUserPreferences = create<UserPreferencesState>()(
           oneClickDisclaimerAccepted: false,
           quoteSymbols: [],
           hasSetInitialSymbols: false,
+          // Clear in-memory account drawings immediately so signed-in drawings
+          // never bleed into logged-out/guest mode or the next account.
+          chartDrawingRecordsBySymbol: {},
+          chartDrawings: [],
+          chartHideAll: false,
         });
       },
 
@@ -1473,15 +1604,17 @@ export const useUserPreferences = create<UserPreferencesState>()(
       // UI Action: Replaces the Quotes watchlist symbol array.
       setQuoteSymbols: (symbols) => set({ quoteSymbols: symbols }),
 
-      // UI Action: Switches the active Chart symbol and updates `chartDrawings` labels to match that symbol's drawing bucket.
+      // UI Action: Switches the active Chart symbol and updates `chartDrawings` labels and per-symbol hidden state.
       setChartSymbol: (symbol) =>
         set((state) => {
           const nextKey = getChartDrawingBucketKey(symbol);
           const nextDrawings = state.chartDrawingRecordsBySymbol[nextKey] ?? [];
+          const cachedHidden = chartDrawingsSync.getCachedHiddenForSymbol(symbol);
 
           return {
             chartSymbol: symbol,
             chartDrawings: getChartDrawingLabels(nextDrawings),
+            chartHideAll: typeof cachedHidden === 'boolean' ? cachedHidden : false,
           };
         }),
 
@@ -1549,10 +1682,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
         set({ chartDrawings: get().chartDrawings.filter((item) => item !== drawing) });
       },
 
-      // UI Action: Replaces the active chart's `chartDrawings` label array.
-      setChartDrawings: (drawings) => set({ chartDrawings: drawings }),
-
-      // UI Action: Sanitizes and saves the drawing array for `symbol`, persists to AsyncStorage, and updates active labels if `symbol` is active.
+      // UI Action: Sanitizes and saves the drawing array for `symbol`, persists scoped by `(broker_id, account_login, UPPER(symbol))`, and syncs to server.
       setChartDrawingRecordsForSymbol: (symbol, drawings) =>
         set((state) => {
           const bucketKey = getChartDrawingBucketKey(symbol);
@@ -1562,6 +1692,11 @@ export const useUserPreferences = create<UserPreferencesState>()(
             [bucketKey]: nextDrawings,
           };
 
+          lastMutatedDrawingSymbol = symbol;
+          lastMutatedDrawingHiddenOverride =
+            getChartDrawingBucketKey(state.chartSymbol) === bucketKey
+              ? state.chartHideAll
+              : undefined;
           persistChartDrawingRecordsBySymbol(nextRecordsBySymbol);
 
           return {
@@ -1572,7 +1707,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
           };
         }),
 
-      // UI Action: Removes a single drawing by `drawingId` from `symbol`'s bucket, persists to AsyncStorage, and updates active labels.
+      // UI Action: Removes a single drawing by `drawingId` from `symbol`'s bucket, persists scoped storage, and syncs to server.
       removeChartDrawingRecordForSymbol: (symbol, drawingId) =>
         set((state) => {
           const bucketKey = getChartDrawingBucketKey(symbol);
@@ -1583,6 +1718,11 @@ export const useUserPreferences = create<UserPreferencesState>()(
             [bucketKey]: nextDrawings,
           };
 
+          lastMutatedDrawingSymbol = symbol;
+          lastMutatedDrawingHiddenOverride =
+            getChartDrawingBucketKey(state.chartSymbol) === bucketKey
+              ? state.chartHideAll
+              : undefined;
           persistChartDrawingRecordsBySymbol(nextRecordsBySymbol);
 
           return {
@@ -1593,11 +1733,67 @@ export const useUserPreferences = create<UserPreferencesState>()(
           };
         }),
 
+      // UI Action: Clears every drawing for `symbol`, updates scoped storage, and issues server DELETE when authenticated.
+      clearChartDrawingRecordsForSymbol: (symbol) =>
+        set((state) => {
+          const bucketKey = getChartDrawingBucketKey(symbol);
+          const nextRecordsBySymbol: PersistedChartDrawingsBySymbol = {
+            ...state.chartDrawingRecordsBySymbol,
+            [bucketKey]: [],
+          };
+          const isActiveSymbol = getChartDrawingBucketKey(state.chartSymbol) === bucketKey;
+
+          chartDrawingsSync.syncLocalDrawingsClear(symbol);
+
+          return {
+            chartDrawingRecordsBySymbol: nextRecordsBySymbol,
+            chartDrawings: isActiveSymbol ? [] : state.chartDrawings,
+            ...(isActiveSymbol ? { chartHideAll: false } : {}),
+          };
+        }),
+
+      // Sync Action: Applies authoritative drawings from server GET, 409 conflict, or /ws/v2 without echoing a PUT back.
+      applyRemoteChartDrawingsForSymbol: (symbol, drawings, drawingsHidden) =>
+        set((state) => {
+          const bucketKey = getChartDrawingBucketKey(symbol);
+          const nextDrawings = sanitizePersistedChartDrawings(drawings);
+          const nextRecordsBySymbol: PersistedChartDrawingsBySymbol = {
+            ...state.chartDrawingRecordsBySymbol,
+            [bucketKey]: nextDrawings,
+          };
+          const isActiveSymbol = getChartDrawingBucketKey(state.chartSymbol) === bucketKey;
+
+          return {
+            chartDrawingRecordsBySymbol: nextRecordsBySymbol,
+            chartDrawings: isActiveSymbol
+              ? getChartDrawingLabels(nextDrawings)
+              : state.chartDrawings,
+            ...(isActiveSymbol && typeof drawingsHidden === 'boolean'
+              ? { chartHideAll: drawingsHidden }
+              : {}),
+          };
+        }),
+
+      // Session Action: Clears in-memory chart drawings immediately on account switch or logout.
+      clearChartDrawingsForSessionSwitch: () =>
+        set({
+          chartDrawingRecordsBySymbol: {},
+          chartDrawings: [],
+          chartHideAll: false,
+        }),
+
       // UI Action: Locks or unlocks all chart drawings against drag edits on the canvas.
       setChartLockAll: (lock) => set({ chartLockAll: lock }),
 
-      // UI Action: Hides or shows all chart drawings on the canvas.
-      setChartHideAll: (hide) => set({ chartHideAll: hide }),
+      // UI Action: Hides or shows all chart drawings on the active symbol and syncs `drawings_hidden` to the server.
+      setChartHideAll: (hide) => {
+        const nextHidden = Boolean(hide);
+        const activeSymbol = get().chartSymbol;
+        set({ chartHideAll: nextHidden });
+        if (activeSymbol) {
+          chartDrawingsSync.syncLocalDrawingsHidden(activeSymbol, nextHidden);
+        }
+      },
 
       // UI Action: Updates a single toggle inside `chartShowOnChart`.
       setChartShowOnChartItem: (key, value) =>
@@ -1760,11 +1956,27 @@ export const useUserPreferences = create<UserPreferencesState>()(
       // Action: Marks whether the initial default watchlist symbols have been seeded.
       setHasSetInitialSymbols: (hasSet) => set({ hasSetInitialSymbols: hasSet }),
 
-      // UI Action: Selects a built-in chart color preset (populating `chartColors`) or marks the scheme as `'custom'`.
-      setChartColorScheme: (scheme) =>
-        set(() => {
+      // UI Action: Selects a built-in chart color preset (populating `chartColors`) or marks the
+      // scheme as `'custom'` (restoring previously saved `customChartColors` when available, or
+      // freezing the caller-provided theme-resolved palette on first entry).
+      setChartColorScheme: (scheme, freezeColors) =>
+        set((state) => {
           if (scheme === 'custom') {
-            return { chartColorScheme: scheme };
+            if (state.customChartColors) {
+              return {
+                chartColorScheme: 'custom',
+                chartColors: { ...DEFAULT_CHART_COLORS, ...state.customChartColors },
+              };
+            }
+            if (freezeColors) {
+              const frozen = { ...DEFAULT_CHART_COLORS, ...freezeColors };
+              return {
+                chartColorScheme: 'custom',
+                chartColors: frozen,
+                customChartColors: frozen,
+              };
+            }
+            return { chartColorScheme: 'custom' };
           }
 
           return {
@@ -1773,16 +1985,20 @@ export const useUserPreferences = create<UserPreferencesState>()(
           };
         }),
 
-      // UI Action: Updates a single chart color property and switches `chartColorScheme` to `'custom'`.
+      // UI Action: Updates a single chart color property, switches `chartColorScheme` to `'custom'`,
+      // and snapshots the updated palette into `customChartColors` so switching back restores it.
       setChartColor: (key, color) =>
-        set((state) => (
-          state.chartColorScheme === 'custom' && state.chartColors[key] === color
-            ? state
-            : {
-              chartColorScheme: 'custom',
-              chartColors: { ...state.chartColors, [key]: color },
-            }
-        )),
+        set((state) => {
+          if (state.chartColorScheme === 'custom' && state.chartColors[key] === color) {
+            return state;
+          }
+          const nextColors = { ...state.chartColors, [key]: color };
+          return {
+            chartColorScheme: 'custom',
+            chartColors: nextColors,
+            customChartColors: nextColors,
+          };
+        }),
 
       // UI Action: Updates a single boolean property inside `chartDisplay`, keeping
       // `chartViewportShowVolumePane` synchronized with tick/real volume toggles.
@@ -1887,6 +2103,20 @@ export const useUserPreferences = create<UserPreferencesState>()(
     }
   )
 );
+
+// Bind the chart drawing sync engine to this store without creating a circular import.
+chartDrawingsSync.registerStoreBridge({
+  getChartSymbol: () => useUserPreferences.getState().chartSymbol,
+  getChartHideAll: () => useUserPreferences.getState().chartHideAll,
+  getDrawingsForSymbol: (symbol) =>
+    useUserPreferences.getState().chartDrawingRecordsBySymbol[getChartDrawingBucketKey(symbol)] ?? [],
+  applyRemoteDrawings: ({ symbol, drawings, drawingsHidden }) => {
+    useUserPreferences.getState().applyRemoteChartDrawingsForSymbol(symbol, drawings, drawingsHidden);
+  },
+  clearInMemoryDrawingsForSessionSwitch: () => {
+    useUserPreferences.getState().clearChartDrawingsForSessionSwitch();
+  },
+});
 
 // Keep UI preferences synchronized whenever `brokerApi` rotates access/refresh tokens.
 subscribeActiveBrokerSession((event) => {

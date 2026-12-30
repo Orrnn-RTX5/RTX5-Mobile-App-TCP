@@ -36,7 +36,7 @@ import { useCallback, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 // Import deal API fetchers, error types, and response models.
-import { dealsApi, fetchAccountDealHistory, InvalidDealsResponseError, type Deal, type DealHistoryResult } from '../api/deals';
+import { dealsApi, fetchAccountDealHistory, InvalidDealsResponseError, type DealHistoryResult } from '../api/deals';
 
 // Import date-range resolver used by the History tab filter.
 import { resolveEffectiveHistoryDateRange } from '../features/history/historyDateRange';

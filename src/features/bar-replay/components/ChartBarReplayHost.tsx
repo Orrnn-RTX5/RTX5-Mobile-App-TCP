@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, Platform, StyleSheet, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, AppState, BackHandler, Platform, StyleSheet, View } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import {
@@ -19,6 +19,7 @@ import {
   resolveReplayTradingSheetHeights,
 } from '../dockLayout';
 import { isReplayTradingEnabled } from '../flags';
+import { REPLAY_DOCK_HIDDEN_TRANSLATE_Y, useReplayPresenceAnimation } from '../replayMotion';
 import { getReplayPalette } from '../replayTheme';
 import type { ReplayTimeframe, SimulatedPosition } from '../types';
 import { selectIsReplayActive, useReplayStore } from '../useReplayStore';
@@ -135,8 +136,6 @@ export const ChartBarReplayHost: React.FC<ChartBarReplayHostProps> = React.memo(
   onQueryTimeAtX,
   onCommitCutTime,
 }) => {
-  const isDark = useIsDarkTheme();
-  const palette = getReplayPalette(isDark);
   const isReplayActive = useReplayStore(selectIsReplayActive);
   const activePanelId = useReplayStore((s) => s.activePanelId);
   const toolbarCollapsed = useReplayStore((s) => s.toolbarCollapsed);
@@ -154,6 +153,22 @@ export const ChartBarReplayHost: React.FC<ChartBarReplayHostProps> = React.memo(
   const prevConnectedRef = useRef<boolean | null>(null);
 
   const isOwnedByPanel = isReplayActive && activePanelId === panelId;
+  const { mounted: dockMounted, progress: dockProgress } = useReplayPresenceAnimation(isOwnedByPanel);
+
+  const dockAnimatedStyle = useMemo(
+    () => ({
+      opacity: dockProgress,
+      transform: [
+        {
+          translateY: dockProgress.interpolate({
+            inputRange: [0, 1],
+            outputRange: [REPLAY_DOCK_HIDDEN_TRANSLATE_Y, 0],
+          }),
+        },
+      ],
+    }),
+    [dockProgress],
+  );
 
   // 1. Auto-exit cleanly when user switches chart symbol during active replay
   useEffect(() => {
@@ -271,6 +286,12 @@ export const ChartBarReplayHost: React.FC<ChartBarReplayHostProps> = React.memo(
     Number.isFinite(bottomQuickTradeHeight) && bottomQuickTradeHeight > 0
       ? bottomQuickTradeHeight
       : 0;
+  const liveDockBottom = safeBottomTradeHeight + safeBottomInset;
+  const lastActiveDockBottomRef = useRef(liveDockBottom);
+  if (isOwnedByPanel) {
+    lastActiveDockBottomRef.current = liveDockBottom;
+  }
+  const exitingDockBottomDelta = isOwnedByPanel ? 0 : lastActiveDockBottomRef.current - liveDockBottom;
   const solidDockHeight = computeReplaySolidDockHeight({
     toolbarCollapsed,
     tradingEnabled,
@@ -302,23 +323,30 @@ export const ChartBarReplayHost: React.FC<ChartBarReplayHostProps> = React.memo(
 
         {/* Docked Replay stack: sits directly ABOVE the pinned bottom Buy/Sell bar + bottom
             safe-area cap (or flush above the bottom safe-area cap when Buy/Sell is at top/hidden). */}
-        {isOwnedByPanel ? (
-          <View
-            pointerEvents="box-none"
-            style={[styles.bottomDock, { bottom: safeBottomTradeHeight + safeBottomInset }]}
+        {dockMounted ? (
+          <Animated.View
+            pointerEvents={isOwnedByPanel ? 'box-none' : 'none'}
+            needsOffscreenAlphaCompositing={false}
+            style={[
+              styles.bottomDock,
+              { bottom: safeBottomTradeHeight + safeBottomInset + exitingDockBottomDelta },
+              dockAnimatedStyle,
+            ]}
           >
             <ReplayToolbar
               panelId={panelId}
               timeframe={effectiveTimeframe}
               showSyncAllCharts={showSyncAllCharts}
               onDismissPopoversRef={dismissToolbarPopoversRef}
+              keepMountedWhileExiting={!isOwnedByPanel}
             />
 
             <ReplayTradingSheet
               panelId={panelId}
               onEditPositionSlTp={(pos) => setEditingPosition(pos)}
+              keepMountedWhileExiting={!isOwnedByPanel}
             />
-          </View>
+          </Animated.View>
         ) : null}
       </View>
 

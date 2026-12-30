@@ -35,6 +35,7 @@ import {
 } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
+import { ChartAnimatedView, USE_LEGACY_ANDROID_CHART_ANIM } from '../chartLegacyAndroidAnimation';
 import { CHART_ORDER_TYPES, getChartOrderSide, isPendingChartOrderType } from '../chartTradeOrderUtils';
 import { COMPACT_TRADE_FOOTER_ROW_HEIGHT } from './ChartTradeButtonsFeature/styles';
 import {
@@ -211,7 +212,13 @@ const ChartTradeSheetHeaderActions = React.memo(function ChartTradeSheetHeaderAc
         accessibilityLabel={t('Stop Loss')}
         accessibilityState={{ selected: slEnabled, disabled: protectionControlsDisabled }}
       >
-        <Text style={[styles.chartTradeQuickChipText, slEnabled && styles.chartTradeQuickChipTextActive]}>
+        <Text
+          style={[
+            styles.chartTradeQuickChipText,
+            styles.chartTradeQuickChipTextSl,
+            slEnabled && styles.chartTradeQuickChipTextActive,
+          ]}
+        >
           SL
         </Text>
       </Pressable>
@@ -231,12 +238,21 @@ const ChartTradeSheetHeaderActions = React.memo(function ChartTradeSheetHeaderAc
         accessibilityLabel={t('Take Profit')}
         accessibilityState={{ selected: tpEnabled, disabled: protectionControlsDisabled }}
       >
-        <Text style={[styles.chartTradeQuickChipText, tpEnabled && styles.chartTradeQuickChipTextActive]}>
+        <Text
+          style={[
+            styles.chartTradeQuickChipText,
+            styles.chartTradeQuickChipTextTp,
+            tpEnabled && styles.chartTradeQuickChipTextActive,
+          ]}
+        >
           TP
         </Text>
       </Pressable>
 
-      {/* Arrow button that opens the full trade panel, or shrinks it back when it is already open. */}
+      {/* Arrow button that opens the full trade panel, or shrinks it back when it is already open.
+          Visual validity cue in collapsed mode: bright blue when the pending draft is ready to
+          place, muted when trigger price, Stop Limit price, or SL/TP still needs adjustment
+          (stays tappable so the user can always expand to inspect the warning or type prices). */}
       <Pressable
         style={styles.chartTradeQuickExpandButton}
         onPress={handlers.onToggleSheetMode}
@@ -251,9 +267,28 @@ const ChartTradeSheetHeaderActions = React.memo(function ChartTradeSheetHeaderAc
         <Ionicons
           name={sheet.chartTradeSheetMode === 'expanded' ? 'chevron-down' : 'arrow-forward'}
           size={20}
-          color={colors.blue}
+          color={
+            sheet.chartTradeSheetMode !== 'expanded'
+            && isPendingChartOrderType(sheet.chartTradeOrderType)
+            && Boolean(sheet.disablePendingTradePlaceButton)
+              ? colors.textMuted
+              : colors.blue
+          }
         />
       </Pressable>
+
+      {/* Cancel button that immediately dismisses and clears any active pending order or SL/TP draft. */}
+      {typeof handlers.onCancelTradeSheet === 'function' ? (
+        <Pressable
+          style={styles.chartTradeQuickCancelButton}
+          onPress={handlers.onCancelTradeSheet}
+          unstable_pressDelay={0}
+          accessibilityRole="button"
+          accessibilityLabel={t('Cancel')}
+        >
+          <Ionicons name="close" size={18} color={colors.textMuted} />
+        </Pressable>
+      ) : null}
     </View>
   );
 });
@@ -303,7 +338,6 @@ function ChartTradeVolumeSection({
   colors,
   sheet,
   handlers,
-  useMtPendingTradeSheetLayout,
 }: {
   ChartTradeVolumeSlider: React.ComponentType<any>;
   styles: any;
@@ -493,34 +527,54 @@ function ChartTradeVolumeSection({
               <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>−</Text>
             </Pressable>
 
-            {/* Text field where the user can type a volume. While typing it shows the draft text;
-                otherwise it shows the current value. The parent checks and applies the typed text
-                when typing ends. */}
-            <TextInput
-              style={{
-                minWidth: 56,
-                height: 30,
-                paddingHorizontal: 6,
-                paddingVertical: 0,
-                color: textColor,
-                textAlign: 'center',
-                fontSize: FONT_SIZE.base,
-                fontWeight: FONT_WEIGHT.uiSemibold,
-                fontVariant: ['tabular-nums'],
-              }}
-              value={sheet.chartTradeVolumeInputFocused ? sheet.chartTradeVolumeDraft : sheet.chartTradeVolumePrimaryDisplay}
-              onFocus={handlers.onFocusTradeVolumeInput}
-              onChangeText={handlers.onChangeTradeVolumeDraft}
-              onBlur={handlers.onBlurTradeVolumeDraft}
-              onEndEditing={handlers.onEndTradeVolumeDraft}
-              keyboardType="decimal-pad"
-              returnKeyType="done"
-              selectTextOnFocus
-              showSoftInputOnFocus
-              onSubmitEditing={handlers.onSubmitTradeVolumeDraft}
-              placeholder={sheet.passiveLotDisplay}
-              placeholderTextColor="#94A3B8"
-            />
+            {/* Text field where the user can type a volume. On Android, avoid mounting a dormant
+                ReactEditText while the retained trade sheet is hidden (`opacity: 0`) alongside the
+                live Chart WebView so HWUI never tries to allocate an offscreen ReactEditText layer
+                when GPU context is unavailable (`RTX5-MOBILE-2M`). */}
+            {Platform.OS === 'android' && !sheet.showChartTradeSheet ? (
+              <Text
+                numberOfLines={1}
+                style={{
+                  minWidth: 56,
+                  height: 30,
+                  lineHeight: 30,
+                  paddingHorizontal: 6,
+                  color: textColor,
+                  textAlign: 'center',
+                  fontSize: FONT_SIZE.base,
+                  fontWeight: FONT_WEIGHT.uiSemibold,
+                  fontVariant: ['tabular-nums'],
+                }}
+              >
+                {sheet.chartTradeVolumePrimaryDisplay || sheet.passiveLotDisplay}
+              </Text>
+            ) : (
+              <TextInput
+                style={{
+                  minWidth: 56,
+                  height: 30,
+                  paddingHorizontal: 6,
+                  paddingVertical: 0,
+                  color: textColor,
+                  textAlign: 'center',
+                  fontSize: FONT_SIZE.base,
+                  fontWeight: FONT_WEIGHT.uiSemibold,
+                  fontVariant: ['tabular-nums'],
+                }}
+                value={sheet.chartTradeVolumeInputFocused ? sheet.chartTradeVolumeDraft : sheet.chartTradeVolumePrimaryDisplay}
+                onFocus={handlers.onFocusTradeVolumeInput}
+                onChangeText={handlers.onChangeTradeVolumeDraft}
+                onBlur={handlers.onBlurTradeVolumeDraft}
+                onEndEditing={handlers.onEndTradeVolumeDraft}
+                keyboardType="decimal-pad"
+                returnKeyType="done"
+                selectTextOnFocus
+                showSoftInputOnFocus
+                onSubmitEditing={handlers.onSubmitTradeVolumeDraft}
+                placeholder={sheet.passiveLotDisplay}
+                placeholderTextColor="#94A3B8"
+              />
+            )}
 
             {/* Plus button. Press and hold to keep raising the volume. */}
             <Pressable
@@ -672,7 +726,6 @@ function ChartTradeStopLevelsSection({
   symbolHeader,
   sheet,
   handlers,
-  useMtPendingTradeSheetLayout,
 }: {
   styles: any;
   colors: { blue: string; textMuted: string; sellPrimary: string };
@@ -684,6 +737,7 @@ function ChartTradeStopLevelsSection({
   // Theme colors, each with a dark-theme fallback.
   const T = useTheme() as Record<string, any>;
   const { t } = useTranslation();
+  const stopPriceDecimals = Math.max(0, symbolHeader?.displayDecimals ?? 2);
   const textColor = T.text ?? '#F8FAFC';
   const textSub = T.textSub ?? 'rgba(235,235,245,0.72)';
   const textMuted = T.textMuted ?? colors.textMuted ?? 'rgba(235,235,245,0.48)';
@@ -878,19 +932,52 @@ function ChartTradeStopLevelsSection({
           gap: 10,
         }}
       >
-        {/* Left side: the "Stop Loss" name. */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 }}>
-          <Text
-            numberOfLines={1}
+        {/* Left side: orange SL badge + "Stop Loss" name + live projected P&L readout. */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0, gap: 8 }}>
+          <View
             style={{
-              color: textColor,
-              fontSize: FONT_SIZE.md,
-              fontWeight: FONT_WEIGHT.medium,
-              letterSpacing: 0.1,
+              width: 26,
+              height: 26,
+              borderRadius: 6,
+              backgroundColor: slEnabled ? '#C46315' : 'transparent',
+              borderWidth: slEnabled ? 0 : 1.5,
+              borderColor: '#EC7017',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
             }}
           >
-            {t('Stop Loss')}
-          </Text>
+            <Text style={{ color: slEnabled ? '#FFFFFF' : '#EC7017', fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.semibold }}>
+              SL
+            </Text>
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              numberOfLines={1}
+              style={{
+                color: textColor,
+                fontSize: FONT_SIZE.md,
+                fontWeight: FONT_WEIGHT.medium,
+                letterSpacing: 0.1,
+              }}
+            >
+              {t('Stop Loss')}
+            </Text>
+            {slEnabled && typeof sheet.chartTradeSlPnlLabel === 'string' && sheet.chartTradeSlPnlLabel ? (
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: '#EC7017',
+                  fontSize: FONT_SIZE.xs,
+                  fontWeight: FONT_WEIGHT.medium,
+                  fontVariant: ['tabular-nums'],
+                  marginTop: 1,
+                }}
+              >
+                {sheet.chartTradeSlPnlLabel}
+              </Text>
+            ) : null}
+          </View>
         </View>
 
         {/* Right side: a box that holds minus, price, optional clear, and plus. */}
@@ -955,7 +1042,7 @@ function ChartTradeStopLevelsSection({
                 fontVariant: ['tabular-nums'],
               }}
             >
-              {slEnabled && sheet.chartTradeSlPrice > 0 ? formatBackendPrice(sheet.chartTradeSlPrice) : t('Not set')}
+              {slEnabled && sheet.chartTradeSlPrice > 0 ? formatBackendPrice(sheet.chartTradeSlPrice, '--', stopPriceDecimals) : t('Not set')}
             </Text>
           </Pressable>
 
@@ -1018,19 +1105,52 @@ function ChartTradeStopLevelsSection({
           gap: 10,
         }}
       >
-        {/* Left side: the "Take Profit" name. */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 }}>
-          <Text
-            numberOfLines={1}
+        {/* Left side: green TP badge + "Take Profit" name + live projected P&L readout. */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0, gap: 8 }}>
+          <View
             style={{
-              color: textColor,
-              fontSize: FONT_SIZE.md,
-              fontWeight: FONT_WEIGHT.medium,
-              letterSpacing: 0.1,
+              width: 26,
+              height: 26,
+              borderRadius: 6,
+              backgroundColor: tpEnabled ? '#389448' : 'transparent',
+              borderWidth: tpEnabled ? 0 : 1.5,
+              borderColor: '#36B34B',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
             }}
           >
-            {t('Take Profit')}
-          </Text>
+            <Text style={{ color: tpEnabled ? '#FFFFFF' : '#36B34B', fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.semibold }}>
+              TP
+            </Text>
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              numberOfLines={1}
+              style={{
+                color: textColor,
+                fontSize: FONT_SIZE.md,
+                fontWeight: FONT_WEIGHT.medium,
+                letterSpacing: 0.1,
+              }}
+            >
+              {t('Take Profit')}
+            </Text>
+            {tpEnabled && typeof sheet.chartTradeTpPnlLabel === 'string' && sheet.chartTradeTpPnlLabel ? (
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: '#36B34B',
+                  fontSize: FONT_SIZE.xs,
+                  fontWeight: FONT_WEIGHT.medium,
+                  fontVariant: ['tabular-nums'],
+                  marginTop: 1,
+                }}
+              >
+                {sheet.chartTradeTpPnlLabel}
+              </Text>
+            ) : null}
+          </View>
         </View>
 
         {/* Right side: minus, price, optional clear, and plus. */}
@@ -1094,7 +1214,7 @@ function ChartTradeStopLevelsSection({
                 fontVariant: ['tabular-nums'],
               }}
             >
-              {tpEnabled && sheet.chartTradeTpPrice > 0 ? formatBackendPrice(sheet.chartTradeTpPrice) : t('Not set')}
+              {tpEnabled && sheet.chartTradeTpPrice > 0 ? formatBackendPrice(sheet.chartTradeTpPrice, '--', stopPriceDecimals) : t('Not set')}
             </Text>
           </Pressable>
 
@@ -1161,7 +1281,6 @@ function ChartTradeSheetContent({
   sheet,
   handlers,
   tabs,
-  sheetScrollRef,
 }: ChartTradeSheetContentProps) {
   // Theme colors, each with a dark-theme fallback.
   const T = useTheme() as Record<string, any>;
@@ -1302,6 +1421,8 @@ function ChartTradeSheetContent({
         keyboardShouldPersistTaps="always"
         {...(Platform.OS === 'ios' ? ({ delaysContentTouches: false } as object) : undefined)}
         canCancelContentTouches={Platform.OS === 'ios'}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
         showsHorizontalScrollIndicator={false}
         style={[
           styles.chartTradeTypeTabsScroll,
@@ -1408,7 +1529,7 @@ function ChartTradeSheetContent({
             <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 12 }}>
               <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 }}>{t('Bid')}</Text>
               <Text numberOfLines={1} style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
-                {sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid) : '—'}
+                {sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid, '—', priceDecimals) : '—'}
               </Text>
             </View>
 
@@ -1417,7 +1538,7 @@ function ChartTradeSheetContent({
             <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12 }}>
               <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 }}>{t('Ask')}</Text>
               <Text numberOfLines={1} style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
-                {sheet.chartAsk > 0 ? formatBackendPrice(sheet.chartAsk) : '—'}
+                {sheet.chartAsk > 0 ? formatBackendPrice(sheet.chartAsk, '—', priceDecimals) : '—'}
               </Text>
             </View>
           </View>
@@ -1514,8 +1635,8 @@ function ChartTradeSheetContent({
                       {/* Show the chosen price, or the bid price while none is chosen, or two
                           dashes when there is no price. */}
                       {sheet.chartTradePrice > 0
-                        ? formatBackendPrice(sheet.chartTradePrice)
-                        : (sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid) : '--')}
+                        ? formatBackendPrice(sheet.chartTradePrice, '--', priceDecimals)
+                        : (sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid, '--', priceDecimals) : '--')}
                     </Text>
                   </PriceDragControl>
                 </Pressable>
@@ -1632,7 +1753,7 @@ function ChartTradeSheetContent({
                       }}
                     >
                       {/* The stop limit price, or two dashes when it is not set yet. */}
-                      {sheet.chartTradeStopLimitPrice > 0 ? formatBackendPrice(sheet.chartTradeStopLimitPrice) : '--'}
+                      {sheet.chartTradeStopLimitPrice > 0 ? formatBackendPrice(sheet.chartTradeStopLimitPrice, '--', priceDecimals) : '--'}
                     </Text>
                   </PriceDragControl>
                 </Pressable>
@@ -1822,38 +1943,108 @@ function ChartTradeSheetContent({
         ) : (
           <>
             {/* When the broker cannot place pending orders yet, explain that this is a preview
-                only. */}
+                only; otherwise show any live trigger / SL / TP validation reason inline so
+                the trader always sees why Place is disabled. */}
             {isPendingOrderPlacementBackendLocked(sheet.chartTradeOrderType) ? (
               <Text style={styles.chartTradeMetaText}>{t(PENDING_ORDER_PREVIEW_MESSAGE)}</Text>
+            ) : sheet.chartPendingOrderValidationError ? (
+              <View
+                accessibilityRole="alert"
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  borderRadius: 9,
+                  borderWidth: 1,
+                  borderColor: isDark ? 'rgba(239, 68, 68, 0.34)' : 'rgba(220, 38, 38, 0.24)',
+                  backgroundColor: isDark ? 'rgba(239, 68, 68, 0.12)' : 'rgba(220, 38, 38, 0.07)',
+                  marginBottom: 8,
+                }}
+              >
+                <Ionicons name="warning-outline" size={16} color={colors.sellPrimary} />
+                <Text
+                  style={{
+                    flex: 1,
+                    color: colors.sellPrimary,
+                    fontSize: FONT_SIZE.xs,
+                    fontWeight: FONT_WEIGHT.medium,
+                    lineHeight: 16,
+                  }}
+                >
+                  {t(sheet.chartPendingOrderValidationError)}
+                </Text>
+              </View>
             ) : null}
 
-            {/* "Place Buy Limit" (and so on) button. Colored when ready; grey and disabled when
-                not. */}
-            <Pressable
-              style={[
-                styles.chartTradePlaceButton,
-                disablePendingTradePlaceButton
-                  ? styles.chartTradePlaceButtonDisabled
-                  : { backgroundColor: sheet.chartTradeCtaColor },
-              ]}
-
-              // Tapping sends the pending order to the server.
-              onPress={disablePendingTradePlaceButton ? undefined : handlers.onSubmitPendingTrade}
-              disabled={disablePendingTradePlaceButton}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: disablePendingTradePlaceButton }}
-            >
-              {/* Button text, for example "Place Buy Limit", translated. */}
-              <Text
+            {/* "Place Buy Limit" (and so on) button paired with Cancel draft action. */}
+            {typeof handlers.onCancelTradeSheet === 'function' ? (
+              <View style={styles.chartTradePendingActionRow}>
+                <Pressable
+                  style={[
+                    styles.chartTradeCancelPendingButton,
+                    !!sheet.chartPendingOrderSubmitting && TF_STYLES.disabledOpacity,
+                  ]}
+                  onPress={sheet.chartPendingOrderSubmitting ? undefined : handlers.onCancelTradeSheet}
+                  disabled={!!sheet.chartPendingOrderSubmitting}
+                  unstable_pressDelay={0}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Cancel')}
+                  accessibilityState={{ disabled: !!sheet.chartPendingOrderSubmitting }}
+                >
+                  <Text style={styles.chartTradeCancelPendingButtonText} numberOfLines={1}>
+                    {t('Cancel')}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[
+                    styles.chartTradePlaceButton,
+                    styles.chartTradePlaceButtonFlex,
+                    disablePendingTradePlaceButton
+                      ? styles.chartTradePlaceButtonDisabled
+                      : { backgroundColor: sheet.chartTradeCtaColor },
+                  ]}
+                  onPress={disablePendingTradePlaceButton ? undefined : handlers.onSubmitPendingTrade}
+                  disabled={disablePendingTradePlaceButton}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: disablePendingTradePlaceButton }}
+                >
+                  <Text
+                    style={[
+                      styles.chartTradePlaceButtonText,
+                      disablePendingTradePlaceButton && styles.chartTradePlaceButtonTextDisabled,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {`${t('Place')} ${t(sheet.chartTradeOrderType)}`}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable
                 style={[
-                  styles.chartTradePlaceButtonText,
-                  disablePendingTradePlaceButton && styles.chartTradePlaceButtonTextDisabled,
+                  styles.chartTradePlaceButton,
+                  disablePendingTradePlaceButton
+                    ? styles.chartTradePlaceButtonDisabled
+                    : { backgroundColor: sheet.chartTradeCtaColor },
                 ]}
-                numberOfLines={1}
+                onPress={disablePendingTradePlaceButton ? undefined : handlers.onSubmitPendingTrade}
+                disabled={disablePendingTradePlaceButton}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: disablePendingTradePlaceButton }}
               >
-                {`${t('Place')} ${t(sheet.chartTradeOrderType)}`}
-              </Text>
-            </Pressable>
+                <Text
+                  style={[
+                    styles.chartTradePlaceButtonText,
+                    disablePendingTradePlaceButton && styles.chartTradePlaceButtonTextDisabled,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {`${t('Place')} ${t(sheet.chartTradeOrderType)}`}
+                </Text>
+              </Pressable>
+            )}
           </>
         )}
       </View>
@@ -1876,7 +2067,6 @@ function ChartTradeSheetPinnedHeader({
   sheet,
   handlers,
   tabs,
-  components,
   compactForAppMenu = false,
 }: {
   styles: any;
@@ -1974,6 +2164,8 @@ function ChartTradeSheetPinnedHeader({
         keyboardShouldPersistTaps="always"
         {...(Platform.OS === 'ios' ? ({ delaysContentTouches: false } as object) : undefined)}
         canCancelContentTouches={Platform.OS === 'ios'}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
         showsHorizontalScrollIndicator={false}
         style={[
           styles.chartTradeTypeTabsScroll,
@@ -2025,9 +2217,9 @@ function ChartTradeSheetPinnedHeader({
                   active && styles.chartTradeTypeTabTextActive,
                   useMtPendingTradeSheetLayout && active && styles.chartTradeTypeTabTextPendingActive,
 
-                  // The chosen pending tab is red for sell orders and blue for buy orders.
+                  // The chosen pending tab is trading red for sell orders and trading blue for buy orders.
                   active && !isMarketExecution && {
-                    color: getChartOrderSide(option) === 'sell' ? colors.sellPrimary : colors.blue,
+                    color: getChartOrderSide(option) === 'sell' ? '#FF5858' : '#3183FF',
                   },
                   isBackendLocked && styles.chartTradeTypeTabTextLocked,
                 ]}
@@ -2161,7 +2353,7 @@ function ChartTradeSheetBody({
             <Text numberOfLines={1} style={[TF_STYLES.tabularBaseTextBase, { color: textColor }]}>
               {/* Use the sheet's bid, or the header's bid when the sheet has none yet. Two dashes
                   when there is no price at all. */}
-              {(sheet.chartBid || symbolHeader.chartBid) > 0 ? formatBackendPrice(sheet.chartBid || symbolHeader.chartBid) : '--'}
+              {(sheet.chartBid || symbolHeader.chartBid) > 0 ? formatBackendPrice(sheet.chartBid || symbolHeader.chartBid, '--', decimals) : '--'}
             </Text>
           </View>
 
@@ -2171,7 +2363,7 @@ function ChartTradeSheetBody({
             <Text style={[TF_STYLES.eyebrowXsTextBase, { color: textMuted }]}>{t('Ask')}</Text>
             <Text numberOfLines={1} style={[TF_STYLES.tabularBaseTextBase, { color: textColor }]}>
               {/* Same fallback for the ask price. */}
-              {(sheet.chartAsk || symbolHeader.chartAsk) > 0 ? formatBackendPrice(sheet.chartAsk || symbolHeader.chartAsk) : '--'}
+              {(sheet.chartAsk || symbolHeader.chartAsk) > 0 ? formatBackendPrice(sheet.chartAsk || symbolHeader.chartAsk, '--', decimals) : '--'}
             </Text>
           </View>
         </View>
@@ -2237,8 +2429,8 @@ function ChartTradeSheetBody({
                   >
                     {/* The chosen price, or the bid while none is chosen, or two dashes. */}
                     {sheet.chartTradePrice > 0
-                      ? formatBackendPrice(sheet.chartTradePrice)
-                      : (sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid) : '--')}
+                      ? formatBackendPrice(sheet.chartTradePrice, '--', decimals)
+                      : (sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid, '--', decimals) : '--')}
                   </Text>
                 </PriceDragControl>
               </Pressable>
@@ -2346,7 +2538,7 @@ function ChartTradeSheetBody({
                     }}
                   >
                     {/* The stop limit price, or two dashes when it is not set yet. */}
-                    {sheet.chartTradeStopLimitPrice > 0 ? formatBackendPrice(sheet.chartTradeStopLimitPrice) : '--'}
+                    {sheet.chartTradeStopLimitPrice > 0 ? formatBackendPrice(sheet.chartTradeStopLimitPrice, '--', decimals) : '--'}
                   </Text>
                 </PriceDragControl>
               </Pressable>
@@ -2540,37 +2732,108 @@ function ChartTradeSheetBody({
         ) : null
       ) : (
         <>
-          {/* Explain that pending orders are preview only when the broker cannot place them yet. */}
+          {/* Explain that pending orders are preview only when the broker cannot place them yet,
+              or show any live trigger / SL / TP validation reason inline above Place. */}
           {isPendingOrderPlacementBackendLocked(sheet.chartTradeOrderType) ? (
             <Text style={styles.chartTradeMetaText}>{t(PENDING_ORDER_PREVIEW_MESSAGE)}</Text>
+          ) : sheet.chartPendingOrderValidationError ? (
+            <View
+              accessibilityRole="alert"
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+                borderRadius: 9,
+                borderWidth: 1,
+                borderColor: isDark ? 'rgba(239, 68, 68, 0.34)' : 'rgba(220, 38, 38, 0.24)',
+                backgroundColor: isDark ? 'rgba(239, 68, 68, 0.12)' : 'rgba(220, 38, 38, 0.07)',
+                marginBottom: 8,
+              }}
+            >
+              <Ionicons name="warning-outline" size={16} color={colors.sellPrimary} />
+              <Text
+                style={{
+                  flex: 1,
+                  color: colors.sellPrimary,
+                  fontSize: FONT_SIZE.xs,
+                  fontWeight: FONT_WEIGHT.medium,
+                  lineHeight: 16,
+                }}
+              >
+                {t(sheet.chartPendingOrderValidationError)}
+              </Text>
+            </View>
           ) : null}
 
-          {/* "Place Buy Limit" (and so on) button. Grey and disabled when the order is not ready. */}
-          <Pressable
-            style={[
-              styles.chartTradePlaceButton,
-              disablePendingTradePlaceButton
-                ? styles.chartTradePlaceButtonDisabled
-                : { backgroundColor: sheet.chartTradeCtaColor },
-            ]}
-
-            // Tapping sends the pending order to the server.
-            onPress={disablePendingTradePlaceButton ? undefined : handlers.onSubmitPendingTrade}
-            disabled={disablePendingTradePlaceButton}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: disablePendingTradePlaceButton }}
-          >
-            {/* Button text, for example "Place Buy Limit", translated. */}
-            <Text
+          {/* "Place Buy Limit" (and so on) button paired with Cancel draft action. */}
+          {typeof handlers.onCancelTradeSheet === 'function' ? (
+            <View style={styles.chartTradePendingActionRow}>
+              <Pressable
+                style={[
+                  styles.chartTradeCancelPendingButton,
+                  !!sheet.chartPendingOrderSubmitting && TF_STYLES.disabledOpacity,
+                ]}
+                onPress={sheet.chartPendingOrderSubmitting ? undefined : handlers.onCancelTradeSheet}
+                disabled={!!sheet.chartPendingOrderSubmitting}
+                unstable_pressDelay={0}
+                accessibilityRole="button"
+                accessibilityLabel={t('Cancel')}
+                accessibilityState={{ disabled: !!sheet.chartPendingOrderSubmitting }}
+              >
+                <Text style={styles.chartTradeCancelPendingButtonText} numberOfLines={1}>
+                  {t('Cancel')}
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[
+                  styles.chartTradePlaceButton,
+                  styles.chartTradePlaceButtonFlex,
+                  disablePendingTradePlaceButton
+                    ? styles.chartTradePlaceButtonDisabled
+                    : { backgroundColor: sheet.chartTradeCtaColor },
+                ]}
+                onPress={disablePendingTradePlaceButton ? undefined : handlers.onSubmitPendingTrade}
+                disabled={disablePendingTradePlaceButton}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: disablePendingTradePlaceButton }}
+              >
+                <Text
+                  style={[
+                    styles.chartTradePlaceButtonText,
+                    disablePendingTradePlaceButton && styles.chartTradePlaceButtonTextDisabled,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {`${t('Place')} ${t(sheet.chartTradeOrderType)}`}
+                </Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Pressable
               style={[
-                styles.chartTradePlaceButtonText,
-                disablePendingTradePlaceButton && styles.chartTradePlaceButtonTextDisabled,
+                styles.chartTradePlaceButton,
+                disablePendingTradePlaceButton
+                  ? styles.chartTradePlaceButtonDisabled
+                  : { backgroundColor: sheet.chartTradeCtaColor },
               ]}
-              numberOfLines={1}
+              onPress={disablePendingTradePlaceButton ? undefined : handlers.onSubmitPendingTrade}
+              disabled={disablePendingTradePlaceButton}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: disablePendingTradePlaceButton }}
             >
-              {`${t('Place')} ${t(sheet.chartTradeOrderType)}`}
-            </Text>
-          </Pressable>
+              <Text
+                style={[
+                  styles.chartTradePlaceButtonText,
+                  disablePendingTradePlaceButton && styles.chartTradePlaceButtonTextDisabled,
+                ]}
+                numberOfLines={1}
+              >
+                {`${t('Place')} ${t(sheet.chartTradeOrderType)}`}
+              </Text>
+            </Pressable>
+          )}
         </>
       )}
     </View>
@@ -2712,10 +2975,29 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
   // Whether the Sell / Lot / Buy row should stay docked while the sheet is open.
   const showInlineFooterDock = !!sheet.showInlineFooterDockWhileSheetOpen;
 
-  // The scrolling body is only built when the sheet is expanded.
+  // The scrolling body is active when expanded; after the collapsed slide-in finishes (~220ms),
+  // pre-warm the body clipped below the collapsed viewport so expanding or dragging up runs at
+  // pure 60/120fps GPU translateY with zero frame-0 React mount jank. When the sheet hides,
+  // unmount the body immediately so no dormant Android EditText exists while hidden (`RTX5-MOBILE-2M`).
   const showSheetBody = shouldRenderChartTradeSheetBody({
     chartTradeSheetMode: sheet.chartTradeSheetMode,
   });
+  const [bodyPrewarmed, setBodyPrewarmed] = React.useState(false);
+  React.useEffect(() => {
+    if (!sheet.showChartTradeSheet) {
+      setBodyPrewarmed(false);
+      return undefined;
+    }
+    if (showSheetBody) {
+      setBodyPrewarmed(true);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setBodyPrewarmed(true);
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [sheet.showChartTradeSheet, showSheetBody]);
+  const shouldMountSheetBody = showSheetBody || (!!sheet.showChartTradeSheet && bodyPrewarmed);
 
   // Use the slim header when the collapsed sheet sits in the bottom menu space (portal on).
   const compactForAppMenu =
@@ -2813,8 +3095,9 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
           // no touches, opacity zero, and hidden from screen readers.
           <View
             pointerEvents={sheet.showChartTradeSheet ? 'box-none' : 'none'}
-            accessibilityElementsHidden={!sheet.showChartTradeSheet}
+            accessibilityElementsHidden={Platform.OS === 'ios' ? !sheet.showChartTradeSheet : undefined}
             importantForAccessibility={sheet.showChartTradeSheet ? 'auto' : 'no-hide-descendants'}
+            needsOffscreenAlphaCompositing={false}
             style={[
               styles.chartTradeSheetLayer,
               { opacity: sheet.showChartTradeSheet ? 1 : 0 },
@@ -2826,7 +3109,7 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
           >
             {/* Animated frame of the sheet. Its slide position comes from the chart screen's
               animation, which moves it between hidden, collapsed and expanded. */}
-            <Animated.View
+            <ChartAnimatedView
               style={[
                 styles.chartTradeSheetFrame,
                 styles.chartTradeSheetOverlayFrame,
@@ -2865,10 +3148,11 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
                   {/* Keep the pan recognizer on the handle only. The pinned
                     symbol control opens on touch-start, so sharing the whole
                     header with the pan recognizer could open the picker when
-                    the user intended to drag the trade sheet. */}
-                  <GestureDetector gesture={sheet.chartTradeSheetDragGesture}>
-                    <View collapsable={false}>
-                      {/* The grab handle. */}
+                    the user intended to drag the trade sheet. On legacy Android
+                    (< 103), use pure RN Core PanResponder handlers so RNGH's
+                    GestureDetector never allocates Reanimated worklets (`RTX5-MOBILE-4E`). */}
+                  {USE_LEGACY_ANDROID_CHART_ANIM && sheet.chartTradeSheetDragPanHandlers ? (
+                    <View collapsable={false} {...sheet.chartTradeSheetDragPanHandlers}>
                       <ChartTradeSheetDragHeader
                         styles={styles}
                         colors={colors}
@@ -2877,7 +3161,20 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
                         compactForAppMenu={compactForAppMenu}
                       />
                     </View>
-                  </GestureDetector>
+                  ) : (
+                    <GestureDetector gesture={sheet.chartTradeSheetDragGesture}>
+                      <View collapsable={false}>
+                        {/* The grab handle. */}
+                        <ChartTradeSheetDragHeader
+                          styles={styles}
+                          colors={colors}
+                          sheet={sheet}
+                          handlers={handlers}
+                          compactForAppMenu={compactForAppMenu}
+                        />
+                      </View>
+                    </GestureDetector>
+                  )}
 
                   {/* Symbol button, SL / TP / expand buttons and order type tabs. */}
                   {/* Pinned symbol header - always visible, never scrolls away */}
@@ -2897,12 +3194,19 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
                   />
                 </View>
 
-                {/* Scrolling body, only when the sheet is expanded. */}
-                {showSheetBody ? (
+                {/* Scrolling body: visible and interactive when expanded; pre-warmed below the
+                    collapsed fold after the entrance slide finishes so expanding/dragging runs at
+                    locked 60/120fps with zero mount stutter. */}
+                {shouldMountSheetBody ? (
                   <ScrollView
+                    pointerEvents={showSheetBody ? 'auto' : 'none'}
+                    accessibilityElementsHidden={Platform.OS === 'ios' ? !showSheetBody : undefined}
+                    importantForAccessibility={showSheetBody ? 'auto' : 'no-hide-descendants'}
 
                     // On iOS, a finger that starts on a button can still scroll the list.
                     canCancelContentTouches={Platform.OS === 'ios'}
+                    contentInsetAdjustmentBehavior="never"
+                    automaticallyAdjustContentInsets={false}
 
                     // Lets the chart screen scroll the body, for example to a field above the
                     // keyboard.
@@ -2965,7 +3269,7 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
                   </ScrollView>
                 ) : null}
               </View>
-            </Animated.View>
+            </ChartAnimatedView>
           </View>
         ) : null}
       </ChartTradeSheetPortal>
@@ -2973,7 +3277,7 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
       {/* Old compatibility copy of the sheet. It is always hidden and takes no touches. The chart
           screen keeps it switched off, because building it on each tap slowed the real sheet. */}
       {sheet.showHiddenInlineTradeSheet ? (
-        <Animated.View
+        <ChartAnimatedView
           pointerEvents="none"
           style={[
             { display: 'none' },
@@ -3006,6 +3310,9 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
             {/* Scroll box of the hidden copy, holding the older single-piece sheet content. */}
             <ScrollView
               canCancelContentTouches={Platform.OS === 'ios'}
+              contentInsetAdjustmentBehavior="never"
+              automaticallyAdjustContentInsets={false}
+              removeClippedSubviews={false}
               style={styles.chartTradeSheetContentScroll}
               contentContainerStyle={[
                 styles.chartTradeSheetContent,
@@ -3033,7 +3340,7 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
               />
             </ScrollView>
           </View>
-        </Animated.View>
+        </ChartAnimatedView>
       ) : null}
 
       {/* Floating Sell / Lot / Buy row. It sits above the keyboard while the user edits the lot
@@ -3048,6 +3355,7 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
               until it is really visible. */}
           <View
             pointerEvents={tradeFooterDockVisible ? 'auto' : 'none'}
+            needsOffscreenAlphaCompositing={false}
             style={[
               styles.footerTradeDock,
               {

@@ -24,7 +24,7 @@
 import React from 'react';
 
 // SVG drawing parts: Path (free shape), Circle, Rect (box), Line, Polyline (connected lines).
-import Svg, { Path, Circle, Rect, Line, Polyline, G, Defs, LinearGradient, Stop } from 'react-native-svg';
+import Svg, { Path, Circle, Rect, Line, Polyline } from 'react-native-svg';
 
 // Default size of icons in the chart header.
 export const CHART_HEADER_ICON_SIZE = 22;
@@ -75,9 +75,6 @@ export const TvTradeClock = React.memo(({
   );
 });
 
-// Older name for the same clock icon, kept so other code can still use it.
-export const TvSlTpIcon = TvTradeClock;
-
 /**
  * Bar Replay rewind (`<<`) icon in the chart header. Blue when replay is active;
  * displays a small accent indicator dot while playback is running.
@@ -113,6 +110,49 @@ export const TvReplay = React.memo(({
         fill={active ? iconColor : 'none'}
       />
       {playing ? <Circle cx="19.5" cy="4.5" r="2.6" fill="#22C55E" /> : null}
+    </Svg>
+  );
+});
+
+/**
+ * Indicators (`f(x)`) icon in the chart header. Crisp italic `fx` vector matching
+ * the stroke weight and visual balance of TvCrosshair, TvTradeClock, TvReplay, and TvOneClick.
+ */
+export const TvIndicators = React.memo(({
+  color = '#0F172A',
+  size = CHART_HEADER_ICON_SIZE,
+  active = false,
+}: {
+  color?: string;
+  size?: number;
+  active?: boolean;
+}) => {
+  const iconColor = active ? '#2962FF' : color;
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      {/* Classic italic function stem `f` */}
+      <Path
+        d="M15.4 5.1C14.3 4.3 12.7 4.4 11.9 5.7C11.1 7.0 10.4 11.3 9.5 16.5C9.0 19.0 7.9 20.0 6.4 19.7"
+        stroke={iconColor}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {/* Horizontal crossbar of `f` */}
+      <Path
+        d="M7.6 11.0H14.2"
+        stroke={iconColor}
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      {/* Crisp `x` subscript beside `f` */}
+      <Path
+        d="M14.1 13.4L18.5 18.6M18.5 13.4L14.1 18.6"
+        stroke={iconColor}
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </Svg>
   );
 });
@@ -390,24 +430,6 @@ export const TvPrediction = React.memo(({ color }: { color: string }) => (
     <Rect x="9" y="7" width="10" height="14" rx="1" stroke={color} strokeWidth="1.5" />
     <Line x1="9" y1="14" x2="19" y2="14" stroke={color} strokeWidth="1.5" />
     <Path d="M14 11v6" stroke={color} strokeWidth="1.5" />
-  </Svg>
-));
-
-/**
- * Take profit / stop loss icon: two level lines, a blue up arrow (profit) and a red down arrow
- * (loss).
- */
-export const TvTpSl = React.memo(({ color }: { color: string }) => (
-  <Svg width="26" height="26" viewBox="0 0 28 28" fill="none">
-    <Path d="M8 9h10" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
-    <Path d="M8 19h10" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
-    <Path d="M14 6v16" stroke={color} strokeWidth="1.1" strokeLinecap="round" strokeDasharray="2 2" opacity="0.35" />
-
-    {/* Fixed colors: blue for the take profit level, red for the stop loss level. */}
-    <Circle cx="8" cy="9" r="1.6" fill="#2962FF" />
-    <Circle cx="8" cy="19" r="1.6" fill="#F23645" />
-    <Path d="M20 12V6M20 6l-2.5 2.5M20 6l2.5 2.5" stroke="#2962FF" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    <Path d="M20 16v6M20 22l-2.5-2.5M20 22l2.5-2.5" stroke="#F23645" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
 ));
 
@@ -711,78 +733,6 @@ export const TvXabcd = React.memo(({ color }: { color: string }) => (
 ));
 
 /**
- * Radial menu icon for Objects: three stacked layers, drawn smaller and thinner.
- */
-export const TvRadialObjects = React.memo(({ color }: { color: string }) => (
-  <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
-    {/* Top layer (a flat diamond). */}
-    <Path
-      d="M10 3.6L4.1 6.8L10 10L15.9 6.8L10 3.6Z"
-      stroke={color}
-      strokeWidth="1.35"
-      strokeLinejoin="round"
-      fill="none"
-    />
-
-    {/* Middle layer edge. */}
-    <Path
-      d="M4.6 10.2L10 13.2L15.4 10.2"
-      stroke={color}
-      strokeWidth="1.35"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      fill="none"
-    />
-
-    {/* Bottom layer edge. */}
-    <Path
-      d="M4.6 13.5L10 16.4L15.4 13.5"
-      stroke={color}
-      strokeWidth="1.35"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      fill="none"
-    />
-  </Svg>
-));
-
-/**
- * Radial menu icon for shapes: a bracket, a circle and a triangle.
- */
-export const TvRadialShapes = React.memo(({ color }: { color: string }) => (
-  <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
-    {/* Left bracket. */}
-    <Path
-      d="M6 3.5 H2.5 V16.5 H6"
-      stroke={color}
-      strokeWidth="1.35"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      fill="none"
-    />
-
-    {/* Circle at the top right. */}
-    <Circle
-      cx="13"
-      cy="7"
-      r="3"
-      stroke={color}
-      strokeWidth="1.35"
-      fill="none"
-    />
-
-    {/* Triangle at the bottom right. */}
-    <Path
-      d="M13 10 L8 17 L18 17 Z"
-      stroke={color}
-      strokeWidth="1.35"
-      strokeLinejoin="round"
-      fill="none"
-    />
-  </Svg>
-));
-
-/**
  * Radial menu icon for Drawing tools: a pencil.
  */
 export const TvRadialPencil = React.memo(({ color }: { color: string }) => (
@@ -851,26 +801,178 @@ export const TvRadialPlus = React.memo(({ color }: { color: string }) => (
 ));
 
 /**
- * Radial menu one-click trading icon: an outlined lightning bolt.
- */
-export const TvRadialOneClick = React.memo(({ color }: { color: string }) => (
-  <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
-    <Path
-      d="M10.9 2.8L5.8 10.1H9.2L8.2 17.2L14.4 9.1H10.8L10.9 2.8Z"
-      stroke={color}
-      strokeWidth="1.45"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      fill="none"
-    />
-  </Svg>
-));
-
-/**
  * Radial menu icon for Indicators: a small price line chart.
  */
 export const TvRadialIndicators = React.memo(({ color }: { color: string }) => (
   <Svg width="18" height="18" viewBox="0 0 20 20" fill="none">
     <Path d="M2.5 12.1H4.9L6.9 8.1L8.9 13.2L11.1 9.6L13.2 10.2L17.5 6.5" stroke={color} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>
+));
+
+type ChartPreferenceIconProps = Readonly<{
+  color: string;
+  size?: number;
+}>;
+
+/**
+ * Chart Preferences section icon: CHART CONFIGURATION (precision 3-track tuner).
+ */
+export const TvChartConfigIcon = React.memo(({ color, size = 15 }: ChartPreferenceIconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Line x1="4" y1="6.5" x2="20" y2="6.5" stroke={color} strokeWidth="1.9" strokeLinecap="round" />
+    <Line x1="4" y1="12" x2="20" y2="12" stroke={color} strokeWidth="1.9" strokeLinecap="round" />
+    <Line x1="4" y1="17.5" x2="20" y2="17.5" stroke={color} strokeWidth="1.9" strokeLinecap="round" />
+    <Circle cx="9" cy="6.5" r="2.1" fill={color} />
+    <Circle cx="15.5" cy="12" r="2.1" fill={color} />
+    <Circle cx="10.5" cy="17.5" r="2.1" fill={color} />
+  </Svg>
+));
+
+/**
+ * Chart Preferences section icon: CHART SCALE (calibrated vertical price axis + bidirectional scale arrows).
+ */
+export const TvChartScaleIcon = React.memo(({ color, size = 15 }: ChartPreferenceIconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    {/* Bidirectional vertical price-scale arrow */}
+    <Line x1="8" y1="4.5" x2="8" y2="19.5" stroke={color} strokeWidth="1.9" strokeLinecap="round" />
+    <Polyline points="5 7.5 8 4.5 11 7.5" stroke={color} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+    <Polyline points="5 16.5 8 19.5 11 16.5" stroke={color} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+    {/* Calibrated right price axis with precision ticks */}
+    <Line x1="16.5" y1="4.5" x2="16.5" y2="19.5" stroke={color} strokeWidth="1.9" strokeLinecap="round" />
+    <Line x1="16.5" y1="7" x2="20" y2="7" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+    <Line x1="16.5" y1="12" x2="20.5" y2="12" stroke={color} strokeWidth="1.9" strokeLinecap="round" />
+    <Line x1="16.5" y1="17" x2="20" y2="17" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+  </Svg>
+));
+
+/**
+ * Chart Preferences section icon: SHOW ON CHART (institutional chart viewport with candlestick overlays).
+ */
+export const TvShowOnChartIcon = React.memo(({ color, size = 15 }: ChartPreferenceIconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Rect x="3" y="4" width="18" height="16" rx="3" stroke={color} strokeWidth="1.85" />
+    {/* Two crisp mini candlesticks */}
+    <Line x1="8.5" y1="8.2" x2="8.5" y2="16" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+    <Rect x="7.1" y="10.4" width="2.8" height="3.8" rx="0.8" fill={color} />
+    <Line x1="15.5" y1="7.2" x2="15.5" y2="15.4" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+    <Rect x="14.1" y="8.8" width="2.8" height="4.4" rx="0.8" fill={color} />
+    {/* Subtle horizontal overlay price line */}
+    <Line x1="5.2" y1="12" x2="18.8" y2="12" stroke={color} strokeWidth="1.2" strokeDasharray="2 2" strokeLinecap="round" />
+  </Svg>
+));
+
+/**
+ * Chart Scale row icon: Scroll to last bar (arrow snapping cleanly to latest right bar).
+ */
+export const TvScrollToLastBarIcon = React.memo(({ color, size = 18 }: ChartPreferenceIconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Line x1="4.5" y1="12" x2="15" y2="12" stroke={color} strokeWidth="1.85" strokeLinecap="round" />
+    <Polyline points="11 7.8 15.2 12 11 16.2" stroke={color} strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" />
+    <Line x1="19" y1="5.5" x2="19" y2="18.5" stroke={color} strokeWidth="2" strokeLinecap="round" />
+  </Svg>
+));
+
+/**
+ * Chart Scale row icon: Reset vertical scale (vertical range arrows fitted between upper/lower bounds).
+ */
+export const TvResetScaleIcon = React.memo(({ color, size = 18 }: ChartPreferenceIconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Line x1="6" y1="4.5" x2="18" y2="4.5" stroke={color} strokeWidth="1.85" strokeLinecap="round" />
+    <Line x1="6" y1="19.5" x2="18" y2="19.5" stroke={color} strokeWidth="1.85" strokeLinecap="round" />
+    <Line x1="12" y1="7.5" x2="12" y2="16.5" stroke={color} strokeWidth="1.85" strokeLinecap="round" />
+    <Polyline points="9.2 10.2 12 7.4 14.8 10.2" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    <Polyline points="9.2 13.8 12 16.6 14.8 13.8" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>
+));
+
+/**
+ * Chart Scale row icon: Auto-scale (corner calibration frame around a centered candlestick).
+ */
+export const TvAutoScaleIcon = React.memo(({ color, size = 18 }: ChartPreferenceIconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M4.5 8.5V6A1.5 1.5 0 0 1 6 4.5H8.5" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    <Path d="M15.5 4.5H18A1.5 1.5 0 0 1 19.5 6V8.5" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    <Path d="M19.5 15.5V18A1.5 1.5 0 0 1 18 19.5H15.5" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    <Path d="M8.5 19.5H6A1.5 1.5 0 0 1 4.5 18V15.5" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    <Line x1="12" y1="7.5" x2="12" y2="16.5" stroke={color} strokeWidth="1.65" strokeLinecap="round" />
+    <Rect x="10.2" y="9.8" width="3.6" height="4.4" rx="0.9" fill={color} />
+  </Svg>
+));
+
+/**
+ * Show on Chart row icon: Symbol ticker pill positioned in the chart top-left corner.
+ */
+export const TvTickerBadgeIcon = React.memo(({ color, size = 18 }: ChartPreferenceIconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Rect x="3.5" y="4.5" width="17" height="15" rx="2.8" stroke={color} strokeWidth="1.75" />
+    <Rect x="6.2" y="7.4" width="7.2" height="3.2" rx="1" fill={color} />
+    <Line x1="6.5" y1="14.5" x2="10.5" y2="12.5" stroke={color} strokeWidth="1.6" strokeLinecap="round" />
+    <Line x1="10.5" y1="12.5" x2="13.5" y2="15" stroke={color} strokeWidth="1.6" strokeLinecap="round" />
+    <Line x1="13.5" y1="15" x2="17.5" y2="11" stroke={color} strokeWidth="1.6" strokeLinecap="round" />
+  </Svg>
+));
+
+/**
+ * Show on Chart row icon: Horizontal dashed last-price line with a right-axis price marker.
+ */
+export const TvLastPriceLineIcon = React.memo(({ color, size = 18 }: ChartPreferenceIconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Line x1="3.5" y1="12" x2="13.5" y2="12" stroke={color} strokeWidth="1.8" strokeDasharray="2.5 2.5" strokeLinecap="round" />
+    <Rect x="14.2" y="8.8" width="6.3" height="6.4" rx="1.6" stroke={color} strokeWidth="1.75" />
+    <Circle cx="17.35" cy="12" r="1.15" fill={color} />
+  </Svg>
+));
+
+/**
+ * Show on Chart row icon: Vertical dashed period separators over a chart baseline.
+ */
+export const TvPeriodSeparatorsIcon = React.memo(({ color, size = 18 }: ChartPreferenceIconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Line x1="8" y1="4.5" x2="8" y2="18.5" stroke={color} strokeWidth="1.8" strokeDasharray="2.5 2.6" strokeLinecap="round" />
+    <Line x1="16" y1="4.5" x2="16" y2="18.5" stroke={color} strokeWidth="1.8" strokeDasharray="2.5 2.6" strokeLinecap="round" />
+    <Line x1="3.5" y1="19.5" x2="20.5" y2="19.5" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
+  </Svg>
+));
+
+/**
+ * Show on Chart row icon: Real exchange volume histogram anchored on a clean baseline.
+ */
+export const TvRealVolumesIcon = React.memo(({ color, size = 18 }: ChartPreferenceIconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Rect x="4.5" y="12.2" width="2.8" height="6.3" rx="0.8" stroke={color} strokeWidth="1.65" />
+    <Rect x="9.1" y="7.5" width="2.8" height="11" rx="0.8" fill={color} />
+    <Rect x="13.7" y="10.2" width="2.8" height="8.3" rx="0.8" stroke={color} strokeWidth="1.65" />
+    <Rect x="18.2" y="5.5" width="2.4" height="13" rx="0.8" fill={color} />
+    <Line x1="3.5" y1="19.5" x2="21" y2="19.5" stroke={color} strokeWidth="1.65" strokeLinecap="round" />
+  </Svg>
+));
+
+/**
+ * Show on Chart row icon: Trade levels (dashed TP / solid entry / dashed SL price levels).
+ */
+export const TvTradeLevelsIcon = React.memo(({ color, size = 18 }: ChartPreferenceIconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Line x1="4" y1="6.5" x2="15.5" y2="6.5" stroke={color} strokeWidth="1.75" strokeDasharray="2.4 2.2" strokeLinecap="round" />
+    <Rect x="16.5" y="5" width="3.8" height="3" rx="0.8" fill={color} />
+    <Line x1="4" y1="12" x2="15.5" y2="12" stroke={color} strokeWidth="1.95" strokeLinecap="round" />
+    <Rect x="16.5" y="10.5" width="3.8" height="3" rx="0.8" stroke={color} strokeWidth="1.5" />
+    <Line x1="4" y1="17.5" x2="15.5" y2="17.5" stroke={color} strokeWidth="1.75" strokeDasharray="2.4 2.2" strokeLinecap="round" />
+    <Rect x="16.5" y="16" width="3.8" height="3" rx="0.8" fill={color} />
+  </Svg>
+));
+
+/**
+ * Show on Chart row icon: Trade history entry/exit markers linked by a dashed connector.
+ */
+export const TvTradeHistoryIcon = React.memo(({ color, size = 18 }: ChartPreferenceIconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    {/* Entry arrow */}
+    <Polyline points="4.5 16.5 7 14 9.5 16.5" stroke={color} strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" />
+    <Line x1="7" y1="14.5" x2="7" y2="19.5" stroke={color} strokeWidth="1.85" strokeLinecap="round" />
+    {/* Dotted trade connector */}
+    <Line x1="9.5" y1="14.5" x2="14.5" y2="9.5" stroke={color} strokeWidth="1.7" strokeDasharray="2.1 2.2" strokeLinecap="round" />
+    {/* Exit arrow */}
+    <Polyline points="14.5 7.5 17 10 19.5 7.5" stroke={color} strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" />
+    <Line x1="17" y1="4.5" x2="17" y2="9.5" stroke={color} strokeWidth="1.85" strokeLinecap="round" />
   </Svg>
 ));

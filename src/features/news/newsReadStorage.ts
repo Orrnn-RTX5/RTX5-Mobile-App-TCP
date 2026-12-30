@@ -37,14 +37,8 @@ function getDefaultStorageAdapter(): NewsStorageAdapter {
   return cachedDefaultStorage;
 }
 
-let testStorageOverride: NewsStorageAdapter | null = null;
-
-export function __setNewsReadStorageForTests(storage: NewsStorageAdapter | null): void {
-  testStorageOverride = storage;
-}
-
 function resolveStorage(explicit?: NewsStorageAdapter): NewsStorageAdapter {
-  return explicit ?? testStorageOverride ?? getDefaultStorageAdapter();
+  return explicit ?? getDefaultStorageAdapter();
 }
 
 export function sanitizeReadIdsList(raw: unknown): string[] {

@@ -137,11 +137,6 @@ export const isVenueBrokerConfirmationBackendLocked = (
   capabilities: TradeBackendCapabilities = getActiveTradeBackendCapabilities(),
 ): boolean => !capabilities.sltp.venueBrokerConfirmation;
 
-/** @deprecated Venue confirmation is independent from RTX5 persistence. */
-export const isBrokerConfirmedModifyBackendLocked = (
-  capabilities: TradeBackendCapabilities = getActiveTradeBackendCapabilities(),
-): boolean => isVenueBrokerConfirmationBackendLocked(capabilities);
-
 export const isRevisionedModifyBackendLocked = (
   capabilities: TradeBackendCapabilities = getActiveTradeBackendCapabilities(),
 ): boolean => !capabilities.sltp.revisionIdempotencySafety;
@@ -153,7 +148,3 @@ export const getActiveSltpUnavailableMessage = (): string =>
 
 /** @deprecated Prefer SLTP_UNAVAILABLE_TITLE. */
 export const SLTP_COMING_SOON_TITLE = SLTP_UNAVAILABLE_TITLE;
-
-/** @deprecated Prefer getActiveSltpUnavailableMessage(). */
-export const SLTP_COMING_SOON_MESSAGE =
-  getSltpUnavailableMessage(null);

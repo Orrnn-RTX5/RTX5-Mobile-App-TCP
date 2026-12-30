@@ -71,7 +71,7 @@
 import { allowLocalChartNavigation, parseChartBridgeMessage } from '../chartWebViewBoundary';
 import { VALUE_BASED_PRICE_WEBVIEW_JS } from '../../../utils/backendPrice';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, View } from 'react-native';
+import { AppState, Platform, View } from 'react-native';
 import { WebView, type WebViewProps } from 'react-native-webview';
 import { useLiveCandles } from '../../../domain/candles/hooks/useLiveCandles';
 import { isStructurallyValidCandle } from '../../../domain/candles/core/candles';
@@ -87,7 +87,6 @@ import { isIosScrollPaused, subscribeIosScrollPause } from '../../../utils/iosSc
 import { hasLiveQuoteFeedData, useMarketData } from '../../../query/websocket';
 import { getDevRefreshKey, hashDevRefreshSource } from '../../../dev/devRefreshKey';
 import {
-  buildVolumeDatum,
   LIVE_CHART_PREVIEW_TIME_SCALE_RIGHT_OFFSET,
   mapPreviewCandles,
   sanitizePreviewCandles,
@@ -161,6 +160,8 @@ const IOS_ONLY_PREVIEW_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
         incognito: true,
         automaticallyAdjustContentInsets: false,
         contentInsetAdjustmentBehavior: 'never',
+        hideKeyboardAccessoryView: true,
+        keyboardDisplayRequiresUserAction: true,
       }
     : undefined;
 
@@ -236,6 +237,11 @@ function buildPreviewHtml(includeDrawingTools: boolean): string {
 
         function flushPreviewFrame() {
           frameId = 0;
+          if (typeof document !== 'undefined' && document.hidden) {
+            pendingKeys.length = 0;
+            pendingTasks = Object.create(null);
+            return;
+          }
           var count = pendingKeys.length;
           if (count === 0) return;
           activeFns.length = 0;
@@ -256,6 +262,7 @@ function buildPreviewHtml(includeDrawingTools: boolean): string {
 
         window.__rtx5SchedulePreviewFrame = function(taskKey, fn) {
           if (!taskKey || typeof fn !== 'function') return;
+          if (typeof document !== 'undefined' && document.hidden) return;
           if (pendingTasks[taskKey] === undefined) {
             pendingKeys.push(taskKey);
           }
@@ -268,6 +275,15 @@ function buildPreviewHtml(includeDrawingTools: boolean): string {
         window.__rtx5CancelPreviewFrame = function(taskKey) {
           if (!taskKey) return;
           pendingTasks[taskKey] = undefined;
+        };
+
+        window.__rtx5CancelAllPreviewFrames = function() {
+          if (frameId && typeof cancelAnimationFrame === 'function') {
+            try { cancelAnimationFrame(frameId); } catch (_cafErr) {}
+          }
+          frameId = 0;
+          pendingKeys.length = 0;
+          pendingTasks = Object.create(null);
         };
       })();
 
@@ -372,7 +388,13 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
         return { rawWidth: rawWidth, rawHeight: rawHeight };
       }
 
+      var _pendingPreviewResizeOnResume = false;
+
       function resizeChartToHost(preferredWidth, preferredHeight) {
+        if (typeof document !== 'undefined' && document.hidden) {
+          _pendingPreviewResizeOnResume = true;
+          return;
+        }
         var dims = resolvePreviewHostDimensions(preferredWidth, preferredHeight);
         if (!chart || !chartHost) return;
         if (
@@ -555,18 +577,17 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           if (typeof resetPaneTapPairing === 'function') {
             resetPaneTapPairing();
           }
-          if (Array.isArray(window._lastChartData) && window._lastChartData.length > 600) {
-            window._lastChartData.splice(0, window._lastChartData.length - 600);
-            if (typeof series !== 'undefined' && series && typeof series.setData === 'function') {
-              try { series.setData(window._lastChartData); } catch (_trimSeriesErr) {}
-            }
-            if (typeof setVolumeSeriesData === 'function') {
-              try { setVolumeSeriesData(window._lastChartData); } catch (_trimVolErr) {}
-            }
-          }
           var previewDocumentHidden = typeof document !== 'undefined' && !!document.hidden;
+          if (previewDocumentHidden) {
+            // While document.hidden is true (MainActivity.onStop / HardwareRenderer.setStopped),
+            // do not call chart.resize(1,1) or series.setData, which enqueue Chromium DrawGL
+            // texture work onto RenderThread during RenderProxy::setStopped (RTX5-MOBILE-3V).
+            if (typeof window.__rtx5CancelAllPreviewFrames === 'function') {
+              window.__rtx5CancelAllPreviewFrames();
+            }
+            return;
+          }
           if (
-            previewDocumentHidden &&
             typeof chart !== 'undefined' &&
             chart &&
             !(typeof _previewCollapsedForHiddenAndroid !== 'undefined' && _previewCollapsedForHiddenAndroid)
@@ -597,6 +618,15 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
             lastAppliedPreviewChartWidth = 1;
             lastAppliedPreviewChartHeight = 1;
             lastAppliedPreviewChartDpr = (typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number' && isFinite(window.devicePixelRatio)) ? window.devicePixelRatio : 1;
+          }
+          if (Array.isArray(window._lastChartData) && window._lastChartData.length > 600) {
+            window._lastChartData.splice(0, window._lastChartData.length - 600);
+            if (typeof series !== 'undefined' && series && typeof series.setData === 'function') {
+              try { series.setData(window._lastChartData); } catch (_trimSeriesErr) {}
+            }
+            if (typeof setVolumeSeriesData === 'function') {
+              try { setVolumeSeriesData(window._lastChartData); } catch (_trimVolErr) {}
+            }
           }
         } catch (_trimErr) {}
       };
@@ -676,8 +706,16 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
       document.addEventListener('visibilitychange', function() {
         if (document.hidden && typeof window.trimPreviewMemoryForBackground === 'function') {
           window.trimPreviewMemoryForBackground();
-        } else if (!document.hidden && typeof window.restoreHiddenAndroidPreviewCanvas === 'function') {
-          window.restoreHiddenAndroidPreviewCanvas();
+        } else if (!document.hidden) {
+          if (typeof window.restoreHiddenAndroidPreviewCanvas === 'function') {
+            window.restoreHiddenAndroidPreviewCanvas();
+          }
+          if (_pendingPreviewResizeOnResume) {
+            _pendingPreviewResizeOnResume = false;
+            if (typeof resizeChartToHost === 'function') {
+              resizeChartToHost();
+            }
+          }
         }
       });
       window.addEventListener('pagehide', function() {
@@ -784,6 +822,44 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
         } catch (_error) {}
       }
 
+      function computePreviewCandleLuminance(color) {
+        if (typeof color !== 'string') return null;
+        var s = color.trim().toLowerCase();
+        if (s === 'white') return 1;
+        if (s === 'black') return 0;
+        var hex = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+        if (hex) {
+          var v = hex[1];
+          var r = v.length === 3 ? parseInt(v[0] + v[0], 16) : parseInt(v.slice(0, 2), 16);
+          var g = v.length === 3 ? parseInt(v[1] + v[1], 16) : parseInt(v.slice(2, 4), 16);
+          var b = v.length === 3 ? parseInt(v[2] + v[2], 16) : parseInt(v.slice(4, 6), 16);
+          var a = v.length === 8 ? parseInt(v.slice(6, 8), 16) / 255 : 1;
+          return a <= 0 ? null : (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        }
+        var rgb = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/);
+        if (rgb) {
+          var alpha = rgb[4] !== undefined ? Number(rgb[4]) : 1;
+          return alpha <= 0 ? null : (0.299 * Number(rgb[1]) + 0.587 * Number(rgb[2]) + 0.114 * Number(rgb[3])) / 255;
+        }
+        return null;
+      }
+
+      function resolvePreviewCandleStrokeColor(candleColor, bgColor) {
+        var cLum = computePreviewCandleLuminance(candleColor);
+        var bLum = computePreviewCandleLuminance(bgColor);
+        if (cLum === null || bLum === null) return candleColor;
+        if (Math.abs(cLum - bLum) < 0.14) {
+          return bLum < 0.5 ? '#94A3B8' : '#1E293B';
+        }
+        return candleColor;
+      }
+
+      function resolvePreviewNativeAxisLabelTextColor(bgColor) {
+        var lum = computePreviewCandleLuminance(bgColor);
+        if (lum === null) return '#FFFFFF';
+        return lum > 0.62 ? '#0F172A' : '#FFFFFF';
+      }
+
       function initChart(opts, chartType, data, displayDecimals, customColors, displaySettings, dataContextKey, dataGeneration, fullChartParity, autoScaleEnabled, verticalScrollingLocked, showVolumePane, drawings, drawingsHidden, showObjectDescriptions) {
         try {
           if (!acceptPreviewDataContext(dataContextKey, dataGeneration)) return;
@@ -856,6 +932,8 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           var showLastValueLabel = !hasCustomQuoteLine;
           var cUp = window._customColors.candlesUptrend || '#2962FF';
           var cDown = window._customColors.candlesDowntrend || '#EF5350';
+          var cUpStroke = resolvePreviewCandleStrokeColor(cUp, window._previewBackgroundColor);
+          var cDownStroke = resolvePreviewCandleStrokeColor(cDown, window._previewBackgroundColor);
           var hollowBody = window._customColors.hollowBody || 'transparent';
           var bUp = window._customColors.barsUptrend || '#2962FF';
           var bDown = window._customColors.barsDowntrend || '#EF5350';
@@ -952,10 +1030,10 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
               bearishCandleOpacity: ${CHART_BEARISH_CANDLE_RENDER_OPACITY},
               bodyUpColor: chartType === 'hollow' ? hollowBody : cUp,
               bodyDownColor: chartType === 'hollow' ? hollowBody : cDown,
-              borderUpColor: cUp,
-              borderDownColor: cDown,
-              wickUpColor: cUp,
-              wickDownColor: cDown,
+              borderUpColor: cUpStroke,
+              borderDownColor: cDownStroke,
+              wickUpColor: cUpStroke,
+              wickDownColor: cDownStroke,
               borderVisible: true,
               wickVisible: chartType !== 'renko',
               color: cUp,
@@ -1172,8 +1250,11 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           if (!chart || !series) return;
           window._customColors = customColors || {};
           var chartType = window._chartType;
+          var nextPreviewBg = (opts && opts.layout && opts.layout.background && opts.layout.background.color) || window._previewBackgroundColor || '#121212';
           var cUp = window._customColors.candlesUptrend || '#2962FF';
           var cDown = window._customColors.candlesDowntrend || '#EF5350';
+          var cUpStroke = resolvePreviewCandleStrokeColor(cUp, nextPreviewBg);
+          var cDownStroke = resolvePreviewCandleStrokeColor(cDown, nextPreviewBg);
           var hollowBody = window._customColors.hollowBody || 'transparent';
           var bUp = window._customColors.barsUptrend || '#2962FF';
           var bDown = window._customColors.barsDowntrend || '#EF5350';
@@ -1198,10 +1279,10 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
               bearishCandleOpacity: ${CHART_BEARISH_CANDLE_RENDER_OPACITY},
               bodyUpColor: chartType === 'hollow' ? hollowBody : cUp,
               bodyDownColor: chartType === 'hollow' ? hollowBody : cDown,
-              borderUpColor: cUp,
-              borderDownColor: cDown,
-              wickUpColor: cUp,
-              wickDownColor: cDown,
+              borderUpColor: cUpStroke,
+              borderDownColor: cDownStroke,
+              wickUpColor: cUpStroke,
+              wickDownColor: cDownStroke,
               wickVisible: chartType !== 'renko',
               color: cUp
             });
@@ -1306,6 +1387,8 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
                     lineWidth: nextLineWidth,
                     lineStyle: nextLineStyle,
                     axisLabelVisible: nextAxisLabelVisible,
+                    axisLabelColor: updateLine.color,
+                    axisLabelTextColor: resolvePreviewNativeAxisLabelTextColor(updateLine.color),
                     title: nextTitle,
                   });
                   entry.price = updateLine.price;
@@ -1341,6 +1424,8 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
                   lineWidth: lineWidth,
                   lineStyle: lineStyle,
                   axisLabelVisible: axisLabelVisible,
+                  axisLabelColor: line.color,
+                  axisLabelTextColor: resolvePreviewNativeAxisLabelTextColor(line.color),
                   title: title,
                 });
                 priceLinesArr.push(priceLine);
@@ -1783,7 +1868,36 @@ function LiveChartPreviewNativeImpl({
   // On iOS WKWebView loaded via `source={{ html, baseUrl: 'about:blank' }}`, calling `reload()`
   // reloads an empty `about:blank` forever; remounting cleanly re-injects the inline HTML.
   const [webViewGeneration, setWebViewGeneration] = useState(0);
+  const [remountingAndroidPreview, setRemountingAndroidPreview] = useState(false);
+  const androidPreviewRemountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingProcessRecoveryRef = useRef(false);
+
+  const scheduleAndroidStaggeredPreviewRemount = useCallback(() => {
+    if (androidPreviewRemountTimerRef.current !== null) {
+      clearTimeout(androidPreviewRemountTimerRef.current);
+      androidPreviewRemountTimerRef.current = null;
+    }
+    try { webViewRef.current?.stopLoading?.(); } catch {}
+    setRemountingAndroidPreview(true);
+    androidPreviewRemountTimerRef.current = setTimeout(() => {
+      androidPreviewRemountTimerRef.current = null;
+      // Never instantiate a brand-new Android RNCWebView while backgrounded/paused
+      // (AwContents AutofillManager Binder sync -> Background ANR, RTX5-MOBILE-3S).
+      if (AppState.currentState !== 'active') {
+        pendingProcessRecoveryRef.current = true;
+        return;
+      }
+      setWebViewGeneration((generation) => generation + 1);
+      setRemountingAndroidPreview(false);
+    }, 120);
+  }, []);
+
+  useEffect(() => () => {
+    if (androidPreviewRemountTimerRef.current !== null) {
+      clearTimeout(androidPreviewRemountTimerRef.current);
+      androidPreviewRemountTimerRef.current = null;
+    }
+  }, []);
   // Skip parsing/JIT-compiling the ~303 KB drawing tools bundle at WebView boot.
   // Always boot the lightweight preview HTML and lazy-inject ENHANCED_DRAWING_TOOLS_JS
   // via injectJavaScript ONCE per webViewGeneration when drawings are actually present,
@@ -1832,6 +1946,35 @@ function LiveChartPreviewNativeImpl({
 
   // Pause all subscriptions, timers, and WebView injections while the app is backgrounded.
   const appForeground = useAppForeground();
+  // Defer first Android RNCWebView instantiation while backgrounded/paused so AwContents
+  // AutofillManager Binder lookup cannot cause a Background ANR (`RTX5-MOBILE-3S` / `4D`). Once
+  // mounted, stay latched so backgrounding never unmounts an existing Android WebView.
+  const [androidImmediatePreviewActive, setAndroidImmediatePreviewActive] = useState(
+    () => Platform.OS !== 'android' || AppState.currentState === 'active',
+  );
+  const androidInitialPreviewMountedRef = useRef(false);
+  useEffect(() => {
+    if (Platform.OS !== 'android' || androidInitialPreviewMountedRef.current) {
+      return undefined;
+    }
+    const syncActive = (nextState: string) => {
+      setAndroidImmediatePreviewActive(nextState === 'active');
+    };
+    syncActive(AppState.currentState);
+    const sub = AppState.addEventListener('change', syncActive);
+    return () => sub.remove();
+  }, [androidImmediatePreviewActive]);
+  const deferAndroidInitialPreviewMount =
+    Platform.OS === 'android'
+    && !androidInitialPreviewMountedRef.current
+    && (!androidImmediatePreviewActive || (!appForeground || AppState.currentState !== 'active'));
+  if (
+    Platform.OS === 'android'
+    && !remountingAndroidPreview
+    && !deferAndroidInitialPreviewMount
+  ) {
+    androidInitialPreviewMountedRef.current = true;
+  }
   const conserveDeviceMemory = React.useSyncExternalStore(
     subscribeDeviceMemoryConservation,
     shouldConserveDeviceMemory,
@@ -2432,7 +2575,7 @@ function LiveChartPreviewNativeImpl({
   }, [clearPendingPaneSingleTap]);
 
   const ensureDrawingToolsInjected = useCallback(() => {
-    if (!webViewRef.current) return false;
+    if (!webViewRef.current || AppState.currentState !== 'active') return false;
     if (drawingToolsInjectedForGenRef.current === webViewGeneration) {
       return true;
     }
@@ -2446,7 +2589,8 @@ function LiveChartPreviewNativeImpl({
 
   // The WebView's browser process died (the system can kill it to free memory): reset and remount
   // the WebView cleanly (deferred until foreground/active so background memory pressure never
-  // triggers a remount loop, and avoiding `reload()` which reloads empty `about:blank` on iOS).
+  // triggers a remount loop, staggered on Android so old and new WebViews never collide in one
+  // Fabric commit, and avoiding `reload()` which reloads empty `about:blank` on iOS).
   const recoverWebViewProcess = useCallback(() => {
     resetWebViewBridgeState();
     if (!runtimeActiveRef.current) {
@@ -2454,9 +2598,13 @@ function LiveChartPreviewNativeImpl({
       return;
     }
     pendingProcessRecoveryRef.current = false;
+    if (Platform.OS === 'android') {
+      scheduleAndroidStaggeredPreviewRemount();
+      return;
+    }
     try { webViewRef.current?.stopLoading?.(); } catch {}
     setWebViewGeneration((generation) => generation + 1);
-  }, [resetWebViewBridgeState]);
+  }, [resetWebViewBridgeState, scheduleAndroidStaggeredPreviewRemount]);
 
   useEffect(() => {
     if (!webViewReady || !appForeground || !conserveDeviceMemory) {
@@ -2488,8 +2636,12 @@ function LiveChartPreviewNativeImpl({
     }
     if (!pendingProcessRecoveryRef.current) return;
     pendingProcessRecoveryRef.current = false;
+    if (Platform.OS === 'android') {
+      scheduleAndroidStaggeredPreviewRemount();
+      return;
+    }
     setWebViewGeneration((generation) => generation + 1);
-  }, [appForeground, runtimeActive]);
+  }, [appForeground, runtimeActive, scheduleAndroidStaggeredPreviewRemount]);
 
   // A tap arrived: wait a short time; if no double tap comes, report it as a single tap.
   const schedulePaneSingleTap = useCallback((gesture: ChartWindowPaneGesture) => {
@@ -2872,6 +3024,9 @@ function LiveChartPreviewNativeImpl({
         });
       }
 
+      if (!webViewRef.current || AppState.currentState !== 'active') {
+        return;
+      }
       lastIosPriceLineInjectAtRef.current = Date.now();
 
       // Send the countdown settings (timeframe, on/off, price, color, decimals) and the price lines.
@@ -2966,7 +3121,7 @@ function LiveChartPreviewNativeImpl({
       return;
     }
     hostViewportSizeRef.current = { width: nextWidth, height: nextHeight };
-    if (!webViewReady || !runtimeActive || !webViewRef.current) return;
+    if (!webViewReady || !runtimeActive || !webViewRef.current || AppState.currentState !== 'active') return;
     lastInjectedViewportSizeRef.current = { width: nextWidth, height: nextHeight };
     webViewRef.current.injectJavaScript(
       `if (typeof window.resizePreviewViewport === 'function') { window.resizePreviewViewport(${nextWidth}, ${nextHeight}); } true;`,
@@ -2975,7 +3130,7 @@ function LiveChartPreviewNativeImpl({
 
   useEffect(() => {
     const measured = hostViewportSizeRef.current;
-    if (!measured || !webViewReady || !runtimeActive || !webViewRef.current) return;
+    if (!measured || !webViewReady || !runtimeActive || !webViewRef.current || AppState.currentState !== 'active') return;
     const prevInjected = lastInjectedViewportSizeRef.current;
     if (
       prevInjected !== null &&
@@ -2999,6 +3154,7 @@ function LiveChartPreviewNativeImpl({
       }}
     >
       {/* The WebView that shows the chart page. Fragment key remounts cleanly only after OS process termination. */}
+      {!remountingAndroidPreview && !deferAndroidInitialPreviewMount ? (
       <React.Fragment key={webViewGeneration}>
       <WebView
 
@@ -3107,6 +3263,7 @@ function LiveChartPreviewNativeImpl({
         textZoom={Platform.OS === 'android' ? 100 : undefined}
       />
       </React.Fragment>
+      ) : null}
     </View>
   );
 }

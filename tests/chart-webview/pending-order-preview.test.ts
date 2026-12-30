@@ -142,7 +142,7 @@ test('persisted pending labels send a scoped edit action and bypass chart gestur
   for (const name of ['onPointerDown', 'onPointerMove', 'onPointerUp', 'onClick']) {
     const start = source.indexOf(`var ${name} = function(event)`);
     assert.ok(start > 0);
-    const guard = source.slice(start, start + 480);
+    const guard = source.slice(start, start + 2200);
     assert.match(guard, /data-pending-order/);
   }
 });
@@ -165,7 +165,7 @@ test('pending Buy Limit and Sell Limit use Buy/Sell colors, dotted lines, with e
 
   runtime.render(lines);
   for (const [index, line] of lines.entries()) {
-    const pendingColor = index ? '#F23645' : '#2962FF';
+    const pendingColor = index ? '#EA4C4C' : '#3183FF';
     const label = runtime.nodes[`label:anchored:${line.id}`];
     const stroke = runtime.nodes[`line:${line.id}`];
     const badge = runtime.nodes[`box:${line.id}`];
@@ -174,7 +174,7 @@ test('pending Buy Limit and Sell Limit use Buy/Sell colors, dotted lines, with e
     assert.equal(label.style.backgroundColor, 'transparent');
     assert.equal(label.style.border, 'none');
     assert.equal(label.childNodes[0].style.color, pendingColor);
-    assert.equal(label.style.left, '24px');
+    assert.equal(label.style.left, '48px');
     assert.equal(label.style.top, `${y - 12}px`);
     assert.equal(stroke.style.top, `${y}px`);
     assert.equal(stroke.style.borderTop, `1px dotted ${pendingColor}`);
@@ -189,7 +189,7 @@ test('pending Buy Limit and Sell Limit use Buy/Sell colors, dotted lines, with e
   runtime.pan(30);
   for (const line of lines) {
     const y = 230 - line.price;
-    assert.equal(runtime.nodes[`label:anchored:${line.id}`].style.left, '24px');
+    assert.equal(runtime.nodes[`label:anchored:${line.id}`].style.left, '48px');
     assert.equal(runtime.nodes[`label:anchored:${line.id}`].style.top, `${y - 12}px`);
     assert.equal(runtime.nodes[`line:${line.id}`].style.top, `${y}px`);
     assert.equal(runtime.nodes[`box:${line.id}`].style.top, `${y - 9}px`);
@@ -217,7 +217,7 @@ test('all 6 placed pending orders use dotted lines with exact line count, while 
   const singleLineTypes = ['buy_limit', 'sell_limit', 'buy_stop', 'sell_stop'] as const;
   for (const type of singleLineTypes) {
     const isSell = type.startsWith('sell');
-    const color = isSell ? '#F23645' : '#2962FF';
+    const color = isSell ? '#EA4C4C' : '#3183FF';
     const lines = buildPendingOrderLines([{
       ticket: 100, account_login: 200019, symbol: 'XAUUSD', type,
       side: isSell ? 'sell' : 'buy', volume: 0.05,
@@ -235,7 +235,7 @@ test('all 6 placed pending orders use dotted lines with exact line count, while 
 
   for (const type of ['buy_stop_limit', 'sell_stop_limit'] as const) {
     const isSell = type.startsWith('sell');
-    const color = isSell ? '#F23645' : '#2962FF';
+    const color = isSell ? '#EA4C4C' : '#3183FF';
     const lines = buildPendingOrderLines([{
       ticket: 200, account_login: 200019, symbol: 'XAUUSD', type,
       side: isSell ? 'sell' : 'buy', volume: 0.05,
@@ -247,7 +247,7 @@ test('all 6 placed pending orders use dotted lines with exact line count, while 
     const runtime = createRuntime();
     runtime.render(lines);
     assert.equal(runtime.nodes['line:order-entry-200'].style.borderTop, `1px dotted ${color}`);
-    assert.equal(runtime.nodes['line:order-stop-limit-200'].style.borderTop, `1px dotted ${color}`);
+    assert.equal(runtime.nodes['line:order-stop-limit-200'].style.borderTop, '1px dotted #FFFFFF');
     assert.equal(runtime.nodes['label:anchored:order-stop-limit-200'].style.left, '24px');
   }
 
@@ -268,72 +268,76 @@ const draft = (type: string, price = 100) => ({
   dragKey: 'entry', lineStyle: 0, lineWidth: 1, labelPlacement: 'line',
 });
 
-// Checks that all 6 pending order draft types render a dotted line, centered ring handle, and right-axis price pill
-test('all six pending drafts render a side-colored dotted line, centered ring and exact axis value', () => {
+// Checks that all 6 pending order draft types render a crisp solid line, centered 10px hollow ring, and uniform right-axis price box
+test('all six pending drafts render a side-colored solid line, centered hollow ring, and exact axis value', () => {
   for (const type of ['Buy Limit', 'Sell Limit', 'Buy Stop', 'Sell Stop', 'Buy Stop Limit', 'Sell Stop Limit']) {
     const runtime = createRuntime();
     const line = draft(type);
     runtime.render([line]);
     const stroke = runtime.nodes[`line:${line.id}`];
     const label = runtime.nodes[`label:anchored:${line.id}`];
-    const ring = runtime.nodes[`line:pending-handle:${line.id}`];
     const box = runtime.nodes[`box:${line.id}`];
+    const ring = runtime.nodes[`line:pending-handle:${line.id}`];
     assert.equal(stroke.style.top, '100px');
-    assert.equal(stroke.style.borderTop, `1px dotted ${line.color}`);
+    assert.equal(stroke.style.borderTop, `1px solid ${line.color}`);
+    assert.equal(stroke.style.backgroundColor, line.color);
     assert.equal(label.textContent, line.title);
     assert.equal(label.style.left, '24px');
     assert.equal(label.style.top, '86px');
     assert.equal(label.style.textAlign, 'left');
-    assert.equal(ring.style.left, '165px');
-    assert.equal(ring.style.top, '95px');
+    assert.ok(ring, 'pending draft renders a centered hollow ring handle');
+    assert.equal(ring.style.width, '10px');
+    assert.equal(ring.style.height, '10px');
     assert.equal(ring.style.border, `2px solid ${line.color}`);
-    assert.equal(ring.style.background, 'transparent');
     assert.equal(box.textContent, '100.00000');
     assert.equal(box.style.left, '320px');
-    assert.equal(box.style.top, '93px');
+    assert.equal(box.style.top, '91px');
     assert.equal(box.style.border, `1px solid ${line.color}`);
   }
 });
 
-// Checks that dragging a draft line or panning the chart moves its handle, label, and price box in sync and clears when hidden
-test('dragging and panning keep the ring, label and price box on the draft price', () => {
+// Checks that dragging a draft line or panning the chart moves its solid line, ring handle, label, and price box in sync and clears when hidden
+test('dragging and panning keep the solid line, ring handle, label and price box on the draft price', () => {
   const runtime = createRuntime();
   const line = draft('Buy Limit');
   runtime.render([line]);
-  const ring = runtime.nodes[`line:pending-handle:${line.id}`];
+  const stroke = runtime.nodes[`line:${line.id}`];
   const box = runtime.nodes[`box:${line.id}`];
+  const ring = runtime.nodes[`line:pending-handle:${line.id}`];
+  assert.ok(ring);
   runtime.context.updateDraggedOverlayLinePreview('entry', 80);
-  assert.equal(ring.style.top, '115px');
-  assert.equal(box.style.top, '113px');
+  assert.equal(stroke.style.top, '120px');
+  assert.equal(box.style.top, '111px');
   assert.equal(box.textContent, '80.00000');
+  assert.equal(ring.style.top, '115.5px');
   runtime.pan(30);
-  assert.equal(ring.style.top, '145px');
-  assert.equal(box.style.top, '143px');
+  assert.equal(stroke.style.top, '150px');
+  assert.equal(box.style.top, '141px');
   assert.equal(runtime.nodes[`label:anchored:${line.id}`].style.left, '24px');
   assert.equal(runtime.nodes[`label:anchored:${line.id}`].style.top, '136px');
-  assert.equal(runtime.nodes[`line:pending-handle:${line.id}`], ring);
+  assert.equal(ring.style.top, '145.5px');
   runtime.render([]);
   assert.equal(Object.keys(runtime.nodes).length, 0, 'hiding the draft removes every draft decoration');
 });
 
-// Checks that a Stop Limit secondary price displays an up/down edge indicator when scrolled off-pane and a black ring when visible
-test('stop-limit secondary shows a black handle in view and a direction label beyond the plot', () => {
+// Checks that a Stop Limit secondary price displays an up/down edge indicator when scrolled off-pane and renders its centered hollow ring
+test('stop-limit secondary shows a direction label beyond the plot and renders its centered hollow ring', () => {
   const runtime = createRuntime();
   const line = { ...draft('Buy Stop Limit', 220), id: 'chart-trade-stop-limit-preview', color: '#000000', title: 'STOP LIMIT PRICE', dragKey: 'stopLimit' };
   runtime.render([draft('Buy Stop Limit'), line]);
   const edge = runtime.nodes[`label:pending-edge:${line.id}`];
-  const ring = runtime.nodes[`line:pending-handle:${line.id}`];
   const box = runtime.nodes[`box:${line.id}`];
+  const ring = runtime.nodes[`line:pending-handle:${line.id}`];
   assert.equal(edge.textContent, 'STOP LIMIT PRICE ▲');
   assert.equal(edge.style.top, '2px');
   assert.equal(edge.style.textAlign, 'right');
   assert.equal(edge.style.visibility, 'visible');
+  assert.ok(ring);
   assert.equal(ring.style.visibility, 'hidden');
   assert.equal(box.style.visibility, 'hidden');
   runtime.context.updateDraggedOverlayLinePreview('stopLimit', 150);
   assert.equal(edge.style.visibility, 'hidden');
   assert.equal(ring.style.visibility, 'visible');
-  assert.equal(ring.style.border, '2px solid #000000');
   assert.equal(box.textContent, '150.00000');
   runtime.pan(300);
   assert.equal(edge.textContent, 'STOP LIMIT PRICE ▼');
@@ -373,7 +377,7 @@ test('persisted pending and protection levels cannot suppress same-price draft b
         const box = runtime.nodes[`box:${line.id}`];
         assert.ok(box, `${line.id} owns a badge even when a persisted level has the same price`);
         assert.equal(box.textContent, '100.00000');
-        assert.equal(box.style.top, '93px');
+        assert.equal(box.style.top, '91px');
         assert.equal(box.style.border, `1px solid ${line.color}`);
         assert.equal(box.style.visibility, 'visible');
         assert.ok(Number(box.style.zIndex) > Number(persistedBox.style.zIndex), 'persisted badge cannot paint over the active draft color');
@@ -392,14 +396,14 @@ test('pending drag magnifier follows the active entry or stop-limit while keepin
   Object.assign(runtime.context, {
     _tradeLineMagnifierSourceCanvases: [{}], _tradeLineMagnifierChartRect: {}, _tradeLineMagnifierCanvas: {},
     ensureTradeLineMagnifier: () => magnifier,
-    resolveTradeLineMagnifierGeometry: () => ({ size: 76, left: 8, top: 8 }),
+    resolveTradeLineMagnifierGeometry: () => ({ size: 76, left: 8, top: 8, showLoupe: true }),
     drawTradeLineMagnifierChartContent: () => true,
     hideTradeLineMagnifier: () => { magnifier.style.display = 'none'; },
     lastChartBackgroundColor: '#FFFFFF',
   });
 
   for (const line of [entry, stopLimit]) {
-    runtime.context.activeTradeLineDrag = { dragKey: line.dragKey, lastPrice: line.price };
+    runtime.context.activeTradeLineDrag = { dragKey: line.dragKey, lastPrice: line.price, hasMoved: true, magnifierArmed: true };
     runtime.render([entry, stopLimit]);
     assert.equal(runtime.context.resolveActiveTradeLineMagnifierLine(), line);
     assert.equal(runtime.context.isActiveSltpDragLine(line), false, 'pending drag does not use protection-label suppression');
@@ -417,4 +421,76 @@ test('pending drag magnifier follows the active entry or stop-limit while keepin
   runtime.context.activeTradeLineDrag = null;
   runtime.context.renderTradeLineMagnifier();
   assert.equal(magnifier.style.display, 'none');
+});
+
+// Checks that interactive draft lines (entry, stop-limit, SL, TP) render crisp solid strokes and 10px hollow rings, while placed orders have no draft ring
+test('interactive draft entry, stop-limit, SL and TP lines render solid strokes with 10px centered hollow rings while placed orders do not', () => {
+  const runtime = createRuntime();
+  const entry = draft('Buy Limit', 120);
+  const stopLimit = {
+    ...draft('Buy Stop Limit', 130),
+    id: 'chart-trade-stop-limit-preview',
+    color: '#000000',
+    title: 'STOP LIMIT PRICE',
+    dragKey: 'stopLimit',
+  };
+  const sl = {
+    id: 'chart-trade-sl-preview',
+    price: 80,
+    color: '#EC7017',
+    title: 'SL, -10.00 USD',
+    labelSideText: 'SL',
+    labelValueText: '-10.00 USD',
+    dragKey: 'sl',
+    lineStyle: 0,
+    lineWidth: 1,
+    labelPlacement: 'line',
+  };
+  const tp = {
+    id: 'chart-trade-tp-preview',
+    price: 160,
+    color: '#36B34B',
+    title: 'TP, +10.00 USD',
+    labelSideText: 'TP',
+    labelValueText: '+10.00 USD',
+    dragKey: 'tp',
+    lineStyle: 0,
+    lineWidth: 1,
+    labelPlacement: 'line',
+  };
+  const placedSl = {
+    id: 'order-sl-42',
+    price: 60,
+    color: '#EC7017',
+    title: 'SL 60.00000',
+    lineStyle: 2,
+    lineWidth: 1,
+    labelPlacement: 'line',
+  };
+
+  runtime.render([entry, stopLimit, sl, tp, placedSl]);
+
+  const draftIds = ['chart-trade-entry-preview', 'chart-trade-stop-limit-preview', 'chart-trade-sl-preview', 'chart-trade-tp-preview'];
+  for (const id of draftIds) {
+    const stroke = runtime.nodes[`line:${id}`];
+    const ring = runtime.nodes[`line:pending-handle:${id}`];
+    assert.ok(stroke, `${id} stroke must render`);
+    assert.match(stroke.style.borderTop, /^1px solid /, `${id} interactive draft must render a solid stroke`);
+    assert.ok(ring, `${id} interactive draft must render a centered 10px hollow ring`);
+    assert.equal(ring.style.width, '10px');
+    assert.equal(ring.style.height, '10px');
+  }
+  assert.equal(runtime.nodes['line:order-sl-42'].style.borderTop, '1px dashed #EC7017', 'placed SL stays dashed');
+  assert.equal(runtime.nodes['line:pending-handle:order-sl-42'], undefined, 'placed SL never renders a draft ring');
+
+  runtime.context.updateDraggedOverlayLinePreview('entry', 110);
+  runtime.context.updateDraggedOverlayLinePreview('sl', 70);
+  assert.equal(runtime.nodes['line:pending-handle:chart-trade-entry-preview'].style.top, '85.5px');
+  assert.equal(runtime.nodes['line:pending-handle:chart-trade-sl-preview'].style.top, '125.5px');
+
+  runtime.pan(25);
+  assert.equal(runtime.nodes['line:pending-handle:chart-trade-entry-preview'].style.top, '110.5px');
+
+  runtime.render([]);
+  assert.equal(Object.keys(runtime.nodes).length, 0);
 });

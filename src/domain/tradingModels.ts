@@ -112,6 +112,9 @@ export type PositionItem = {
   // Broker reconciliation metadata and local timestamps for optimistic updates.
   stateVersion?: string;
   priceTimeMsc?: number;
+  timeUpdate?: number;
+  /** Local device timestamp (ms) when the server last pushed `currentPrice`/`pnl` for last-arrival-wins handshake. */
+  snapshotReceivedAt?: number;
   updateKind?: string;
   pnl_available?: boolean;
   hasBackendProfit?: boolean;

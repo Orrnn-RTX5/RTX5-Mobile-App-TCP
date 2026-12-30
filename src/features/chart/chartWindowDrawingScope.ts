@@ -15,9 +15,8 @@
 // drawingPersistence.ts and the window list from chartWindowState.ts.
 // =============================================================================
 
-// Helpers: timeframe clean-up, the drawing record type, the "bucket" key per symbol, and the
+// Helpers: the drawing record type, the "bucket" key per symbol, and the
 // window type.
-import { normalizeTimeframe } from '../../domain/candles/core/candles';
 import {
   getChartDrawingBucketKey,
   type PersistedChartDrawing,
@@ -37,14 +36,16 @@ export const getChartWindowScopedDrawingId = (
 ): string => `${drawingId}${WINDOW_DRAWING_ID_SEPARATOR}${paneId}`;
 
 /**
- * Tells if a drawing should show on a chart with the given symbol and timeframe. A drawing with no
- * saved symbol or no saved timeframe matches any value.
+ * Tells if a drawing should show on a chart with the given symbol. Drawings are shared
+ * across all 9 timeframes (M1, M5, M15, M30, H1, H4, D1, W1, MN) of the same symbol;
+ * a drawing with no saved symbol matches any symbol.
  */
 export const isChartDrawingForWindowContext = (
   drawing: PersistedChartDrawing,
   symbol: string,
   timeframe: string,
 ): boolean => {
+  void timeframe;
   // The drawing was saved for a different symbol (compared by the cleaned-up symbol key).
   if (
     drawing.symbol
@@ -53,10 +54,7 @@ export const isChartDrawingForWindowContext = (
     return false;
   }
 
-  // No timeframe saved means "all timeframes"; otherwise both timeframes are turned into the app's
-  // standard name first (so different spellings of the same timeframe match).
-  return !drawing.timeframe
-    || normalizeTimeframe(drawing.timeframe) === normalizeTimeframe(timeframe);
+  return true;
 };
 
 /**
@@ -210,19 +208,4 @@ export function clearChartWindowTargetDrawings(
     && (!drawing.chartWindowPaneId || drawing.chartWindowPaneId === pane.id)
     && isChartDrawingForWindowContext(drawing, pane.symbol, pane.timeframe)
   )));
-}
-
-/**
- * Drops drawings whose owner window no longer exists. Shared drawings are always kept.
- */
-export function removeChartWindowPaneDrawings(
-  current: readonly PersistedChartDrawing[],
-  panes: readonly ChartWindowPane[],
-): PersistedChartDrawing[] {
-  // Ids of the windows that still exist.
-  const paneIds = new Set(panes.map((pane) => pane.id));
-
-  return current.filter(
-    (drawing) => !drawing.chartWindowPaneId || paneIds.has(drawing.chartWindowPaneId),
-  );
 }

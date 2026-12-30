@@ -245,7 +245,18 @@ test('iOS and Android Sidebar, Settings, Order Ticket, and Quote Info routes use
     /const drawerSwipeGesture = useMemo\(\(\) => \{\s*return Gesture\.Pan\(\)\s*\.enabled\(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\)/,
   );
   assert.match(sidebarDrawer, /<GestureDetector gesture=\{drawerSwipeGesture\}>/);
-  assert.doesNotMatch(sidebarDrawer, /iosDrawerPanResponder|PanResponder\.create/);
+  // iOS (and Android >= 103) renders `SidebarDrawerReanimated` with RNGH UI-thread
+  // `Gesture.Pan()` — never `iosDrawerPanResponder` or `PanResponder.create` (which is
+  // isolated exclusively to `SidebarDrawerLegacyAndroid` for Android Build < 103).
+  const reanimatedSidebarSlice = sidebarDrawer.slice(
+    sidebarDrawer.indexOf('const SidebarDrawerReanimated = memo('),
+    sidebarDrawer.indexOf('const SidebarDrawerLegacyAndroid = memo('),
+  );
+  assert.doesNotMatch(reanimatedSidebarSlice, /iosDrawerPanResponder|PanResponder\.create/);
+  assert.match(
+    sidebarDrawer,
+    /Platform\.OS === 'android' && !isAndroidWorkletsTeardownSafe\(\)[\s\S]{0,160}<SidebarDrawerLazyLegacyAndroidGate/,
+  );
   assert.match(sidebarDrawer, /if \(isIosNativeTabsActive\(\) \|\| !hasFastTabVisualAppliers\(\)\)/);
   assert.match(sidebarHost, /const skipEagerInactiveMount = Platform\.OS === 'ios' \|\| Platform\.OS === 'android' \|\| conserveMemory;/);
   assert.match(sidebarHost, /<IosRetainedSlideLayer active=\{visualActive\} disableEntrySlide onSwipeBack=\{onIosSwipeBack\}>/);

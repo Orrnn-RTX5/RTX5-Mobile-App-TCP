@@ -58,18 +58,6 @@ const RANGE_LABELS: Record<Exclude<ChartTimeRange, 'custom'>, string> = {
   all: 'All Data',
 };
 
-// The timeframe that fits each range, so the screen holds a sensible number of candles. Auto, All
-// Data and Custom keep the current timeframe.
-const RANGE_TIMEFRAMES: Partial<Record<ChartTimeRange, string>> = {
-  '1d': 'M5',
-  '5d': 'H1',
-  '1m': 'H4',
-  '3m': 'D1',
-  '6m': 'D1',
-  ytd: 'D1',
-  '1y': 'W1',
-};
-
 // Seconds in one day.
 const DAY_SECONDS = 24 * 60 * 60;
 
@@ -82,13 +70,6 @@ export function getChartTimeRangeLabel(range: ChartTimeRange) {
   }
 
   return RANGE_LABELS[range];
-}
-
-/**
- * Returns the timeframe that fits a range, or nothing when the range keeps the current one.
- */
-export function getChartTimeframeForRange(range: ChartTimeRange) {
-  return RANGE_TIMEFRAMES[range];
 }
 
 // Drops candles with a broken time and returns the rest sorted from oldest to newest. It only

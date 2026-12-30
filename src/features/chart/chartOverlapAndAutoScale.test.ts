@@ -149,8 +149,9 @@ test('compiled CH_HTML clusters overlapping live trades with exact traded lot si
   assert.equal(microClusters[0]?.clusterSideText, 'BUY 0.0003 (×3)');
   assert.equal(microClusters[0]?.clusterValueText, '+0.60 USD');
 
-  // 2b. Mixed overlapping BUY + SELL trades keep the clean (×N) bracket format + live P/L,
-  //     and NEVER display "10 TRADES" on the trade price line.
+  // 2b. Mixed overlapping BUY + SELL trades at the same price stay in separate
+  //     side buckets with non-overlapping vertical label tops (`resolvedTop`),
+  //     keeping each side + lot clearly visible and NEVER displaying "TRADES".
   const mixedItems = Array.from({ length: 10 }, (_, i) => ({
     id: `open-${4000 + i}`,
     paneVisible: true,
@@ -162,10 +163,60 @@ test('compiled CH_HTML clusters overlapping live trades with exact traded lot si
   }));
   const mixedClusters = resolveClusters(mixedItems, mixedItems.map((item) => Math.round(item.y - 16)));
   assert.equal(mixedClusters[0]?.isCluster, true);
-  assert.equal(mixedClusters[0]?.clusterSideText, '0.10 (×10)');
+  assert.equal(mixedClusters[0]?.clusterSideText, 'BUY 0.05 (×5)');
+  assert.equal(mixedClusters[0]?.clusterValueText, '+10.00 USD');
+  assert.equal(mixedClusters[1]?.isCluster, true);
+  assert.equal(mixedClusters[1]?.clusterSideText, 'SELL 0.05 (×5)');
+  assert.equal(mixedClusters[1]?.clusterValueText, '-5.00 USD');
+  assert.ok(
+    Math.abs(Number(mixedClusters[1]?.resolvedTop) - Number(mixedClusters[0]?.resolvedTop)) >= 18,
+    'BUY and SELL clusters at the same price must receive non-overlapping vertical label tops',
+  );
   assert.doesNotMatch(String(mixedClusters[0]?.clusterSideText ?? ''), /TRADES/i);
-  assert.equal(mixedClusters[0]?.clusterValueText, '+5.00 USD');
   assert.doesNotMatch(CH_HTML, /TRADES\s*'\s*\+\s*lotLabel/);
+
+  // 2c. 50 overlapping same-lot BUY 0.01 trades + 1 different-lot BUY 0.50 trade at
+  //     the exact same price: the 50 same-lot trades cluster cleanly as BUY 0.50 (×50),
+  //     while the different-lot BUY 0.50 stays separate with a non-overlapping label top.
+  const hugeSameAndDiffLots = [
+    ...Array.from({ length: 50 }, (_, i) => ({
+      id: `open-${6000 + i}`,
+      paneVisible: true,
+      y: 220,
+      labelSideText: 'BUY 0.01',
+      positionSide: 'buy',
+      positionVolume: 0.01,
+      labelValueText: '+1.00 USD',
+    })),
+    {
+      id: 'open-6999',
+      paneVisible: true,
+      y: 220,
+      labelSideText: 'BUY 0.50',
+      positionSide: 'buy',
+      positionVolume: 0.5,
+      labelValueText: '+50.00 USD',
+    },
+  ];
+  const hugeClusters = resolveClusters(
+    hugeSameAndDiffLots,
+    hugeSameAndDiffLots.map((item) => Math.round(item.y - 16)),
+  );
+  assert.equal(hugeClusters[0]?.isCluster, true);
+  assert.equal(hugeClusters[0]?.clusterSideText, 'BUY 0.50 (×50)');
+  assert.equal(hugeClusters[0]?.clusterValueText, '+50.00 USD');
+  assert.equal(hugeClusters[0]?.occludedLabel, false);
+  for (let i = 1; i < 50; i += 1) {
+    assert.equal(hugeClusters[i]?.occludedLabel, true, `same-lot member ${i} must collapse into cluster`);
+    assert.equal(hugeClusters[i]?.occludedLine, true, `same-lot member ${i} must hide duplicate line`);
+  }
+  assert.equal(hugeClusters[50]?.isCluster, false, 'different lot size must NOT merge into 0.01 cluster');
+  assert.equal(hugeClusters[50]?.occludedLabel, false, 'different lot size label must stay visible');
+  assert.equal(hugeClusters[50]?.resolvedSideText, 'BUY 0.50');
+  assert.ok(
+    Number(hugeClusters[50]?.resolvedTop) - Number(hugeClusters[0]?.resolvedTop) >= 18,
+    'different lot size label must stack cleanly without overlapping the same-lot cluster label',
+  );
 
   // 3. Live tick P/L update updates the clustered leader sum dynamically (including commas & Unicode minus).
   sandbox._overlayPayload = {

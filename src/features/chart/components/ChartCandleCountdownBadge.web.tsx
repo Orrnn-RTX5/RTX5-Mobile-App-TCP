@@ -76,6 +76,58 @@ const BADGE_MIN_WIDTH = 56;
  * two text nodes, so the large ChartScreen React tree does not re-render every
  * second while the active candle is forming.
  */
+// Perceived luminance helper (0..1) so bright right-axis price badges
+// (White, Yellow, or bright custom colors) switch to crisp dark text instead of
+// disappearing as white-on-white.
+function computeWebBadgeLuminance(color: string | undefined): number | null {
+  if (typeof color !== 'string') return null;
+  const s = color.trim().toLowerCase();
+  if (s === 'white') return 1;
+  if (s === 'black') return 0;
+  const hex = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+  if (hex) {
+    const v = hex[1];
+    const r = v.length === 3 ? parseInt(v[0] + v[0], 16) : parseInt(v.slice(0, 2), 16);
+    const g = v.length === 3 ? parseInt(v[1] + v[1], 16) : parseInt(v.slice(2, 4), 16);
+    const b = v.length === 3 ? parseInt(v[2] + v[2], 16) : parseInt(v.slice(4, 6), 16);
+    const a = v.length === 8 ? parseInt(v.slice(6, 8), 16) / 255 : 1;
+    return a <= 0 ? null : (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  }
+  const rgb = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/);
+  if (rgb) {
+    const alpha = rgb[4] !== undefined ? Number(rgb[4]) : 1;
+    return alpha <= 0 ? null : (0.299 * Number(rgb[1]) + 0.587 * Number(rgb[2]) + 0.114 * Number(rgb[3])) / 255;
+  }
+  return null;
+}
+
+function resolveWebBadgeTextColor(bgColor: string | undefined): string {
+  const lum = computeWebBadgeLuminance(bgColor);
+  if (lum === null) return '#FFFFFF';
+  return lum > 0.62 ? '#0F172A' : '#FFFFFF';
+}
+
+function resolveWebBadgeBoxShadow(
+  role: 'live' | 'ask',
+  badgeColor: string | undefined,
+  chartBgColor: string | undefined,
+): string {
+  const parts: string[] = [];
+  if (role === 'live') {
+    parts.push(`0 -1px 0 ${chartBgColor || '#0D1117'}`);
+  }
+  const cLum = computeWebBadgeLuminance(badgeColor);
+  const bLum = computeWebBadgeLuminance(chartBgColor);
+  if (cLum !== null && bLum !== null && Math.abs(cLum - bLum) < 0.14) {
+    parts.push(
+      bLum < 0.5
+        ? 'inset 0 0 0 1px rgba(148,163,184,0.48)'
+        : 'inset 0 0 0 1px rgba(15,23,42,0.28)',
+    );
+  }
+  return parts.length > 0 ? parts.join(', ') : 'none';
+}
+
 export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdownBadge({
   active = true,
   askColor = '#EF5350',
@@ -276,7 +328,8 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
           badge.style.width = badgeWidthPx;
           badge.style.height = `${bidBadgeHeight}px`;
           badge.style.background = bidColor;
-          badge.style.boxShadow = `0 -1px 0 ${current.backgroundColor || '#0D1117'}`;
+          badge.style.color = resolveWebBadgeTextColor(bidColor);
+          badge.style.boxShadow = resolveWebBadgeBoxShadow('live', bidColor, current.backgroundColor || '#0D1117');
 
           priceNode.style.height = `${priceRowHeight}px`;
           priceNode.style.lineHeight = `${priceRowHeight}px`;
@@ -326,6 +379,8 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
           askBadge.style.width = badgeWidthPx;
           askBadge.style.height = `${PRICE_ROW_HEIGHT}px`;
           askBadge.style.background = resolvedAskColor;
+          askBadge.style.color = resolveWebBadgeTextColor(resolvedAskColor);
+          askBadge.style.boxShadow = resolveWebBadgeBoxShadow('ask', resolvedAskColor, current.backgroundColor || '#0D1117');
           askPriceNode.style.height = `${PRICE_ROW_HEIGHT}px`;
           askPriceNode.style.lineHeight = `${PRICE_ROW_HEIGHT}px`;
           askPriceNode.textContent = nextAskPrice.toFixed(safeDecimals);

@@ -49,9 +49,9 @@ type RecoveryOptions<Identity> = {
   // Optional timer canceller (defaults to `clearTimeout`).
   cancel?: (timer: ReturnType<typeof setTimeout>) => void;
 
-  // Optional delay before running `refresh(identity)` after sockets resume
+  // Optional delay (or dynamic resolver) before running `refresh(identity)` after sockets resume
   // so the first interactive foreground frame paints before HTTP fan-out.
-  refreshDelayMs?: number;
+  refreshDelayMs?: number | (() => number);
 };
 
 // Default stagger delay on native runtimes so frame-0 paint completes before 6-endpoint HTTP bootstrap.
@@ -71,8 +71,15 @@ export function createForegroundSessionRecovery<Identity>(options: RecoveryOptio
   const schedule = options.schedule ?? ((callback: () => void, delay: number) =>
     setTimeout(callback, delay) as ReturnType<typeof setTimeout>);
   const cancel = options.cancel ?? clearTimeout;
-  const refreshDelayMs = options.refreshDelayMs
-    ?? (options.schedule ? 0 : DEFAULT_FOREGROUND_REFRESH_STAGGER_MS);
+  const resolveRefreshDelayMs = (): number => {
+    if (typeof options.refreshDelayMs === 'function') {
+      const resolved = options.refreshDelayMs();
+      return typeof resolved === 'number' && Number.isFinite(resolved) && resolved >= 0
+        ? resolved
+        : DEFAULT_FOREGROUND_REFRESH_STAGGER_MS;
+    }
+    return options.refreshDelayMs ?? (options.schedule ? 0 : DEFAULT_FOREGROUND_REFRESH_STAGGER_MS);
+  };
 
   // Handle to any currently scheduled backoff retry timer.
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -182,7 +189,8 @@ export function createForegroundSessionRecovery<Identity>(options: RecoveryOptio
         });
       };
 
-      const shouldDeferRefresh = refreshDelayMs > 0 || typeof globalThis.requestAnimationFrame === 'function';
+      const effectiveRefreshDelayMs = resolveRefreshDelayMs();
+      const shouldDeferRefresh = effectiveRefreshDelayMs > 0 || typeof globalThis.requestAnimationFrame === 'function';
       if (!shouldDeferRefresh) {
         return runRefresh();
       }
@@ -190,14 +198,14 @@ export function createForegroundSessionRecovery<Identity>(options: RecoveryOptio
       clearScheduledRefresh();
       const armRefreshTimer = () => {
         if (!current()) return;
-        if (refreshDelayMs <= 0) {
+        if (effectiveRefreshDelayMs <= 0) {
           void runRefresh();
           return;
         }
         refreshTimer = schedule(() => {
           refreshTimer = undefined;
           void runRefresh();
-        }, refreshDelayMs);
+        }, effectiveRefreshDelayMs);
       };
 
       if (typeof globalThis.requestAnimationFrame === 'function') {

@@ -92,11 +92,6 @@ export function runSharedOtaFetch<T>(fetchFn: () => Promise<T>): Promise<T> {
   return sharedFetchPending as Promise<T>;
 }
 
-/** Returns true while a shared native OTA fetch is in flight. */
-export function isSharedOtaFetchInFlight(): boolean {
-  return sharedFetchPending !== null;
-}
-
 /** Returns true while a shared native OTA reload is in flight. */
 export function isSharedOtaReloadInFlight(): boolean {
   return sharedReloadPending !== null;

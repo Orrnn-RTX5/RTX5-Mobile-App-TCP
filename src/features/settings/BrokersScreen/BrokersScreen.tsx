@@ -62,7 +62,6 @@ import {
 import { useTheme } from '../../../ui/theme/useTheme';
 import type { ThemeColors } from '../../../ui/theme/glass';
 import { useIsDarkTheme } from '../../../state/themeMode';
-import { useUserPreferences } from '../../../state/userPreferences';
 import { useTranslation } from '../../../i18n/useTranslation';
 import {
   safeRouterBack,
@@ -86,8 +85,6 @@ import {
   scheduleBrokersLaunchCoverRemoval,
 } from '../brokersLaunchController';
 import {
-  scheduleBrokerDetailLaunchNavigation,
-  showBrokerDetailLaunch,
   toBrokerDetailLaunchSelection,
   type BrokerDetailLaunchSelection,
 } from '../brokerDetailLaunchController';
@@ -279,7 +276,6 @@ export function GuestBrokerPicker(props: GuestBrokerPickerProps) {
 // Shared implementation backing both BrokersScreen (full route) and GuestBrokerPicker (embedded picker).
 function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, selectionError }: Partial<GuestBrokerPickerProps> & { isScreenFocused: boolean }) {
   // Search box text, broken-logo tracking map, theme, safe-area insets, and navigation hooks.
-  const setBrokerConnection = useUserPreferences((state) => state.setBrokerConnection);
   const [search, setSearch] = useState('');
   const [logoFailed, setLogoFailed] = useState<Record<string, boolean>>({});
   const T = useTheme();
@@ -401,6 +397,20 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     return unique;
   }, [brokerRecords, isSearching, trimmedQuery]);
 
+  // Warm the broker-login StyleSheet on the very next frame after Brokers focuses
+  // so even an immediate quick tap (< 320ms) hits the StyleSheet cache in 0ms.
+  useEffect(() => {
+    if (!isScreenFocused) return undefined;
+    if (typeof requestAnimationFrame !== 'function') {
+      makeBrokerAccountStyles(T, isDark, insets.top);
+      return undefined;
+    }
+    const frameId = requestAnimationFrame(() => {
+      makeBrokerAccountStyles(T, isDark, insets.top);
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [T, insets.top, isDark, isScreenFocused]);
+
   // Silently warm `/health` cache and broker-login StyleSheet after the Brokers
   // screen finishes sliding in so tapping ">" hits both caches in 0ms instead of
   // waiting on a cold HTTPS round-trip or building StyleSheet on Frame 0.
@@ -489,6 +499,13 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     };
 
     if (!onSelectBroker) {
+      // Overlap finger-down with a deduplicated `/health` warm-up + StyleSheet cache warm
+      // so tapping a broker opens immediately on finger-up without waiting on a cold probe.
+      if (broker.serverUrl) {
+        void probeSelectedBrokerHealth(broker.serverUrl).catch(() => false);
+      }
+      makeBrokerAccountStyles(T, isDark, insets.top);
+
       // Fill the hidden Login copy with this broker while the finger is still
       // down. Nothing is shown and nothing is requested here: the tap reveals
       // the copy only after the selected server's health gate has passed.
@@ -796,6 +813,8 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
         <FlatList
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
+          contentInsetAdjustmentBehavior="never"
+          automaticallyAdjustContentInsets={false}
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
           initialNumToRender={7}
           maxToRenderPerBatch={6}

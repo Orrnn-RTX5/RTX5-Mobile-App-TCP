@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Animated,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -16,6 +17,7 @@ import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS } from 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import { triggerReplayHapticImpact, triggerReplayHapticSelection } from '../haptics';
+import { useReplayModalCardAnimation } from '../replayMotion';
 import { getReplayPalette } from '../replayTheme';
 import { useReplayStore } from '../useReplayStore';
 
@@ -153,7 +155,9 @@ export const ReplayDatePickerModal: React.FC = () => {
     [viewYear, viewMonth],
   );
 
-  if (!visible) return null;
+  const { mounted, backdropOpacity, contentAnimatedStyle } = useReplayModalCardAnimation(visible, 'card');
+
+  if (!mounted) return null;
 
   const surfaceBg = palette.sheetBg;
   const inputBg = palette.inputBg;
@@ -294,13 +298,17 @@ export const ReplayDatePickerModal: React.FC = () => {
   return (
     <Modal
       {...OVERLAY_MODAL_PROPS}
-      visible={visible}
+      visible
       transparent
-      animationType="fade"
+      animationType="none"
       onRequestClose={() => setDatePickerOpen(false)}
     >
-      <View style={styles.modalHost}>
-        <Pressable style={[styles.backdrop, { backgroundColor: palette.backdrop }]} onPress={() => setDatePickerOpen(false)} />
+      <View pointerEvents={visible ? 'auto' : 'none'} style={styles.modalHost}>
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.backdrop, { backgroundColor: palette.backdrop, opacity: backdropOpacity }]}
+        />
+        <Pressable style={styles.backdrop} onPress={() => setDatePickerOpen(false)} />
         <KeyboardAvoidingView
           behavior="padding"
           enabled
@@ -319,7 +327,10 @@ export const ReplayDatePickerModal: React.FC = () => {
               },
             ]}
           >
-            <View style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }]}>
+            <Animated.View
+              needsOffscreenAlphaCompositing={false}
+              style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }, contentAnimatedStyle]}
+            >
           <ScrollView
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="always"
@@ -542,7 +553,7 @@ export const ReplayDatePickerModal: React.FC = () => {
               </Pressable>
             </View>
           </ScrollView>
-            </View>
+            </Animated.View>
           </View>
         </KeyboardAvoidingView>
       </View>

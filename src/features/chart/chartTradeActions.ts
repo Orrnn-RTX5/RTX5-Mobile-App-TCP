@@ -104,6 +104,9 @@ export function buildChartMarketOrderPayload({
   comment,
   stopLossPrice,
   takeProfitPrice,
+  executionMode,
+  price,
+  deviation,
 
 // Types of the inputs listed above. Account login may be a number or text.
 }: {
@@ -114,13 +117,16 @@ export function buildChartMarketOrderPayload({
   comment?: string;
   stopLossPrice?: number | null;
   takeProfitPrice?: number | null;
+  executionMode?: PlaceOrderPayload['executionMode'];
+  price?: number;
+  deviation?: number;
 }): PlaceOrderPayload {
   // Check the side, and remove spaces around the comment.
   const action = getChartTradeAction(side);
   const trimmedComment = typeof comment === 'string' ? comment.trim() : '';
 
-  // Only add SL, TP and comment when they have a real value. A price of zero or less means "not
-  // set", so it is left out.
+  // Only add SL, TP, comment, and instant-execution reference fields when valid. A price of
+  // zero or less means "not set", so it is left out.
   return {
     account_login: accountLogin,
     symbol,
@@ -129,5 +135,8 @@ export function buildChartMarketOrderPayload({
     ...(typeof stopLossPrice === 'number' && stopLossPrice > 0 ? { price_sl: stopLossPrice } : {}),
     ...(typeof takeProfitPrice === 'number' && takeProfitPrice > 0 ? { price_tp: takeProfitPrice } : {}),
     ...(trimmedComment ? { comment: trimmedComment } : {}),
+    ...(executionMode ? { executionMode } : {}),
+    ...(typeof price === 'number' && Number.isFinite(price) && price > 0 ? { price } : {}),
+    ...(typeof deviation === 'number' && Number.isFinite(deviation) && deviation >= 0 ? { deviation } : {}),
   };
 }

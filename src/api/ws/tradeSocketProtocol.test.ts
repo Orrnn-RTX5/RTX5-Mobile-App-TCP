@@ -47,14 +47,15 @@ import {
 // The shared helper that reads account numbers from a metrics message.
 import { extractLiveAccountMetrics } from './accountSocket.helpers.ts';
 
-// RULE: one subscribe message for each channel kind (positions, metrics, orders),
+// RULE: one subscribe message for each channel kind (positions, metrics, orders, drawings),
 // never a deals channel, and no messages at all without a login.
-test('trade socket subscribes to positions, metrics and pending orders, one channel per message', () => {
-  // A number login gives three messages, in this order.
+test('trade socket subscribes to positions, metrics, pending orders, and drawings, one channel per message', () => {
+  // A number login gives four messages, in this order.
   assert.deepEqual(buildTradeSocketSubscriptionMessages(200074), [
     { action: 'subscribe', channel: 'positions.200074' },
     { action: 'subscribe', channel: 'metrics.200074' },
     { action: 'subscribe', channel: 'orders.200074' },
+    { action: 'subscribe', channel: 'drawings.200074' },
   ]);
 
   // A text login: no message is for the deals channel.

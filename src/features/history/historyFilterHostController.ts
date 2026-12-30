@@ -183,10 +183,3 @@ export function showHistoryFilterHost() {
 export function hideHistoryFilterHost(revision?: number) {
   return historyFilterHostController.hide(revision);
 }
-
-/**
- * True while the History Filter layer is open.
- */
-export function isHistoryFilterHostVisible() {
-  return historyFilterHostController.isVisible();
-}

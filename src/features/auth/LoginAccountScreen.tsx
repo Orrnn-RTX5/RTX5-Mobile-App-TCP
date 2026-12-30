@@ -22,7 +22,7 @@
 // =============================================================================
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Dimensions, Image, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated as RNAnimated, Dimensions, Easing as RNEasing, Image, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Reanimated, {
@@ -34,6 +34,7 @@ import Reanimated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
+import { isAndroidWorkletsTeardownSafe } from '../../utils/workletsTeardownSafety';
 import {
   CHOICE_SHEET_ANDROID_MODAL_SETTLE_MAX_MS,
   CHOICE_SHEET_CLOSE_BACKDROP_MS,
@@ -238,7 +239,232 @@ const FallbackBlinkingCaret = React.memo(function FallbackBlinkingCaret({ style 
  * window to settle to full-screen height before sliding up cleanly at constant
  * 1:1 height (zero floating-above-tab-bar frame and zero inset-collapse shrink).
  */
-function TradeAccountChoiceSheet({
+function TradeAccountChoiceSheet(props: TradeAccountChoiceSheetProps) {
+  if (Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe()) {
+    return <TradeAccountChoiceSheetLegacyAndroid {...props} />;
+  }
+  return <TradeAccountChoiceSheetReanimated {...props} />;
+}
+
+/**
+ * Worklet-free native-driver RN Animated choice sheet for legacy Android binaries
+ * (< 103 running `react-native-worklets@0.13.0`, `RTX5-MOBILE-3W`).
+ */
+function TradeAccountChoiceSheetLegacyAndroid({
+  T,
+  isDark,
+  t,
+  height,
+  insets,
+  visibleServerName,
+  busy,
+  onDemo,
+  onChooseLogin,
+  onBack,
+}: TradeAccountChoiceSheetProps) {
+  const choiceStyles = makeChoiceSheetStyles(T, isDark);
+  const stableInsets = resolveStableChoiceSheetInsets(insets, initialWindowMetrics?.insets);
+  const defaultEntryTranslateY = resolveChoiceSheetEntryTranslateY(0, height);
+  const cardInsetStyle = useMemo(() => ({
+    maxHeight: Math.max(220, height - stableInsets.top - 16),
+    paddingBottom: Math.max(stableInsets.bottom + 10, 18),
+    paddingLeft: stableInsets.left,
+    paddingRight: stableInsets.right,
+  }), [height, stableInsets.bottom, stableInsets.left, stableInsets.right, stableInsets.top]);
+
+  const backdropOpacity = useRef(new RNAnimated.Value(0)).current;
+  const sheetVisibility = useRef(new RNAnimated.Value(0)).current;
+  const sheetTranslateY = useRef(new RNAnimated.Value(defaultEntryTranslateY)).current;
+
+  const hasOpenedRef = useRef(false);
+  const isDismissingRef = useRef(false);
+  const reduceMotionRef = useRef(false);
+  const modalRootSettledRef = useRef(false);
+  const measuredSheetHeightRef = useRef(0);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeAnimRef = useRef<RNAnimated.CompositeAnimation | null>(null);
+
+  const startOpenAnimation = useCallback(() => {
+    if (hasOpenedRef.current || isDismissingRef.current) {
+      return;
+    }
+    hasOpenedRef.current = true;
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+    const entryY = resolveChoiceSheetEntryTranslateY(measuredSheetHeightRef.current, height, 12);
+    activeAnimRef.current?.stop();
+    sheetVisibility.setValue(1);
+    if (reduceMotionRef.current) {
+      backdropOpacity.setValue(1);
+      sheetTranslateY.setValue(0);
+      return;
+    }
+    backdropOpacity.setValue(0);
+    sheetTranslateY.setValue(entryY);
+    const anim = RNAnimated.parallel([
+      RNAnimated.timing(backdropOpacity, {
+        toValue: 1,
+        duration: CHOICE_SHEET_OPEN_BACKDROP_MS,
+        easing: RNEasing.out(RNEasing.cubic),
+        useNativeDriver: true,
+      }),
+      RNAnimated.timing(sheetTranslateY, {
+        toValue: 0,
+        duration: CHOICE_SHEET_OPEN_SLIDE_MS,
+        easing: RNEasing.out(RNEasing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+    activeAnimRef.current = anim;
+    anim.start();
+  }, [backdropOpacity, height, sheetTranslateY, sheetVisibility]);
+
+  useEffect(() => {
+    let active = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (active) reduceMotionRef.current = Boolean(enabled);
+      })
+      .catch(() => undefined);
+
+    settleTimerRef.current = setTimeout(() => {
+      settleTimerRef.current = null;
+      startOpenAnimation();
+    }, CHOICE_SHEET_ANDROID_MODAL_SETTLE_MAX_MS);
+
+    return () => {
+      active = false;
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+      if (dismissTimerRef.current) {
+        clearTimeout(dismissTimerRef.current);
+        dismissTimerRef.current = null;
+      }
+      activeAnimRef.current?.stop();
+      activeAnimRef.current = null;
+    };
+  }, [startOpenAnimation]);
+
+  const handleRootLayout = useCallback((event: LayoutChangeEvent) => {
+    if (hasOpenedRef.current) return;
+    if (
+      isChoiceSheetModalRootSettled(
+        Platform.OS,
+        event.nativeEvent.layout.height,
+        height,
+        Dimensions.get('screen').height,
+      )
+    ) {
+      modalRootSettledRef.current = true;
+      if (measuredSheetHeightRef.current > 0) {
+        startOpenAnimation();
+      }
+    }
+  }, [height, startOpenAnimation]);
+
+  const handleCardLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextHeight = event.nativeEvent.layout.height;
+    if (nextHeight > 0) measuredSheetHeightRef.current = nextHeight;
+    if (!hasOpenedRef.current && modalRootSettledRef.current && nextHeight > 0) {
+      startOpenAnimation();
+    }
+  }, [startOpenAnimation]);
+
+  const handleDismiss = useCallback(() => {
+    if (busy || isDismissingRef.current) return;
+    isDismissingRef.current = true;
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+    if (reduceMotionRef.current || !hasOpenedRef.current) {
+      onBack();
+      return;
+    }
+    const exitY = resolveChoiceSheetEntryTranslateY(measuredSheetHeightRef.current, height, 24);
+    activeAnimRef.current?.stop();
+    const anim = RNAnimated.parallel([
+      RNAnimated.timing(backdropOpacity, {
+        toValue: 0,
+        duration: CHOICE_SHEET_CLOSE_BACKDROP_MS,
+        easing: RNEasing.in(RNEasing.quad),
+        useNativeDriver: true,
+      }),
+      RNAnimated.timing(sheetTranslateY, {
+        toValue: exitY,
+        duration: CHOICE_SHEET_CLOSE_SLIDE_MS,
+        easing: RNEasing.in(RNEasing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+    activeAnimRef.current = anim;
+    anim.start();
+    dismissTimerRef.current = setTimeout(() => {
+      dismissTimerRef.current = null;
+      onBack();
+    }, CHOICE_SHEET_CLOSE_SLIDE_MS);
+  }, [backdropOpacity, busy, height, onBack, sheetTranslateY]);
+
+  return (
+    <View onLayout={handleRootLayout} style={choiceStyles.root}>
+      <RNAnimated.View
+        pointerEvents="none"
+        needsOffscreenAlphaCompositing={false}
+        style={[choiceStyles.backdrop, { opacity: backdropOpacity }]}
+      />
+      <Pressable
+        style={StyleSheet.absoluteFillObject}
+        onPress={handleDismiss}
+        accessibilityRole="button"
+        accessibilityLabel={t('Keep without login')}
+      />
+      <RNAnimated.View
+        onLayout={handleCardLayout}
+        needsOffscreenAlphaCompositing={false}
+        style={[
+          choiceStyles.card,
+          cardInsetStyle,
+          { opacity: sheetVisibility, transform: [{ translateY: sheetTranslateY }] },
+        ]}
+      >
+        <View style={choiceStyles.handle} />
+        <ScrollView
+          bounces={false}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="always"
+          canCancelContentTouches={false}
+        >
+          <View style={choiceStyles.header}>
+            <Text style={choiceStyles.title} numberOfLines={2}>{t('Trading Account Required')}</Text>
+            <Text style={choiceStyles.subtitle}>{t('Select how you want to continue with')} {visibleServerName}.</Text>
+          </View>
+          <View style={choiceStyles.actions}>
+            <Pressable activateOnPressIn accessibilityRole="button" disabled={busy} onPress={onDemo} style={({ pressed }) => [choiceStyles.rowBase, pressed && choiceStyles.rowPressed]}>
+              <View style={choiceStyles.rowDemoIcon}><Ionicons name="school-outline" size={20} color={T.trading.buy.primary} /></View>
+              <View style={choiceStyles.rowTextCol}><Text style={choiceStyles.rowTitle}>{t('Create Demo Account')}</Text><Text style={choiceStyles.rowSub} numberOfLines={1}>{t('Instant virtual funds for risk-free trading')}</Text></View>
+              <Ionicons name="chevron-forward" size={18} color={T.textSub} />
+            </Pressable>
+            <Pressable activateOnPressIn accessibilityRole="button" disabled={busy} onPress={onChooseLogin} style={({ pressed }) => [choiceStyles.rowBase, pressed && choiceStyles.rowPressed]}>
+              <View style={choiceStyles.rowLoginIcon}><Ionicons name="log-in-outline" size={20} color={T.text} /></View>
+              <View style={choiceStyles.rowTextCol}><Text style={choiceStyles.rowTitle}>{t('Login')}</Text><Text style={choiceStyles.rowSub} numberOfLines={1}>{t('Sign in to an existing trading account')}</Text></View>
+              <Ionicons name="chevron-forward" size={18} color={T.textSub} />
+            </Pressable>
+            <Pressable activateOnPressIn accessibilityRole="button" disabled={busy} onPress={handleDismiss} style={({ pressed }) => [choiceStyles.dismissRow, pressed && choiceStyles.rowPressed]}>
+              <Text style={choiceStyles.dismissText}>{t('Keep without login')}</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+      </RNAnimated.View>
+    </View>
+  );
+}
+
+function TradeAccountChoiceSheetReanimated({
   T,
   isDark,
   t,
@@ -1054,7 +1280,7 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
       {webAutofillStyle}
       <View style={styles.header}><Pressable activateOnPressIn activateOnTouchStart accessibilityRole="button" accessibilityLabel={t('Back')} style={styles.iconBtn} onPress={props.onBack} hitSlop={15}><Ionicons name="arrow-back" size={26} color={T.text} /></Pressable><Text accessibilityRole="header" style={styles.headerTitle} numberOfLines={1}>{props.brokerName}</Text></View>
       <KeyboardAvoidingView style={[styles.container, iosBrokerKeyboardBottomPadding > 0 ? { paddingBottom: iosBrokerKeyboardBottomPadding } : null]} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'padding'}>
-        <ScrollView ref={scroll} style={styles.scrollViewport} onLayout={handleScrollViewportLayout} onContentSizeChange={handleScrollContentSizeChange} onScroll={handleScroll} scrollEventThrottle={16} contentContainerStyle={[styles.scrollContent, iosKeyboardHeight > 0 ? { paddingBottom: 60 } : null]} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
+        <ScrollView ref={scroll} style={styles.scrollViewport} onLayout={handleScrollViewportLayout} onContentSizeChange={handleScrollContentSizeChange} onScroll={handleScroll} scrollEventThrottle={16} contentContainerStyle={[styles.scrollContent, iosKeyboardHeight > 0 ? { paddingBottom: 60 } : null]} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
           <View style={styles.brokerSummaryCard}><View style={styles.brokerSummaryTop}>
             <View style={[styles.brokerLogoMark, hasLogo && styles.brokerLogoHasImage]}>{hasLogo && brokerLogoSource ? <Image key={props.logoUrl} source={brokerLogoSource} style={styles.brokerLogoImage} resizeMode="contain" resizeMethod={Platform.OS === 'android' && !String(props.logoUrl ?? '').startsWith('data:') ? 'resize' : undefined} onError={handleLogoError} /> : <Text style={styles.brokerLogoText}>{initials}</Text>}</View>
             <View style={styles.brokerSummaryBody}><View style={styles.brokerKickerRow}><Text style={styles.brokerEyebrow}>{t('Selected broker')}</Text></View>
@@ -1062,7 +1288,7 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
             </View>
           </View></View>
           {feedback}
-          {props.demoAllowed ? <View style={styles.optionPanel}><Pressable style={({ pressed }) => [styles.optionCommand, pressed && styles.optionCommandPressed]} accessibilityRole="button" disabled={props.busy} onPressIn={warmDemoAccountStyles} onPress={props.onDemo}>
+          {props.demoAllowed ? <View style={styles.optionPanel}><Pressable style={({ pressed }) => [styles.optionCommand, pressed && styles.optionCommandPressed]} accessibilityRole="button" disabled={props.busy} unstable_pressDelay={0} onPressIn={warmDemoAccountStyles} onPress={props.onDemo}>
             <View style={[styles.optionIcon, styles.optionIconDemo]}><Ionicons name="school" size={18} color="#fff" /></View><View style={styles.optionTextWrap}><Text style={styles.optionTitle}>{t('Open a demo account')}</Text><Text style={styles.optionSub}>{t('To learn trading and to test your strategies')}</Text></View><Ionicons name="chevron-forward" size={18} color={T.textSub} />
           </Pressable></View> : <Text style={styles.optionSub}>{t('Demo signup is disabled. Login and guest browsing are available.')}</Text>}
           <View style={styles.loginPanel} onLayout={event => { positions.current.panel = event.nativeEvent.layout.y; heights.current.panel = event.nativeEvent.layout.height; }}>
@@ -1070,7 +1296,7 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
             <View style={styles.fieldGroup} onLayout={event => { positions.current.group = event.nativeEvent.layout.y; }}>
               {(['identity', 'password'] as const).map(key => <View key={key} style={styles.fieldBlock} onLayout={event => { positions.current[key] = event.nativeEvent.layout.y; heights.current[key] = event.nativeEvent.layout.height; }}><Text style={styles.inputLabel}>{t(key === 'identity' ? 'Login' : 'Password')}</Text><View style={styles.inputShell}><Ionicons name={key === 'identity' ? 'person-outline' : 'lock-closed-outline'} size={19} color={T.textMuted} />{input(key, styles.input)}{key === 'password' ? eye(styles.fieldIconButton) : null}</View></View>)}
               {renderOtpSection('broker')}
-              <View style={styles.fieldBlock}><Text style={styles.inputLabel}>{t('Server')}</Text><Pressable style={styles.inputShell} accessibilityRole="button" accessibilityLabel={t('Select broker')} onPress={props.onChangeBroker}><Ionicons name="server-outline" size={19} color={T.textMuted} /><Text style={styles.serverValue} numberOfLines={1}>{visibleServerName}</Text><Ionicons name="chevron-down" size={18} color={T.textSub} /></Pressable></View>
+              <View style={styles.fieldBlock}><Text style={styles.inputLabel}>{t('Server')}</Text><Pressable style={({ pressed }) => [styles.inputShell, pressed && styles.inputShellPressed]} accessibilityRole="button" accessibilityLabel={t('Select broker')} unstable_pressDelay={0} onPress={props.onChangeBroker}><Ionicons name="server-outline" size={19} color={T.textMuted} /><Text style={styles.serverValue} numberOfLines={1}>{visibleServerName}</Text><Ionicons name="chevron-down" size={18} color={T.textSub} /></Pressable></View>
             </View>
             <View style={styles.formMetaRow}>{remember(styles, 'Save password', 21)}</View>
             <Pressable activateOnPressIn latencyLabel="auth.login.submit" {...(Platform.OS === 'ios' ? { activateOnPressIn: false } : undefined)} latencyBudgetMs={100} accessibilityRole="button" accessibilityState={{ disabled: props.disabled, busy: props.busy }} disabled={props.disabled} style={({ pressed }) => [styles.loginBtn, (pressed || props.disabled) && styles.loginBtnPressed]} onPress={props.onSubmit}>{submitContent || <Text style={styles.loginBtnText}>{t('Login')}</Text>}</Pressable>
@@ -1087,20 +1313,20 @@ const MemoLoginAccountScreen = React.memo(function LoginAccountScreenInner(props
   return <KeyboardAvoidingView style={[styles.bg, iosLoginKeyboardBottomPadding > 0 ? { paddingBottom: iosLoginKeyboardBottomPadding } : null]} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'padding'}>
     {webAutofillStyle}
     <View style={styles.headerRow}><Pressable activateOnPressIn activateOnTouchStart accessibilityRole="button" accessibilityLabel={t('Back')} style={styles.backBtn} onPress={props.onBack}><Ionicons name="arrow-back" size={24} color={T.text} /></Pressable><Text accessibilityRole="header" style={styles.headerTitle}>{t('Login Account')}</Text></View>
-    <ScrollView ref={scroll} style={styles.container} onLayout={handleScrollViewportLayout} onContentSizeChange={handleScrollContentSizeChange} onScroll={handleScroll} scrollEventThrottle={16} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
+    <ScrollView ref={scroll} style={styles.container} onLayout={handleScrollViewportLayout} onContentSizeChange={handleScrollContentSizeChange} onScroll={handleScroll} scrollEventThrottle={16} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
       <View style={styles.sectionTitleContainer}><Text style={styles.sectionTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.72}>{t('Sign in to your trading account')}</Text><Text style={styles.sectionSubtitle}>{t('Secure access to your broker workspace')}</Text></View>
       <View style={styles.formContainer} onLayout={event => { positions.current.form = event.nativeEvent.layout.y; heights.current.form = event.nativeEvent.layout.height; }}>
         {feedback}
         <View style={styles.fieldBlock}><Text style={styles.inputLabel}>{t('Broker Server')}</Text><View style={[styles.inputRow, styles.brokerInputRow]}>
           <View style={[styles.brokerAvatar, hasLogo ? styles.brokerLogoHasImage : styles.brokerAvatarFallback]}>{hasLogo && brokerLogoSource ? <Image key={props.logoUrl} source={brokerLogoSource} style={styles.brokerAvatarImage} resizeMode="contain" resizeMethod={Platform.OS === 'android' ? 'resize' : undefined} onError={handleLogoError} /> : <Text style={styles.brokerAvatarInitials}>{initials}</Text>}</View>
           <View style={styles.fieldValueColumn}><Text style={[styles.input, styles.brokerInput]}>{props.brokerId}</Text><Text style={styles.brokerInlineHint} numberOfLines={1}>{visibleServerName}</Text><View style={styles.brokerHealthStatusSlot} /></View>
-          <Pressable style={styles.brokerPickerBtn} accessibilityRole="button" accessibilityLabel={t('Select broker')} onPress={props.onChangeBroker}><Ionicons name="chevron-down" size={19} color={T.accent} /></Pressable>
+          <Pressable style={styles.brokerPickerBtn} accessibilityRole="button" accessibilityLabel={t('Select broker')} unstable_pressDelay={0} onPress={props.onChangeBroker}><Ionicons name="chevron-down" size={19} color={T.accent} /></Pressable>
         </View></View><View style={styles.fieldDivider} />
         {(['identity', 'password'] as const).map(key => <React.Fragment key={key}><View style={styles.fieldBlock} onLayout={event => { positions.current[key] = event.nativeEvent.layout.y; heights.current[key] = event.nativeEvent.layout.height; }}><Text style={styles.inputLabel}>{t(key === 'identity' ? 'Login ID' : 'Password')}</Text><View style={styles.inputRow}><Ionicons name={key === 'identity' ? 'person-outline' : 'lock-closed-outline'} size={21} color={T.textSub} style={styles.inputLeadingIcon} />{input(key, [styles.input, styles.stackedInput])}{key === 'password' ? eye(styles.eyeIconBtn) : null}</View></View><View style={styles.fieldDivider} /></React.Fragment>)}
         {renderOtpSection('login')}
         {remember(styles, 'Remember me')}
         <Pressable onLayout={event => { positions.current.submitBottom = event.nativeEvent.layout.y + event.nativeEvent.layout.height; }} activateOnPressIn latencyLabel="auth.login.submit" {...(Platform.OS === 'ios' ? { activateOnPressIn: false } : undefined)} latencyBudgetMs={100} accessibilityRole="button" accessibilityState={{ disabled: props.disabled, busy: props.busy }} disabled={props.disabled} style={({ pressed }) => [styles.loginBtn, (pressed || props.disabled) && styles.loginBtnPressed]} onPress={props.onSubmit}>{submitContent || <Text style={styles.loginBtnText}>{t('LOGIN')}</Text>}</Pressable>
-        {props.demoAllowed ? <View style={styles.registerPromptRow}><Text style={styles.registerPromptText}>{t("Don't have an account?")}</Text><Pressable style={styles.registerAccountBtn} disabled={props.busy} onPress={props.onDemo}><Text style={styles.registerAccountText}>{t('Register an account')}</Text></Pressable></View> : <Text style={styles.registerPromptText}>{t('Demo signup is disabled. Login and guest browsing are available.')}</Text>}
+        {props.demoAllowed ? <View style={styles.registerPromptRow}><Text style={styles.registerPromptText}>{t("Don't have an account?")}</Text><Pressable style={styles.registerAccountBtn} disabled={props.busy} unstable_pressDelay={0} onPressIn={warmDemoAccountStyles} onPress={props.onDemo}><Text style={styles.registerAccountText}>{t('Register an account')}</Text></Pressable></View> : <Text style={styles.registerPromptText}>{t('Demo signup is disabled. Login and guest browsing are available.')}</Text>}
       </View>
     </ScrollView>
   </KeyboardAvoidingView>;

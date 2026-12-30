@@ -53,10 +53,10 @@ test('shared ActionSheet surfaces use the instant host contract', () => {
   assert.equal(actionSheetMounts.length, 20);
 
   // Chart position controls contribute the details and grouped-position sheets,
-  // and TradeScreen contributes the Bulk Operations sheet.
+  // and TradeScreen contributes the Bulk Operations, Open Position, and Pending Order sheets.
   // HistoryScreen opens one Sort By sheet. On iPhone that sheet also lists Orders, Positions
   // and Deals; there is no second Trade Records sheet.
-  assert.equal(scopedActionSheetCalls.length, 17);
+  assert.equal(scopedActionSheetCalls.length, 18);
   const positionControlsSource = readSource('src/features/chart/useChartPositionControls.ts');
   assert.equal([...positionControlsSource.matchAll(/\.showChartActionSheet\(/g)].length, 2);
   assert.equal([...positionControlsSource.matchAll(/detent: 'adaptive'/g)].length, 2);

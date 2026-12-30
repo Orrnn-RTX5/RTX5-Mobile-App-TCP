@@ -3,8 +3,7 @@
 //
 // Rules for the order types in the chart's trade panel. The trade panel opens from the chart and
 // lets the user place a market order (buy or sell now) or a pending order (an order that waits
-// until the price reaches a level). Order types, like in MT5 (MetaTrader 5, the trading server the
-// app talks to):
+// until the price reaches a level):
 // - Market Execution: buy at the ask price or sell at the bid price right now.
 // - Buy Limit: buy later at a LOWER price than now. Sell Limit: sell later at a HIGHER price.
 // - Buy Stop: buy later at a HIGHER price than now. Sell Stop: sell later at a LOWER price.
@@ -356,11 +355,25 @@ export const isPendingChartTradeValid = ({
     case 'Sell Stop':
       return liveBid !== null && farEnough(liveBid - entryPrice);
 
-    // Stop limit orders: same rule as the stop order, plus a real second (limit) price.
+    // Stop limit orders: trigger must sit on the valid stop side of market, and the
+    // resulting limit execution price must sit on the valid pullback/bounce side of the trigger
+    // (Buy Stop Limit: Stop Limit Price < Trigger; Sell Stop Limit: Stop Limit Price > Trigger).
     case 'Buy Stop Limit':
-      return liveAsk !== null && farEnough(entryPrice - liveAsk) && Number.isFinite(stopLimitPrice) && Number(stopLimitPrice) > 0;
+      return (
+        liveAsk !== null
+        && farEnough(entryPrice - liveAsk)
+        && Number.isFinite(stopLimitPrice)
+        && Number(stopLimitPrice) > 0
+        && entryPrice - Number(stopLimitPrice) > epsilon
+      );
     case 'Sell Stop Limit':
-      return liveBid !== null && farEnough(liveBid - entryPrice) && Number.isFinite(stopLimitPrice) && Number(stopLimitPrice) > 0;
+      return (
+        liveBid !== null
+        && farEnough(liveBid - entryPrice)
+        && Number.isFinite(stopLimitPrice)
+        && Number(stopLimitPrice) > 0
+        && Number(stopLimitPrice) - entryPrice > epsilon
+      );
     default:
       return false;
   }
@@ -394,4 +407,310 @@ export const resolveStablePendingChartTradeEnabled = ({
     pointSize,
     minDistance,
   });
+};
+
+/**
+ * Canonical visual-trading palette for pending orders, Stop Limit price, Stop Loss, and Take Profit.
+ */
+export const CHART_PENDING_BUY_LINE_COLOR = '#3183FF';
+export const CHART_PENDING_SELL_LINE_COLOR = '#EA4C4C';
+export const CHART_TRADE_SL_LINE_COLOR_DARK = '#EC7017';
+export const CHART_TRADE_SL_LINE_COLOR_LIGHT = '#D95F08';
+export const CHART_TRADE_TP_LINE_COLOR_DARK = '#36B34B';
+export const CHART_TRADE_TP_LINE_COLOR_LIGHT = '#1F9D45';
+export const CHART_STOP_LIMIT_LINE_COLOR_DARK = '#FFFFFF';
+export const CHART_STOP_LIMIT_LINE_COLOR_LIGHT = '#111827';
+export const CHART_TRADE_SL_PILL_ACTIVE_DARK = '#C46315';
+export const CHART_TRADE_SL_PILL_ACTIVE_LIGHT = '#EC7017';
+export const CHART_TRADE_TP_PILL_ACTIVE_DARK = '#389448';
+export const CHART_TRADE_TP_PILL_ACTIVE_LIGHT = '#2E9E43';
+export const CHART_PENDING_BUY_CTA_DARK = '#3183FF';
+export const CHART_PENDING_BUY_CTA_LIGHT = '#2563EB';
+export const CHART_PENDING_SELL_CTA_DARK = '#E5461E';
+export const CHART_PENDING_SELL_CTA_LIGHT = '#DC2626';
+
+const BUILTIN_DEFAULT_TP_COLORS = new Set([
+  '#089981',
+  '#4597ff',
+  '#1d4ed8',
+  '#2962ff',
+  '#10b981',
+  '#36b34b',
+  '#1f9d45',
+]);
+
+const BUILTIN_DEFAULT_SL_COLORS = new Set([
+  '#dc2626',
+  '#f23645',
+  '#ef4444',
+  '#ec7017',
+  '#d95f08',
+]);
+
+const normalizeChartPaletteColor = (value?: string | null): string =>
+  typeof value === 'string' ? value.trim().toLowerCase().replace(/\s+/g, '') : '';
+
+export const isLightChartCanvasColor = (background?: string | null): boolean => {
+  const normalized = normalizeChartPaletteColor(background);
+  if (!normalized) return false;
+  if (normalized === 'white' || normalized === '#fff' || normalized === '#ffffff') return true;
+  const hexMatch = /^#([0-9a-f]{6})$/.exec(normalized);
+  if (!hexMatch) return false;
+  const r = parseInt(hexMatch[1].slice(0, 2), 16);
+  const g = parseInt(hexMatch[1].slice(2, 4), 16);
+  const b = parseInt(hexMatch[1].slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) >= 160;
+};
+
+/**
+ * Resolves exact chart trade level colors for pending triggers, Stop Limit price, SL (orange),
+ * and TP (green), while respecting any explicit custom chart-color override set by the user.
+ */
+export const resolveChartTradeLevelColors = ({
+  isDark,
+  tradeTpSl,
+  tradeStopOut,
+}: {
+  isDark: boolean;
+  tradeTpSl?: string | null;
+  tradeStopOut?: string | null;
+}) => {
+  const normalizedTp = normalizeChartPaletteColor(tradeTpSl);
+  const normalizedSl = normalizeChartPaletteColor(tradeStopOut);
+  const defaultTp = isDark ? CHART_TRADE_TP_LINE_COLOR_DARK : CHART_TRADE_TP_LINE_COLOR_LIGHT;
+  const defaultSl = isDark ? CHART_TRADE_SL_LINE_COLOR_DARK : CHART_TRADE_SL_LINE_COLOR_LIGHT;
+
+  const tpColor = !normalizedTp || BUILTIN_DEFAULT_TP_COLORS.has(normalizedTp)
+    ? defaultTp
+    : String(tradeTpSl);
+  const slColor = !normalizedSl || BUILTIN_DEFAULT_SL_COLORS.has(normalizedSl)
+    ? defaultSl
+    : String(tradeStopOut);
+
+  return {
+    buyEntryColor: CHART_PENDING_BUY_LINE_COLOR,
+    sellEntryColor: CHART_PENDING_SELL_LINE_COLOR,
+    stopLimitColor: isDark ? CHART_STOP_LIMIT_LINE_COLOR_DARK : CHART_STOP_LIMIT_LINE_COLOR_LIGHT,
+    slColor,
+    tpColor,
+    slPillActiveBg: isDark ? CHART_TRADE_SL_PILL_ACTIVE_DARK : CHART_TRADE_SL_PILL_ACTIVE_LIGHT,
+    tpPillActiveBg: isDark ? CHART_TRADE_TP_PILL_ACTIVE_DARK : CHART_TRADE_TP_PILL_ACTIVE_LIGHT,
+    buyCtaColor: isDark ? CHART_PENDING_BUY_CTA_DARK : CHART_PENDING_BUY_CTA_LIGHT,
+    sellCtaColor: isDark ? CHART_PENDING_SELL_CTA_DARK : CHART_PENDING_SELL_CTA_LIGHT,
+  };
+};
+
+/**
+ * When dragging a pending order's trigger line across the live market price,
+ * automatically switches between the Buy and Sell counterpart of the same order pair:
+ * - Limit pair:      Buy Limit (below Ask)       <-> Sell Limit (above Bid)
+ * - Stop pair:       Buy Stop (above Ask)        <-> Sell Stop (below Bid)
+ * - Stop Limit pair: Buy Stop Limit (above Ask)  <-> Sell Stop Limit (below Bid)
+ * Inside the Bid..Ask spread deadzone, keeps the current type to avoid rapid flickering.
+ */
+export const resolveDraggedPendingOrderType = ({
+  currentOrderType,
+  draggedPrice,
+  bid,
+  ask,
+  isOrderTypeLocked,
+}: {
+  currentOrderType: ChartOrderType;
+  draggedPrice: number;
+  bid: number;
+  ask: number;
+  isOrderTypeLocked?: (orderType: ChartOrderType) => boolean;
+}): ChartOrderType => {
+  if (
+    !isPendingChartOrderType(currentOrderType)
+    || !Number.isFinite(draggedPrice)
+    || draggedPrice <= 0
+  ) {
+    return currentOrderType;
+  }
+
+  const liveBid = Number.isFinite(bid) && bid > 0 ? bid : null;
+  const liveAsk = Number.isFinite(ask) && ask > 0 ? ask : null;
+  if (liveBid === null || liveAsk === null) {
+    return currentOrderType;
+  }
+
+  const lowerEdge = Math.min(liveBid, liveAsk);
+  const upperEdge = Math.max(liveBid, liveAsk);
+  const isAboveMarket = draggedPrice > upperEdge;
+  const isBelowMarket = draggedPrice < lowerEdge;
+  if (!isAboveMarket && !isBelowMarket) {
+    return currentOrderType;
+  }
+
+  let nextType: ChartOrderType = currentOrderType;
+  switch (currentOrderType) {
+    case 'Buy Limit':
+    case 'Sell Limit':
+      nextType = isAboveMarket ? 'Sell Limit' : 'Buy Limit';
+      break;
+    case 'Buy Stop':
+    case 'Sell Stop':
+      nextType = isAboveMarket ? 'Buy Stop' : 'Sell Stop';
+      break;
+    case 'Buy Stop Limit':
+    case 'Sell Stop Limit':
+      nextType = isAboveMarket ? 'Buy Stop Limit' : 'Sell Stop Limit';
+      break;
+    default:
+      return currentOrderType;
+  }
+
+  if (nextType !== currentOrderType && isOrderTypeLocked?.(nextType)) {
+    return currentOrderType;
+  }
+
+  return nextType;
+};
+
+/**
+ * Computes a clearly visible starting trigger price on the chart when opening
+ * or switching to a pending order (~18% of visible chart height away from live Bid/Ask,
+ * bounded to stay inside the visible pane and strictly outside broker stopsLevel).
+ */
+export const resolveVisiblePendingOrderPrice = ({
+  orderType,
+  bid,
+  ask,
+  baseOffset,
+  minDistance,
+  tickSize,
+  visibleRange,
+  roundPrice,
+}: {
+  orderType: ChartOrderType;
+  bid: number;
+  ask: number;
+  baseOffset: number;
+  minDistance: number;
+  tickSize: number;
+  visibleRange?: { from: number; to: number } | null;
+  roundPrice: (value: number) => number;
+}): number => {
+  if (!isPendingChartOrderType(orderType)) {
+    return 0;
+  }
+
+  const isBuy = getChartOrderSide(orderType) === 'buy';
+  const reference = isBuy ? ask : bid;
+  if (!Number.isFinite(reference) || reference <= 0) {
+    return 0;
+  }
+
+  const above =
+    orderType === 'Sell Limit'
+    || orderType === 'Buy Stop'
+    || orderType === 'Buy Stop Limit';
+  const direction = above ? 1 : -1;
+  const safeTick = Number.isFinite(tickSize) && tickSize > 0 ? tickSize : 0.00001;
+  const minOffset = Math.max(
+    safeTick * 2,
+    (Number.isFinite(minDistance) && minDistance > 0 ? minDistance : 0) + safeTick,
+  );
+  const safeBaseOffset = Math.max(
+    minOffset,
+    Number.isFinite(baseOffset) && baseOffset > 0 ? baseOffset : minOffset,
+  );
+
+  const rangeFrom = Number(visibleRange?.from);
+  const rangeTo = Number(visibleRange?.to);
+  if (
+    Number.isFinite(rangeFrom)
+    && Number.isFinite(rangeTo)
+    && rangeFrom !== rangeTo
+  ) {
+    const lowerBound = Math.min(rangeFrom, rangeTo);
+    const upperBound = Math.max(rangeFrom, rangeTo);
+    const rangeSpan = upperBound - lowerBound;
+    const edgePadding = rangeSpan * 0.14;
+    const directionalRoom = above
+      ? (upperBound - edgePadding) - reference
+      : reference - (lowerBound + edgePadding);
+    const desiredVisibleOffset = Math.max(minOffset, safeBaseOffset, rangeSpan * 0.18);
+    if (directionalRoom >= minOffset) {
+      const chosenOffset = Math.max(minOffset, Math.min(desiredVisibleOffset, directionalRoom * 0.72));
+      const candidate = roundPrice(reference + direction * chosenOffset);
+      if (Number.isFinite(candidate) && candidate > 0) {
+        return candidate;
+      }
+    }
+  }
+
+  const resolved = roundPrice(reference + direction * safeBaseOffset);
+  return Number.isFinite(resolved) && resolved > 0 ? resolved : 0;
+};
+
+/**
+ * Computes a clearly visible, valid starting Stop Limit Price on the chart for two-step
+ * Stop Limit orders:
+ * - Buy Stop Limit:  Stop Limit Price sits BELOW the Trigger price (buy pullback after breakout).
+ * - Sell Stop Limit: Stop Limit Price sits ABOVE the Trigger price (sell bounce after breakdown).
+ * Falls back to `resolveDefaultStopLimitPrice` when no visible chart range is active.
+ */
+export const resolveVisibleStopLimitPrice = ({
+  orderType,
+  entryPrice,
+  baseOffset,
+  minDistance,
+  tickSize,
+  visibleRange,
+  roundPrice,
+}: {
+  orderType: ChartOrderType;
+  entryPrice: number;
+  baseOffset: number;
+  minDistance: number;
+  tickSize: number;
+  visibleRange?: { from: number; to: number } | null;
+  roundPrice: (value: number) => number;
+}): number => {
+  if (!isStopLimitChartOrderType(orderType) || !Number.isFinite(entryPrice) || entryPrice <= 0) {
+    return 0;
+  }
+
+  const safeTick = Number.isFinite(tickSize) && tickSize > 0 ? tickSize : 0.00001;
+  const minOffset = Math.max(
+    safeTick * 2,
+    (Number.isFinite(minDistance) && minDistance > 0 ? minDistance : 0) + safeTick,
+  );
+  const safeBaseOffset = Math.max(
+    minOffset,
+    Number.isFinite(baseOffset) && baseOffset > 0 ? baseOffset : minOffset,
+  );
+  const direction = orderType === 'Buy Stop Limit' ? -1 : 1;
+
+  const rangeFrom = Number(visibleRange?.from);
+  const rangeTo = Number(visibleRange?.to);
+  if (
+    Number.isFinite(rangeFrom)
+    && Number.isFinite(rangeTo)
+    && rangeFrom !== rangeTo
+  ) {
+    const lowerBound = Math.min(rangeFrom, rangeTo);
+    const upperBound = Math.max(rangeFrom, rangeTo);
+    const rangeSpan = upperBound - lowerBound;
+    const edgePadding = rangeSpan * 0.1;
+    const directionalRoom = direction < 0
+      ? entryPrice - (lowerBound + edgePadding)
+      : (upperBound - edgePadding) - entryPrice;
+    const desiredOffset = Math.max(minOffset, safeBaseOffset, rangeSpan * 0.24);
+    if (directionalRoom >= minOffset) {
+      const chosenOffset = Math.max(minOffset, Math.min(desiredOffset, directionalRoom * 0.8));
+      const candidate = roundPrice(Math.max(safeTick, entryPrice + direction * chosenOffset));
+      if (
+        Number.isFinite(candidate)
+        && candidate > 0
+        && (direction < 0 ? candidate < entryPrice : candidate > entryPrice)
+      ) {
+        return candidate;
+      }
+    }
+  }
+
+  return resolveDefaultStopLimitPrice(orderType, entryPrice, safeBaseOffset, roundPrice);
 };

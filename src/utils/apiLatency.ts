@@ -243,16 +243,51 @@ export function applyIosStatusProbeConnectionCloseHeader(
   return applyIosConnectionCloseHeader(input, init, platformOs, isIosStatusProbeHttpUrl(input));
 }
 
-function applyIosConnectionCloseHeader(
+function hasAndroidBridgeLifecycleV2Sync(): boolean {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as {
+      NativeModules?: Record<string, { bridgeContractVersion?: unknown } | undefined>;
+    } | null;
+    const ver = Number(rn?.NativeModules?.Rtx5BridgeCapabilities?.bridgeContractVersion ?? 0);
+    return Number.isFinite(ver) && ver >= 2;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * On legacy Android binaries lacking `Rtx5BridgeCapabilities.bridgeContractVersion >= 2`
+ * (Play Store Build `#102` whose embedded `librtx5tcp.so` lacks `SuspendMobileBridge` /
+ * `closeAllLoopbackConns`), adds `Connection: close` to local loopback requests so idle
+ * keep-alive connections never sit in `net/http.(*conn).serve` across Android Doze /
+ * background suspension (`RTX5-MOBILE-E` / `RTX5-MOBILE-13`).
+ */
+export function applyLegacyAndroidLoopbackConnectionCloseHeader(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
-  platformOs: string,
-  shouldApply: boolean,
+  options?: {
+    platformOs?: string;
+    hasBridgeLifecycleV2?: boolean;
+  },
 ): RequestInit | undefined {
-  if (platformOs !== 'ios' || !shouldApply) {
+  const platformOs = options?.platformOs ?? getRuntimePlatformOs();
+  if (platformOs !== 'android' || !isLoopbackBridgeHttpUrl(input)) {
     return init;
   }
+  const hasV2 =
+    options?.hasBridgeLifecycleV2 !== undefined
+      ? options.hasBridgeLifecycleV2 === true
+      : hasAndroidBridgeLifecycleV2Sync();
+  if (hasV2) {
+    return init;
+  }
+  return applyConnectionCloseHeader(init);
+}
 
+function applyConnectionCloseHeader(
+  init: RequestInit | undefined,
+): RequestInit | undefined {
   const existingHeaders = init?.headers;
   if (!existingHeaders) {
     return {
@@ -299,6 +334,18 @@ function applyIosConnectionCloseHeader(
       Connection: 'close',
     },
   };
+}
+
+function applyIosConnectionCloseHeader(
+  _input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  platformOs: string,
+  shouldApply: boolean,
+): RequestInit | undefined {
+  if (platformOs !== 'ios' || !shouldApply) {
+    return init;
+  }
+  return applyConnectionCloseHeader(init);
 }
 
 /** Marks whether the native app is currently suspended in OS background. */
@@ -708,7 +755,10 @@ export async function timedFetch(
       : requestedTimeoutMs;
   const shouldReportNetworkQuality =
     !endpoint.includes('/api/tcp-client/status') && meta.label !== 'tcp.status';
-  const normalizedInit = applyIosLoopbackConnectionCloseHeader(input, init);
+  const normalizedInit = applyLegacyAndroidLoopbackConnectionCloseHeader(
+    input,
+    applyIosLoopbackConnectionCloseHeader(input, init),
+  );
   const timedRequest = createTimedFetchInit(
     normalizedInit,
     effectiveTimeoutMs,

@@ -365,8 +365,18 @@ const UNSUPPORTED_HTTP_STATUSES = new Set([404, 405, 501]);
 const isEndpointUnsupportedStatus = (status: number): boolean =>
   UNSUPPORTED_HTTP_STATUSES.has(status);
 
-const hasReadableStreamCapability = (): boolean =>
-  typeof ReadableStream === 'function';
+const isReactNativeXhrFetchRuntime = (): boolean =>
+  typeof navigator !== 'undefined' && navigator?.product === 'ReactNative';
+
+export const hasReadableStreamCapability = (): boolean => {
+  if (typeof ReadableStream !== 'function' || isReactNativeXhrFetchRuntime()) {
+    return false;
+  }
+  if (typeof Response === 'function' && Response.prototype && !('body' in Response.prototype)) {
+    return false;
+  }
+  return true;
+};
 
 export interface BinaryTradeEventStreamTarget {
   readonly apiBase: string;
@@ -428,6 +438,16 @@ export class BinaryTradeEventSubscriber {
       if (this.boundKey !== nextKey) {
         this.boundKey = null;
       }
+      return;
+    }
+
+    if (!hasReadableStreamCapability()) {
+      // Stand down cleanly before issuing any 0x3B/0x3A fetch when the JS runtime lacks
+      // streaming Fetch bodies (such as React Native's XHR-backed fetch, which hangs open
+      // chunked responses). `/ws/v2` delivers live `position_updated` (`update_kind:"pnl"`)
+      // and `metrics_update` frames without blocking a loopback socket.
+      this.streamUnsupported = true;
+      this.running = false;
       return;
     }
 
@@ -629,7 +649,7 @@ export class BinaryTradeEventSubscriber {
       return;
     }
 
-    if (typeof AbortController === 'undefined') {
+    if (typeof AbortController === 'undefined' || !hasReadableStreamCapability()) {
       this.streamUnsupported = true;
       this.running = false;
       return;

@@ -19,7 +19,7 @@
 // translations, price / number helpers, the price scroll wheel, lot helpers and chart constants.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import React, {  } from 'react';
-import { InputAccessoryView, Keyboard, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, TextInput, View, Platform, useWindowDimensions } from 'react-native';
+import { InputAccessoryView, Keyboard, KeyboardAvoidingView, Modal, PanResponder, ScrollView, StyleSheet, Text, TextInput, View, Platform, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -27,6 +27,7 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated';
+import { isAndroidWorkletsTeardownSafe } from '../../../utils/workletsTeardownSafety';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import { formatBackendPrice } from '../../../utils/backendPrice';
@@ -38,9 +39,6 @@ import {
   sanitizeTradeVolumeDraft,
   type TradeVolumeBounds,
 } from '../../../utils/tradeVolume';
-import {
-  type ChartTimeRange,
-} from '../timeRangePresets';
 import {
   buildFooterLotPickerQuickAdjustments,
   buildFooterLotPickerValues,
@@ -248,7 +246,7 @@ export function ChartStepperModal({
       onRequestClose={onClose}
     >
       {/* Dark layer; a tap outside the card closes the popup. */}
-      <View style={[styles.stepperModalLayer, { padding: 0 }]}>
+      <View needsOffscreenAlphaCompositing={false} style={[styles.stepperModalLayer, { padding: 0 }]}>
         <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
         <ModalLayer
           {...(typeof KeyboardAvoidingView !== 'undefined'
@@ -271,7 +269,7 @@ export function ChartStepperModal({
             }}
           >
             {/* The card: title, then the minus / value / plus row. */}
-            <View style={styles.stepperModalCard}>
+            <View needsOffscreenAlphaCompositing={false} style={styles.stepperModalCard}>
               {title ? <Text style={styles.stepperModalTitle}>{title}</Text> : null}
               <View style={styles.stepperModalBody}>
                 {/* Minus button: one step down. */}
@@ -575,24 +573,161 @@ export function ChartFooterLotPicker({
 /**
  * A slider component used to rapidly adjust the trade volume (lot size) within the chart's one-click trading panel.
  */
-export function ChartTradeVolumeSlider({
-  styles,
-  value,
-  bounds,
-  onChange,
-}: {
+type ChartTradeVolumeSliderProps = {
   styles: ReturnType<typeof makeStyles>;
   value: number;
   bounds: { minVolume?: number | null; maxVolume?: number | null; stepVolume?: number | null };
   onChange: (next: number) => void;
-}) {
+};
+
+/**
+ * Worklet-free volume slider for legacy Android binaries (< 103 running
+ * `react-native-worklets@0.13.0`, `RTX5-MOBILE-3W`). Uses RNGH `.runOnJS(true)`
+ * so zero Reanimated worklets / `RetainingSerializableStore` objects are allocated.
+ */
+function ChartTradeVolumeSliderLegacyAndroid({
+  styles,
+  value,
+  bounds,
+  onChange,
+}: ChartTradeVolumeSliderProps) {
+  const resolved = React.useMemo(() => resolveTradeVolumeBounds(bounds), [bounds]);
+  const { minVolume, maxVolume } = resolved;
+  const resolvedRef = React.useRef(resolved);
+  resolvedRef.current = resolved;
+
+  const [trackWidth, setTrackWidth] = React.useState(0);
+  const trackWidthRef = React.useRef(0);
+  const clampedExternalValue = Math.min(maxVolume, Math.max(minVolume, value));
+  const externalProgress =
+    (clampedExternalValue - minVolume) / Math.max(maxVolume - minVolume, resolved.stepVolume);
+  const [progress, setProgress] = React.useState(externalProgress);
+  const progressRef = React.useRef(externalProgress);
+  const sliderDraggingRef = React.useRef(false);
+  const onChangeRef = React.useRef(onChange);
+  onChangeRef.current = onChange;
+  const lastCommittedValueRef = React.useRef(clampedExternalValue);
+  const thumbRadius = CHART_TRADE_SLIDER_THUMB_SIZE / 2;
+
+  React.useEffect(() => {
+    if (!sliderDraggingRef.current) {
+      const clamped = Math.min(1, Math.max(0, externalProgress));
+      progressRef.current = clamped;
+      setProgress(clamped);
+      lastCommittedValueRef.current = clampedExternalValue;
+    }
+  }, [clampedExternalValue, externalProgress]);
+
+  const applyTouchX = React.useCallback((x: number, immediate: boolean) => {
+    const width = trackWidthRef.current;
+    if (width <= 0) return;
+    const usable = Math.max(1, width - CHART_TRADE_SLIDER_THUMB_SIZE);
+    const ratio = Math.min(1, Math.max(0, (x - CHART_TRADE_SLIDER_THUMB_SIZE / 2) / usable));
+    progressRef.current = ratio;
+    setProgress(ratio);
+
+    const r = resolvedRef.current;
+    const step = Math.max(r.stepVolume, 0.0000001);
+    const raw = r.minVolume + ratio * (r.maxVolume - r.minVolume);
+    const stepped = r.minVolume + Math.round((raw - r.minVolume) / step) * step;
+    const clamped = Math.min(r.maxVolume, Math.max(r.minVolume, stepped));
+    const factor = Math.pow(10, Math.max(0, r.decimals));
+    const nextValue = Math.round(clamped * factor) / factor;
+
+    const epsilon = r.stepVolume / 1000;
+    if (immediate || Math.abs(nextValue - lastCommittedValueRef.current) > epsilon) {
+      lastCommittedValueRef.current = nextValue;
+      onChangeRef.current(nextValue);
+    }
+  }, []);
+
+  const sliderTrackRef = React.useRef<View | null>(null);
+  const trackPageXRef = React.useRef(0);
+
+  const sliderPanResponder = React.useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: (evt) => {
+          sliderDraggingRef.current = true;
+          const locX = evt.nativeEvent.locationX;
+          const pageX = evt.nativeEvent.pageX;
+          if (Number.isFinite(pageX) && Number.isFinite(locX)) {
+            trackPageXRef.current = pageX - locX;
+          }
+          if (Number.isFinite(locX)) {
+            applyTouchX(locX, false);
+          }
+        },
+        onPanResponderMove: (evt) => {
+          const pageX = evt.nativeEvent.pageX;
+          const nextX = Number.isFinite(pageX)
+            ? pageX - trackPageXRef.current
+            : evt.nativeEvent.locationX;
+          if (Number.isFinite(nextX)) {
+            applyTouchX(nextX, false);
+          }
+        },
+        onPanResponderRelease: (evt) => {
+          const pageX = evt.nativeEvent.pageX;
+          const nextX = Number.isFinite(pageX)
+            ? pageX - trackPageXRef.current
+            : evt.nativeEvent.locationX;
+          if (Number.isFinite(nextX)) {
+            applyTouchX(nextX, true);
+          }
+          sliderDraggingRef.current = false;
+        },
+        onPanResponderTerminate: () => {
+          sliderDraggingRef.current = false;
+        },
+      }),
+    [applyTouchX],
+  );
+
+  const usable = Math.max(0, trackWidth - CHART_TRADE_SLIDER_THUMB_SIZE);
+  const clampedProgress = Math.min(1, Math.max(0, progress));
+
+  return (
+    <View
+      ref={sliderTrackRef}
+      style={styles.chartTradeSliderTouch}
+      {...sliderPanResponder.panHandlers}
+      onLayout={(e) => {
+        const nextWidth = e.nativeEvent.layout.width;
+        trackWidthRef.current = nextWidth;
+        setTrackWidth(nextWidth);
+      }}
+    >
+      <View style={styles.chartTradeSliderTrack} pointerEvents="none">
+        <View style={[styles.chartTradeSliderFill, { width: thumbRadius + clampedProgress * usable }]} />
+      </View>
+      <View style={[styles.chartTradeSliderThumb, { left: clampedProgress * usable }]} pointerEvents="none" />
+    </View>
+  );
+}
+
+export function ChartTradeVolumeSlider(props: ChartTradeVolumeSliderProps) {
+  if (Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe()) {
+    return <ChartTradeVolumeSliderLegacyAndroid {...props} />;
+  }
+  return <ChartTradeVolumeSliderReanimated {...props} />;
+}
+
+function ChartTradeVolumeSliderReanimated({
+  styles,
+  value,
+  bounds,
+  onChange,
+}: ChartTradeVolumeSliderProps) {
   // Lot limits with safe defaults.
   const resolved = React.useMemo(() => resolveTradeVolumeBounds(bounds), [bounds]);
   const { minVolume, maxVolume } = resolved;
 
-  // Latest limits and measured track width for the normal JavaScript side.
+  // Latest limits for the normal JavaScript side.
   const resolvedRef = React.useRef(resolved);
-  const trackWidthRef = React.useRef(0);
 
   // Shared values: they live on the UI thread so the drag can move the thumb without waiting for
   // JavaScript. Track width, current lot, thumb position (0 to 1) and the lot limits.
@@ -808,9 +943,7 @@ export function ChartTradeVolumeSlider({
 
         // Measure the track width once it is on screen.
         onLayout={(e) => {
-          const w = e.nativeEvent.layout.width;
-          trackWidthRef.current = w;
-          trackWidthShared.value = w;
+          trackWidthShared.value = e.nativeEvent.layout.width;
         }}
       >
         {/* The track with its filled part. */}

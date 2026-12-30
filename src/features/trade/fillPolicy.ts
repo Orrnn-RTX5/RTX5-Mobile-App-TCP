@@ -25,13 +25,6 @@ export const FILL_POLICY_LABELS: Readonly<Record<OrderFillPolicy, string>> = {
   BOC: 'Book or Cancel',
 };
 
-export const FILL_POLICY_SHORT_LABELS: Readonly<Record<OrderFillPolicy, string>> = {
-  FOK: 'FOK',
-  IOC: 'IOC',
-  RETURN: 'RETURN',
-  BOC: 'BOC',
-};
-
 // Matches gateway `services/gateway/handlers/order_commands.go` binary fill-policy codes.
 export const ORDER_FILL_POLICY_CODES: Readonly<Record<OrderFillPolicy, number>> = {
   FOK: 1,

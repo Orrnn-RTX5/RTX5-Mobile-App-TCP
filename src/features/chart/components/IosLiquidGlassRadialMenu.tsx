@@ -632,9 +632,6 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
     return slots.map((slot, index) => ({ ...slot, slotIndex: index }));
   }, [actionItems, timeframeItems]);
 
-  const unifiedSlotsRef = useRef<UnifiedRadialSlot[]>(unifiedSlots);
-  unifiedSlotsRef.current = unifiedSlots;
-
   const slotByIndexRef = useRef<Map<number, UnifiedRadialSlot>>(new Map());
   slotByIndexRef.current = useMemo(() => {
     const map = new Map<number, UnifiedRadialSlot>();

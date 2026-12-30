@@ -72,7 +72,6 @@ import { appQueryClient } from '../../state/providers/AppProviders';
 
 // Theme colors and server data: the list of symbols the broker offers and the user's saved
 // watchlist on the server (read, add, remove, replace).
-import { useTheme } from '../../ui/theme/useTheme';
 import { GDark, GLight, ThemeColors } from '../../ui/theme/glass';
 import { useMarketSymbols } from '../../query/market';
 import {
@@ -435,8 +434,6 @@ const QUOTES_DARK_PRIMARY_TEXT = '#FFFFFF';
 const QUOTES_DARK_MUTED_TEXT = 'rgba(235,235,245,0.62)';
 const QUOTES_DARK_SUBTLE_TEXT = 'rgba(235,235,245,0.54)';
 const QUOTES_DARK_PLACEHOLDER_TEXT = 'rgba(235,235,245,0.52)';
-const QUOTES_DARK_ACCENT_SOFT = 'rgba(169,112,255,0.18)';
-const QUOTES_DARK_ACCENT_BORDER = 'rgba(169,112,255,0.36)';
 
 // The soft "shine" gradient laid over each card:
 // none in dark mode, very faint white in light mode.
@@ -800,6 +797,11 @@ const QuoteInitialSkeletonRows = React.memo(function QuoteInitialSkeletonRows({
 }) {
   const { t } = useTranslation();
   const appForeground = useAppForeground();
+  const conserveMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
 
   // The pulse animation value (it changes the opacity of the placeholder bars).
   const pulse = useRef(new Animated.Value(0.55)).current;
@@ -848,8 +850,10 @@ const QuoteInitialSkeletonRows = React.memo(function QuoteInitialSkeletonRows({
   useEffect(() => {
     pulse.stopAnimation();
 
-    // The user wants less motion, screen is unfocused, or app is backgrounded: keep the bars at a steady opacity and do not pulse.
-    if (!active || reduceMotionEnabled || !appForeground) {
+    // The user wants less motion, screen is unfocused, app is backgrounded, or a low-memory
+    // Android device is conserving CPU/heap (`RTX5-MOBILE-39`): keep static opacity without
+    // pumping 60fps Choreographer / FabricUIManager frame callbacks on cold start.
+    if (!active || reduceMotionEnabled || !appForeground || (Platform.OS === 'android' && conserveMemory)) {
       pulse.setValue(0.72);
       return;
     }
@@ -895,7 +899,7 @@ const QuoteInitialSkeletonRows = React.memo(function QuoteInitialSkeletonRows({
       animation.stop();
       pulse.stopAnimation();
     };
-  }, [active, appForeground, pulse, reduceMotionEnabled]);
+  }, [active, appForeground, conserveMemory, pulse, reduceMotionEnabled]);
 
   return (
     // The wrapper. Screen readers hear one item, "Quotes: Loading...", marked as busy.
@@ -3023,6 +3027,8 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
           // row.
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
+          contentInsetAdjustmentBehavior="never"
+          automaticallyAdjustContentInsets={false}
           showsVerticalScrollIndicator={false}
           onScrollBeginDrag={handleAddSymbolScrollBeginDrag}
           onScrollEndDrag={handleAddSymbolScrollEndDrag}
@@ -3279,16 +3285,30 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
     }
   }), []);
 
+  const appliedAddSymbolVisibleRef = useRef<boolean | null>(null);
+
   // Shows or hides the layer by changing the native view directly, without waiting for React. It
   // also hides the layer from screen readers and from touches while hidden.
-  // Omit iOS-only `accessibilityElementsHidden` on Android (`RTX5-MOBILE-2P`).
+  // Omit iOS-only `accessibilityElementsHidden` on Android (`RTX5-MOBILE-2P`) and skip untouched
+  // hidden writes (`RTX5-MOBILE-3X`).
   const writeVisibilityNow = useCallback((visible: boolean) => {
-    layerRef.current?.setNativeProps({
-      ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
-      importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
-      pointerEvents: visible ? 'auto' : 'none',
-      style: visible ? quotesAddSymbolHostStyles.layerVisible : quotesAddSymbolHostStyles.layerHidden,
-    });
+    if (!visible && appliedAddSymbolVisibleRef.current === null) {
+      return;
+    }
+    if (appliedAddSymbolVisibleRef.current === visible && Platform.OS === 'android') {
+      return;
+    }
+    appliedAddSymbolVisibleRef.current = visible;
+    try {
+      layerRef.current?.setNativeProps({
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
+        importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
+        pointerEvents: visible ? 'auto' : 'none',
+        style: visible ? quotesAddSymbolHostStyles.layerVisible : quotesAddSymbolHostStyles.layerHidden,
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
   }, []);
 
   // Give that function to the controller, so the controller can show or hide the layer at the
@@ -3653,7 +3673,6 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
 
   // The saved watchlist and the actions that change it.
   const quoteSymbols = useUserPreferences((st) => st.quoteSymbols);
-  const addQuoteSymbol = useUserPreferences((st) => st.addQuoteSymbol);
   const removeQuoteSymbol = useUserPreferences((st) => st.removeQuoteSymbol);
   const setQuoteSymbols = useUserPreferences((st) => st.setQuoteSymbols);
 
@@ -3812,8 +3831,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     watchlistIsLoading,
   });
 
-  // Server requests that add one symbol, remove one, or replace the whole list (new order).
-  const { mutate: serverAdd } = useAddToWatchlistMutation();
+  // Server requests that remove one symbol or replace the whole list (new order).
   const { mutate: serverRemove } = useRemoveWatchlistMutation();
   const { mutate: serverReplace } = useReplaceWatchlistMutation();
 
@@ -3825,13 +3843,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   const quoteWatchlistLoggedInRef = useRef(isLoggedIn);
   quoteWatchlistLoggedInRef.current = isLoggedIn;
 
-  // Send an add or a remove to the server, only when logged in.
-  const syncServerAdd = useCallback((symbol: string) => {
-    if (isLoggedIn) {
-      serverAdd(symbol);
-    }
-  }, [isLoggedIn, serverAdd]);
-
+  // Send a remove to the server, only when logged in.
   const syncServerRemove = useCallback((symbol: string) => {
     if (isLoggedIn) {
       serverRemove(symbol);
@@ -4414,14 +4426,6 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     quoteSheetFeedPauseReleaseRef.current?.();
     quoteSheetFeedPauseReleaseRef.current = null;
     quotesWsService.resumeReconnectAfterInteraction?.();
-  }, []);
-
-  // Not called anywhere at the moment; the add screen closes itself through its host.
-  /**
-   * Closes the 'Add Symbol' modal and returns focus to the main quotes watchlist.
-   */
-  const closeAddSymbolModal = useCallback(() => {
-    setShowAddModal(false);
   }, []);
 
   /**

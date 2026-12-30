@@ -14,30 +14,11 @@
 // Used by: MarketStatisticsScreen and QuoteInfoLaunchShell.
 // =============================================================================
 
-import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   resolveChartSymbolCategory,
   resolveChartSymbolFullName,
   resolveChartSymbolKey,
 } from '../chart/chartSymbolMetadata';
-
-export const dCol = (c: number, T: any) => c > 0 ? T.up : c < 0 ? T.down : T.textMuted;
-
-export const sgn = (c: number) => c > 0 ? '+' : '';
-
-export const CC: Record<string, string> = {
-  EUR: 'eu', USD: 'us', GBP: 'gb', JPY: 'jp', CHF: 'ch', AUD: 'au',
-  NZD: 'nz', CAD: 'ca', TRY: 'tr', ZAR: 'za', MXN: 'mx', SEK: 'se',
-  NOK: 'no', DKK: 'dk', CNH: 'cn', SGD: 'sg', HKD: 'hk', PLN: 'pl',
-  HUF: 'hu', CZK: 'cz', ILS: 'il', RUB: 'ru', BRL: 'br', INR: 'in',
-};
-
-export const flagUrl = (cc: string) => `https://flagcdn.com/w80/${cc}.png`;
-
-export const ASSET_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
-  BTC: 'logo-bitcoin', ETH: 'diamond-outline', XAU: 'ellipse', XAG: 'ellipse',
-  SPX: 'trending-up', US3: 'trending-up', NAS: 'trending-up', UK1: 'trending-up',
-};
 
 export type Meta = {
   name: string;

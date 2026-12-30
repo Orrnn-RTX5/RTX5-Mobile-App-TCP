@@ -36,8 +36,20 @@ import {
   saveShakeReportDisabled,
 } from './shakeReportPreferences';
 import { createReanimatedShakeSensorBridge } from './reanimatedShakeSensorBridge';
-import { ReanimatedShakeMotionSensor } from './ReanimatedShakeMotionSensor';
 import { isAndroidWorkletsTeardownSafe } from '../../../utils/workletsTeardownSafety';
+
+type ReanimatedShakeMotionSensorComponent =
+  typeof import('./ReanimatedShakeMotionSensor').ReanimatedShakeMotionSensor;
+let cachedReanimatedShakeMotionSensor: ReanimatedShakeMotionSensorComponent | null = null;
+function getReanimatedShakeMotionSensor(): ReanimatedShakeMotionSensorComponent {
+  if (!cachedReanimatedShakeMotionSensor) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedReanimatedShakeMotionSensor = (
+      require('./ReanimatedShakeMotionSensor') as typeof import('./ReanimatedShakeMotionSensor')
+    ).ReanimatedShakeMotionSensor;
+  }
+  return cachedReanimatedShakeMotionSensor;
+}
 
 const UNAVAILABLE_SHAKE_SENSOR: ShakeSensor = {
   isAvailableAsync: async () => false,
@@ -235,13 +247,16 @@ export function ShakeToReportBugHost() {
           Defense-in-depth render gate: on Android the animated sensor (useAnimatedSensor ->
           native SensorSetter HybridData) can NEVER mount on unsafe worklets-teardown builds,
           even if any bridge/sensor fallback ever raised `sensorGeneration > 0` there. */}
-      {sensorGeneration > 0 && (Platform.OS === 'android' || Platform.OS === 'ios') && (Platform.OS !== 'android' || isAndroidWorkletsTeardownSafe()) ? (
-        <ReanimatedShakeMotionSensor
-          key={sensorGeneration}
-          generation={sensorGeneration}
-          onSample={sensorBridge.emit}
-        />
-      ) : null}
+      {sensorGeneration > 0 && (Platform.OS === 'android' || Platform.OS === 'ios') && (Platform.OS !== 'android' || isAndroidWorkletsTeardownSafe()) ? (() => {
+        const ReanimatedShakeMotionSensor = getReanimatedShakeMotionSensor();
+        return (
+          <ReanimatedShakeMotionSensor
+            key={sensorGeneration}
+            generation={sensorGeneration}
+            onSample={sensorBridge.emit}
+          />
+        );
+      })() : null}
 
       {/* Full-screen Bug Report popup presented above whichever app screen the user shook from.
           Conditionally mounted only while open so hidden native Modal hosts never sit in UIKit's root VC chain. */}

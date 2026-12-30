@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   Keyboard,
   Platform,
   ScrollView,
@@ -17,6 +18,10 @@ import { useIsDarkTheme } from '../../../state/themeMode';
 import { resolveReplayTradingSheetHeights } from '../dockLayout';
 import { isReplayTradingEnabled } from '../flags';
 import { triggerReplayHapticImpact, triggerReplayHapticSelection } from '../haptics';
+import {
+  REPLAY_EXPAND_HIDDEN_TRANSLATE_Y,
+  useReplayPresenceAnimation,
+} from '../replayMotion';
 import { getReplayPalette } from '../replayTheme';
 import type { SimulatedPendingOrderType, SimulatedPosition } from '../types';
 import { useReplayStore } from '../useReplayStore';
@@ -24,6 +29,7 @@ import { useReplayStore } from '../useReplayStore';
 export interface ReplayTradingSheetProps {
   panelId: string;
   onEditPositionSlTp: (position: SimulatedPosition) => void;
+  keepMountedWhileExiting?: boolean;
 }
 
 type SheetTab = 'positions' | 'pending' | 'closed' | 'settings';
@@ -80,6 +86,7 @@ function formatSignedMoney(v: number): string {
 export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
   panelId,
   onEditPositionSlTp,
+  keepMountedWhileExiting = false,
 }) => {
   const isDark = useIsDarkTheme();
   const palette = getReplayPalette(isDark);
@@ -361,8 +368,40 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
     }
   }, [applyIosKeyboardLift]);
 
+  const { mounted: expandedMounted, progress: expandProgress } =
+    useReplayPresenceAnimation(tradingSheetExpanded);
+
+  const expandAnimatedStyle = useMemo(
+    () => ({
+      opacity: expandProgress,
+      transform: [
+        {
+          translateY: expandProgress.interpolate({
+            inputRange: [0, 1],
+            outputRange: [REPLAY_EXPAND_HIDDEN_TRANSLATE_Y, 0],
+          }),
+        },
+      ],
+    }),
+    [expandProgress],
+  );
+
+  const chevronAnimatedStyle = useMemo(
+    () => ({
+      transform: [
+        {
+          rotate: expandProgress.interpolate({
+            inputRange: [0, 1],
+            outputRange: ['0deg', '180deg'],
+          }),
+        },
+      ],
+    }),
+    [expandProgress],
+  );
+
   if (!isReplayTradingEnabled()) return null;
-  if (activePanelId !== panelId || status === 'idle') return null;
+  if ((activePanelId !== panelId || status === 'idle') && !keepMountedWhileExiting) return null;
 
   const surfaceBg = palette.dockBg;
   const cardBg = palette.cardBg;
@@ -450,22 +489,23 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
         <Text style={[styles.metricCompact, { color: textMuted }]} numberOfLines={1}>
           Pos ({simPositions.length})
         </Text>
-        <Ionicons
-          name={tradingSheetExpanded ? 'chevron-down' : 'chevron-up'}
-          size={16}
-          color={textMuted}
-        />
+        <Animated.View style={chevronAnimatedStyle}>
+          <Ionicons name="chevron-up" size={16} color={textMuted} />
+        </Animated.View>
       </Pressable>
 
       {/* Expanded Sheet Content */}
-      {tradingSheetExpanded ? (
-        <View
+      {expandedMounted ? (
+        <Animated.View
+          pointerEvents={tradingSheetExpanded ? 'auto' : 'none'}
+          needsOffscreenAlphaCompositing={false}
           style={[
             styles.expandedBody,
             {
               borderTopColor: borderCol,
               maxHeight: sheetHeights.expandedMaxHeight,
             },
+            expandAnimatedStyle,
           ]}
         >
           {status === 'selecting' ? (
@@ -984,7 +1024,7 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
               </View>
             </>
           )}
-        </View>
+        </Animated.View>
       ) : null}
     </View>
   );

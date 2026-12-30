@@ -14,7 +14,7 @@
 //   allowing `useFonts(STARTUP_ICON_FONTS)` to resolve synchronously on Render 1.
 // =============================================================================
 
-import React, { memo } from 'react';
+import { memo } from 'react';
 import Svg, { Path } from 'react-native-svg';
 
 export const CANDLESTICK_CHART_ICON_PATH =

@@ -448,9 +448,6 @@ export function activateBrokerSession(
   return activeCapture;
 }
 
-// Alias for `activateBrokerSession`.
-export const activateActiveBrokerSession = activateBrokerSession;
-
 // Returns the currently committed `{ session, credentials }` capture, or `null` if logged out.
 export function captureActiveBrokerSession(): ActiveBrokerSessionCapture | null {
   return activeCapture;

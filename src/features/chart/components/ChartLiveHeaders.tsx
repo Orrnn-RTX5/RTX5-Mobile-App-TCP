@@ -15,15 +15,6 @@
 import { useTheme } from '../../../ui/theme/useTheme';
 import React, { useEffect, useState } from 'react';
 import { Text, View, type StyleProp, type TextStyle } from 'react-native';
-import {
-  type TradeVolumeBounds,
-} from '../../../utils/tradeVolume';
-import {
-  type ChartTimeRange,
-} from '../timeRangePresets';
-import {
-  type FooterLotPickerMode,
-} from '../chartTradeInteractionUtils';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { formatBackendPrice } from '../../../utils/backendPrice';
 import { formatBackendDailyChange } from '../../../utils/backendDailyChange';

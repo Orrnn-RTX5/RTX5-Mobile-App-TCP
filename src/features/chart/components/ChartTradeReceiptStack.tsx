@@ -42,7 +42,6 @@ export * from './chartTradeReceiptStackController';
 // each card is without measuring it, which makes scrolling to the newest card exact.
 const CARD_HEIGHT = 32;
 const CARD_GAP = 2;
-const ITEM_HEIGHT = CARD_HEIGHT + CARD_GAP;
 
 // The small gap drawn between two cards.
 // Keep spacing inside FlatList's measured cells, including virtualized ranges.

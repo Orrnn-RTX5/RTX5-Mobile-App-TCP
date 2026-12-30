@@ -1771,6 +1771,7 @@ export function ModifyPositionScreen({
         alwaysBounceVertical={false}
         overScrollMode="never"
         contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
       >
         {/* Plain Full-Bleed Position Overview Strip */}
         <View style={styles.positionBanner}>
@@ -1826,6 +1827,8 @@ export function ModifyPositionScreen({
             horizontal
             nestedScrollEnabled
             canCancelContentTouches={Platform.OS === 'ios'}
+            contentInsetAdjustmentBehavior="never"
+            automaticallyAdjustContentInsets={false}
             showsHorizontalScrollIndicator={false}
             keyboardShouldPersistTaps="always"
             style={styles.orderTypeTabsScroll}

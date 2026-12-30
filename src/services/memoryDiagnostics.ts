@@ -1051,8 +1051,6 @@ const DEFAULT_PAGE_SIZE_BYTES = 4096;
 const SUPPORTED_KERNEL_PAGE_SIZES_BYTES = [4096, 16384, 65536] as const;
 let observedAndroidKernelPageSizeBytes: number | null = null;
 let androidKernelPageSizeSyncAttempted = false;
-let androidKernelPageSizeMeasured = false;
-let androidKernelPageSizeProbePromise: Promise<number> | null = null;
 
 /**
  * Computes the actual OS kernel page size in bytes by comparing `/proc/self/status`
@@ -1140,7 +1138,6 @@ function tryMeasureAndroidKernelPageSizeBytesSync(): number | null {
         );
         if (measured !== null) {
           observedAndroidKernelPageSizeBytes = measured;
-          androidKernelPageSizeMeasured = true;
           return measured;
         }
       }
@@ -1149,60 +1146,6 @@ function tryMeasureAndroidKernelPageSizeBytesSync(): number | null {
     // Fall back cleanly to async measurement or 4096 B default when sync procfs is unavailable.
   }
   return null;
-}
-
-/**
- * Lazily measures the actual Android kernel page size once per session by reading
- * `/proc/self/status` + `/proc/self/statm` (falling back to `KernelPageSize:` from
- * `/proc/self/smaps`, or `4096` if procfs measurement is unavailable).
- */
-export async function measureAndroidKernelPageSizeBytes(): Promise<number> {
-  if (observedAndroidKernelPageSizeBytes !== null && observedAndroidKernelPageSizeBytes > 0) {
-    return observedAndroidKernelPageSizeBytes;
-  }
-  const syncMeasured = tryMeasureAndroidKernelPageSizeBytesSync();
-  if (syncMeasured !== null) {
-    return syncMeasured;
-  }
-  if (androidKernelPageSizeMeasured) {
-    return DEFAULT_PAGE_SIZE_BYTES;
-  }
-  if (androidKernelPageSizeProbePromise) {
-    return androidKernelPageSizeProbePromise;
-  }
-  const rn = loadReactNative();
-  if (rn?.Platform?.OS?.toLowerCase() !== 'android') {
-    return DEFAULT_PAGE_SIZE_BYTES;
-  }
-
-  androidKernelPageSizeProbePromise = (async () => {
-    try {
-      const [statusText, statmText] = await Promise.all([
-        readAndroidProcFileText('file:///proc/self/status'),
-        readAndroidProcFileText('file:///proc/self/statm'),
-      ]);
-      const measured = parseKernelPageSizeFromStatusAndStatm(statusText, statmText);
-      if (measured !== null) {
-        observedAndroidKernelPageSizeBytes = measured;
-        return measured;
-      }
-
-      const smapsText = await readAndroidProcFileText('file:///proc/self/smaps', 900);
-      const smapsPageSize = parseAndroidProcSmapsKernelPageSizeBytes(smapsText);
-      if (smapsPageSize !== null) {
-        observedAndroidKernelPageSizeBytes = smapsPageSize;
-        return smapsPageSize;
-      }
-    } catch {
-      // Ignore procfs access errors and fall back safely to 4096 B.
-    } finally {
-      androidKernelPageSizeMeasured = true;
-      androidKernelPageSizeProbePromise = null;
-    }
-    return observedAndroidKernelPageSizeBytes ?? DEFAULT_PAGE_SIZE_BYTES;
-  })();
-
-  return androidKernelPageSizeProbePromise;
 }
 
 /**
@@ -2031,11 +1974,6 @@ let lastCollectedDiagnosticsSnapshot: MemoryDiagnosticsSnapshot | null = null;
 
 let sessionTeardownCleanupBound = false;
 
-/** Releases cached diagnostics snapshot retention on session teardown/logout. */
-export function clearMemoryDiagnosticsSessionSnapshot(): void {
-  lastCollectedDiagnosticsSnapshot = null;
-}
-
 function ensureSessionTeardownCleanupBound(): void {
   if (sessionTeardownCleanupBound) return;
   sessionTeardownCleanupBound = true;
@@ -2246,8 +2184,6 @@ export function __resetMemoryDiagnosticsProbeForTests(): void {
   deviceTotalRamProbePromise = null;
   observedAndroidKernelPageSizeBytes = null;
   androidKernelPageSizeSyncAttempted = false;
-  androidKernelPageSizeMeasured = false;
-  androidKernelPageSizeProbePromise = null;
   inFlightNativeDeviceContextsPromise = null;
   inFlightLiveRamSamplePromise = null;
   lastCollectedDiagnosticsSnapshot = null;

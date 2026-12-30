@@ -41,87 +41,9 @@ export type InstrumentContractSpec = {
   contractSize?: number | null;
 };
 
-// Default contract size, used when a symbol has none: 100,000 (one standard forex lot).
-// The "_" inside the number is only there to make it easy to read.
-export const DEFAULT_CONTRACT_SIZE = 100_000;
-
 // Makes a symbol name standard: trims the spaces and uses capital letters, so
 // " eurusd " and "EURUSD" are treated as the same symbol.
 const normalizeSymbolKey = (symbol: string) => symbol.trim().toUpperCase();
-
-// netPositionCharges: adds the swap and the commission of one position.
-// NOTE: nothing in this file calls this helper right now.
-// Live ticks recalculate only price profit. Swap and commission are already
-// part of open-position net P/L, so keep them once when rebuilding floating P/L.
-const netPositionCharges = (position: PositionItem): number =>
-  // "Number(x) || 0" means: turn x into a number, and use 0 if it is missing or not a number.
-  (Number(position.swap) || 0) + (Number(position.commission) || 0);
-
-// derivePriceToPnlFactor: how much money (in account currency) the position
-// gains or loses when the price moves by 1.
-// NOTE: nothing in this file calls this helper right now. It is kept for reference.
-/**
- * Account-currency P&L per unit of price move for a position.
- *
- * A raw `volume * contractSize` factor is computed in the symbol's QUOTE
- * currency, so it is only correct when that equals the account currency. For
- * USDJPY, EURGBP, XAUUSD, indices, crypto, etc. it silently under/over-states
- * floating P&L. Instead we reverse-engineer the factor from the server's
- * authoritative snapshot `(pnl - swap - commission) / priceDelta` — this
- * implicitly carries the contract size AND the quote→account FX conversion the
- * broker already applied. `volume * contractSize` is only the last-resort
- * fallback for a position that has not moved from its open price yet (so no
- * calibration signal exists, and its P&L is ~0 anyway).
- *
- * This mirrors `derivePriceToPnlFactor` in features/trade/livePositionMetrics.ts
- * (the canonical per-row implementation); keep the two in sync.
- */
-const derivePriceToPnlFactor = (
-  // position = the open trade.
-  position: PositionItem,
-
-  // direction = +1 for a buy trade, -1 for a sell trade.
-  direction: number,
-
-  // volume = the size of the trade in lots.
-  volume: number,
-
-  // contractSize = units per lot for this symbol.
-  contractSize: number,
-): number => {
-  // The swap fee of the position (0 if missing).
-  const swap = Number(position.swap) || 0;
-
-  // The commission fee of the position (0 if missing).
-  const commission = Number(position.commission) || 0;
-
-  // Profit that came only from the price move: total pnl minus the two fees.
-  const basePnl = (Number(position.pnl) || 0) - swap - commission;
-
-  // The current price that the server sent in its snapshot.
-  const snapshotPrice = Number(position.currentPrice);
-
-  // The price at which the trade was opened.
-  const openPrice = Number(position.openPrice);
-
-  // How far the price moved in the trade's favour (a negative value means against it).
-  const snapshotDelta = (snapshotPrice - openPrice) * direction;
-
-  // Use the server numbers only when the price really moved (the move is a real
-  // number and is bigger than the smallest possible number).
-  if (Number.isFinite(snapshotDelta) && Math.abs(snapshotDelta) > Number.EPSILON) {
-    // factor = profit divided by the price move = money per 1 unit of price.
-    const factor = basePnl / snapshotDelta;
-
-    // Use it only if it is a real number and not zero.
-    if (Number.isFinite(factor) && factor !== 0) {
-      return factor;
-    }
-  }
-
-  // Fallback when the price did not move yet: volume multiplied by contract size.
-  return volume * contractSize;
-};
 
 // ---- buildContractSizeMap ---------------------------------------------------
 // Turns a list of instruments into a lookup table: { SYMBOL: contractSize }.

@@ -153,12 +153,6 @@ type SavedAccountsState = {
 
   // UI: Removes a saved account card matching `(login, brokerId)` from the list.
   removeAccount: (login: string, brokerId: string) => void;
-
-  // Updates `lastUsedAt` to `Date.now()` for the specified `(login, brokerId)`.
-  touchLastUsed: (login: string, brokerId: string) => void;
-
-  // UI: Clears all saved accounts from the registry.
-  clearAll: () => void;
 };
 
 // AsyncStorage key under which the public saved-accounts metadata list is stored.
@@ -594,39 +588,6 @@ export const useSavedAccounts = create<SavedAccountsState>()(
           recordAccountJournalEvent(`saved account removed for broker ${brokerId}`, {
             level: 'success',
             accountLogin: login,
-          });
-        }
-      },
-
-      // Updates `lastUsedAt` for `(login, brokerId)` when the user selects or switches to that account.
-      touchLastUsed: (login, brokerId) => {
-        const accountKey = buildAccountEnvironmentKey(brokerId, login);
-        const existed = get().accounts.some(
-          (a) => buildAccountEnvironmentKey(a.brokerId, a.login) === accountKey,
-        );
-
-        set((state) => ({
-          accounts: state.accounts.map((a) =>
-            buildAccountEnvironmentKey(a.brokerId, a.login) === accountKey
-              ? { ...a, lastUsedAt: Date.now() }
-              : a,
-          ),
-        }));
-
-        if (existed) {
-          recordAccountJournalEvent(`saved account selected for broker ${brokerId}`, {
-            accountLogin: login,
-          });
-        }
-      },
-
-      // UI: Removes all saved accounts from the store and logs the count in the journal.
-      clearAll: () => {
-        const count = get().accounts.length;
-        set({ accounts: [] });
-        if (count > 0) {
-          recordAccountJournalEvent(`cleared ${count} saved account${count === 1 ? '' : 's'}`, {
-            level: 'success',
           });
         }
       },

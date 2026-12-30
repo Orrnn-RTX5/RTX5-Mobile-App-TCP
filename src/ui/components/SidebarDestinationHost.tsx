@@ -275,6 +275,7 @@ const SidebarDestinationLayer = memo(function SidebarDestinationLayer({
 
       // Prevent Android view-flattening from removing this native container node.
       collapsable={false}
+      needsOffscreenAlphaCompositing={false}
       style={[
         // Full-screen absolute positioning.
         styles.destination,
@@ -345,7 +346,12 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     lastActivatedAtByDestinationRef.current[destination] = monotonicNow;
   }, []);
 
-  // Build stable per-destination ref setter callbacks that immediately synchronize native visibility on mount.
+  const appliedNativeVisibleRef = useRef<Partial<Record<SidebarHostDestination, boolean>>>({});
+
+  // Build stable per-destination ref setter callbacks. Only touch `setNativeProps`
+  // during ref attach when the destination is ALREADY active (diverging from initial
+  // hidden JSX); calling `setNativeProps` on hidden mounts stamps RN 0.88 Fabric's
+  // `nativeProps_DEPRECATED` on idle layers (`RTX5-MOBILE-3X`).
   const layerRefSetters = useMemo(() => Object.fromEntries(
     SIDEBAR_HOST_DESTINATIONS.map((destination) => [
       destination,
@@ -354,29 +360,50 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
         if (layer) {
           mountedSidebarDestinations.add(destination);
           const visible = controller.getSnapshot().activeDestination === destination;
-          layer.setNativeProps({
-            ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
-            importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
-            pointerEvents: visible ? 'auto' : 'none',
-            style: visible ? styles.destinationVisible : styles.destinationHidden,
-          });
+          if (visible) {
+            appliedNativeVisibleRef.current[destination] = true;
+            try {
+              layer.setNativeProps({
+                ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
+                importantForAccessibility: 'auto',
+                pointerEvents: 'auto',
+                style: styles.destinationVisible,
+              });
+            } catch {
+              // Ignore transient detached Fabric ShadowNode writes.
+            }
+          }
         } else {
           mountedSidebarDestinations.delete(destination);
+          delete appliedNativeVisibleRef.current[destination];
         }
       },
     ]),
   ) as Record<SidebarHostDestination, RefCallback<View>>, [controller]);
 
-  // Full sweep helper that synchronizes all 7 layer refs with `visualDestination` (used on initial registration and app resume).
+  // Full sweep helper that synchronizes revealed layers with `visualDestination`
+  // while skipping untouched hidden layers (`RTX5-MOBILE-3X`).
   const sweepVisualDestinationNow = useCallback((visualDestination: SidebarHostDestination | null) => {
     for (const destination of SIDEBAR_HOST_DESTINATIONS) {
       const visible = destination === visualDestination;
-      layerRefs.current[destination]?.setNativeProps({
-        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
-        importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
-        pointerEvents: visible ? 'auto' : 'none',
-        style: visible ? styles.destinationVisible : styles.destinationHidden,
-      });
+      const prev = appliedNativeVisibleRef.current[destination];
+      if (!visible && prev === undefined) {
+        continue;
+      }
+      if (prev === visible && Platform.OS === 'android') {
+        continue;
+      }
+      appliedNativeVisibleRef.current[destination] = visible;
+      try {
+        layerRefs.current[destination]?.setNativeProps({
+          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: !visible } : null),
+          importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
+          pointerEvents: visible ? 'auto' : 'none',
+          style: visible ? styles.destinationVisible : styles.destinationHidden,
+        });
+      } catch {
+        // Ignore transient detached Fabric ShadowNode writes.
+      }
     }
 
     nativeVisualDestinationRef.current = visualDestination;
@@ -393,21 +420,31 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     // Reveal the replacement before hiding the previous layer, so its cached
     // header never flashes the underlying tab's hamburger during the swap.
     if (visualDestination) {
-      layerRefs.current[visualDestination]?.setNativeProps({
-        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: false } : null),
-        importantForAccessibility: 'auto',
-        pointerEvents: 'auto',
-        style: [styles.destination, styles.destinationVisible],
-      });
+      appliedNativeVisibleRef.current[visualDestination] = true;
+      try {
+        layerRefs.current[visualDestination]?.setNativeProps({
+          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: false } : null),
+          importantForAccessibility: 'auto',
+          pointerEvents: 'auto',
+          style: styles.destinationVisible,
+        });
+      } catch {
+        // Ignore transient detached Fabric ShadowNode writes.
+      }
     }
 
     if (previousDestination && previousDestination !== visualDestination) {
-      layerRefs.current[previousDestination]?.setNativeProps({
-        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
-        importantForAccessibility: 'no-hide-descendants',
-        pointerEvents: 'none',
-        style: [styles.destination, styles.destinationHidden],
-      });
+      appliedNativeVisibleRef.current[previousDestination] = false;
+      try {
+        layerRefs.current[previousDestination]?.setNativeProps({
+          ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
+          importantForAccessibility: 'no-hide-descendants',
+          pointerEvents: 'none',
+          style: styles.destinationHidden,
+        });
+      } catch {
+        // Ignore transient detached Fabric ShadowNode writes.
+      }
     }
 
     nativeVisualDestinationRef.current = visualDestination;
@@ -624,6 +661,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
   return (
     <View
       style={styles.host}
+      needsOffscreenAlphaCompositing={false}
       pointerEvents="box-none"
       accessibilityElementsHidden={!activeDestination}
       importantForAccessibility={activeDestination ? 'auto' : 'no-hide-descendants'}

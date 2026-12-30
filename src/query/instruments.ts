@@ -21,7 +21,7 @@ import { useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 // Import the instrument metadata fetcher and synchronous in-memory cache reader.
-import { fetchInstrumentMeta, getCachedInstrumentMeta, InstrumentMetaDTO } from '../api/instruments';
+import { fetchInstrumentMeta, getCachedInstrumentMeta } from '../api/instruments';
 
 // Import symbol normalizer so query keys use canonical uppercase symbol identifiers.
 import { normalizeSymbol } from '../domain/symbols';

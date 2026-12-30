@@ -33,7 +33,7 @@
 // =============================================================================
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Keyboard, Modal, StatusBar } from 'react-native';
+import { Animated, Easing, Keyboard, Modal, Platform, StatusBar, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
 import { router, usePathname } from 'expo-router';
 import { useBrokerDirectory } from '../../query/broker';
@@ -54,6 +54,7 @@ import type { BrokerSessionCommitAuthorization } from '../../services/brokerSess
 import { extractMarketSymbols } from '../../domain/marketSymbols';
 import { normalizeSymbol } from '../../domain/symbols';
 import { DemoAccountScreen } from './DemoAccountScreen';
+import { InvestorReadOnlyLoginModal, useInvestorReadOnlyLoginConfirm } from './InvestorReadOnlyLoginModal';
 import { releaseDemoAccountLaunchCoverAfterPresented } from './demoAccountLaunchCoverController';
 import { releaseLoginAccountLaunchCoverAfterPresented } from './loginAccountLaunchCoverController';
 import { resolveLoginBrokerPresentation } from './loginBrokerPresentation';
@@ -111,6 +112,17 @@ function releaseLaunchCoversAfterPresented() {
 
 const EMPTY_DEMO_BROKER_OPTIONS: ReturnType<typeof getDemoBrokerOptions> = [];
 const EMPTY_BROKER_PICKER_ACTIONS: Array<{ label: string; subtitle?: string; selected?: boolean; disabled?: boolean; onPress: () => void }> = [];
+const EMPTY_BROKER_SERVER_LABEL_MAP = new Map<string, string>();
+const BROKER_PICKER_PREWARM_DELAY_MS = 160;
+const LEGACY_CREDENTIAL_SCRUB_DELAY_MS = 250;
+// Native-driver slide/fade timings matched to OS-native push transitions & Chart Preferences
+// (zero Reanimated worklets so legacy Android Build #102 stays 100% crash-safe).
+const AUTH_PAGE_OPEN_OPACITY_MS = 190;
+const AUTH_PAGE_OPEN_SLIDE_MS = 220;
+const AUTH_PAGE_CLOSE_MS = 150;
+const AUTH_PAGE_SLIDE_OFFSET_X = 56;
+const AUTH_PAGE_INTRA_MODAL_START_OPACITY = 0.92;
+const AUTH_PAGE_FILL_STYLE = { flex: 1 } as const;
 
 const SAVED_PASSWORD_LOOKUP_DEBOUNCE_MS = 300;
 
@@ -194,13 +206,19 @@ export function GuestFlowHost() {
   const isLoggedIn = useUserPreferences(state => state.isLoggedIn);
   const savedAccountsHydrated = useSavedAccounts(state => state.hasHydrated);
   const [brokerPickerVisible, setBrokerPickerVisible] = useState(false);
+  const [brokerPickerPrewarmed, setBrokerPickerPrewarmed] = useState(false);
+  const brokerPickerVisibleRef = useRef(brokerPickerVisible);
+  brokerPickerVisibleRef.current = brokerPickerVisible;
+  const investorLoginConfirm = useInvestorReadOnlyLoginConfirm();
+  const investorLoginConfirmCancelRef = useRef(investorLoginConfirm.cancel);
+  investorLoginConfirmCancelRef.current = investorLoginConfirm.cancel;
   const busy = flow.screen === 'submitting' || flow.screen === 'hydrating';
   const visible = !['guest', 'ready'].includes(flow.screen);
   const directoryNeeded = visible || brokerPickerVisible || (!isLoggedIn && !context);
   const directory = useBrokerDirectory(directoryNeeded);
   const demoBrokerOptions = useMemo(
-    () => (flow.form === 'demo' ? getDemoBrokerOptions(directory.data) : EMPTY_DEMO_BROKER_OPTIONS),
-    [directory.data, flow.form],
+    () => (flow.form === 'demo' || brokerPickerPrewarmed ? getDemoBrokerOptions(directory.data) : EMPTY_DEMO_BROKER_OPTIONS),
+    [brokerPickerPrewarmed, directory.data, flow.form],
   );
   const selectedDemoBroker = useMemo(
     () => demoBrokerOptions.find(broker => broker.brokerId === flow.context?.brokerId),
@@ -254,7 +272,9 @@ export function GuestFlowHost() {
   useEffect(() => subscribeAuthFlow(() => {
     if (getAuthFlowState().screen !== 'guest') return;
     brokerPickerRequest.current += 1;
+    brokerPickerVisibleRef.current = false;
     setBrokerPickerVisible(false);
+    investorLoginConfirmCancelRef.current();
     cancelBrokerSessionCommitAuthorization(authorization.current);
     authorization.current = null;
     committedNamespace.current = null;
@@ -271,13 +291,13 @@ export function GuestFlowHost() {
   }), [setIdentity, setPassword, setPhone, setName, setConfirmation, setInvestorPassword, setRemember, resetOtpChallengeState]);
 
   // Clean up any pending authorization or open auth flow if the root host unmounts.
-  useEffect(() => () => { brokerPickerRequest.current += 1; cancelBrokerSessionCommitAuthorization(authorization.current); dismissAuthFlow(); }, []);
+  useEffect(() => () => { brokerPickerRequest.current += 1; brokerPickerVisibleRef.current = false; cancelBrokerSessionCommitAuthorization(authorization.current); dismissAuthFlow(); }, []);
 
   // Close the broker picker on navigation and cancel abandoned login flows if
   // the user navigates away to an unrelated screen.
   useEffect(() => {
     const previous = previousPath.current; previousPath.current = pathname;
-    if (previous !== pathname) { brokerPickerRequest.current += 1; setBrokerPickerVisible(false); }
+    if (previous !== pathname) { brokerPickerRequest.current += 1; brokerPickerVisibleRef.current = false; setBrokerPickerVisible(false); }
     if (completeDeferredAuthEntry(pathname)) return;
     if (previous === pathname || ['guest', 'ready'].includes(getAuthFlowState().screen)) return;
 
@@ -486,12 +506,22 @@ export function GuestFlowHost() {
     return () => controller.abort();
   }, [context, shouldFetchBrokerConfig]);
 
-  // Pre-scrub any retired legacy SecureStore keys when the login/demo auth sheet opens
-  // so iOS Keychain does not serialize 7 redundant SecItemDelete XPC calls on submit.
+  // Pre-scrub any retired legacy SecureStore keys strictly AFTER the open glide settles
+  // so Frame 0 never stalls behind 7 sequential Keychain/SecureStore XPC calls.
   useEffect(() => {
-    if (flow.screen === 'login' || flow.screen === 'demo') {
+    if (flow.screen !== 'login' && flow.screen !== 'demo') return undefined;
+    const scheduleTimer = (globalThis as { setTimeout?: typeof setTimeout }).setTimeout;
+    const cancelTimer = (globalThis as { clearTimeout?: typeof clearTimeout }).clearTimeout;
+    if (typeof scheduleTimer !== 'function') {
       void clearLegacyAuthSessionCredentials().catch(() => undefined);
+      return undefined;
     }
+    const timer = scheduleTimer(() => {
+      void clearLegacyAuthSessionCredentials().catch(() => undefined);
+    }, LEGACY_CREDENTIAL_SCRUB_DELAY_MS);
+    return () => {
+      if (typeof cancelTimer === 'function') cancelTimer(timer);
+    };
   }, [flow.screen]);
 
   // For signed-out guests, fetch the public market catalog to seed the Quotes
@@ -654,19 +684,98 @@ export function GuestFlowHost() {
     };
   }, [isLoginFormOpen, activeLoginBrokerId, identity, savedAccountsHydrated, setPassword, setRemember]);
 
-  // Dismiss the auth dialog, clear form inputs, and roll back any incomplete session.
-  const close = () => {
-    const committed = committedNamespace.current;
-    dismissAuthFlow(); setIdentity(''); setPassword(''); setConfirmation('');
-    setInvestorPassword('');
-    userEditedIdentityRef.current = false;
-    userEditedPasswordRef.current = false;
-    cancelBrokerSessionCommitAuthorization(authorization.current);
-    committedNamespace.current = null;
+  // Native-driver smooth slide-in / intra-modal swap / slide-out transition state
+  // (gracefully disabled in headless Node VM tests where RN Animated is unmocked).
+  const rnAnimated = Animated as unknown as { Value?: unknown; View?: unknown } | undefined;
+  const rnEasing = Easing as unknown as { out?: unknown } | undefined;
+  const supportsNativeAuthTransition = Boolean(
+    typeof rnAnimated?.Value === 'function'
+    && rnAnimated?.View
+    && typeof rnEasing?.out === 'function'
+    && Platform?.OS !== 'web',
+  );
+  const authPageOpacity = useRef(supportsNativeAuthTransition ? new Animated.Value(0) : null).current;
+  const authPageSlideX = useRef(supportsNativeAuthTransition ? new Animated.Value(1) : null).current;
+  const authPageAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const authPageFrameRef = useRef<number | null>(null);
+  const authPageAnimTokenRef = useRef(0);
+  const authModalClosingRef = useRef(false);
+  const [authModalClosing, setAuthModalClosing] = useState(false);
+  const [authModalOpaqueBg, setAuthModalOpaqueBg] = useState(false);
+  const authModalOpaqueBgRef = useRef(false);
+  authModalOpaqueBgRef.current = authModalOpaqueBg;
 
-    // Cancel only the incomplete session owned by this form. Opening or
-    // cancelling a broker login must leave a previous account signed in.
-    if (committed && captureActiveBrokerSession()?.session.cacheNamespace === committed) void logoutBrokerSession();
+  const cancelAuthPageTransition = useCallback(() => {
+    if (authPageFrameRef.current !== null) {
+      try {
+        if (typeof globalThis.cancelAnimationFrame === 'function') {
+          globalThis.cancelAnimationFrame(authPageFrameRef.current);
+        }
+      } catch {
+        // Ignore already fired frame.
+      }
+      authPageFrameRef.current = null;
+    }
+    authPageAnimRef.current?.stop();
+    authPageAnimRef.current = null;
+  }, []);
+
+  // Dismiss the auth dialog (smooth 150ms native glide-out on full-screen auth pages,
+  // synchronous commit for trade choice popups and headless VM tests), clear form inputs,
+  // and roll back any incomplete session.
+  const close = () => {
+    const commitCloseNow = () => {
+      cancelAuthPageTransition();
+      authPageAnimTokenRef.current += 1;
+      authModalClosingRef.current = false;
+      setAuthModalClosing(false);
+      setAuthModalOpaqueBg(false);
+      const committed = committedNamespace.current;
+      dismissAuthFlow(); setIdentity(''); setPassword(''); setConfirmation('');
+      setInvestorPassword('');
+      userEditedIdentityRef.current = false;
+      userEditedPasswordRef.current = false;
+      cancelBrokerSessionCommitAuthorization(authorization.current);
+      committedNamespace.current = null;
+
+      // Cancel only the incomplete session owned by this form. Opening or
+      // cancelling a broker login must leave a previous account signed in.
+      if (committed && captureActiveBrokerSession()?.session.cacheNamespace === committed) void logoutBrokerSession();
+    };
+
+    const isChoiceSheet = getAuthFlowState().screen === 'choice' && getAuthFlowState().variant === 'login';
+    if (!supportsNativeAuthTransition || !authPageOpacity || !authPageSlideX || isChoiceSheet) {
+      commitCloseNow();
+      return;
+    }
+    if (authModalClosingRef.current) return;
+    cancelAuthPageTransition();
+    authModalClosingRef.current = true;
+    setAuthModalClosing(true);
+    setAuthModalOpaqueBg(false);
+    authPageAnimTokenRef.current += 1;
+    const token = authPageAnimTokenRef.current;
+    Keyboard.dismiss();
+    const exitAnim = Animated.parallel([
+      Animated.timing(authPageOpacity, {
+        toValue: 0,
+        duration: AUTH_PAGE_CLOSE_MS,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(authPageSlideX, {
+        toValue: 1,
+        duration: AUTH_PAGE_CLOSE_MS,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]);
+    authPageAnimRef.current = exitAnim;
+    exitAnim.start(() => {
+      if (authPageAnimTokenRef.current !== token) return;
+      authPageAnimRef.current = null;
+      commitCloseNow();
+    });
   };
 
   const submit = async () => {
@@ -705,6 +814,29 @@ export function GuestFlowHost() {
       const session = await authRequestPromise;
       if (__DEV__) console.info('[AuthTiming] authentication response', Date.now() - authStartedAt);
       if (!isAuthAttemptCurrent(attempt)) return;
+      if (operation.state.form === 'login' && session.investor) {
+        const decision = await investorLoginConfirm.confirm(
+          {
+            accountLogin: session.accountLogin,
+            brokerName: String(
+              session.metadata.broker_name ||
+              selected.name ||
+              session.metadata.server ||
+              selected.brokerId,
+            ),
+          },
+          operation.signal,
+        );
+        if (!isAuthAttemptCurrent(attempt)) return;
+        if (decision !== 'confirm') {
+          cancelBrokerSessionCommitAuthorization(authorization.current);
+          authorization.current = null;
+          setPassword('');
+          userEditedPasswordRef.current = false;
+          setAuthProgress(attempt, 'login', '');
+          return;
+        }
+      }
       if (operation.state.form === 'demo') setRegisteredAccount({ attempt, metadata: session.metadata });
       setAuthProgress(attempt, 'hydrating');
       let hydration: ReturnType<typeof bootstrapApp> | undefined;
@@ -897,19 +1029,20 @@ export function GuestFlowHost() {
     // Opens the searchable broker switcher sheet while pausing the active auth form.
     if (!beginAuthBrokerSelection()) return;
     Keyboard.dismiss();
-    brokerPickerRequest.current += 1;
+    brokerPickerVisibleRef.current = true;
     setBrokerPickerVisible(true);
     setLocalError('');
   };
 
   // Closes the broker switcher sheet without changing the selected broker.
-  const closeBrokerPicker = () => {
+  const closeBrokerPicker = useCallback(() => {
     if (brokerPickerRequest.current !== pickerRequest) return;
     brokerPickerRequest.current += 1;
+    brokerPickerVisibleRef.current = false;
     setBrokerPickerVisible(false);
     cancelAuthBrokerSelection();
     setLocalError('');
-  };
+  }, [pickerRequest]);
 
   // Stable ref-backed callbacks so memoized child screens do not re-render when
   // unrelated host state updates.
@@ -991,11 +1124,52 @@ export function GuestFlowHost() {
   // Shared with the pre-built Login launch copy, which must show the same values.
   const loginBroker = useMemo(() => resolveLoginBrokerPresentation(directory.data, flow.context), [directory.data, flow.context]);
 
-  // Build rows for the searchable "Select Broker" bottom sheet only while it is
-  // open so tapping a broker row to enter LoginAccountScreen does zero O(N^2)
-  // picker-row work on Frame 0.
+  const guestModalOpen = brokerPickerVisible || (visible && (Boolean(context) || flow.screen === 'select-broker'));
+
+  // Pre-warm the server picker sheet shortly after the Login/Demo modal paints
+  // so opening the modal keeps Frame 0 fast AND tapping Server slides smoothly
+  // without cold-mounting the sheet or running O(N^2) directory scans on tap.
+  useEffect(() => {
+    if (!guestModalOpen) {
+      setBrokerPickerPrewarmed(false);
+      return undefined;
+    }
+    if (brokerPickerVisible) {
+      setBrokerPickerPrewarmed(true);
+      return undefined;
+    }
+    const scheduleTimer = (globalThis as { setTimeout?: typeof setTimeout }).setTimeout;
+    const cancelTimer = (globalThis as { clearTimeout?: typeof clearTimeout }).clearTimeout;
+    if (typeof scheduleTimer !== 'function') return undefined;
+    const timer = scheduleTimer(() => {
+      setBrokerPickerPrewarmed(true);
+    }, BROKER_PICKER_PREWARM_DELAY_MS);
+    return () => {
+      if (typeof cancelTimer === 'function') cancelTimer(timer);
+    };
+  }, [guestModalOpen, brokerPickerVisible]);
+
+  // Index directory server labels lazily once pre-warmed (160ms after open) or on
+  // Server tap in O(N) instead of running buildBrokerDirectoryRows on Frame 0.
+  const brokerPickerActionsReady = brokerPickerVisible || brokerPickerPrewarmed;
+  const brokerServerLabelByKey = useMemo(() => {
+    if (!brokerPickerActionsReady) return EMPTY_BROKER_SERVER_LABEL_MAP;
+    const rows = buildBrokerDirectoryRows(directory.data?.entries);
+    if (!rows.length) return EMPTY_BROKER_SERVER_LABEL_MAP;
+    const labels = new Map<string, string>();
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      if (!row.server) continue;
+      const key = `${row.brokerId}|${row.serverUrl}`;
+      if (!labels.has(key)) labels.set(key, row.server);
+    }
+    return labels;
+  }, [brokerPickerActionsReady, directory.data?.entries]);
+
+  // Build rows for the searchable "Select Broker" bottom sheet once pre-warmed
+  // (or immediately on open) and keep the array reference stable across tap-to-open.
   const brokerPickerActions = useMemo(() => {
-    if (!brokerPickerVisible) return EMPTY_BROKER_PICKER_ACTIONS;
+    if (!brokerPickerActionsReady) return EMPTY_BROKER_PICKER_ACTIONS;
     const servers = directory.data?.selectableServers ?? [];
     if (!servers.length) return [{
       label: directory.isFetching ? 'Loading brokers...' : 'Retry broker list',
@@ -1003,14 +1177,12 @@ export function GuestFlowHost() {
       onPress: () => { void directory.refetch(); },
     }];
 
-    const rows = buildBrokerDirectoryRows(directory.data?.entries);
-
     return servers.map(server => ({
       label: server.broker_name,
-      subtitle: rows.find(row => row.brokerId === server.broker_id && row.serverUrl === server.server_url)?.server || server.broker_id,
+      subtitle: brokerServerLabelByKey.get(`${server.broker_id}|${server.server_url}`) || server.broker_id,
       selected: context?.brokerId === server.broker_id && context.apiBase === server.market_api_url,
       onPress: () => {
-        if (!brokerPickerVisible || brokerPickerRequest.current !== pickerRequest) return;
+        if (!brokerPickerVisibleRef.current || brokerPickerRequest.current !== pickerRequest) return;
         failedGuestBrokersRef.current.delete(server.broker_id.trim().toLowerCase());
         closeBrokerPicker();
         if (!beginAuthBrokerSelection()) return;
@@ -1022,7 +1194,7 @@ export function GuestFlowHost() {
         });
       },
     }));
-  }, [directory.data, directory.isFetching, directory.refetch, context, brokerPickerVisible, pickerRequest]);
+  }, [brokerPickerActionsReady, brokerServerLabelByKey, closeBrokerPicker, context, directory.data?.selectableServers, directory.isFetching, directory.refetch, pickerRequest]);
 
   // Prepare pending order-draft summary text and demo policy display values
   // (currency, leverage, starting virtual balance) for both the live dialog and launch cover.
@@ -1060,6 +1232,103 @@ export function GuestFlowHost() {
   const dialogInitialBalance = resolvePositiveBalance(activeRegisteredMeta ? activeRegisteredMeta.balance : (config?.initial_balance ?? config?.demo_initial_balance ?? config?.default_balance));
   const dialogCurrency = resolveCurrency(activeRegisteredMeta, config);
   const isTradeChoicePopup = flow.screen === 'choice' && flow.variant === 'login';
+  const authFullPageKey = !guestModalOpen || isTradeChoicePopup
+    ? null
+    : flow.screen === 'select-broker' && !flow.context
+      ? 'select-broker'
+      : visible && context
+        ? (flow.form === 'demo' && flow.screen !== 'choice' ? 'demo' : loginVariant.current)
+        : null;
+
+  // Drive smooth native-driver horizontal slide-in on both initial Modal open
+  // (Brokers -> Broker Login) and intra-modal forward swaps (Broker Login -> Demo Account).
+  useEffect(() => {
+    if (!supportsNativeAuthTransition || !authPageOpacity || !authPageSlideX) {
+      return undefined;
+    }
+    cancelAuthPageTransition();
+    authPageAnimTokenRef.current += 1;
+    const token = authPageAnimTokenRef.current;
+
+    if (!authFullPageKey) {
+      authModalClosingRef.current = false;
+      setAuthModalClosing(false);
+      authModalOpaqueBgRef.current = false;
+      setAuthModalOpaqueBg(false);
+      authPageOpacity.setValue(0);
+      authPageSlideX.setValue(1);
+      return undefined;
+    }
+
+    authModalClosingRef.current = false;
+    setAuthModalClosing(false);
+    // Intra-modal forward swaps (Broker Login -> Demo Account) already sit over an opaque
+    // T.bg SafeAreaProvider: start opacity at 0.92 (Apple UIKit / Material 3 push feel)
+    // so there is zero blank T.bg flash while the new screen glides smoothly from the right.
+    const isIntraModalSwap = authModalOpaqueBgRef.current;
+    authPageOpacity.setValue(isIntraModalSwap ? AUTH_PAGE_INTRA_MODAL_START_OPACITY : 0);
+    authPageSlideX.setValue(1);
+
+    const startEnter = () => {
+      authPageFrameRef.current = null;
+      if (authPageAnimTokenRef.current !== token || authModalClosingRef.current) return;
+      const enterAnim = Animated.parallel([
+        Animated.timing(authPageOpacity, {
+          toValue: 1,
+          duration: isIntraModalSwap ? 150 : AUTH_PAGE_OPEN_OPACITY_MS,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(authPageSlideX, {
+          toValue: 0,
+          duration: AUTH_PAGE_OPEN_SLIDE_MS,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]);
+      authPageAnimRef.current = enterAnim;
+      enterAnim.start(({ finished }) => {
+        if (authPageAnimTokenRef.current !== token) return;
+        authPageAnimRef.current = null;
+        if (!finished && !authModalClosingRef.current) {
+          authPageOpacity.setValue(1);
+          authPageSlideX.setValue(0);
+        }
+        if (!authModalClosingRef.current) {
+          authModalOpaqueBgRef.current = true;
+          setAuthModalOpaqueBg(true);
+        }
+      });
+    };
+
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      authPageFrameRef.current = globalThis.requestAnimationFrame(startEnter);
+    } else {
+      startEnter();
+    }
+
+    return () => {
+      cancelAuthPageTransition();
+    };
+  }, [authFullPageKey, authPageOpacity, authPageSlideX, cancelAuthPageTransition, supportsNativeAuthTransition]);
+
+  const authPageAnimatedStyle = useMemo(() => {
+    if (!supportsNativeAuthTransition || !authPageOpacity || !authPageSlideX) {
+      return null;
+    }
+    return {
+      opacity: authPageOpacity,
+      transform: [
+        {
+          translateX: authPageSlideX.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0, AUTH_PAGE_SLIDE_OFFSET_X],
+          }),
+        },
+      ],
+    };
+  }, [authPageOpacity, authPageSlideX, supportsNativeAuthTransition]);
+
   const retryActive = retryAt > Date.now();
   const demoRetryMessage = useMemo(
     () => (retryActive && rateForm === 'demo' ? <GuestAuthRetryText retryAt={retryAt} /> : undefined),
@@ -1069,11 +1338,18 @@ export function GuestFlowHost() {
     () => (retryActive && rateForm === 'login' ? <GuestAuthRetryText retryAt={retryAt} /> : undefined),
     [retryActive, rateForm, retryAt],
   );
+  // Keep SafeAreaProvider transparent while the Modal glides in/out over Brokers so the
+  // underlying list remains cleanly visible; switch to opaque T.bg once settled so intra-modal
+  // transitions (Broker Login -> Demo Account) never peek back through to Brokers.
   const safeAreaProviderStyle = useMemo(
-    () => ({ flex: 1, backgroundColor: isTradeChoicePopup ? 'transparent' : T.bg }),
-    [isTradeChoicePopup, T.bg],
+    () => ({
+      flex: 1,
+      backgroundColor: isTradeChoicePopup || (supportsNativeAuthTransition && (!authModalOpaqueBg || authModalClosing))
+        ? 'transparent'
+        : T.bg,
+    }),
+    [T.bg, authModalClosing, authModalOpaqueBg, isTradeChoicePopup, supportsNativeAuthTransition],
   );
-  const guestModalOpen = brokerPickerVisible || (visible && (Boolean(context) || flow.screen === 'select-broker'));
 
   // Imperatively sync status bar icon contrast onto Android's Modal Dialog window after attach
   // so Light Mode Login/Demo modals never render white-on-white status bar icons.
@@ -1109,6 +1385,10 @@ export function GuestFlowHost() {
   }, [guestModalOpen, syncModalStatusBar]);
 
   const handleModalRequestClose = useCallback(() => {
+    if (investorLoginConfirm.isOpen) {
+      investorLoginConfirm.handleDismiss();
+      return;
+    }
     if (brokerPickerVisible) {
       closeBrokerPicker();
       return;
@@ -1117,7 +1397,42 @@ export function GuestFlowHost() {
       return;
     }
     close();
-  }, [brokerPickerVisible, close, closeBrokerPicker]);
+  }, [brokerPickerVisible, close, closeBrokerPicker, investorLoginConfirm]);
+
+  const activeScreenNode = !guestModalOpen ? null : flow.screen === 'select-broker' && !flow.context ? <GuestBrokerPicker onBack={handleBack} selectionError={localError}
+    onSelectBroker={handleSelectGuestBroker} /> : visible && context ? flow.form === 'demo' && flow.screen !== 'choice' ? <DemoAccountScreen
+      key={flow.context?.cacheNamespace}
+      name={name} email={identity} phone={phone} investorPassword={investorPassword} password={password} confirmation={confirmation}
+      onNameChange={setName} onEmailChange={setIdentity} onPhoneChange={setPhone} onPasswordChange={setPassword} onConfirmationChange={setConfirmation}
+      onInvestorPasswordChange={setInvestorPassword}
+      brokerName={selectedDemoBroker?.name ?? ''} leverage={demoPolicy.leverage} initialBalance={dialogInitialBalance} currency={dialogCurrency} explanation={explanation}
+      brokerId={flow.context?.brokerId ?? ''} brokerOptions={demoBrokerOptions} onSelectBroker={selectDemoBroker}
+      error={localError || flow.error || (directory.data && !selectedDemoBroker?.server ? 'Choose an available broker from the broker list.' : !demoAllowed ? 'Demo signup is disabled. Login and guest browsing are available.' : '')}
+      retryMessage={demoRetryMessage}
+      busy={busy} hydrating={flow.screen === 'hydrating'} disabled={busy || (retryActive && rateForm === 'demo') || !demoAllowed || ambiguous || !selectedDemoBroker?.server}
+      termsUrl={config?.terms_url ?? config?.legal?.terms_url} privacyUrl={config?.privacy_url ?? config?.legal?.privacy_url} recoveryUrl={config?.recovery_url}
+      onSubmit={handleDemoSubmit} onBack={handleBack}
+      onLogin={handleSwitchToLogin}
+      onChangeBroker={handleChangeBroker}
+    /> : <LoginAccountScreen
+      key="login" variant={loginVariant.current}
+      choicePopup={isTradeChoicePopup}
+      onChooseLogin={handleChooseLogin}
+      brokerId={loginBroker.brokerId} brokerName={loginBroker.brokerName}
+      serverName={loginBroker.serverName} logoUrl={loginBroker.logoUrl}
+      identity={identity} password={password} remember={remember}
+      otpCode={otpCode} showOtpField={showOtpField} otpRequired={otpRequired} otpError={otpErrorMessage}
+      onIdentityChange={handleLoginIdentityChange}
+      onPasswordChange={handleLoginPasswordChange}
+      onOtpCodeChange={handleLoginOtpCodeChange}
+      onShowOtpFieldChange={handleShowOtpFieldChange}
+      onRememberChange={setRemember}
+      explanation={explanation} error={localError || flow.error} recoveryUrl={config?.recovery_url}
+      retryMessage={loginRetryMessage}
+      busy={busy} hydrating={flow.screen === 'hydrating'} disabled={busy || (retryActive && rateForm === 'login')} demoAllowed={demoAllowed}
+      onSubmit={handleLoginSubmit}
+      onDemo={handleShowDemo} onBack={handleBack} onChangeBroker={handleChangeBroker}
+    /> : null;
 
   // Mount the native <Modal> only while open so zero hidden screen clones or
   // dormant root RCTModalHostView instances sit in idle RAM during normal usage.
@@ -1132,43 +1447,43 @@ export function GuestFlowHost() {
       onShow={handleModalShow}>
         {/* This native modal extends behind system bars; seed initialMetrics so Frame 0 never collapses bottom insets. */}
         <SafeAreaProvider initialMetrics={initialWindowMetrics} style={safeAreaProviderStyle}>
-          {flow.screen === 'select-broker' && !flow.context ? <GuestBrokerPicker onBack={handleBack} selectionError={localError}
-            onSelectBroker={handleSelectGuestBroker} /> : visible && context ? flow.form === 'demo' && flow.screen !== 'choice' ? <DemoAccountScreen
-              key={flow.context?.cacheNamespace}
-              name={name} email={identity} phone={phone} investorPassword={investorPassword} password={password} confirmation={confirmation}
-              onNameChange={setName} onEmailChange={setIdentity} onPhoneChange={setPhone} onPasswordChange={setPassword} onConfirmationChange={setConfirmation}
-              onInvestorPasswordChange={setInvestorPassword}
-              brokerName={selectedDemoBroker?.name ?? ''} leverage={demoPolicy.leverage} initialBalance={dialogInitialBalance} currency={dialogCurrency} explanation={explanation}
-              brokerId={flow.context?.brokerId ?? ''} brokerOptions={demoBrokerOptions} onSelectBroker={selectDemoBroker}
-              error={localError || flow.error || (directory.data && !selectedDemoBroker?.server ? 'Choose an available broker from the broker list.' : !demoAllowed ? 'Demo signup is disabled. Login and guest browsing are available.' : '')}
-              retryMessage={demoRetryMessage}
-              busy={busy} hydrating={flow.screen === 'hydrating'} disabled={busy || (retryActive && rateForm === 'demo') || !demoAllowed || ambiguous || !selectedDemoBroker?.server}
-              termsUrl={config?.terms_url ?? config?.legal?.terms_url} privacyUrl={config?.privacy_url ?? config?.legal?.privacy_url} recoveryUrl={config?.recovery_url}
-              onSubmit={handleDemoSubmit} onBack={handleBack}
-              onLogin={handleSwitchToLogin}
-              onChangeBroker={handleChangeBroker}
-            /> : <LoginAccountScreen
-              key="login" variant={loginVariant.current}
-              choicePopup={isTradeChoicePopup}
-              onChooseLogin={handleChooseLogin}
-              brokerId={loginBroker.brokerId} brokerName={loginBroker.brokerName}
-              serverName={loginBroker.serverName} logoUrl={loginBroker.logoUrl}
-              identity={identity} password={password} remember={remember}
-              otpCode={otpCode} showOtpField={showOtpField} otpRequired={otpRequired} otpError={otpErrorMessage}
-              onIdentityChange={handleLoginIdentityChange}
-              onPasswordChange={handleLoginPasswordChange}
-              onOtpCodeChange={handleLoginOtpCodeChange}
-              onShowOtpFieldChange={handleShowOtpFieldChange}
-              onRememberChange={setRemember}
-              explanation={explanation} error={localError || flow.error} recoveryUrl={config?.recovery_url}
-              retryMessage={loginRetryMessage}
-              busy={busy} hydrating={flow.screen === 'hydrating'} disabled={busy || (retryActive && rateForm === 'login')} demoAllowed={demoAllowed}
-              onSubmit={handleLoginSubmit}
-              onDemo={handleShowDemo} onBack={handleBack} onChangeBroker={handleChangeBroker}
-            /> : null}
-          <ActionSheet visible={brokerPickerVisible} onClose={closeBrokerPicker} title="Select Broker"
-            actions={brokerPickerActions} searchable searchPlaceholder="Search brokers..." detent="large"
-            instantOpen entryMotion="instant" immediateHostHideOnClose runActionAfterClose={false} />
+          {activeScreenNode && authFullPageKey && authPageAnimatedStyle ? (
+            <Animated.View
+              collapsable={false}
+              needsOffscreenAlphaCompositing={false}
+              pointerEvents={authModalClosing ? 'none' : 'auto'}
+              style={[AUTH_PAGE_FILL_STYLE, authPageAnimatedStyle]}
+            >
+              {activeScreenNode}
+            </Animated.View>
+          ) : activeScreenNode}
+          {brokerPickerActionsReady ? (
+            <ActionSheet visible={brokerPickerVisible} onClose={closeBrokerPicker}
+              title="Select Broker"
+              presentation="mt5Plain"
+              actions={brokerPickerActions}
+              searchable
+              searchPlaceholder="Search brokers..."
+              detent="large"
+              deferOffscreenActions
+              maximumVisibleActionRows={12}
+              keepFullHeightOnKeyboard
+              instantOpen
+              entryMotion="mt5Slide"
+              mt5SlideMotionProfile="fast"
+              immediateHostHideOnClose
+              runActionAfterClose={false}
+            />
+          ) : null}
+          <InvestorReadOnlyLoginModal
+            inline
+            visible={investorLoginConfirm.isOpen}
+            accountLogin={investorLoginConfirm.prompt?.accountLogin ?? ''}
+            brokerName={investorLoginConfirm.prompt?.brokerName ?? ''}
+            onUseMasterPassword={investorLoginConfirm.handleUseMasterPassword}
+            onConfirmReadOnly={investorLoginConfirm.handleConfirmReadOnly}
+            onDismiss={investorLoginConfirm.handleDismiss}
+          />
         </SafeAreaProvider>
       </Modal>
   );

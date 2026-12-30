@@ -55,6 +55,9 @@ export {
   // Built-in color presets (`green_on_black`, `black_on_white`, `yellow_on_black`).
   CHART_COLOR_SCHEME_PRESETS,
 
+  // Dark-theme candle palette override for the `blue_and_black` ("White and Blue") preset.
+  DARK_BLUE_AND_BLACK_CANDLE_COLORS,
+
   // Default `ChartColorsConfig` object used on first launch.
   DEFAULT_CHART_COLORS,
 
@@ -63,6 +66,12 @@ export {
 
   // Resolver that adapts structural canvas colors to the active Light/Dark app theme.
   resolveChartColorsForTheme,
+
+  // Resolver returning the theme-aware scheme label (e.g. "White and Blue" in Dark Mode).
+  resolveChartColorSchemeLabel,
+
+  // High-contrast border/wick resolver for low-contrast candle colors (black on dark / white on light).
+  resolveContrastCandleStrokeColor,
 } from './chartColors';
 
 // Re-export the Zustand store hook and AsyncStorage write-flush barrier.

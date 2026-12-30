@@ -5,7 +5,7 @@
 // start day (Sunday or Monday) and Dynamic Type scaling.
 // =============================================================================
 
-import React, { memo } from 'react';
+import { memo } from 'react';
 import { Text, View } from 'react-native';
 import { MAX_FONT_SIZE_MULTIPLIER } from '../../theme/typography';
 import type { WeekdayRowProps } from './types';

@@ -87,11 +87,17 @@ import { logStartupDiagnostic, serializeStartupError } from './startupDiagnostic
 export const OTA_SILENT_BACKGROUND_AUTO_APPLY = true;
 
 // Calm idle settle delay before silently staging an already-discovered OTA bundle
-// on conserved (<=4.25 GiB) or unprobed devices. 4s after manifest discovery (~6s past
-// cold start) stays strictly outside the initial startup burst (preventing ANRs on low-RAM
-// devices) while still finishing inside a normal first session so 1 close -> reopen applies
-// the update on both iOS and Android instead of requiring repeated app launches.
+// on conserved (<=4.25 GiB) or unprobed devices.
 export const OTA_CONSERVED_SILENT_STAGE_DELAY_MS = 4_000;
+
+// Additional conserving foreground settle floor (20s across both Android and iOS
+// <= 4.25 GiB / unprobed devices) + prefetch-decision cooldown (15s) so low-RAM
+// devices never fire rapid repeated `ota.prefetch_decision` disk probes (`RTX5-MOBILE-4G`)
+// or launch a 15 MB foreground download inside the first 20s startup/resume GC/UIKit
+// window (`RTX5-MOBILE-25`, `RTX5-MOBILE-4A`, `RTX5-MOBILE-3`).
+export const OTA_CONSERVED_ANDROID_SILENT_STAGE_DELAY_MS = 20_000;
+export const OTA_CONSERVED_FOREGROUND_SILENT_STAGE_DELAY_MS = 20_000;
+export const OTA_PREFETCH_DECISION_COOLDOWN_MS = 15_000;
 
 // Bounded watchdog for `Updates.fetchUpdateAsync()` so a hung bundle download can never
 // wedge `isInstallingRef` or leave the modal stuck indefinitely.
@@ -107,6 +113,9 @@ const OTA_TRADE_WAIT_MAX_MS = 30_000;
 // Wait 1.5s after launch before running the initial OTA update check so startup stays out of the critical path
 // while still starting background pre-download early enough for silent staging.
 const OTA_CHECK_DELAY_MS = 1500;
+// Universal cold-launch settle delay (both Android & iOS) so the initial native expo-updates
+// manifest probe never collides with 0-3.5s cold-start layout, Low Power Mode, or session restore (`RTX5-MOBILE-H` / `3`).
+const OTA_LAUNCH_CHECK_SETTLE_DELAY_MS = 3500;
 
 // Maximum time to silently pre-download a newly discovered OTA update in the background before revealing
 // the prompt modal. On normal Wi-Fi/4G/5G the trimmed bundle finishes within this window so tapping
@@ -701,6 +710,10 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   // Tracks AppState history so only genuine background -> active transitions clear user deferral.
   const appStateRef = useRef<AppStateStatus>(AppState.currentState);
   const wasBackgroundedRef = useRef(AppState.currentState === 'background');
+  // Records when the app most recently entered `'active'` so a pending launch
+  // retry timer never fires `Updates.checkForUpdateAsync()` 0-26ms after an
+  // iOS foreground resume (`RTX5-MOBILE-H`), colliding with UIKit Auto Layout.
+  const lastBecameActiveAtRef = useRef<number>(AppState.currentState === 'active' ? Date.now() : 0);
 
   // Tracks whether the initial launch check was skipped while non-active (e.g. OS permission dialog) so it runs on next active transition.
   const launchCheckPendingRef = useRef(false);
@@ -711,6 +724,9 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
 
   // Timestamp of the last completed foreground OTA check (enforces 30-min cooldown on app switching).
   const lastForegroundCheckAtRef = useRef(0);
+
+  // Cooldown timestamp bounding repeated silent-prefetch evaluations (`RTX5-MOBILE-4G`).
+  const lastPrefetchDecisionAtRef = useRef(0);
 
   // Tracks modal visibility and whether native Modal `onShow` fired (guards against competing modal presentation drops).
   const visibleRef = useRef(false);
@@ -980,6 +996,12 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     ) {
       return;
     }
+    const stageDelayMs = shouldDeferSilentOtaPrefetch()
+      ? Math.max(
+        OTA_CONSERVED_SILENT_STAGE_DELAY_MS,
+        OTA_CONSERVED_FOREGROUND_SILENT_STAGE_DELAY_MS,
+      )
+      : OTA_CONSERVED_SILENT_STAGE_DELAY_MS;
     conservedSilentStageTimerRef.current = setTimeout(() => {
       conservedSilentStageTimerRef.current = null;
       if (
@@ -1015,7 +1037,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         }
         await startBackgroundPrefetch();
       })();
-    }, OTA_CONSERVED_SILENT_STAGE_DELAY_MS);
+    }, stageDelayMs);
   }, [canCheckForUpdates, isConfirmedHighSpeedTransientRttLink, isCurrentTargetStaged, startBackgroundPrefetch]);
 
   // Single entry point for every SILENT background download (launch check,
@@ -1028,7 +1050,16 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   // a `conserving` deferral — or a transient RTT blip on confirmed Wi-Fi/4G/5G —
   // schedules one calm idle-settled download past startup so every device stages
   // cleanly on Launch #1 for automatic next-launch install.
-  const tryStartSilentBackgroundPrefetch = useCallback(async () => {
+  const tryStartSilentBackgroundPrefetch = useCallback(async (options?: { bypassCooldown?: boolean }) => {
+    const nowMs = Date.now();
+    if (
+      !options?.bypassCooldown &&
+      lastPrefetchDecisionAtRef.current > 0 &&
+      nowMs - lastPrefetchDecisionAtRef.current < OTA_PREFETCH_DECISION_COOLDOWN_MS
+    ) {
+      return null;
+    }
+    lastPrefetchDecisionAtRef.current = nowMs;
     const decision = await evaluateSilentOtaPrefetchGate();
     logOtaPrefetchDecisionBreadcrumb(decision);
     logStartupDiagnostic('updates.prefetch.decision', {
@@ -1248,6 +1279,23 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   const checkForAvailableUpdate = useCallback(async (reason: 'launch' | 'foreground' | 'retry' | 'manual') => {
     // Skip if OTA is disabled, user dismissed the prompt, or a check/install is already running.
     if (!canCheckForUpdates || deferredRef.current || isCheckingRef.current || isInstallingRef.current) {
+      return;
+    }
+
+    // In silent background auto-apply mode, if THIS session already downloaded and staged
+    // the current target update on disk (within the foreground re-check cooldown), skip
+    // redundant automatic foreground/retry `Updates.checkForUpdateAsync()` calls
+    // (`RTX5-MOBILE-2S`, `RTX5-MOBILE-Y`). Keep `'launch'` checks active so a fresh app
+    // launch always supersedes any stale pending bundle from an earlier session.
+    if (
+      reason !== 'manual' &&
+      reason !== 'launch' &&
+      OTA_SILENT_BACKGROUND_AUTO_APPLY &&
+      prefetchedReadyRef.current &&
+      isCurrentTargetStaged() &&
+      (lastForegroundCheckAtRef.current <= 0 ||
+        Date.now() - lastForegroundCheckAtRef.current < OTA_FOREGROUND_CHECK_COOLDOWN_MS)
+    ) {
       return;
     }
 
@@ -1656,6 +1704,18 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         return;
       }
 
+      // If the app briefly left `'active'` during launch and just resumed, yield
+      // the full post-resume settle window (`>= 2500ms`) so native expo-updates
+      // manifest IPC never collides with iOS foreground Auto Layout (`RTX5-MOBILE-H`).
+      const resumeSettleMs = Math.max(OTA_CHECK_DELAY_MS, 2500);
+      if (launchCheckPendingRef.current && lastBecameActiveAtRef.current > 0) {
+        const sinceActiveMs = Date.now() - lastBecameActiveAtRef.current;
+        if (sinceActiveMs < resumeSettleMs) {
+          timeout = setTimeout(runLaunchCheck, resumeSettleMs - sinceActiveMs);
+          return;
+        }
+      }
+
       unsubscribeMemoryTier?.();
       unsubscribeMemoryTier = null;
       launchCheckPendingRef.current = false;
@@ -1664,9 +1724,10 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     };
 
     const deferInitialLaunchCheck = shouldDeferSilentOtaPrefetch();
+    const baseLaunchCheckDelayMs = Math.max(OTA_CHECK_DELAY_MS, OTA_LAUNCH_CHECK_SETTLE_DELAY_MS);
     const initialDelayMs = deferInitialLaunchCheck
-      ? OTA_CONSERVED_LAUNCH_CHECK_DELAY_MS
-      : OTA_CHECK_DELAY_MS;
+      ? Math.max(baseLaunchCheckDelayMs, OTA_CONSERVED_LAUNCH_CHECK_DELAY_MS)
+      : baseLaunchCheckDelayMs;
     timeout = setTimeout(runLaunchCheck, initialDelayMs);
 
     if (deferInitialLaunchCheck) {
@@ -1681,7 +1742,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
           }
           const remainingDelayMs = Math.max(
             0,
-            OTA_CHECK_DELAY_MS - (Date.now() - mountedAtRef.current),
+            baseLaunchCheckDelayMs - (Date.now() - mountedAtRef.current),
           );
           timeout = setTimeout(runLaunchCheck, remainingDelayMs);
         });
@@ -1717,7 +1778,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         return;
       }
       clearNextLaunchStageTimer();
-      void tryStartSilentBackgroundPrefetch();
+      void tryStartSilentBackgroundPrefetch({ bypassCooldown: true });
     });
   }, [
     canCheckForUpdates,
@@ -1808,6 +1869,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
 
       const returnedFromBackground = previousState === 'background' || wasBackgroundedRef.current;
       wasBackgroundedRef.current = false;
+      lastBecameActiveAtRef.current = Date.now();
 
       // Flush a reveal that was deferred while backgrounded/stopped — unless the user
       // explicitly cancelled the update prompt for this trading session.
@@ -1933,22 +1995,25 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         connectionType: state.type,
         needsSilentStageRetry,
       });
-      // Stagger the retry past foreground-resume layout instead of firing the
-      // manifest check synchronously at T+0ms when connectivity returns.
       clearForegroundCheckTimer();
       foregroundCheckTimer = setTimeout(() => {
         foregroundCheckTimer = null;
         if (!isMountedRef.current || AppState.currentState !== 'active') {
-          if (needsOfflineCheckRetry) {
-            lastCheckFailedOfflineRef.current = true;
+          if (needsOfflineCheckRetry) lastCheckFailedOfflineRef.current = true;
+          return;
+        }
+        if (needsSilentStageRetry) {
+          if (!isCurrentTargetStaged()) {
+            void tryStartSilentBackgroundPrefetch();
+            return;
           }
-          return;
+          if (!needsOfflineCheckRetry) {
+            return;
+          }
         }
-        if (needsSilentStageRetry && !isCurrentTargetStaged()) {
-          void tryStartSilentBackgroundPrefetch();
-          return;
+        if (needsOfflineCheckRetry) {
+          void checkForAvailableUpdate('retry');
         }
-        void checkForAvailableUpdate('retry');
       }, Math.max(OTA_CHECK_DELAY_MS, 2500));
     });
 
@@ -1977,7 +2042,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       ) {
         return;
       }
-      void tryStartSilentBackgroundPrefetch();
+      void tryStartSilentBackgroundPrefetch({ bypassCooldown: true });
     });
   }, [canCheckForUpdates, isCurrentTargetStaged, tryStartSilentBackgroundPrefetch]);
 

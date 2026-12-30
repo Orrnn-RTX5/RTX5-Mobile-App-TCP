@@ -40,10 +40,9 @@ test('normalizeQuoteTickPayload maps bid ask aliases and broker symbol suffixes'
   assert.equal(result.ok, true);
   if (!result.ok) return;
 
-  // The symbol keeps its suffix (in capitals); the prices become numbers;
-  // the server time becomes the price time.
+  // Canonical symbol is uppercased while rawSymbol preserves broker-exact suffix casing.
   assert.equal(result.update.symbol, 'XAUUSDM');
-  assert.equal(result.update.rawSymbol, 'XAUUSDM');
+  assert.equal(result.update.rawSymbol, 'XAUUSDm');
   assert.equal(result.update.bid, 2300.1);
   assert.equal(result.update.ask, 2300.4);
   assert.equal(result.update.timestamp, 1713705000);
@@ -66,9 +65,9 @@ test('normalizeQuoteTickPayload accepts nested quote objects from transport payl
   assert.equal(result.ok, true);
   if (!result.ok) return;
 
-  // All values are read from inside the nested object.
+  // Canonical symbol is uppercased while rawSymbol preserves broker-exact `.c` suffix casing.
   assert.equal(result.update.symbol, 'EURUSD.C');
-  assert.equal(result.update.rawSymbol, 'EURUSD.C');
+  assert.equal(result.update.rawSymbol, 'EURUSD.c');
   assert.equal(result.update.bid, 1.085);
   assert.equal(result.update.ask, 1.0852);
   assert.equal(result.update.last, 1.0851);
@@ -93,9 +92,9 @@ test('normalizeQuoteTickPayload accepts nested payload tick objects and createdA
   assert.equal(result.ok, true);
   if (!result.ok) return;
 
-  // The written date is turned into milliseconds.
+  // The written date is turned into milliseconds; rawSymbol preserves `.c` suffix casing.
   assert.equal(result.update.symbol, 'XAUUSD.C');
-  assert.equal(result.update.rawSymbol, 'XAUUSD.C');
+  assert.equal(result.update.rawSymbol, 'XAUUSD.c');
   assert.equal(result.update.bid, 2320.1);
   assert.equal(result.update.ask, 2320.45);
   assert.equal(result.update.timestamp, 1711101965000);

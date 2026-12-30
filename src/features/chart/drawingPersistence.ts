@@ -278,6 +278,13 @@ export type PersistedDrawingAlertMetadata =
   | { [key: string]: PersistedDrawingAlertMetadata };
 
 /**
+ * Cross-device tool-specific metadata map preserved verbatim between WebTerminal and Mobile.
+ */
+export type PersistedDrawingMetadata = {
+  [key: string]: PersistedDrawingAlertMetadata;
+};
+
+/**
  * One Fibonacci level line (for example 0.618): its value, on/off, label, colors, line look and
  * whether to show the price and percent.
  */
@@ -382,6 +389,9 @@ export type PersistedChartDrawing = {
   zoneType?: PersistedHighlightBoxZoneType;
   extendUntil?: PersistedHighlightBoxExtendUntil;
   alertMetadata?: PersistedDrawingAlertMetadata;
+
+  // Cross-device extra tool-specific fields preserved across WebTerminal and Mobile.
+  meta?: PersistedDrawingMetadata;
 
   // Fibonacci options: reversed direction, and the two special zones.
   reverse?: boolean;
@@ -1030,6 +1040,20 @@ function sanitizeAlertMetadata(value: unknown): PersistedDrawingAlertMetadata | 
 }
 
 /**
+ * Sanitizes a cross-device `meta` record, keeping only plain JSON-safe key-value pairs.
+ */
+export function sanitizeDrawingMetadataRecord(value: unknown): PersistedDrawingMetadata | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const sanitized = sanitizeAlertMetadata(value);
+  if (!sanitized || typeof sanitized !== 'object' || Array.isArray(sanitized)) {
+    return undefined;
+  }
+  return sanitized;
+}
+
+/**
  * Returns the save "bucket" name for a symbol: the app's standard symbol key, or "DEFAULT" when
  * the symbol is empty. Drawings are saved per bucket.
  */
@@ -1142,6 +1166,7 @@ function sanitizePersistedChartDrawing(
     zoneType: sanitizeHighlightBoxZoneType(candidate.zoneType),
     extendUntil: sanitizeHighlightBoxExtendUntil(candidate.extendUntil),
     alertMetadata: sanitizeAlertMetadata(candidate.alertMetadata),
+    meta: sanitizeDrawingMetadataRecord(candidate.meta),
 
     // Fibonacci options.
     reverse: Boolean(candidate.reverse),

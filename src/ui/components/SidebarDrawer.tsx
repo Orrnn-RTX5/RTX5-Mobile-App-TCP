@@ -36,7 +36,7 @@ import { memo, useCallback, useEffect, useRef, useMemo, useState, useSyncExterna
 // Import React Native core UI primitives, `BackHandler`, `Linking`, `Keyboard`, and window dimension hooks.
 import {
   Alert, BackHandler, Image, Linking, Keyboard, ScrollView, StyleSheet, Text, View,
-  Platform, useWindowDimensions
+  Platform, useWindowDimensions, Animated as RNAnimated, Easing as RNEasing, PanResponder
 } from 'react-native';
 
 // Import UI-thread gesture handler and Reanimated primitives for zero-bridge-churn drawer dragging and animations.
@@ -165,6 +165,7 @@ import { requestAccountEntry } from '../../features/trade/authFlowState';
 
 // Import app background/resume lifecycle listener registration so interrupted drawer animations reset cleanly.
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
+import { isAndroidWorkletsTeardownSafe } from '../../utils/workletsTeardownSafety';
 
 // Coordinate short slide-duration React commit deferral (~200-300ms) so live WebSocket ticks
 // never trigger Reanimated v4's Fabric `shouldReanimatedSkipCommit()` frozen-frame stall mid-slide,
@@ -209,9 +210,6 @@ const MENU_ITEMS: MenuItem[] = [
 // DELETED Props so component handles its own state
 // Maximum width (310px) of the slide-out drawer panel on standard phones.
 const DRAWER_WIDTH = 310;
-
-// Offscreen rest X translation (`-312px`) when the drawer is closed (includes 2px extra margin to hide the right border).
-const DRAWER_CLOSED_TRANSLATE_X = -DRAWER_WIDTH - 2;
 
 // Duration (240ms) of the snappy MT5-matched Material deceleration slide-in animation (smooth at 60/120/144Hz).
 const DRAWER_OPEN_ANIMATION_MS = 240;
@@ -725,6 +723,54 @@ const SidebarProfileHeader = memo(function SidebarProfileHeader({
  * Main global navigation drawer component. It houses the user's active account context, global navigation links (Trade, Quotes, History, Settings), and the theme toggle.
  */
 export const SidebarDrawer = memo(function SidebarDrawer() {
+  // Legacy Android builds (`< 103`) run `react-native-worklets@0.13.0`, whose
+  // `RetainingSerializableStore::~RetainingSerializableStore` can SIGSEGV/SIGBUS
+  // during ART GC / teardown (`RTX5-MOBILE-B` / `RTX5-MOBILE-35`). Defer
+  // mounting the 7-SharedValue Reanimated drawer until the user actually taps
+  // the hamburger menu so Frame-0 cold-start / trading sessions allocate zero
+  // worklets on unpatched binaries.
+  if (Platform.OS === 'android' && !isAndroidWorkletsTeardownSafe()) {
+    return <SidebarDrawerLazyLegacyAndroidGate />;
+  }
+  return <SidebarDrawerReanimated />;
+});
+
+function SidebarDrawerLazyLegacyAndroidGate() {
+  const [mounted, setMounted] = useState(() => useUIState.getState().sidebarOpen);
+  const autoOpenOnMountRef = useRef(false);
+
+  useEffect(() => {
+    if (mounted) {
+      return undefined;
+    }
+    const unregisterOpen = registerSidebarOpenHandler(() => {
+      autoOpenOnMountRef.current = true;
+      setMounted(true);
+    });
+    const unsubscribeStore = useUIState.subscribe((state) => {
+      if (state.sidebarOpen) {
+        autoOpenOnMountRef.current = true;
+        setMounted(true);
+      }
+    });
+    return () => {
+      unregisterOpen();
+      unsubscribeStore();
+    };
+  }, [mounted]);
+
+  if (!mounted) {
+    return null;
+  }
+
+  return <SidebarDrawerLegacyAndroid autoOpenOnMount={autoOpenOnMountRef.current} />;
+}
+
+const SidebarDrawerReanimated = memo(function SidebarDrawerReanimated({
+  autoOpenOnMount = false,
+}: {
+  autoOpenOnMount?: boolean;
+}) {
   // Read current viewport width to clamp drawer width on very narrow screens.
   const { width } = useWindowDimensions();
 
@@ -958,11 +1004,15 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     cancelOpenCommitRef.current = null;
     clearOpenFallbackTimer();
     interactiveGenerationRef.current += 1;
-    containerRef.current?.setNativeProps({
-      pointerEvents: 'none',
-      importantForAccessibility: 'no-hide-descendants',
-      accessibilityElementsHidden: true,
-    });
+    try {
+      containerRef.current?.setNativeProps({
+        pointerEvents: 'none',
+        importantForAccessibility: 'no-hide-descendants',
+        ...(Platform.OS === 'ios' ? { accessibilityElementsHidden: true } : null),
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
 
     setInteractive(false);
   }, [clearOpenFallbackTimer]);
@@ -1189,6 +1239,16 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     if (!animatedVisibleRef.current) revealDrawerImmediately();
     showInteractiveAfterVisualFrame();
   }), [showInteractiveAfterVisualFrame, revealDrawerImmediately]);
+
+  const didAutoOpenOnMountRef = useRef(false);
+  useEffect(() => {
+    if (!autoOpenOnMount || didAutoOpenOnMountRef.current) {
+      return;
+    }
+    didAutoOpenOnMountRef.current = true;
+    if (!animatedVisibleRef.current) revealDrawerImmediately();
+    showInteractiveAfterVisualFrame();
+  }, [autoOpenOnMount, revealDrawerImmediately, showInteractiveAfterVisualFrame]);
 
   /**
    * Animates the sidebar drawer off-screen and updates the global visibility state to closed.
@@ -2016,6 +2076,9 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="always"
                 canCancelContentTouches={Platform.OS === 'ios'}
+                removeClippedSubviews={false}
+                contentInsetAdjustmentBehavior="never"
+                automaticallyAdjustContentInsets={false}
                 contentContainerStyle={{ paddingBottom: Math.max(16, insets.bottom) }}
               >
                 {/* ── Profile Header (isolated memoized subtree) ── */}
@@ -2151,6 +2214,746 @@ const SidebarThemeSelector = memo(function SidebarThemeSelector({
           <Ionicons name="moon-outline" size={13} color={selectedIsDark ? T.text : T.textMuted} />
           <Text style={selectedIsDark ? ds.themeOptTextActive : ds.themeOptTextInactive}>Dark</Text>
         </Pressable>
+      </View>
+    </View>
+  );
+});
+
+/**
+ * Zero-worklet SidebarDrawer for legacy Android binaries (< 103 running unpatched
+ * `react-native-worklets@0.13.0`, `RTX5-MOBILE-4E` / `RTX5-MOBILE-B`). Uses RN Core
+ * `Animated.Value` (`useNativeDriver: true`) + `PanResponder` swipe-to-close with zero
+ * Reanimated hooks and zero RNGH `<GestureDetector>` (whose `useAnimatedGesture` would
+ * still allocate `Reanimated.useSharedValue` + `Reanimated.useEvent` worklets).
+ */
+const LEGACY_DRAWER_EASING = RNEasing.bezier(0.05, 0.0, 0.15, 1.0);
+
+const SidebarDrawerLegacyAndroid = memo(function SidebarDrawerLegacyAndroid({
+  autoOpenOnMount = false,
+}: {
+  autoOpenOnMount?: boolean;
+}) {
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const drawerWidth = Math.min(DRAWER_WIDTH + insets.left, Math.max(0, width - Math.max(24, insets.right)));
+  const closedTranslateX = -(Math.max(drawerWidth, DRAWER_WIDTH) + 2);
+  const closedTranslateXRef = useRef(closedTranslateX);
+  closedTranslateXRef.current = closedTranslateX;
+  const drawerWidthRef = useRef(drawerWidth);
+  drawerWidthRef.current = drawerWidth;
+
+  const setSidebarOpen = useUIState((s) => s.setSidebarOpen);
+  const onClose = useCallback(() => setSidebarOpen(false), [setSidebarOpen]);
+  const initialSidebarOpenRef = useRef(useUIState.getState().sidebarOpen);
+  const [interactive, setInteractive] = useState(initialSidebarOpenRef.current);
+  const [containerVisible, setContainerVisible] = useState(initialSidebarOpenRef.current);
+  const router = useRouter();
+  const pathnameRef = useRef('/');
+  const [activeRoutePath, setActiveRoutePath] = useState<string>(() => normalizeSidebarPath(pathnameRef.current));
+  const pendingActiveRoutePathRef = useRef<string | null>(null);
+
+  const handleClosedPathnameSettled = useCallback((normalizedPath: string) => {
+    setActiveRoutePath((prev) => (prev === normalizedPath ? prev : normalizedPath));
+  }, []);
+
+  useEffect(() => {
+    if (interactive) {
+      const nextActivePath = pendingActiveRoutePathRef.current ?? normalizeSidebarPath(pathnameRef.current);
+      pendingActiveRoutePathRef.current = null;
+      setActiveRoutePath((prev) => (prev === nextActivePath ? prev : nextActivePath));
+    }
+  }, [interactive]);
+
+  const themeMode = useThemeMode();
+  const setPreferenceThemeMode = useUserPreferences((s) => s.setThemeMode);
+  const themeCommitGenerationRef = useRef(0);
+  const T = themeMode === 'light' ? GLight : GDark;
+  const { t } = useTranslation();
+  const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
+  const brokerConfigRef = useRef<CompanyBrokerConfigLike | null | undefined>(null);
+  const supportEmail = getConfiguredSupportEmail();
+  const appName = Constants.expoConfig?.name ?? 'RTX5';
+  const nativeAppVersion = Constants.expoConfig?.version ?? 'Local';
+  const appVersion = resolveAppDisplayVersion(nativeAppVersion);
+
+  const translateXAnim = useRef(
+    new RNAnimated.Value(initialSidebarOpenRef.current ? 0 : closedTranslateX),
+  ).current;
+  const translateXValueRef = useRef(initialSidebarOpenRef.current ? 0 : closedTranslateX);
+  const isClosingRef = useRef(false);
+  const animatedVisibleRef = useRef(initialSidebarOpenRef.current);
+  const drawerAnimationGenerationRef = useRef(0);
+  const pendingAfterCloseRef = useRef<(() => void) | null>(null);
+  const pendingInterruptedTabCommitRef = useRef<(() => void) | null>(null);
+  const openFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const navigationLockedRef = useRef(false);
+  const navigationUnlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const containerRef = useRef<View>(null);
+  const pendingNavSlideRef = useRef<{
+    targetPath: string;
+    generation: number;
+    postCommitFrames: number;
+    fallbackTimer: ReturnType<typeof setTimeout> | null;
+    cancelFrame: (() => void) | null;
+  } | null>(null);
+
+  const clearOpenFallbackTimer = useCallback(() => {
+    if (openFallbackTimerRef.current !== null) {
+      clearTimeout(openFallbackTimerRef.current);
+      openFallbackTimerRef.current = null;
+    }
+  }, []);
+
+  const clearCloseFallbackTimer = useCallback(() => {
+    if (closeFallbackTimerRef.current !== null) {
+      clearTimeout(closeFallbackTimerRef.current);
+      closeFallbackTimerRef.current = null;
+    }
+  }, []);
+
+  const clearPendingNavSlide = useCallback(() => {
+    const pending = pendingNavSlideRef.current;
+    if (!pending) return;
+    pendingNavSlideRef.current = null;
+    if (pending.fallbackTimer !== null) clearTimeout(pending.fallbackTimer);
+    pending.cancelFrame?.();
+  }, []);
+
+  useEffect(() => {
+    if (!animatedVisibleRef.current && !isClosingRef.current) {
+      translateXAnim.stopAnimation();
+      translateXValueRef.current = closedTranslateX;
+      translateXAnim.setValue(closedTranslateX);
+    }
+  }, [closedTranslateX, translateXAnim]);
+
+  useEffect(() => () => {
+    clearPendingNavSlide();
+    clearOpenFallbackTimer();
+    clearCloseFallbackTimer();
+    translateXAnim.stopAnimation();
+    pendingAfterCloseRef.current = null;
+    pendingInterruptedTabCommitRef.current = null;
+    pendingActiveRoutePathRef.current = null;
+    themeCommitGenerationRef.current += 1;
+    if (navigationUnlockTimerRef.current) {
+      clearTimeout(navigationUnlockTimerRef.current);
+      navigationUnlockTimerRef.current = null;
+    }
+  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, clearPendingNavSlide, translateXAnim]);
+
+  const hideInteractiveNow = useCallback(() => {
+    clearOpenFallbackTimer();
+    try {
+      containerRef.current?.setNativeProps({
+        pointerEvents: 'none',
+        importantForAccessibility: 'no-hide-descendants',
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
+    setInteractive(false);
+    setContainerVisible(false);
+  }, [clearOpenFallbackTimer]);
+
+  const finalizeDrawerOpen = useCallback((animationGeneration: number) => {
+    if (animationGeneration !== drawerAnimationGenerationRef.current || !animatedVisibleRef.current) {
+      return;
+    }
+    clearOpenFallbackTimer();
+    translateXValueRef.current = 0;
+    setInteractive(true);
+    setContainerVisible(true);
+    setSidebarOpen(true);
+    if (pendingActiveRoutePathRef.current !== null) {
+      const nextActivePath = pendingActiveRoutePathRef.current;
+      pendingActiveRoutePathRef.current = null;
+      setActiveRoutePath(nextActivePath);
+    }
+    const interruptedCommit = pendingInterruptedTabCommitRef.current;
+    pendingInterruptedTabCommitRef.current = null;
+    interruptedCommit?.();
+    scheduleNextFrame(() => {
+      if (drawerAnimationGenerationRef.current === animationGeneration) {
+        clearAndroidKeyboardGlidePaused();
+      }
+    });
+  }, [clearOpenFallbackTimer, setSidebarOpen]);
+
+  const finalizeDrawerClose = useCallback((animationGeneration: number) => {
+    const isCurrentGeneration = animationGeneration === drawerAnimationGenerationRef.current;
+    const afterClose = isCurrentGeneration ? pendingAfterCloseRef.current : null;
+    if (isCurrentGeneration) {
+      pendingAfterCloseRef.current = null;
+      clearCloseFallbackTimer();
+    }
+    if (animationGeneration !== drawerAnimationGenerationRef.current || animatedVisibleRef.current) {
+      if (animationGeneration === drawerAnimationGenerationRef.current) {
+        isClosingRef.current = false;
+        clearAndroidKeyboardGlidePaused();
+      }
+      afterClose?.();
+      return;
+    }
+    translateXAnim.stopAnimation();
+    translateXValueRef.current = closedTranslateXRef.current;
+    translateXAnim.setValue(closedTranslateXRef.current);
+    onClose();
+    hideInteractiveNow();
+    isClosingRef.current = false;
+    const settledActiveRoutePath = pendingActiveRoutePathRef.current ?? normalizeSidebarPath(pathnameRef.current);
+    pendingActiveRoutePathRef.current = null;
+    setActiveRoutePath((prev) => (prev === settledActiveRoutePath ? prev : settledActiveRoutePath));
+    afterClose?.();
+    scheduleNextFrame(() => {
+      if (drawerAnimationGenerationRef.current === animationGeneration) {
+        clearAndroidKeyboardGlidePaused();
+      }
+    });
+  }, [clearCloseFallbackTimer, hideInteractiveNow, onClose, translateXAnim]);
+
+  const handleThemeModePress = useCallback((nextMode: ThemeMode) => {
+    const generation = themeCommitGenerationRef.current + 1;
+    themeCommitGenerationRef.current = generation;
+    if (themeMode === nextMode) return;
+    quotesWsService.deferReconnectForInteraction?.(SIDEBAR_RECONNECT_DEFER_MS);
+    if (animatedVisibleRef.current) {
+      setSidebarOpen(true);
+    }
+    setImmediateThemeMode(nextMode);
+    scheduleAfterImmediateThemePaint(() => {
+      if (themeCommitGenerationRef.current === generation) {
+        setPreferenceThemeMode(nextMode);
+      }
+    });
+  }, [setPreferenceThemeMode, setSidebarOpen, themeMode]);
+
+  const revealLegacyDrawerImmediately = useCallback(() => {
+    if (typeof Keyboard.isVisible !== 'function' || Keyboard.isVisible()) {
+      Keyboard.dismiss();
+    }
+    clearOpenFallbackTimer();
+    clearCloseFallbackTimer();
+    clearPendingNavSlide();
+    const interruptedAfterClose = pendingAfterCloseRef.current;
+    pendingAfterCloseRef.current = null;
+    if (interruptedAfterClose && hasFastTabVisualAppliers() && fastTabVisualController.getSnapshot().routeName !== null) {
+      pendingInterruptedTabCommitRef.current = interruptedAfterClose;
+    } else {
+      pendingInterruptedTabCommitRef.current = null;
+    }
+    const animationGeneration = drawerAnimationGenerationRef.current + 1;
+    drawerAnimationGenerationRef.current = animationGeneration;
+    animatedVisibleRef.current = true;
+    isClosingRef.current = false;
+    setContainerVisible(true);
+    setInteractive(true);
+    markAndroidKeyboardGlidePaused(DRAWER_OPEN_ANIMATION_MS + 40);
+    try {
+      containerRef.current?.setNativeProps({
+        pointerEvents: 'auto',
+        importantForAccessibility: 'auto',
+      });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
+    translateXAnim.stopAnimation();
+    translateXValueRef.current = closedTranslateXRef.current;
+    translateXAnim.setValue(closedTranslateXRef.current);
+    openFallbackTimerRef.current = setTimeout(() => {
+      openFallbackTimerRef.current = null;
+      if (drawerAnimationGenerationRef.current === animationGeneration && animatedVisibleRef.current) {
+        finalizeDrawerOpen(animationGeneration);
+      }
+    }, DRAWER_OPEN_ANIMATION_MS + DRAWER_OPEN_COMMIT_FALLBACK_BUFFER_MS);
+    RNAnimated.timing(translateXAnim, {
+      toValue: 0,
+      duration: DRAWER_OPEN_ANIMATION_MS,
+      easing: LEGACY_DRAWER_EASING,
+      useNativeDriver: true,
+    }).start(() => {
+      finalizeDrawerOpen(animationGeneration);
+    });
+    quotesWsService.deferReconnectForInteraction?.(SIDEBAR_RECONNECT_DEFER_MS);
+  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, clearPendingNavSlide, finalizeDrawerOpen, translateXAnim]);
+
+  const animateClose = useCallback((durationMs: number, afterClose?: () => void) => {
+    invalidateSidebarOpenVisualWork();
+    clearOpenFallbackTimer();
+    clearCloseFallbackTimer();
+    clearPendingNavSlide();
+    const animationGeneration = drawerAnimationGenerationRef.current + 1;
+    drawerAnimationGenerationRef.current = animationGeneration;
+    pendingAfterCloseRef.current = afterClose ?? null;
+    pendingInterruptedTabCommitRef.current = null;
+    animatedVisibleRef.current = false;
+    isClosingRef.current = true;
+    markAndroidKeyboardGlidePaused(durationMs + 40);
+    quotesWsService.deferReconnectForInteraction?.(SIDEBAR_RECONNECT_DEFER_MS);
+    try {
+      containerRef.current?.setNativeProps({ pointerEvents: 'none' });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
+    translateXAnim.stopAnimation();
+    closeFallbackTimerRef.current = setTimeout(() => {
+      closeFallbackTimerRef.current = null;
+      if (drawerAnimationGenerationRef.current === animationGeneration && isClosingRef.current) {
+        finalizeDrawerClose(animationGeneration);
+      }
+    }, durationMs + DRAWER_NAV_CLOSE_FALLBACK_BUFFER_MS);
+    RNAnimated.timing(translateXAnim, {
+      toValue: closedTranslateXRef.current,
+      duration: durationMs,
+      easing: LEGACY_DRAWER_EASING,
+      useNativeDriver: true,
+    }).start(() => {
+      finalizeDrawerClose(animationGeneration);
+    });
+  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, clearPendingNavSlide, finalizeDrawerClose, translateXAnim]);
+
+  const handleClose = useCallback((afterClose?: () => void) => {
+    if (isClosingRef.current) return;
+    animateClose(DRAWER_CLOSE_ANIMATION_MS, afterClose);
+  }, [animateClose]);
+
+  const slideOutForNavigation = useCallback((afterClose?: () => void) => {
+    animateClose(IOS_DRAWER_NAV_CLOSE_ANIMATION_MS, afterClose);
+  }, [animateClose]);
+
+  useEffect(() => registerSidebarOpenHandler(() => {
+    if (!animatedVisibleRef.current) revealLegacyDrawerImmediately();
+  }), [revealLegacyDrawerImmediately]);
+
+  const didAutoOpenOnMountRef = useRef(false);
+  useEffect(() => {
+    if (!autoOpenOnMount || didAutoOpenOnMountRef.current) return;
+    didAutoOpenOnMountRef.current = true;
+    if (!animatedVisibleRef.current) revealLegacyDrawerImmediately();
+  }, [autoOpenOnMount, revealLegacyDrawerImmediately]);
+
+  useEffect(() => {
+    const unsubscribe = useUIState.subscribe((state, previousState) => {
+      if (state.sidebarOpen === previousState.sidebarOpen) return;
+      if (state.sidebarOpen) {
+        if (!animatedVisibleRef.current) revealLegacyDrawerImmediately();
+        return;
+      }
+      if (!isClosingRef.current && animatedVisibleRef.current) {
+        handleClose();
+      }
+    });
+    return unsubscribe;
+  }, [handleClose, revealLegacyDrawerImmediately]);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!animatedVisibleRef.current) return false;
+      handleClose();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [handleClose]);
+
+  const triggerPendingNavSlide = useCallback((expectedGeneration: number, postCommitFrames: number) => {
+    const pending = pendingNavSlideRef.current;
+    if (!pending || pending.generation !== expectedGeneration || pending.cancelFrame) return;
+    if (pending.fallbackTimer !== null) {
+      clearTimeout(pending.fallbackTimer);
+      pending.fallbackTimer = null;
+    }
+    pending.cancelFrame = scheduleAfterVisualFrames(() => {
+      if (pendingNavSlideRef.current?.generation !== expectedGeneration) return;
+      pendingNavSlideRef.current = null;
+      if (drawerAnimationGenerationRef.current !== expectedGeneration || !animatedVisibleRef.current) return;
+      slideOutForNavigation();
+    }, postCommitFrames, 36);
+  }, [slideOutForNavigation]);
+
+  const handlePathnameCommitted = useCallback((normalizedPath: string) => {
+    const pending = pendingNavSlideRef.current;
+    if (!pending || pending.targetPath !== normalizedPath) return;
+    triggerPendingNavSlide(pending.generation, pending.postCommitFrames);
+  }, [triggerPendingNavSlide]);
+
+  const scheduleSlideOutAfterRoutePaint = useCallback((
+    targetPath: string,
+    postCommitFrames: number,
+    fallbackMs: number,
+  ) => {
+    clearPendingNavSlide();
+    const expectedGeneration = drawerAnimationGenerationRef.current;
+    try {
+      containerRef.current?.setNativeProps({ pointerEvents: 'none' });
+    } catch {
+      // Ignore transient detached Fabric ShadowNode writes.
+    }
+    const entry = {
+      targetPath,
+      generation: expectedGeneration,
+      postCommitFrames,
+      fallbackTimer: null as ReturnType<typeof setTimeout> | null,
+      cancelFrame: null as (() => void) | null,
+    };
+    entry.fallbackTimer = setTimeout(() => {
+      if (pendingNavSlideRef.current?.generation !== expectedGeneration) return;
+      pendingNavSlideRef.current = null;
+      if (drawerAnimationGenerationRef.current !== expectedGeneration || !animatedVisibleRef.current) return;
+      slideOutForNavigation();
+    }, fallbackMs);
+    pendingNavSlideRef.current = entry;
+    if (normalizeSidebarPath(pathnameRef.current) === targetPath) {
+      triggerPendingNavSlide(expectedGeneration, postCommitFrames);
+    }
+  }, [clearPendingNavSlide, slideOutForNavigation, triggerPendingNavSlide]);
+
+  const animateCloseRef = useRef(animateClose);
+  animateCloseRef.current = animateClose;
+
+  const drawerSwipePanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_evt, gestureState) => {
+          if (!animatedVisibleRef.current || isClosingRef.current) return false;
+          return gestureState.dx <= -16 && Math.abs(gestureState.dx) > Math.abs(gestureState.dy);
+        },
+        onPanResponderGrant: () => {
+          markAndroidKeyboardGlidePaused(1200);
+          translateXAnim.stopAnimation();
+        },
+        onPanResponderMove: (_evt, gestureState) => {
+          if (!animatedVisibleRef.current) return;
+          const closedX = closedTranslateXRef.current;
+          const clampedX = Math.max(closedX, Math.min(0, gestureState.dx));
+          translateXValueRef.current = clampedX;
+          translateXAnim.setValue(clampedX);
+        },
+        onPanResponderRelease: (_evt, gestureState) => {
+          if (!animatedVisibleRef.current) return;
+          const panelWidth = Math.max(200, drawerWidthRef.current);
+          const velocityPxPerSec = gestureState.vx * 1000;
+          if (gestureState.dx <= -panelWidth * 0.25 || velocityPxPerSec <= -350) {
+            const closedX = closedTranslateXRef.current;
+            const remaining = Math.max(0, translateXValueRef.current - closedX);
+            const ratio = Math.min(1, remaining / panelWidth);
+            const velocityFactor = velocityPxPerSec < -900 ? 0.65 : 1;
+            const flingDuration = Math.max(
+              110,
+              Math.min(DRAWER_CLOSE_ANIMATION_MS, Math.round(DRAWER_CLOSE_ANIMATION_MS * ratio * velocityFactor)),
+            );
+            animateCloseRef.current(flingDuration);
+            return;
+          }
+          RNAnimated.timing(translateXAnim, {
+            toValue: 0,
+            duration: 180,
+            easing: LEGACY_DRAWER_EASING,
+            useNativeDriver: true,
+          }).start(() => {
+            translateXValueRef.current = 0;
+            clearAndroidKeyboardGlidePaused();
+          });
+        },
+        onPanResponderTerminate: () => {
+          if (!animatedVisibleRef.current) return;
+          RNAnimated.timing(translateXAnim, {
+            toValue: 0,
+            duration: 180,
+            easing: LEGACY_DRAWER_EASING,
+            useNativeDriver: true,
+          }).start(() => {
+            translateXValueRef.current = 0;
+            clearAndroidKeyboardGlidePaused();
+          });
+        },
+      }),
+    [translateXAnim],
+  );
+
+  const unlockSidebarNavigation = useCallback(() => {
+    if (navigationUnlockTimerRef.current) clearTimeout(navigationUnlockTimerRef.current);
+    navigationUnlockTimerRef.current = setTimeout(() => {
+      navigationLockedRef.current = false;
+      navigationUnlockTimerRef.current = null;
+    }, SIDEBAR_NAVIGATION_LOCK_MS);
+  }, []);
+
+  const snapClosedForNavigation = useCallback(() => {
+    animatedVisibleRef.current = false;
+    invalidateSidebarOpenVisualWork();
+    clearOpenFallbackTimer();
+    clearCloseFallbackTimer();
+    clearPendingNavSlide();
+    clearAndroidKeyboardGlidePaused();
+    isClosingRef.current = false;
+    drawerAnimationGenerationRef.current += 1;
+    pendingAfterCloseRef.current = null;
+    pendingInterruptedTabCommitRef.current = null;
+    translateXAnim.stopAnimation();
+    translateXValueRef.current = closedTranslateXRef.current;
+    translateXAnim.setValue(closedTranslateXRef.current);
+  }, [clearCloseFallbackTimer, clearOpenFallbackTimer, clearPendingNavSlide, translateXAnim]);
+
+  const closeForNavigation = useCallback(() => {
+    snapClosedForNavigation();
+    hideInteractiveNow();
+    onClose();
+  }, [hideInteractiveNow, onClose, snapClosedForNavigation]);
+
+  const resetDrawerForLifecycle = useCallback((phase: 'suspend' | 'resume') => {
+    if (phase !== 'suspend') return;
+    invalidatePendingSidebarTabNavigation();
+    pendingActiveRoutePathRef.current = null;
+    if (animatedVisibleRef.current || isClosingRef.current || translateXValueRef.current !== closedTranslateXRef.current) {
+      snapClosedForNavigation();
+      hideInteractiveNow();
+      onClose();
+    }
+    navigationLockedRef.current = false;
+    if (navigationUnlockTimerRef.current !== null) clearTimeout(navigationUnlockTimerRef.current);
+    navigationUnlockTimerRef.current = null;
+  }, [hideInteractiveNow, onClose, snapClosedForNavigation]);
+
+  useEffect(() => registerInteractionLifecycleHandler(resetDrawerForLifecycle), [resetDrawerForLifecycle]);
+
+  const runSidebarNavigation = useCallback((route: string) => {
+    const currentPath = normalizeSidebarPath(pathnameRef.current);
+    if (SIDEBAR_MOUNTED_TAB_ROUTES.has(route) && shouldPushSidebarRoute(currentPath)) {
+      safeRouterDismissTo(router, route as any);
+      return;
+    }
+    if (SIDEBAR_MOUNTED_TAB_ROUTES.has(route) && navigateMountedSidebarTab(route)) {
+      return;
+    }
+    if (SIDEBAR_STACK_ROUTES.has(route) || shouldPushSidebarRoute(route)) {
+      if (shouldPushSidebarRoute(currentPath)) {
+        safeRouterReplace(router, route as any);
+        return;
+      }
+      safeRouterPush(router, route as any);
+      return;
+    }
+    safeRouterNavigate(router, route as any);
+  }, [router]);
+
+  const navigateSidebarRoute = useCallback((route: string) => {
+    if (navigationLockedRef.current) return;
+    if (route === '/login') {
+      navigationLockedRef.current = true;
+      clearFastTabVisual();
+      hideSidebarDestination();
+      closeForNavigation();
+      unlockSidebarNavigation();
+      requestAccountEntry('login');
+      return;
+    }
+    navigationLockedRef.current = true;
+    invalidatePendingSidebarTabNavigation();
+    const currentPath = normalizeSidebarPath(pathnameRef.current);
+    const hostedPath = sidebarDestinationController.getSnapshot().activePath;
+    const targetPath = normalizeSidebarPath(route);
+    pendingActiveRoutePathRef.current = targetPath;
+    const destination = resolveSidebarHostDestination(route);
+
+    if (destination) {
+      const nativeStackRoute = SIDEBAR_NATIVE_STACK_ROUTES[destination];
+      const pushTarget = { pathname: nativeStackRoute, params: { source: 'sidebar' } } as const;
+      pendingActiveRoutePathRef.current = nativeStackRoute;
+      hideSidebarDestination();
+      if (currentPath === nativeStackRoute) {
+        slideOutForNavigation();
+        unlockSidebarNavigation();
+        return;
+      }
+      markAndroidKeyboardGlidePaused(IOS_DRAWER_NAV_CLOSE_ANIMATION_MS + 180);
+      if (isIosPushedStackPath(currentPath)) {
+        safeRouterReplace(router, pushTarget as any);
+      } else {
+        safeRouterPush(router, pushTarget as any);
+      }
+      scheduleSlideOutAfterRoutePaint(nativeStackRoute, 1, 110);
+      unlockSidebarNavigation();
+      return;
+    }
+
+    if (SIDEBAR_PRIMARY_TAB_ROUTES.has(route)) {
+      if (!hostedPath && currentPath === targetPath && !isIosPushedStackPath(currentPath)) {
+        slideOutForNavigation();
+        unlockSidebarNavigation();
+        return;
+      }
+      if (isIosPushedStackPath(currentPath)) {
+        hideSidebarDestination();
+        markAndroidKeyboardGlidePaused(IOS_DRAWER_NAV_CLOSE_ANIMATION_MS + 140);
+        if (hasFastTabVisualAppliers()) {
+          showFastTabVisualForSidebar(route);
+        }
+        safeRouterDismissTo(router, route as any);
+        scheduleSlideOutAfterRoutePaint(targetPath, 1, 90);
+        unlockSidebarNavigation();
+        return;
+      }
+      const revision = showFastTabVisualForSidebar(route);
+      const navEpoch = getSidebarTabNavigationEpoch();
+      hideSidebarDestination();
+      slideOutForNavigation(() => {
+        if (getSidebarTabNavigationEpoch() !== navEpoch) return;
+        if (revision !== null && fastTabVisualController.getSnapshot().revision !== revision) return;
+        runSidebarNavigation(route);
+      });
+      unlockSidebarNavigation();
+      return;
+    }
+
+    hideSidebarDestination();
+    slideOutForNavigation();
+    unlockSidebarNavigation();
+    runSidebarNavigation(route);
+  }, [closeForNavigation, router, runSidebarNavigation, scheduleSlideOutAfterRoutePaint, slideOutForNavigation, unlockSidebarNavigation]);
+
+  const handleMenuItemPress = useCallback((item: MenuItem) => {
+    if (item.action === 'support-email') {
+      if (navigationLockedRef.current) return;
+      navigationLockedRef.current = true;
+      slideOutForNavigation();
+      const mailtoUrl = buildHelpMailto({
+        appName,
+        appVersion,
+        platform: Platform.OS,
+        supportEmail,
+      });
+      void Linking.openURL(mailtoUrl)
+        .catch(() => Alert.alert('Email support', `Please email ${supportEmail} from your mail app.`))
+        .finally(() => unlockSidebarNavigation());
+      return;
+    }
+    if (item.action === 'company-website') {
+      if (navigationLockedRef.current) return;
+      navigationLockedRef.current = true;
+      slideOutForNavigation();
+      void openCompanyInBrowser({
+        brokerConfig: brokerConfigRef.current,
+        openUrl: (targetUrl) => Linking.openURL(targetUrl),
+      })
+        .then((result) => {
+          if (!result.ok) Alert.alert('Company', result.message);
+        })
+        .finally(() => unlockSidebarNavigation());
+      return;
+    }
+    if (item.route) {
+      navigateSidebarRoute(item.route);
+    }
+  }, [appName, appVersion, navigateSidebarRoute, slideOutForNavigation, supportEmail, unlockSidebarNavigation]);
+
+  const ds = SIDEBAR_STYLES_BY_MODE[themeMode];
+  const overlayOpacity = useMemo(
+    () =>
+      translateXAnim.interpolate({
+        inputRange: [closedTranslateX, 0],
+        outputRange: [0, 1],
+        extrapolate: 'clamp',
+      }),
+    [closedTranslateX, translateXAnim],
+  );
+
+  return (
+    <View
+      ref={containerRef}
+      collapsable={false}
+      pointerEvents={interactive ? 'auto' : 'none'}
+      importantForAccessibility={interactive ? 'auto' : 'no-hide-descendants'}
+      style={[ds.container, { opacity: containerVisible ? 1 : 0 }]}
+    >
+      <SidebarPathnameSync
+        pathnameRef={pathnameRef}
+        animatedVisibleRef={animatedVisibleRef}
+        isClosingRef={isClosingRef}
+        pendingActiveRoutePathRef={pendingActiveRoutePathRef}
+        onPathnameCommitted={handlePathnameCommitted}
+        onClosedPathnameSettled={handleClosedPathnameSettled}
+      />
+      <RNAnimated.View
+        pointerEvents="box-none"
+        needsOffscreenAlphaCompositing={false}
+        style={[ds.overlay, { opacity: overlayOpacity }]}
+      >
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={() => handleClose()}
+          activateOnTouchStart
+          latencyLabel="sidebar.closeOverlay"
+          unstable_pressDelay={0}
+        />
+      </RNAnimated.View>
+      <View pointerEvents="box-none" style={[StyleSheet.absoluteFillObject, { zIndex: 1, elevation: 1 }]}>
+        <RNAnimated.View
+          {...drawerSwipePanResponder.panHandlers}
+          style={[
+            ds.drawer,
+            {
+              width: drawerWidth,
+              paddingTop: insets.top + 12,
+              paddingLeft: insets.left,
+              transform: [{ translateX: translateXAnim }],
+            },
+          ]}
+        >
+          <RNAnimated.View pointerEvents="none" style={[ds.drawerEdgeShadow, { opacity: overlayOpacity }]}>
+            <View style={ds.drawerEdgeShadowInner} />
+            <View style={ds.drawerEdgeShadowMid} />
+            <View style={ds.drawerEdgeShadowOuter} />
+          </RNAnimated.View>
+          {interactive || containerVisible ? (
+            <>
+              <ScrollView
+                style={ds.menuScroll}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="always"
+                canCancelContentTouches={false}
+                removeClippedSubviews={false}
+                contentInsetAdjustmentBehavior="never"
+                automaticallyAdjustContentInsets={false}
+                contentContainerStyle={{ paddingBottom: Math.max(16, insets.bottom) }}
+              >
+                <SidebarProfileHeader
+                  interactive={interactive}
+                  themeMode={themeMode}
+                  ds={ds}
+                  navigateSidebarRoute={navigateSidebarRoute}
+                  brokerConfigRef={brokerConfigRef}
+                />
+                <SidebarThemeSelector
+                  appliedThemeMode={themeMode}
+                  onSelectThemeMode={handleThemeModePress}
+                />
+                <View style={ds.divider} />
+                <View style={ds.menuContent}>
+                  {MENU_ITEMS.map((item) => (
+                    <Fragment key={item.label}>
+                      {item.label === 'Company' ? <View style={ds.menuGroupDivider} /> : null}
+                      <SidebarMenuRow
+                        item={item}
+                        displayLabel={t(item.label)}
+                        onPressItem={handleMenuItemPress}
+                        ds={ds}
+                        iconColor={T.textSub}
+                        isActive={isSidebarMenuItemActive(item, activeRoutePath)}
+                        activeIconColor={T.accent}
+                        androidRipple={ANDROID_SIDEBAR_ROW_RIPPLE_BY_MODE[themeMode]}
+                      />
+                    </Fragment>
+                  ))}
+                </View>
+              </ScrollView>
+              <View style={[ds.drawerFooter, { paddingBottom: Math.max(12, insets.bottom) }]}>
+                <Text style={ds.drawerFooterText} numberOfLines={1}>{appName} · v{appVersion}</Text>
+              </View>
+            </>
+          ) : null}
+        </RNAnimated.View>
       </View>
     </View>
   );

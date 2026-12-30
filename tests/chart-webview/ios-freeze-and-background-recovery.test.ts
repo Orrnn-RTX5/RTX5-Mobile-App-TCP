@@ -479,7 +479,18 @@ test('iOS sudden full-screen touch and scroll freeze vectors are eliminated acro
   assert.match(tradeRowSource, /\.failOffsetY\(TRADE_ROW_SWIPE_FAIL_OFFSET_Y\)/);
   assert.match(tradeRowSource, /\.onFinalize\(\(_event,\s*success\)\s*=>\s*\{/);
   assert.match(tradeRowSource, /registerInteractionLifecycleHandler/);
-  assert.doesNotMatch(tradeRowSource, /iosSwipePanResponder|PanResponder\.create/);
+  // iOS (and Android >= 103) always routes through `TradePositionRowComponent` (RNGH UI-thread
+  // `Gesture.Pan()`), never `iosSwipePanResponder` or `PanResponder.create` (which is strictly
+  // isolated to `TradePositionRowLegacyAndroid` for Android Build < 103 worklets safety).
+  const iosTradeRowSlice = tradeRowSource.slice(
+    tradeRowSource.indexOf('function TradePositionRowComponent'),
+    tradeRowSource.indexOf('function TradePositionRowLegacyAndroid'),
+  );
+  assert.doesNotMatch(iosTradeRowSlice, /iosSwipePanResponder|PanResponder\.create/);
+  assert.match(
+    tradeRowSource,
+    /function TradePositionRowPlatformDispatch[\s\S]{0,220}Platform\.OS === 'android' && !isAndroidWorkletsTeardownSafe\(\)[\s\S]{0,120}<TradePositionRowLegacyAndroid/,
+  );
   assert.match(pendingOrderSource, /const resetSliderDrag = useCallback/);
   assert.match(pendingOrderSource, /registerInteractionLifecycleHandler/);
   assert.match(pendingOrderSource, /onResponderReject=\{resetSliderDrag\}/);

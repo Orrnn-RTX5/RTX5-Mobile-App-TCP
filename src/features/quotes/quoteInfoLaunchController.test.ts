@@ -101,12 +101,6 @@ test('closing the quote-info shell cancels scheduled native navigation', async (
 
     quoteInfoLaunchController.hide(revision);
 
-    const flushFrame = () => {
-      const callbacks = frameQueue;
-      frameQueue = [];
-      callbacks.forEach((callback) => callback(0));
-    };
-
     // Wait a moment so any scheduled work has had a chance to run.
     await new Promise((resolve) => setTimeout(resolve, 10));
 

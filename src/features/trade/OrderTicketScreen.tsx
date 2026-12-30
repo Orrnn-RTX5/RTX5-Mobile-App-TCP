@@ -55,7 +55,6 @@ import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
 import { useQueryClient } from '@tanstack/react-query';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useIsDarkTheme } from '../../state/themeMode';
-import { usePositionsState } from '../../state/positionsState';
 import { resolveTradingLogin, resolveTradingLoginString, useResolvedTradingLogin } from '../../state/tradingLogin';
 import { ordersApi } from '../../api/orders';
 import { scheduleMarketOrderSummaryRefresh } from '../../query/orders';
@@ -70,7 +69,6 @@ import { useMarketSymbols } from '../../query/market';
 import { checkOrderPolicy } from '../../services/tradingPolicy';
 import { useTheme, ThemeColors } from '../../ui/theme/useTheme';
 import { GDark, GLight } from '../../ui/theme/glass';
-import { fmt } from '../../utils/format';
 import { formatBackendPrice } from '../../utils/backendPrice';
 import {
   ORDER_TICKET_MARGIN_DEBOUNCE_MS,
@@ -153,7 +151,7 @@ import {
   RequotePromptModal,
   type RequotePromptState,
 } from './RequotePromptModal';
-import { DEFAULT_CHART_SYMBOLS, resolveChartSymbolFullName } from '../chart/chartSymbolMetadata';
+import { resolveChartSymbolFullName } from '../chart/chartSymbolMetadata';
 import { redactDiagnosticValue, redactSensitiveString } from '../../utils/securityRedaction';
 import {
   captureActiveBrokerSession,
@@ -536,9 +534,6 @@ function OrderTicketInteractiveContent() {
   const accountDetails = useUserPreferences((s) => s.accountDetails);
   const tradeVolume = useUserPreferences((s) => s.tradeVolume);
   const setTradeVolume = useUserPreferences((s) => s.setTradeVolume);
-  const oneClickAccepted = useUserPreferences(
-    (s) => s.oneClickAccepted && s.oneClickDisclaimerAccepted,
-  );
   const brokerId = useUserPreferences((s) => s.brokerId);
   const T = useTheme();
   const { t } = useTranslation();
@@ -2327,7 +2322,17 @@ function OrderTicketInteractiveContent() {
     // Guard 2: Validate trigger price, stop-limit price, SL/TP distance rules, trading policy, auth token, and active account session.
     const pendingSideValue = getChartOrderSide(orderType);
     const pendingType = normalizePendingOrderType(orderType);
-    if (!pendingPriceRulesReady({ digits: instrumentMeta?.digits, stopsLevel: instrumentMeta?.stopsLevel })) {
+    const resolvedPendingDigits =
+      typeof instrumentMeta?.digits === 'number' && Number.isInteger(instrumentMeta.digits)
+        ? instrumentMeta.digits
+        : (typeof priceDecimals === 'number' && Number.isInteger(priceDecimals) && priceDecimals >= 0 && priceDecimals <= 10
+          ? priceDecimals
+          : undefined);
+    const resolvedPendingStopsLevel =
+      instrumentMeta?.stopsLevel !== undefined
+        ? instrumentMeta.stopsLevel
+        : (resolvedPendingDigits !== undefined ? '0' : undefined);
+    if (!pendingPriceRulesReady({ digits: resolvedPendingDigits, stopsLevel: resolvedPendingStopsLevel })) {
       showModal({ visible: true, type: 'error', title: 'Symbol Details Unavailable', message: 'Wait for the symbol price precision and stop distance to load.', side: pendingSideValue });
       return;
     }
@@ -2336,7 +2341,7 @@ function OrderTicketInteractiveContent() {
       type: pendingType, price: roundPendingPrice(pendingEntryPrice), priceLimit: roundPendingPrice(pendingStopLimitPrice),
       sl: slEnabled ? roundPendingPrice(slPrice) : null, tp: tpEnabled ? roundPendingPrice(tpPrice) : null,
       bid: currentQuoteAvailability.bid, ask: currentQuoteAvailability.ask,
-      digits: priceDecimals, tickSize: priceTickSize, stopsLevel: instrumentMeta?.stopsLevel,
+      digits: resolvedPendingDigits ?? priceDecimals, tickSize: priceTickSize, stopsLevel: resolvedPendingStopsLevel,
     }) : 'Select a valid pending order type.';
 
     if (pendingValidation) {
@@ -2626,6 +2631,8 @@ function OrderTicketInteractiveContent() {
         nestedScrollEnabled
         {...({ delaysContentTouches: false } as Record<string, unknown>)}
         canCancelContentTouches={Platform.OS === 'ios'}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
         keyboardShouldPersistTaps="always"
         showsHorizontalScrollIndicator={false}
         style={styles.orderTypeTabsScroll}
@@ -2828,6 +2835,8 @@ function OrderTicketInteractiveContent() {
           on short landscape screens and while the software keyboard is open. */}
       <ScrollView
         canCancelContentTouches={Platform.OS === 'ios'}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
         style={styles.root}
         contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 2, paddingBottom: 24 }}
         onLayout={({ nativeEvent }) => orderTicketReceiptAnchor.update({
@@ -3279,36 +3288,48 @@ function OrderTicketInteractiveContent() {
             )}
           </View>
         ) : isMarketExecution ? (
-          <View
-            style={styles.execRow}
-            onLayout={({ nativeEvent }) => orderTicketReceiptAnchor.update({ actionsTop: nativeEvent.layout.y })}
-          >
-            {tradeButtonActions.map((action) => (
-              <FastPressable
-                key={action.side}
-                style={[
-                  styles.execBtn,
-                  action.execStyle,
-                  tradeActionUnavailable && styles.execBtnDisabled,
-                ]}
-                android_ripple={{ color: 'rgba(255, 255, 255, 0.28)', foreground: true }}
-                onPress={() => { void handlePlaceOrder(action.side); }}
-                activateOnPressIn
-                unstable_pressDelay={0}
-                latencyLabel={`orderTicket.exec.${action.side}`}
-                latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
-                disabled={isSideActionDisabled(action.side)}
-                accessibilityState={{ disabled: isSideActionDisabled(action.side), busy: isTradeActionPending(action.side) }}
-                accessibilityRole="button"
-                accessibilityLabel={action.marketLabel}
-                testID={action.execTestID}
-              >
-                <View style={styles.execButtonContent}>
-                  <Text style={styles.execCta}>{action.marketLabel}</Text>
-                </View>
-              </FastPressable>
-            ))}
-          </View>
+          <>
+            <AndroidMarketBidAskStrip
+              symbol={symbol}
+              active={isScreenFocused}
+              fallbackBid={BID}
+              fallbackAsk={ASK}
+              priceDecimals={priceDecimals}
+              sellLabel={t('Bid')}
+              buyLabel={t('Ask')}
+              styles={styles}
+            />
+            <View
+              style={styles.execRow}
+              onLayout={({ nativeEvent }) => orderTicketReceiptAnchor.update({ actionsTop: nativeEvent.layout.y })}
+            >
+              {tradeButtonActions.map((action) => (
+                <FastPressable
+                  key={action.side}
+                  style={[
+                    styles.execBtn,
+                    action.execStyle,
+                    tradeActionUnavailable && styles.execBtnDisabled,
+                  ]}
+                  android_ripple={{ color: 'rgba(255, 255, 255, 0.28)', foreground: true }}
+                  onPress={() => { void handlePlaceOrder(action.side); }}
+                  activateOnPressIn
+                  unstable_pressDelay={0}
+                  latencyLabel={`orderTicket.exec.${action.side}`}
+                  latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
+                  disabled={isSideActionDisabled(action.side)}
+                  accessibilityState={{ disabled: isSideActionDisabled(action.side), busy: isTradeActionPending(action.side) }}
+                  accessibilityRole="button"
+                  accessibilityLabel={action.marketLabel}
+                  testID={action.execTestID}
+                >
+                  <View style={styles.execButtonContent}>
+                    <Text style={styles.execCta}>{action.marketLabel}</Text>
+                  </View>
+                </FastPressable>
+              ))}
+            </View>
+          </>
         ) : (
           <>
             {/* Pending order info card explains the selected order type and trigger price. */}
@@ -3322,7 +3343,10 @@ function OrderTicketInteractiveContent() {
               </View>
             </View>
 
-            <PendingOrderFields type={orderType.toLowerCase().replace(/\s+/g, '_')}
+            <PendingOrderFields
+              symbol={symbol}
+              active={isScreenFocused}
+              type={orderType.toLowerCase().replace(/\s+/g, '_')}
               price={pendingEntryPrice} priceLimit={pendingStopLimitPrice}
               sl={slEnabled ? slPrice : 0} tp={tpEnabled ? tpPrice : 0}
               onPrice={handlePendingEntryPriceChange} onPriceLimit={setPendingStopLimitPrice}
@@ -3428,6 +3452,58 @@ const OrderTicketAnchoredReceipts = memo(function OrderTicketAnchoredReceipts({
   const placement = useSyncExternalStore(anchor.subscribe, anchor.getSnapshot, anchor.getSnapshot);
   if (!placement) return null;
   return <ChartTradeReceiptStack {...props} pendingLabel="sent" topOffset={placement.top} bottomOffset={placement.bottom} />;
+});
+
+/* Live executable Bid/Ask price strip for Android Market Execution (33ms cadence, parity with iOS LiveTicketPrices). */
+const AndroidMarketBidAskStrip = memo(function AndroidMarketBidAskStrip({
+  symbol,
+  active,
+  fallbackBid,
+  fallbackAsk,
+  priceDecimals,
+  sellLabel,
+  buyLabel,
+  styles,
+}: {
+  symbol: string;
+  active: boolean;
+  fallbackBid: number;
+  fallbackAsk: number;
+  priceDecimals: number;
+  sellLabel: string;
+  buyLabel: string;
+  styles: any;
+}) {
+  const liveQuote = useLiveQuoteSnapshot(symbol, active, 33);
+  const liveBid = typeof liveQuote?.bid === 'number' && liveQuote.bid > 0 ? liveQuote.bid : fallbackBid;
+  const liveAsk = typeof liveQuote?.ask === 'number' && liveQuote.ask > 0 ? liveQuote.ask : fallbackAsk;
+  return (
+    <View style={styles.marketBidAskStrip} testID="order-ticket-android-live-bid-ask">
+      <View style={styles.marketBidAskSide}>
+        <Text style={styles.marketBidAskCaption} numberOfLines={1}>{sellLabel}</Text>
+        <Text
+          style={[styles.marketBidAskPrice, styles.marketBidPriceColor]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.78}
+        >
+          {liveBid > 0 ? formatBackendPrice(liveBid, '--', priceDecimals) : '--'}
+        </Text>
+      </View>
+      <View style={styles.marketBidAskDivider} />
+      <View style={styles.marketBidAskSide}>
+        <Text style={styles.marketBidAskCaption} numberOfLines={1}>{buyLabel}</Text>
+        <Text
+          style={[styles.marketBidAskPrice, styles.marketAskPriceColor]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.78}
+        >
+          {liveAsk > 0 ? formatBackendPrice(liveAsk, '--', priceDecimals) : '--'}
+        </Text>
+      </View>
+    </View>
+  );
 });
 
 /* Info row */
@@ -3612,6 +3688,48 @@ function createOrderTicketStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       paddingVertical: 6,
       gap: 8,
+    },
+    marketBidAskStrip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginTop: 10,
+      marginBottom: 4,
+      paddingVertical: 8,
+      paddingHorizontal: 10,
+      borderRadius: 10,
+      backgroundColor: ELEVATED,
+      borderWidth: 1,
+      borderColor: LINE,
+    },
+    marketBidAskSide: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 2,
+    },
+    marketBidAskDivider: {
+      width: 1,
+      height: 28,
+      backgroundColor: LINE,
+      marginHorizontal: 8,
+    },
+    marketBidAskCaption: {
+      color: SUB,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
+      letterSpacing: 0.3,
+      textTransform: 'uppercase',
+    },
+    marketBidAskPrice: {
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.bold,
+      fontVariant: ['tabular-nums'],
+    },
+    marketBidPriceColor: {
+      color: SELL_C,
+    },
+    marketAskPriceColor: {
+      color: BUY_C,
     },
     requestQuoteSection: {
       paddingHorizontal: 0,

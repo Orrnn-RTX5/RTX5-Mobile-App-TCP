@@ -10,7 +10,6 @@
  * Total slots around the 360° radial menu (9 timeframes + 5 chart tools).
  */
 export const IOS_RADIAL_SLOT_COUNT = 14;
-export const IOS_RADIAL_SLOT_STEP_DEG = 360 / IOS_RADIAL_SLOT_COUNT;
 
 /**
  * Angles (degrees clockwise from 12 o'clock) separating the Timeframes arc

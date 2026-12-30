@@ -87,7 +87,7 @@ test('ReplayChunkBuffer warmup fallback retries with from+to when broker ignores
 test('ReplayChunkBuffer enforces bounded memory cap (70% behind cursor) and strict earlier-history clamp', async () => {
   const full = makeM1Bars(1_700_000_000, 900, 60);
   const fetcher: ReplayHistoryFetcher = {
-    fetchCandles: async (opts) => {
+    fetchCandles: async (_opts) => {
       // Malicious/noisy server returns future bars beyond opts.to — buffer must strictly filter!
       return full.slice();
     },

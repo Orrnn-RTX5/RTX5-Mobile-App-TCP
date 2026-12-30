@@ -13,6 +13,7 @@
 
 import React, { useEffect, useState } from 'react';
 import {
+  Animated,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -37,6 +38,7 @@ import {
 import { buildChartPositionStopDragKey } from '../../chart/chartOverlays/positionStopDragKeys';
 import { LIVE_CHART_PNL_COLORS, resolveOpenPositionTradeColors } from '../../chart/chartOverlays/livePnlColors';
 import { triggerReplayHapticImpact } from '../haptics';
+import { useReplayModalCardAnimation } from '../replayMotion';
 import { getReplayPalette } from '../replayTheme';
 import { isCurrencyEquivalent, parseSymbolBaseQuote } from '../symbolMath';
 import { useReplayStore } from '../useReplayStore';
@@ -55,8 +57,6 @@ const SIM_SELL_COLOR = LIVE_CHART_PNL_COLORS.darkCanvas.loss;
 const SIM_SL_COLOR = '#EF4444';
 const SIM_TP_COLOR = '#16A34A';
 const SIM_PENDING_COLOR = '#F59E0B';
-const SIM_PROFIT_COLOR = LIVE_CHART_PNL_COLORS.darkCanvas.profit;
-const SIM_LOSS_COLOR = LIVE_CHART_PNL_COLORS.darkCanvas.loss;
 
 export type ReplayOverlayChartColors = Readonly<{
   background?: string;
@@ -339,8 +339,26 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
   const [slText, setSlText] = useState('');
   const [tpText, setTpText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [renderedPosition, setRenderedPosition] = useState<SimulatedPosition | null>(position);
 
-  const digits = position?.digits ?? symbolSnapshot?.digits ?? 5;
+  const isOpen = visible && position !== null;
+
+  useEffect(() => {
+    if (position) {
+      setRenderedPosition(position);
+    }
+  }, [position]);
+
+  const { mounted, backdropOpacity, contentAnimatedStyle } = useReplayModalCardAnimation(isOpen, 'card');
+
+  useEffect(() => {
+    if (!mounted && !isOpen) {
+      setRenderedPosition(null);
+    }
+  }, [isOpen, mounted]);
+
+  const activePosition = position ?? renderedPosition;
+  const digits = activePosition?.digits ?? symbolSnapshot?.digits ?? 5;
 
   useEffect(() => {
     if (!visible || !position) return;
@@ -349,17 +367,17 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
     setError(null);
   }, [visible, position, digits]);
 
-  if (!visible || !position) return null;
+  if (!mounted || !activePosition) return null;
 
   const estimatePnlAt = (raw: string): string | null => {
     const num = Number(raw.replace(',', '.'));
     if (!Number.isFinite(num) || num <= 0) return null;
-    const dir = position.side === 'BUY' ? 1 : -1;
-    const contractSize = symbolSnapshot?.contractSize ?? position.contractSize;
+    const dir = activePosition.side === 'BUY' ? 1 : -1;
+    const contractSize = symbolSnapshot?.contractSize ?? activePosition.contractSize;
     const lotDivisor = symbolSnapshot?.lotDivisor ?? 1;
     const cur = symbolSnapshot?.accountCurrency ?? 'USD';
-    const rawDelta = ((num - position.openPrice) * dir * position.volume * contractSize) / lotDivisor;
-    const parsed = parseSymbolBaseQuote(symbolSnapshot?.symbol ?? position.symbol);
+    const rawDelta = ((num - activePosition.openPrice) * dir * activePosition.volume * contractSize) / lotDivisor;
+    const parsed = parseSymbolBaseQuote(symbolSnapshot?.symbol ?? activePosition.symbol);
     let est = rawDelta;
     if (parsed && isCurrencyEquivalent(parsed.quote, cur)) {
       est = rawDelta;
@@ -383,7 +401,7 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
       return;
     }
     triggerReplayHapticImpact('medium');
-    const res = onSave(position.id, slVal, tpVal);
+    const res = onSave(activePosition.id, slVal, tpVal);
     if (!res.ok) {
       setError(res.error ?? 'Failed to update SL/TP');
       return;
@@ -402,9 +420,13 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
   const tpEst = estimatePnlAt(tpText);
 
   return (
-    <Modal {...OVERLAY_MODAL_PROPS} visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.modalHost}>
-        <Pressable style={[styles.backdrop, { backgroundColor: palette.backdrop }]} onPress={onClose} />
+    <Modal {...OVERLAY_MODAL_PROPS} visible transparent animationType="none" onRequestClose={onClose}>
+      <View pointerEvents={isOpen ? 'auto' : 'none'} style={styles.modalHost}>
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.backdrop, { backgroundColor: palette.backdrop, opacity: backdropOpacity }]}
+        />
+        <Pressable style={styles.backdrop} onPress={onClose} />
         <KeyboardAvoidingView
           behavior="padding"
           enabled
@@ -423,10 +445,13 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
               },
             ]}
           >
-            <View style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }]}>
+            <Animated.View
+              needsOffscreenAlphaCompositing={false}
+              style={[styles.card, { backgroundColor: surfaceBg, borderColor: borderCol }, contentAnimatedStyle]}
+            >
           <View style={styles.header}>
             <Text style={[styles.title, { color: textPrimary }]}>
-              Edit SL / TP · {position.side} {position.volume.toFixed(2)}
+              Edit SL / TP · {activePosition.side} {activePosition.volume.toFixed(2)}
             </Text>
             <Pressable
               onPress={onClose}
@@ -438,8 +463,8 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
           </View>
 
           <Text style={[styles.subText, { color: textMuted }]}>
-            Entry: {position.openPrice.toFixed(digits)}
-            {quote ? ` · Current: ${(position.side === 'BUY' ? quote.bid : quote.ask).toFixed(digits)}` : ''}
+            Entry: {activePosition.openPrice.toFixed(digits)}
+            {quote ? ` · Current: ${(activePosition.side === 'BUY' ? quote.bid : quote.ask).toFixed(digits)}` : ''}
           </Text>
 
           {/* Stop Loss */}
@@ -511,7 +536,7 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
               <Text style={[styles.btnText, { color: '#FFFFFF' }]}>Save Levels</Text>
             </Pressable>
           </View>
-            </View>
+            </Animated.View>
           </View>
         </KeyboardAvoidingView>
       </View>

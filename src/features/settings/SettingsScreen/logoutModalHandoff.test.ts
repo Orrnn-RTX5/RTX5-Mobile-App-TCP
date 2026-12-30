@@ -16,6 +16,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { createLogoutConfirmationController } from './logoutConfirmationController';
 import { GDark, GLight } from '../../../ui/theme/glass';
+import { MAX_FONT_SIZE_MULTIPLIER } from '../../../ui/theme/typography';
 
 type Element = { type: string; props: Record<string, any>; children: Element[] };
 
@@ -31,7 +32,7 @@ const compiled = ts.transpileModule(`${component.getText(source)}\nexports.rende
 function mount(
   platform: string,
   onConfirm: () => void = () => { },
-  themeOverride?: { T: Record<string, any>; isDark?: boolean },
+  themeOverride?: { T: Record<string, any>; isDark?: boolean; accountSummary?: string },
 ) {
   const slots: any[] = [];
   const cleanups: Array<() => void> = [];
@@ -59,7 +60,7 @@ function mount(
     React: { createElement: (type: string, props: object, ...children: Element[]) => ({ type, props, children }) },
     Platform: { OS: platform }, Modal: 'Modal', View: 'View', ScrollView: 'ScrollView', Text: 'Text',
     FastPressable: 'Button', Ionicons: 'Icon', StyleSheet: { absoluteFillObject: {} },
-    OVERLAY_MODAL_PROPS: {}, styles: {},
+    OVERLAY_MODAL_PROPS: {}, MAX_FONT_SIZE_MULTIPLIER, styles: {},
     setTimeout: (fn: () => void, ms?: number) => {
       const handle = setTimeout(fn, ms);
       handle.unref?.();
@@ -74,6 +75,7 @@ function mount(
       layout: {},
       T: themeOverride?.T ?? { trading: { sell: {} } },
       isDark: themeOverride?.isDark,
+      accountSummary: themeOverride?.accountSummary,
       onConfirm: () => { confirms++; onConfirm(); },
       onCancel: () => { cancels++; },
     });
@@ -194,4 +196,26 @@ test('Light Theme styles the Logout dialog Cancel button with high-contrast ligh
   // SettingsScreen explicitly forwards `isDark={themeMode === 'dark'}` to LogoutConfirmation.
   const settingsSource = readFileSync('src/features/settings/SettingsScreen/SettingsScreen.tsx', 'utf8');
   assert.match(settingsSource, /<LogoutConfirmation[\s\S]*?isDark=\{themeMode === 'dark'\}/);
+});
+
+// Verify LogoutConfirmation renders the custom themed institutional modal on both Android and iOS (never raw OS Alert.alert)
+test('LogoutConfirmation renders custom themed institutional modal with icon badge and optional account pill on Android and iOS', () => {
+  const logoutSource = readFileSync('src/features/settings/SettingsScreen/LogoutConfirmation.tsx', 'utf8');
+  assert.doesNotMatch(logoutSource, /\bAlert\.alert\b/, 'LogoutConfirmation must not fall back to un-themed OS Alert.alert');
+  assert.doesNotMatch(logoutSource, /isNativeAlertPlatform/, 'LogoutConfirmation must present the custom themed modal on Android and iOS');
+
+  for (const platform of ['android', 'ios'] as const) {
+    const withAccount = mount(platform, () => { }, {
+      T: GDark,
+      isDark: true,
+      accountSummary: '200082 · YoForex',
+    });
+    assert.ok(withAccount.find('logout-confirmation-icon-badge'), `${platform} should render soft crimson icon badge`);
+    const pill = withAccount.find('logout-confirmation-account-pill');
+    assert.ok(pill, `${platform} should render account summary pill when accountSummary is provided`);
+    assert.equal(pill.children[0].children[0], '200082 · YoForex');
+
+    const withoutAccount = mount(platform, () => { }, { T: GLight, isDark: false });
+    assert.equal(withoutAccount.find('logout-confirmation-account-pill'), undefined);
+  }
 });

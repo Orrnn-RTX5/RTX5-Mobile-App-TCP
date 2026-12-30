@@ -302,20 +302,6 @@ const isTailBarValuesEqual = (prevTail: CandleParams, nextTail: CandleParams): b
   prevTail.source === nextTail.source &&
   prevTail.closed === nextTail.closed;
 
-// Multiplier widening the `from..to` time window requested during left-scroll
-// pagination so weekend/session gaps don't cause repeated empty pages.
-const getHistoryPageLookbackMultiplier = (timeframe: Timeframe): number => {
-  if (timeframe === 'W1' || timeframe === 'MN') {
-    return 1;
-  }
-
-  if (timeframe === 'D1') {
-    return 3;
-  }
-
-  return 6;
-};
-
 /**
  * The central orchestrator for charting data in the RTX5 application.
  * 

@@ -21,6 +21,7 @@ import { getCachedInstrumentMeta } from '../../../api/instrumentMeta';
 import { positionsApi, type ClosePositionResponse } from '../../../api/positions';
 import { placeMarketOrder as placeMarketOrderApi } from '../../../api/orders/placeMarketOrder';
 import {
+  cancelPendingOrder as cancelPendingOrderApi,
   listPendingOrders,
   modifyPendingOrder as modifyPendingOrderApi,
   type PendingOrderReadModel,
@@ -30,8 +31,10 @@ import { normalizeSymbol } from '../../../domain/symbols';
 import type { PositionItem } from '../../../domain/tradingModels';
 import {
   captureActiveBrokerSession,
+  captureActiveBrokerSessionOwnerStamp,
   captureActiveBrokerSessionProvenance,
 } from '../../../state/activeBrokerSession';
+import { removePendingOrder } from '../../../state/pendingOrdersState';
 import { markOptimisticCloseConfirmed, useLiveAccountState } from '../../../state/liveAccountState';
 import { isRenderablePositionSymbol } from '../../../state/positionsMapper';
 import { usePositionsState } from '../../../state/positionsState';
@@ -337,13 +340,22 @@ export function createProductionModifyPositionDeps(options: {
 
     modifyPendingOrder: async (ticketId, payload) =>
       modifyPendingOrderApi(ticketId, {
-        price: payload.price,
+        ...(payload.price !== undefined ? { price: payload.price } : {}),
         ...(payload.price_limit !== undefined ? { price_limit: payload.price_limit } : {}),
-        ...(payload.price_sl !== undefined ? { sl: payload.price_sl } : {}),
-        ...(payload.price_tp !== undefined ? { tp: payload.price_tp } : {}),
+        ...(payload.price_sl !== undefined ? { sl: payload.price_sl === 0 ? null : payload.price_sl } : {}),
+        ...(payload.price_tp !== undefined ? { tp: payload.price_tp === 0 ? null : payload.price_tp } : {}),
         ...(payload.time_in_force ? { time_in_force: payload.time_in_force } : {}),
         ...(payload.expiry !== undefined ? { expiry: payload.expiry } : {}),
       }),
+
+    cancelPendingOrder: async (ticketId) => cancelPendingOrderApi(ticketId),
+
+    onRemovePendingOrderLocal: (ticketId) => {
+      const owner = captureActiveBrokerSessionOwnerStamp();
+      if (owner) {
+        removePendingOrder(owner, ticketId);
+      }
+    },
 
     // Reflects the saved protection levels in the open-positions store at once.
     onPatchPositionLocal: (ticketId, patch) => {

@@ -144,7 +144,7 @@ const cleanText = (value: unknown): string =>
  * user has no trading account; that case must stop the login. Older shapes
  * without the key keep their nested fallbacks.
  */
-export function readLoginAccountLogin(response: unknown, typedLogin?: string): string {
+export function readLoginAccountLogin(response: unknown, _typedLogin?: string): string {
   // Narrow response to a plain object record
   const root = response && typeof response === 'object' && !Array.isArray(response)
     ? response as Record<string, any>

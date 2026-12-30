@@ -63,14 +63,21 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
       zIndex: 10,
     },
 
-    searchBarWrap: { paddingHorizontal: 16, paddingBottom: 12 },
-    searchBar: {
+    headerActions: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 16,
-      height: 44,
-      width: '100%',
-      gap: 10,
+      paddingRight: 4,
+    },
+
+    headerSearchButton: {
+      width: 32,
+      height: 32,
+      borderRadius: 10,
+      borderWidth: StyleSheet.hairlineWidth,
+      backgroundColor: isDark ? '#242427' : T.glass1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : T.border,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
 
     // Keep Settings cards flat (hairline bordered, elevation 0) on both iOS and Android so

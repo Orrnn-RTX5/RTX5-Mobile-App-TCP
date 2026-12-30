@@ -18,7 +18,7 @@
 //     activate the hamburger drawer trigger cleanly.
 // =============================================================================
 
-import React, { memo, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { memo, useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import { StyleSheet, Text, View, Platform, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { NavigationContext } from '@react-navigation/native';
 import { useAppForeground } from '../../hooks/useAppForeground';

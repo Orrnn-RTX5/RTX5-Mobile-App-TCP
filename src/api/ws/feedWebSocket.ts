@@ -84,6 +84,33 @@ type NativeWebSocketConstructor = new (
 // SECTION 3: OPEN A FEED SOCKET
 // ----------------------------------------------------------------------------
 
+// Extracts an optional account JWT carried in `?token=<jwt>` on authenticated
+// `/ws/feed` or `/ws/v2` URLs so native handshakes also pass `Authorization: Bearer`
+// alongside the empty Origin header (guest `/ws/feed?broker_id=...` has no token).
+const extractQueryAuthToken = (url: string): string | null => {
+  const queryStart = url.indexOf('?');
+  if (queryStart < 0) return null;
+  const hashStart = url.indexOf('#', queryStart + 1);
+  const query = hashStart >= 0 ? url.slice(queryStart + 1, hashStart) : url.slice(queryStart + 1);
+  if (!query) return null;
+  for (const part of query.split('&')) {
+    if (!part) continue;
+    const eq = part.indexOf('=');
+    const key = eq >= 0 ? part.slice(0, eq) : part;
+    if (key !== 'token') continue;
+    const rawValue = eq >= 0 ? part.slice(eq + 1) : '';
+    if (!rawValue) return null;
+    try {
+      const decoded = decodeURIComponent(rawValue).trim();
+      return decoded || null;
+    } catch {
+      const trimmed = rawValue.trim();
+      return trimmed || null;
+    }
+  }
+  return null;
+};
+
 export function createFeedWebSocket(
   // The address of the feed socket.
   url: string,
@@ -102,7 +129,13 @@ export function createFeedWebSocket(
   }
 
   // On a phone: open the socket with no sub-protocol and with a fresh copy of
-  // the headers above (the empty origin). A copy is used so the shared,
-  // read-only object is never handed to other code.
-  return new WebSocketImpl(url, null, { headers: { ...FEED_SOCKET_HEADERS } });
+  // the headers above (the empty origin). When the URL carries an authenticated
+  // account JWT (`?token=<jwt>`), also send `Authorization: Bearer <jwt>` so
+  // proxies and backend group LP feed selectors always authenticate the stream.
+  const headers: Record<string, string> = { ...FEED_SOCKET_HEADERS };
+  const authToken = extractQueryAuthToken(url);
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+  return new WebSocketImpl(url, null, { headers });
 }

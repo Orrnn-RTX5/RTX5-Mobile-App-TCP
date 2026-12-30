@@ -198,26 +198,33 @@ test('native compact symbol header opens immediately from the full header tap ta
   assert.match(styles, /paddingLeft: COMPACT_SYMBOL_DROPDOWN_LEFT_INSET/);
 });
 
-// The OHLC row (open, high, low, close of the current candle) sits under the symbol name and
-// inside the same tap area.
-test('native OHLC row renders below the full symbol name', () => {
+// The OHLC row (open, high, low, close of the current candle) sits under the symbol name
+// and outside the symbol dropdown tap target so its wide horizontal span never expands the
+// clickable Select Symbol hitbox across the chart.
+test('native OHLC row renders below the full symbol name outside the dropdown tap target', () => {
   const source = readSource('src/features/chart/ChartScreen.native.tsx');
   const styles = readSource('src/features/chart/ChartScreen.styles.ts');
 
-  // Find the symbol name row, the OHLC row and the end of the tap area.
-  const symbolNameRowIndex = source.indexOf('<View style={styles.symbolMetaRow}>');
+  // Find the symbol dropdown Pressable, its closing tag, the full name row, and the OHLC row.
+  const symbolOverlayStart = source.indexOf('styles.chartOverlaySymbolSection');
+  const symbolNameRowIndex = source.indexOf('style={styles.symbolNameRow}', symbolOverlayStart);
+  const symbolPressableEndIndex = source.indexOf('</Pressable>', symbolNameRowIndex);
+  const symbolMetaRowIndex = source.indexOf('style={styles.symbolMetaRow}', symbolOverlayStart);
   const ohlcRowIndex = source.indexOf(
     '{showChartMetaRow && !compactVerticalChartWindow && (',
-    symbolNameRowIndex,
+    symbolMetaRowIndex,
   );
 
-  const symbolPressableEndIndex = source.indexOf('</Pressable>', symbolNameRowIndex);
-
-  // All three are found and in the right order. The old draggable OHLC overlay is gone.
+  // All markers are found and ordered so only the symbol dropdown row is pressable.
+  assert.notEqual(symbolOverlayStart, -1);
   assert.notEqual(symbolNameRowIndex, -1);
+  assert.notEqual(symbolPressableEndIndex, -1);
+  assert.notEqual(symbolMetaRowIndex, -1);
   assert.notEqual(ohlcRowIndex, -1);
-  assert.ok(symbolNameRowIndex < ohlcRowIndex, 'OHLC row must render after the full symbol name row');
-  assert.ok(ohlcRowIndex < symbolPressableEndIndex, 'OHLC row must stay inside the symbol header tap target');
+  assert.ok(symbolNameRowIndex < symbolPressableEndIndex, 'symbol name row must stay inside the dropdown Pressable');
+  assert.ok(symbolPressableEndIndex < symbolMetaRowIndex, 'full symbol name row must stay outside the dropdown Pressable');
+  assert.ok(symbolMetaRowIndex < ohlcRowIndex, 'OHLC row must render after the full symbol name row');
+  assert.ok(symbolPressableEndIndex < ohlcRowIndex, 'wide OHLC row must stay outside the dropdown Pressable so it never expands the horizontal tap hitbox');
   assert.doesNotMatch(source, /<DraggableChartMetaOverlay/);
 
   // The values are drawn by a separate memoized live row component (only it redraws on ticks).
@@ -320,7 +327,6 @@ test('native chart dark UI colors match the global dark palette', () => {
 
   assert.match(chartStyles, /const APP_BG = T\.bg/);
   assert.match(chartStyles, /const CHART_CANVAS_BG = isDark \? T\.bg : '#FFFFFF'/);
-  assert.match(chartStyles, /const BOTTOM_AREA_BG = isDark \? T\.bg : '#F8FAFC'/);
   assert.match(chartStyles, /const TRADE_SHEET_BG = isDark \? T\.bg : '#FFFFFF'/);
   assert.match(chartStyles, /const TRADE_SHEET_PANEL = isDark \? T\.glass2 : '#FFFFFF'/);
   assert.match(chartStyles, /backgroundColor: T\.glass2/);
@@ -409,12 +415,16 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
   assert.match(timeframePickerSource, /shadowRadius: 0/);
   assert.match(timeframePickerSource, /elevation: 0/);
 
-  // It is always mounted and shown by changing the native view's visibility and touch handling.
-  // Retained host: always mounted, native opacity flip on open (no mount lag).
+  // It is always mounted, flips native pointerEvents immediately, and animates backdrop + card
+  // opacity/scale smoothly via native-driver RN Animated (zero mount lag, zero Reanimated worklets).
   assert.match(timeframePickerSource, /controller\.registerApplier\(applyVisibilityNow\)/);
   assert.match(timeframePickerSource, /controller\.hide\(\)/);
   assert.match(timeframePickerSource, /setNativeProps\(\{[\s\S]*pointerEvents: isVisible \? 'auto' : 'none'/);
-  assert.match(timeframePickerSource, /overlayHidden: \{\s*opacity: 0,\s*\}/);
+  assert.match(timeframePickerSource, /Animated\.parallel\(\[[\s\S]*useNativeDriver: true/);
+  assert.match(timeframePickerSource, /Easing\.out\(Easing\.cubic\)/);
+  assert.match(timeframePickerSource, /Easing\.in\(Easing\.quad\)/);
+  assert.match(timeframePickerSource, /backdropLayer:\s*\{[\s\S]*StyleSheet\.absoluteFillObject/);
+  assert.doesNotMatch(timeframePickerSource, /react-native-reanimated|useSharedValue|useAnimatedStyle/);
 
   // It is never removed while hidden, has no old shadow, icon or pop-up code.
   assert.doesNotMatch(timeframePickerSource, /if \(!visible\) return null/);
@@ -672,7 +682,7 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
 
   // The standalone Price Alerts row was removed from Chart Preferences while its config destination wiring stays intact.
   assert.doesNotMatch(chartSettingsSource, /label="Price Alerts"/);
-  assert.match(chartSettingsSource, /openConfigDestination\('alerts', 'alerts'\)/);
+  assert.match(chartSettingsSource, /alerts: '\/chart\/alerts'/);
 
   // The menu order entry is gone from Preferences; its screen still exists but is stripped down.
   assert.doesNotMatch(chartSettingsSource, /label="Order of menu items"|>NAVIGATION<|\/chart\/menu-order/);
@@ -751,7 +761,7 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
 
   // The Objects and Settings openers do not wait for an animation frame.
   assert.doesNotMatch(
-    source.slice(source.indexOf('const handleOpenObjectsScreen'), source.indexOf('const handleOpenSignalDetails')),
+    source.slice(source.indexOf('const handleOpenObjectsScreen'), source.indexOf('const drawingToolsActions')),
     /requestAnimationFrame/,
   );
 
@@ -760,15 +770,15 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
     /requestAnimationFrame/,
   );
 
-  // The compact header toolbar: Cross, timeframe, SL/TP, drawings, preferences and More buttons go
-  // through the chart window toolbar router. None of them fire on touch-down so horizontal
-  // scrolling never accidentally triggers an icon (especially SL/TP).
+  // The compact header toolbar: pinned right 3-dot More plus 2-page scrollable Crosshair, timeframe,
+  // Pending Order & SL/TP, One-Click, Bar Replay, drawings, preferences, and Indicators go through
+  // the chart window toolbar router. None of them fire on touch-down so horizontal paging never misfires.
   const scrollableToolbar = source.slice(
-    source.indexOf('const renderCompactHeaderToolbar'),
+    source.indexOf('const renderCompactHeaderPinnedMoreButton'),
     source.indexOf('const renderChartTradeSheetTopHeader'),
   );
 
-  for (const action of ['crosshair', 'timeframe', 'sltp', 'drawings', 'settings', 'more']) {
+  for (const action of ['more', 'crosshair', 'timeframe', 'pending', 'oneClick', 'drawings', 'settings', 'indicators']) {
     assert.ok(scrollableToolbar.includes(`onPress={() => routeChartWindowToolbarAction('${action}')}`));
   }
 

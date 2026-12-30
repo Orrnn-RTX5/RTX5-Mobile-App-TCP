@@ -34,23 +34,147 @@ export type ConversionQuoteLike = {
 export type ConversionQuotesMap = Readonly<Record<string, ConversionQuoteLike | undefined>>;
 
 export type ConversionQuotesReader = () => ConversionQuotesMap;
+export type SingleLiveQuoteReader = (symbol: string) => ConversionQuoteLike | undefined;
+
+export type InstrumentMetaConversionLike = {
+  symbol?: string;
+  contractSize?: number | null;
+  digits?: number | null;
+  point?: number | null;
+  tickSize?: number | null;
+  tickValue?: number | null;
+  baseCurrency?: string | null;
+  profitCurrency?: string | null;
+};
+
+export type InstrumentMetaReader = (symbol: string) => InstrumentMetaConversionLike | undefined;
 
 let registeredConversionQuotesReader: ConversionQuotesReader | null = null;
+let registeredSecondaryConversionQuotesReader: ConversionQuotesReader | null = null;
+let registeredSingleLiveQuoteReader: SingleLiveQuoteReader | null = null;
+let registeredInstrumentMetaReader: InstrumentMetaReader | null = null;
+
+const readConversionQuoteFreshnessMs = (quote: ConversionQuoteLike | undefined): number => {
+  if (!quote) return -1;
+  const loose = quote as Record<string, unknown>;
+  let best = -1;
+  for (const field of [loose.lastReceivedAt, loose.lastTickAt, loose.feedTickAt]) {
+    const num = Number(field);
+    if (Number.isFinite(num) && num > best) {
+      best = num;
+    }
+  }
+  return best;
+};
 
 /**
  * Registers a zero-allocation runtime reader (wired by `useLiveQuotes.ts`) so
  * pure helpers like `formatTpSlOverlayValueLabel` and `derivePriceToPnlFactor`
  * can access live cross-currency quotes without React/Zustand circular imports.
  */
-export function registerConversionQuotesReader(reader: ConversionQuotesReader | null): void {
+export function registerConversionQuotesReader(
+  reader: ConversionQuotesReader | null,
+  singleQuoteReader?: SingleLiveQuoteReader | null,
+): void {
   registeredConversionQuotesReader = reader;
+  if (singleQuoteReader !== undefined) {
+    registeredSingleLiveQuoteReader = singleQuoteReader;
+  } else if (reader === null) {
+    registeredSingleLiveQuoteReader = null;
+  }
+}
+
+/**
+ * Registers a secondary runtime quote map reader (wired by `src/query/websocket.ts`
+ * for `latestMergedLiveQuotesBySymbol`) so cross-currency conversion quotes subscribed
+ * via `useLiveSymbolQuotes` are immediately visible to Trade rows, Chart overlays, and
+ * Close Position screens alongside `useLiveQuotes.ts` snapshots.
+ */
+export function registerSecondaryConversionQuotesReader(
+  reader: ConversionQuotesReader | null,
+): void {
+  registeredSecondaryConversionQuotesReader = reader;
+}
+
+/**
+ * O(1) lookup for a single live quote snapshot from the primary live quote store
+ * (`useLiveQuotes.ts`), used by `useLiveSymbolQuote` / `useLiveSymbolQuotes` for
+ * instant 0ms initial seeding across tab switches without circular imports.
+ */
+export function getRegisteredSingleLiveQuote(
+  symbol: string,
+): ConversionQuoteLike | undefined {
+  if (!symbol || !registeredSingleLiveQuoteReader) {
+    return undefined;
+  }
+  try {
+    return registeredSingleLiveQuoteReader(symbol);
+  } catch {
+    return undefined;
+  }
 }
 
 export function getRegisteredConversionQuotes(): ConversionQuotesMap {
+  let primary: ConversionQuotesMap = {};
   try {
-    return registeredConversionQuotesReader ? registeredConversionQuotesReader() : {};
+    primary = registeredConversionQuotesReader ? registeredConversionQuotesReader() : {};
   } catch {
-    return {};
+    primary = {};
+  }
+
+  let secondary: ConversionQuotesMap | null = null;
+  if (registeredSecondaryConversionQuotesReader) {
+    try {
+      secondary = registeredSecondaryConversionQuotesReader();
+    } catch {
+      secondary = null;
+    }
+  }
+
+  if (!secondary) {
+    return primary;
+  }
+
+  const secondaryEntries = Object.entries(secondary);
+  if (secondaryEntries.length === 0) {
+    return primary;
+  }
+
+  const merged: Record<string, ConversionQuoteLike | undefined> = { ...primary };
+  for (let i = 0; i < secondaryEntries.length; i += 1) {
+    const [sym, secQuote] = secondaryEntries[i];
+    if (!secQuote) continue;
+    const existing = merged[sym];
+    if (
+      !existing ||
+      readConversionQuoteFreshnessMs(secQuote) >= readConversionQuoteFreshnessMs(existing)
+    ) {
+      merged[sym] = secQuote;
+    }
+  }
+  return merged;
+}
+
+/**
+ * Registers a synchronous broker instrument-catalog metadata reader (wired by
+ * `instrumentMeta.ts`) so tick-1 P&L calculation uses exact broker `contractSize`,
+ * `profitCurrency`, `baseCurrency`, `digits`, and `point` before backend calibration
+ * snapshots arrive, without introducing circular imports.
+ */
+export function registerInstrumentMetaReader(reader: InstrumentMetaReader | null): void {
+  registeredInstrumentMetaReader = reader;
+}
+
+export function getRegisteredInstrumentMeta(
+  symbol: string,
+): InstrumentMetaConversionLike | undefined {
+  if (!symbol || !registeredInstrumentMetaReader) {
+    return undefined;
+  }
+  try {
+    return registeredInstrumentMetaReader(symbol);
+  } catch {
+    return undefined;
   }
 }
 
@@ -270,7 +394,8 @@ export function inferSymbolContractSize(
     return explicit;
   }
 
-  if (base.startsWith('XAU') || base.startsWith('XAG')) return 100;
+  if (base.startsWith('XAU')) return 100;
+  if (base.startsWith('XAG')) return 5_000;
   if (isCrypto) return 1;
   if (INDEX_AND_ENERGY_PREFIXES.some((prefix) => base.startsWith(prefix))) {
     return 10;
@@ -543,16 +668,23 @@ export function resolvePositionPriceToAccountPnlFactor({
     };
   }
 
-  const profitCurrency = inferSymbolProfitCurrency(symbol, quote?.profitCurrency);
-  const contractSize = inferSymbolContractSize(
+  const catalogMeta = getRegisteredInstrumentMeta(symbol);
+  const profitCurrency = inferSymbolProfitCurrency(
     symbol,
-    position?.contractSize ?? quote?.contractSize,
+    quote?.profitCurrency ?? catalogMeta?.profitCurrency,
   );
+  const effectiveContractSizeInput =
+    position?.contractSize ?? quote?.contractSize ?? catalogMeta?.contractSize;
+  const contractSize = inferSymbolContractSize(symbol, effectiveContractSizeInput);
   const isSameCurrency = profitCurrency !== null && profitCurrency === targetCurrency;
 
   // Compute Tier 1 candidate from open position's broker-reported P&L when available.
-  const explicitContractSize = toPositiveFinite(position?.contractSize ?? quote?.contractSize);
-  const symbolPointSize = resolveSymbolPointSize(symbol, quote?.digits, quote?.point);
+  const explicitContractSize = toPositiveFinite(effectiveContractSizeInput);
+  const symbolPointSize = resolveSymbolPointSize(
+    symbol,
+    quote?.digits ?? catalogMeta?.digits,
+    quote?.point ?? catalogMeta?.point,
+  );
   let calibratedFactor: number | null = null;
   let calibratedHighConfidence = false;
   if (position && position.pnlReported !== false) {
@@ -572,7 +704,10 @@ export function resolvePositionPriceToAccountPnlFactor({
         if (Number.isFinite(rawCalibrated) && rawCalibrated > 0) {
           // Account for convexity on direct-base pairs (e.g. USDJPY on USD account)
           // when projecting far from the snapshot price.
-          const baseCurrency = inferSymbolBaseCurrency(symbol, quote?.baseCurrency);
+          const baseCurrency = inferSymbolBaseCurrency(
+            symbol,
+            quote?.baseCurrency ?? catalogMeta?.baseCurrency,
+          );
           const safeTarget = toPositiveFinite(targetPrice);
           const adjustedCalibrated =
             !isSameCurrency && baseCurrency === targetCurrency && safeTarget !== null

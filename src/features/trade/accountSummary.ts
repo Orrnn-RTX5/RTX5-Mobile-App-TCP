@@ -47,7 +47,6 @@ import {
   resolveTradeProfit,
   sumLivePositionEquityPnl,
   sumLivePositionMargin,
-  sumLivePositionPnl,
 } from './livePositionMetrics.ts';
 
 export type { TradeAccountMetrics };
@@ -230,7 +229,7 @@ export function resolveTradeFloatingPnl(
     return Number.isFinite(summaryFloating) ? summaryFloating + unhydratedSwap : 0;
   }
 
-  return sumLivePositionEquityPnl(positions, quotesBySymbol, accountCurrency);
+  return sumLivePositionEquityPnl(positions, quotesBySymbol, accountCurrency, quotesBySymbol);
 }
 
 // Returns equity-basis floating P/L (`profit + swap`, excluding entry commission
@@ -253,7 +252,7 @@ export function resolveTradeEquityFloatingPnl(
     return Number.isFinite(summaryFloating) ? summaryFloating + unhydratedSwap : 0;
   }
 
-  return sumLivePositionEquityPnl(positions, quotesBySymbol, accountCurrency);
+  return sumLivePositionEquityPnl(positions, quotesBySymbol, accountCurrency, quotesBySymbol);
 }
 
 // Determines total used margin: prefers positive summary margin, then fallback
@@ -374,7 +373,13 @@ export function resolveTradeLivePositionMetrics({
     const position = positions[i];
     const quote = quotesBySymbol[position.symbol];
     if (needPnlSum) {
-      equityFloatingSum += resolveLivePositionEquityPnl(position, quote, now, accountCurrency);
+      equityFloatingSum += resolveLivePositionEquityPnl(
+        position,
+        quote,
+        now,
+        accountCurrency,
+        quotesBySymbol,
+      );
     }
     if (needMarginSum) {
       marginSum += resolveLivePositionMargin(position, quote, leverage);
@@ -420,9 +425,13 @@ export function resolveRenderableTradeAccountSummary(
   const equity = summary.balance + summary.credit + effectiveEquityFloating;
   const freeMargin = equity - margin;
 
-  // Margin Level comes from the backend; quote/position estimates must not
-  // manufacture a percentage when the backend has not supplied one.
-  const marginLevel = toFiniteNumber(summary.marginLevel) ?? 0;
+  // Keep Margin Level synchronized with live Equity and Margin on every tick
+  // (`marginLevel = margin > 0 ? (equity / margin) * 100 : 0`), matching WebTerminal
+  // and MT5 so Equity, Free Margin, and Margin Level never drift apart.
+  const marginLevel =
+    Number.isFinite(margin) && margin > 0 && Number.isFinite(equity)
+      ? (equity / margin) * 100
+      : 0;
   const equityChanged =
     Number.isFinite(equity) &&
     (!Number.isFinite(summary.equity) || Math.abs(equity - summary.equity) >= moneyThreshold);
@@ -513,6 +522,7 @@ export const applyLivePositionProfit = (
     const isMappedPositionItem =
       position?.profit === undefined &&
       position?.unrealizedPnL === undefined &&
+      position?.unrealized_pnl === undefined &&
       position?.unrealized_pl === undefined &&
       position?.pnl !== undefined;
     floatingPnL += isMappedPositionItem

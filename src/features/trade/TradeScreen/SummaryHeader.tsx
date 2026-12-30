@@ -9,7 +9,7 @@
  * Memoized so neither half re-renders on every position-row tick.
  */
 import React, { useCallback, useMemo } from 'react';
-import { Animated, Platform, Text, View } from 'react-native';
+import { Animated, Text, View } from 'react-native';
 
 // Frame-0 height estimate for the iOS sticky Floating Profit/Loss overlay
 // (`paddingTop: 16 + summaryTop: 58 + top border: 1`), refined immediately by `onLayout`.
@@ -25,6 +25,11 @@ import { useTradingState } from '../../../state/tradingState';
 import { useUserPreferences } from '../../../state/userPreferences';
 import { fmt } from '../../../utils/format';
 import { resolveAccountCurrencyDigits } from '../../../utils/accountCurrency';
+import {
+  getRegisteredInstrumentMeta,
+  resolveRequiredConversionSymbols,
+} from '../../../utils/currencyConversion';
+import { getCachedInstrumentSymbols } from '../../../api/instrumentMeta';
 import { FastPressable } from '../../../ui/components/FastPressable';
 import { useLiveSymbolQuotes } from '../../../query/websocket';
 import {
@@ -570,7 +575,30 @@ export const useTradeLiveAccountSummary = ({
     );
   }, [active, livePositionsState, positions, resolvedLogin]);
 
-  const liveQuoteSymbols = useMemo(() => Array.from(new Set(livePositions.map((position) => position.symbol))), [livePositions]);
+  const effectiveAccountCurrency = liveAcc.currency || tradingAccount?.currency || undefined;
+  const liveQuoteSymbols = useMemo(() => {
+    const positionSymbols = livePositions.map((position) => position.symbol);
+    if (positionSymbols.length === 0) {
+      return [];
+    }
+
+    const unique = new Set<string>(positionSymbols);
+    const catalogSymbols = getCachedInstrumentSymbols();
+    for (let i = 0; i < positionSymbols.length; i += 1) {
+      const posSymbol = positionSymbols[i];
+      const meta = getRegisteredInstrumentMeta(posSymbol);
+      const conversionSymbols = resolveRequiredConversionSymbols(
+        posSymbol,
+        effectiveAccountCurrency,
+        meta?.profitCurrency,
+        catalogSymbols.length > 0 ? catalogSymbols : undefined,
+      );
+      for (let j = 0; j < conversionSymbols.length; j += 1) {
+        unique.add(conversionSymbols[j]);
+      }
+    }
+    return Array.from(unique);
+  }, [effectiveAccountCurrency, livePositions]);
   const liveQuotes = useLiveSymbolQuotes(liveQuoteSymbols, active, quoteCommitIntervalMs);
 
   // Retain the last known non-zero settled balance/credit for this login so closing
@@ -595,6 +623,16 @@ export const useTradeLiveAccountSummary = ({
     const known = retainedKnownMetricsRef.current;
     const credit = Number.isFinite(summary.credit) ? summary.credit : known.credit;
 
+    // Honor an authoritative 0.00 balance (e.g., blown or newly emptied account)
+    // instead of reviving stale retained non-zero balance values.
+    const hasAuthoritativeZeroBalance =
+      (liveAcc.metricFlags?.balance === true &&
+        liveAcc.staleMetricFlags?.balance !== true &&
+        liveAcc.balance === 0) ||
+      (liveAcc.metricFlags?.balance !== true &&
+        restTradingAccount !== null &&
+        restTradingAccount.balance === 0);
+
     // Pick the real present balance across live metrics, REST/store summary, and same-login retained value.
     const candidateBalances = [
       summary.balance,
@@ -602,8 +640,9 @@ export const useTradeLiveAccountSummary = ({
       selectedTradingAccount?.balance,
       known.balance,
     ].filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-    const resolvedBalance =
-      summary.balance !== 0
+    const resolvedBalance = hasAuthoritativeZeroBalance
+      ? 0
+      : summary.balance !== 0
         ? summary.balance
         : (candidateBalances.find((v) => v !== 0) ??
             (Number.isFinite(summary.equity) && summary.equity !== 0
@@ -612,13 +651,23 @@ export const useTradeLiveAccountSummary = ({
                 ? summary.freeMargin - credit
                 : 0));
 
-    if (resolvedBalance !== 0 || (Number.isFinite(summary.equity) && summary.equity !== 0)) {
+    if (
+      hasAuthoritativeZeroBalance ||
+      resolvedBalance !== 0 ||
+      (Number.isFinite(summary.equity) && summary.equity !== 0)
+    ) {
       retainedKnownMetricsRef.current = {
         login: resolvedLogin,
         balance: resolvedBalance,
         credit,
-        equity: Number.isFinite(summary.equity) && summary.equity !== 0 ? summary.equity : resolvedBalance + credit,
-        freeMargin: Number.isFinite(summary.freeMargin) && summary.freeMargin !== 0 ? summary.freeMargin : resolvedBalance + credit,
+        equity:
+          hasAuthoritativeZeroBalance
+            ? (Number.isFinite(summary.equity) ? summary.equity : credit)
+            : (Number.isFinite(summary.equity) && summary.equity !== 0 ? summary.equity : resolvedBalance + credit),
+        freeMargin:
+          hasAuthoritativeZeroBalance
+            ? (Number.isFinite(summary.freeMargin) ? summary.freeMargin : credit)
+            : (Number.isFinite(summary.freeMargin) && summary.freeMargin !== 0 ? summary.freeMargin : resolvedBalance + credit),
       };
     }
 
@@ -754,7 +803,7 @@ export const TradeSummaryHeader = React.memo(({
     resolvedLogin,
     active,
     restAccountSummary,
-    quoteCommitIntervalMs: conserveMemory ? 100 : 33,
+    quoteCommitIntervalMs: conserveMemory ? 50 : 16,
   });
 
   // Keep the Animated.View style and layout callback referentially stable across live P/L ticks
@@ -788,7 +837,7 @@ export const TradeSummaryHeader = React.memo(({
     : '';
   const displayedHeadlinePositive = safeHeadlineFloating >= 0;
   const publishedHeadlineKey = `${iosPlain ? 1 : 0}|${active ? 1 : 0}|${openPositionCount > 0 ? 1 : 0}|${displayedHeadlinePositive ? 1 : 0}|${displayedHeadlineText}`;
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (!iosPlain) return;
 
     publishTradeIosHeadline({
@@ -798,7 +847,7 @@ export const TradeSummaryHeader = React.memo(({
       active,
     });
     // Only re-publish when the displayed formatted headline (or active/open state) changes so
-    // sub-cent floating P/L ticks never churn native tab badge updates at 30 Hz.
+    // sub-cent floating P/L ticks never churn native tab badge updates at 60 Hz.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [iosPlain, publishedHeadlineKey]);
 

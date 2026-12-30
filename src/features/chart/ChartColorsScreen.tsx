@@ -93,9 +93,6 @@ export function ChartColorsScreen() {
   const insets = useSafeAreaInsets();
   const chartColors = useUserPreferences((s) => s.chartColors);
 
-  // The router, loaded on demand. It is not used further in this page.
-  const router = require('expo-router').useRouter();
-  
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   // Here: the styles for the current theme.
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);

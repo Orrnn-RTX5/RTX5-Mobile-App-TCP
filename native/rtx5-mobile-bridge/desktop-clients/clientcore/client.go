@@ -866,10 +866,18 @@ func Run(cfg AppConfig) {
 
 	guard, err := rtx5tcp.LoadVerifiedNativeGuard(dllPath, masterPub, dllSigHex)
 	if err != nil {
+		if cfg.Kind == KindMobile {
+			log.Printf("[RTX5TCP] mobile native guard init warning: %v", err)
+			return
+		}
 		log.Fatalf("[FATAL-SECURITY] rtx5_guard.dll integrity check failed: %v", err)
 	}
 	hwidHex, _, err := guard.CollectHardwareFingerprint()
 	if err != nil {
+		if cfg.Kind == KindMobile {
+			log.Printf("[RTX5TCP] mobile hardware fingerprint warning: %v", err)
+			return
+		}
 		log.Fatalf("[FATAL-SECURITY] Hardware fingerprint check failed: %v", err)
 	}
 
@@ -1618,7 +1626,15 @@ func (c *DesktopClient) requestOrigin(r *http.Request) (httpOrigin, wsOrigin, ho
 }
 
 func (c *DesktopClient) serveFastOrderHTTP(w http.ResponseWriter, r *http.Request) {
+	defer func() {
+		if rec := recover(); rec != nil && rec != http.ErrAbortHandler {
+			log.Printf("[RTX5TCP] recovered panic in serveFastOrderHTTP: %v", rec)
+		}
+	}()
 	defer c.unregisterHijackedLoopbackConnFromRequest(r)
+	if c == nil || r == nil || r.URL == nil {
+		return
+	}
 	switch r.URL.Path {
 	case "/__rtx5_binary_order_ws":
 		c.serveLocalBinaryOrderWS(w, r)
@@ -1632,7 +1648,15 @@ func (c *DesktopClient) serveFastOrderHTTP(w http.ResponseWriter, r *http.Reques
 }
 
 func (c *DesktopClient) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	defer func() {
+		if rec := recover(); rec != nil && rec != http.ErrAbortHandler {
+			log.Printf("[RTX5TCP] recovered panic in serveHTTP: %v", rec)
+		}
+	}()
 	defer c.unregisterHijackedLoopbackConnFromRequest(r)
+	if c == nil || r == nil || r.URL == nil {
+		return
+	}
 	p := r.URL.Path
 
 	// 1. Injected Desktop Client Helper Scripts, Native Binary Market Stream & Diagnostics

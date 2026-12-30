@@ -332,23 +332,3 @@ export const resolveOpenPositionTradeColors = (
 
   return { profitColor, lossColor };
 };
-
-/**
- * Returns the P/L-driven open trade line color for both BUY and SELL:
- * profit (>= 0) -> high-contrast cool profit tone, loss (< 0) -> high-contrast warm/crimson loss tone.
- */
-export const resolveOpenPositionPnlColor = (
-  livePnl: number,
-  chartBackground: string,
-  preferredProfitColor?: string,
-  preferredLossColor?: string,
-  candleColors?: ChartCandleColorPair,
-): string => {
-  const { profitColor, lossColor } = resolveOpenPositionTradeColors(
-    chartBackground,
-    preferredProfitColor,
-    preferredLossColor,
-    candleColors,
-  );
-  return Number.isFinite(livePnl) && livePnl < 0 ? lossColor : profitColor;
-};

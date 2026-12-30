@@ -11,9 +11,6 @@ import { StyleSheet } from 'react-native';
 import type { ThemeColors } from '../../ui/theme/glass';
 import { radius, spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
 
-// Shared amber highlight token used for caution states in enterprise info screens.
-export const SETTINGS_WARNING = '#F59E0B';
-
 // Returns the 3-stop background gradient colors for the top command header card.
 export const getHeaderGradient = (isDark: boolean): readonly [string, string, string] =>
   (isDark

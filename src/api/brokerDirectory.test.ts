@@ -31,9 +31,6 @@ import {
   parseBrokerDirectoryPayload,
 } from './broker';
 
-// Import endpoint resolver for direct routing assertions
-import { resolveBrokerEndpointSet } from './brokerRouting';
-
 // Fixture factory: returns a valid Rich v1 broker directory record
 const richDirectoryRecord = () => ({
   id: 7,

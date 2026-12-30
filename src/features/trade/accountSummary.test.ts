@@ -239,7 +239,7 @@ test('resolveTradeFloatingPnl keeps the live account floating value until positi
   assert.equal(floating, 175.75);
 });
 
-test('resolveRenderableTradeAccountSummary updates equity and free margin while preserving backend margin level', () => {
+test('resolveRenderableTradeAccountSummary updates equity, free margin, and live margin level consistently', () => {
   const summary = resolveRenderableTradeAccountSummary(
     {
       balance: 9800,
@@ -257,7 +257,7 @@ test('resolveRenderableTradeAccountSummary updates equity and free margin while 
   assert.equal(summary.floating, 18.75);
   assert.equal(summary.equity, 9843.75);
   assert.equal(summary.freeMargin, 9723.75);
-  assert.equal(summary.marginLevel, 8156.25);
+  assert.equal(Number(summary.marginLevel.toFixed(2)), Number(((9843.75 / 120) * 100).toFixed(2)));
 });
 
 test('resolveRenderableTradeAccountSummary keeps balance settled while deriving live equity from floating pnl', () => {
@@ -281,7 +281,7 @@ test('resolveRenderableTradeAccountSummary keeps balance settled while deriving 
   assert.equal(Number(summary.freeMargin.toFixed(2)), 9999.97);
 });
 
-test('resolveRenderableTradeAccountSummary does not manufacture margin level from live equity', () => {
+test('resolveRenderableTradeAccountSummary computes live margin level from live equity when margin > 0', () => {
   const summary = resolveRenderableTradeAccountSummary(
     {
       balance: 10000,
@@ -298,10 +298,10 @@ test('resolveRenderableTradeAccountSummary does not manufacture margin level fro
 
   assert.equal(Number(summary.equity.toFixed(2)), 9999.97);
   assert.equal(Number(summary.freeMargin.toFixed(2)), 9974.97);
-  assert.equal(summary.marginLevel, 0);
+  assert.equal(Number(summary.marginLevel.toFixed(2)), Number(((9999.97 / 25) * 100).toFixed(2)));
 });
 
-test('resolveRenderableTradeAccountSummary preserves a received margin level while margin is unavailable', () => {
+test('resolveRenderableTradeAccountSummary resets margin level to 0 when margin is 0', () => {
   const summary = resolveRenderableTradeAccountSummary(
     {
       balance: 10000,
@@ -316,10 +316,10 @@ test('resolveRenderableTradeAccountSummary preserves a received margin level whi
     0,
   );
 
-  assert.equal(summary.marginLevel, 8000);
+  assert.equal(summary.marginLevel, 0);
 });
 
-test('estimated position margin does not replace a missing backend margin level', () => {
+test('estimated position margin updates live margin level consistently with live equity', () => {
   const usedMargin = resolveTradeUsedMargin(
     0,
     0,
@@ -360,5 +360,5 @@ test('estimated position margin does not replace a missing backend margin level'
 
   assert.equal(Number(summary.margin.toFixed(2)), 8.16);
   assert.equal(Number(summary.freeMargin.toFixed(2)), 9992.04);
-  assert.equal(summary.marginLevel, 0);
+  assert.equal(Number(summary.marginLevel.toFixed(2)), Number(((10000.2 / usedMargin) * 100).toFixed(2)));
 });

@@ -319,43 +319,6 @@ export function useRetainedRouteContentReady(focused: boolean, prewarmDelayMs = 
   return bodyMounted;
 }
 
-/**
- * Route-level deferral for heavy screens. Renders nothing (the navigator's
- * `contentStyle` background shows through) for the first ~2 frames, then mounts
- * the screen. This lets a Settings row tap swap to the destination instantly
- * instead of freezing while the heavy screen mounts on the navigation commit —
- * the heavy mount now runs AFTER the new screen is already on-screen.
- *
- * Use for thin route wrappers whose screen does NOT already defer its own body
- * (e.g. EconomicCalendarScreen uses useDeferredRouteContentReady internally and
- * should NOT be double-wrapped).
- */
-export function DeferredRouteScreen({
-  // Target screen component to render once `useDeferredRouteContentReady` resolves.
-  Screen,
-
-  // Optional fallback element displayed before `Screen` mounts (defaults to `null` so background shows cleanly).
-  fallback = null,
-
-  // Optional deferral delay in milliseconds (defaults to `0`, mounting on the next tick).
-  delayMs = 0,
-}: {
-  Screen: ComponentType;
-  fallback?: ReactNode;
-  delayMs?: number;
-}) {
-  // Wait until the route content readiness hook signals that mounting is allowed.
-  const ready = useDeferredRouteContentReady(delayMs);
-
-  // While waiting, render the lightweight fallback (or nothing).
-  if (!ready) {
-    return <>{fallback}</>;
-  }
-
-  // Once ready, mount and render the full `Screen` component.
-  return <Screen />;
-}
-
 // Internal helper hook for `DeferredRouteModule` that waits `delayMs` plus 2 visual frames when `mountDelayMs` is specified.
 function useOptionalDeferredRouteMountReady(delayMs: number | undefined) {
   // If `delayMs` is omitted (`undefined`), the module is ready to mount immediately (`true`).

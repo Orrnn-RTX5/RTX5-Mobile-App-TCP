@@ -110,7 +110,14 @@ export type ChartOverlayPriceLine = {
   // Only on lines the user may drag or act on (see the type comment above).
   dragKey?: string;
   positionControl?: import('../chartPositionControls').ChartPositionControl;
-  pendingOrderControl?: { ticket: number; sessionScope: string; dataContextSig: string; chartGeneration: number; symbol: string };
+  pendingOrderControl?: {
+    ticket: number;
+    sessionScope: string;
+    dataContextSig: string;
+    chartGeneration: number;
+    symbol: string;
+    levelRole?: 'sl' | 'tp';
+  };
 };
 
 /**
@@ -195,7 +202,6 @@ export type ChartOverlayLiveAccount = {
 export const EMPTY_OVERLAY_PRICE_LINES: ChartOverlayPriceLine[] = [];
 export const EMPTY_OVERLAY_MARKERS: ChartOverlayMarker[] = [];
 export const EMPTY_OVERLAY_TRADE_HISTORY_SEGMENTS: ChartOverlayTradeHistorySegment[] = [];
-export const EMPTY_OVERLAY_CANDLES: ChartOverlayCandle[] = [];
 
 export const EMPTY_CHART_OVERLAY_PAYLOAD: ChartOverlayPayload = {
   priceLines: EMPTY_OVERLAY_PRICE_LINES,

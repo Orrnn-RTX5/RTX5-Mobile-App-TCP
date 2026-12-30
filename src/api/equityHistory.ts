@@ -45,9 +45,6 @@ export interface EquityDataPoint {
   time: number;
 }
 
-// Maximum number of equity data points returned by the server for a single request
-export const EQUITY_HISTORY_MAX_ROWS = 1440;
-
 /** App period options mapped to a from/to window. */
 export type EquityHistoryPeriod = '1d' | '7d' | '30d' | '90d' | '1y';
 

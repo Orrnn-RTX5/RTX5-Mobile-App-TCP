@@ -175,21 +175,41 @@ export function formatTradeVolume(value: unknown, bounds?: TradeVolumeBounds) {
   return normalizeTradeVolume(value, bounds).toFixed(decimals);
 }
 
-// Sanitizes live user keystrokes in the UI volume `<TextInput>` by normalizing
-// locale decimal commas (`,`) to `.`, stripping non-digits, and collapsing extra dots.
+// Sanitizes live user keystrokes in the UI volume `<TextInput>` by supporting European decimal commas and grouped thousands without concatenating past a second separator.
 export function sanitizeTradeVolumeDraft(input: string) {
-  // Normalize decimal commas from international numeric keypads (e.g. `0,5` -> `0.5`)
-  // before stripping any character that is not an ASCII digit (`0-9`) or decimal point (`.`).
-  const stripped = input.replace(/,/g, '.').replace(/[^0-9.]/g, '');
-
-  // Split around decimal points so at most one `.` is preserved.
-  const [head = '', ...tail] = stripped.split('.');
-
-  // If there was no decimal point, return the digits-only string as-is.
-  if (tail.length === 0) {
-    return stripped;
+  const cleaned = input.trim().replace(/[^0-9.,]/g, '');
+  if (!cleaned) {
+    return '';
   }
 
-  // Rejoin the integer head with the concatenated fractional parts after a single decimal point.
-  return `${head}.${tail.join('')}`;
+  const hasComma = cleaned.includes(',');
+  const hasDot = cleaned.includes('.');
+
+  if (!hasComma && !hasDot) {
+    return cleaned;
+  }
+
+  // When both `,` and `.` appear, only collapse valid thousands grouping (e.g. "1,234.56" or "1.234,56" -> "1234.56").
+  if (hasComma && hasDot) {
+    const decimalSep = cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.') ? ',' : '.';
+    const groupSep = decimalSep === ',' ? '.' : ',';
+    const parts = cleaned.split(decimalSep);
+    if (parts.length === 2) {
+      const [intPart = '', fracPart = ''] = parts;
+      const groupPattern = groupSep === '.' ? /^\d{1,3}(?:\.\d{3})+$/ : /^\d{1,3}(?:,\d{3})+$/;
+      if (groupPattern.test(intPart)) {
+        const plainInt = groupSep === '.' ? intPart.replace(/\./g, '') : intPart.replace(/,/g, '');
+        return `${plainInt}.${fracPart}`;
+      }
+    }
+
+    // Ambiguous mixed separators (e.g. "0,5.3", "0.5,"): normalize the first separator to `.` and truncate at the second.
+    const [head = '', firstFrac = ''] = cleaned.replace(/,/g, '.').split('.');
+    return `${head}.${firstFrac}`;
+  }
+
+  // Single separator type only: keep at most one `.` and truncate at the second separator (never concatenate "0,5,3" -> "0.53" or "1.2.3" -> "1.23").
+  const sep = hasComma ? ',' : '.';
+  const [head = '', firstFrac = ''] = cleaned.split(sep);
+  return `${head}.${firstFrac}`;
 }

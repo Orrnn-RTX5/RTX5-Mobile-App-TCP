@@ -434,6 +434,13 @@ const LivePriceHeader = React.memo(({ symbol, styles, priceSource, active = true
 
 
 
+// Short same-signature bounce guard (ms) blocking accidental double-taps without delaying distinct scalping clicks.
+const WEB_ONE_CLICK_BOUNCE_WINDOW_MS = 250;
+
+// Scales price font size cleanly on RN-Web (where `adjustsFontSizeToFit` is a no-op) so 5-6+ digit prices never clip.
+const resolveWebTradePriceFontSize = (priceText: string) =>
+  priceText.length >= 9 ? 10 : priceText.length >= 7 ? 11.5 : 13;
+
 // The big Sell and Buy buttons under the chart, each showing its live price. It is its own small
 // component so price changes only redraw these buttons. With one-click trading on, a tap places a
 // market order at once; with it off, the tap opens the order ticket screen instead.
@@ -486,6 +493,15 @@ const LiveTradeButtons = React.memo(({ symbol, styles, lotSize, createTradeRecei
 
   // Function that sends an order to the server, and the fixed details of both buttons.
   const placeOrder = usePlaceOrderExecutor();
+  const webTradeBounceGuardRef = useRef<{
+    namespace: string;
+    inFlightKeys: Set<string>;
+    recentTapAtMs: Map<string, number>;
+  }>({
+    namespace: '',
+    inFlightKeys: new Set(),
+    recentTapAtMs: new Map(),
+  });
   const sellAction = getChartTradeAction('sell');
   const buyAction = getChartTradeAction('buy');
 
@@ -570,23 +586,84 @@ const LiveTradeButtons = React.memo(({ symbol, styles, lotSize, createTradeRecei
       return;
     }
 
-    // Build the market order (account, symbol, side, volume in lots) with a unique id for this
-    // tap, so the server can spot accidental duplicates.
-    const payload = {
-      ...buildChartMarketOrderPayload({
-        accountLogin: tradingLogin,
-        symbol,
-        side: action.side,
-        volume: Number(lotSize),
-      }), frontendIntentId: createMarketOrderIntentId()
+    const numericLotSize = Number(lotSize);
+    if (!Number.isFinite(numericLotSize) || numericLotSize <= 0) {
+      Alert.alert('Invalid Lot Size', `Volume must be greater than 0. Current: ${lotSize}`);
+      return;
+    }
+
+    // Same-signature (namespace:symbol:side:volume) bounce lock resets automatically on account switch.
+    const bounceGuard = typeof webTradeBounceGuardRef !== 'undefined' ? webTradeBounceGuardRef.current : null;
+    const bounceKey = `${actionProvenance.cacheNamespace}:${symbol}:${action.side}:${numericLotSize}`;
+    let acquiredBounceKey: string | null = null;
+    if (bounceGuard) {
+      if (bounceGuard.namespace !== actionProvenance.cacheNamespace) {
+        bounceGuard.namespace = actionProvenance.cacheNamespace;
+        bounceGuard.inFlightKeys.clear();
+        bounceGuard.recentTapAtMs.clear();
+      }
+      const nowMs = Date.now();
+      const lastTapMs = bounceGuard.recentTapAtMs.get(bounceKey) ?? 0;
+      if (bounceGuard.inFlightKeys.has(bounceKey) || nowMs - lastTapMs < WEB_ONE_CLICK_BOUNCE_WINDOW_MS) {
+        return;
+      }
+      if (bounceGuard.recentTapAtMs.size > 32) {
+        for (const [k, ts] of bounceGuard.recentTapAtMs) {
+          if (nowMs - ts >= WEB_ONE_CLICK_BOUNCE_WINDOW_MS) {
+            bounceGuard.recentTapAtMs.delete(k);
+          }
+        }
+      }
+      bounceGuard.inFlightKeys.add(bounceKey);
+      bounceGuard.recentTapAtMs.set(bounceKey, nowMs);
+      acquiredBounceKey = bounceKey;
+    }
+
+    let settled = false;
+    const releaseSubmitLock = () => {
+      if (settled) return;
+      settled = true;
+      if (bounceGuard && acquiredBounceKey) {
+        bounceGuard.inFlightKeys.delete(acquiredBounceKey);
+      }
     };
 
-    // Send the order. The receipt card on the chart shows its progress; it is tied to the session
-    // snapshot so a result from an old session is never shown.
-    placeOrder(
-      payload,
-      createTradeReceipt({ symbol, side: action.side, volume: Number(lotSize) }, actionProvenance.cacheNamespace),
-    );
+    let receiptCallbacks: ReturnType<typeof createTradeReceipt> | undefined;
+    // Keep payload building, intent ID generation, receipt creation, and dispatch inside try/catch so any throw releases the lock.
+    try {
+      // Build the market order (account, symbol, side, volume in lots) with a unique id for this
+      // tap, so the server can spot accidental duplicates.
+      const payload = {
+        ...buildChartMarketOrderPayload({
+          accountLogin: tradingLogin,
+          symbol,
+          side: action.side,
+          volume: numericLotSize,
+        }), frontendIntentId: createMarketOrderIntentId()
+      };
+
+      // Send the order. The receipt card on the chart shows its progress; it is tied to the session
+      // snapshot so a result from an old session is never shown.
+      receiptCallbacks = createTradeReceipt({ symbol, side: action.side, volume: Number(lotSize) }, actionProvenance.cacheNamespace);
+      placeOrder(payload, {
+        onSuccess: (data: any) => {
+          releaseSubmitLock();
+          receiptCallbacks?.onSuccess?.(data);
+        },
+        onError: (error: unknown) => {
+          releaseSubmitLock();
+          receiptCallbacks?.onError?.(error);
+        },
+        onSettled: () => {
+          releaseSubmitLock();
+          receiptCallbacks?.onSettled?.();
+        },
+      });
+    } catch (error) {
+      releaseSubmitLock();
+      receiptCallbacks?.onError?.(error);
+      receiptCallbacks?.onSettled?.();
+    }
 
   };
 
@@ -611,7 +688,20 @@ const LiveTradeButtons = React.memo(({ symbol, styles, lotSize, createTradeRecei
           <Text style={[styles.actionBtnLabelTitle, styles.actionBtnLabelSell]}>{sellAction.displayLabel}</Text>
           <Ionicons name="chevron-down" size={16} color="#FFF" />
         </View>
-        <Text style={styles.actionBtnPriceText}>@ {latestBid > 0 ? formatBackendPrice(latestBid) : '--'}</Text>
+        {(() => {
+          const bidPriceText = latestBid > 0 ? formatBackendPrice(latestBid) : '--';
+          return (
+            <Text
+              style={[
+                styles.actionBtnPriceText,
+                { fontSize: resolveWebTradePriceFontSize(bidPriceText) },
+              ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.62}
+            >@ {bidPriceText}</Text>
+          );
+        })()}
       </Pressable>
 
       {/* Small space between the buttons. */}
@@ -634,7 +724,20 @@ const LiveTradeButtons = React.memo(({ symbol, styles, lotSize, createTradeRecei
           <Ionicons name="chevron-up" size={16} color="#FFF" />
           <Text style={[styles.actionBtnLabelTitle, styles.actionBtnLabelBuy]}>{buyAction.displayLabel}</Text>
         </View>
-        <Text style={styles.actionBtnPriceText}>@ {latestAsk > 0 ? formatBackendPrice(latestAsk) : '--'}</Text>
+        {(() => {
+          const askPriceText = latestAsk > 0 ? formatBackendPrice(latestAsk) : '--';
+          return (
+            <Text
+              style={[
+                styles.actionBtnPriceText,
+                { fontSize: resolveWebTradePriceFontSize(askPriceText) },
+              ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.62}
+            >@ {askPriceText}</Text>
+          );
+        })()}
       </Pressable>
     </View>
   );

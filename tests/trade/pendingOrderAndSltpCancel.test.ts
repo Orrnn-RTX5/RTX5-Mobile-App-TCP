@@ -546,6 +546,14 @@ test('Modify modal, Trade screen, and Chart screen wire pending order and SL/TP 
   assert.match(tradeSource, /label: t\('Cancel Take Profit'\)/);
   assert.match(pendingSectionSource, /onLongPress\?: \(order: PendingOrderReadModel\) => void/);
   assert.match(pendingSectionSource, /onMorePress\?: \(order: PendingOrderReadModel\) => void/);
+  assert.match(pendingSectionSource, /testID=\{`pending-order-cancel-\$\{order\.ticket\}`\}/);
+  assert.match(pendingSectionSource, /styles\.cardActionsOverlay/);
+
+  // useTradeHandler keeps both the 250ms same-signature bounce guard and Instant Execution referencePrice forwarding
+  const tradeHandlerSource = readSource('src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts');
+  assert.match(tradeHandlerSource, /ONE_CLICK_BOUNCE_WINDOW_MS = 250/);
+  assert.match(tradeHandlerSource, /instantReferencePrice/);
+  assert.match(tradeHandlerSource, /pendingTradeReleaseLocksRef/);
 
   // Chart screen & ChartTradeFeature
   assert.match(chartFeatureSource, /handlers\.onCancelTradeSheet/);

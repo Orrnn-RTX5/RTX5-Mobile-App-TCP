@@ -299,6 +299,6 @@ test('iPad & iPhone split-chart auxiliary panes render dotted pending lines with
   for (const s of strokeNodes) assert.equal(s.style.borderTopStyle, 'dotted');
   assert.deepEqual(
     labelNodes.map(n => n.childNodes.map(c => c.textContent).join('')),
-    ['BUY STOP LIMIT 0.05', 'BUY STOP LIMIT 0.05'],
+    ['BUY STOP LIMIT 0.05', 'STOP LIMIT PRICE 0.05'],
   );
 });

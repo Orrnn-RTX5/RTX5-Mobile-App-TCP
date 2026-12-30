@@ -602,6 +602,8 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     // A trade button: red for Sell, blue for Buy.
     actionBtn: {
       flex: 1,
+      minWidth: 0,
+      overflow: 'hidden',
       borderRadius: 10,
       padding: 4,
       paddingVertical: 4,
@@ -654,6 +656,9 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
       fontSize: FONT_SIZE.md,
       fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
+      maxWidth: '100%',
+      textAlign: 'center',
+      ...({ whiteSpace: 'nowrap' } as object),
     },
 
     // Volume (lot) box with its minus and plus buttons.

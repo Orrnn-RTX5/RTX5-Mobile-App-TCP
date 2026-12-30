@@ -71,6 +71,9 @@ import { resolveInstrumentExecutionMode } from '../../../trade/executionMode';
 const CHART_TRADE_DIAGNOSTICS_ENABLED =
   typeof process !== 'undefined' && process.env.EXPO_PUBLIC_DEBUG_CHART_TRADE === 'true';
 
+// Short same-signature bounce guard (ms) blocking accidental double-taps without delaying distinct scalping clicks.
+const ONE_CLICK_BOUNCE_WINDOW_MS = 250;
+
 // A growing number that gives every accepted tap its own receipt id (shared by all buttons).
 let nextChartTradeReceiptId = 1;
 
@@ -218,6 +221,21 @@ export function useTradeHandler({
 
   // Whether the buttons are still on screen; late answers are not shown after they are gone.
   const mountedRef = useRef(true);
+
+  // Per-signature (login:symbol:side:volume) bounce lock preventing duplicate accidental double-taps while keeping distinct Buy/Sell scalping clicks instant.
+  const oneClickBounceGuardRef = useRef<{
+    scope: string;
+    inFlightKeys: Set<string>;
+    recentTapAtMs: Map<string, number>;
+  }>({
+    scope: '',
+    inFlightKeys: new Set(),
+    recentTapAtMs: new Map(),
+  });
+  const pendingTradeReleaseLocksRef = useRef<Map<number, () => void>>(new Map());
+  const releaseTradeSubmitLock = useCallback((bounceKey: string) => {
+    oneClickBounceGuardRef.current.inFlightKeys.delete(bounceKey);
+  }, []);
 
   // Keep the newest callbacks, pane id and price check in refs, so late server answers and taps
   // always use the current ones.
@@ -420,6 +438,11 @@ export function useTradeHandler({
     const claimSettlement = () => {
       if (settled) return false;
       settled = true;
+      const releasePendingLock = pendingTradeReleaseLocksRef.current.get(acceptedTrade.id);
+      if (releasePendingLock) {
+        pendingTradeReleaseLocksRef.current.delete(acceptedTrade.id);
+        releasePendingLock();
+      }
       return true;
     };
 
@@ -873,50 +896,95 @@ export function useTradeHandler({
       }
     }
 
-    logChartTradeDiagnostic('[Trade] one-click path, login=', tradingLogin);
-
-    // For Instant Execution symbols, forward the live tap-time Bid/Ask reference price so the
-    // broker enforces price/slippage protection (matching OrderTicketScreen) instead of sending 0.
-    const cachedMeta = typeof getCachedInstrumentMeta === 'function' ? getCachedInstrumentMeta(symbol) : undefined;
-    const activeExecutionMode =
-      typeof resolveInstrumentExecutionMode === 'function'
-        ? resolveInstrumentExecutionMode(cachedMeta)
-        : 'market';
-    const instantReferencePrice =
-      activeExecutionMode === 'instant'
-        ? (action.side === 'buy' ? currentQuoteAvailability.ask : currentQuoteAvailability.bid)
-        : undefined;
-
-    // All checks passed: describe this trade with a new receipt id and a unique id for the server.
-    const acceptedTrade: AcceptedChartTrade = {
-      id: nextChartTradeReceiptId,
-      frontendIntentId: createMarketOrderIntentId(),
-      side: action.side,
-      symbol,
-      tradingLogin,
-      volume: effectiveVolume,
-      comment: trimmedComment,
-      ...(hasStopLossPrice ? { stopLossPrice: normalizedStopLossPrice } : {}),
-      ...(hasTakeProfitPrice ? { takeProfitPrice: normalizedTakeProfitPrice } : {}),
-      ...(protectionDraftId ? { protectionDraftId } : {}),
-      ...(chartWindowPaneId ? { chartWindowPaneId } : {}),
-      ...(activeExecutionMode === 'instant' &&
-        typeof instantReferencePrice === 'number' &&
-        Number.isFinite(instantReferencePrice) &&
-        instantReferencePrice > 0
-        ? {
-            executionMode: 'instant' as const,
-            referencePrice: instantReferencePrice,
-            deviation: 0,
-          }
-        : {}),
-      acceptedAtMs: getApiLatencyNow(),
+    // Same-signature bounce guard: blocks accidental identical double-tap while allowing instant opposite-side or different-lot scalping.
+    const bounceGuard = typeof oneClickBounceGuardRef !== 'undefined' ? oneClickBounceGuardRef.current : null;
+    const bounceScope = String(tradingLogin);
+    const bounceKey = `${bounceScope}:${normalizeSymbol(symbol)}:${action.side}:${effectiveVolume}`;
+    let acquiredBounceKey: string | null = null;
+    const releaseLock = () => {
+      if (!acquiredBounceKey) return;
+      const keyToRelease = acquiredBounceKey;
+      acquiredBounceKey = null;
+      if (typeof releaseTradeSubmitLock === 'function') {
+        releaseTradeSubmitLock(keyToRelease);
+      } else {
+        bounceGuard?.inFlightKeys.delete(keyToRelease);
+      }
     };
+    if (bounceGuard) {
+      if (bounceGuard.scope !== bounceScope) {
+        bounceGuard.scope = bounceScope;
+        bounceGuard.inFlightKeys.clear();
+        bounceGuard.recentTapAtMs.clear();
+        if (typeof pendingTradeReleaseLocksRef !== 'undefined') {
+          pendingTradeReleaseLocksRef.current.clear();
+        }
+      }
+      const nowMs = Date.now();
+      const lastTapMs = bounceGuard.recentTapAtMs.get(bounceKey) ?? 0;
+      if (bounceGuard.inFlightKeys.has(bounceKey) || nowMs - lastTapMs < ONE_CLICK_BOUNCE_WINDOW_MS) {
+        return;
+      }
+      if (bounceGuard.recentTapAtMs.size > 32) {
+        for (const [k, ts] of bounceGuard.recentTapAtMs) {
+          if (nowMs - ts >= ONE_CLICK_BOUNCE_WINDOW_MS) {
+            bounceGuard.recentTapAtMs.delete(k);
+          }
+        }
+      }
+      bounceGuard.inFlightKeys.add(bounceKey);
+      bounceGuard.recentTapAtMs.set(bounceKey, nowMs);
+      acquiredBounceKey = bounceKey;
+    }
 
-    nextChartTradeReceiptId += 1;
-
-    // Send the order now, then show its pending receipt.
+    let pendingAcceptedTrade: AcceptedChartTrade | null = null;
+    // Build & send inside try/catch so any synchronous throw always releases the bounce lock.
     try {
+      logChartTradeDiagnostic('[Trade] one-click path, login=', tradingLogin);
+
+      // For Instant Execution symbols, forward the live tap-time Bid/Ask reference price so the
+      // broker enforces price/slippage protection (matching OrderTicketScreen) instead of sending 0.
+      const cachedMeta = typeof getCachedInstrumentMeta === 'function' ? getCachedInstrumentMeta(symbol) : undefined;
+      const activeExecutionMode =
+        typeof resolveInstrumentExecutionMode === 'function'
+          ? resolveInstrumentExecutionMode(cachedMeta)
+          : 'market';
+      const instantReferencePrice =
+        activeExecutionMode === 'instant'
+          ? (action.side === 'buy' ? currentQuoteAvailability.ask : currentQuoteAvailability.bid)
+          : undefined;
+
+      // All checks passed: describe this trade with a new receipt id and a unique id for the server.
+      const acceptedTrade: AcceptedChartTrade = {
+        id: nextChartTradeReceiptId,
+        frontendIntentId: createMarketOrderIntentId(),
+        side: action.side,
+        symbol,
+        tradingLogin,
+        volume: effectiveVolume,
+        comment: trimmedComment,
+        ...(hasStopLossPrice ? { stopLossPrice: normalizedStopLossPrice } : {}),
+        ...(hasTakeProfitPrice ? { takeProfitPrice: normalizedTakeProfitPrice } : {}),
+        ...(protectionDraftId ? { protectionDraftId } : {}),
+        ...(chartWindowPaneId ? { chartWindowPaneId } : {}),
+        ...(activeExecutionMode === 'instant' &&
+          typeof instantReferencePrice === 'number' &&
+          Number.isFinite(instantReferencePrice) &&
+          instantReferencePrice > 0
+          ? {
+              executionMode: 'instant' as const,
+              referencePrice: instantReferencePrice,
+              deviation: 0,
+            }
+          : {}),
+        acceptedAtMs: getApiLatencyNow(),
+      };
+      pendingAcceptedTrade = acceptedTrade;
+      nextChartTradeReceiptId += 1;
+      if (typeof pendingTradeReleaseLocksRef !== 'undefined') {
+        pendingTradeReleaseLocksRef.current.set(acceptedTrade.id, releaseLock);
+      }
+
       dispatchChartTradeImmediately({
         trade: acceptedTrade,
 
@@ -935,8 +1003,12 @@ export function useTradeHandler({
         dispatch: dispatchAcceptedChartTrade,
       });
 
-    // Sending failed at once: show a failed receipt and free the SL / TP draft.
+    // Sending failed at once: release lock, show a failed receipt and free the SL / TP draft.
     } catch (error) {
+      if (pendingAcceptedTrade && typeof pendingTradeReleaseLocksRef !== 'undefined') {
+        pendingTradeReleaseLocksRef.current.delete(pendingAcceptedTrade.id);
+      }
+      releaseLock();
       const feedback = classifyTradingError(error, { action: 'place-order' });
       const dispatchFailure: TradeFeedback = {
         visible: true,
@@ -950,10 +1022,14 @@ export function useTradeHandler({
 
       // Always free the SL / TP draft, even if showing the receipt fails.
       try {
-        reportAcceptedTradeResult(acceptedTrade, 'failed', dispatchFailure);
+        if (pendingAcceptedTrade) {
+          reportAcceptedTradeResult(pendingAcceptedTrade, 'failed', dispatchFailure);
+        } else {
+          emitTradeResult(dispatchFailure);
+        }
       } finally {
-        if (acceptedTrade.protectionDraftId) {
-          releaseChartProtectionDraftSubmission(acceptedTrade.protectionDraftId);
+        if (pendingAcceptedTrade?.protectionDraftId) {
+          releaseChartProtectionDraftSubmission(pendingAcceptedTrade.protectionDraftId);
         }
       }
     }

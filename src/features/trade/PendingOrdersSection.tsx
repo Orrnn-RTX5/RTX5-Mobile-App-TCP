@@ -26,14 +26,16 @@
 //    read-only mode.
 // =============================================================================
 
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, StyleSheet, Text, View } from 'react-native';
 import * as React from 'react';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { usePendingOrdersQuery } from '../../query/pendingOrders';
-import { useActiveBrokerQuerySession } from '../../query/authenticatedQueryScope';
-import type { PendingOrderReadModel } from '../../api/orders/pendingOrders';
+import { invalidateSessionQueryRoots, useActiveBrokerQuerySession } from '../../query/authenticatedQueryScope';
+import { cancelPendingOrder, type PendingOrderReadModel } from '../../api/orders/pendingOrders';
+import { classifyTradingError } from '../../api/tradingErrors';
 import { useLiveQuoteSnapshot, useLiveQuoteSubscription } from '../quotes/useLiveQuotes';
 import { useTheme } from '../../ui/theme/useTheme';
 import { FastPressable } from '../../ui/components/FastPressable';
@@ -41,8 +43,9 @@ import { spacing, FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_N
 import { useUIState, type ActionSheetConfig } from '../../state/uiState';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { runImmediateAction } from '../../utils/actionLatency';
-import { useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
-import { captureActiveBrokerSessionOwnerStamp, isActiveBrokerSessionOwnerStampCurrent } from '../../state/activeBrokerSession';
+import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
+import { captureActiveBrokerSessionOwnerStamp, isActiveBrokerSessionOwnerStampCurrent, type ActiveBrokerSessionOwnerStamp } from '../../state/activeBrokerSession';
+import { removePendingOrdersBatch, usePendingOrdersState } from '../../state/pendingOrdersState';
 import {
   PENDING_BULK_OPTIONS,
   PENDING_ORDER_TYPE_BULK_OPTIONS,
@@ -53,6 +56,39 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { openModifyPositionModal } from '../modify-position/modifyPositionModalController';
 import { pendingOrderToModifyTarget } from '../modify-position/utils/modifyPositionRuntimeDeps';
 import { safeRouterPush } from '../../utils/navigation';
+
+// Shows a confirmation dialog on both native (Alert.alert) and web (window.confirm, since RN-Web Alert.alert is a no-op).
+function confirmPendingOrderCancel(
+  title: string,
+  message: string,
+  keepLabel: string,
+  deleteLabel: string,
+  onConfirm: () => void,
+): void {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm(`${title}\n\n${message}`)) {
+      onConfirm();
+    }
+    return;
+  }
+
+  Alert.alert(title, message, [
+    { text: keepLabel, style: 'cancel' },
+    { text: deleteLabel, style: 'destructive', onPress: onConfirm },
+  ]);
+}
+
+// Surfaces cancellation errors on both native and web.
+function showPendingOrderError(title: string, message: string): void {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+      window.alert(`${title}: ${message}`);
+    }
+    return;
+  }
+
+  Alert.alert(title, message);
+}
 
 // Unified mobile typography refinement (iOS & Android) for pending order rows on the Trade screen.
 const PENDING_IOS_TYPOGRAPHY = Platform.OS === 'ios' || Platform.OS === 'android';
@@ -111,6 +147,17 @@ function PendingOrderRowInner({
   const { t } = useTranslation();
   const isDark = useIsDarkTheme();
   const investorReadOnly = useInvestorReadOnlySession();
+  const queryClient = useQueryClient();
+  const [canceling, setCanceling] = useState(false);
+  const cancelingTicketRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Subscribe to this order symbol's live market quote stream while the screen is active.
   useLiveQuoteSubscription(order.symbol, active);
@@ -135,6 +182,11 @@ function PendingOrderRowInner({
   const pendingBadgeBg = isDark ? 'rgba(251, 191, 36, 0.12)' : 'rgba(217, 119, 6, 0.10)';
   const pendingBadgeBorder = isDark ? 'rgba(251, 191, 36, 0.24)' : 'rgba(217, 119, 6, 0.22)';
 
+  // Destructive tint for the per-order cancel "X" button matching dark and light themes (>= 4.5:1 AA contrast in light mode).
+  const cancelColor = isDark ? '#F87171' : '#B91C1C';
+  const cancelBg = isDark ? 'rgba(239, 68, 68, 0.14)' : 'rgba(185, 28, 28, 0.08)';
+  const cancelBorder = isDark ? 'rgba(239, 68, 68, 0.28)' : 'rgba(185, 28, 28, 0.30)';
+
   // Card surface and hairline divider colors tailored for Light and Dark mode.
   const cardBg = isDark ? '#1E1E1E' : T.glass2;
   const dividerColor = isDark ? (T.borderSubtle ?? 'rgba(255,255,255,0.07)') : T.border;
@@ -151,6 +203,71 @@ function PendingOrderRowInner({
   const hasSl = typeof order.sl === 'number' && Number.isFinite(order.sl) && order.sl > 0;
   const hasTp = typeof order.tp === 'number' && Number.isFinite(order.tp) && order.tp > 0;
   const hasStopLimit = typeof order.priceLimit === 'number' && Number.isFinite(order.priceLimit) && order.priceLimit > 0;
+
+  const executeCancel = useCallback(async (capturedOwner: ActiveBrokerSessionOwnerStamp, capturedTicket: number) => {
+    if (!mountedRef.current || cancelingTicketRef.current) return;
+    if (blockInvestorTradeAction(t)) return;
+    if (
+      !isActiveBrokerSessionOwnerStampCurrent(capturedOwner)
+      || capturedOwner.cacheNamespace !== namespace
+      || Number(capturedOwner.accountLogin) !== order.accountLogin
+    ) {
+      return;
+    }
+
+    // Abort if the pending order was already filled/cancelled while the confirmation dialog was open.
+    const storeState = usePendingOrdersState.getState();
+    if (
+      storeState.cacheNamespace === capturedOwner.cacheNamespace
+      && !storeState.orders.some((row) => row.ticket === capturedTicket)
+    ) {
+      return;
+    }
+
+    cancelingTicketRef.current = true;
+    if (mountedRef.current) setCanceling(true);
+    try {
+      const cancelResult = await cancelPendingOrder(capturedTicket);
+      if (!isActiveBrokerSessionOwnerStampCurrent(capturedOwner)) return;
+      if (cancelResult?.outcome !== 'present') {
+        removePendingOrdersBatch(capturedOwner, [capturedTicket]);
+      }
+      void invalidateSessionQueryRoots(queryClient, capturedOwner.cacheNamespace, ['pendingOrders', 'ordersByLogin', 'accountOrders']);
+    } catch (failure) {
+      if (mountedRef.current && isActiveBrokerSessionOwnerStampCurrent(capturedOwner)) {
+        const feedback = classifyTradingError(failure, { action: 'cancel-pending-order' });
+        showPendingOrderError(t('Cancel Failed'), feedback.message);
+      }
+    } finally {
+      cancelingTicketRef.current = false;
+      if (mountedRef.current) setCanceling(false);
+    }
+  }, [namespace, order.accountLogin, queryClient, t]);
+
+  const handleCancelPress = useCallback((event?: { stopPropagation?: () => void }) => {
+    event?.stopPropagation?.();
+    if (investorReadOnly || cancelingTicketRef.current) return;
+    if (blockInvestorTradeAction(t)) return;
+    const owner = captureActiveBrokerSessionOwnerStamp();
+    if (
+      !owner
+      || owner.cacheNamespace !== namespace
+      || Number(owner.accountLogin) !== order.accountLogin
+    ) {
+      return;
+    }
+
+    const ticket = order.ticket;
+    confirmPendingOrderCancel(
+      t('Cancel pending order'),
+      `${t('Delete pending order')} #${ticket}?`,
+      t('Keep Order'),
+      t('Delete Order'),
+      () => {
+        void executeCancel(owner, ticket);
+      },
+    );
+  }, [executeCancel, investorReadOnly, namespace, order.accountLogin, order.ticket, t]);
 
   // Card tap: opens the unified Modify Position modal for this pending order.
   // Investor (read-only) sessions keep the read-only detail screen instead, since
@@ -187,15 +304,8 @@ function PendingOrderRowInner({
   );
 
   return (
-    <FastPressable
-      accessibilityRole="button"
-      accessibilityLabel={`Pending order ${order.ticket}, ${order.type.replace(/_/g, ' ')}, ${order.symbol}`}
-      accessibilityHint={investorReadOnly ? t('View pending order details') : t('Modify or cancel this pending order')}
-      unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
-      onPress={handlePress}
-      onLongPress={!investorReadOnly && onLongPress ? handleLongPress : undefined}
-
-      // Static card surface without drop-shadow or press-fill flash when tapped.
+    <View
+      // Static card surface wrapping sibling interactive controls (card tap area + quick-actions/cancel buttons) so interactive buttons are never nested.
       style={[
         styles.orderRow,
         {
@@ -204,133 +314,184 @@ function PendingOrderRowInner({
         },
       ]}
     >
-      {/* ── Top Summary Section: Left Column (Ticket, Symbol/Side/Vol, Target -> Live Price) & Right Column (Status + Chevron) ── */}
-      <View style={styles.headerRow}>
-        {/* Left Column: shares one clean vertical left edge like Open Position cards. */}
-        <View style={styles.leftCol}>
-          {/* Line 1: Ticket ID (#ticket). */}
-          <Text style={[styles.ticket, PENDING_IOS_TYPOGRAPHY && styles.ticketIos, { color: T.textMuted }]} selectable={false} numberOfLines={1}>
-            #{order.ticket}
-          </Text>
-
-          {/* Line 2: Instrument Symbol + Colored Order Type Badge (e.g. "buy limit") + Lot Volume. */}
-          <View style={styles.symbolLine}>
-            <Text style={[styles.symbol, PENDING_IOS_TYPOGRAPHY && styles.symbolIos, { color: T.text }]} numberOfLines={1}>
-              {formatPendingSymbol(order.symbol)}
+      <FastPressable
+        accessibilityRole="button"
+        accessibilityLabel={`Pending order ${order.ticket}, ${order.type.replace(/_/g, ' ')}, ${order.symbol}`}
+        accessibilityHint={investorReadOnly ? t('View pending order details') : t('Modify or cancel this pending order')}
+        unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
+        onPress={handlePress}
+        onLongPress={!investorReadOnly && onLongPress ? handleLongPress : undefined}
+        style={styles.orderRowTapArea}
+      >
+        {/* ── Top Summary Section: Left Column (Ticket, Symbol/Side/Vol, Target -> Live Price) & Right Column (Status + Chevron) ── */}
+        <View style={styles.headerRow}>
+          {/* Left Column: shares one clean vertical left edge like Open Position cards. */}
+          <View style={styles.leftCol}>
+            {/* Line 1: Ticket ID (#ticket). */}
+            <Text style={[styles.ticket, PENDING_IOS_TYPOGRAPHY && styles.ticketIos, { color: T.textMuted }]} selectable={false} numberOfLines={1}>
+              #{order.ticket}
             </Text>
-            <View style={[styles.sideBadge, { backgroundColor: sideBadgeBg }]}>
-              <Text style={[styles.sideText, PENDING_IOS_TYPOGRAPHY && styles.sideTextIos, { color: sideColor }]}>
-                {t(order.type.replace(/_/g, ' '))}
+
+            {/* Line 2: Instrument Symbol + Colored Order Type Badge (e.g. "buy limit") + Lot Volume. */}
+            <View style={styles.symbolLine}>
+              <Text style={[styles.symbol, PENDING_IOS_TYPOGRAPHY && styles.symbolIos, { color: T.text }]} numberOfLines={1}>
+                {formatPendingSymbol(order.symbol)}
+              </Text>
+              <View style={[styles.sideBadge, { backgroundColor: sideBadgeBg }]}>
+                <Text style={[styles.sideText, PENDING_IOS_TYPOGRAPHY && styles.sideTextIos, { color: sideColor }]}>
+                  {t(order.type.replace(/_/g, ' '))}
+                </Text>
+              </View>
+              <Text style={[styles.volume, PENDING_IOS_TYPOGRAPHY && styles.volumeIos, { color: T.textMuted }]} numberOfLines={1}>
+                {formatPendingVolume(order.volume)} {t('lots')}
               </Text>
             </View>
-            <Text style={[styles.volume, PENDING_IOS_TYPOGRAPHY && styles.volumeIos, { color: T.textMuted }]} numberOfLines={1}>
-              {formatPendingVolume(order.volume)} {t('lots')}
-            </Text>
+
+            {/* Line 3: Order Trigger Price -> Current Live Market Price (Ask/Bid). */}
+            <View style={styles.priceProgressionRow}>
+              <Text
+                numberOfLines={1}
+                style={[styles.orderPriceText, PENDING_IOS_TYPOGRAPHY && styles.orderPriceTextIos, { color: T.text }]}
+              >
+                {formatPendingPrice(order.price)}
+              </Text>
+              <Ionicons name="arrow-forward-outline" size={PENDING_IOS_TYPOGRAPHY ? 12 : 13} color={T.textMuted} style={styles.priceArrow} />
+              <Text
+                numberOfLines={1}
+                style={[styles.livePriceText, PENDING_IOS_TYPOGRAPHY && styles.livePriceTextIos, { color: T.textSub }]}
+              >
+                {formatPendingPrice(liveMarketPrice)}
+              </Text>
+              <Text style={[styles.marketSideHint, PENDING_IOS_TYPOGRAPHY && styles.marketSideHintIos, { color: T.textMuted }]}>
+                ({t(isBuy ? 'Ask' : 'Bid')})
+              </Text>
+            </View>
           </View>
 
-          {/* Line 3: Order Trigger Price -> Current Live Market Price (Ask/Bid). */}
-          <View style={styles.priceProgressionRow}>
-            <Text
-              numberOfLines={1}
-              style={[styles.orderPriceText, PENDING_IOS_TYPOGRAPHY && styles.orderPriceTextIos, { color: T.text }]}
+          {/* Right Column: Amber "Pending" status pill (padded clear of sibling action buttons), expiry + chevron below. */}
+          <View style={styles.rightCol}>
+            <View
+              style={[
+                styles.statusRow,
+                !investorReadOnly && (onMorePress ? styles.statusRowWithActions : styles.statusRowWithCancel),
+              ]}
             >
-              {formatPendingPrice(order.price)}
-            </Text>
-            <Ionicons name="arrow-forward-outline" size={PENDING_IOS_TYPOGRAPHY ? 12 : 13} color={T.textMuted} style={styles.priceArrow} />
-            <Text
-              numberOfLines={1}
-              style={[styles.livePriceText, PENDING_IOS_TYPOGRAPHY && styles.livePriceTextIos, { color: T.textSub }]}
-            >
-              {formatPendingPrice(liveMarketPrice)}
-            </Text>
-            <Text style={[styles.marketSideHint, PENDING_IOS_TYPOGRAPHY && styles.marketSideHintIos, { color: T.textMuted }]}>
-              ({t(isBuy ? 'Ask' : 'Bid')})
-            </Text>
+              <View
+                style={[
+                  styles.statusBadge,
+                  {
+                    backgroundColor: pendingBadgeBg,
+                    borderColor: pendingBadgeBorder,
+                  },
+                ]}
+              >
+                <View style={[styles.statusDot, { backgroundColor: pendingColor }]} />
+                <Text style={[styles.statusText, PENDING_IOS_TYPOGRAPHY && styles.statusTextIos, { color: pendingColor }]}>{t('Pending')}</Text>
+              </View>
+            </View>
+
+            <View style={styles.expiryRightRow}>
+              <Ionicons name="time-outline" size={12} color={T.textMuted} />
+              <Text style={[styles.expiryText, PENDING_IOS_TYPOGRAPHY && styles.expiryTextIos, { color: T.textMuted }]} numberOfLines={1}>
+                {expiry}
+              </Text>
+              <Ionicons name="chevron-forward" size={14} color={T.textMuted} />
+            </View>
           </View>
         </View>
 
-        {/* Right Column: Amber "Pending" status pill + optional quick-actions icon on top, expiry + chevron indicator below. */}
-        <View style={styles.rightCol}>
-          <View style={styles.statusActionRow}>
-            <View
+        {/* ── Bottom Protection Strip: Stop Loss (SL), Take Profit (TP), and optional Stop Limit ── */}
+        <View style={[styles.protectionStrip, { borderTopColor: dividerColor }]}>
+          {/* Stop Loss Cell */}
+          <View style={styles.protectionCell}>
+            <Text style={[styles.detailLabel, PENDING_IOS_TYPOGRAPHY && styles.detailLabelIos, { color: T.textMuted }]}>{t('SL')}</Text>
+            <Text
+              numberOfLines={1}
               style={[
-                styles.statusBadge,
+                styles.detailValue,
+                PENDING_IOS_TYPOGRAPHY && styles.detailValueIos,
+                { color: hasSl ? (T.down ?? '#EF4444') : T.textSub },
+              ]}
+            >
+              {hasSl ? formatPendingPrice(order.sl) : '—'}
+            </Text>
+          </View>
+
+          {/* Take Profit Cell */}
+          <View style={[styles.protectionCell, !hasStopLimit && styles.protectionCellRight]}>
+            <Text style={[styles.detailLabel, PENDING_IOS_TYPOGRAPHY && styles.detailLabelIos, { color: T.textMuted }]}>{t('TP')}</Text>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.detailValue,
+                PENDING_IOS_TYPOGRAPHY && styles.detailValueIos,
+                { color: hasTp ? (T.up ?? '#10B981') : T.textSub },
+              ]}
+            >
+              {hasTp ? formatPendingPrice(order.tp) : '—'}
+            </Text>
+          </View>
+
+          {/* Optional Stop-Limit Trigger Price Cell (only shown for buy_stop_limit / sell_stop_limit orders) */}
+          {hasStopLimit ? (
+            <View style={[styles.protectionCell, styles.protectionCellRight]}>
+              <Text style={[styles.detailLabel, PENDING_IOS_TYPOGRAPHY && styles.detailLabelIos, { color: T.textMuted }]}>{t('Stop Limit')}</Text>
+              <Text numberOfLines={1} style={[styles.detailValue, PENDING_IOS_TYPOGRAPHY && styles.detailValueIos, { color: T.text }]}>
+                {formatPendingPrice(order.priceLimit)}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      </FastPressable>
+
+      {/* Sibling quick-actions and cancel "X" buttons placed outside the outer card Pressable for clean web/a11y semantics. */}
+      {!investorReadOnly ? (
+        <View style={styles.cardActionsOverlay}>
+          {onMorePress ? (
+            <FastPressable
+              accessibilityRole="button"
+              accessibilityLabel={t('Pending order actions')}
+              hitSlop={{ top: 8, bottom: 8, left: 4, right: 2 }}
+              unstable_pressDelay={0}
+              onPress={handleMorePress}
+              style={({ pressed }) => [
+                styles.moreActionButton,
                 {
-                  backgroundColor: pendingBadgeBg,
-                  borderColor: pendingBadgeBorder,
+                  borderColor: dividerColor,
+                  backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(15,23,42,0.04)',
+                  opacity: pressed ? 0.72 : 1,
                 },
               ]}
             >
-              <View style={[styles.statusDot, { backgroundColor: pendingColor }]} />
-              <Text style={[styles.statusText, PENDING_IOS_TYPOGRAPHY && styles.statusTextIos, { color: pendingColor }]}>{t('Pending')}</Text>
-            </View>
-            {!investorReadOnly && onMorePress ? (
-              <FastPressable
-                accessibilityRole="button"
-                accessibilityLabel={t('Pending order actions')}
-                hitSlop={8}
-                unstable_pressDelay={0}
-                onPress={handleMorePress}
-                style={[styles.moreActionButton, { borderColor: dividerColor }]}
-              >
-                <Ionicons name="ellipsis-horizontal" size={14} color={T.textMuted} />
-              </FastPressable>
-            ) : null}
-          </View>
-
-          <View style={styles.expiryRightRow}>
-            <Ionicons name="time-outline" size={12} color={T.textMuted} />
-            <Text style={[styles.expiryText, PENDING_IOS_TYPOGRAPHY && styles.expiryTextIos, { color: T.textMuted }]} numberOfLines={1}>
-              {expiry}
-            </Text>
-            <Ionicons name="chevron-forward" size={14} color={T.textMuted} />
-          </View>
-        </View>
-      </View>
-
-      {/* ── Bottom Protection Strip: Stop Loss (SL), Take Profit (TP), and optional Stop Limit ── */}
-      <View style={[styles.protectionStrip, { borderTopColor: dividerColor }]}>
-        {/* Stop Loss Cell */}
-        <View style={styles.protectionCell}>
-          <Text style={[styles.detailLabel, PENDING_IOS_TYPOGRAPHY && styles.detailLabelIos, { color: T.textMuted }]}>{t('SL')}</Text>
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.detailValue,
-              PENDING_IOS_TYPOGRAPHY && styles.detailValueIos,
-              { color: hasSl ? (T.down ?? '#EF4444') : T.textSub },
+              <Ionicons name="ellipsis-horizontal" size={14} color={T.textMuted} />
+            </FastPressable>
+          ) : null}
+          <FastPressable
+            accessibilityRole="button"
+            accessibilityLabel={`${t('Cancel pending order')} #${order.ticket}`}
+            accessibilityState={{ disabled: canceling, busy: canceling }}
+            testID={`pending-order-cancel-${order.ticket}`}
+            hitSlop={onMorePress ? { top: 8, bottom: 8, left: 2, right: 8 } : 8}
+            disabled={canceling}
+            onPress={handleCancelPress}
+            style={({ pressed }) => [
+              styles.cancelBtn,
+              {
+                backgroundColor: cancelBg,
+                borderColor: cancelBorder,
+                opacity: canceling ? 0.6 : pressed ? 0.72 : 1,
+              },
             ]}
           >
-            {hasSl ? formatPendingPrice(order.sl) : '—'}
-          </Text>
+            {canceling ? (
+              <ActivityIndicator size="small" color={cancelColor} />
+            ) : (
+              <Ionicons name="close" size={14} color={cancelColor} />
+            )}
+          </FastPressable>
         </View>
-
-        {/* Take Profit Cell */}
-        <View style={[styles.protectionCell, !hasStopLimit && styles.protectionCellRight]}>
-          <Text style={[styles.detailLabel, PENDING_IOS_TYPOGRAPHY && styles.detailLabelIos, { color: T.textMuted }]}>{t('TP')}</Text>
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.detailValue,
-              PENDING_IOS_TYPOGRAPHY && styles.detailValueIos,
-              { color: hasTp ? (T.up ?? '#10B981') : T.textSub },
-            ]}
-          >
-            {hasTp ? formatPendingPrice(order.tp) : '—'}
-          </Text>
-        </View>
-
-        {/* Optional Stop-Limit Trigger Price Cell (only shown for buy_stop_limit / sell_stop_limit orders) */}
-        {hasStopLimit ? (
-          <View style={[styles.protectionCell, styles.protectionCellRight]}>
-            <Text style={[styles.detailLabel, PENDING_IOS_TYPOGRAPHY && styles.detailLabelIos, { color: T.textMuted }]}>{t('Stop Limit')}</Text>
-            <Text numberOfLines={1} style={[styles.detailValue, PENDING_IOS_TYPOGRAPHY && styles.detailValueIos, { color: T.text }]}>
-              {formatPendingPrice(order.priceLimit)}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-    </FastPressable>
+      ) : null}
+    </View>
   );
 }
 
@@ -483,12 +644,16 @@ const styles = StyleSheet.create({
   orderRow: {
     marginHorizontal: spacing.md,
     marginTop: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingTop: 12,
-    paddingBottom: 10,
     minWidth: 0,
     borderRadius: 16,
     borderWidth: 1,
+    position: 'relative',
+  },
+
+  orderRowTapArea: {
+    paddingHorizontal: spacing.md,
+    paddingTop: 12,
+    paddingBottom: 10,
   },
 
   // Top two-column layout placing Left Column (ticket/symbol/prices) opposite Right Column (status/expiry).
@@ -604,7 +769,26 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 
-  statusActionRow: {
+  // Top-right row aligning the amber Pending pill; leaves room for the sibling action button(s).
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+
+  statusRowWithCancel: {
+    paddingRight: 30,
+  },
+
+  statusRowWithActions: {
+    paddingRight: 60,
+  },
+
+  cardActionsOverlay: {
+    position: 'absolute',
+    top: 11,
+    right: spacing.md,
+    zIndex: 2,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -612,11 +796,23 @@ const styles = StyleSheet.create({
 
   moreActionButton: {
     width: 24,
-    height: 22,
-    borderRadius: 999,
+    height: 24,
+    borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+  },
+
+  // Compact circular cancel button rendered as a sibling outside the outer card Pressable.
+  cancelBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
 
   // Amber pill badge indicating the order is actively waiting to trigger.

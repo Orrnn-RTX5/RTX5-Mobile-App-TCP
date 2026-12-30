@@ -461,8 +461,8 @@ test('web chart trade buttons keep labels, prices, and payload side aligned', ()
   assert.doesNotMatch(source, /showOrderTicketLaunch|scheduleOrderTicketLaunchNavigation/);
   assert.match(source, /onPress=\{\(\) => runCriticalTradeAction\('chart\.web\.trade\.sell', \(\) => handleTrade\('sell'\)\)\}[\s\S]*?activateOnPressIn[\s\S]*?activateOnTouchStart/);
   assert.match(source, /onPress=\{\(\) => runCriticalTradeAction\('chart\.web\.trade\.buy', \(\) => handleTrade\('buy'\)\)\}[\s\S]*?activateOnPressIn[\s\S]*?activateOnTouchStart/);
-  assert.match(source, /sellAction\.displayLabel[\s\S]*@ \{latestBid > 0 \? formatBackendPrice\(latestBid\) : '--'\}/);
-  assert.match(source, /buyAction\.displayLabel[\s\S]*@ \{latestAsk > 0 \? formatBackendPrice\(latestAsk\) : '--'\}/);
+  assert.match(source, /sellAction\.displayLabel[\s\S]*const bidPriceText = latestBid > 0 \? formatBackendPrice\(latestBid\) : '--'[\s\S]*>@ \{bidPriceText\}<\/Text>/);
+  assert.match(source, /buyAction\.displayLabel[\s\S]*const askPriceText = latestAsk > 0 \? formatBackendPrice\(latestAsk\) : '--'[\s\S]*>@ \{askPriceText\}<\/Text>/);
 });
 
 test('chart trade rows are remounted by symbol so first trade after symbol switch uses fresh responders', () => {
@@ -477,7 +477,7 @@ test('chart trade rows are remounted by symbol so first trade after symbol switc
   assert.match(featureSource, /key=\{`chart-trade-sheet-market-\$\{sheet\.chartSymbol\}`\}/);
   assert.match(featureSource, /key=\{`chart-trade-footer-dock-\$\{sheet\.chartSymbol\}`\}/);
   assert.match(featureSource, /key=\{`chart-trade-inline-footer-\$\{chartSymbol\}`\}/);
-  assert.match(featureSource, /sheet\.showHiddenInlineTradeSheet \? \(\s*<Animated\.View\s+pointerEvents="none"/);
+  assert.match(featureSource, /sheet\.showHiddenInlineTradeSheet \? \(\s*<(?:Animated\.View|ChartAnimatedView)\s+pointerEvents="none"/);
   assert.match(featureSource, /pointerEvents=\{tradeFooterDockVisible \? 'auto' : 'none'\}/);
   assert.match(featureSource, /const inlineFooterReceivesTouches = !showFloatingFooterTradeRow && !hideInlineTradeRow;/);
   assert.match(featureSource, /pointerEvents=\{inlineFooterReceivesTouches \? 'auto' : 'none'\}/);

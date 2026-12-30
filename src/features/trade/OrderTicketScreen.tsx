@@ -1247,10 +1247,21 @@ function OrderTicketInteractiveContent() {
     [],
   );
 
-  // Pending-order preview submission has its own lock. Market taps are
-  // independent intents; FastPressable handles duplicate callbacks per gesture.
+  // Pending-order preview submission has its own lock. Market-order submits use a
+  // lightweight per-signature (namespace:symbol:side:volume) in-flight + <=250ms
+  // hardware bounce guard so accidental double-taps never duplicate orders while
+  // rapid distinct Buy/Sell scalping clicks stay immediate.
   const tradeTapLockRef = useRef(false);
   const tradeTapLockSideRef = useRef<TradeSide | null>(null);
+  const marketOrderBounceGuardRef = useRef<{
+    namespace: string;
+    inFlightKeys: Set<string>;
+    recentTapAtMs: Map<string, number>;
+  }>({
+    namespace: '',
+    inFlightKeys: new Set(),
+    recentTapAtMs: new Map(),
+  });
 
   // Investor (read-only) login: keep Buy/Sell buttons visible and tappable so
   // pressing them opens the "User Password Required" popup via blockInvestorTradeAction.
@@ -1647,6 +1658,33 @@ function OrderTicketInteractiveContent() {
       return;
     }
 
+    const bounceGuard = typeof marketOrderBounceGuardRef !== 'undefined' ? marketOrderBounceGuardRef.current : null;
+    const bounceKey = `${marketActionProvenance.cacheNamespace}:${normalizeSymbol(symbol)}:${requestedSide}:${submittedVolume}`;
+    let acquiredBounceKey: string | null = null;
+    let skipSubmitCooldown = false;
+    if (bounceGuard && !overrideOptions?.overridePrice) {
+      if (bounceGuard.namespace !== marketActionProvenance.cacheNamespace) {
+        bounceGuard.namespace = marketActionProvenance.cacheNamespace;
+        bounceGuard.inFlightKeys.clear();
+        bounceGuard.recentTapAtMs.clear();
+      }
+      const nowMs = Date.now();
+      const lastTapMs = bounceGuard.recentTapAtMs.get(bounceKey) ?? 0;
+      if (bounceGuard.inFlightKeys.has(bounceKey) || nowMs - lastTapMs < 250) {
+        return;
+      }
+      if (bounceGuard.recentTapAtMs.size > 32) {
+        for (const [k, ts] of bounceGuard.recentTapAtMs) {
+          if (nowMs - ts >= 250) {
+            bounceGuard.recentTapAtMs.delete(k);
+          }
+        }
+      }
+      bounceGuard.inFlightKeys.add(bounceKey);
+      bounceGuard.recentTapAtMs.set(bounceKey, nowMs);
+      acquiredBounceKey = bounceKey;
+    }
+
     let releaseProtectionSubmissionOnExit = false;
     let submittedReceiptId: number | undefined;
     try {
@@ -1843,6 +1881,7 @@ function OrderTicketInteractiveContent() {
           ? extractRequoteDetails(error)
           : null;
       if (requoteDetails && typeof setRequotePrompt === 'function') {
+        skipSubmitCooldown = true;
         showModal(
           {
             visible: true,
@@ -1882,6 +1921,12 @@ function OrderTicketInteractiveContent() {
           ? 'failed' : 'unconfirmed',
       );
     } finally {
+      if (bounceGuard && acquiredBounceKey) {
+        bounceGuard.inFlightKeys.delete(acquiredBounceKey);
+        if (skipSubmitCooldown) {
+          bounceGuard.recentTapAtMs.delete(acquiredBounceKey);
+        }
+      }
       const unsettledReceipt = submittedReceiptId === undefined ? undefined
         : orderTicketReceiptController.getSnapshot().find(event => event.queueId === submittedReceiptId);
       if (unsettledReceipt?.status === 'pending') {

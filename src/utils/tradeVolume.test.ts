@@ -83,11 +83,15 @@ test('isValidTradeVolume tolerates floating-point step math', () => {
   assert.equal(isValidTradeVolume(0.29, BOUNDS), true);
 });
 
-// Verify live numeric keypad sanitization normalizes locale commas without creating 10x lot typos.
-test('sanitizeTradeVolumeDraft normalizes decimal commas and collapses duplicate dots', () => {
+// Verify live numeric keypad sanitization normalizes decimal commas, supports grouped thousands, and truncates past a second separator.
+test('sanitizeTradeVolumeDraft normalizes decimal commas, grouped thousands, and duplicate separators', () => {
   assert.equal(sanitizeTradeVolumeDraft('0,5'), '0.5');
   assert.equal(sanitizeTradeVolumeDraft('1,25'), '1.25');
-  assert.equal(sanitizeTradeVolumeDraft('0,5.2'), '0.52');
+  assert.equal(sanitizeTradeVolumeDraft('1,234.56'), '1234.56');
+  assert.equal(sanitizeTradeVolumeDraft('1.234,56'), '1234.56');
+  assert.equal(sanitizeTradeVolumeDraft('0,5.2'), '0.5');
+  assert.equal(sanitizeTradeVolumeDraft('0,5,3'), '0.5');
+  assert.equal(sanitizeTradeVolumeDraft('1.2.3'), '1.2');
   assert.equal(sanitizeTradeVolumeDraft('0.30'), '0.30');
   assert.equal(sanitizeTradeVolumeDraft('abc1.50xyz'), '1.50');
   assert.equal(sanitizeTradeVolumeDraft('.'), '.');

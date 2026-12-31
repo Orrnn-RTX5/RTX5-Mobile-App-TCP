@@ -2181,7 +2181,8 @@ class BrokerRealtimeService {
           rowCommission !== undefined && rowCommission !== 0
             ? rowCommission
             : existingEntryCommission;
-        const resolvedFee = readNum(row.fee) ?? 0;
+        const rawFee = readNum(row.fee) ?? 0;
+        const resolvedFee = rawFee > 0 ? -rawFee : rawFee;
         const closeTimeSeconds = readNum(row.time_close) ?? readNum(row.time);
         // Entry commission was already debited from settled balance at open; add only
         // gross profit + swap + exit-leg commission + fee to settled balance on close.
@@ -2335,7 +2336,8 @@ class BrokerRealtimeService {
         rowCommission !== undefined && rowCommission !== 0
           ? rowCommission
           : existingEntryCommission;
-      const resolvedFee = readNum(row.fee) ?? 0;
+      const rawFee = readNum(row.fee) ?? 0;
+      const resolvedFee = rawFee > 0 ? -rawFee : rawFee;
       const closeTimeSeconds = readNum(row.time_close) ?? readNum(row.time);
       const grossProfit =
         rowProfit !== undefined

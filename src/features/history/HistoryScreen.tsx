@@ -1374,8 +1374,8 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   );
 
   const depositFromDeals = useMemo(
-    () => (accountLogin !== undefined ? calculateDepositFromBalanceOperations(rawDeals) : null),
-    [accountLogin, rawDeals],
+    () => (accountLogin !== undefined ? calculateDepositFromBalanceOperations(dealHistory) : null),
+    [accountLogin, dealHistory],
   );
 
   const { closedCommission, totalClosedPnl } = closedMoneyTotals;

@@ -157,6 +157,21 @@ function pickText(source: JsonRecord, keys: string[]): string {
 // Per-object verdict cache so mapping rows and computing money totals classify each deal once.
 const dealBalanceOperationCache = new WeakMap<object, DealBalanceOperation | null>();
 
+/**
+ * Normalizes a deal/position broker `fee` into an MT5 signed debit (`<= 0`).
+ *
+ * Gateway `/account/deals`, `/deals/{login}`, and `OverlayRecentDeals` send raw
+ * storage-sign positive `+fee` debits (`fee_mt5_sign_p09s2_test.go`), whereas
+ * other payloads may already carry MT5 negative display sign (`-fee`). Coercing
+ * positive fees to negative guarantees fees always subtract from realized P&L.
+ */
+export function normalizeDealFeeDebit(fee: number): number {
+  if (!Number.isFinite(fee) || fee === 0) {
+    return 0;
+  }
+  return fee > 0 ? -fee : fee;
+}
+
 // Reads net P/L, swap and commission for one closed trade.
 function resolveClosedPositionMoney(position: ClosedPosition): {
   netProfit: number;
@@ -180,7 +195,7 @@ function resolveClosedPositionMoney(position: ClosedPosition): {
   const profit = pickFiniteNumber(source, PROFIT_KEYS) ?? 0;
   const swap = pickFiniteNumber(source, SWAP_KEYS) ?? 0;
   const commission = pickFiniteNumber(source, COMMISSION_KEYS) ?? 0;
-  const fee = pickFiniteNumber(source, FEE_KEYS) ?? 0;
+  const fee = normalizeDealFeeDebit(pickFiniteNumber(source, FEE_KEYS) ?? 0);
 
   // Closed-trade net P/L is the broker profit plus all settled charges.
   // Swap, commission, and fee are real account costs, so include each once.
@@ -222,7 +237,7 @@ export function resolveClosedPositionDisplayProfit(position: ClosedPosition): nu
   const netProfit = pickFiniteNumber(source, NET_PROFIT_KEYS);
   if (netProfit !== undefined) {
     const commission = pickFiniteNumber(source, COMMISSION_KEYS) ?? 0;
-    const fee = pickFiniteNumber(source, FEE_KEYS) ?? 0;
+    const fee = normalizeDealFeeDebit(pickFiniteNumber(source, FEE_KEYS) ?? 0);
     return netProfit - commission - fee;
   }
 
@@ -537,7 +552,7 @@ export function calculateHistoryFinancialSummary(
       const dealProfit = readBackendNumber(deal.profit) ?? 0;
       const dealCommission = readBackendNumber(deal.commission) ?? 0;
       const dealSwap = readBackendNumber(deal.swap ?? deal.storage) ?? 0;
-      const dealFee = readBackendNumber(deal.fee) ?? 0;
+      const dealFee = normalizeDealFeeDebit(readBackendNumber(deal.fee) ?? 0);
 
       grossProfit += dealProfit;
       commission += dealCommission;

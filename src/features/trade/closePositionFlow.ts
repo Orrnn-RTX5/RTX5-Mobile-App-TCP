@@ -443,10 +443,12 @@ export function extractConfirmedCloseMetrics(
     response.commission !== 0
       ? response.commission
       : entryCommission;
-  const fee =
+  const rawFee =
     typeof response?.fee === 'number' && Number.isFinite(response.fee)
       ? response.fee
       : 0;
+  // Normalize raw positive gateway fee debits (`+fee`) to negative MT5 display sign (`-fee`).
+  const fee = rawFee > 0 ? -rawFee : rawFee;
   const grossProfit =
     typeof response?.profit === 'number' && Number.isFinite(response.profit)
       ? response.profit

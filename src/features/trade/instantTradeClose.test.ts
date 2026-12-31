@@ -846,4 +846,13 @@ test('closing a profitable trade never turns into a loss in History across expli
   assert.equal(Number(swapClosedPos.profit.toFixed(2)), 5.0);
   assert.equal(Number(resolveClosedPositionDisplayProfit(swapClosedPos).toFixed(2)), 2.0);
   assert.equal(Number(resolveClosedPositionNetProfit(swapClosedPos).toFixed(2)), 2.0);
+
+  // Case 4: Positive gateway `+fee` on close response normalizes to `-fee` so it subtracts from settled balance.
+  const positiveFeeConfirmed = extractConfirmedCloseMetrics(
+    openCommissionPos,
+    { price_close: 2650.035, profit: 3.5, swap: -0.5, commission: 0, fee: 1.5 },
+    2650.035,
+  );
+  assert.equal(positiveFeeConfirmed.fee, -1.5);
+  assert.equal(Number(positiveFeeConfirmed.settledNetPnl?.toFixed(2)), 1.5);
 });

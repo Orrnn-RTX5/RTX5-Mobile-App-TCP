@@ -18,7 +18,9 @@ import { test } from 'node:test';
 import type { Deal } from '../../api/deals';
 import type { ClosedPosition } from '../../api/positions';
 import {
+  calculateHistoryFinancialSummary,
   calculateHistoryMoneySummary,
+  normalizeDealFeeDebit,
   resolveClosedPositionDisplayProfit,
   resolveClosedPositionNetProfit,
   resolveDealBalanceOperation,
@@ -284,7 +286,8 @@ test('resolveDealDisplayProfit keeps closing deal rows consistent with closed-po
   );
 });
 
-// Static wiring check: HistoryScreen row mappers must use display profit (never net profit with commission).
+// Static wiring check: HistoryScreen row mappers must use display profit (never net profit with commission),
+// and depositFromDeals must scan the date-ranged dealHistory (matching ranged totalClosedPnl).
 test('HistoryScreen maps closed position and deal rows using display profit helpers', () => {
   const source = readFileSync(
     resolve(process.cwd(), 'src/features/history/HistoryScreen.tsx'),
@@ -293,4 +296,36 @@ test('HistoryScreen maps closed position and deal rows using display profit help
   assert.match(source, /const displayProfit = resolveClosedPositionDisplayProfit\(position\);/);
   assert.match(source, /const displayProfit = resolveDealDisplayProfit\(d\);/);
   assert.doesNotMatch(source, /const netProfit = resolveClosedPositionNetProfit\(position\);/);
+  assert.match(source, /calculateDepositFromBalanceOperations\(dealHistory\)/);
+  assert.doesNotMatch(source, /calculateDepositFromBalanceOperations\(rawDeals\)/);
+});
+
+// Gateway `/account/deals` and `/deals/{login}` emit raw storage-sign positive `+fee` debits
+// (`fee_mt5_sign_p09s2_test.go`), while some payloads carry MT5 negative `-fee`.
+// Fees must ALWAYS subtract from closed net P&L and never add to profit.
+test('positive gateway deal fees normalize to negative debits across net P&L and financial summaries', () => {
+  assert.equal(normalizeDealFeeDebit(1.5), -1.5);
+  assert.equal(normalizeDealFeeDebit(-0.25), -0.25);
+  assert.equal(normalizeDealFeeDebit(0), 0);
+
+  const posWithPositiveFee = makeClosedPosition({
+    profit: 10,
+    swap: -0.5,
+    commission: -3.0,
+    fee: 1.5,
+  });
+  // 10 - 0.5 - 3.0 - 1.5 = 5.00 (NOT 10 - 0.5 - 3.0 + 1.5 = 8.00!)
+  assert.equal(Number(resolveClosedPositionNetProfit(posWithPositiveFee).toFixed(2)), 5.0);
+  // Display profit remains trade P/L (`profit + swap = 9.50`).
+  assert.equal(Number(resolveClosedPositionDisplayProfit(posWithPositiveFee).toFixed(2)), 9.5);
+
+  const financial = calculateHistoryFinancialSummary([
+    makeDeal({ action: 'deal_buy', entry: 'entry_in', profit: 0, commission: -3.0, fee: 0.5 }),
+    makeDeal({ action: 'deal_sell', entry: 'entry_out', profit: 10, swap: -0.5, commission: -3.0, fee: 1.5 }),
+  ]);
+  assert.equal(Number(financial.grossProfit!.toFixed(2)), 10.0);
+  assert.equal(Number(financial.commission!.toFixed(2)), -6.0);
+  assert.equal(Number(financial.swap!.toFixed(2)), -0.5);
+  assert.equal(Number(financial.fee!.toFixed(2)), -2.0);
+  assert.equal(Number(financial.profit!.toFixed(2)), 1.5);
 });

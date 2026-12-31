@@ -39,6 +39,7 @@
 import type { Deal } from '../../api/deals';
 import type { ClosedPosition } from '../../api/positions';
 import { readBackendNumber } from '../../utils/accountCurrency';
+import { normalizeDealFeeDebit } from './historyMoney';
 
 // Sort helper: puts deals in time order, oldest first. A deal with no time counts as time 0.
 const dealTimeAsc = (a: Deal, b: Deal): number =>
@@ -256,13 +257,21 @@ export function deriveClosedPositionsFromDeals(
         ? deal.price_position
         : (open?.price ?? 0);
 
-    // Include entry_in commission proportionally when the backend records entry commission
-    // on the opening deal (`ram_mt5_engine.go:4294-4297`) instead of duplicating it on close.
+    // Include entry_in commission and fee proportionally when the backend records entry
+    // charges on the opening deal instead of duplicating them on close, and normalize
+    // raw positive gateway deal fees (`+fee`) to MT5 negative debit sign (`-fee`).
     const openCommissionShare =
       open && typeof open.commission === 'number' && Number.isFinite(open.commission) && open.commission !== 0
         ? (open.volume > 0 ? open.commission * Math.min(1, closedVolume / open.volume) : open.commission)
         : 0;
     const combinedCommission = deal.commission + openCommissionShare;
+    const openFeeDebit =
+      open && typeof open.fee === 'number' && Number.isFinite(open.fee) && open.fee !== 0
+        ? normalizeDealFeeDebit(
+            open.volume > 0 ? open.fee * Math.min(1, closedVolume / open.volume) : open.fee,
+          )
+        : 0;
+    const combinedFee = normalizeDealFeeDebit(deal.fee) + openFeeDebit;
 
     // Build the closed-trade row. Open price and open time come from the opening deal; close
     // price, profit, swap, commission and fee come from the closing deal. If there is no opening
@@ -281,7 +290,7 @@ export function deriveClosedPositionsFromDeals(
       profit: deal.profit,
       swap: deal.swap,
       commission: combinedCommission,
-      fee: deal.fee,
+      fee: combinedFee,
 
       // An empty or space-only comment is stored as "no comment".
       comment: deal.comment?.trim() || undefined,
@@ -822,7 +831,7 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
       profitSum += readBackendNumber(entry.profit) ?? 0;
       commissionSum += readBackendNumber(entry.commission) ?? 0;
       swapSum += readBackendNumber(entry.swap ?? entry.storage) ?? 0;
-      feeSum += readBackendNumber(entry.fee) ?? 0;
+      feeSum += normalizeDealFeeDebit(readBackendNumber(entry.fee) ?? 0);
     }
 
     // Add up every closing deal in the same way, for the average close price.
@@ -848,7 +857,7 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
       profitSum += readBackendNumber(exit.profit) ?? 0;
       commissionSum += readBackendNumber(exit.commission) ?? 0;
       swapSum += readBackendNumber(exit.swap ?? exit.storage) ?? 0;
-      feeSum += readBackendNumber(exit.fee) ?? 0;
+      feeSum += normalizeDealFeeDebit(readBackendNumber(exit.fee) ?? 0);
     }
 
     // Average prices, weighted by size. 0 means "unknown".

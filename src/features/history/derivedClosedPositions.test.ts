@@ -17,6 +17,7 @@ import { test } from 'node:test';
 import type { Deal } from '../../api/deals';
 import type { ClosedPosition } from '../../api/positions';
 import {
+  collapseDealHistory,
   deriveClosedPositionsFromDeals,
   mergeClosedPositionSources,
 } from './derivedClosedPositions';
@@ -286,4 +287,21 @@ test('two same-size closes in the same second are not collapsed when history has
 
   const merged = mergeClosedPositionSources([historyRecord({})], derived);
   assert.equal(merged.length, 2);
+});
+
+// Gateway `/account/deals` & `/deals/{login}` emit raw storage-sign positive `+fee` debits.
+// Both deriveClosedPositionsFromDeals and collapseDealHistory normalize `+fee` to negative debits.
+test('deriveClosedPositionsFromDeals and collapseDealHistory normalize positive gateway fees to negative debits', () => {
+  const deals: Deal[] = [
+    makeDeal({ ticket: 901, position_ticket: 900, action: 'deal_buy', entry: 'entry_in', price: 100, commission: -3.0, fee: 0.5, time: 1_700_000_000 }),
+    makeDeal({ ticket: 902, position_ticket: 900, action: 'deal_sell', entry: 'entry_out', price: 105, profit: 10, swap: -0.5, commission: -3.0, fee: 1.5, time: 1_700_000_500 }),
+  ];
+
+  const [derived] = deriveClosedPositionsFromDeals(deals);
+  assert.equal(Number(((derived as unknown as { fee?: number }).fee ?? 0).toFixed(2)), -2.0);
+  assert.equal(Number((derived.commission ?? 0).toFixed(2)), -6.0);
+
+  const [collapsed] = collapseDealHistory(deals);
+  assert.equal(Number(collapsed.fee.toFixed(2)), -2.0);
+  assert.equal(Number(collapsed.netProfit.toFixed(2)), 1.5); // 10 - 0.5 - 6.0 - 2.0
 });

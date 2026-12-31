@@ -140,7 +140,8 @@ function resolveClosedPositionNetProfit(position: ClosedPositionRecord): number 
   const profit = pickFiniteNumber(position, ['profit', 'pnl', 'pl', 'close_profit', 'closed_profit']) ?? 0;
   const swap = pickFiniteNumber(position, ['swap', 'swaps']) ?? 0;
   const commission = pickFiniteNumber(position, ['commission', 'commissions']) ?? 0;
-  const fee = pickFiniteNumber(position, ['fee', 'fees']) ?? 0;
+  const rawFee = pickFiniteNumber(position, ['fee', 'fees']) ?? 0;
+  const fee = rawFee > 0 ? -rawFee : rawFee;
 
   return profit + swap + commission + fee;
 }

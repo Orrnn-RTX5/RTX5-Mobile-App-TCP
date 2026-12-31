@@ -432,6 +432,7 @@ test('HistoryScreen prevents Frame-0 empty flash, blur row eviction, theme misma
   assert.doesNotMatch(source, /useActiveOrDeferredThemeMode/);
   assert.match(source, /const isDark = T === GDark;/);
   assert.match(source, /const DARK_HISTORY_SCREEN_STYLE = \{ backgroundColor: '#121212' \} as const;/);
+  assert.match(source, /const LIGHT_HISTORY_SCREEN_STYLE = \{ backgroundColor: '#FFFFFF' \} as const;/);
 
   // 2. Frame-0 pending state shows skeleton instead of flashing "No history records" -> skeleton,
   //    while gating ActivityIndicator animation on `isScreenFocused` so hidden tabs do zero GPU work.

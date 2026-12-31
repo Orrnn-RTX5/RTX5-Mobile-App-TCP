@@ -10371,6 +10371,8 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           _overlayLiveAskPriceLine = null;
           _overlayLiveAskColor = null;
           _overlayLiveAskPrice = null;
+          _overlayLiveAskNativeLineHidden = false;
+          _lastAppliedOverlayNativeSignature = '';
         }
         discardTradeLineMagnifier();
         if (_overlayLabelLayer && _overlayLabelLayer.parentNode) {
@@ -11119,6 +11121,8 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           _overlayLiveAskPriceLine = null;
           _overlayLiveAskColor = null;
           _overlayLiveAskPrice = null;
+          _overlayLiveAskNativeLineHidden = false;
+          _lastAppliedOverlayNativeSignature = '';
           // Lightweight Charts keeps the marker primitive attached across a
           // same-series setData. Retain its handle so the next changed/empty
           // payload can update or detach it instead of leaving ghost arrows.
@@ -12276,6 +12280,8 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           _overlayLiveAskPriceLine = null;
           _overlayLiveAskColor = null;
           _overlayLiveAskPrice = null;
+          _overlayLiveAskNativeLineHidden = false;
+          _lastAppliedOverlayNativeSignature = '';
           // Do not drop the live marker handle here: setData preserves the
           // primitive and dropping only our reference would make it impossible
           // to detach before attaching the next history payload.
@@ -12361,6 +12367,9 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         lastLiveTickWallClockMs = 0;
         frozenCandleCountdownRemainingSeconds = null;
         marketPriceLinesVisible = false;
+        activeHorizontalScrollGesture = false;
+        horizontalScrollMotionActive = false;
+        verticalPricePanGestureActive = false;
         pendingHorizontalOverlayApply = false;
         pendingVerticalOverlayApply = false;
         verticalGestureDomWorkPending = false;
@@ -12406,6 +12415,9 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           try { volumeSeries.setData([]); } catch (_volTfClearErr) {}
         }
         frozenCandleCountdownRemainingSeconds = null;
+        activeHorizontalScrollGesture = false;
+        horizontalScrollMotionActive = false;
+        verticalPricePanGestureActive = false;
         pendingHorizontalOverlayApply = false;
         pendingVerticalOverlayApply = false;
         verticalGestureDomWorkPending = false;
@@ -12778,12 +12790,32 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           if (typeof pending.liveAsk === 'number' && isFinite(pending.liveAsk) && pending.liveAsk > 0) {
             lastAskPrice = pending.liveAsk;
             if (_overlayLiveAskPriceLine) {
-              _overlayLiveAskPrice = pending.liveAsk;
-              try {
-                _overlayLiveAskPriceLine.applyOptions({ price: pending.liveAsk });
-                askLineUpdated = true;
-              } catch (_askPriceLineErr) {}
+              if (pending.hasShowAskPriceLineFlag === true && pending.showAskPriceLine === false) {
+                if (typeof removeOverlayLiveAskPriceLine === 'function') {
+                  removeOverlayLiveAskPriceLine();
+                  askLineUpdated = true;
+                }
+              } else {
+                _overlayLiveAskPrice = pending.liveAsk;
+                try {
+                  _overlayLiveAskPriceLine.applyOptions({ price: pending.liveAsk });
+                  askLineUpdated = true;
+                } catch (_askPriceLineErr) {}
+              }
+            } else if (
+              pending.showAskPriceLine === true &&
+              typeof ensureOverlayLiveAskPriceLine === 'function'
+            ) {
+              askLineUpdated = ensureOverlayLiveAskPriceLine(pending.liveAsk, pending.askLineColor) === true;
             }
+          } else if (
+            pending.hasShowAskPriceLineFlag === true &&
+            pending.showAskPriceLine === false &&
+            _overlayLiveAskPriceLine &&
+            typeof removeOverlayLiveAskPriceLine === 'function'
+          ) {
+            removeOverlayLiveAskPriceLine();
+            askLineUpdated = true;
           }
           var applied = false;
           var tickApplyError = null;
@@ -12884,6 +12916,9 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           livePrice: acceptedCandlePrice,
           liveAsk: incomingLiveAsk,
           showLivePriceLine: update.showLivePriceLine === true,
+          hasShowAskPriceLineFlag: typeof update.showAskPriceLine === 'boolean',
+          showAskPriceLine: update.showAskPriceLine === true,
+          askLineColor: typeof update.askLineColor === 'string' && update.askLineColor ? update.askLineColor : null,
           syncLivePriceLine: true,
           dataContextSig: updateDataContextSig,
           revision: revision,
@@ -13402,7 +13437,11 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
           marketLiveColor = liveColor;
           lastLivePrice = normalizedPrice;
           lastBidPrice = normalizedPrice;
-          if (normalizedPrice === null) {
+          if (
+            normalizedPrice === null &&
+            !_overlayLiveAskPriceLine &&
+            !(typeof resolveActiveOverlayAskLineSpec === 'function' && resolveActiveOverlayAskLineSpec())
+          ) {
             lastAskPrice = null;
           }
           marketPriceLinesVisible = lastLivePrice !== null;
@@ -13855,6 +13894,114 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         try {
           _overlayLiveAskPriceLine.applyOptions({ lineVisible: !nextHidden });
         } catch (_askVisErr) {}
+      }
+
+      function ensureOverlayLiveAskPriceLine(askPrice, askColor) {
+        if (!series || typeof askPrice !== 'number' || !isFinite(askPrice) || askPrice <= 0) {
+          return false;
+        }
+        var resolvedColor =
+          (typeof askColor === 'string' && askColor) ||
+          _overlayLiveAskColor ||
+          (typeof barDownColor === 'string' && barDownColor) ||
+          '#EF5350';
+        if (_overlayLiveAskPriceLine) {
+          var colorChanged = _overlayLiveAskColor !== resolvedColor;
+          _overlayLiveAskPrice = askPrice;
+          _overlayLiveAskColor = resolvedColor;
+          try {
+            if (colorChanged) {
+              _overlayLiveAskPriceLine.applyOptions({ price: askPrice, color: resolvedColor });
+            } else {
+              _overlayLiveAskPriceLine.applyOptions({ price: askPrice });
+            }
+          } catch (_ensureAskMoveErr) {
+            return false;
+          }
+          var suppressedExisting =
+            typeof isMarketAskLineAtMaxMinimization === 'function' &&
+            isMarketAskLineAtMaxMinimization();
+          syncOverlayLiveAskNativeLineVisibility(suppressedExisting);
+          return true;
+        }
+        try {
+          var createdAskLine = series.createPriceLine({
+            price: askPrice,
+            color: resolvedColor,
+            lineWidth: 1,
+            lineStyle: typeof LightweightCharts !== 'undefined' && LightweightCharts.LineStyle
+              ? LightweightCharts.LineStyle.Solid
+              : 0,
+            lineVisible: true,
+            axisLabelVisible: false,
+            title: '',
+          });
+          _positionLinesArr.push(createdAskLine);
+          _overlayLiveAskPriceLine = createdAskLine;
+          _overlayLiveAskColor = resolvedColor;
+          _overlayLiveAskPrice = askPrice;
+          _overlayLiveAskNativeLineHidden = false;
+          if (_overlayPayload && Array.isArray(_overlayPayload.priceLines)) {
+            var foundOverlayAsk = false;
+            for (var oIdx = 0; oIdx < _overlayPayload.priceLines.length; oIdx += 1) {
+              var oLine = _overlayPayload.priceLines[oIdx];
+              if (oLine && oLine.id === 'live-ask') {
+                oLine.price = askPrice;
+                oLine.color = resolvedColor;
+                foundOverlayAsk = true;
+                break;
+              }
+            }
+            if (!foundOverlayAsk) {
+              _overlayPayload.priceLines.push({
+                id: 'live-ask',
+                price: askPrice,
+                color: resolvedColor,
+                lineWidth: 1,
+                lineStyle: 0,
+                axisLabelVisible: false,
+                title: '',
+              });
+              _lastAppliedOverlayNativeSignature = '';
+            }
+          }
+          if (
+            typeof isMarketAskLineAtMaxMinimization === 'function' &&
+            isMarketAskLineAtMaxMinimization()
+          ) {
+            syncOverlayLiveAskNativeLineVisibility(true);
+          }
+          return true;
+        } catch (_ensureAskCreateErr) {
+          return false;
+        }
+      }
+
+      function removeOverlayLiveAskPriceLine() {
+        if (!_overlayLiveAskPriceLine) {
+          return false;
+        }
+        var handleToRemove = _overlayLiveAskPriceLine;
+        _overlayLiveAskPriceLine = null;
+        _overlayLiveAskColor = null;
+        _overlayLiveAskPrice = null;
+        _overlayLiveAskNativeLineHidden = false;
+        if (series) {
+          try { series.removePriceLine(handleToRemove); } catch (_rmAskErr) {}
+        }
+        if (Array.isArray(_positionLinesArr)) {
+          var handleIdx = _positionLinesArr.indexOf(handleToRemove);
+          if (handleIdx !== -1) {
+            _positionLinesArr.splice(handleIdx, 1);
+          }
+        }
+        if (_overlayPayload && Array.isArray(_overlayPayload.priceLines)) {
+          _overlayPayload.priceLines = _overlayPayload.priceLines.filter(function(ln) {
+            return !ln || ln.id !== 'live-ask';
+          });
+        }
+        _lastAppliedOverlayNativeSignature = '';
+        return true;
       }
 
       function resolveMarketAskBadgeTop(askY, bidY, hasVisibleBid, bidPriceRowHeight, bidBadgeHeight) {
@@ -20156,10 +20303,11 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
               pendingVerticalOverlayApply = true;
               deferVerticalGestureDomWork();
             }
-            // If updateChartData/recoverChartSurface cleared native price lines mid-gesture,
-            // recreate ONLY the single lightweight native Ask line immediately so Ask never
-            // flashes or vanishes while dragging the price scale or scrolling.
-            if (!_overlayLiveAskPriceLine && _positionLinesArr.length === 0 && Array.isArray(payload.priceLines)) {
+            // If updateChartData/recoverChartSurface cleared native price lines mid-gesture
+            // (or live-ask was newly added while other lines exist), recreate ONLY the single
+            // lightweight native Ask line immediately so Ask never flashes or vanishes while
+            // dragging the price scale or scrolling.
+            if (!_overlayLiveAskPriceLine && Array.isArray(payload.priceLines)) {
               for (var deferAskIdx = 0; deferAskIdx < payload.priceLines.length; deferAskIdx += 1) {
                 var deferAskLn = payload.priceLines[deferAskIdx];
                 if (!deferAskLn || deferAskLn.id !== 'live-ask' || !shouldCreateOverlayNativePriceLine(deferAskLn)) {
@@ -20212,14 +20360,36 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
                   _overlayMarkers.getSeries() === series
                 )
               );
+          var payloadHasLiveAsk = false;
+          var sigCheckLines = Array.isArray(payload.priceLines) ? payload.priceLines : [];
+          for (var sigAskIdx = 0; sigAskIdx < sigCheckLines.length; sigAskIdx += 1) {
+            if (sigCheckLines[sigAskIdx] && sigCheckLines[sigAskIdx].id === 'live-ask') {
+              payloadHasLiveAsk = true;
+              break;
+            }
+          }
+          var liveAskHandleMatches = payloadHasLiveAsk
+            ? Boolean(_overlayLiveAskPriceLine)
+            : !_overlayLiveAskPriceLine;
           var nativeGeometryUnchanged =
             nextNativeSignature === _lastAppliedOverlayNativeSignature &&
             _positionLinesArr.length === countOverlayNativePriceLines(payload.priceLines) &&
+            liveAskHandleMatches &&
             markersAttachedToCurrentSeries;
 
           if (nativeGeometryUnchanged) {
             // Tick P/L label & canvas-arrow refresh only -- avoid tearing down
             // native series price lines or markers on every newly opened trade.
+            if (
+              _overlayLiveAskPriceLine &&
+              typeof lastAskPrice === 'number' &&
+              isFinite(lastAskPrice) &&
+              lastAskPrice > 0 &&
+              _overlayLiveAskPrice !== lastAskPrice
+            ) {
+              _overlayLiveAskPrice = lastAskPrice;
+              try { _overlayLiveAskPriceLine.applyOptions({ price: lastAskPrice }); } catch (_noopAskSyncErr) {}
+            }
             _appliedOverlayPayload = payload;
             requestTradeHistoryCanvasRedraw();
             refreshOverlayDomLabels(_appliedOverlayPayload);
@@ -20344,19 +20514,42 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
         }
         nextOverlayPayload = preserveActiveTradeLineDragPayload(nextOverlayPayload);
         _overlayPayload = nextOverlayPayload;
+        var ensureDeferredLiveAskLine = function() {
+          if (
+            _overlayLiveAskPriceLine ||
+            !Array.isArray(nextOverlayPayload.priceLines) ||
+            typeof ensureOverlayLiveAskPriceLine !== 'function'
+          ) {
+            return;
+          }
+          for (var deferredAskIdx = 0; deferredAskIdx < nextOverlayPayload.priceLines.length; deferredAskIdx += 1) {
+            var deferredAskLn = nextOverlayPayload.priceLines[deferredAskIdx];
+            if (deferredAskLn && deferredAskLn.id === 'live-ask') {
+              var deferredAskPrice =
+                typeof lastAskPrice === 'number' && isFinite(lastAskPrice) && lastAskPrice > 0
+                  ? lastAskPrice
+                  : deferredAskLn.price;
+              ensureOverlayLiveAskPriceLine(deferredAskPrice, deferredAskLn.color);
+              break;
+            }
+          }
+        };
         if (isHorizontalScrollMotionActive()) {
           pendingHorizontalOverlayApply = true;
+          ensureDeferredLiveAskLine();
           deferHorizontalGestureDomWork();
           requestTradeHistoryCanvasRedraw();
           return;
         }
         if (verticalPricePanGestureActive) {
           pendingVerticalOverlayApply = true;
+          ensureDeferredLiveAskLine();
           deferVerticalGestureDomWork();
           requestTradeHistoryCanvasRedraw();
           return;
         }
         if (activeTradeLineDrag) {
+          ensureDeferredLiveAskLine();
           scheduleTradeLineDragDomRefresh();
           return;
         }
@@ -20801,11 +20994,23 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             deferVerticalGestureDomWork();
             return;
           }
-          // Prefer DOM text update only when geometry already matches.
+          // Prefer DOM text update only when geometry already matches (including live-ask handle).
           var nextNativeSignature = buildOverlayNativeLineSignature(nextPayload);
+          var labelPayloadHasLiveAsk = false;
+          var labelPayloadLines = Array.isArray(nextPayload.priceLines) ? nextPayload.priceLines : [];
+          for (var lblAskIdx = 0; lblAskIdx < labelPayloadLines.length; lblAskIdx += 1) {
+            if (labelPayloadLines[lblAskIdx] && labelPayloadLines[lblAskIdx].id === 'live-ask') {
+              labelPayloadHasLiveAsk = true;
+              break;
+            }
+          }
+          var labelLiveAskMatches = labelPayloadHasLiveAsk
+            ? Boolean(_overlayLiveAskPriceLine)
+            : !_overlayLiveAskPriceLine;
           if (
             nextNativeSignature === _lastAppliedOverlayNativeSignature &&
-            _positionLinesArr.length === countOverlayNativePriceLines(nextPayload.priceLines)
+            _positionLinesArr.length === countOverlayNativePriceLines(nextPayload.priceLines) &&
+            labelLiveAskMatches
           ) {
             _appliedOverlayPayload = nextPayload;
             refreshOverlayDomLabels(_appliedOverlayPayload);
@@ -20913,9 +21118,23 @@ export function buildChartWebViewHtml(options?: BuildChartWebViewHtmlOptions): s
             _overlayPayload &&
             Array.isArray(_overlayPayload.priceLines)
           ) {
-            // Only resync if the native line count on canvas does not match the payload
+            // Only resync if the native line count on canvas does not match the payload,
+            // live-ask handle presence drifted out of sync with the payload,
             // OR if any orphan DOM open/SL/TP trade node outlived its closed position.
-            if (_positionLinesArr.length !== countOverlayNativePriceLines(_overlayPayload.priceLines)) {
+            var watchdogHasLiveAsk = false;
+            for (var waIdx = 0; waIdx < _overlayPayload.priceLines.length; waIdx += 1) {
+              if (_overlayPayload.priceLines[waIdx] && _overlayPayload.priceLines[waIdx].id === 'live-ask') {
+                watchdogHasLiveAsk = true;
+                break;
+              }
+            }
+            var watchdogAskDrifted = watchdogHasLiveAsk
+              ? !_overlayLiveAskPriceLine
+              : Boolean(_overlayLiveAskPriceLine);
+            if (
+              _positionLinesArr.length !== countOverlayNativePriceLines(_overlayPayload.priceLines) ||
+              watchdogAskDrifted
+            ) {
               applyOverlayPayload(_overlayPayload);
               if (_overlayPayload.priceLines.length > 0) {
                 schedulePriceScaleHealthCheck('overlay_resync', true, 3);

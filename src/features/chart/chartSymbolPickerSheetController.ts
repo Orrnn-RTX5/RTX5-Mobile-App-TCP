@@ -71,6 +71,10 @@ let interactionActive = false;
 // New rows that arrived while the sheet was open; they are used after it closes.
 let deferredConfig: ChartSymbolPickerSheetConfig | null = null;
 
+// Timestamp (Date.now()) when the symbol picker last transitioned from active/visible to closed.
+// Used by the chart tap handler to ignore bleed-through taps while the sheet hides.
+let lastClosedAtMs = 0;
+
 // Saves a new state and tells every listener. When replaceNativeHost is true, the host epoch goes
 // up so the sheet view is rebuilt.
 const publishSnapshot = (
@@ -165,6 +169,10 @@ export function hideChartSymbolPickerSheet() {
 
   interactionActive = false;
 
+  if (wasVisible || wasActive) {
+    lastClosedAtMs = Date.now();
+  }
+
   // Use rows that arrived while the sheet was open, if there are any; otherwise keep the current
   // ones.
   // Adopt symbol-list changes deferred during the interaction only after
@@ -191,12 +199,20 @@ export function isChartSymbolPickerSheetActive() {
 }
 
 /**
+ * Timestamp (ms since epoch) when the symbol sheet was last closed, or 0 if never closed.
+ */
+export function getChartSymbolPickerLastClosedAtMs() {
+  return lastClosedAtMs;
+}
+
+/**
  * Clears everything when the sheet view is removed from the app.
  */
 export function disposeChartSymbolPickerSheet() {
   // The top-level host calls this only on a real unmount.
   interactionActive = false;
   deferredConfig = null;
+  lastClosedAtMs = 0;
 
   // Only tell listeners if there was something to clear.
   if (snapshot.config !== null || snapshot.visible) {
@@ -210,6 +226,7 @@ export function disposeChartSymbolPickerSheet() {
 export function resetChartSymbolPickerSheetControllerForTests() {
   interactionActive = false;
   deferredConfig = null;
+  lastClosedAtMs = 0;
   snapshot = Object.freeze({
     config: null,
     hostEpoch: 0,

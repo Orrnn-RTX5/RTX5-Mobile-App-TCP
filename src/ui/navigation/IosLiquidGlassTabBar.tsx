@@ -149,22 +149,22 @@ function resolveGlassPalette(isDark: boolean) {
     return {
       blurTint: 'systemThinMaterialDark' as const,
       blurIntensity: 48,
-      bodyGradient: ['rgba(255, 255, 255, 0.03)', 'rgba(14, 17, 23, 0.16)'] as const,
+      bodyGradient: ['rgba(255, 255, 255, 0.03)', 'rgba(18, 18, 18, 0.22)'] as const,
       outerBorderColor: 'rgba(255, 255, 255, 0.16)',
       activePillBg: 'rgba(255, 255, 255, 0.16)',
       lensEdgeBorder: 'rgba(255, 255, 255, 0.34)',
-      reducedTransparencyBg: 'rgba(22, 24, 29, 0.94)',
+      reducedTransparencyBg: 'rgba(18, 18, 18, 0.94)',
     };
   }
 
   return {
     blurTint: 'systemThinMaterialLight' as const,
     blurIntensity: 56,
-    bodyGradient: ['rgba(255, 255, 255, 0.24)', 'rgba(248, 250, 252, 0.18)'] as const,
+    bodyGradient: ['rgba(255, 255, 255, 0.24)', 'rgba(255, 255, 255, 0.18)'] as const,
     outerBorderColor: 'rgba(15, 23, 42, 0.08)',
     activePillBg: 'rgba(15, 23, 42, 0.065)',
     lensEdgeBorder: 'rgba(15, 23, 42, 0.14)',
-    reducedTransparencyBg: 'rgba(248, 250, 252, 0.96)',
+    reducedTransparencyBg: 'rgba(255, 255, 255, 0.96)',
   };
 }
 

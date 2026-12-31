@@ -24,7 +24,7 @@ import { Platform, StyleSheet } from 'react-native';
 import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS, TYPE, spacing } from '../../../ui/theme/index';
 import { GDark, GLight, type ThemeColors } from '../../../ui/theme/glass';
 
-// Institutional dark-mode surface tokens matching the Settings & History screens.
+// Institutional dark-mode palette tokens matching Settings, Quotes, History, and Chart.
 const SETTINGS_DARK_BACKGROUND = '#121212';
 const SETTINGS_DARK_CARD_BACKGROUND = '#1E1E1E';
 
@@ -41,7 +41,7 @@ const TRADE_SUMMARY_OVERSCROLL_BLEED = 96;
 
 // Builds the full set of visual styles for the Trade tab using the active theme colors.
 function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
-  const screenBg = isDark ? SETTINGS_DARK_BACKGROUND : T.bg;
+  const screenBg = isDark ? SETTINGS_DARK_BACKGROUND : '#FFFFFF';
   const cardBg = isDark ? SETTINGS_DARK_CARD_BACKGROUND : T.glass2;
 
   return StyleSheet.create({

@@ -3,6 +3,10 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import {
+  isPointInsideChartSymbolHeaderArea,
+  shouldSuppressChartTapMenu,
+} from '../../src/features/chart/chartTradeInteractionUtils';
 
 const readSource = (relativePath: string) =>
   readFileSync(resolve(process.cwd(), relativePath), 'utf8');
@@ -215,4 +219,102 @@ test('chart symbol dropdown tap target is strictly bounded to the symbol row (no
   const auxOhlcPos = auxHeaderSource.indexOf('testID={`${testID}-ohlc`}');
   assert.ok(auxPressStart > 0 && auxPressEnd > auxPressStart && auxOhlcPos > auxPressEnd);
   assert.match(auxHeaderSource, /pointerEvents="none"\s+style=\{\[styles\.ohlcRow/);
+});
+
+test('tapping inside the symbol area or picking from the symbol dropdown never triggers the chart radial menu', () => {
+  // 1. Pure geometry check for default top-left symbol header (left: 8, top: 16, size: 248x62, pad: 10).
+  const headerRect = {
+    baseLeft: 8,
+    baseTop: 16,
+    offsetX: 0,
+    offsetY: 0,
+    width: 248,
+    height: 62,
+    padding: 10,
+  };
+
+  // Direct taps on symbol dropdown row, subtitle, OHLC row, and small touch cushion are excluded.
+  assert.equal(isPointInsideChartSymbolHeaderArea({ x: 42, y: 28, ...headerRect }), true);
+  assert.equal(isPointInsideChartSymbolHeaderArea({ x: 96, y: 46, ...headerRect }), true);
+  assert.equal(isPointInsideChartSymbolHeaderArea({ x: 210, y: 68, ...headerRect }), true);
+  assert.equal(isPointInsideChartSymbolHeaderArea({ x: 2, y: 10, ...headerRect }), true);
+
+  // Single taps anywhere outside the symbol area on the chart still open the radial menu.
+  assert.equal(isPointInsideChartSymbolHeaderArea({ x: 180, y: 160, ...headerRect }), false);
+  assert.equal(isPointInsideChartSymbolHeaderArea({ x: 300, y: 40, ...headerRect }), false);
+  assert.equal(isPointInsideChartSymbolHeaderArea({ x: 40, y: 110, ...headerRect }), false);
+
+  // Movable symbol header offset shifts the excluded area accurately.
+  assert.equal(
+    isPointInsideChartSymbolHeaderArea({ x: 140, y: 200, ...headerRect, offsetX: 80, offsetY: 160 }),
+    true,
+  );
+  assert.equal(
+    isPointInsideChartSymbolHeaderArea({ x: 42, y: 28, ...headerRect, offsetX: 80, offsetY: 160 }),
+    false,
+  );
+
+  // Unmeasured zero-size header never blocks chart taps.
+  assert.equal(
+    isPointInsideChartSymbolHeaderArea({ x: 42, y: 28, ...headerRect, width: 0, height: 0 }),
+    false,
+  );
+
+  // 2. shouldSuppressChartTapMenu blocks radial menu while symbol picker is active or cooling down.
+  assert.equal(
+    shouldSuppressChartTapMenu({
+      activeTool: 'none',
+      footerLotEditorFocused: false,
+      footerLotEditorOpening: false,
+      footerLotPickerOpen: false,
+      symbolPickerOpen: true,
+      suppressUntil: 0,
+      now: 1000,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldSuppressChartTapMenu({
+      activeTool: 'none',
+      footerLotEditorFocused: false,
+      footerLotEditorOpening: false,
+      footerLotPickerOpen: false,
+      symbolPickerOpen: false,
+      suppressUntil: 1500,
+      now: 1200,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldSuppressChartTapMenu({
+      activeTool: 'none',
+      footerLotEditorFocused: false,
+      footerLotEditorOpening: false,
+      footerLotPickerOpen: false,
+      symbolPickerOpen: false,
+      suppressUntil: 1500,
+      now: 1600,
+    }),
+    false,
+  );
+
+  // 3. ChartScreen.native.tsx and AuxiliaryChartPane.tsx wire both the symbol picker suppression
+  //    and symbol header bounding-box exclusion on Android & iOS.
+  const nativeSource = readSource('src/features/chart/ChartScreen.native.tsx');
+  const auxPaneSource = readSource('src/features/chart/components/AuxiliaryChartPane.tsx');
+
+  assert.match(nativeSource, /getChartSymbolPickerLastClosedAtMs/);
+  assert.match(nativeSource, /CHART_TAP_MENU_SYMBOL_PICKER_SUPPRESSION_MS/);
+  assert.match(nativeSource, /symbolPickerOpen:\s*isChartSymbolPickerSheetActive\(\)/);
+  assert.match(nativeSource, /isPointInsideChartSymbolHeaderArea\(\{/);
+  assert.match(
+    nativeSource,
+    /const handleSymbolSelect = useCallback\([\s\S]*?CHART_TAP_MENU_SYMBOL_PICKER_SUPPRESSION_MS[\s\S]*?closeChartTapMenu\(\)/,
+  );
+  assert.match(
+    nativeSource,
+    /const openSymbolPickerForActivePane = useCallback\([\s\S]*?CHART_TAP_MENU_SYMBOL_PICKER_SUPPRESSION_MS[\s\S]*?showChartSymbolPickerSheet\(symbolPickerActionSheetConfig\)[\s\S]*?closeChartTapMenu\(\)/,
+  );
+  assert.match(auxPaneSource, /isPointInsideChartSymbolHeaderArea\(\{/);
+  assert.match(auxPaneSource, /onDoubleTap=\{doubleTapAction\}/);
 });

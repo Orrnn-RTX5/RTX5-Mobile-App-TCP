@@ -423,10 +423,10 @@ const hasQuoteSheetPressMovedBeyondThreshold = (
     QUOTE_SHEET_PRESS_CANCEL_MOVE_PX * QUOTE_SHEET_PRESS_CANCEL_MOVE_PX;
 };
 
-// Dark theme colors used only on the Quotes screen (they match the Settings screen).
+// Dark theme colors used only on the Quotes screen (#121212 base canvas, #1E1E1E elevated controls).
 const QUOTES_DARK_BACKGROUND = '#121212';
 const QUOTES_DARK_SURFACE = '#1E1E1E';
-const QUOTES_DARK_SURFACE_RAISED = '#1E1E1E';
+const QUOTES_DARK_SURFACE_RAISED = '#242427';
 const QUOTES_DARK_BORDER = 'rgba(255,255,255,0.10)';
 const QUOTES_DARK_BORDER_SUBTLE = 'rgba(255,255,255,0.08)';
 const QUOTES_DARK_INTERACTIVE_BORDER = 'rgba(255,255,255,0.20)';
@@ -503,14 +503,14 @@ type QuoteSheetOptionOptions = {
 
 // The background colors the screen can slowly rotate through. Each list has one entry today, so
 // the colors never actually change.
-// full quotes screen background color + card background color
-// Dark theme mirrors the Settings screen palette, scoped to Quotes only.
+// Quotes screen uses the institutional #121212 dark canvas (with #1E1E1E elevated controls)
+// and crisp #FFFFFF light canvas while keeping rows plain and borderless.
 const QUOTES_THEME_ROTATION_DARK: QuotesRotationTheme[] = [
   { fullscreenBackground: QUOTES_DARK_BACKGROUND, cardBackground: QUOTES_DARK_SURFACE },
 ];
 
 const QUOTES_THEME_ROTATION_LIGHT: QuotesRotationTheme[] = [
-  { fullscreenBackground: '#F2F4F8', cardBackground: '#FFFFFF' },
+  { fullscreenBackground: '#FFFFFF', cardBackground: '#FFFFFF' },
 ];
 
 // If there were several entries: switch every 5 seconds, with a 0.9 second fade.
@@ -547,12 +547,12 @@ function getQuotesPalette(T: ThemeColors, isDark: boolean): QuotesPalette {
       searchBorder: QUOTES_DARK_INTERACTIVE_BORDER,
       searchPlaceholder: QUOTES_DARK_PLACEHOLDER_TEXT,
       cardBorder: QUOTES_DARK_BORDER,
-      metaBg: QUOTES_DARK_SURFACE_RAISED,
+      metaBg: QUOTES_DARK_SURFACE,
       metaBorder: QUOTES_DARK_BORDER_SUBTLE,
       secondaryText: QUOTES_DARK_MUTED_TEXT,
       eyebrow: QUOTES_DARK_SUBTLE_TEXT,
       emptyBg: QUOTES_DARK_SURFACE,
-      actionBg: QUOTES_DARK_SURFACE_RAISED,
+      actionBg: QUOTES_DARK_SURFACE,
       actionBorder: QUOTES_DARK_INTERACTIVE_BORDER,
     };
   }
@@ -562,7 +562,7 @@ function getQuotesPalette(T: ThemeColors, isDark: boolean): QuotesPalette {
     shellBg: T.glass2,
     shellBorder: T.border,
     shellHighlight: ['rgba(255,255,255,0.90)', 'rgba(255,255,255,0)'],
-    searchBg: '#FFFFFF',
+    searchBg: T.glass1,
     searchBorder: T.border,
     searchPlaceholder: T.textMuted,
     cardBorder: T.border,

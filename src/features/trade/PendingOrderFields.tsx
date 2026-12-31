@@ -359,8 +359,8 @@ const EXPIRATION_OPTIONS: ReadonlyArray<{ key: PendingExpirationOptionKey; label
 ];
 
 // Segmented GTC / Today / Specified / Specified day expiration selector with calendar and optional HH:mm time input.
-export const PendingExpirationPicker = memo(function PendingExpirationPicker({ value, expiry, onChange, disabled = false }: {
-  value: PendingTimeInForce; expiry: number | null; onChange: (value: PendingTimeInForce, expiry: number | null) => void; disabled?: boolean;
+export const PendingExpirationPicker = memo(function PendingExpirationPicker({ value, expiry, onChange, disabled = false, plain = false }: {
+  value: PendingTimeInForce; expiry: number | null; onChange: (value: PendingTimeInForce, expiry: number | null) => void; disabled?: boolean; plain?: boolean;
 }) {
   const T = useTheme() as Record<string, any>;
   const { width: windowWidth, fontScale } = useSafePendingWindowMetrics();
@@ -541,7 +541,11 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
         setCardWidth((current) => (current === nextWidth ? current : nextWidth));
       }
     }}
-    style={[styles.expirationCard, { borderColor, backgroundColor: panelBg }]}
+    style={
+      plain
+        ? [styles.expirationCardPlain, { borderBottomColor: borderColor }]
+        : [styles.expirationCard, { borderColor, backgroundColor: panelBg }]
+    }
   >
     <View style={styles.expirationHeaderRow}>
       <Text
@@ -569,7 +573,13 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
       </Text>
     </View>
 
-    <View style={[styles.expirationSegmentBar, { borderColor, backgroundColor: softBg }]}>
+    <View
+      style={
+        plain
+          ? styles.expirationSegmentBarPlain
+          : [styles.expirationSegmentBar, { borderColor, backgroundColor: softBg }]
+      }
+    >
       {EXPIRATION_OPTIONS.map(option => {
         const active = activeKey === option.key;
 
@@ -583,11 +593,12 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
           accessibilityState={{ selected: active, disabled }}
           style={[
             styles.expirationSegmentBtn,
+            plain && styles.expirationSegmentBtnPlain,
             {
               flex: option.flex,
-              borderWidth: active ? 1 : 0,
-              borderColor: active ? 'rgba(59, 130, 246, 0.55)' : 'transparent',
-              backgroundColor: active ? 'rgba(59, 130, 246, 0.18)' : 'transparent',
+              borderWidth: !plain && active ? 1 : 0,
+              borderColor: !plain && active ? 'rgba(59, 130, 246, 0.55)' : 'transparent',
+              backgroundColor: active ? 'rgba(59, 130, 246, 0.16)' : 'transparent',
               opacity: disabled ? 0.5 : 1,
             },
           ]}
@@ -615,7 +626,7 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
 
     {showsCalendar ? <View style={styles.calendarWrap}>
       {NativeIosDateTimePicker ? (
-        <View style={[styles.iosPickerWrap, { borderColor, backgroundColor: softBg }]}>
+        <View style={[styles.iosPickerWrap, { borderColor, backgroundColor: plain ? 'transparent' : softBg }]}>
           <NativeIosDateTimePicker
             testID="pending-expiration-native-ios-picker"
             value={selectedDate.getTime() < resolveMinimumPickerDate().getTime() ? resolveMinimumPickerDate() : selectedDate}
@@ -1042,6 +1053,15 @@ const styles = createPendingOrderFieldsStyles({
     paddingVertical: 8,
     gap: 8,
   },
+  expirationCardPlain: {
+    backgroundColor: 'transparent',
+    borderRadius: 0,
+    borderWidth: 0,
+    borderBottomWidth: 1,
+    paddingHorizontal: 0,
+    paddingVertical: 10,
+    gap: 8,
+  },
   expirationHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1067,6 +1087,15 @@ const styles = createPendingOrderFieldsStyles({
     padding: 2,
     gap: 2,
   },
+  expirationSegmentBarPlain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 34,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    padding: 0,
+    gap: 4,
+  },
   expirationSegmentBtn: {
     minHeight: 26,
     paddingHorizontal: 3,
@@ -1074,6 +1103,12 @@ const styles = createPendingOrderFieldsStyles({
     borderRadius: 5,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  expirationSegmentBtnPlain: {
+    minHeight: 32,
+    paddingHorizontal: 6,
+    paddingVertical: 5,
+    borderRadius: 8,
   },
   expirationSegmentLabel: {
     fontSize: FONT_SIZE.xs,

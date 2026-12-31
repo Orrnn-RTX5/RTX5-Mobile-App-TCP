@@ -49,6 +49,7 @@ export type IosNativeLiquidGlassTabsProps = {
   activeColor: string;
   profitColor: string;
   hidden: boolean;
+  disableHiddenAnimation?: boolean;
   tabBarHeight: number;
   chartContentStyle?: ViewStyle;
   labels: {
@@ -168,6 +169,7 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
   activeColor,
   profitColor,
   hidden,
+  disableHiddenAnimation = false,
   tabBarHeight,
   chartContentStyle,
   labels,
@@ -258,7 +260,7 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
     ? (isDark ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight')
     : undefined;
   const classicIosBackgroundColor = !isLiquidGlass
-    ? (isDark ? 'rgba(13, 17, 23, 0.84)' : 'rgba(255, 255, 255, 0.88)')
+    ? (isDark ? 'rgba(18, 18, 18, 0.92)' : 'rgba(255, 255, 255, 0.92)')
     : undefined;
   const classicIosShadowColor = !isLiquidGlass
     ? (isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.08)')
@@ -358,7 +360,7 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
         shadowColor={classicIosShadowColor}
         disableTransparentOnScrollEdge={!isLiquidGlass ? true : undefined}
         hidden={hidden}
-        disableHiddenAnimation={false}
+        disableHiddenAnimation={disableHiddenAnimation}
         minimizeBehavior="never"
         sidebarAdaptable={false}
         screenListeners={screenListeners}

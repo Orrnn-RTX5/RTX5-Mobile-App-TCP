@@ -949,11 +949,6 @@ const buildSynthesizedClosedPosition = (
 
   // Resolve account login and realized profit, swap, and commission metrics.
   const loginNumber = Number(accountLogin ?? details?.accountLogin ?? resolveTradingLoginString()) || 0;
-  const profit =
-    toFiniteNumberOption(details?.profit) ??
-    toFiniteNumberOption(dto?.profit) ??
-    (Number(position.pnl) || 0);
-
   const swap =
     toFiniteNumberOption(details?.swap) ??
     toFiniteNumberOption(dto?.swap) ??
@@ -963,6 +958,19 @@ const buildSynthesizedClosedPosition = (
     toFiniteNumberOption(details?.commission) ??
     toFiniteNumberOption(dto?.commission) ??
     (Number(position.commission) || 0);
+
+  // `position.pnl` already equals `grossProfit + position.swap + position.commission`
+  // (`positionsMapper.ts`), so strip stored swap & commission when falling back to
+  // `position.pnl` to avoid double-subtracting charges in History.
+  const fallbackGrossProfit =
+    (Number(position.pnl) || 0) -
+    (Number(position.swap) || 0) -
+    (Number(position.commission) || 0);
+
+  const profit =
+    toFiniteNumberOption(details?.profit) ??
+    toFiniteNumberOption(dto?.profit) ??
+    fallbackGrossProfit;
 
   return {
     ticket,

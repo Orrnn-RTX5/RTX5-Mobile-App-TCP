@@ -11,14 +11,18 @@
 // =============================================================================
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { test } from 'node:test';
 
 import type { Deal } from '../../api/deals';
 import type { ClosedPosition } from '../../api/positions';
 import {
   calculateHistoryMoneySummary,
+  resolveClosedPositionDisplayProfit,
   resolveClosedPositionNetProfit,
   resolveDealBalanceOperation,
+  resolveDealDisplayProfit,
 } from './historyMoney';
 
 // Builds a sample closed trade with zero money values; each test sets only the fields it needs.
@@ -184,4 +188,109 @@ test('resolveDealBalanceOperation classifies positive withdrawal amounts as nega
     amount: -250,
     kind: 'withdrawal',
   });
+});
+
+// Closing a trade in profit on a commission account must display as profit (`profit + swap`)
+// on the History row (matching Trade, Close Position, Chart, MT5, and WebTerminal), while
+// keeping Commission itemized separately and account-level net summary / deposit fallback exact.
+test('resolveClosedPositionDisplayProfit keeps profitable closes positive on commission accounts while preserving net totals', () => {
+  const profitableWithCommission = makeClosedPosition({
+    profit: 3.5,
+    swap: 0,
+    commission: -7.0,
+    fee: -0.25,
+  });
+
+  // Row shows trade profit (+3.50), NOT -3.75 loss.
+  assert.equal(Number(resolveClosedPositionDisplayProfit(profitableWithCommission).toFixed(2)), 3.5);
+  // Account-level net P/L still includes commission & fee so balance conservation holds.
+  assert.equal(Number(resolveClosedPositionNetProfit(profitableWithCommission).toFixed(2)), -3.75);
+
+  const summary = calculateHistoryMoneySummary({
+    closedPositions: [profitableWithCommission],
+    deals: [],
+    balance: 9_996.25,
+  });
+  assert.equal(summary.closedCommission, -7.0);
+  assert.equal(summary.totalClosedPnl, -3.75);
+  assert.equal(summary.deposit, 10_000);
+
+  // Overnight swap is included in trade display P/L (matches open Trade/Close `profit + swap`).
+  const profitableWithSwap = makeClosedPosition({
+    profit: 10.0,
+    swap: -1.5,
+    commission: -7.0,
+  });
+  assert.equal(Number(resolveClosedPositionDisplayProfit(profitableWithSwap).toFixed(2)), 8.5);
+
+  // Genuine losing trades stay negative.
+  const losingTrade = makeClosedPosition({
+    profit: -4.25,
+    swap: -0.75,
+    commission: -7.0,
+  });
+  assert.equal(Number(resolveClosedPositionDisplayProfit(losingTrade).toFixed(2)), -5.0);
+
+  // Legacy net-only payloads without `profit` strip commission & fee back to `profit + swap`.
+  const legacyNetOnly = {
+    ticket: 9,
+    account_login: 200074,
+    symbol: 'EURUSD',
+    side: 'buy',
+    volume: 1,
+    price_open: 1.1,
+    price_close: 1.10035,
+    net_profit: -3.5,
+    commission: -7.0,
+    fee: 0,
+    swap: 0,
+    time_create: 1_700_000_000,
+    time_update: 1_700_000_100,
+    time_close: 1_700_000_100,
+  } as unknown as ClosedPosition;
+  assert.equal(Number(resolveClosedPositionDisplayProfit(legacyNetOnly).toFixed(2)), 3.5);
+});
+
+// History -> Deals closing rows display `profit + swap` (excluding exit commission/fee)
+// across `entry_out`, `entry_inout`, and `entry_out_by`, while `entry_in` returns null.
+test('resolveDealDisplayProfit keeps closing deal rows consistent with closed-position profit', () => {
+  assert.equal(
+    resolveDealDisplayProfit(makeDeal({ entry: 'entry_in', profit: 0, commission: -7.0 })),
+    null,
+  );
+  assert.equal(
+    Number(
+      resolveDealDisplayProfit(
+        makeDeal({ entry: 'entry_out', profit: 3.5, swap: -0.5, commission: -3.0, fee: -0.25 }),
+      )!.toFixed(2),
+    ),
+    3.0,
+  );
+  assert.equal(
+    Number(
+      resolveDealDisplayProfit(
+        makeDeal({ entry: 'entry_inout', profit: 5.0, swap: 0, commission: -4.0 }),
+      )!.toFixed(2),
+    ),
+    5.0,
+  );
+  assert.equal(
+    Number(
+      resolveDealDisplayProfit(
+        makeDeal({ entry: 'entry_out_by', profit: 2.25, swap: -0.25, commission: -3.0 }),
+      )!.toFixed(2),
+    ),
+    2.0,
+  );
+});
+
+// Static wiring check: HistoryScreen row mappers must use display profit (never net profit with commission).
+test('HistoryScreen maps closed position and deal rows using display profit helpers', () => {
+  const source = readFileSync(
+    resolve(process.cwd(), 'src/features/history/HistoryScreen.tsx'),
+    'utf8',
+  );
+  assert.match(source, /const displayProfit = resolveClosedPositionDisplayProfit\(position\);/);
+  assert.match(source, /const displayProfit = resolveDealDisplayProfit\(d\);/);
+  assert.doesNotMatch(source, /const netProfit = resolveClosedPositionNetProfit\(position\);/);
 });

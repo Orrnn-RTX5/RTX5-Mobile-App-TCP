@@ -431,10 +431,18 @@ export function extractConfirmedCloseMetrics(
     typeof response?.commission === 'number' && Number.isFinite(response.commission)
       ? response.commission
       : 0;
+  // On entry-only commission accounts, `response.commission` is `0` while entry
+  // commission lives on `snapshot.commission`; retain `snapshot.commission` for
+  // closed-position History summary continuity (avoiding a 0.00 -> -entry flash
+  // before `/positions/{login}/history` syncs) while keeping `exitCommission` on
+  // `settledNetPnl` so Balance never double-deducts entry commission.
+  const entryCommission = Number.isFinite(snapshot.commission) ? (snapshot.commission ?? 0) : 0;
   const commission =
-    typeof response?.commission === 'number' && Number.isFinite(response.commission)
+    typeof response?.commission === 'number' &&
+    Number.isFinite(response.commission) &&
+    response.commission !== 0
       ? response.commission
-      : (Number.isFinite(snapshot.commission) ? (snapshot.commission ?? 0) : 0);
+      : entryCommission;
   const fee =
     typeof response?.fee === 'number' && Number.isFinite(response.fee)
       ? response.fee

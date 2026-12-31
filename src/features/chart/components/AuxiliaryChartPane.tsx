@@ -69,7 +69,11 @@ import {
 } from './auxiliaryChartPaneLayout';
 import { ChartSymbolHeaderOverlay } from './ChartSymbolHeaderOverlay';
 import { COMPACT_TRADE_FOOTER_ROW_HEIGHT } from './ChartTradeButtonsFeature/styles';
-import { CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH } from '../ChartScreen.constants';
+import {
+  CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH,
+  CHART_SYMBOL_HEADER_TAP_EXCLUSION_PADDING,
+} from '../ChartScreen.constants';
+import { isPointInsideChartSymbolHeaderArea } from '../chartTradeInteractionUtils';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // Redraw the auxiliary pane's live quote at most ~6.6Hz so split-screen charts
@@ -409,7 +413,31 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
 
   // Each tap callback has two accepted names; use whichever one the parent passed.
   const singleTapAction = onTap ?? onPress;
-  const doubleTapAction = onDoubleTap ?? onDoublePress;
+  const rawDoubleTapAction = onDoubleTap ?? onDoublePress;
+  const symbolHeaderSizeRef = useRef({ width: 0, height: 0 });
+  const doubleTapAction = useMemo(
+    () =>
+      rawDoubleTapAction
+        ? (gesture: ChartWindowPaneGesture) => {
+            const headerSize = symbolHeaderSizeRef.current;
+            if (
+              isPointInsideChartSymbolHeaderArea({
+                x: gesture.x,
+                y: gesture.y,
+                baseLeft: 0,
+                baseTop: 0,
+                width: headerSize.width,
+                height: headerSize.height,
+                padding: CHART_SYMBOL_HEADER_TAP_EXCLUSION_PADDING,
+              })
+            ) {
+              return;
+            }
+            rawDoubleTapAction(gesture);
+          }
+        : undefined,
+    [rawDoubleTapAction],
+  );
 
   // Called by the chart when its newest candle changes. Saves it for the header. useCallback =
   // keeps the same function between redraws so children do not redraw for nothing.
@@ -764,19 +792,28 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
             ]}
             testID={`${testID}-header`}
           >
-            <View style={styles.headerContent}>
-              {/* Symbol name (tap to change it) and OHLC values of the newest candle. */}
-              <ChartSymbolHeaderOverlay
-                symbol={symbol}
-                candle={latestHeaderCandle}
-                displayDecimals={safeDisplayDecimals}
-                isDark={isDark}
-                showTicker={chartDisplay.showTicker}
-                showOHLC={chartDisplay.showOHLC && chartVisualType !== 'renko'}
-                compact={density.compact}
-                onSymbolPress={onSymbolPress}
-                testID={`${testID}-symbol-header`}
-              />
+            <View pointerEvents="box-none" style={styles.headerContent}>
+              <View
+                pointerEvents="box-none"
+                style={{ alignSelf: 'flex-start' }}
+                onLayout={(event) => {
+                  const { width, height } = event.nativeEvent.layout;
+                  symbolHeaderSizeRef.current = { width, height };
+                }}
+              >
+                {/* Symbol name (tap to change it) and OHLC values of the newest candle. */}
+                <ChartSymbolHeaderOverlay
+                  symbol={symbol}
+                  candle={latestHeaderCandle}
+                  displayDecimals={safeDisplayDecimals}
+                  isDark={isDark}
+                  showTicker={chartDisplay.showTicker}
+                  showOHLC={chartDisplay.showOHLC && chartVisualType !== 'renko'}
+                  compact={density.compact}
+                  onSymbolPress={onSymbolPress}
+                  testID={`${testID}-symbol-header`}
+                />
+              </View>
             </View>
           </View>
         ) : null}

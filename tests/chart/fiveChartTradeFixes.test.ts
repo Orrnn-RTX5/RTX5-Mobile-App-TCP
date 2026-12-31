@@ -180,6 +180,26 @@ test('2. SL/TP & Pending Order sheet animates smoothly without layout-effect spr
   assert.match(featureSource, /const \[bodyPrewarmed, setBodyPrewarmed\] = React\.useState\(false\)/);
   assert.match(featureSource, /const shouldMountSheetBody = showSheetBody \|\| \(!!sheet\.showChartTradeSheet && bodyPrewarmed\)/);
 
+  // Header wrapper must drop flex:1 (`chartTradeSheetCollapsedDragSurface`) as soon as
+  // `shouldMountSheetBody` mounts the ScrollView; otherwise Yoga splits the sheet 50/50
+  // and creates a giant empty black void between order-type tabs and Volume while dragging up.
+  assert.match(
+    featureSource,
+    /style=\{!shouldMountSheetBody \? styles\.chartTradeSheetCollapsedDragSurface : undefined\}/,
+  );
+  assert.doesNotMatch(
+    featureSource,
+    /style=\{!showSheetBody \? styles\.chartTradeSheetCollapsedDragSurface : undefined\}/,
+  );
+
+  // Early upward drag immediately promotes the sheet body on both Reanimated and legacy Android,
+  // while iOS fades body opacity across the Home Indicator clearance strip without wrapping Android EditTexts.
+  assert.match(chartSource, /const promoteChartTradeSheetBodyForDrag = useCallback/);
+  assert.match(chartSource, /cur\.promoteChartTradeSheetBodyForDrag\(\)/);
+  assert.match(chartSource, /runOnJS\(promoteChartTradeSheetBodyForDrag\)\(\)/);
+  assert.match(chartSource, /const chartTradeSheetBodyAnimatedStyle = IS_CHART_IOS_PLATFORM/);
+  assert.match(featureSource, /Platform\.OS === 'ios' && sheet\.chartTradeSheetBodyAnimatedStyle/);
+
   // Legacy Android RN Animated timing uses cubic ease-out deceleration
   assert.match(legacyAnimSource, /RNEasing\.out\(RNEasing\.cubic\)/);
 });
@@ -332,4 +352,37 @@ test('5. Bottom active SL/TP & pending cancel strip is removed from trade sheet 
   assert.match(CH_HTML, /CHART_PENDING_ORDER_CANCEL/);
   assert.match(CH_HTML, /CHART_PENDING_ORDER_CANCEL_STOP/);
   assert.match(CH_HTML, /CHART_POSITION_CANCEL_STOP/);
+});
+
+test('6. SL/TP & Pending Order sheet uses borderless steppers, omits volume slider, and removes extra box clutter', () => {
+  const featureSource = readSource('src/features/chart/components/ChartTradeFeature.tsx');
+  const stylesSource = readSource('src/features/chart/ChartScreen.styles.ts');
+  const pendingFieldsSource = readSource('src/features/trade/PendingOrderFields.tsx');
+
+  // No outer glass2 card backgrounds or inner softColor/softBg fills remain on sheet parameter rows/steppers
+  assert.doesNotMatch(featureSource, /\bpanelColor\b|\bpanelBg\b|\bsoftColor\b|\bsoftBg\b/);
+  assert.match(featureSource, /bidAskCardBase:\s*Object\.freeze\(\{[^{}]*borderBottomWidth:\s*1/);
+  assert.doesNotMatch(featureSource, /bidAskCardBase:\s*Object\.freeze\(\{[^{}]*borderRadius:\s*10/);
+  assert.match(featureSource, /paramRowCardBase:\s*Object\.freeze\(\{[^{}]*borderBottomWidth:\s*1/);
+  assert.doesNotMatch(featureSource, /paramRowCardBase:\s*Object\.freeze\(\{[^{}]*borderRadius:\s*10/);
+
+  // Stepper controls (- value +) have zero box outline border and zero internal vertical divider lines
+  assert.match(featureSource, /stepperBoxBase:\s*Object\.freeze\(\{[^{}]*backgroundColor:\s*'transparent'/);
+  assert.doesNotMatch(featureSource, /stepperBoxBase:\s*Object\.freeze\(\{[^{}]*borderWidth:\s*1/);
+  assert.doesNotMatch(featureSource, /stepperBtnLeftBase:\s*Object\.freeze\(\{[^{}]*borderRightWidth:\s*1/);
+  assert.doesNotMatch(featureSource, /stepperBtnRightBase:\s*Object\.freeze\(\{[^{}]*borderLeftWidth:\s*1/);
+
+  // Volume horizontal slider is removed from the SL/TP & Pending Order sheet body
+  assert.doesNotMatch(featureSource, /<ChartTradeVolumeSlider/);
+
+  // Header X close is borderless/transparent and footer Cancel/Place use refined rounded 12px buttons
+  assert.match(stylesSource, /chartTradeQuickCancelButton:\s*\{[\s\S]*?backgroundColor:\s*'transparent'/);
+  assert.match(stylesSource, /chartTradeCancelPendingButton:\s*\{[\s\S]*?borderRadius:\s*12[\s\S]*?borderWidth:\s*0/);
+  assert.match(stylesSource, /chartTradePlaceButton:\s*\{[\s\S]*?borderRadius:\s*12/);
+
+  // PendingExpirationPicker supports borderless `plain` segmented bar on the chart trade sheet
+  assert.match(pendingFieldsSource, /plain\s*=\s*false/);
+  assert.match(pendingFieldsSource, /expirationCardPlain:\s*\{[\s\S]*?backgroundColor:\s*'transparent'[\s\S]*?borderBottomWidth:\s*1/);
+  assert.match(pendingFieldsSource, /expirationSegmentBarPlain:\s*\{[\s\S]*?borderWidth:\s*0[\s\S]*?backgroundColor:\s*'transparent'/);
+  assert.match(featureSource, /<PendingExpirationPicker[\s\S]{0,40}\bplain\b/);
 });

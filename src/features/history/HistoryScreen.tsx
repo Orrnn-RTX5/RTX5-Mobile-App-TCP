@@ -95,8 +95,9 @@ import {
 import {
   calculateClosedPositionsMoneyTotals,
   calculateDepositFromBalanceOperations,
-  resolveClosedPositionNetProfit,
+  resolveClosedPositionDisplayProfit,
   resolveDealBalanceOperation,
+  resolveDealDisplayProfit,
 } from './historyMoney';
 import { spacing, FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS, TYPE } from '../../ui/theme/index';
 import { useTheme } from '../../ui/theme/useTheme';
@@ -220,9 +221,10 @@ function shouldShowHistoryNote(note: string | undefined): note is string {
 }
 const SORT_OPTIONS: SortBy[] = ['Ticket', 'Volume', 'Open Time', 'Close Time', 'Profit'];
 
-// Stable style reference for the dark-mode root Screen container so non-body re-renders
-// never allocate a fresh style object on every render.
+// Stable style references for the root Screen container (#121212 dark canvas / #FFFFFF light)
+// so non-body re-renders never allocate fresh objects.
 const DARK_HISTORY_SCREEN_STYLE = { backgroundColor: '#121212' } as const;
+const LIGHT_HISTORY_SCREEN_STYLE = { backgroundColor: '#FFFFFF' } as const;
 
 // Tiny cached style maps for fluid horizontal padding values (integer range [spacing.md, spacing.md + 12])
 // so virtualized History rows avoid per-render style object allocations.
@@ -643,15 +645,10 @@ function mapDealToRow(d: Deal): HistoryRow {
 
   // Use symbol-aware decimal places: JPY pairs → 3 dp, all others → 5 dp
 
-  // Add up the costs of this deal.
-  // Net profit includes swap, commission, and fee (all are real P&L costs).
-  // entry_in deals (opening a position) typically have 0 profit but non-zero
-  // commission/fee — we show those as a cost by including them. entry_out and
-  // entry_inout deals realize P&L on the closed exposure.
-  const netCosts = (d.swap || 0) + (d.commission || 0) + (d.fee || 0);
-
-  // Closing and netting-reversal deals realize profit; pure opening deals show no profit.
-  const netProfit = d.entry === 'entry_out' || d.entry === 'entry_inout' ? d.profit + netCosts : null;
+  // Closing and netting-reversal deals display trade P/L (`profit + swap`, excluding
+  // commission & fee itemized separately) so a profitable close stays green across
+  // Trade, Close, Positions, and Deals; pure opening (`entry_in`) deals show no profit.
+  const displayProfit = resolveDealDisplayProfit(d);
   const identity = buildHistoryRowIdentity('hd', source, [d.symbol, d.action, d.entry, d.time, d.volume]);
 
   // Row text: "EURUSD buy,in" on top and "size at price" below.
@@ -670,7 +667,7 @@ function mapDealToRow(d: Deal): HistoryRow {
     timeMs: resolveClosedRecordTimeMs(d),
     openTime: timeStr,
     closeTime: timeStr,
-    profit: netProfit,
+    profit: displayProfit,
     recordKind: 'deal',
 
     // Only forward non-empty comments — EA names, manual notes, or reason codes
@@ -705,9 +702,10 @@ function mapClosedPositionToRow(position: ClosedPosition): HistoryRow {
     pickHistoryTime(source, CLOSED_UPDATE_TIME_KEYS) ??
     openTimeRaw;
 
-  // Optional comment, and net profit including swap, commission and fee.
+  // Optional comment, and trade profit (`profit + swap`, excluding commission & fee shown
+  // separately on the Commission line) matching open-position P/L, MT5, and WebTerminal.
   const note = pickTrimmedString(source, CLOSED_NOTE_KEYS);
-  const netProfit = resolveClosedPositionNetProfit(position);
+  const displayProfit = resolveClosedPositionDisplayProfit(position);
   const baseIdentity = buildHistoryRowIdentity('hp', source, [symbol, side, displayTime, volume]);
   // Multiple partial closes of the same position share the same position ticket; qualify row `id`
   // with close deal / close time / closed volume so distinct partial closes are never dropped while
@@ -743,7 +741,7 @@ function mapClosedPositionToRow(position: ClosedPosition): HistoryRow {
     closeTime: displayTimeStr,
     status: 'closed',
     recordKind: 'closed-position',
-    profit: netProfit,
+    profit: displayProfit,
     note,
 
     // Raw values used by the closed-position card layout.
@@ -1972,9 +1970,9 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     winRate,
   ]);
 
-  // The screen: dark background in dark mode, the "History" top bar, then the body above.
+  // The screen: Settings-matched surface color in both themes, the "History" top bar, then the body above.
   return (
-    <Screen noBottomInset style={isDark ? DARK_HISTORY_SCREEN_STYLE : undefined}>
+    <Screen noBottomInset style={isDark ? DARK_HISTORY_SCREEN_STYLE : LIGHT_HISTORY_SCREEN_STYLE}>
       {/* iPhone look: the top bar carries the History filter on the right of the title.
           Sort By is the "..." on the list band, and that sheet also holds Orders, Positions
           and Deals. Android keeps the plain title; its controls are the row inside the list. */}
@@ -3235,7 +3233,7 @@ const mpS = StyleSheet.create({
 
 // Builds the screen styles that depend on the theme colors.
 function createHistoryStyles(T: ThemeColors, isDark: boolean) {
-  const screenBg = isDark ? '#121212' : T.bg;
+  const screenBg = isDark ? '#121212' : '#FFFFFF';
   const cardBg = T.glass2;
 
   // Background of the balance card and the details grid.

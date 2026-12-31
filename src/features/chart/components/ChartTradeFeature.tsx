@@ -27,6 +27,8 @@ import { PriceDragControl } from '../../trade/PriceDragControl';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { formatBackendPrice } from '../../../utils/backendPrice';
 import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
+import { useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
+import { useLiveQuoteSnapshot } from '../../quotes/useLiveQuotes';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { useTheme } from '../../../ui/theme/useTheme';
@@ -73,16 +75,16 @@ const TF_STYLES = Object.freeze({
   disabledOpacity: Object.freeze({ opacity: 0.5 }),
   displayNone: Object.freeze({ display: 'none' as const }),
   flexCenter: Object.freeze({ flex: 1, alignItems: 'center' as const, justifyContent: 'center' as const }),
-  flexCenterH34: Object.freeze({ flex: 1, height: 34, alignItems: 'center' as const, justifyContent: 'center' as const }),
+  flexCenterH34: Object.freeze({ flex: 1, height: 36, alignItems: 'center' as const, justifyContent: 'center' as const }),
   bidRowHalf: Object.freeze({ flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, paddingRight: 12 }),
   askRowHalf: Object.freeze({ flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, paddingLeft: 12 }),
   rowFlex1: Object.freeze({ flexDirection: 'row' as const, alignItems: 'center' as const, flex: 1, minWidth: 0 }),
   gap8: Object.freeze({ gap: 8 }),
-  spacedCards: Object.freeze({ gap: 8, marginTop: 6, marginBottom: 8 }),
+  spacedCards: Object.freeze({ gap: 0, marginTop: 0, marginBottom: 8 }),
   shrink0: Object.freeze({ flexShrink: 0 }),
   metricCell: Object.freeze({ flex: 1, paddingHorizontal: 8, paddingVertical: 5, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 1 }),
   positionHeaderRow: Object.freeze({ flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, marginBottom: 4 }),
-  stepperSignTextBase: Object.freeze({ fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }),
+  stepperSignTextBase: Object.freeze({ fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, lineHeight: 20 }),
   stepperSignLgTextBase: Object.freeze({ fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }),
   tabularBaseTextBase: Object.freeze({ fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums' as const] }),
   tabularSmTextBase: Object.freeze({ fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums' as const] }),
@@ -95,44 +97,38 @@ const TF_STYLES = Object.freeze({
   bidAskCardBase: Object.freeze({
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
-    minHeight: 40,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    minHeight: 44,
+    borderBottomWidth: 1,
+    paddingHorizontal: 0,
+    paddingVertical: 10,
   }),
   paramRowCardBase: Object.freeze({
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
     justifyContent: 'space-between' as const,
-    minHeight: 46,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 10,
-    borderWidth: 1,
+    minHeight: 50,
+    paddingHorizontal: 0,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
     gap: 10,
   }),
   stepperBoxBase: Object.freeze({
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
     flexShrink: 0,
-    width: 174,
-    height: 34,
-    borderRadius: 7,
-    borderWidth: 1,
-    overflow: 'hidden' as const,
+    width: 176,
+    height: 36,
+    backgroundColor: 'transparent',
   }),
   stepperBtnLeftBase: Object.freeze({
-    width: 32,
-    height: 34,
-    borderRightWidth: 1,
+    width: 36,
+    height: 36,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   }),
   stepperBtnRightBase: Object.freeze({
-    width: 32,
-    height: 34,
-    borderLeftWidth: 1,
+    width: 36,
+    height: 36,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   }),
@@ -147,6 +143,70 @@ type TradeFeatureComponents = {
   ChartTradeVolumeSlider: React.ComponentType<any>;
   ChartFooterLotPicker: React.ComponentType<any>;
 };
+
+// Isolated live Bid/Ask row: subscribes directly to the live quote snapshot only
+// while the sheet body is active, so tick updates repaint just these two numbers
+// instead of re-rendering ChartScreen and the portal host on every quote tick.
+const ChartTradeLiveBidAskRow = React.memo(function ChartTradeLiveBidAskRow({
+  symbol,
+  active,
+  fallbackBid,
+  fallbackAsk,
+  decimals,
+  borderColor,
+  textColor,
+  textMuted,
+  dash = '--',
+}: {
+  symbol: string;
+  active: boolean;
+  fallbackBid: number;
+  fallbackAsk: number;
+  decimals: number;
+  borderColor: string;
+  textColor: string;
+  textMuted: string;
+  dash?: string;
+}) {
+  const { t } = useTranslation();
+  const liveQuote =
+    typeof useLiveQuoteSnapshot === 'function'
+      ? useLiveQuoteSnapshot(symbol, active, 250)
+      : undefined;
+  const bid =
+    typeof liveQuote?.bid === 'number' && Number.isFinite(liveQuote.bid) && liveQuote.bid > 0
+      ? liveQuote.bid
+      : fallbackBid;
+  const ask =
+    typeof liveQuote?.ask === 'number' && Number.isFinite(liveQuote.ask) && liveQuote.ask > 0
+      ? liveQuote.ask
+      : fallbackAsk;
+
+  return (
+    <View
+      style={[
+        TF_STYLES.bidAskCardBase,
+        { borderBottomColor: borderColor },
+      ]}
+    >
+      <View style={TF_STYLES.bidRowHalf}>
+        <Text style={[TF_STYLES.eyebrowXsTextBase, { color: textMuted }]}>{t('Bid')}</Text>
+        <Text numberOfLines={1} style={[TF_STYLES.tabularBaseTextBase, { color: textColor }]}>
+          {bid > 0 ? formatBackendPrice(bid, dash, decimals) : dash}
+        </Text>
+      </View>
+
+      {/* Thin divider between bid and ask. */}
+      <View style={[TF_STYLES.divider16Base, { backgroundColor: borderColor }]} />
+      <View style={TF_STYLES.askRowHalf}>
+        <Text style={[TF_STYLES.eyebrowXsTextBase, { color: textMuted }]}>{t('Ask')}</Text>
+        <Text numberOfLines={1} style={[TF_STYLES.tabularBaseTextBase, { color: textColor }]}>
+          {ask > 0 ? formatBackendPrice(ask, dash, decimals) : dash}
+        </Text>
+      </View>
+    </View>
+  );
+});
 
 // Small row of buttons at the top of the trade sheet: an "SL" chip, a "TP" chip and an expand or
 // collapse arrow. SL = stop loss (close the trade at a set loss); TP = take profit (close the
@@ -333,13 +393,12 @@ type ChartTradeSheetContentProps = {
 // 2. A slider to change the volume by dragging.
 // 3. A small info strip: margin (or lots), balance (or max volume) and free margin.
 function ChartTradeVolumeSection({
-  ChartTradeVolumeSlider,
   styles,
   colors,
   sheet,
   handlers,
 }: {
-  ChartTradeVolumeSlider: React.ComponentType<any>;
+  ChartTradeVolumeSlider?: React.ComponentType<any>;
   styles: any;
   colors: { blue: string; textMuted: string; sellPrimary: string };
   sheet: any;
@@ -349,8 +408,6 @@ function ChartTradeVolumeSection({
   // Read the current color theme (dark or light). Each color has a dark-theme fallback.
   const T = useTheme() as Record<string, any>;
   const { t } = useTranslation();
-  const panelColor = T.glass2 ?? '#1E1E1E';
-  const softColor = T.glass1 ?? '#141414';
   const borderColor = T.border ?? 'rgba(255,255,255,0.09)';
   const textColor = T.text ?? '#F8FAFC';
   const textSub = T.textSub ?? 'rgba(235,235,245,0.72)';
@@ -465,27 +522,28 @@ function ChartTradeVolumeSection({
     }, 220);
   }, [stepVolumeBy, stopVolumeHold]);
 
+  const primaryMetricDisplay = String(primaryMetricValue ?? '');
+  const secondaryMetricDisplay = String(secondaryMetricValue ?? '');
+  const freeMarginDisplay = `${sheet.accountFreeMargin} ${sheet.accountCurrency}`;
+
   return (
-    // Column that holds the three volume parts.
-    <View style={{ gap: 8 }}>
-      {/* Top row: "Volume" label, the minus / field / plus box, and the lots-or-margin switch. */}
+    // Column that holds the clean Volume row and the 3-column account metrics strip.
+    <View style={{ gap: 0 }}>
+      {/* Top row: "Volume" label, borderless minus / value / plus stepper, and lots/margin switcher. */}
       <View
         style={{
-          minHeight: 46,
-          borderRadius: 10,
-          borderWidth: 1,
-          borderColor,
-          backgroundColor: panelColor,
+          minHeight: 50,
+          borderBottomWidth: 1,
+          borderBottomColor: borderColor,
           flexDirection: 'row',
           alignItems: 'center',
-          overflow: 'hidden',
         }}
       >
         <View
           style={{
             flex: 1,
-            paddingHorizontal: 12,
-            paddingVertical: 5,
+            paddingVertical: 6,
+            paddingRight: 10,
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -493,19 +551,15 @@ function ChartTradeVolumeSection({
           }}
         >
           {/* "Volume" label. */}
-          <Text style={{ color: textMuted, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium }}>{t('Volume')}</Text>
+          <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}>{t('Volume')}</Text>
 
-          {/* Small box that joins the minus button, the text field and the plus button. */}
+          {/* Clean borderless minus / value / plus stepper (zero box outline or vertical lines). */}
           <View
             style={{
-              height: 30,
-              borderRadius: 7,
-              borderWidth: 1,
-              borderColor,
-              backgroundColor: softColor,
+              height: 36,
+              backgroundColor: 'transparent',
               flexDirection: 'row',
               alignItems: 'center',
-              overflow: 'hidden',
             }}
           >
             {/* Minus button. Press and hold to keep lowering the volume. */}
@@ -516,15 +570,13 @@ function ChartTradeVolumeSection({
               accessibilityLabel="Decrease Volume"
               unstable_pressDelay={0}
               style={{
-                width: 28,
-                height: 30,
-                borderRightWidth: 1,
-                borderRightColor: borderColor,
+                width: 34,
+                height: 36,
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
-              <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>−</Text>
+              <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, lineHeight: 20 }}>−</Text>
             </Pressable>
 
             {/* Text field where the user can type a volume. On Android, avoid mounting a dormant
@@ -536,12 +588,12 @@ function ChartTradeVolumeSection({
                 numberOfLines={1}
                 style={{
                   minWidth: 56,
-                  height: 30,
-                  lineHeight: 30,
+                  height: 36,
+                  lineHeight: 36,
                   paddingHorizontal: 6,
                   color: textColor,
                   textAlign: 'center',
-                  fontSize: FONT_SIZE.base,
+                  fontSize: FONT_SIZE.lg,
                   fontWeight: FONT_WEIGHT.uiSemibold,
                   fontVariant: ['tabular-nums'],
                 }}
@@ -552,12 +604,12 @@ function ChartTradeVolumeSection({
               <TextInput
                 style={{
                   minWidth: 56,
-                  height: 30,
+                  height: 36,
                   paddingHorizontal: 6,
                   paddingVertical: 0,
                   color: textColor,
                   textAlign: 'center',
-                  fontSize: FONT_SIZE.base,
+                  fontSize: FONT_SIZE.lg,
                   fontWeight: FONT_WEIGHT.uiSemibold,
                   fontVariant: ['tabular-nums'],
                 }}
@@ -584,31 +636,29 @@ function ChartTradeVolumeSection({
               accessibilityLabel="Increase Volume"
               unstable_pressDelay={0}
               style={{
-                width: 28,
-                height: 30,
-                borderLeftWidth: 1,
-                borderLeftColor: borderColor,
+                width: 34,
+                height: 36,
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
-              <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>+</Text>
+              <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, lineHeight: 20 }}>+</Text>
             </Pressable>
           </View>
         </View>
 
-        {/* Thin vertical divider line. */}
-        <View style={{ width: 1, height: 24, backgroundColor: borderColor }} />
+        {/* Subtle vertical separator before Lots/Margin toggle. */}
+        <View style={{ width: 1, height: 20, backgroundColor: borderColor }} />
 
-        {/* Button that switches the field between lots and margin (money). The small up/down arrows
-            show it can be switched. */}
+        {/* Button that switches the field between lots and margin (money). */}
         <Pressable
           style={{
-            paddingHorizontal: 12,
-            paddingVertical: 5,
+            paddingLeft: 10,
+            paddingRight: 0,
+            paddingVertical: 6,
             flexDirection: 'row',
             alignItems: 'center',
-            gap: 6,
+            gap: 4,
           }}
           onPress={(event) => {
             // Keep this tap from also reaching the parts behind it.
@@ -621,19 +671,15 @@ function ChartTradeVolumeSection({
           <Text
             style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.uiSemibold }}
             numberOfLines={1}
-            adjustsFontSizeToFit
           >
             {/* While the user types, the field is always in lots, so the label says "Lots". */}
             {t(sheet.chartTradeVolumeInputFocused ? 'Lots' : sheet.chartTradeVolumeModeLabel)}
           </Text>
           <View
             style={{
-              width: 22,
+              width: 16,
               height: 22,
-              borderRadius: 6,
-              borderWidth: 1,
-              borderColor,
-              backgroundColor: softColor,
+              backgroundColor: 'transparent',
               alignItems: 'center',
               justifyContent: 'center',
             }}
@@ -646,36 +692,15 @@ function ChartTradeVolumeSection({
         </Pressable>
       </View>
 
-      {/* Second part: the volume slider in its own rounded panel. */}
-      <View
-        style={{
-          paddingHorizontal: 12,
-          paddingVertical: 6,
-          borderRadius: 10,
-          borderWidth: 1,
-          borderColor,
-          backgroundColor: panelColor,
-        }}
-      >
-        <ChartTradeVolumeSlider
-          styles={styles}
-          value={sheet.tradeVolume}
-          bounds={sheet.tradeVolumeBounds}
-          onChange={handlers.onChangeTradeVolume}
-        />
-      </View>
-
-      {/* Third part: the info strip with three small columns divided by thin lines. */}
+      {/* Account metrics strip with three balanced columns separated by subtle vertical hairlines. */}
       <View
         style={{
           flexDirection: 'row',
           alignItems: 'center',
-          borderRadius: 10,
-          borderWidth: 1,
-          borderColor,
-          backgroundColor: panelColor,
-          minHeight: 44,
-          overflow: 'hidden',
+          borderBottomWidth: 1,
+          borderBottomColor: borderColor,
+          minHeight: 52,
+          paddingVertical: 8,
         }}
       >
         {/* First column: margin in normal mode, lots in margin mode. */}
@@ -683,8 +708,12 @@ function ChartTradeVolumeSection({
           <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }} numberOfLines={1}>
             {primaryMetricLabel}
           </Text>
-          <Text style={{ color: textColor, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
-            {primaryMetricValue}
+          <Text
+            style={{ color: textColor, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}
+            numberOfLines={1}
+            adjustsFontSizeToFit={primaryMetricDisplay.length > 13}
+          >
+            {primaryMetricDisplay}
           </Text>
         </View>
         <View style={{ width: 1, height: 24, backgroundColor: borderColor }} />
@@ -694,8 +723,12 @@ function ChartTradeVolumeSection({
           <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }} numberOfLines={1}>
             {secondaryMetricLabel}
           </Text>
-          <Text style={{ color: textColor, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
-            {secondaryMetricValue}
+          <Text
+            style={{ color: textColor, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}
+            numberOfLines={1}
+            adjustsFontSizeToFit={secondaryMetricDisplay.length > 13}
+          >
+            {secondaryMetricDisplay}
           </Text>
         </View>
         <View style={{ width: 1, height: 24, backgroundColor: borderColor }} />
@@ -705,8 +738,12 @@ function ChartTradeVolumeSection({
           <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }} numberOfLines={1}>
             {t('Free Margin')}
           </Text>
-          <Text style={{ color: textColor, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
-            {sheet.accountFreeMargin} {sheet.accountCurrency}
+          <Text
+            style={{ color: textColor, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}
+            numberOfLines={1}
+            adjustsFontSizeToFit={freeMarginDisplay.length > 13}
+          >
+            {freeMarginDisplay}
           </Text>
         </View>
       </View>
@@ -742,8 +779,6 @@ function ChartTradeStopLevelsSection({
   const textSub = T.textSub ?? 'rgba(235,235,245,0.72)';
   const textMuted = T.textMuted ?? colors.textMuted ?? 'rgba(235,235,245,0.48)';
   const borderColor = T.border ?? 'rgba(255,255,255,0.09)';
-  const panelBg = T.glass2 ?? '#1E1E1E';
-  const softBg = T.glass1 ?? '#141414';
 
   // Which of SL / TP are switched on. The cards count as "active" when at least one is on.
   const slEnabled = !!sheet.chartTradeSlEnabled;
@@ -915,20 +950,17 @@ function ChartTradeStopLevelsSection({
         </Text>
       ) : null}
 
-      {/* The Stop Loss card: a name on the left and the price control on the right. */}
-      {/* Stop Loss Card */}
+      {/* The Stop Loss row: clean plain row with borderless stepper on the right. */}
       <View
         style={{
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          minHeight: 46,
-          paddingHorizontal: 12,
-          paddingVertical: 6,
-          borderRadius: 10,
-          borderWidth: 1,
-          borderColor,
-          backgroundColor: panelBg,
+          minHeight: 50,
+          paddingHorizontal: 0,
+          paddingVertical: 8,
+          borderBottomWidth: 1,
+          borderBottomColor: borderColor,
           gap: 10,
         }}
       >
@@ -980,18 +1012,14 @@ function ChartTradeStopLevelsSection({
           </View>
         </View>
 
-        {/* Right side: a box that holds minus, price, optional clear, and plus. */}
+        {/* Right side: clean borderless minus, price, optional clear, and plus. */}
         <View
           style={{
             flexDirection: 'row',
             alignItems: 'center',
-            width: 174,
-            height: 34,
-            borderRadius: 7,
-            borderWidth: 1,
-            borderColor,
-            backgroundColor: softBg,
-            overflow: 'hidden',
+            width: 176,
+            height: 36,
+            backgroundColor: 'transparent',
           }}
         >
           {/* Minus button for the stop loss. */}
@@ -1002,16 +1030,14 @@ function ChartTradeStopLevelsSection({
             accessibilityRole="button"
             accessibilityLabel={`Decrease ${t('Stop Loss')}`}
             style={{
-              width: 32,
-              height: 34,
-              borderRightWidth: 1,
-              borderRightColor: borderColor,
+              width: 36,
+              height: 36,
               alignItems: 'center',
               justifyContent: 'center',
-              opacity: protectionControlsDisabled ? 0.45 : 1,
+              opacity: protectionControlsDisabled ? 0.4 : 1,
             }}
           >
-            <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>−</Text>
+            <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, lineHeight: 20 }}>−</Text>
           </Pressable>
 
           {/* The stop loss price. Tap it to open the price stepper. Shows "Not set" when no stop
@@ -1024,26 +1050,33 @@ function ChartTradeStopLevelsSection({
             accessibilityLabel={t('Stop Loss')}
             style={{
               flex: 1,
-              height: 34,
+              height: 36,
               paddingHorizontal: 4,
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            {/* Price text: normal color when a stop loss is set, faded "Not set" otherwise. The
-                text shrinks to fit. */}
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              style={{
-                color: slEnabled && sheet.chartTradeSlPrice > 0 ? textColor : textMuted,
-                fontSize: FONT_SIZE.base,
-                fontWeight: FONT_WEIGHT.uiSemibold,
-                fontVariant: ['tabular-nums'],
-              }}
-            >
-              {slEnabled && sheet.chartTradeSlPrice > 0 ? formatBackendPrice(sheet.chartTradeSlPrice, '--', stopPriceDecimals) : t('Not set')}
-            </Text>
+            {/* Price text: crisp value when set, muted "Not set" otherwise. */}
+            {(() => {
+              const slDisplayText =
+                slEnabled && sheet.chartTradeSlPrice > 0
+                  ? formatBackendPrice(sheet.chartTradeSlPrice, '--', stopPriceDecimals)
+                  : t('Not set');
+              return (
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit={slDisplayText.length > 9}
+                  style={{
+                    color: slEnabled && sheet.chartTradeSlPrice > 0 ? textColor : textMuted,
+                    fontSize: FONT_SIZE.lg,
+                    fontWeight: slEnabled && sheet.chartTradeSlPrice > 0 ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.medium,
+                    fontVariant: ['tabular-nums'],
+                  }}
+                >
+                  {slDisplayText}
+                </Text>
+              );
+            })()}
           </Pressable>
 
           {/* Small "x" button that removes the stop loss. Only shown when a price is set. */}
@@ -1055,11 +1088,11 @@ function ChartTradeStopLevelsSection({
               accessibilityRole="button"
               accessibilityLabel={`Clear ${t('Stop Loss')}`}
               style={{
-                width: 22,
-                height: 34,
+                width: 24,
+                height: 36,
                 alignItems: 'center',
                 justifyContent: 'center',
-                opacity: protectionControlsDisabled ? 0.3 : 0.8,
+                opacity: protectionControlsDisabled ? 0.3 : 0.75,
               }}
             >
               <Text style={{ color: textMuted, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold }}>×</Text>
@@ -1074,34 +1107,29 @@ function ChartTradeStopLevelsSection({
             accessibilityRole="button"
             accessibilityLabel={`Increase ${t('Stop Loss')}`}
             style={{
-              width: 32,
-              height: 34,
-              borderLeftWidth: 1,
-              borderLeftColor: borderColor,
+              width: 36,
+              height: 36,
               alignItems: 'center',
               justifyContent: 'center',
-              opacity: protectionControlsDisabled ? 0.45 : 1,
+              opacity: protectionControlsDisabled ? 0.4 : 1,
             }}
           >
-            <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>+</Text>
+            <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, lineHeight: 20 }}>+</Text>
           </Pressable>
         </View>
       </View>
 
-      {/* The Take Profit card. Same layout and behavior as the Stop Loss card above. */}
-      {/* Take Profit Card */}
+      {/* The Take Profit row: clean plain row with borderless stepper on the right. */}
       <View
         style={{
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          minHeight: 46,
-          paddingHorizontal: 12,
-          paddingVertical: 6,
-          borderRadius: 10,
-          borderWidth: 1,
-          borderColor,
-          backgroundColor: panelBg,
+          minHeight: 50,
+          paddingHorizontal: 0,
+          paddingVertical: 8,
+          borderBottomWidth: 1,
+          borderBottomColor: borderColor,
           gap: 10,
         }}
       >
@@ -1153,18 +1181,14 @@ function ChartTradeStopLevelsSection({
           </View>
         </View>
 
-        {/* Right side: minus, price, optional clear, and plus. */}
+        {/* Right side: clean borderless minus, price, optional clear, and plus. */}
         <View
           style={{
             flexDirection: 'row',
             alignItems: 'center',
-            width: 174,
-            height: 34,
-            borderRadius: 7,
-            borderWidth: 1,
-            borderColor,
-            backgroundColor: softBg,
-            overflow: 'hidden',
+            width: 176,
+            height: 36,
+            backgroundColor: 'transparent',
           }}
         >
           {/* Minus button for the take profit. */}
@@ -1175,16 +1199,14 @@ function ChartTradeStopLevelsSection({
             accessibilityRole="button"
             accessibilityLabel={`Decrease ${t('Take Profit')}`}
             style={{
-              width: 32,
-              height: 34,
-              borderRightWidth: 1,
-              borderRightColor: borderColor,
+              width: 36,
+              height: 36,
               alignItems: 'center',
               justifyContent: 'center',
-              opacity: protectionControlsDisabled ? 0.45 : 1,
+              opacity: protectionControlsDisabled ? 0.4 : 1,
             }}
           >
-            <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>−</Text>
+            <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, lineHeight: 20 }}>−</Text>
           </Pressable>
 
           {/* The take profit price. Tap it to open the price stepper. Shows "Not set" when none is
@@ -1197,25 +1219,33 @@ function ChartTradeStopLevelsSection({
             accessibilityLabel={t('Take Profit')}
             style={{
               flex: 1,
-              height: 34,
+              height: 36,
               paddingHorizontal: 4,
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            {/* Price text: normal color when a take profit is set, faded "Not set" otherwise. */}
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              style={{
-                color: tpEnabled && sheet.chartTradeTpPrice > 0 ? textColor : textMuted,
-                fontSize: FONT_SIZE.base,
-                fontWeight: FONT_WEIGHT.uiSemibold,
-                fontVariant: ['tabular-nums'],
-              }}
-            >
-              {tpEnabled && sheet.chartTradeTpPrice > 0 ? formatBackendPrice(sheet.chartTradeTpPrice, '--', stopPriceDecimals) : t('Not set')}
-            </Text>
+            {/* Price text: crisp value when set, muted "Not set" otherwise. */}
+            {(() => {
+              const tpDisplayText =
+                tpEnabled && sheet.chartTradeTpPrice > 0
+                  ? formatBackendPrice(sheet.chartTradeTpPrice, '--', stopPriceDecimals)
+                  : t('Not set');
+              return (
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit={tpDisplayText.length > 9}
+                  style={{
+                    color: tpEnabled && sheet.chartTradeTpPrice > 0 ? textColor : textMuted,
+                    fontSize: FONT_SIZE.lg,
+                    fontWeight: tpEnabled && sheet.chartTradeTpPrice > 0 ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.medium,
+                    fontVariant: ['tabular-nums'],
+                  }}
+                >
+                  {tpDisplayText}
+                </Text>
+              );
+            })()}
           </Pressable>
 
           {/* Small "x" button that removes the take profit. Only shown when a price is set. */}
@@ -1227,11 +1257,11 @@ function ChartTradeStopLevelsSection({
               accessibilityRole="button"
               accessibilityLabel={`Clear ${t('Take Profit')}`}
               style={{
-                width: 22,
-                height: 34,
+                width: 24,
+                height: 36,
                 alignItems: 'center',
                 justifyContent: 'center',
-                opacity: protectionControlsDisabled ? 0.3 : 0.8,
+                opacity: protectionControlsDisabled ? 0.3 : 0.75,
               }}
             >
               <Text style={{ color: textMuted, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold }}>×</Text>
@@ -1246,16 +1276,14 @@ function ChartTradeStopLevelsSection({
             accessibilityRole="button"
             accessibilityLabel={`Increase ${t('Take Profit')}`}
             style={{
-              width: 32,
-              height: 34,
-              borderLeftWidth: 1,
-              borderLeftColor: borderColor,
+              width: 36,
+              height: 36,
               alignItems: 'center',
               justifyContent: 'center',
-              opacity: protectionControlsDisabled ? 0.45 : 1,
+              opacity: protectionControlsDisabled ? 0.4 : 1,
             }}
           >
-            <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>+</Text>
+            <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, lineHeight: 20 }}>+</Text>
           </Pressable>
         </View>
       </View>
@@ -1285,8 +1313,6 @@ function ChartTradeSheetContent({
   // Theme colors, each with a dark-theme fallback.
   const T = useTheme() as Record<string, any>;
   const { t } = useTranslation();
-  const panelColor = T.glass2 ?? '#1E1E1E';
-  const softColor = T.glass1 ?? '#141414';
   const borderColor = T.border ?? 'rgba(255,255,255,0.09)';
   const textColor = T.text ?? '#F8FAFC';
   const textSub = T.textSub ?? 'rgba(235,235,245,0.72)';
@@ -1506,23 +1532,17 @@ function ChartTradeSheetContent({
           useMtPendingTradeSheetLayout={useMtPendingTradeSheetLayout}
         />
 
-        {/* Column of order setting cards. */}
-        {/* Spaced Order Parameter Cards */}
-        <View style={{ gap: 8 }}>
-          {/* Live price card: bid (sell price) on the left and ask (buy price) on the right. A dash
-              shows until the first price arrives. */}
-
-          {/* Live Bid / Ask Card */}
+        {/* Column of plain order setting rows separated by thin dividers. */}
+        <View style={{ gap: 0 }}>
+          {/* Live price row: bid (sell price) on the left and ask (buy price) on the right. */}
           <View
             style={{
               flexDirection: 'row',
               alignItems: 'center',
-              minHeight: 40,
-              borderRadius: 10,
-              borderWidth: 1,
-              borderColor,
-              backgroundColor: panelColor,
-              paddingHorizontal: 12,
+              minHeight: 42,
+              borderBottomWidth: 1,
+              borderBottomColor: borderColor,
+              paddingHorizontal: 0,
               paddingVertical: 6,
             }}
           >
@@ -1543,20 +1563,18 @@ function ChartTradeSheetContent({
             </View>
           </View>
 
-          {/* Trigger price card, only for pending orders: the price at which the order should open. */}
+          {/* Trigger price row, only for pending orders: plain row with stepper box on the right. */}
           {isPendingChartOrderType(sheet.chartTradeOrderType) ? (
             <View
               style={{
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                minHeight: 46,
-                paddingHorizontal: 12,
+                minHeight: 48,
+                paddingHorizontal: 0,
                 paddingVertical: 6,
-                borderRadius: 10,
-                borderWidth: 1,
-                borderColor,
-                backgroundColor: panelColor,
+                borderBottomWidth: 1,
+                borderBottomColor: borderColor,
                 gap: 10,
               }}
             >
@@ -1568,19 +1586,15 @@ function ChartTradeSheetContent({
                 {t('Trigger Price')}
               </Text>
 
-              {/* Box with minus, price and plus. */}
+              {/* Clean borderless minus, price and plus stepper. */}
               <View
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
                   flexShrink: 0,
-                  width: 174,
-                  height: 34,
-                  borderRadius: 7,
-                  borderWidth: 1,
-                  borderColor,
-                  backgroundColor: softColor,
-                  overflow: 'hidden',
+                  width: 176,
+                  height: 36,
+                  backgroundColor: 'transparent',
                 }}
               >
                 {/* Minus button: lowers the trigger price by one step. Off while the order is being
@@ -1592,15 +1606,13 @@ function ChartTradeSheetContent({
                   accessibilityRole="button"
                   accessibilityLabel={`Decrease ${t('Trigger Price')}`}
                   style={{
-                    width: 32,
-                    height: 34,
-                    borderRightWidth: 1,
-                    borderRightColor: borderColor,
+                    width: 36,
+                    height: 36,
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
                 >
-                  <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>−</Text>
+                  <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, lineHeight: 20 }}>−</Text>
                 </Pressable>
 
                 {/* The price itself. Tap it to open the fine price stepper. */}
@@ -1649,35 +1661,30 @@ function ChartTradeSheetContent({
                   accessibilityRole="button"
                   accessibilityLabel={`Increase ${t('Trigger Price')}`}
                   style={{
-                    width: 32,
-                    height: 34,
-                    borderLeftWidth: 1,
-                    borderLeftColor: borderColor,
+                    width: 36,
+                    height: 36,
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
                 >
-                  <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>+</Text>
+                  <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, lineHeight: 20 }}>+</Text>
                 </Pressable>
               </View>
             </View>
           ) : null}
 
-          {/* Stop limit price card, only for "Buy Stop Limit" and "Sell Stop Limit" orders. When
-              the trigger price is reached, a limit order is placed at this second price. */}
+          {/* Stop limit price row, only for "Buy Stop Limit" and "Sell Stop Limit" orders. */}
           {sheet.isStopLimitChartOrder ? (
             <View
               style={{
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                minHeight: 46,
-                paddingHorizontal: 12,
+                minHeight: 48,
+                paddingHorizontal: 0,
                 paddingVertical: 6,
-                borderRadius: 10,
-                borderWidth: 1,
-                borderColor,
-                backgroundColor: panelColor,
+                borderBottomWidth: 1,
+                borderBottomColor: borderColor,
                 gap: 10,
               }}
             >
@@ -1689,19 +1696,15 @@ function ChartTradeSheetContent({
                 {t('Stop Limit Price')}
               </Text>
 
-              {/* Box with minus, price and plus, same as the trigger price card. */}
+              {/* Clean borderless minus, price and plus stepper for Stop Limit Price. */}
               <View
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
                   flexShrink: 0,
-                  width: 174,
-                  height: 34,
-                  borderRadius: 7,
-                  borderWidth: 1,
-                  borderColor,
-                  backgroundColor: softColor,
-                  overflow: 'hidden',
+                  width: 176,
+                  height: 36,
+                  backgroundColor: 'transparent',
                 }}
               >
                 {/* Minus button for the stop limit price. */}
@@ -1712,20 +1715,18 @@ function ChartTradeSheetContent({
                   accessibilityRole="button"
                   accessibilityLabel={`Decrease ${t('Stop Limit Price')}`}
                   style={{
-                    width: 32,
-                    height: 34,
-                    borderRightWidth: 1,
-                    borderRightColor: borderColor,
+                    width: 36,
+                    height: 36,
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
                 >
-                  <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>−</Text>
+                  <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, lineHeight: 20 }}>−</Text>
                 </Pressable>
 
                 {/* The stop limit price. Tap to open its stepper, or drag up or down to change it. */}
                 <Pressable
-                  style={{ flex: 1, height: 34, alignItems: 'center', justifyContent: 'center' }}
+                  style={{ flex: 1, height: 36, alignItems: 'center', justifyContent: 'center' }}
                   onPress={handlers.onOpenStopLimitPriceStepper}
                   unstable_pressDelay={0}
                   accessibilityRole="button"
@@ -1747,7 +1748,7 @@ function ChartTradeSheetContent({
                       adjustsFontSizeToFit
                       style={{
                         color: textColor,
-                        fontSize: FONT_SIZE.base,
+                        fontSize: FONT_SIZE.lg,
                         fontWeight: FONT_WEIGHT.uiSemibold,
                         fontVariant: ['tabular-nums'],
                       }}
@@ -1766,15 +1767,13 @@ function ChartTradeSheetContent({
                   accessibilityRole="button"
                   accessibilityLabel={`Increase ${t('Stop Limit Price')}`}
                   style={{
-                    width: 32,
-                    height: 34,
-                    borderLeftWidth: 1,
-                    borderLeftColor: borderColor,
+                    width: 36,
+                    height: 36,
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
                 >
-                  <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>+</Text>
+                  <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, lineHeight: 20 }}>+</Text>
                 </Pressable>
               </View>
             </View>
@@ -1791,17 +1790,17 @@ function ChartTradeSheetContent({
           />
 
           {/* Expiration: how long the order stays active. Pending orders get the full expiration
-              picker. Other order types get a simple row that opens a menu. */}
+              picker (plain style on the sheet). Other order types get a simple row. */}
           {sheet.showChartTradeExpiration ? (isPendingChartOrderType(sheet.chartTradeOrderType)
-            ? <PendingExpirationPicker value={sheet.chartPendingTimeInForce ?? 'GTC'} expiry={sheet.chartPendingExpiry ?? null} onChange={handlers.onChangePendingExpiration} />
-            : <Pressable style={[styles.chartTradeInfoRow, { minHeight: 42, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor, backgroundColor: panelColor }]} onPress={handlers.onOpenExpirationMenu}>
+            ? <PendingExpirationPicker plain value={sheet.chartPendingTimeInForce ?? 'GTC'} expiry={sheet.chartPendingExpiry ?? null} onChange={handlers.onChangePendingExpiration} />
+            : <Pressable style={[styles.chartTradeInfoRow, { minHeight: 44, paddingHorizontal: 0, borderBottomWidth: 1, borderBottomColor: borderColor }]} onPress={handlers.onOpenExpirationMenu}>
               <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium }}>{t('Expiration')}</Text>
               <Text style={{ color: colors.blue, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium }}>{t(sheet.chartTradeExpiration)}</Text>
             </Pressable>) : null}
 
-          {/* Comment card: a short note saved with the order (at most 31 characters). */}
+          {/* Comment row: a short note saved with the order (at most 31 characters). */}
           {sheet.showChartTradeComment ? (
-            <View style={{ minHeight: 42, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor, backgroundColor: panelColor, justifyContent: 'center' }}>
+            <View style={{ minHeight: 44, paddingHorizontal: 0, borderBottomWidth: 1, borderBottomColor: borderColor, justifyContent: 'center' }}>
               {/* While the user edits the comment here (and not in the floating editor), show a
                   text field with a check mark button. Otherwise show a simple row with the current
                   comment. */}
@@ -2060,7 +2059,7 @@ function ChartTradeSheetContent({
  * Pinned header rendered OUTSIDE the ScrollView so it never scrolls away.
  * Contains: symbol selector + SL/TP shortcuts + order type tabs.
  */
-function ChartTradeSheetPinnedHeader({
+const ChartTradeSheetPinnedHeader = React.memo(function ChartTradeSheetPinnedHeader({
   styles,
   colors,
   symbolHeader,
@@ -2238,7 +2237,7 @@ function ChartTradeSheetPinnedHeader({
       </ScrollView>
     </>
   );
-}
+});
 
 // Scrolling part of the open trade sheet, under the pinned header. It holds the same cards as the
 // single-piece layout: volume, bid / ask, trigger price, stop limit price, SL / TP, expiration,
@@ -2254,6 +2253,7 @@ function ChartTradeSheetBody({
   symbolHeader,
   sheet,
   handlers,
+  bodyActive = true,
 }: {
   components: TradeFeatureComponents;
   styles: any;
@@ -2269,6 +2269,7 @@ function ChartTradeSheetBody({
   };
   sheet: any;
   handlers: any;
+  bodyActive?: boolean;
 }) {
   // Read the color theme and pick the passed-in components.
   const T = useTheme() as Record<string, any>;
@@ -2279,8 +2280,6 @@ function ChartTradeSheetBody({
   } = components;
 
   // Theme colors, each with a dark-theme fallback.
-  const panelColor = T.glass2 ?? '#1E1E1E';
-  const softColor = T.glass1 ?? '#141414';
   const borderColor = T.border ?? 'rgba(255,255,255,0.09)';
   const textColor = T.text ?? '#F8FAFC';
   const textSub = T.textSub ?? 'rgba(235,235,245,0.72)';
@@ -2325,55 +2324,37 @@ function ChartTradeSheetBody({
   };
 
   return (
-    // Body column.
+    // Body column: plain parameter rows grouped cleanly above the primary action buttons.
     <View style={[styles.chartTradeSheetBody, useMtPendingTradeSheetLayout && styles.chartTradeSheetBodyPending]}>
-      {/* Volume controls. */}
-      <ChartTradeVolumeSection
-        ChartTradeVolumeSlider={ChartTradeVolumeSlider}
-        styles={styles}
-        colors={colors}
-        sheet={sheet}
-        handlers={handlers}
-        useMtPendingTradeSheetLayout={useMtPendingTradeSheetLayout}
-      />
-
-      {/* Column of order setting cards. */}
-      {/* Spaced Order Parameter Cards */}
       <View style={TF_STYLES.spacedCards}>
-        {/* Live price card: bid on the left, ask on the right. */}
-        {/* Live Bid / Ask Card */}
-        <View
-          style={[
-            TF_STYLES.bidAskCardBase,
-            { borderColor, backgroundColor: panelColor },
-          ]}
-        >
-          <View style={TF_STYLES.bidRowHalf}>
-            <Text style={[TF_STYLES.eyebrowXsTextBase, { color: textMuted }]}>{t('Bid')}</Text>
-            <Text numberOfLines={1} style={[TF_STYLES.tabularBaseTextBase, { color: textColor }]}>
-              {/* Use the sheet's bid, or the header's bid when the sheet has none yet. Two dashes
-                  when there is no price at all. */}
-              {(sheet.chartBid || symbolHeader.chartBid) > 0 ? formatBackendPrice(sheet.chartBid || symbolHeader.chartBid, '--', decimals) : '--'}
-            </Text>
-          </View>
+        {/* Volume controls. */}
+        <ChartTradeVolumeSection
+          ChartTradeVolumeSlider={ChartTradeVolumeSlider}
+          styles={styles}
+          colors={colors}
+          sheet={sheet}
+          handlers={handlers}
+          useMtPendingTradeSheetLayout={useMtPendingTradeSheetLayout}
+        />
 
-          {/* Thin divider between bid and ask. */}
-          <View style={[TF_STYLES.divider16Base, { backgroundColor: borderColor }]} />
-          <View style={TF_STYLES.askRowHalf}>
-            <Text style={[TF_STYLES.eyebrowXsTextBase, { color: textMuted }]}>{t('Ask')}</Text>
-            <Text numberOfLines={1} style={[TF_STYLES.tabularBaseTextBase, { color: textColor }]}>
-              {/* Same fallback for the ask price. */}
-              {(sheet.chartAsk || symbolHeader.chartAsk) > 0 ? formatBackendPrice(sheet.chartAsk || symbolHeader.chartAsk, '--', decimals) : '--'}
-            </Text>
-          </View>
-        </View>
+        {/* Live price row: isolated subscriber so ticks repaint only Bid/Ask without portal invalidation. */}
+        <ChartTradeLiveBidAskRow
+          symbol={sheet.chartSymbol ?? symbolHeader.displaySymbol ?? ''}
+          active={bodyActive}
+          fallbackBid={sheet.chartBid || symbolHeader.chartBid || 0}
+          fallbackAsk={sheet.chartAsk || symbolHeader.chartAsk || 0}
+          decimals={decimals}
+          borderColor={borderColor}
+          textColor={textColor}
+          textMuted={textMuted}
+        />
 
-        {/* Trigger price card, only for pending orders. */}
+        {/* Trigger price row, only for pending orders. */}
         {isPendingChartOrderType(sheet.chartTradeOrderType) ? (
           <View
             style={[
               TF_STYLES.paramRowCardBase,
-              { borderColor, backgroundColor: panelColor },
+              { borderBottomColor: borderColor },
             ]}
           >
             <Text
@@ -2384,13 +2365,8 @@ function ChartTradeSheetBody({
               {t('Trigger Price')}
             </Text>
 
-            {/* Box with minus, price and plus. */}
-            <View
-              style={[
-                TF_STYLES.stepperBoxBase,
-                { borderColor, backgroundColor: softColor },
-              ]}
-            >
+            {/* Clean borderless minus, price and plus stepper. */}
+            <View style={TF_STYLES.stepperBoxBase}>
               {/* Minus button. Off while the order is being sent. */}
               <Pressable
                 disabled={!!sheet.chartPendingOrderSubmitting}
@@ -2398,7 +2374,7 @@ function ChartTradeSheetBody({
                 unstable_pressDelay={0}
                 accessibilityRole="button"
                 accessibilityLabel={`Decrease ${t('Trigger Price')}`}
-                style={[TF_STYLES.stepperBtnLeftBase, { borderRightColor: borderColor }]}
+                style={TF_STYLES.stepperBtnLeftBase}
               >
                 <Text style={[TF_STYLES.stepperSignTextBase, { color: textSub }]}>−</Text>
               </Pressable>
@@ -2422,16 +2398,21 @@ function ChartTradeSheetBody({
                   enabled={!sheet.chartPendingOrderSubmitting}
                   onChange={handlers.onDragPrice}
                 >
-                  <Text
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    style={[TF_STYLES.tabularBaseTextBase, { color: textColor }]}
-                  >
-                    {/* The chosen price, or the bid while none is chosen, or two dashes. */}
-                    {sheet.chartTradePrice > 0
-                      ? formatBackendPrice(sheet.chartTradePrice, '--', decimals)
-                      : (sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid, '--', decimals) : '--')}
-                  </Text>
+                  {(() => {
+                    const triggerPriceText =
+                      sheet.chartTradePrice > 0
+                        ? formatBackendPrice(sheet.chartTradePrice, '--', decimals)
+                        : (sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid, '--', decimals) : '--');
+                    return (
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit={triggerPriceText.length > 9}
+                        style={[TF_STYLES.tabularBaseTextBase, { fontSize: FONT_SIZE.lg, color: textColor }]}
+                      >
+                        {triggerPriceText}
+                      </Text>
+                    );
+                  })()}
                 </PriceDragControl>
               </Pressable>
 
@@ -2442,7 +2423,7 @@ function ChartTradeSheetBody({
                 unstable_pressDelay={0}
                 accessibilityRole="button"
                 accessibilityLabel={`Increase ${t('Trigger Price')}`}
-                style={[TF_STYLES.stepperBtnRightBase, { borderLeftColor: borderColor }]}
+                style={TF_STYLES.stepperBtnRightBase}
               >
                 <Text style={[TF_STYLES.stepperSignTextBase, { color: textSub }]}>+</Text>
               </Pressable>
@@ -2450,20 +2431,18 @@ function ChartTradeSheetBody({
           </View>
         ) : null}
 
-        {/* Stop limit price card, only for stop limit orders. */}
+        {/* Stop limit price row, only for stop limit orders. */}
         {sheet.isStopLimitChartOrder ? (
           <View
             style={{
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'space-between',
-              minHeight: 46,
-              paddingHorizontal: 12,
-              paddingVertical: 6,
-              borderRadius: 10,
-              borderWidth: 1,
-              borderColor,
-              backgroundColor: panelColor,
+              minHeight: 50,
+              paddingHorizontal: 0,
+              paddingVertical: 8,
+              borderBottomWidth: 1,
+              borderBottomColor: borderColor,
               gap: 10,
             }}
           >
@@ -2475,19 +2454,15 @@ function ChartTradeSheetBody({
               {t('Stop Limit Price')}
             </Text>
 
-            {/* Box with minus, price and plus. */}
+            {/* Clean borderless minus, price and plus stepper. */}
             <View
               style={{
                 flexDirection: 'row',
                 alignItems: 'center',
                 flexShrink: 0,
-                width: 174,
-                height: 34,
-                borderRadius: 7,
-                borderWidth: 1,
-                borderColor,
-                backgroundColor: softColor,
-                overflow: 'hidden',
+                width: 176,
+                height: 36,
+                backgroundColor: 'transparent',
               }}
             >
               {/* Minus button for the stop limit price. */}
@@ -2498,20 +2473,18 @@ function ChartTradeSheetBody({
                 accessibilityRole="button"
                 accessibilityLabel={`Decrease ${t('Stop Limit Price')}`}
                 style={{
-                  width: 32,
-                  height: 34,
-                  borderRightWidth: 1,
-                  borderRightColor: borderColor,
+                  width: 36,
+                  height: 36,
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
               >
-                <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>−</Text>
+                <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, lineHeight: 20 }}>−</Text>
               </Pressable>
 
               {/* The stop limit price. Tap to open its stepper, or drag to change it. */}
               <Pressable
-                style={{ flex: 1, height: 34, alignItems: 'center', justifyContent: 'center' }}
+                style={{ flex: 1, height: 36, alignItems: 'center', justifyContent: 'center' }}
                 onPress={handlers.onOpenStopLimitPriceStepper}
                 unstable_pressDelay={0}
                 accessibilityRole="button"
@@ -2527,19 +2500,26 @@ function ChartTradeSheetBody({
                   enabled={!sheet.chartPendingOrderSubmitting}
                   onChange={handlers.onDragStopLimitPrice}
                 >
-                  <Text
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    style={{
-                      color: textColor,
-                      fontSize: FONT_SIZE.base,
-                      fontWeight: FONT_WEIGHT.uiSemibold,
-                      fontVariant: ['tabular-nums'],
-                    }}
-                  >
-                    {/* The stop limit price, or two dashes when it is not set yet. */}
-                    {sheet.chartTradeStopLimitPrice > 0 ? formatBackendPrice(sheet.chartTradeStopLimitPrice, '--', decimals) : '--'}
-                  </Text>
+                  {(() => {
+                    const stopLimitPriceText =
+                      sheet.chartTradeStopLimitPrice > 0
+                        ? formatBackendPrice(sheet.chartTradeStopLimitPrice, '--', decimals)
+                        : '--';
+                    return (
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit={stopLimitPriceText.length > 9}
+                        style={{
+                          color: textColor,
+                          fontSize: FONT_SIZE.lg,
+                          fontWeight: FONT_WEIGHT.uiSemibold,
+                          fontVariant: ['tabular-nums'],
+                        }}
+                      >
+                        {stopLimitPriceText}
+                      </Text>
+                    );
+                  })()}
                 </PriceDragControl>
               </Pressable>
 
@@ -2551,15 +2531,13 @@ function ChartTradeSheetBody({
                 accessibilityRole="button"
                 accessibilityLabel={`Increase ${t('Stop Limit Price')}`}
                 style={{
-                  width: 32,
-                  height: 34,
-                  borderLeftWidth: 1,
-                  borderLeftColor: borderColor,
+                  width: 36,
+                  height: 36,
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
               >
-                <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>+</Text>
+                <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, lineHeight: 20 }}>+</Text>
               </Pressable>
             </View>
           </View>
@@ -2575,12 +2553,13 @@ function ChartTradeSheetBody({
           useMtPendingTradeSheetLayout={useMtPendingTradeSheetLayout}
         />
 
-        {/* Expiration: the full picker for pending orders, or a simple row that opens a menu
+        {/* Expiration: the full picker for pending orders (plain style on the sheet), or a simple row
             otherwise. */}
         {sheet.showChartTradeExpiration ? (isPendingChartOrderType(sheet.chartTradeOrderType) ? (
           // Lets the user choose how long a pending order stays: GTC (good till cancelled), today
           // only, or until a chosen date and time.
           <PendingExpirationPicker
+            plain
             value={sheet.chartPendingTimeInForce ?? 'GTC'}
             expiry={sheet.chartPendingExpiry ?? null}
             onChange={handlers.onChangePendingExpiration}
@@ -2588,7 +2567,7 @@ function ChartTradeSheetBody({
         ) : (
           // Simple "Expiration" row with the current choice. Tapping opens the expiration menu.
           <Pressable
-            style={[styles.chartTradeInfoRow, { minHeight: 42, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor, backgroundColor: panelColor }]}
+            style={[styles.chartTradeInfoRow, { minHeight: 44, paddingHorizontal: 0, borderBottomWidth: 1, borderBottomColor: borderColor }]}
             onPress={handlers.onOpenExpirationMenu}
           >
             <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium }}>{t('Expiration')}</Text>
@@ -2596,9 +2575,9 @@ function ChartTradeSheetBody({
           </Pressable>
         )) : null}
 
-        {/* Comment card (a short note saved with the order, at most 31 characters). */}
+        {/* Comment row (a short note saved with the order, at most 31 characters). */}
         {sheet.showChartTradeComment ? (
-          <View style={{ minHeight: 42, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor, backgroundColor: panelColor, justifyContent: 'center' }}>
+          <View style={{ minHeight: 46, paddingHorizontal: 0, justifyContent: 'center' }}>
             {/* While editing here, show a text field and a check mark. Otherwise show the saved
                 comment row. */}
             {sheet.chartTradeCommentFocused && !sheet.showFloatingChartTradeCommentEditor ? (
@@ -2661,7 +2640,7 @@ function ChartTradeSheetBody({
                 unstable_pressDelay={0}
               >
                 {/* "Comment" label on the left. */}
-                <Text style={{ color: textMuted, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium }}>
+                <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}>
                   {t('Comment')}
                 </Text>
 
@@ -2695,6 +2674,7 @@ function ChartTradeSheetBody({
             volumeBounds={sheet.tradeVolumeBounds}
             chartWindowPaneId={sheet.chartWindowPaneId}
             comment={sheet.chartTradeComment}
+            active={bodyActive}
 
             // Send SL / TP with the new order only when they belong to the new order, the broker
             // allows it, and the level is switched on.
@@ -2966,6 +2946,12 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
     [handlers],
   );
 
+  // Pause background iOS quote store bursts while scrolling inside the expanded trade sheet.
+  const iosScrollPauseHandlers =
+    typeof useIosScrollPauseHandlers === 'function'
+      ? useIosScrollPauseHandlers({ settleMs: 48 })
+      : undefined;
+
   // The live Sell / Buy buttons and the lot picker come from the chart screen.
   const {
     LiveTradeButtons,
@@ -2975,20 +2961,53 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
   // Whether the Sell / Lot / Buy row should stay docked while the sheet is open.
   const showInlineFooterDock = !!sheet.showInlineFooterDockWhileSheetOpen;
 
-  // The scrolling body is active when expanded; after the collapsed slide-in finishes (~220ms),
-  // pre-warm the body clipped below the collapsed viewport so expanding or dragging up runs at
-  // pure 60/120fps GPU translateY with zero frame-0 React mount jank. When the sheet hides,
-  // unmount the body immediately so no dormant Android EditText exists while hidden (`RTX5-MOBILE-2M`).
+  // Build the sheet while the chart screen is focused, even when it is not shown yet. Then a tap
+  // on SL / TP can show it at once, with no build delay. Retain once warmed so rapid tab switches
+  // away from and back to Chart never delete and recreate 33+ native views on every visit, while
+  // still releasing the retained tree if low-RAM iOS/Android memory pressure evicts the portal.
+  const mountTradeSheet = !!(sheet.mountChartTradeSheet || sheet.showChartTradeSheet);
+  const retainedTradeSheetRef = React.useRef(mountTradeSheet);
+  if (mountTradeSheet) {
+    retainedTradeSheetRef.current = true;
+  } else if (sheet.chartTradeSheetPortalEnabled && !sheet.chartTradeSheetPortalKeepMounted) {
+    retainedTradeSheetRef.current = false;
+  }
+  const keepTradeSheetMounted = mountTradeSheet || retainedTradeSheetRef.current;
+
+  // The scrolling body is active when expanded. On iOS, pre-warm the body once during idle time
+  // after Chart focuses and keep it retained across open/close cycles (zero UIKit view mount/unmount
+  // churn on tap or upward drag; live quote hooks inside the body stay inactive while hidden).
+  // On Android, keep the 220ms post-slide pre-warm and unmount immediately on hide so no dormant
+  // Android EditText exists while hidden (`RTX5-MOBILE-2M`).
   const showSheetBody = shouldRenderChartTradeSheetBody({
     chartTradeSheetMode: sheet.chartTradeSheetMode,
   });
   const [bodyPrewarmed, setBodyPrewarmed] = React.useState(false);
   React.useEffect(() => {
+    if (Platform.OS === 'ios') {
+      if (!keepTradeSheetMounted) {
+        setBodyPrewarmed(false);
+        return undefined;
+      }
+      if (bodyPrewarmed) {
+        return undefined;
+      }
+      if (showSheetBody || (sheet.chartTradeSheetDragRevealEpoch ?? 0) > 0) {
+        setBodyPrewarmed(true);
+        return undefined;
+      }
+      const delayMs = sheet.showChartTradeSheet ? 180 : 450;
+      const timer = setTimeout(() => {
+        setBodyPrewarmed(true);
+      }, delayMs);
+      return () => clearTimeout(timer);
+    }
+
     if (!sheet.showChartTradeSheet) {
       setBodyPrewarmed(false);
       return undefined;
     }
-    if (showSheetBody) {
+    if (showSheetBody || (sheet.chartTradeSheetDragRevealEpoch ?? 0) > 0) {
       setBodyPrewarmed(true);
       return undefined;
     }
@@ -2996,8 +3015,9 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
       setBodyPrewarmed(true);
     }, 220);
     return () => clearTimeout(timer);
-  }, [sheet.showChartTradeSheet, showSheetBody]);
-  const shouldMountSheetBody = showSheetBody || (!!sheet.showChartTradeSheet && bodyPrewarmed);
+  }, [bodyPrewarmed, keepTradeSheetMounted, sheet.chartTradeSheetDragRevealEpoch, sheet.showChartTradeSheet, showSheetBody]);
+  const shouldMountSheetBody = showSheetBody || (!!sheet.showChartTradeSheet && bodyPrewarmed) || (Platform.OS === 'ios' && bodyPrewarmed && keepTradeSheetMounted);
+  const sheetBodyLiveActive = !!sheet.showChartTradeSheet && (showSheetBody || (sheet.chartTradeSheetDragRevealEpoch ?? 0) > 0);
 
   // Use the slim header when the collapsed sheet sits in the bottom menu space (portal on).
   const compactForAppMenu =
@@ -3064,18 +3084,82 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
   // visible.
   const tradeSheetFrameBottom = tradeSheetBottomInset;
 
-  // Build the sheet while the chart screen is focused, even when it is not shown yet. Then a tap
-  // on SL / TP can show it at once, with no build delay. Retain once warmed so rapid tab switches
-  // away from and back to Chart never delete and recreate 33+ native views on every visit, while
-  // still releasing the retained tree if low-RAM iOS/Android memory pressure evicts the portal.
-  const mountTradeSheet = !!(sheet.mountChartTradeSheet || sheet.showChartTradeSheet);
-  const retainedTradeSheetRef = React.useRef(mountTradeSheet);
-  if (mountTradeSheet) {
-    retainedTradeSheetRef.current = true;
-  } else if (sheet.chartTradeSheetPortalEnabled && !sheet.chartTradeSheetPortalKeepMounted) {
-    retainedTradeSheetRef.current = false;
-  }
-  const keepTradeSheetMounted = mountTradeSheet || retainedTradeSheetRef.current;
+  const sheetBodyScrollView = shouldMountSheetBody ? (
+    <ScrollView
+      pointerEvents={showSheetBody ? 'auto' : 'none'}
+      accessibilityElementsHidden={Platform.OS === 'ios' ? !showSheetBody : undefined}
+      importantForAccessibility={showSheetBody ? 'auto' : 'no-hide-descendants'}
+
+      // On iOS, a finger that starts on a button can still scroll the list.
+      canCancelContentTouches={Platform.OS === 'ios'}
+      contentInsetAdjustmentBehavior="never"
+      automaticallyAdjustContentInsets={false}
+
+      // Lets the chart screen scroll the body, for example to a field above the
+      // keyboard.
+      ref={sheet.chartTradeSheetScrollRef}
+      style={styles.chartTradeSheetContentScroll}
+      contentContainerStyle={[
+        styles.chartTradeSheetContent,
+
+        // Extra space at the end, so the last card is not hidden under the system bar
+        // or keyboard.
+        { paddingBottom: sheet.chartTradeSheetContentBottomPadding },
+      ]}
+      nestedScrollEnabled
+
+      // Smooth native scrolling: allow light bounce on iOS, keep
+      // Android overscroll off, and avoid thrashing on every frame.
+      bounces={Platform.OS === 'ios'}
+      alwaysBounceVertical={false}
+      overScrollMode="never"
+      decelerationRate="normal"
+
+      // Android Fabric: never detach off-screen subviews here. The clipping
+      // state in ReactViewGroup.updateClippingToRect desyncs when children
+      // mount/mutate dynamically and crashes SurfaceMountingManager.addViewAt;
+      // windowSize already bounds how many rows stay mounted.
+      removeClippedSubviews={false}
+      showsVerticalScrollIndicator={false}
+
+      // Taps work while the keyboard is open.
+      keyboardShouldPersistTaps="always"
+
+      // Scrolling closes the keyboard, except while the user types a comment.
+      keyboardDismissMode={sheet.chartTradeCommentFocused ? 'none' : Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+
+      // 16ms is enough for offset bookkeeping; lower values force
+      // JS scroll events every frame and make the sheet feel sticky.
+      scrollEventThrottle={32}
+      onScrollBeginDrag={iosScrollPauseHandlers?.onScrollBeginDrag}
+      onScrollEndDrag={iosScrollPauseHandlers?.onScrollEndDrag}
+      onMomentumScrollBegin={iosScrollPauseHandlers?.onMomentumScrollBegin}
+      onMomentumScrollEnd={iosScrollPauseHandlers?.onMomentumScrollEnd}
+
+      // Keep the Comment editor and apply checkmark scrolled cleanly above the
+      // keyboard the moment bottom keyboard padding expands on Android or iOS.
+      onContentSizeChange={() => {
+        if (sheet.chartTradeCommentFocused) {
+          handlers.onCommentContentSizeChange?.();
+        }
+      }}
+
+      // Tell the chart screen how far the body is scrolled.
+      onScroll={handleTradeSheetScroll}
+    >
+      {/* The scrolling body with all order cards. */}
+      <ChartTradeSheetBody
+        components={components}
+        styles={styles}
+        isDark={isDark}
+        colors={colors}
+        symbolHeader={symbolHeader}
+        sheet={sheet}
+        handlers={handlers}
+        bodyActive={sheetBodyLiveActive}
+      />
+    </ScrollView>
+  ) : null;
 
   return (
     // A fragment: groups the parts without adding an extra box around them.
@@ -3088,6 +3172,7 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
         visible={!!sheet.chartTradeSheetPortalVisible}
         top={sheet.chartTradeSheetPortalTop}
         bottom={sheet.chartTradeSheetPortalBottom}
+        prewarmKey={Platform.OS === 'ios' ? bodyPrewarmed : false}
       >
         {/* The sheet itself. */}
         {keepTradeSheetMounted ? (
@@ -3136,11 +3221,13 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
                     : undefined,
                 ]}
               >
-                {/* Top part: drag handle and pinned header. When collapsed, it uses a style made for
-                  dragging. */}
+                {/* Top part: drag handle and pinned header. Only expand to fill the sheet when the
+                  body ScrollView is not mounted yet; once the body is mounted (pre-warmed or
+                  expanded), keeping `flex: 1` here splits the sheet 50/50 and creates a giant
+                  empty black gap between the order-type tabs and Volume while dragging upward. */}
                 <View
                   collapsable={false}
-                  style={!showSheetBody ? styles.chartTradeSheetCollapsedDragSurface : undefined}
+                  style={!shouldMountSheetBody ? styles.chartTradeSheetCollapsedDragSurface : undefined}
                 >
                   {/* Drag gesture from the chart screen: dragging the handle up or down opens or
                     closes the sheet. */}
@@ -3194,80 +3281,29 @@ export const ChartTradeOverlayLayer = React.memo(function ChartTradeOverlayLayer
                   />
                 </View>
 
-                {/* Scrolling body: visible and interactive when expanded; pre-warmed below the
-                    collapsed fold after the entrance slide finishes so expanding/dragging runs at
-                    locked 60/120fps with zero mount stutter. */}
-                {shouldMountSheetBody ? (
-                  <ScrollView
-                    pointerEvents={showSheetBody ? 'auto' : 'none'}
-                    accessibilityElementsHidden={Platform.OS === 'ios' ? !showSheetBody : undefined}
-                    importantForAccessibility={showSheetBody ? 'auto' : 'no-hide-descendants'}
-
-                    // On iOS, a finger that starts on a button can still scroll the list.
-                    canCancelContentTouches={Platform.OS === 'ios'}
-                    contentInsetAdjustmentBehavior="never"
-                    automaticallyAdjustContentInsets={false}
-
-                    // Lets the chart screen scroll the body, for example to a field above the
-                    // keyboard.
-                    ref={sheet.chartTradeSheetScrollRef}
-                    style={styles.chartTradeSheetContentScroll}
-                    contentContainerStyle={[
-                      styles.chartTradeSheetContent,
-
-                      // Extra space at the end, so the last card is not hidden under the system bar
-                      // or keyboard.
-                      { paddingBottom: sheet.chartTradeSheetContentBottomPadding },
-                    ]}
-                    nestedScrollEnabled
-
-                    // Smooth native scrolling: allow light bounce on iOS, keep
-                    // Android overscroll off, and avoid thrashing on every frame.
-                    bounces={Platform.OS === 'ios'}
-                    alwaysBounceVertical={false}
-                    overScrollMode="never"
-                    decelerationRate="normal"
-
-                    // Android Fabric: never detach off-screen subviews here. The clipping
-                    // state in ReactViewGroup.updateClippingToRect desyncs when children
-                    // mount/mutate dynamically and crashes SurfaceMountingManager.addViewAt;
-                    // windowSize already bounds how many rows stay mounted.
-                    removeClippedSubviews={false}
-                    showsVerticalScrollIndicator={false}
-
-                    // Taps work while the keyboard is open.
-                    keyboardShouldPersistTaps="always"
-
-                    // Scrolling closes the keyboard, except while the user types a comment.
-                    keyboardDismissMode={sheet.chartTradeCommentFocused ? 'none' : Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-
-                    // 16ms is enough for offset bookkeeping; lower values force
-                    // JS scroll events every frame and make the sheet feel sticky.
-                    scrollEventThrottle={32}
-
-                    // Keep the Comment editor and apply checkmark scrolled cleanly above the
-                    // keyboard the moment bottom keyboard padding expands on Android or iOS.
-                    onContentSizeChange={() => {
-                      if (sheet.chartTradeCommentFocused) {
-                        handlers.onCommentContentSizeChange?.();
-                      }
-                    }}
-
-                    // Tell the chart screen how far the body is scrolled.
-                    onScroll={handleTradeSheetScroll}
-                  >
-                    {/* The scrolling body with all order cards. */}
-                    <ChartTradeSheetBody
-                      components={components}
-                      styles={styles}
-                      isDark={isDark}
-                      colors={colors}
-                      symbolHeader={symbolHeader}
-                      sheet={sheet}
-                      handlers={handlers}
-                    />
-                  </ScrollView>
-                ) : null}
+                {/* Scrolling body: visible and interactive when expanded; pre-warmed directly
+                    beneath the pinned header (0px gap) once collapsed entrance finishes or upward
+                    drag starts, so dragging up glides smoothly at 60/120fps with zero empty void
+                    and zero layout jump on release. On iOS, a UI-thread opacity fade prevents any
+                    peek into the 16pt Home Indicator clearance strip while resting collapsed. On
+                    Android, keep opacity at 1 (no offscreen alpha layer around ReactEditText,
+                    `RTX5-MOBILE-2M`) since the collapsed viewport naturally clips below the tabs. */}
+                {sheetBodyScrollView
+                  ? (Platform.OS === 'ios' && sheet.chartTradeSheetBodyAnimatedStyle ? (
+                      <ChartAnimatedView
+                        collapsable={false}
+                        needsOffscreenAlphaCompositing={false}
+                        style={[
+                          styles.chartTradeSheetContentScroll,
+                          sheet.chartTradeSheetBodyAnimatedStyle,
+                        ]}
+                      >
+                        {sheetBodyScrollView}
+                      </ChartAnimatedView>
+                    ) : (
+                      sheetBodyScrollView
+                    ))
+                  : null}
               </View>
             </ChartAnimatedView>
           </View>

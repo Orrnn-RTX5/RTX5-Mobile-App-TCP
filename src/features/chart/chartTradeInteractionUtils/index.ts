@@ -45,6 +45,8 @@ export {
   shouldHideChartTabBarForTradeInput,
   shouldShowChartTradePreviewOnChart,
   shouldSuppressChartTapMenu,
+  isPointInsideChartSymbolHeaderArea,
+  type ChartSymbolHeaderTapExclusionInput,
   resolveChartTradeSheetMaxHeight,
   resolveChartTradeSheetHeaderLift,
   resolveChartTradeSheetTopInset,

@@ -511,6 +511,7 @@ import { prepareChartObjectsLaunch } from './chartObjectsLaunchScope';
 import { createChartContextCommitScheduler } from './chartContextCommitScheduler';
 import { scheduleAfterFirstFrame, scheduleIdleWork } from '../../utils/startupScheduler';
 import {
+  getChartSymbolPickerLastClosedAtMs,
   hideChartSymbolPickerSheet,
   isChartSymbolPickerSheetActive,
   preloadChartSymbolPickerSheet,
@@ -564,6 +565,7 @@ import {
   resolveKeyboardResizesHost,
   resolveFooterTradeRowState,
   shouldSuppressChartTapMenu,
+  isPointInsideChartSymbolHeaderArea,
   shouldHideChartTabBarForTradeInput,
   shouldShowChartTradePreviewOnChart,
   shouldShowChartTradeSheetHeader,
@@ -683,7 +685,7 @@ import {
 } from './chartWindowRadialMenu';
 
 // Shared chart constants and small helpers (spacing, colors, timing, trade volume limits).
-import { ChartTapMenuViewport, CHART_AREA_TIME_SCALE_MIN_BAR_SPACING, CHART_AXIS_DIVIDER_DARK_COLOR as MT5_DARK_AXIS_BORDER_COLOR, CHART_AXIS_DIVIDER_LIGHT_COLOR as MT5_LIGHT_AXIS_BORDER_COLOR, CHART_DEFAULT_TIME_SCALE_BAR_SPACING, CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET, CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING, CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING, CHART_DRAWING_MAGNET_THRESHOLD_PX, CHART_GRID_LINE_STYLE, CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH, CHART_TAP_MENU_LOT_INPUT_SUPPRESSION_MS, CHART_TIME_SCALE_FIX_LEFT_EDGE, CHART_TIME_SCALE_FIX_RIGHT_EDGE, CHART_TRADE_COMPACT_SHEET_TOP_GAP, CHART_TRADE_INLINE_FOOTER_FALLBACK_HEIGHT, CHART_TRADE_SHEET_TOP_GAP, CHART_VIEWPORT_TOUCH_FAILSAFE_MS, formatLooseTradeVolumeLabel, resolveMaxTradeVolumeForMargin, getChartTradeContractSize, resolveVisibleTradeStopPreviewPrice, timeframes, ChartTradePreviewDragKey, TextInputCommitEvent, type ChartVisiblePriceRange } from "./ChartScreen.constants";
+import { ChartTapMenuViewport, CHART_AREA_TIME_SCALE_MIN_BAR_SPACING, CHART_AXIS_DIVIDER_DARK_COLOR as MT5_DARK_AXIS_BORDER_COLOR, CHART_AXIS_DIVIDER_LIGHT_COLOR as MT5_LIGHT_AXIS_BORDER_COLOR, CHART_DEFAULT_TIME_SCALE_BAR_SPACING, CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET, CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING, CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING, CHART_DRAWING_MAGNET_THRESHOLD_PX, CHART_GRID_LINE_STYLE, CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH, CHART_SYMBOL_HEADER_TAP_EXCLUSION_PADDING, CHART_TAP_MENU_LOT_INPUT_SUPPRESSION_MS, CHART_TAP_MENU_SYMBOL_PICKER_SUPPRESSION_MS, CHART_TIME_SCALE_FIX_LEFT_EDGE, CHART_TIME_SCALE_FIX_RIGHT_EDGE, CHART_TRADE_COMPACT_SHEET_TOP_GAP, CHART_TRADE_INLINE_FOOTER_FALLBACK_HEIGHT, CHART_TRADE_SHEET_TOP_GAP, CHART_VIEWPORT_TOUCH_FAILSAFE_MS, formatLooseTradeVolumeLabel, resolveMaxTradeVolumeForMargin, getChartTradeContractSize, resolveVisibleTradeStopPreviewPrice, timeframes, ChartTradePreviewDragKey, TextInputCommitEvent, type ChartVisiblePriceRange } from "./ChartScreen.constants";
 
 // Symbol metadata (flags, logos, full names), "show on chart" keys, exact quotes for the chart,
 // the live tick accumulator (builds the current candle from incoming prices), context-scoped
@@ -2546,16 +2548,43 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       ) {
         chartLiveQuoteRef.current = snap;
       }
+      if (
+        showAskPriceLineRef.current &&
+        typeof snap.ask === 'number' &&
+        Number.isFinite(snap.ask) &&
+        snap.ask > 0
+      ) {
+        const committed = lastCommittedChartLiveQuoteRef.current;
+        const committedMatchesSymbol =
+          Boolean(committed) &&
+          normalizeSymbol(committed?.symbol ?? '') === normalizedChartSymbolForQuote;
+        const committedHasAsk =
+          committedMatchesSymbol &&
+          typeof committed?.ask === 'number' &&
+          Number.isFinite(committed.ask) &&
+          committed.ask > 0;
+        if (!committedHasAsk) {
+          setChartLiveQuoteState(snap);
+        }
+      }
     };
     syncRefFromSnapshot();
     return subscribeLiveQuoteSnapshots([chartSymbol], syncRefFromSnapshot);
   }, [chartRuntimeActive, chartSymbol, normalizedChartSymbolForQuote]);
+
+  const chartTradeSheetGestureActiveRef = useRef(false);
+  const chartTradeSheetSpringClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chartTradeSheetIosDragPauseHeldRef = useRef(false);
+  const lastTradeSheetParentQuoteCommitAtRef = useRef(0);
 
   const chartLiveQuoteParentGateRef = useRef({
     chartRuntimeActive: false,
     chartSymbol: '',
     chartTradeDisplayQuoteScopeKey: '',
     showChartTradeSheet: false,
+    chartTradeSheetMode: 'hidden' as 'hidden' | 'collapsed' | 'expanded',
+    isPendingChartOrder: false,
+    hasActiveMarketProtection: false,
     chartStepperEditorOpen: false,
     showAskPriceLine: false,
     chartDirectProtectionActive: false,
@@ -2611,11 +2640,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
       const prevHasAsk = typeof prev?.ask === 'number' && Number.isFinite(prev.ask) && prev.ask > 0;
       const nextHasAsk = typeof nextQuote?.ask === 'number' && Number.isFinite(nextQuote.ask) && nextQuote.ask > 0;
-      const needsParentCommit =
-        gate.showChartTradeSheet ||
+      const structuralParentCommit =
         gate.chartStepperEditorOpen ||
         (gate.showAskPriceLine && prevHasAsk !== nextHasAsk) ||
-        gate.chartDirectProtectionActive ||
         prevLive !== nextLive ||
         (prev?.symbol ?? '') !== (nextQuote?.symbol ?? '') ||
         !gate.displayDecimalsSettled ||
@@ -2624,7 +2651,28 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           !gate.hasAreaDailyChangePct &&
           prev?.changePct !== nextQuote?.changePct);
 
-      if (needsParentCommit && prev !== nextQuote) {
+      // While the trade sheet is open, Bid/Ask and Market BUY/SELL buttons subscribe
+      // directly in isolated leaves. Avoid hammering full ChartScreen + Portal renders
+      // during sheet open springs, drags, or collapsed mode; when expanded or editing
+      // direct market protection, throttle parent refreshes for margin/P&L/validation.
+      let throttledSheetParentCommit = false;
+      if (
+        !structuralParentCommit &&
+        !chartTradeSheetGestureActiveRef.current &&
+        !isIosScrollPaused() &&
+        (gate.chartDirectProtectionActive ||
+          (gate.showChartTradeSheet && gate.chartTradeSheetMode === 'expanded'))
+      ) {
+        const nowMs = Date.now();
+        const minIntervalMs =
+          gate.hasActiveMarketProtection || gate.chartDirectProtectionActive ? 1000 : 1500;
+        if (nowMs - lastTradeSheetParentQuoteCommitAtRef.current >= minIntervalMs) {
+          lastTradeSheetParentQuoteCommitAtRef.current = nowMs;
+          throttledSheetParentCommit = true;
+        }
+      }
+
+      if ((structuralParentCommit || throttledSheetParentCommit) && prev !== nextQuote) {
         setChartLiveQuoteState(nextQuote);
       }
     },
@@ -5910,11 +5958,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Keep the parent quote-commit gate synced synchronously on every render so the
   // headless quote bridge knows immediately whether a quote tick needs a parent commit.
   const chartStepperEditorOpen = chartStepperEditor !== null;
+  const chartOrderIsPendingForGate = isPendingChartOrderType(chartTradeOrderType);
   chartLiveQuoteParentGateRef.current = {
     chartRuntimeActive,
     chartSymbol,
     chartTradeDisplayQuoteScopeKey,
     showChartTradeSheet,
+    chartTradeSheetMode,
+    isPendingChartOrder: chartOrderIsPendingForGate,
+    hasActiveMarketProtection: !chartOrderIsPendingForGate && (chartTradeSlEnabled || chartTradeTpEnabled),
     chartStepperEditorOpen,
     showAskPriceLine: showAskPriceLineEffective,
     chartDirectProtectionActive,
@@ -5926,11 +5978,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     replayDataFrozen: replayDataFrozenForMainPanel,
   };
 
-  // Whenever quote-consuming parent UI opens (trade sheet, stepper, Ask line,
-  // direct SL/TP draft) or the active symbol changes, immediately sync the latest
-  // imperative `chartLiveQuoteRef` into parent state on the same layout pass.
-  const needsLiveQuoteInParent =
-    showChartTradeSheet ||
+  // Sync imperative `chartLiveQuoteRef` into parent state synchronously when the
+  // symbol changes or stepper/Ask-line/direct-protection opens; for the trade sheet
+  // itself, avoid forcing a synchronous double-render in `useLayoutEffect` on Frame 0
+  // of opening collapsed mode (isolated Bid/Ask and trade buttons read live quotes
+  // directly, and expanded mode syncs post-paint below).
+  const needsSyncQuoteInLayout =
     chartStepperEditorOpen ||
     showAskPriceLineEffective ||
     chartDirectProtectionActive;
@@ -5951,7 +6004,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       chartLiveQuoteRef.current = latestMatchesSymbol;
     }
 
-    if (needsLiveQuoteInParent) {
+    if (needsSyncQuoteInLayout) {
       setChartLiveQuoteState((prev) =>
         prev === latestMatchesSymbol ? prev : latestMatchesSymbol,
       );
@@ -5970,8 +6023,34 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   }, [
     chartRuntimeActive,
     chartSymbol,
-    needsLiveQuoteInParent,
+    needsSyncQuoteInLayout,
     normalizedChartSymbolForQuote,
+  ]);
+
+  // Post-paint quote refresh when the trade sheet expands so margin estimate and
+  // pending validation reflect the latest quote without blocking Frame 0 open.
+  useEffect(() => {
+    if (!chartRuntimeActive || !showChartTradeSheet || chartTradeSheetMode !== 'expanded') {
+      return;
+    }
+    const latestRefQuote = chartLiveQuoteRef.current;
+    const latestMatchesSymbol =
+      latestRefQuote &&
+      normalizeSymbol(latestRefQuote.symbol ?? '') === normalizedChartSymbolForQuote
+        ? latestRefQuote
+        : getLatestLiveSymbolQuote(chartSymbol);
+    if (latestMatchesSymbol) {
+      lastTradeSheetParentQuoteCommitAtRef.current = Date.now();
+      setChartLiveQuoteState((prev) =>
+        prev === latestMatchesSymbol ? prev : latestMatchesSymbol,
+      );
+    }
+  }, [
+    chartRuntimeActive,
+    chartSymbol,
+    chartTradeSheetMode,
+    normalizedChartSymbolForQuote,
+    showChartTradeSheet,
   ]);
 
   // The cleaned candles, using the shared empty list when there are none.
@@ -7757,6 +7836,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // from the collapsed position. Also clears any focused trade-sheet input state and dismisses a
   // lingering iOS/Android keyboard when the footer lot editor is not active.
   const finalizeChartTradeSheetHide = useCallback(() => {
+    if (chartTradeSheetSpringClearTimerRef.current) {
+      clearTimeout(chartTradeSheetSpringClearTimerRef.current);
+      chartTradeSheetSpringClearTimerRef.current = null;
+    }
+    chartTradeSheetGestureActiveRef.current = false;
     chartTradeSheetLastVisibleOffsetRef.current = chartTradeSheetCollapsedTranslateY;
     chartTradeSheetDragStartY.value = chartTradeSheetCollapsedTranslateY;
     chartTradeSheetTranslateY.value = chartTradeSheetHiddenTranslateY;
@@ -7807,6 +7891,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const animGen = chartTradeSheetAnimGenRef.current;
     const isSheetCurrentlyShown = chartTradeSheetFocusStateRef.current.showChartTradeSheet;
 
+    const markSheetAnimatingFor = (durationMs: number) => {
+      if (chartTradeSheetSpringClearTimerRef.current) {
+        clearTimeout(chartTradeSheetSpringClearTimerRef.current);
+      }
+      chartTradeSheetGestureActiveRef.current = true;
+      chartTradeSheetSpringClearTimerRef.current = setTimeout(() => {
+        chartTradeSheetSpringClearTimerRef.current = null;
+        if (chartTradeSheetAnimGenRef.current === animGen) {
+          chartTradeSheetGestureActiveRef.current = false;
+        }
+      }, durationMs);
+    };
+
     // Instant (direct legacy SL/TP / post-submit / back): jump straight to the final place.
     if (instant) {
       chartTradeSheetTranslateY.value = target;
@@ -7827,6 +7924,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         finalizeChartTradeSheetHide();
         return;
       }
+
+      markSheetAnimatingFor(220);
 
       const finishHideIfCurrent = () => {
         if (chartTradeSheetAnimGenRef.current === animGen) {
@@ -7860,6 +7959,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // Opening: the sheet is already pre-mounted while Chart is focused — place it cleanly at the
     // bottom edge, reveal visibility, and glide up smoothly on the GPU.
+    markSheetAnimatingFor(280);
     if (!isSheetCurrentlyShown) {
       chartTradeSheetTranslateY.value = chartTradeSheetHiddenTranslateY;
       setShowChartTradeSheet(true);
@@ -7868,12 +7968,30 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // Crisp critically damped GPU spring (zero overshoot, zero stutter on both Android and iOS).
     chartTradeSheetLastVisibleOffsetRef.current = target;
     setChartTradeSheetMode(mode);
-    chartTradeSheetTranslateY.value = chartWithSpring(target, {
-      damping: 32,
-      stiffness: 380,
-      mass: 0.7,
-      overshootClamping: true,
-    });
+    const launchSpring = () => {
+      if (chartTradeSheetAnimGenRef.current !== animGen) {
+        return;
+      }
+      chartTradeSheetTranslateY.value = chartWithSpring(target, {
+        damping: 32,
+        stiffness: 380,
+        mass: 0.7,
+        overshootClamping: true,
+      });
+    };
+
+    // On iOS cold reveal from hidden, defer spring launch by 1 frame so React commits
+    // `opacity: 1` on the portal host and conceals the native tab bar before the first
+    // spring frame ticks — preventing mid-flight jumps when the sheet first appears.
+    if (
+      Platform.OS === 'ios' &&
+      !isSheetCurrentlyShown &&
+      typeof globalThis.requestAnimationFrame === 'function'
+    ) {
+      globalThis.requestAnimationFrame(launchSpring);
+    } else {
+      launchSpring();
+    }
   }, [
     chartTradeSheetDragStartY,
     chartTradeSheetHiddenTranslateY,
@@ -10538,6 +10656,71 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         };
       });
 
+  // iOS-only binary UI-thread body visibility toggle (`0 | 1`, never fractional alpha)
+  // so the pre-warmed order body never peeks into the 16pt Home Indicator clearance strip
+  // while resting collapsed AND Core Animation never allocates an offscreen `allowsGroupOpacity`
+  // RGBA backing store over the ScrollView when dragging starts. Android skips opacity
+  // compositing around ReactEditText (`RTX5-MOBILE-2M`).
+  const chartTradeSheetBodyAnimatedStyle = IS_CHART_IOS_PLATFORM
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    ? useAnimatedStyle(() => {
+        'worklet';
+        if (chartTradeSheetCollapsedTranslateY <= 2) {
+          return { opacity: 1 };
+        }
+        const revealEnd = Math.max(1, chartTradeSheetCollapsedTranslateY - 2);
+        return { opacity: chartTradeSheetTranslateY.value >= revealEnd ? 0 : 1 };
+      }, [chartTradeSheetCollapsedTranslateY])
+    : undefined;
+
+  const handleChartTradeSheetIosDragStart = useCallback(() => {
+    chartTradeSheetGestureActiveRef.current = true;
+    if (Platform.OS === 'ios' && !chartTradeSheetIosDragPauseHeldRef.current) {
+      chartTradeSheetIosDragPauseHeldRef.current = true;
+      beginIosScrollPause();
+    }
+  }, []);
+
+  const handleChartTradeSheetIosDragFinalize = useCallback(() => {
+    chartTradeSheetGestureActiveRef.current = false;
+    if (chartTradeSheetIosDragPauseHeldRef.current) {
+      chartTradeSheetIosDragPauseHeldRef.current = false;
+      endIosScrollPause(48);
+    }
+  }, []);
+
+  useEffect(() => () => {
+    if (chartTradeSheetSpringClearTimerRef.current) {
+      clearTimeout(chartTradeSheetSpringClearTimerRef.current);
+      chartTradeSheetSpringClearTimerRef.current = null;
+    }
+    chartTradeSheetGestureActiveRef.current = false;
+    if (chartTradeSheetIosDragPauseHeldRef.current) {
+      chartTradeSheetIosDragPauseHeldRef.current = false;
+      endIosScrollPause(0);
+    }
+  }, []);
+
+  // Immediate body pre-warm trigger if a user starts dragging the collapsed sheet upward before
+  // the 220ms post-slide pre-warm timer finishes (fires at most once per open session).
+  const [chartTradeSheetDragRevealEpoch, setChartTradeSheetDragRevealEpoch] = useState(0);
+  const chartTradeSheetDragRevealNotifiedRef = useRef(false);
+  const chartTradeSheetDragRevealSent = useSharedValue(0);
+  useEffect(() => {
+    if (!showChartTradeSheet) {
+      chartTradeSheetDragRevealNotifiedRef.current = false;
+      chartTradeSheetDragRevealSent.value = 0;
+      setChartTradeSheetDragRevealEpoch(0);
+    }
+  }, [chartTradeSheetDragRevealSent, showChartTradeSheet]);
+  const promoteChartTradeSheetBodyForDrag = useCallback(() => {
+    if (chartTradeSheetDragRevealNotifiedRef.current) {
+      return;
+    }
+    chartTradeSheetDragRevealNotifiedRef.current = true;
+    setChartTradeSheetDragRevealEpoch((epoch) => epoch + 1);
+  }, []);
+
   // Pure RN Core PanResponder for the trade sheet drag handle on legacy Android (< 103)
   // so `<GestureDetector>` never mounts or invokes `Reanimated.useSharedValue` / `useEvent`
   // (`RTX5-MOBILE-4E`).
@@ -10548,6 +10731,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartTradeSheetCollapsedTranslateY,
     snapTradeSheet,
     commitChartTradeSheetOffset,
+    promoteChartTradeSheetBodyForDrag,
   });
   chartTradeSheetDragLegacyRef.current = {
     showChartTradeSheet,
@@ -10556,6 +10740,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartTradeSheetCollapsedTranslateY,
     snapTradeSheet,
     commitChartTradeSheetOffset,
+    promoteChartTradeSheetBodyForDrag,
   };
   const chartTradeSheetDragPanHandlers = useMemo(() => {
     if (!USE_LEGACY_ANDROID_CHART_ANIM) {
@@ -10574,13 +10759,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       },
       onPanResponderMove: (_evt, gestureState) => {
         const cur = chartTradeSheetDragLegacyRef.current;
-        chartTradeSheetTranslateY.value = Math.min(
+        const nextY = Math.min(
           cur.chartTradeSheetHiddenTranslateY,
           Math.max(
             cur.chartTradeSheetExpandedTranslateY,
             chartTradeSheetDragStartY.value + gestureState.dy,
           ),
         );
+        chartTradeSheetTranslateY.value = nextY;
+        if (nextY < cur.chartTradeSheetCollapsedTranslateY - 6) {
+          cur.promoteChartTradeSheetBodyForDrag();
+        }
       },
       onPanResponderRelease: (_evt, gestureState) => {
         const cur = chartTradeSheetDragLegacyRef.current;
@@ -10627,13 +10816,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             chartTradeSheetDragStartY.value = chartTradeSheetTranslateY.value;
           })
           .onUpdate((event) => {
-            chartTradeSheetTranslateY.value = Math.min(
+            const nextY = Math.min(
               chartTradeSheetHiddenTranslateY,
               Math.max(
                 chartTradeSheetExpandedTranslateY,
                 chartTradeSheetDragStartY.value + event.translationY,
               ),
             );
+            chartTradeSheetTranslateY.value = nextY;
+            if (nextY < chartTradeSheetCollapsedTranslateY - 6) {
+              promoteChartTradeSheetBodyForDrag();
+            }
           })
           .onEnd((event) => {
             const current = chartTradeSheetTranslateY.value;
@@ -10678,16 +10871,32 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           chartTradeSheetDragStartY.value = chartTradeSheetTranslateY.value;
         })
 
+        // Vertical drag activated: pause iOS background quote bursts so 120Hz glide stays locked.
+        .onStart(() => {
+          'worklet';
+          if (IS_CHART_IOS_PLATFORM) {
+            runOnJS(handleChartTradeSheetIosDragStart)();
+          }
+        })
+
         // Finger moves: follow the finger, but never above fully expanded or below fully hidden.
         .onUpdate((event) => {
           'worklet';
-          chartTradeSheetTranslateY.value = Math.min(
+          const nextY = Math.min(
             chartTradeSheetHiddenTranslateY,
             Math.max(
               chartTradeSheetExpandedTranslateY,
               chartTradeSheetDragStartY.value + event.translationY,
             ),
           );
+          chartTradeSheetTranslateY.value = nextY;
+          if (
+            chartTradeSheetDragRevealSent.value === 0 &&
+            nextY < chartTradeSheetCollapsedTranslateY - 6
+          ) {
+            chartTradeSheetDragRevealSent.value = 1;
+            runOnJS(promoteChartTradeSheetBodyForDrag)();
+          }
         })
 
         // Finger lifted: decide where the sheet stops.
@@ -10733,15 +10942,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         .onFinalize(() => {
           'worklet';
           chartTradeSheetDragStartY.value = chartTradeSheetTranslateY.value;
+          if (IS_CHART_IOS_PLATFORM) {
+            runOnJS(handleChartTradeSheetIosDragFinalize)();
+          }
         });
     },
     [
       chartTradeSheetCollapsedTranslateY,
+      chartTradeSheetDragRevealSent,
       commitChartTradeSheetOffset,
       chartTradeSheetDragStartY,
       chartTradeSheetExpandedTranslateY,
       chartTradeSheetHiddenTranslateY,
       chartTradeSheetTranslateY,
+      handleChartTradeSheetIosDragFinalize,
+      handleChartTradeSheetIosDragStart,
+      promoteChartTradeSheetBodyForDrag,
       showChartTradeSheet,
       snapTradeSheet,
     ],
@@ -11622,7 +11838,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       : 0;
   const iosTradeSheetFooterLiftShared = useSharedValue(iosTradeSheetFooterLift);
   useEffect(() => {
-    iosTradeSheetFooterLiftShared.value = iosTradeSheetFooterLift;
+    if (IS_CHART_IOS_PLATFORM) {
+      iosTradeSheetFooterLiftShared.value = withTiming(iosTradeSheetFooterLift, {
+        duration: 160,
+        easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+      });
+    } else {
+      iosTradeSheetFooterLiftShared.value = iosTradeSheetFooterLift;
+    }
   }, [iosTradeSheetFooterLift, iosTradeSheetFooterLiftShared]);
 
   // Cancel every chart-owned Reanimated shared value on background and unmount so
@@ -13520,14 +13743,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
-    // Cancel it too when the tap menu must not open now (a drawing tool or the lot editor is in
-    // use, or the menu was closed a moment ago).
+    // Cancel it too when the tap menu must not open now (a drawing tool, the lot editor, or
+    // the symbol picker is in use, or the menu / symbol picker was closed a moment ago).
+    const symbolPickerLastClosedAt = getChartSymbolPickerLastClosedAtMs();
+    const effectiveTapMenuSuppressUntil = Math.max(
+      chartTapMenuSuppressUntilRef.current,
+      symbolPickerLastClosedAt > 0
+        ? symbolPickerLastClosedAt + CHART_TAP_MENU_SYMBOL_PICKER_SUPPRESSION_MS
+        : 0,
+    );
     if (shouldSuppressChartTapMenu({
       activeTool,
       footerLotEditorFocused: footerLotEditorFocused || footerLotEditorActiveRef.current,
       footerLotEditorOpening,
       footerLotPickerOpen: footerLotPickerMode !== null,
-      suppressUntil: chartTapMenuSuppressUntilRef.current,
+      symbolPickerOpen: isChartSymbolPickerSheetActive(),
+      suppressUntil: effectiveTapMenuSuppressUntil,
     })) {
       cancelPendingChartWindowRadialMenu(pending.token);
       return;
@@ -13715,6 +13946,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // normal loading path.
   const handleSymbolSelect = useCallback((nextSymbol: string) => {
     runImmediateAction(`chart.symbol.${nextSymbol}`, () => {
+      // Suppress radial-menu taps across the symbol-picker dismissal release so
+      // picking a symbol never lets a bleed-through touch open the radial menu.
+      chartTapMenuSuppressUntilRef.current = Math.max(
+        chartTapMenuSuppressUntilRef.current,
+        Date.now() + CHART_TAP_MENU_SYMBOL_PICKER_SUPPRESSION_MS,
+      );
+      closeChartTapMenu();
+
       // Cancel any older switch and any UI clean-up still waiting.
       cancelPendingChartContextActivation();
       cancelPendingSymbolUiReset();
@@ -13911,12 +14150,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // frame.
   const openSymbolPickerForActivePane = useCallback(() => {
     runImmediateAction('chart.symbolPicker.open', () => {
+      // Suppress radial-menu taps while the symbol picker opens or closes so tapping the
+      // symbol dropdown never triggers the radial menu underneath.
+      chartTapMenuSuppressUntilRef.current = Math.max(
+        chartTapMenuSuppressUntilRef.current,
+        Date.now() + CHART_TAP_MENU_SYMBOL_PICKER_SUPPRESSION_MS,
+      );
+
       // Every completed interaction leaves a fresh hidden native host behind,
       // so repeat opens cannot replay the previous final compositor pose.
       showChartSymbolPickerSheet(symbolPickerActionSheetConfig);
+      closeChartTapMenu();
       scheduleChartActionSheetContextReset();
     });
   }, [
+    closeChartTapMenu,
     scheduleChartActionSheetContextReset,
     symbolPickerActionSheetConfig,
   ]);
@@ -13945,6 +14193,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Tap on the symbol name of one pane in split mode: close other menus, select that pane, switch
   // the chart data to it if needed, then open the symbol picker for it.
   const handleOpenChartWindowPaneSymbolPicker = useCallback((paneId: string) => {
+    chartTapMenuSuppressUntilRef.current = Math.max(
+      chartTapMenuSuppressUntilRef.current,
+      Date.now() + CHART_TAP_MENU_SYMBOL_PICKER_SUPPRESSION_MS,
+    );
     closeChartTapMenu();
     hideChartTimeframePicker();
     hideActionSheet();
@@ -17940,7 +18192,10 @@ const settleChartContextActivation = useCallback((message: Record<string, unknow
   };
 
   // Count the chart as painted for the new context (this removes the loading cover), then commit
-  // the new selection.
+  // the new selection. Force the post-switch overlay effect to re-inject lines (including live-ask)
+  // because warm context activation clears outgoing WebView overlays.
+  lastInjectedOverlayResyncSigRef.current = '';
+  lastInjectedOverlayLabelKeyRef.current = '';
   renderedDataContextSigRef.current = pending.dataContextSig;
   setHasPaintedChartOnce(true);
   setLastPaintedChartDataContextSig(pending.dataContextSig);
@@ -18244,6 +18499,8 @@ const settleHiddenQuotesPreviewActivation = useCallback((message: Record<string,
   renderedSeriesSnapshotRef.current = pending.seriesSnapshot;
   candlesRefContextSigRef.current = pending.dataContextSig;
   candlesRef.current = pending.candles;
+  lastInjectedOverlayResyncSigRef.current = '';
+  lastInjectedOverlayLabelKeyRef.current = '';
   pending.settled = true;
 
   // Fast-tap handoff: if the user already tapped "Chart" while the hidden
@@ -18260,11 +18517,12 @@ const settleHiddenQuotesPreviewActivation = useCallback((message: Record<string,
     setHasPaintedChartOnce(true);
     setLastPaintedChartDataContextSig(pending.dataContextSig);
     setLastPaintedChartDataContextEpoch(chartDataContextEpochRef.current.epoch);
+    requestOverlaySync();
     paintCanonicalLiveTickRef.current(true);
   }
 
   return true;
-}, []);
+}, [requestOverlaySync]);
 
 // Adopt a pre-painted Quotes ActionSheet preview when Chart commits that symbol,
 // or roll it back immediately if Chart gains focus for a different symbol.
@@ -18287,9 +18545,12 @@ useEffect(() => {
         generation: preview.generation,
         visualShellSig: preview.visualShellSig,
       };
+      lastInjectedOverlayResyncSigRef.current = '';
+      lastInjectedOverlayLabelKeyRef.current = '';
       setHasPaintedChartOnce(true);
       setLastPaintedChartDataContextSig(chartDataContextSig);
       setLastPaintedChartDataContextEpoch(chartDataContextEpochRef.current.epoch);
+      requestOverlaySync();
       paintCanonicalLiveTickRef.current(true);
     }
     return;
@@ -18298,7 +18559,7 @@ useEffect(() => {
   if (isScreenFocused) {
     restoreHiddenQuotesPreview();
   }
-}, [chartDataContextSig, isScreenFocused, restoreHiddenQuotesPreview]);
+}, [chartDataContextSig, isScreenFocused, requestOverlaySync, restoreHiddenQuotesPreview]);
 
 // A new WebView instance or a new chart type/colors makes every cached chart useless: clear the
 // list and cancel any waiting switch.
@@ -19076,16 +19337,37 @@ useEffect(() => {
     // A growing number for this paint, so the WebView can tell newer paints from older ones.
     const revision = livePaintRevisionRef.current + 1;
 
+    const activeSymbolNormalizedForTick = normalizeSymbol(chartSymbol);
+    const refQuoteAskForTick =
+      chartLiveQuoteRef.current &&
+      normalizeSymbol(chartLiveQuoteRef.current.symbol ?? '') === activeSymbolNormalizedForTick &&
+      typeof chartLiveQuoteRef.current.ask === 'number' &&
+      Number.isFinite(chartLiveQuoteRef.current.ask) &&
+      chartLiveQuoteRef.current.ask > 0
+        ? chartLiveQuoteRef.current.ask
+        : null;
+    const fallbackLiveAsk =
+      refQuoteAskForTick !== null
+        ? refQuoteAskForTick
+        : (resolvedOverlayAskPriceRef.current !== null && resolvedOverlayAskPriceRef.current > 0
+          ? resolvedOverlayAskPriceRef.current
+          : null);
+
     // The live update: the last candle, the context it belongs to, and the live line price and
-    // visibility.
+    // visibility (including Ask line visibility/color so WebView ticks self-heal a missing Ask line).
     const liveUpdate = {
       candle: buildChartTickPayload(lastCandle, chartType),
       dataContextSig: chartDataContextSig,
       livePrice: exactBidLine,
       liveAsk: exactQuote && Number.isFinite(exactQuote.ask) && exactQuote.ask > 0 ? exactQuote.ask : null,
       showLivePriceLine: shouldShowExactBidLine,
+      showAskPriceLine: showAskPriceLineRef.current,
+      askLineColor: resolvedChartColors.candlesDowntrend || '#EF5350',
       revision,
     };
+    if (liveUpdate.liveAsk === null && fallbackLiveAsk !== null) {
+      liveUpdate.liveAsk = fallbackLiveAsk;
+    }
 
     let issuedPaintToken = '';
     let fullReloadSignature = '';
@@ -19593,6 +19875,9 @@ useEffect(() => {
         // No confirmed chart is on screen any more; the WebView now belongs to the new context.
         lastConfirmedChartSurfaceRef.current = null;
         renderedDataContextSigRef.current = chartDataContextSig;
+        lastInjectedOverlayResyncSigRef.current = '';
+        lastInjectedOverlayLabelKeyRef.current = '';
+        requestOverlaySync();
 
         // Sending failed: forget the empty paint that waits for a reply.
       } catch (_e) {
@@ -19714,6 +19999,27 @@ useEffect(() => {
       : null;
 
   const replacementLiveRevision = livePaintRevisionRef.current + 1;
+  const replacementAskColor = resolvedChartColors.candlesDowntrend || '#EF5350';
+  const replacementAskPrice =
+    replacementExactQuote &&
+    typeof replacementExactQuote.ask === 'number' &&
+    Number.isFinite(replacementExactQuote.ask) &&
+    replacementExactQuote.ask > 0
+      ? replacementExactQuote.ask
+      : (chartLiveQuoteRef.current &&
+        normalizeSymbol(chartLiveQuoteRef.current.symbol ?? '') === normalizeSymbol(chartSymbol) &&
+        typeof chartLiveQuoteRef.current.ask === 'number' &&
+        Number.isFinite(chartLiveQuoteRef.current.ask) &&
+        chartLiveQuoteRef.current.ask > 0
+        ? chartLiveQuoteRef.current.ask
+        : (resolvedOverlayAskPriceRef.current !== null && resolvedOverlayAskPriceRef.current > 0
+          ? resolvedOverlayAskPriceRef.current
+          : null));
+  const replacementAskSyncScript = showAskPriceLineRef.current
+    ? (replacementAskPrice !== null
+      ? `if (typeof ensureOverlayLiveAskPriceLine === 'function') { lastAskPrice = ${replacementAskPrice}; ensureOverlayLiveAskPriceLine(${replacementAskPrice}, ${JSON.stringify(replacementAskColor)}); }`
+      : '')
+    : `if (typeof removeOverlayLiveAskPriceLine === 'function') { removeOverlayLiveAskPriceLine(); }`;
 
   try {
     // A full reload is needed.
@@ -19763,6 +20069,7 @@ useEffect(() => {
                 ${replacementLiveRevision}
               );
             }
+            ${replacementAskSyncScript}
             true;
           `;
 
@@ -19817,6 +20124,11 @@ useEffect(() => {
 
     renderedDataContextSigRef.current = chartDataContextSig;
     lastInjectedFullReloadSignatureRef.current = `${chartDataContextSig}|${getChartSnapshotSignature(nextSnapshot)}`;
+    if (contextChanged) {
+      lastInjectedOverlayResyncSigRef.current = '';
+      lastInjectedOverlayLabelKeyRef.current = '';
+      requestOverlaySync();
+    }
   }
 }, [
   sanitizedCandles,
@@ -19842,6 +20154,8 @@ useEffect(() => {
   readFreshScopedChartQuote,
   readPrefetchedMemoryChartCandles,
   readRenderableCanonicalCandles,
+  requestOverlaySync,
+  resolvedChartColors.candlesDowntrend,
   resolveHasCanonicalHistoryCandles,
   retainChartDataPaintRetryScript, retainCurrentChartCandles,
   retainPreviousChartSurface,
@@ -20395,8 +20709,40 @@ const overlayLiveAskRef = useRef(overlayLiveAsk);
 overlayLiveAskRef.current = overlayLiveAsk;
 const chartProjectionQuoteRef = useRef(chartProjectionQuote);
 chartProjectionQuoteRef.current = chartProjectionQuote;
+const refQuoteForActiveSymbol =
+  chartLiveQuoteRef.current &&
+  normalizeSymbol(chartLiveQuoteRef.current.symbol ?? '') === normalizedChartSymbolForQuote
+    ? chartLiveQuoteRef.current
+    : undefined;
+const latestCachedQuoteForActiveSymbol = chartRuntimeActive
+  ? getLatestLiveSymbolQuote(chartSymbol)
+  : undefined;
+const cachedAskForActiveSymbol =
+  latestCachedQuoteForActiveSymbol &&
+  normalizeSymbol(latestCachedQuoteForActiveSymbol.symbol ?? '') === normalizedChartSymbolForQuote &&
+  typeof latestCachedQuoteForActiveSymbol.ask === 'number' &&
+  Number.isFinite(latestCachedQuoteForActiveSymbol.ask) &&
+  latestCachedQuoteForActiveSymbol.ask > 0
+    ? latestCachedQuoteForActiveSymbol.ask
+    : null;
+const refAskForActiveSymbol =
+  typeof refQuoteForActiveSymbol?.ask === 'number' &&
+  Number.isFinite(refQuoteForActiveSymbol.ask) &&
+  refQuoteForActiveSymbol.ask > 0
+    ? refQuoteForActiveSymbol.ask
+    : null;
+const resolvedOverlayAskPrice =
+  overlayLiveAsk !== null && overlayLiveAsk > 0
+    ? overlayLiveAsk
+    : refAskForActiveSymbol !== null
+      ? refAskForActiveSymbol
+      : chartTradeFooterFallbackAsk > 0
+        ? chartTradeFooterFallbackAsk
+        : cachedAskForActiveSymbol;
+const resolvedOverlayAskPriceRef = useRef(resolvedOverlayAskPrice);
+resolvedOverlayAskPriceRef.current = resolvedOverlayAskPrice;
 const hasActiveOverlayAskLine =
-  showAskPriceLineEffective && hasLiveChartQuote && overlayLiveAsk !== null && overlayLiveAsk > 0;
+  showAskPriceLineEffective && resolvedOverlayAskPrice !== null && resolvedOverlayAskPrice > 0;
 const overlayProjectionMetaKey = chartProjectionQuote
   ? `${chartProjectionQuote.profitCurrency ?? ''}:${chartProjectionQuote.baseCurrency ?? ''}:${chartProjectionQuote.contractSize ?? ''}:${chartProjectionQuote.point ?? ''}:${chartProjectionQuote.tickSize ?? ''}:${chartProjectionQuote.tickValue ?? ''}`
   : '';
@@ -20465,15 +20811,19 @@ const overlayPriceLines = useMemo(
         : line
     ));
 
-    // "Show Ask line" is on and a live Ask (buy price) is known: add a crisp MT5-style solid red
-    // horizontal Ask line with no floating text over the candles. Live tick updates move this
+    // "Show Ask line" is on and a valid broker Ask (buy price) exists for this symbol: add a crisp
+    // solid horizontal Ask line with no floating text over the candles. Live tick updates move this
     // native line in place inside ChartWebViewHtml's updateLiveTick handler (zero 400ms lag).
     if (hasActiveOverlayAskLine) {
-      const liveRefAsk = chartLiveQuoteRef.current?.ask;
+      const liveRefAsk =
+        chartLiveQuoteRef.current &&
+        normalizeSymbol(chartLiveQuoteRef.current.symbol ?? '') === normalizedChartSymbolForQuote
+          ? chartLiveQuoteRef.current.ask
+          : undefined;
       const seededAskPrice =
         typeof liveRefAsk === 'number' && Number.isFinite(liveRefAsk) && liveRefAsk > 0
           ? liveRefAsk
-          : seededOverlayAsk;
+          : resolvedOverlayAskPriceRef.current ?? seededOverlayAsk;
       if (seededAskPrice !== null && seededAskPrice > 0) {
         headerSafePriceLines.push({
           id: 'live-ask',
@@ -22053,16 +22403,21 @@ const chartTradeOverlayColors = useMemo(() => ({
   sellPrimary: T.trading.sell.primary,
 }), [BLUE, TEXT_MUTED, T.trading.sell.primary]);
 
+const chartTradeOverlayNeedsQuoteFallback =
+  showChartTradeSheet || effectiveMountFloatingFooterTradeRow;
+const chartTradeOverlayBidFallback = chartTradeOverlayNeedsQuoteFallback ? chartBid : 0;
+const chartTradeOverlayAskFallback = chartTradeOverlayNeedsQuoteFallback ? chartAsk : 0;
+const chartTradeOverlayEntryPrice = showChartTradeSheet ? chartTradeEntryPrice : 0;
+
 const chartTradeOverlaySymbolHeader = useMemo(() => ({
   displaySymbol,
   symbolName,
-  chartBid,
-  chartAsk,
-  changePct: chartLiveQuote?.changePct,
+  chartBid: chartTradeOverlayBidFallback,
+  chartAsk: chartTradeOverlayAskFallback,
   displayDecimals,
-}), [displaySymbol, symbolName, chartBid, chartAsk, chartLiveQuote?.changePct, displayDecimals]);
+}), [displaySymbol, symbolName, chartTradeOverlayBidFallback, chartTradeOverlayAskFallback, displayDecimals]);
 
-const chartTradeMarginEstimateFormatted = fmt.price(chartTradeMarginEstimate);
+const chartTradeMarginEstimateFormatted = showChartTradeSheet ? fmt.price(chartTradeMarginEstimate) : '';
 const accountFreeMarginFormatted = fmt.price(accountFreeMargin);
 const accountBalanceFormatted = fmt.price(accountBalance);
 const chartTradePortalBottom = Platform.OS === 'ios' ? 0 : Math.max(0, safeInsets.bottom);
@@ -22090,6 +22445,8 @@ const chartTradeOverlaySheetBase = useMemo(() => ({
   chartTradeSheetCollapsedHeight,
   chartTradeSheetMaxHeight,
   chartTradeSheetAnimatedStyle,
+  chartTradeSheetBodyAnimatedStyle,
+  chartTradeSheetDragRevealEpoch,
   chartTradeSheetContentBottomPadding,
   chartTradeSheetBottomInset,
   chartTradeSheetIosCollapsedBottomInset,
@@ -22150,19 +22507,17 @@ const chartTradeOverlaySheetBase = useMemo(() => ({
   showFloatingChartTradeCommentEditor,
   chartTradeComment,
   chartTradeCommentInputRef,
-  chartTradeEntryPrice,
+  chartTradeEntryPrice: chartTradeOverlayEntryPrice,
   chartPointSize,
   chartProtectionTickSize,
   disablePendingTradePlaceButton,
   chartPendingOrderValidationError,
   chartPendingPreviewActive,
   chartTradeCtaColor,
-  candles: sanitizedCandles,
   chartSymbol,
   chartWindowPaneId: chartWindows.activePane.id,
-  chartBid,
-  chartAsk,
-  chartTradeTickTimestamp,
+  chartBid: chartTradeOverlayBidFallback,
+  chartAsk: chartTradeOverlayAskFallback,
   onTradeResult: handleChartTradeExecutionResult,
   onTradeQueueEvent: handleChartTradeQueueEvent,
 }), [
@@ -22178,6 +22533,8 @@ const chartTradeOverlaySheetBase = useMemo(() => ({
   chartTradeSheetCollapsedHeight,
   chartTradeSheetMaxHeight,
   chartTradeSheetAnimatedStyle,
+  chartTradeSheetBodyAnimatedStyle,
+  chartTradeSheetDragRevealEpoch,
   chartTradeSheetContentBottomPadding,
   chartTradeSheetBottomInset,
   chartTradeSheetIosCollapsedBottomInset,
@@ -22233,19 +22590,17 @@ const chartTradeOverlaySheetBase = useMemo(() => ({
   showChartTradeComment,
   showFloatingChartTradeCommentEditor,
   chartTradeComment,
-  chartTradeEntryPrice,
+  chartTradeOverlayEntryPrice,
   chartPointSize,
   chartProtectionTickSize,
   disablePendingTradePlaceButton,
   chartPendingOrderValidationError,
   chartPendingPreviewActive,
   chartTradeCtaColor,
-  sanitizedCandles,
   chartSymbol,
   chartWindows.activePane.id,
-  chartBid,
-  chartAsk,
-  chartTradeTickTimestamp,
+  chartTradeOverlayBidFallback,
+  chartTradeOverlayAskFallback,
   handleChartTradeExecutionResult,
   handleChartTradeQueueEvent,
 ]);
@@ -23108,7 +23463,14 @@ chartWebViewOnMessageRef.current = (event) => {
 
       // Record the context as painted (for warm switches) and clear any
       // warm-switch note for it.
+      const paintedContextTransitioned =
+        renderedDataContextSigRef.current !== paintedDataContextSig;
       renderedDataContextSigRef.current = paintedDataContextSig;
+      if (paintedContextTransitioned) {
+        lastInjectedOverlayResyncSigRef.current = '';
+        lastInjectedOverlayLabelKeyRef.current = '';
+        requestOverlaySync();
+      }
       markChartContextPainted(paintedDataContextSig);
       if (
         preactivatedChartContextRef.current.dataContextSig
@@ -23552,14 +23914,22 @@ chartWebViewOnMessageRef.current = (event) => {
         return;
       }
 
-      // Do not open the menu while a drawing tool or the lot editor is in
-      // use, or just after the menu was closed.
+      // Do not open the menu while a drawing tool, the lot editor, or the symbol picker is in
+      // use, or just after the symbol picker / menu was closed.
+      const symbolPickerLastClosedAt = getChartSymbolPickerLastClosedAtMs();
+      const effectiveTapMenuSuppressUntil = Math.max(
+        chartTapMenuSuppressUntilRef.current,
+        symbolPickerLastClosedAt > 0
+          ? symbolPickerLastClosedAt + CHART_TAP_MENU_SYMBOL_PICKER_SUPPRESSION_MS
+          : 0,
+      );
       if (shouldSuppressChartTapMenu({
         activeTool,
         footerLotEditorFocused: footerLotEditorFocused || footerLotEditorActiveRef.current,
         footerLotEditorOpening,
         footerLotPickerOpen: footerLotPickerMode !== null,
-        suppressUntil: chartTapMenuSuppressUntilRef.current,
+        symbolPickerOpen: isChartSymbolPickerSheetActive(),
+        suppressUntil: effectiveTapMenuSuppressUntil,
       })) {
         setChartTapMenuAnchor(null);
         return;
@@ -23569,6 +23939,29 @@ chartWebViewOnMessageRef.current = (event) => {
       const x = typeof msg.x === 'number' ? msg.x : NaN;
       const y = typeof msg.y === 'number' ? msg.y : NaN;
       if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        return;
+      }
+
+      // Taps inside the chart's top-left symbol area (symbol dropdown row, subtitle, and OHLC
+      // readout) must never open the radial menu; taps anywhere else on the chart still open it.
+      const symbolHeaderSize = chartSymbolHeaderSizeRef.current;
+      const symbolHeaderOffset = chartSymbolHeaderOffsetRef.current;
+      if (
+        isPointInsideChartSymbolHeaderArea({
+          x,
+          y,
+          baseLeft: CHART_SYMBOL_HEADER_BASE_LEFT,
+          baseTop: CHART_SYMBOL_HEADER_BASE_TOP,
+          offsetX: symbolHeaderOffset.x,
+          offsetY: symbolHeaderOffset.y,
+          width: symbolHeaderSize.width,
+          height: symbolHeaderSize.height,
+          padding: CHART_SYMBOL_HEADER_TAP_EXCLUSION_PADDING,
+        })
+      ) {
+        if (chartTapMenuAnchor !== null) {
+          closeChartTapMenu();
+        }
         return;
       }
 
@@ -23645,14 +24038,22 @@ chartWebViewOnMessageRef.current = (event) => {
         chartWindowsStateRef.current.activePaneId,
       );
 
-      // Do not open the menu while a drawing tool or the lot editor is in
-      // use, or just after the menu was closed.
+      // Do not open the menu while a drawing tool, the lot editor, or the symbol picker is in
+      // use, or just after the symbol picker / menu was closed.
+      const symbolPickerLastClosedAt = getChartSymbolPickerLastClosedAtMs();
+      const effectiveTapMenuSuppressUntil = Math.max(
+        chartTapMenuSuppressUntilRef.current,
+        symbolPickerLastClosedAt > 0
+          ? symbolPickerLastClosedAt + CHART_TAP_MENU_SYMBOL_PICKER_SUPPRESSION_MS
+          : 0,
+      );
       if (shouldSuppressChartTapMenu({
         activeTool,
         footerLotEditorFocused: footerLotEditorFocused || footerLotEditorActiveRef.current,
         footerLotEditorOpening,
         footerLotPickerOpen: footerLotPickerMode !== null,
-        suppressUntil: chartTapMenuSuppressUntilRef.current,
+        symbolPickerOpen: isChartSymbolPickerSheetActive(),
+        suppressUntil: effectiveTapMenuSuppressUntil,
       })) {
         setChartTapMenuAnchor(null);
         return;
@@ -23662,6 +24063,29 @@ chartWebViewOnMessageRef.current = (event) => {
       const x = typeof msg.x === 'number' ? msg.x : NaN;
       const y = typeof msg.y === 'number' ? msg.y : NaN;
       if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        return;
+      }
+
+      // Taps inside the chart's top-left symbol area (symbol dropdown row, subtitle, and OHLC
+      // readout) must never open the radial menu; taps anywhere else on the chart still open it.
+      const symbolHeaderSize = chartSymbolHeaderSizeRef.current;
+      const symbolHeaderOffset = chartSymbolHeaderOffsetRef.current;
+      if (
+        isPointInsideChartSymbolHeaderArea({
+          x,
+          y,
+          baseLeft: CHART_SYMBOL_HEADER_BASE_LEFT,
+          baseTop: CHART_SYMBOL_HEADER_BASE_TOP,
+          offsetX: symbolHeaderOffset.x,
+          offsetY: symbolHeaderOffset.y,
+          width: symbolHeaderSize.width,
+          height: symbolHeaderSize.height,
+          padding: CHART_SYMBOL_HEADER_TAP_EXCLUSION_PADDING,
+        })
+      ) {
+        if (chartTapMenuAnchor !== null) {
+          closeChartTapMenu();
+        }
         return;
       }
 

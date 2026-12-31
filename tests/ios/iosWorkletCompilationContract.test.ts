@@ -72,7 +72,7 @@ test('ChartScreen.native.tsx keeps canonical Reanimated useAnimatedStyle/withTim
 
   // Every useAnimatedStyle call in ChartScreen.native.tsx must carry an explicit 'worklet'; directive.
   const animatedStyleCalls = [...chartScreen.matchAll(/useAnimatedStyle\(\(\)\s*=>\s*\{([\s\S]{0,120})/g)];
-  assert.equal(animatedStyleCalls.length, 4, 'Expected 4 useAnimatedStyle hooks in ChartScreen.native.tsx');
+  assert.equal(animatedStyleCalls.length, 5, 'Expected 5 useAnimatedStyle hooks in ChartScreen.native.tsx');
   for (const [idx, match] of animatedStyleCalls.entries()) {
     assert.match(
       match[1],

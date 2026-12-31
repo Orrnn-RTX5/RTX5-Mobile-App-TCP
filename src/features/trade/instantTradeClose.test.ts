@@ -24,7 +24,11 @@ import ts from 'typescript';
 import { create } from 'zustand';
 
 import { runBulkClose } from './bulkClose';
-import { resolveClosedPositionNetProfit } from '../history/historyMoney';
+import {
+  resolveClosedPositionDisplayProfit,
+  resolveClosedPositionNetProfit,
+  resolveDealDisplayProfit,
+} from '../history/historyMoney';
 import {
   __resetActiveBrokerSessionForTests,
   activateBrokerSession,
@@ -743,4 +747,103 @@ test('closePositionFlow never hardcodes leverage/USD/2-decimals and applies auth
   assert.equal((tradingAccount as Record<string, unknown> | null)?.balance, 10050.25);
   assert.equal((cachedSummary as Record<string, unknown> | undefined)?.balance, 10050.25);
   assert.deepEqual(JSON.parse(JSON.stringify(clearedShields)), [['77']]);
+});
+
+test('closing a profitable trade never turns into a loss in History across explicit close, entry-only commission, and synthesized disappearances', () => {
+  const { extractConfirmedCloseMetrics } = loadClosePositionFlowHelpersInNode();
+  const { usePositionsState } = loadPositionsStateInNode();
+  usePositionsState.getState().clearPositions();
+
+  // Case 1: Commission account — open trade displays +3.00 profit (`gross +3.50 + swap -0.50`),
+  // while `position.pnl` stores net `-4.00` (`3.50 - 0.50 - 7.00` entry commission).
+  const openCommissionPos = {
+    id: '888001',
+    symbol: 'XAUUSD',
+    side: 'buy' as const,
+    volume: 1.0,
+    openPrice: 2650.0,
+    currentPrice: 2650.035,
+    pnl: -4.0,
+    swap: -0.5,
+    commission: -7.0,
+    openTime: '2026-08-01T10:00:00.000Z',
+    sl: 0,
+    tp: 0,
+  };
+
+  assert.equal(
+    Number(livePositionMetrics.resolveLivePositionEquityPnl(openCommissionPos).toFixed(2)),
+    3.0,
+    'open position displays +3.00 profit before close',
+  );
+
+  // Entry-only close response (`commission: 0`): keeps `settledNetPnl: +3.00` (no double deduction)
+  // and retains `-7.00` entry commission on the History record (no 0.00 -> -7.00 flash).
+  const confirmed = extractConfirmedCloseMetrics(
+    openCommissionPos,
+    { price_close: 2650.035, profit: 3.5, swap: -0.5, commission: 0 },
+    2650.035,
+  );
+  assert.equal(Number(confirmed.settledNetPnl?.toFixed(2)), 3.0);
+  assert.equal(confirmed.commission, -7.0);
+
+  usePositionsState.getState().setPositions([openCommissionPos]);
+  usePositionsState.getState().recordClosedPosition(openCommissionPos, {
+    closePrice: confirmed.closePrice,
+    profit: confirmed.grossProfit,
+    swap: confirmed.swap,
+    commission: confirmed.commission,
+    fee: confirmed.fee,
+    accountLogin: '200082',
+  });
+  usePositionsState.getState().finishOptimisticClose(openCommissionPos.id);
+
+  const explicitClosedPos = usePositionsState.getState().recentlyClosedPositions[0];
+  const explicitClosedDeal = usePositionsState.getState().recentlyClosedDeals[0];
+  assert.equal(Number(resolveClosedPositionDisplayProfit(explicitClosedPos).toFixed(2)), 3.0);
+  assert.equal(Number(resolveDealDisplayProfit(explicitClosedDeal)!.toFixed(2)), 3.0);
+  assert.equal(Number(resolveClosedPositionNetProfit(explicitClosedPos).toFixed(2)), -4.0);
+
+  // Case 2: Synthesized close fallback without explicit `details.profit` (e.g. TP hit / remote
+  // close / CloseBy reconciled via `finishOptimisticClose` or `applyPositionsSnapshot`). Must
+  // strip stored `swap` and `commission` from `position.pnl` instead of double-subtracting them.
+  usePositionsState.getState().clearPositions();
+  const tpHitPos = { ...openCommissionPos, id: '888002' };
+  usePositionsState.getState().setPositions([tpHitPos]);
+  usePositionsState.getState().finishOptimisticClose(tpHitPos.id);
+
+  const synthClosedPos = usePositionsState.getState().recentlyClosedPositions[0];
+  const synthClosedDeal = usePositionsState.getState().recentlyClosedDeals[0];
+  assert.equal(Number(synthClosedPos.profit.toFixed(2)), 3.5);
+  assert.equal(synthClosedPos.swap, -0.5);
+  assert.equal(synthClosedPos.commission, -7.0);
+  assert.equal(Number(resolveClosedPositionDisplayProfit(synthClosedPos).toFixed(2)), 3.0);
+  assert.equal(Number(resolveDealDisplayProfit(synthClosedDeal)!.toFixed(2)), 3.0);
+  assert.equal(Number(resolveClosedPositionNetProfit(synthClosedPos).toFixed(2)), -4.0);
+
+  // Case 3: Zero-commission account with overnight swap (`gross +5.00, swap -3.00 -> pnl +2.00`).
+  // Fallback synthesis on snapshot disappearance must recover `profit: +5.00, swap: -3.00` so
+  // History shows +2.00 profit, NOT double-subtracted -1.00 loss!
+  usePositionsState.getState().clearPositions();
+  const swapProfitPos = {
+    id: '888003',
+    symbol: 'EURUSD',
+    side: 'sell' as const,
+    volume: 0.1,
+    openPrice: 1.105,
+    currentPrice: 1.1045,
+    pnl: 2.0,
+    swap: -3.0,
+    commission: 0,
+    openTime: '2026-08-01T10:00:00.000Z',
+    sl: 0,
+    tp: 0,
+  };
+  usePositionsState.getState().setPositions([swapProfitPos]);
+  usePositionsState.getState().applyPositionsSnapshot([], '200082');
+
+  const swapClosedPos = usePositionsState.getState().recentlyClosedPositions[0];
+  assert.equal(Number(swapClosedPos.profit.toFixed(2)), 5.0);
+  assert.equal(Number(resolveClosedPositionDisplayProfit(swapClosedPos).toFixed(2)), 2.0);
+  assert.equal(Number(resolveClosedPositionNetProfit(swapClosedPos).toFixed(2)), 2.0);
 });

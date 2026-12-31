@@ -2173,13 +2173,16 @@ class BrokerRealtimeService {
         const existingSwap = Number.isFinite(existingPosition.swap) ? existingPosition.swap : 0;
         const resolvedSwap = readNum(row.swap) ?? existingSwap;
         const exitCommission = readNum(row.commission) ?? 0;
-        const resolvedCommission =
-          readNum(row.commission) ?? (Number.isFinite(existingPosition.commission) ? (existingPosition.commission ?? 0) : 0);
-        const resolvedFee = readNum(row.fee) ?? 0;
-        const closeTimeSeconds = readNum(row.time_close) ?? readNum(row.time);
         const existingEntryCommission = Number.isFinite(existingPosition.commission)
           ? (existingPosition.commission ?? 0)
           : 0;
+        const rowCommission = readNum(row.commission);
+        const resolvedCommission =
+          rowCommission !== undefined && rowCommission !== 0
+            ? rowCommission
+            : existingEntryCommission;
+        const resolvedFee = readNum(row.fee) ?? 0;
+        const closeTimeSeconds = readNum(row.time_close) ?? readNum(row.time);
         // Entry commission was already debited from settled balance at open; add only
         // gross profit + swap + exit-leg commission + fee to settled balance on close.
         const grossProfit =
@@ -2324,14 +2327,16 @@ class BrokerRealtimeService {
       const existingSwap = Number.isFinite(existingPosition.swap) ? existingPosition.swap : 0;
       const resolvedSwap = readNum(row.swap) ?? existingSwap;
       const exitCommission = readNum(row.commission) ?? 0;
-      const resolvedCommission =
-        readNum(row.commission) ??
-        (Number.isFinite(existingPosition.commission) ? (existingPosition.commission ?? 0) : 0);
-      const resolvedFee = readNum(row.fee) ?? 0;
-      const closeTimeSeconds = readNum(row.time_close) ?? readNum(row.time);
       const existingEntryCommission = Number.isFinite(existingPosition.commission)
         ? (existingPosition.commission ?? 0)
         : 0;
+      const rowCommission = readNum(row.commission);
+      const resolvedCommission =
+        rowCommission !== undefined && rowCommission !== 0
+          ? rowCommission
+          : existingEntryCommission;
+      const resolvedFee = readNum(row.fee) ?? 0;
+      const closeTimeSeconds = readNum(row.time_close) ?? readNum(row.time);
       const grossProfit =
         rowProfit !== undefined
           ? rowProfit

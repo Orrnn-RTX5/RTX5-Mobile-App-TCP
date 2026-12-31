@@ -85,15 +85,31 @@ type ChartTradeSheetMarketExecutionButtonsVisibilityInput = {
 };
 
 // Inputs for blocking the chart's tap menu: the active drawing tool, optional drawing input
-// activity state, lot field and lot picker state, and an optional "block until" time.
+// activity state, lot field and lot picker state, symbol picker state, and an optional "block until" time.
 type ChartTapMenuSuppressionInput = {
   activeTool: string;
   drawingInputActive?: boolean;
   footerLotEditorFocused: boolean;
   footerLotEditorOpening: boolean;
   footerLotPickerOpen: boolean;
+  symbolPickerOpen?: boolean;
   suppressUntil?: number | null;
   now?: number;
+};
+
+// Geometry describing the chart's overlaid symbol header box (ticker, subtitle, OHLC row)
+// in chart-viewport coordinates so single/double taps inside the symbol area never open the
+// chart radial menu.
+export type ChartSymbolHeaderTapExclusionInput = {
+  x: number;
+  y: number;
+  baseLeft: number;
+  baseTop: number;
+  offsetX?: number;
+  offsetY?: number;
+  width: number;
+  height: number;
+  padding?: number;
 };
 
 // Sizes used to work out the tallest the sheet may be.
@@ -356,6 +372,7 @@ export function shouldSuppressChartTapMenu({
   footerLotEditorFocused,
   footerLotEditorOpening,
   footerLotPickerOpen,
+  symbolPickerOpen = false,
   suppressUntil,
   now,
 }: ChartTapMenuSuppressionInput) {
@@ -381,14 +398,56 @@ export function shouldSuppressChartTapMenu({
     drawingInputActive !== false;
 
   // Block the menu while drawing, while the lot field is focused or opening, while the lot picker
-  // is open, or until the "block until" time has passed.
+  // or symbol picker is open, or until the "block until" time has passed.
   return (
     drawingToolSelected ||
     footerLotEditorFocused ||
     footerLotEditorOpening ||
     footerLotPickerOpen ||
+    symbolPickerOpen === true ||
     resolvedSuppressUntil > resolvedNow
   );
+}
+
+/**
+ * True when a chart-viewport tap `(x, y)` falls inside the chart's symbol header area
+ * (symbol dropdown row, full instrument subtitle, and OHLC readout), including its
+ * small touch cushion. Taps inside this region must never trigger the radial menu.
+ */
+export function isPointInsideChartSymbolHeaderArea({
+  x,
+  y,
+  baseLeft,
+  baseTop,
+  offsetX = 0,
+  offsetY = 0,
+  width,
+  height,
+  padding = 10,
+}: ChartSymbolHeaderTapExclusionInput): boolean {
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return false;
+  }
+
+  const resolvedBaseLeft = Number.isFinite(baseLeft) ? baseLeft : 0;
+  const resolvedBaseTop = Number.isFinite(baseTop) ? baseTop : 0;
+  const resolvedOffsetX = Number.isFinite(offsetX) ? offsetX : 0;
+  const resolvedOffsetY = Number.isFinite(offsetY) ? offsetY : 0;
+  const resolvedPadding = Number.isFinite(padding) && padding > 0 ? padding : 0;
+
+  const left = Math.max(0, resolvedBaseLeft + resolvedOffsetX - resolvedPadding);
+  const top = Math.max(0, resolvedBaseTop + resolvedOffsetY - resolvedPadding);
+  const right = resolvedBaseLeft + resolvedOffsetX + width + resolvedPadding;
+  const bottom = resolvedBaseTop + resolvedOffsetY + height + resolvedPadding;
+
+  return x >= left && x <= right && y >= top && y <= bottom;
 }
 
 /**

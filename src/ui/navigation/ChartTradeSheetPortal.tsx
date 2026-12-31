@@ -94,6 +94,11 @@ type ChartTradeSheetPortalProps = PropsWithChildren<{
 
   // Bottom inset (in pixels) bounding the portaled sheet container.
   bottom: number;
+
+  // Optional one-shot idle pre-warm token: when changed while `keepMounted` is
+  // true and hidden, triggers a single host commit so pre-warmed sheet views
+  // materialize during idle time instead of on the first user tap.
+  prewarmKey?: boolean | number;
 }>;
 
 /** Moves one live sheet branch above tab chrome without a native Modal/window. */
@@ -102,6 +107,7 @@ export function ChartTradeSheetPortal({
   children,
   enabled,
   keepMounted,
+  prewarmKey,
   top,
   visible,
 }: ChartTradeSheetPortalProps) {
@@ -114,6 +120,9 @@ export function ChartTradeSheetPortal({
   // Mutable ref holding the latest `children` JSX so the host can render updated content without re-registering.
   const latestChildrenRef = useRef<ReactNode>(children);
   latestChildrenRef.current = children;
+
+  // Tracks the last committed `prewarmKey` so idle body pre-warming flushes once while hidden.
+  const lastPrewarmKeyRef = useRef<boolean | number | undefined>(prewarmKey);
 
   // Initialize the unique owner symbol once on first render.
   if (ownerRef.current === null) {
@@ -148,11 +157,15 @@ export function ChartTradeSheetPortal({
       bottom,
     });
 
-    // If presentation fields didn't change but the sheet is visible and `children` updated, bump `revision` so the host re-renders.
-    if (!presentationChanged && visible) {
+    const prewarmChanged = lastPrewarmKeyRef.current !== prewarmKey;
+    lastPrewarmKeyRef.current = prewarmKey;
+
+    // If presentation fields didn't change, bump `revision` when visible or when a one-shot
+    // idle pre-warm transition needs the hidden host to materialize its warmed subtree.
+    if (!presentationChanged && (visible || (keepMounted && prewarmChanged))) {
       controller.invalidate(owner);
     }
-  }, [bottom, children, controller, enabled, keepMounted, owner, top, visible]);
+  }, [bottom, children, controller, enabled, keepMounted, owner, prewarmKey, top, visible]);
 
   // When portaled into the root host, render `null` inline; otherwise render `children` directly in place.
   return controller && enabled ? null : <>{children}</>;

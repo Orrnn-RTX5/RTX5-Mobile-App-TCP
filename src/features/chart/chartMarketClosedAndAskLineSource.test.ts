@@ -272,8 +272,8 @@ test('MT5 right-price-scale Ask badge matches bearish candle color, stacks clean
 
   // Ask line & highlight badge color matches chart bearish/MT5 coral-red (`candlesDowntrend || '#EF5350'`)
   // across native, web, and split-pane charts instead of crimson button red (`T.trading.sell.primary`).
-  assert.match(native, /id: 'live-ask',[\s\S]*color: resolvedChartColors\.candlesDowntrend \|\| '#EF5350'/);
-  assert.doesNotMatch(native, /id: 'live-ask',[\s\S]*color: T\.trading\.sell\.primary/);
+  assert.match(native, /id: 'live-ask',[^{}]*color: resolvedChartColors\.candlesDowntrend \|\| '#EF5350'/);
+  assert.doesNotMatch(native, /id: 'live-ask',[^{}]*color: T\.trading\.sell\.primary/);
   assert.match(web, /id: 'live-ask',[\s\S]*color: resolvedChartColors\.candlesDowntrend \|\| '#EF5350'/);
   assert.match(web, /askColor=\{resolvedChartColors\.candlesDowntrend \|\| '#EF5350'\}/);
   assert.match(previewNative, /id: 'live-ask',[\s\S]*color: colors\.candlesDowntrend \|\| '#EF5350'/);
@@ -945,4 +945,245 @@ test('right-axis Bid & Ask badges switch to readable dark text on white/yellow/b
   assert.match(previewNative, /axisLabelTextColor:\s*resolvePreviewNativeAxisLabelTextColor\(/);
   assert.match(webBadge, /resolveWebBadgeTextColor\(bidColor\)/);
   assert.match(webBadge, /resolveWebBadgeTextColor\(resolvedAskColor\)/);
+});
+
+test('Ask price line never hides intermittently across quote pauses, context switches, Bid-line OFF, mid-gesture open positions, or missed overlay syncs', () => {
+  const html = buildChartWebViewHtml();
+  const native = readSource('src/features/chart/ChartScreen.native.tsx');
+  const previewNative = readSource('src/features/chart/preview/LiveChartPreview.native.tsx');
+
+  // 1. Native ChartScreen contracts:
+  //    - hasActiveOverlayAskLine uses symbol-scoped resolvedOverlayAskPrice without hasLiveChartQuote veto
+  //    - warm/hidden/cold context transitions clear overlay resync sig so live-ask is always re-pushed
+  //    - live ticks forward showAskPriceLine + askLineColor with active-symbol Ask fallback
+  assert.match(
+    native,
+    /const hasActiveOverlayAskLine =\s*showAskPriceLineEffective && resolvedOverlayAskPrice !== null && resolvedOverlayAskPrice > 0;/,
+  );
+  assert.doesNotMatch(
+    native,
+    /const hasActiveOverlayAskLine =\s*showAskPriceLineEffective && hasLiveChartQuote/,
+  );
+  assert.match(native, /showAskPriceLine:\s*showAskPriceLineRef\.current/);
+  assert.match(native, /askLineColor:\s*resolvedChartColors\.candlesDowntrend \|\| '#EF5350'/);
+  assert.match(native, /ensureOverlayLiveAskPriceLine/);
+  assert.match(native, /paintedContextTransitioned[\s\S]{0,300}lastInjectedOverlayResyncSigRef\.current = ''/);
+
+  // 2. Split-pane preview retains last valid Ask price across transient quote pauses
+  //    and resets it cleanly when symbol or broker scope changes.
+  assert.match(previewNative, /const lastPreviewAskPriceRef = useRef<number \| null>\(null\);/);
+  assert.match(previewNative, /lastPreviewAskPriceRef\.current = null;/);
+
+  // 3. WebView runtime behavior tests via extracted real functions:
+  const extractFunction = (source: string, name: string): string => {
+    const signature = `function ${name}(`;
+    const start = source.indexOf(signature);
+    assert.notEqual(start, -1, `Expected to find ${signature}`);
+    const openBrace = source.indexOf('{', start);
+    return `${source.slice(start, openBrace)}{${extractFunctionBody(source, name)}}`;
+  };
+  const fns = [
+    extractFunction(html, 'normalizeMarketPriceLinePrice'),
+    extractFunction(html, 'pickLivePriceColor'),
+    extractFunction(html, 'makeMarketPriceLineOptions'),
+    extractFunction(html, 'removeMarketPriceLine'),
+    extractFunction(html, 'createMarketPriceLine'),
+    extractFunction(html, 'resolveActiveOverlayAskLineSpec'),
+    extractFunction(html, 'syncOverlayLiveAskNativeLineVisibility'),
+    extractFunction(html, 'ensureOverlayLiveAskPriceLine'),
+    extractFunction(html, 'removeOverlayLiveAskPriceLine'),
+    extractFunction(html, 'setLivePriceLine'),
+    extractFunction(html, 'flushPendingTick'),
+    extractFunction(html, 'isTradeOverlayScaleLine'),
+    extractFunction(html, 'shouldCreateOverlayNativePriceLine'),
+    extractFunction(html, 'countOverlayNativePriceLines'),
+    extractFunction(html, 'buildOverlayNativeLineSignature'),
+    extractFunction(html, 'selectNativeOverlayMarkers'),
+    extractFunction(html, 'applyOverlayPayload'),
+    extractFunction(html, 'setChartOverlays'),
+  ].join('\n');
+
+  const createdLines: Array<Record<string, any>> = [];
+  const removedLines: Array<Record<string, any>> = [];
+  const sandbox: Record<string, any> = {
+    LightweightCharts: { LineStyle: { Solid: 0, Dotted: 1, Dashed: 2 } },
+    chartRuntimeActive: true,
+    document: { hidden: false },
+    pendingTick: null,
+    lastInitDataContextSig: 'acct:XAUUSD:M5',
+    lastAppliedLiveTickRevision: 0,
+    LIVE_TICK_LINE_RETRY_LIMIT: 2,
+    lastLivePrice: 3610.0,
+    lastBidPrice: 3610.0,
+    lastAskPrice: 3610.25,
+    marketLiveColor: '#26A69A',
+    marketPriceLinesVisible: true,
+    barDownColor: '#EF5350',
+    barUpColor: '#26A69A',
+    seriesType: 'candlestick',
+    _liveBar: null,
+    bidPriceLine: null,
+    askPriceLine: null,
+    lastRawSeriesData: [{ time: 1700000000, open: 3609, high: 3611, low: 3608, close: 3610 }],
+    _positionLinesArr: [],
+    _overlayLiveAskPriceLine: null,
+    _overlayLiveAskColor: null,
+    _overlayLiveAskPrice: null,
+    _overlayLiveAskNativeLineHidden: false,
+    _overlayPriceLinesByDragKey: Object.create(null),
+    _overlayPayload: { priceLines: [], markers: [], tradeHistorySegments: [] },
+    _appliedOverlayPayload: { priceLines: [], markers: [], tradeHistorySegments: [] },
+    _lastAppliedOverlayNativeSignature: '',
+    _overlayMarkers: null,
+    _overlayMarkerSource: [],
+    _lastTradeHistoryMarkerScaleKey: '',
+    activeTradeLineDrag: null,
+    verticalPricePanGestureActive: false,
+    pendingHorizontalOverlayApply: false,
+    pendingVerticalOverlayApply: false,
+    CHART_DEBUG_LOGS: false,
+    _horizontalScrollMotion: false,
+    isHorizontalScrollMotionActive: () => sandbox._horizontalScrollMotion,
+    isChartOverlayWriteContextCurrent: (sig: string) => !sig || sig === sandbox.lastInitDataContextSig,
+    preserveActiveTradeLineDragPayload: (p: any) => p,
+    deferHorizontalGestureDomWork: () => {},
+    deferVerticalGestureDomWork: () => {},
+    scheduleTradeLineDragDomRefresh: () => {},
+    schedulePriceScaleHealthCheck: () => {},
+    requestTradeHistoryCanvasRedraw: () => {},
+    refreshOverlayDomLabels: () => {},
+    clearOverlayPriceLines: () => {
+      for (const h of sandbox._positionLinesArr) removedLines.push(h);
+      sandbox._positionLinesArr = [];
+      sandbox._overlayLiveAskPriceLine = null;
+      sandbox._overlayLiveAskColor = null;
+      sandbox._overlayLiveAskPrice = null;
+      sandbox._overlayLiveAskNativeLineHidden = false;
+      sandbox._lastAppliedOverlayNativeSignature = '';
+    },
+    clearOverlayMarkers: () => {
+      sandbox._overlayMarkers = null;
+      sandbox._overlayMarkerSource = [];
+    },
+    cancelPendingTickFlush: () => {},
+    schedulePendingTickFlush: () => {},
+    scheduleMarketPriceScaleDomOnly: () => {},
+    ensureMarketPriceBadgesVisible: () => {},
+    renderFallbackRightPriceScaleLabels: () => {},
+    trackMarketPriceLine: () => {},
+    untrackMarketPriceLine: () => {},
+    applyTickUpdate: () => true,
+    isMarketAskLineAtMaxMinimization: () => false,
+    postError: (ctx: string, err: unknown) => {
+      throw new Error(`Unexpected WebView postError(${ctx}): ${String(err)}`);
+    },
+    postWebViewOverlayLog: () => {},
+    series: {
+      createPriceLine(opts: Record<string, any>) {
+        const handle: Record<string, any> = {
+          opts: { ...opts },
+          applyOptions(patch: Record<string, any>) {
+            Object.assign(handle.opts, patch);
+          },
+        };
+        createdLines.push(handle);
+        return handle;
+      },
+      removePriceLine(handle: Record<string, any>) {
+        removedLines.push(handle);
+      },
+    },
+  };
+
+  const api = runInNewContext(
+    `${fns}; ({ flushPendingTick, setLivePriceLine, applyOverlayPayload, setChartOverlays, ensureOverlayLiveAskPriceLine, removeOverlayLiveAskPriceLine })`,
+    sandbox,
+  );
+
+  // Case A: flushPendingTick with showAskPriceLine:true self-heals a missing Ask line.
+  sandbox.pendingTick = {
+    tick: { time: 1700000060, open: 3610, high: 3611, low: 3609.5, close: 3610.1 },
+    dataContextSig: 'acct:XAUUSD:M5',
+    livePrice: 3610.1,
+    liveAsk: 3610.35,
+    syncLivePriceLine: true,
+    showLivePriceLine: true,
+    hasShowAskPriceLineFlag: true,
+    showAskPriceLine: true,
+    askLineColor: '#EF5350',
+    revision: 1,
+  };
+  api.flushPendingTick();
+  assert.ok(sandbox._overlayLiveAskPriceLine, 'flushPendingTick must self-heal missing Ask handle when showAskPriceLine is true');
+  assert.equal(sandbox._overlayLiveAskPriceLine.opts.price, 3610.35);
+  assert.equal(sandbox._overlayLiveAskPriceLine.opts.color, '#EF5350');
+  assert.equal(sandbox._overlayLiveAskPriceLine.opts.lineVisible, true);
+
+  // Case B: turning Bid "Show live price line" OFF (setLivePriceLine(null)) must NOT wipe lastAskPrice while Ask is active.
+  api.setLivePriceLine(null);
+  assert.equal(sandbox.lastAskPrice, 3610.35, 'setLivePriceLine(null) must preserve lastAskPrice when Ask line is active');
+  assert.ok(sandbox._overlayLiveAskPriceLine, 'Ask line handle must remain active when Bid line is turned OFF');
+
+  // Case C: mid-gesture applyOverlayPayload recreates a missing Ask line even when open position lines already exist.
+  const openPosHandle = { opts: { price: 3605 } };
+  sandbox._positionLinesArr = [openPosHandle];
+  sandbox._overlayLiveAskPriceLine = null;
+  sandbox._horizontalScrollMotion = true;
+  api.applyOverlayPayload({
+    priceLines: [
+      { id: 'open-1', price: 3605, color: '#2962FF', lineWidth: 1, lineStyle: 2, labelPlacement: 'line' },
+      { id: 'live-ask', price: 3610.35, color: '#EF5350', lineWidth: 1, lineStyle: 0 },
+    ],
+    markers: [],
+    tradeHistorySegments: [],
+  });
+  assert.ok(sandbox._overlayLiveAskPriceLine, 'mid-gesture applyOverlayPayload must recreate Ask even when open position lines exist');
+  assert.equal(sandbox._overlayLiveAskPriceLine.opts.price, 3610.35);
+
+  // Case D: setChartOverlays during active horizontal scroll still creates missing Ask immediately.
+  sandbox._overlayLiveAskPriceLine = null;
+  api.setChartOverlays(
+    {
+      priceLines: [
+        { id: 'open-1', price: 3605, color: '#2962FF', lineWidth: 1, lineStyle: 2, labelPlacement: 'line' },
+        { id: 'live-ask', price: 3610.42, color: '#EF5350', lineWidth: 1, lineStyle: 0 },
+      ],
+      markers: [],
+      tradeHistorySegments: [],
+    },
+    'acct:XAUUSD:M5',
+  );
+  assert.ok(sandbox._overlayLiveAskPriceLine, 'setChartOverlays during scroll gesture must recreate missing Ask immediately');
+
+  // Case E: applyOverlayPayload must NOT short-circuit when signature matches but _overlayLiveAskPriceLine handle is null.
+  sandbox._horizontalScrollMotion = false;
+  const askPayload = {
+    priceLines: [{ id: 'live-ask', price: 3610.55, color: '#EF5350', lineWidth: 1, lineStyle: 0 }],
+    markers: [],
+    tradeHistorySegments: [],
+  };
+  api.applyOverlayPayload(askPayload);
+  assert.ok(sandbox._overlayLiveAskPriceLine);
+  const matchingSig = sandbox._lastAppliedOverlayNativeSignature;
+  // Simulate an untracked handle loss while keeping signature & line count identical.
+  sandbox._overlayLiveAskPriceLine = null;
+  sandbox._lastAppliedOverlayNativeSignature = matchingSig;
+  api.applyOverlayPayload(askPayload);
+  assert.ok(sandbox._overlayLiveAskPriceLine, 'liveAskHandleMatches guard must force recreate when Ask handle is missing');
+
+  // Case F: flushPendingTick with showAskPriceLine:false removes the Ask line cleanly.
+  sandbox.pendingTick = {
+    tick: { time: 1700000120, open: 3610.1, high: 3611.2, low: 3610, close: 3610.2 },
+    dataContextSig: 'acct:XAUUSD:M5',
+    livePrice: 3610.2,
+    liveAsk: 3610.6,
+    syncLivePriceLine: true,
+    showLivePriceLine: true,
+    hasShowAskPriceLineFlag: true,
+    showAskPriceLine: false,
+    askLineColor: '#EF5350',
+    revision: 2,
+  };
+  api.flushPendingTick();
+  assert.equal(sandbox._overlayLiveAskPriceLine, null, 'flushPendingTick with showAskPriceLine:false must remove Ask handle cleanly');
 });

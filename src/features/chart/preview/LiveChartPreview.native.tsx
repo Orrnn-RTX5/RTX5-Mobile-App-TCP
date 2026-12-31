@@ -2544,6 +2544,7 @@ function LiveChartPreviewNativeImpl({
   const structuralSignatureRef = useRef('');
   const drawingSignatureRef = useRef('');
   const lastPreviewLinePriceRef = useRef<number | null>(null);
+  const lastPreviewAskPriceRef = useRef<number | null>(null);
   const lastPreviewLineDirectionRef = useRef<'up' | 'down'>('up');
   const paneSingleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastViewportCommandRevisionRef = useRef(0);
@@ -2571,6 +2572,7 @@ function LiveChartPreviewNativeImpl({
     lastSentPreviewDataMetaRef.current = null;
     lastInjectedViewportSizeRef.current = null;
     lastPreviewLinePriceRef.current = null;
+    lastPreviewAskPriceRef.current = null;
     lastPreviewLineDirectionRef.current = 'up';
   }, [clearPendingPaneSingleTap]);
 
@@ -2672,6 +2674,7 @@ function LiveChartPreviewNativeImpl({
     // The WebView intentionally survives symbol/timeframe changes, so reset
     // direction memory explicitly. Session changes must also start neutral.
     lastPreviewLinePriceRef.current = null;
+    lastPreviewAskPriceRef.current = null;
     lastPreviewLineDirectionRef.current = 'up';
   }, [brokerCredentialScopeKey, symbol]);
 
@@ -2971,10 +2974,14 @@ function LiveChartPreviewNativeImpl({
         display.showLivePriceLine || display.showBidPriceLine;
       const selectedPrice = priceSource === 'bid' ? liveQuote?.bid : liveQuote?.ask;
       const hasSelectedPrice = typeof selectedPrice === 'number' && selectedPrice > 0;
-      const liveAskPrice =
+      const directLiveAskPrice =
         typeof liveQuote?.ask === 'number' && Number.isFinite(liveQuote.ask) && liveQuote.ask > 0
           ? liveQuote.ask
           : null;
+      if (directLiveAskPrice !== null) {
+        lastPreviewAskPriceRef.current = directLiveAskPrice;
+      }
+      const liveAskPrice = directLiveAskPrice ?? lastPreviewAskPriceRef.current;
       const shouldShowSeparateAskLine =
         display.showAskPriceLine &&
         liveAskPrice !== null &&

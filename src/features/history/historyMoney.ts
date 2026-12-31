@@ -12,13 +12,15 @@
 //
 // Main pieces, in order:
 // 1. Small readers that pick a number or text from server records with changing field names.
-// 2. resolveClosedPositionNetProfit: net P/L of one closed trade.
-// 3. resolveDealBalanceOperation: tells whether a deal row is a deposit/withdrawal instead of a
+// 2. resolveClosedPositionNetProfit: net P/L of one closed trade (including commission & fee).
+// 3. resolveClosedPositionDisplayProfit & resolveDealDisplayProfit: trade P/L shown on
+//    individual History rows (`profit + swap`, excluding commission & fee shown separately).
+// 4. resolveDealBalanceOperation: tells whether a deal row is a deposit/withdrawal instead of a
 //    trade.
-// 4. calculateHistoryMoneySummary: totals for the History summary (older way).
-// 5. calculateHistoryFinancialSummary: totals from deals and balance operations (newer way).
-// 6. filterHistoryByPeriodAndSymbol: keeps only records inside a date range and for one symbol.
-// 7. formatHistoryBalanceMetric: the account balance as display text.
+// 5. calculateHistoryMoneySummary: totals for the History summary (older way).
+// 6. calculateHistoryFinancialSummary: totals from deals and balance operations (newer way).
+// 7. filterHistoryByPeriodAndSymbol: keeps only records inside a date range and for one symbol.
+// 8. formatHistoryBalanceMetric: the account balance as display text.
 //
 // Used by: the History screen and the Net Profit/Loss screen.
 // =============================================================================
@@ -194,6 +196,57 @@ function resolveClosedPositionMoney(position: ClosedPosition): {
  */
 export function resolveClosedPositionNetProfit(position: ClosedPosition): number {
   return resolveClosedPositionMoney(position).netProfit;
+}
+
+/**
+ * Trade P/L displayed on an individual History -> Positions row (`profit + swap`,
+ * excluding commission and fee).
+ *
+ * Matches open-position P/L (`resolveLivePositionEquityPnl` across Trade Row,
+ * Close Position Screen, Chart, Modify Position, and Bulk Close) as well as MT5
+ * and WebTerminal History rows: commission is shown on its own summary line
+ * (`Commission`) and included in account-level totals (`calculateClosedPositionsMoneyTotals`),
+ * so closing a profitable trade never displays as a loss on the History row.
+ */
+export function resolveClosedPositionDisplayProfit(position: ClosedPosition): number {
+  const source = position as unknown as JsonRecord;
+  const profit = pickFiniteNumber(source, PROFIT_KEYS);
+  const swap = pickFiniteNumber(source, SWAP_KEYS) ?? 0;
+
+  if (profit !== undefined) {
+    return profit + swap;
+  }
+
+  // Fallback when a legacy payload omits `profit` and sends only a net P/L field:
+  // strip commission and fee so the row still reflects trade P/L (`profit + swap`).
+  const netProfit = pickFiniteNumber(source, NET_PROFIT_KEYS);
+  if (netProfit !== undefined) {
+    const commission = pickFiniteNumber(source, COMMISSION_KEYS) ?? 0;
+    const fee = pickFiniteNumber(source, FEE_KEYS) ?? 0;
+    return netProfit - commission - fee;
+  }
+
+  return swap;
+}
+
+/**
+ * Trade P/L displayed on an individual History -> Deals row.
+ * Closing (`entry_out`, `entry_inout`, `entry_out_by`) deals display realized
+ * trade P/L (`profit + swap`, excluding commission and fee) matching closed-position
+ * rows and open-position P/L; opening (`entry_in`) deals return `null`.
+ */
+export function resolveDealDisplayProfit(deal: Deal): number | null {
+  if (
+    deal.entry !== 'entry_out' &&
+    deal.entry !== 'entry_inout' &&
+    deal.entry !== 'entry_out_by'
+  ) {
+    return null;
+  }
+
+  const profit = toFiniteNumber(deal.profit) ?? 0;
+  const swap = toFiniteNumber(deal.swap) ?? 0;
+  return profit + swap;
 }
 
 /**

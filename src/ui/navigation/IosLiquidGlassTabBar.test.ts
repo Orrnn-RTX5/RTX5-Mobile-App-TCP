@@ -56,6 +56,7 @@ const readSource = (relPath: string) =>
   readFileSync(resolve(process.cwd(), relPath), 'utf8');
 
 const iosBarSource = readSource('src/ui/navigation/IosLiquidGlassTabBar.tsx');
+const iosFastTabLayersSource = readSource('src/ui/navigation/IosLiquidGlassFastTabLayers.tsx');
 const runtimeSource = readSource('src/ui/navigation/iosLiquidGlassRuntime.ts');
 const hapticsSource = readSource('src/ui/navigation/iosLiquidGlassHaptics.ts');
 const controllerSource = readSource('src/ui/navigation/fastTabVisualController.ts');
@@ -375,8 +376,9 @@ test('native iOS 26 Liquid Glass tab bar fixes all 8 Swift-verified defects and 
   // Chart iOS bottom dock reserve and 120Hz UI-thread blue scrub highlight remain intact.
   assert.doesNotMatch(layoutSource, /BlurTargetView/);
   assert.match(layoutSource, /Platform\.OS === 'ios' && !shouldHideMenu[\s\S]*paddingBottom: tabBarHeight/);
-  assert.match(layoutSource, /const IosLiquidGlassFastTabLayers = memo/);
-  assert.match(layoutSource, /highlightedIndexShared\.value === slotIndex \? 1 : 0/);
+  assert.match(layoutSource, /getIosLiquidGlassFastTabLayers/);
+  assert.match(iosFastTabLayersSource, /export const IosLiquidGlassFastTabLayers = memo/);
+  assert.match(iosFastTabLayersSource, /highlightedIndexShared\.value === slotIndex \? 1 : 0/);
   assert.match(iosBarSource, /const highlightedIndexShared = useSharedValue\(state\.index\)/);
   assert.match(iosBarSource, /IosLiquidGlassTabSlotHighlightContext\.Provider/);
   // Zero white border shadow / hazy inner glow bands around the circular glass pill or lifted droplet.

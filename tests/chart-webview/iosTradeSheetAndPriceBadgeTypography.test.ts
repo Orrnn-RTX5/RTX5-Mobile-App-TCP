@@ -158,3 +158,52 @@ test('Android & iOS live price highlight badges match right price-axis font fami
   assert.match(chartScreenSource, /textZoom=\{Platform\.OS === 'android' \? 100 : undefined\}/);
   assert.match(previewNative, /textZoom=\{Platform\.OS === 'android' \? 100 : undefined\}/);
 });
+
+test('iOS SL/TP & Pending Order sheet avoids offscreen shadows, group opacity, view churn, and live-tick portal storms', () => {
+  const stylesSource = readSource('src/features/chart/ChartScreen.styles.ts');
+  const nativeTabsSource = readSource('src/ui/navigation/IosNativeLiquidGlassTabs.tsx');
+  const tabsLayoutSource = readSource('app/(tabs)/_layout.tsx');
+  const portalSource = readSource('src/ui/navigation/ChartTradeSheetPortal.tsx');
+  const tradeFeatureSource = readSource('src/features/chart/components/ChartTradeFeature.tsx');
+  const chartScreenSource = readSource('src/features/chart/ChartScreen.native.tsx');
+
+  // 1. No un-pathed iOS Core Animation shadow rasterization on the animated trade sheet.
+  assert.match(stylesSource, /chartTradeSheet:\s*\{[\s\S]*?shadowOpacity:\s*Platform\.OS === 'ios' \? 0 :/);
+  assert.match(stylesSource, /chartTradeSheet:\s*\{[\s\S]*?shadowRadius:\s*Platform\.OS === 'ios' \? 0 : 16/);
+
+  // 2. Native iOS tab bar disables competing UIKit hide animation when concealing for the trade sheet.
+  assert.match(nativeTabsSource, /disableHiddenAnimation\?: boolean;/);
+  assert.match(nativeTabsSource, /disableHiddenAnimation=\{disableHiddenAnimation\}/);
+  assert.match(tabsLayoutSource, /disableHiddenAnimation=\{shouldConcealMenuForTradeAction\}/);
+
+  // 3. Portal materializes one-shot idle pre-warm on iOS while hidden, and ChartTradeFeature retains
+  //    the warmed body on iOS while still unmounting on Android when hidden (RTX5-MOBILE-2M).
+  assert.match(portalSource, /prewarmKey\?: boolean \| number;/);
+  assert.match(portalSource, /if \(!presentationChanged && \(visible \|\| \(keepMounted && prewarmChanged\)\)\) \{/);
+  assert.match(tradeFeatureSource, /prewarmKey=\{Platform\.OS === 'ios' \? bodyPrewarmed : false\}/);
+  assert.match(tradeFeatureSource, /const ChartTradeLiveBidAskRow = React\.memo/);
+  assert.match(tradeFeatureSource, /active=\{bodyActive\}/);
+  assert.match(tradeFeatureSource, /useIosScrollPauseHandlers\(\{ settleMs: 48 \}\)/);
+  assert.match(tradeFeatureSource, /needsOffscreenAlphaCompositing=\{false\}[\s\S]{0,160}sheet\.chartTradeSheetBodyAnimatedStyle/);
+
+  // 4. ChartScreen uses binary 0|1 iOS body visibility (zero fractional allowsGroupOpacity backing store),
+  //    defers cold iOS open spring by 1 frame after opacity commit, pauses iOS quote bursts during drag,
+  //    and drops dead tick-churning props from chartTradeOverlaySheetBase.
+  assert.match(
+    chartScreenSource,
+    /const chartTradeSheetBodyAnimatedStyle = IS_CHART_IOS_PLATFORM[\s\S]*?return \{ opacity: chartTradeSheetTranslateY\.value >= revealEnd \? 0 : 1 \};/,
+  );
+  assert.match(
+    chartScreenSource,
+    /if \(\s*Platform\.OS === 'ios' &&\s*!isSheetCurrentlyShown &&\s*typeof globalThis\.requestAnimationFrame === 'function'\s*\) \{\s*globalThis\.requestAnimationFrame\(launchSpring\);/,
+  );
+  assert.match(chartScreenSource, /runOnJS\(handleChartTradeSheetIosDragStart\)\(\);/);
+  assert.match(chartScreenSource, /runOnJS\(handleChartTradeSheetIosDragFinalize\)\(\);/);
+
+  const sheetBaseStart = chartScreenSource.indexOf('const chartTradeOverlaySheetBase = useMemo(');
+  const sheetBaseEnd = chartScreenSource.indexOf('const chartTradeOverlayFooter = useMemo(', sheetBaseStart);
+  assert.ok(sheetBaseStart > 0 && sheetBaseEnd > sheetBaseStart);
+  const sheetBaseSlice = chartScreenSource.slice(sheetBaseStart, sheetBaseEnd);
+  assert.doesNotMatch(sheetBaseSlice, /\bcandles:\s*sanitizedCandles\b/);
+  assert.doesNotMatch(sheetBaseSlice, /\bchartTradeTickTimestamp\b/);
+});

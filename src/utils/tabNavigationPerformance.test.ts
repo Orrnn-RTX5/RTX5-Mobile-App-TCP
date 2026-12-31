@@ -455,14 +455,15 @@ test('bottom tab navigation fast path preserves light and dark tab bar themes', 
   assert.match(source, /const isDark = themeMode === 'dark'/);
   assert.match(source, /const T = themeMode === 'light' \? GLight : GDark/);
   assert.doesNotMatch(source, /useDeferredThemeMode\(\)/);
-  assert.match(source, /backgroundColor: isDark \? T\.bg : '#ffffff'/);
+  assert.match(source, /const tabBarBackgroundColor = isDark \? T\.bg : '#FFFFFF'/);
+  assert.match(source, /backgroundColor: tabBarBackgroundColor/);
   assert.match(source, /borderTopColor: isDark \? T\.borderSubtle : 'rgba\(0,0,0,0\.05\)'/);
   assert.match(source, /const inactiveTabColor = isDark \? T\.textMuted : T\.textDimmed/);
   assert.match(source, /const bottomTabActiveColor = T\.trading\.buy\.primary/);
   assert.match(source, /tabBarActiveTintColor: bottomTabActiveColor/);
   assert.match(source, /tabBarInactiveTintColor: inactiveTabColor/);
   assert.match(source, /styles\.tabLabel,\s*inlineLabels && styles\.tabLabelLandscape,\s*\{ color \}/);
-  assert.match(source, /\[T\.bg, T\.borderSubtle, insets\.left, insets\.right, isDark, paddingBottom, paddingTop, tabBarHeight\]/);
+  assert.match(source, /\[T\.borderSubtle, insets\.left, insets\.right, isDark, paddingBottom, paddingTop, tabBarBackgroundColor, tabBarHeight\]/);
 });
 
 test('bottom tab bar compacts in landscape to preserve phone content height', () => {

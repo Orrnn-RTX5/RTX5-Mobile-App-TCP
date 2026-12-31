@@ -1524,7 +1524,8 @@ test('fast action surfaces keep light and dark theme styling wired', () => {
   const orderTicketSource = readSource('src/features/trade/OrderTicketScreen.tsx');
   const sidebarSource = readSource('src/ui/components/SidebarDrawer.tsx');
 
-  assert.match(tabsSource, /backgroundColor: isDark \? T\.bg : '#ffffff'/);
+  assert.match(tabsSource, /const tabBarBackgroundColor = isDark \? T\.bg : '#FFFFFF'/);
+  assert.match(tabsSource, /backgroundColor: tabBarBackgroundColor/);
   assert.match(tabsSource, /borderTopColor: isDark \? T\.borderSubtle : 'rgba\(0,0,0,0\.05\)'/);
   assert.match(tabsSource, /const inactiveTabColor = isDark \? T\.textMuted : T\.textDimmed/);
   assert.match(tabsSource, /const themeMode = useThemeMode\(\)/);

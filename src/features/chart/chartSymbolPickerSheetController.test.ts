@@ -17,6 +17,7 @@ import test from 'node:test';
 
 import {
   disposeChartSymbolPickerSheet,
+  getChartSymbolPickerLastClosedAtMs,
   getChartSymbolPickerSheetSnapshot,
   hideChartSymbolPickerSheet,
   isChartSymbolPickerSheetActive,
@@ -229,4 +230,25 @@ test('dispose and test reset clear visible and deferred controller state', () =>
   assert.equal(hideChartSymbolPickerSheet(), false);
   assert.equal(notifications, 6);
   unsubscribe();
+});
+
+test('getChartSymbolPickerLastClosedAtMs records close timestamps only when closing an open picker', () => {
+  const config = createConfig('chart.symbolPicker:close-timestamp');
+
+  assert.equal(getChartSymbolPickerLastClosedAtMs(), 0);
+  preloadChartSymbolPickerSheet(config);
+  assert.equal(hideChartSymbolPickerSheet(), false);
+  assert.equal(getChartSymbolPickerLastClosedAtMs(), 0);
+
+  assert.equal(showChartSymbolPickerSheet(config), true);
+  assert.equal(getChartSymbolPickerLastClosedAtMs(), 0);
+
+  const beforeClose = Date.now();
+  assert.equal(hideChartSymbolPickerSheet(), true);
+  const closedAt = getChartSymbolPickerLastClosedAtMs();
+  assert.ok(closedAt >= beforeClose && closedAt <= Date.now());
+
+  // Redundant hide on already-closed sheet must not overwrite closedAt.
+  assert.equal(hideChartSymbolPickerSheet(), false);
+  assert.equal(getChartSymbolPickerLastClosedAtMs(), closedAt);
 });

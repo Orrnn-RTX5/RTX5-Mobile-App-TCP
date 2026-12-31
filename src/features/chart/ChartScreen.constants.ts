@@ -139,6 +139,8 @@ export const CHART_BEARISH_CANDLE_RENDER_OPACITY = 1;
 // the touch that closes the editor does not also open the menu.
 export const CHART_TAP_MENU_PADDING = 10;
 export const CHART_TAP_MENU_LOT_INPUT_SUPPRESSION_MS = 450;
+export const CHART_TAP_MENU_SYMBOL_PICKER_SUPPRESSION_MS = 500;
+export const CHART_SYMBOL_HEADER_TAP_EXCLUSION_PADDING = 10;
 
 // Height of the trade bar under the chart before it is measured.
 export const CHART_TRADE_INLINE_FOOTER_FALLBACK_HEIGHT = 72;

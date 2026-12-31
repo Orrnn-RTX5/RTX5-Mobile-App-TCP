@@ -34,7 +34,7 @@
 import { FOOTER_LOT_PICKER_VALUE_ITEM_HEIGHT } from './ChartScreen.constants';
 import { GDark, GLight, ThemeColors } from "../../ui/theme/glass";
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_METRICS } from "../../ui/theme/index";
-import { StyleSheet } from "react-native";
+import { Platform, StyleSheet } from "react-native";
 import { MENU_BTN_GUTTER, MENU_BUTTON_VISUAL_LEFT } from "../../ui/components/AppHeader";
 
 // The style sheets already built for the normal dark and light colour sets, plus a WeakMap
@@ -1010,9 +1010,9 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: 'rgba(0,0,0,0.18)',
     },
 
-    // The trade panel (order sheet) itself: rounded top corners, a thin top border and a shadow
-    // above it. Styles ending in "Pending" below are for the MT5-style pending order layout of the
-    // panel.
+    // The trade panel (order sheet) itself: rounded top corners and a thin top border.
+    // On iOS, keep shadowOpacity/shadowRadius at 0 so Core Animation never runs an
+    // offscreen alpha shadow pass over the full animated sheet on every 120Hz frame.
     chartTradeSheet: {
       backgroundColor: TRADE_SHEET_BG,
       borderTopLeftRadius: 18,
@@ -1022,14 +1022,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       overflow: 'hidden',
       shadowColor: '#000',
       shadowOffset: { width: 0, height: -8 },
-      shadowOpacity: isDark ? 0.35 : 0.2,
-      shadowRadius: 16,
+      shadowOpacity: Platform.OS === 'ios' ? 0 : (isDark ? 0.35 : 0.2),
+      shadowRadius: Platform.OS === 'ios' ? 0 : 16,
       elevation: 24,
     },
 
     // Pending order layout: flat panel with square corners and no shadow.
     chartTradeSheetPending: {
-      backgroundColor: isDark ? T.bg : '#F5F6F8',
+      backgroundColor: TRADE_SHEET_BG,
       borderTopLeftRadius: 0,
       borderTopRightRadius: 0,
       borderTopWidth: 0,
@@ -1080,7 +1080,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     },
 
     chartTradeSheetDragRegionPending: {
-      backgroundColor: isDark ? T.bg : '#F5F6F8',
+      backgroundColor: TRADE_SHEET_BG,
     },
 
     chartTradeSheetDragRegionCompact: {
@@ -1089,7 +1089,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     chartTradeSheetDragSpacer: {
       height: 4,
-      backgroundColor: isDark ? T.bg : '#F5F6F8',
+      backgroundColor: TRADE_SHEET_BG,
     },
 
     // Scrolling content of the panel, and the drag surface used while the panel is collapsed.
@@ -1221,16 +1221,15 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: 'transparent',
     },
 
-    // Small button that cancels and closes the active draft trade panel (pending order or SL/TP draft).
+    // Clean borderless button that cancels and closes the active draft trade panel.
     chartTradeQuickCancelButton: {
-      width: 32,
-      height: 30,
-      borderRadius: 8,
+      width: 34,
+      height: 34,
+      borderRadius: 17,
       alignItems: 'center',
       justifyContent: 'center',
-      borderWidth: 1,
-      borderColor: TRADE_SHEET_BORDER_SOFT,
-      backgroundColor: TRADE_SHEET_PANEL_SOFT,
+      borderWidth: 0,
+      backgroundColor: 'transparent',
     },
 
     // Panel header row with the symbol on the left (no line under it), with smaller pending and
@@ -2523,22 +2522,22 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     // The place-order button across the full width. Its colour is set by the screen code.
     chartTradePlaceButton: {
-      minHeight: 50,
-      borderRadius: 8,
+      minHeight: 48,
+      borderRadius: 12,
       width: '100%',
       alignSelf: 'stretch',
       paddingHorizontal: 16,
       alignItems: 'center',
       justifyContent: 'center',
-      marginTop: 4,
+      marginTop: 6,
     },
 
     // The same button when it cannot be used: theme-aware muted surface so dark mode never flashes a bright bar.
     chartTradePlaceButtonDisabled: {
-      minHeight: 50,
-      borderRadius: 8,
+      minHeight: 48,
+      borderRadius: 12,
       backgroundColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#DEDEDF',
-      marginTop: 4,
+      marginTop: 6,
     },
 
     // White centred button text.
@@ -2560,18 +2559,17 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     chartTradePendingActionRow: {
       flexDirection: 'row',
       alignItems: 'stretch',
-      gap: 8,
-      marginTop: 4,
+      gap: 10,
+      marginTop: 8,
     },
 
     chartTradeCancelPendingButton: {
-      minHeight: 50,
-      minWidth: 92,
-      paddingHorizontal: 14,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: TRADE_SHEET_BORDER_SOFT,
-      backgroundColor: TRADE_SHEET_PANEL_SOFT,
+      minHeight: 48,
+      minWidth: 96,
+      paddingHorizontal: 16,
+      borderRadius: 12,
+      borderWidth: 0,
+      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.06)',
       alignItems: 'center',
       justifyContent: 'center',
     },

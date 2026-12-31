@@ -1349,11 +1349,14 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
   // Extract top padding, bottom padding, and inline-label mode from the layout result.
   const { paddingTop, paddingBottom, useInlineLabels } = tabBarLayout;
 
+  // Institutional dark canvas (#121212) / crisp white light surface (#FFFFFF) matching Quotes, Trade, History, Settings, and Chart.
+  const tabBarBackgroundColor = isDark ? T.bg : '#FFFFFF';
+
   // Memoize the base style object for the bottom tab bar container.
   const tabBarStyle = useMemo(
     () => ({
-      // Dark background in dark mode, pure white background in light mode.
-      backgroundColor: isDark ? T.bg : '#ffffff',
+      // Institutional #121212 canvas in dark mode, pure white (#FFFFFF) in light mode.
+      backgroundColor: tabBarBackgroundColor,
 
       // Subtle 1px top border separating the tab bar from screen content.
       borderTopColor: isDark ? T.borderSubtle : 'rgba(0,0,0,0.05)',
@@ -1366,7 +1369,7 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
       paddingLeft: Math.max(insets.left, 0),
       paddingRight: Math.max(insets.right, 0),
     }),
-    [T.bg, T.borderSubtle, insets.left, insets.right, isDark, paddingBottom, paddingTop, tabBarHeight],
+    [T.borderSubtle, insets.left, insets.right, isDark, paddingBottom, paddingTop, tabBarBackgroundColor, tabBarHeight],
   );
 
   // Choose the muted color for unselected tab icons and labels.
@@ -1383,10 +1386,10 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
       Platform.OS === 'ios' && !shouldHideMenu
         ? {
             paddingBottom: tabBarHeight,
-            backgroundColor: isDark ? T.bg : '#ffffff',
+            backgroundColor: tabBarBackgroundColor,
           }
         : undefined,
-    [T.bg, isDark, shouldHideMenu, tabBarHeight],
+    [shouldHideMenu, tabBarBackgroundColor, tabBarHeight],
   );
 
   // Pre-warm action routes once in the background after the tab navigator mounts
@@ -1420,10 +1423,10 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
       Platform.OS === 'ios' && !shouldHideMenu
         ? {
             paddingBottom: tabBarHeight + (iosNativeTabsRuntime?.isLiquidGlass ? 4 : 0),
-            backgroundColor: isDark ? T.bg : '#ffffff',
+            backgroundColor: tabBarBackgroundColor,
           }
         : undefined,
-    [T.bg, iosNativeTabsRuntime?.isLiquidGlass, isDark, shouldHideMenu, tabBarHeight],
+    [iosNativeTabsRuntime?.isLiquidGlass, shouldHideMenu, tabBarBackgroundColor, tabBarHeight],
   );
 
   if (Platform.OS === 'ios' && iosNativeTabsRuntime) {
@@ -1432,10 +1435,11 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
         NativeTabs={iosNativeTabsRuntime.NativeTabs}
         isLiquidGlass={iosNativeTabsRuntime.isLiquidGlass}
         isDark={isDark}
-        containerBg={isDark ? T.bg : '#ffffff'}
+        containerBg={tabBarBackgroundColor}
         activeColor={bottomTabActiveColor}
         profitColor={T.trading.profit}
         hidden={shouldHideMenu || shouldConcealMenuForTradeAction}
+        disableHiddenAnimation={shouldConcealMenuForTradeAction}
         tabBarHeight={tabBarHeight}
         chartContentStyle={nativeChartSceneStyle}
         labels={nativeTabLabels}
